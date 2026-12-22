@@ -124,15 +124,18 @@ export function TaskQaWorkspace({
   const navigation = useLeaderboardGroupSelection(identity.userId, benchmarkId ?? "", open && Boolean(benchmarkId));
   const groupingPending = Boolean(benchmarkId) && grouping.models === undefined;
   const membersUnavailable = Boolean(benchmarkId && !analyze.selected && !taskIds.length && (availableTasksPending || availableTasksError));
+  // A blocked normal start skips the start-evidence read; an open precreate (which renders GroupPicker) keeps it.
+  const startEvidenceActive = !blocked || Boolean(precreate);
   const benchmarkEvidence = useQuery({
     queryKey: ["task-qa-start-evidence", identity.userId, benchmarkId, navigation.groupId, grouping.models === true],
-    enabled: open && membersUnavailable && !groupingPending,
+    enabled: open && membersUnavailable && !groupingPending && startEvidenceActive,
     retry: false,
     queryFn: () => benchmarkEvidenceContext(emptyContext, benchmarkId!, navigation.groupId, grouping.models === true),
   });
   const analyzeUnavailable = analyze.selected && (analyze.isPending || Boolean(analyze.error));
   // Bounded run evidence supplies its own task IDs; oversized narrowing retains the benchmark task scope.
-  const tasksUnavailable = membersUnavailable && (!benchmarkEvidence.data?.context.group_ids.length || Boolean(benchmarkEvidence.data.choices));
+  // A blocked normal start does not wait on the skipped read; an open precreate keeps this guard.
+  const tasksUnavailable = membersUnavailable && startEvidenceActive && (!benchmarkEvidence.data?.context.group_ids.length || Boolean(benchmarkEvidence.data.choices));
   const selectedRuns = precreate?.context.group_ids.length ?? 0;
   const selectedIdentities = precreate ? executionIdentityCount(precreate.context) : 0;
   const runLimit = precreate?.choices.max_selected_runs ?? MAX_SELECTED_RUNS;

@@ -574,8 +574,6 @@ async def write_model_settings(
     from ge_api.services.live_changes import notify_comparison_definition
 
     if definition_changed:
-        # Review finding (public Model viewers need a broadcast) shown invalid:
-        # custom recipe writes name recipients; the other public readers retain focus.
         await notify_comparison_definition(
             session,
             context.owner.owner_id,
@@ -666,14 +664,14 @@ async def reads_stored_setup(
     benchmark: CustomBenchmark | None,
     stored: Any,
 ) -> bool:
-    """Whether this reader may have a setup's stored page: on a benchmark by Standard's
-    rule (exactly its runs, every trial and task), on a dataset every trial and task."""
+    """Use Standard's checks, including `public_history`, on benchmarks.
+    A dataset requires access to every covered trial and task."""
     coverage = coverage_of(stored)
     if coverage is None:
         return False
     if benchmark is not None:
         return await viewer_may_read_stored_page(
-            session, principal, benchmark, coverage
+            session, principal, benchmark, coverage, include_history=True
         )
     return await viewer_reads_dataset_page(session, principal, coverage)
 

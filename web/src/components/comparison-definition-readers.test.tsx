@@ -1,7 +1,7 @@
 import { focusManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import type { ReactNode } from "react";
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { useState, type ReactNode } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { BenchmarkAnalyze } from "./benchmark-analyze";
 import { CustomBenchmarkLeaderboard } from "./custom-benchmark-leaderboard";
 import { useLeaderboardComparison } from "./leaderboard-group-bar";
@@ -9,7 +9,7 @@ import { ModelGroupsLeaderboard } from "./leaderboard-model-groups";
 import { API_BASE_URL } from "@/lib/api-base";
 import { useBenchmarkQuery } from "@/lib/benchmark-query";
 import { IdentityProvider } from "@/lib/identity";
-import { LiveEventsProvider } from "@/lib/live-events";
+import { LiveEventsProvider, useLiveSubjects } from "@/lib/live-events";
 import { FakeSource, installFakeEventSource, markReady, streamSubjects } from "@/lib/live-events.test-support";
 import { pageReplica, pageRow } from "@/lib/zero-leaderboard-page.test-support";
 import standardPage from "@/data/__fixtures__/code-review-leaderboard-group-page.json";
@@ -49,6 +49,7 @@ const OTHER_VIEWER = "other-account";
 const OTHER_OWNER = "99999999-9999-4999-8999-999999999999";
 const PRIVATE_SUBJECT = `comparison_definition:${ID}:${VIEWER}`;
 const PUBLIC_SUBJECT = `comparison_definition:${ID}`;
+const GROUPS_SUBJECT = `benchmark_groups:${ID}`;
 const LEADERBOARD_SUBJECT = `leaderboard:${ID}`;
 const UNRELATED_PATH = `/datasets/${OTHER_OWNER}/leaderboard/snapshot`;
 const EMPTY_SETTINGS = settings({ settings_id: null, groups: [], task_ids: [], task_count: 0, version: "empty" });
@@ -145,7 +146,8 @@ function mountReaders({
     return jsonResponse({});
   };
   vi.stubGlobal("fetch", fetcher);
-  localStorage.setItem(`ge.leaderboard-grouping:${viewer}:${ownerKind}:${ID}`, "models");
+  const openingAudience = initialSettings.settings_id ? audience : null;
+  localStorage.setItem(`ge.leaderboard-grouping:${viewer}:${ownerKind}:${ID}`, JSON.stringify({ mode: "models", opening: JSON.stringify([openingAudience, initialSettings.settings_id ?? null]) }));
   if (audience === "public") window.history.replaceState(null, "", "/?leaderboard_models_audience=public");
   const readers = <>
     <ModelGroupsLeaderboard benchmarkId={ID} devUserId={viewer} ownerKind={ownerKind} openingAudience={audience} />
@@ -314,7 +316,7 @@ it("hides a retained Standard page after the recipient's summary is refused", /*
   expect(screen.queryByRole("table", { name: "Ranked configurations" }), "STANDARD_REVOKED_STORED_TABLE").toBeNull();
 });
 
-// This viewer is sent no definition notice and no resync, so the stored row's delivery is its only signal here (STA-970).
+// No notice arrives in this scene, so the stored row's delivery is the only signal (STA-970).
 it.each([
   { stamp: 1, label: "IMPLICIT_FIRST_GROUP_TIE", follows: true },
   { stamp: 0, label: "IMPLICIT_FIRST_GROUP_ZERO", follows: false },
@@ -365,7 +367,7 @@ it.each([
 });
 
 /** Mount Standard Analyze and count the comparison's metadata and score reads. */
-function mountStandardAnalyze(kind: OwnerKind, readSummary: (attempt: number) => Response | Promise<Response>, scores = standardPage) {
+function mountStandardAnalyze(kind: OwnerKind, readSummary: (attempt: number) => Response | Promise<Response>, scores = standardPage, answerPage: (page: typeof scores) => Response = jsonResponse) {
   const ownerPath = `${API_BASE_URL}/${kind === "custom" ? "custom-benchmarks" : "datasets"}/${ID}`;
   const summaryPath = `${ownerPath}/leaderboard/groups${kind === "custom" ? "/summary" : ""}`;
   const requests = { summary: 0, page: 0 };
@@ -380,7 +382,7 @@ function mountStandardAnalyze(kind: OwnerKind, readSummary: (attempt: number) =>
     if (path.startsWith(`${ownerPath}/leaderboard`) && path.endsWith("/leaderboard")) {
       requests.page += 1;
       pageUrls.push(url);
-      return jsonResponse(scores);
+      return answerPage(scores);
     }
     if (path.endsWith("/analyze/status")) return jsonResponse(BOARD_STATUS);
     return jsonResponse({});
@@ -683,4 +685,166 @@ it("evicts a revoked recipient's rendered and cached model-group page", /** A pr
   expect(modelReads(harness, "summary")).toBe(summaries + 1);
   await waitFor(() => expect(pageQueries().every((query) => query.state.data === undefined)).toBe(true));
   expect(screen.queryByRole("table", { name: "Ranked configurations" })).not.toBeInTheDocument();
+});
+
+type Page = "Leaderboard" | "Analyze";
+
+/** Mount one Standard page over a stored row that never changes, as a reader who owns nothing and has no share. */
+async function mountStoredStandard(shown: Page, before?: () => Promise<void>) {
+  const path = `${API_BASE_URL}/custom-benchmarks/${ID}/leaderboard/groups/summary`;
+  const scene = { groups: standardGroups.groups.slice(0, 2), summaries: 0, pages: 0 };
+  ports.replica = pageReplica(pageRow);
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
+  vi.stubGlobal("fetch", /** Answer the group list as saved now, counting it and the score page. */ async (input: RequestInfo | URL) => {
+    const target = new URL(String(input), "http://localhost").pathname;
+    if (target === path) { scene.summaries += 1; return jsonResponse({ ...standardGroups, groups: scene.groups }); }
+    if (target.endsWith("/analyze/status")) return jsonResponse(BOARD_STATUS);
+    if (!target.endsWith("/leaderboard")) return jsonResponse({});
+    scene.pages += 1;
+    return jsonResponse(standardPage);
+  });
+  localStorage.setItem(`ge.leaderboard-grouping:${VIEWER}:custom:${ID}`, "standard");
+  const board = shown === "Leaderboard" ? <CustomBenchmarkLeaderboard benchmarkId={ID} devUserId={VIEWER} canEdit={false} />
+    : <BenchmarkAnalyze source={{ kind: "custom", id: ID }} canEdit={false} />;
+  const { client } = mountCacheReaders(before ? <AfterDetail board={board} /> : board);
+  if (before) await before();
+  await readyDefinitions(before ? GROUPS_SUBJECT : undefined);
+  const selector = await screen.findByRole<HTMLSelectElement>("combobox", { name: "Leaderboard group" });
+  await waitFor(() => expect(client.isFetching()).toBe(0));
+  return { scene, client, /** The group names now offered. */ names: () => [...selector.options].map((option) => option.text) };
+}
+
+/** Listen as the benchmark's detail page does before its tab mounts, then show the tab. */
+function AfterDetail({ board }: { board: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  useLiveSubjects([PRIVATE_SUBJECT], ["detail"]);
+  return <><button onClick={/** Open the tab over the listening stream. */ () => setOpen(true)}>Open tab</button>{open && board}</>;
+}
+
+const [ALPHA, BETA] = standardGroups.groups;
+const ADDED = { ...BETA, group_id: "77777777-7777-4777-8777-777777777777", name: "Added elsewhere" };
+const EDITS = [
+  ["added", [ALPHA, BETA, ADDED]],
+  ["renamed", [ALPHA, { ...BETA, name: "Renamed elsewhere" }]],
+  ["deleted", [ALPHA]],
+] as const;
+
+describe.each(["Leaderboard", "Analyze"] as const)("a reader with no share on %s", (shown) => {
+  it.each(EDITS)("sees a Standard group %s elsewhere, with one list read", /** The page on screen never changes, so the benchmark's notice is the only signal. */ async (_edit, groups) => {
+    const { scene, client, names } = await mountStoredStandard(shown);
+    expect(names()).toEqual([ALPHA.name, BETA.name]);
+    const { summaries, pages } = scene;
+    scene.groups = [...groups];
+    await settleChange([GROUPS_SUBJECT]);
+    await waitFor(() => expect(names()).toEqual(groups.map((group) => group.name)));
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+    expect(scene.summaries - summaries).toBe(1);
+    expect(scene.pages).toBe(pages);
+  });
+
+  it("reads the list once for a frame that also names the viewer", /** An owner or share is sent both notices of one save together. */ async () => {
+    const { scene, client } = await mountStoredStandard(shown);
+    const before = scene.summaries;
+    await settleChange([GROUPS_SUBJECT, PRIVATE_SUBJECT]);
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+    expect(scene.summaries - before).toBe(1);
+  });
+
+  it("reads the list once on Refresh over a stored page", /** The stored row keeps its stamp, so the page read alone never asks for the list. */ async () => {
+    const { scene, client, names } = await mountStoredStandard(shown);
+    const before = scene.summaries;
+    scene.groups = [ALPHA, BETA, ADDED];
+    fireEvent.click(screen.getByRole("button", { name: /^Refresh( now)?$/ }));
+    await waitFor(() => expect(names()).toContain(ADDED.name));
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+    expect(scene.summaries - before).toBe(1);
+  });
+
+  it("reads the list once when the detail page was already listening", /** The tab's first read waits for the stream that hears the benchmark, not the detail's. */ async () => {
+    const { scene, client } = await mountStoredStandard(shown, /** Settle the detail's stream, then open the tab. */ async () => {
+      await readyDefinitions();
+      fireEvent.click(screen.getByRole("button", { name: "Open tab" }));
+    });
+    await waitFor(() => expect(client.isFetching()).toBe(0));
+    expect(scene.summaries).toBe(1);
+  });
+});
+
+it("reads the list once on Refresh with no stored page", /** The REST page answers again, which already asks for the list. */ async () => {
+  const { requests } = mountStandardAnalyze("custom", () => jsonResponse(standardGroups));
+  await readyDefinitions();
+  await screen.findByLabelText("Leaderboard group");
+  await settleChange([]);
+  await readyDefinitions();
+  const before = { ...requests };
+  fireEvent.click(screen.getByRole("button", { name: /^Refresh$/ }));
+  await waitFor(() => expect(requests.page).toBe(before.page + 1));
+  await settleChange([]);
+  expect(requests.summary - before.summary).toBe(1);
+});
+
+it.each([
+  ["fails after an answer", false, true],
+  ["answers for the first time", true, false],
+] as const)("reads the list once on Refresh when a page never stored %s", /** Neither marks a change to the page, so nothing else asks for the list. */ async (_read, failsFirst, failsNext) => {
+  let failing: boolean = failsFirst;
+  const { requests } = mountStandardAnalyze("custom", () => jsonResponse(standardGroups), standardPage,
+    /** Refuse the page once the scene says so. */ (page) => failing ? jsonResponse({ detail: "Scores unavailable" }, 400) : jsonResponse(page));
+  await readyDefinitions();
+  await screen.findByLabelText("Leaderboard group");
+  await settleChange([]);
+  await readyDefinitions();
+  failing = failsNext;
+  const before = { ...requests };
+  fireEvent.click(screen.getByRole("button", { name: /^Refresh$/ }));
+  await waitFor(() => expect(requests.page).toBe(before.page + 1));
+  await settleChange([]);
+  expect(requests.summary - before.summary).toBe(1);
+});
+
+it("tells a reader with no share of a saved Model setup, and refreshes the rows on its rebuild", /** The rows stay off the benchmark's notice; the rebuild's own wake reads them. */ async () => {
+  const harness = mountReaders({ includeAnalyze: true });
+  await readyDefinitions();
+  await screen.findByRole("table", { name: "Ranked configurations" });
+  await settleChange([]);
+  const summaries = modelReads(harness, "summary"), pages = modelReads(harness, "page");
+  harness.setSettings(settings({ version: "next", groups: [{ ...saved, name: "Renamed elsewhere" }] }));
+  await settleChange([GROUPS_SUBJECT]);
+  await waitFor(() => expect(modelReads(harness, "summary")).toBe(summaries + 1));
+  fireEvent.click(screen.getAllByRole("button", { name: /Manage model groups/ })[0]);
+  expect((await screen.findAllByRole("button", { name: "Edit Renamed elsewhere" })).length).toBeGreaterThan(0);
+  expect(modelReads(harness, "page")).toBe(pages);
+
+  await settleChange([LEADERBOARD_SUBJECT]);
+  await waitFor(() => expect(modelReads(harness, "page")).toBeGreaterThan(pages));
+});
+
+it("re-reads an open Model editor for an operator with no share", /** An operator may edit without a share, so the editor hears the benchmark too. */ async () => {
+  const harness = mountReaders();
+  await readyDefinitions();
+  await openEditor();
+  await waitFor(() => expect(streamSubjects()).toContain(GROUPS_SUBJECT));
+  await act(async () => { markReady(); });
+  await settleChange([]);
+  const before = modelReads(harness, "settings");
+  await settleChange([GROUPS_SUBJECT]);
+  await waitFor(() => expect(modelReads(harness, "settings")).toBe(before + 1));
+});
+
+it("reads a dataset's group list once on Analyze Refresh", /** A dataset's Refresh reads its runs, not the group's page, so nothing else asks for the list. */ async () => {
+  const group = standardGroups.groups[0];
+  const { requests } = mountStandardAnalyze("dataset", () => jsonResponse({
+    version: "v1", archived: false, groups: [{ ...group, kind: "public", version: "v1", editable: false }],
+    tasks: [], run_groups: [], task_versions: [1], harness_versions: group.harness_versions,
+  }));
+  await readyDefinitions();
+  await screen.findByLabelText("Leaderboard group");
+  await settleChange([]);
+  await readyDefinitions();
+  await settleChange([]);
+  const before = requests.summary;
+  fireEvent.click(screen.getByRole("button", { name: /^Refresh$/ }));
+  await waitFor(() => expect(requests.summary).toBe(before + 1));
+  await settleChange([]);
+  expect(requests.summary).toBe(before + 1);
 });

@@ -8,12 +8,14 @@ named store: GCS in production, a directory in tests.
 from __future__ import annotations
 
 import asyncio
+import os
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import IO, Any, Protocol, runtime_checkable
+from uuid import uuid4
 
 import google.auth
-from google.api_core.exceptions import NotFound
+from google.api_core.exceptions import NotFound, PreconditionFailed
 
 from ge_core.gcs_http import DEFAULT_HTTP_POOL_SIZE, gcs_client
 from ge_core.storage_stream import run_blocking
@@ -47,6 +49,14 @@ class NamedObjectStore(Protocol):
         ...
 
 
+class CreateOnlyObjectStore(NamedObjectStore, Protocol):
+    """A named store that can also write a name once and never replace it."""
+
+    async def write_new(self, name: str, data: bytes) -> bool:
+        """Write *name* if it is free; False, leaving it as it was, when it is not."""
+        ...
+
+
 class LocalNamedObjectStore:
     def __init__(self, root: Path) -> None:
         self._root = Path(root)
@@ -76,6 +86,26 @@ class LocalNamedObjectStore:
         tmp = path.with_name(path.name + ".tmp")
         tmp.write_bytes(data)
         tmp.replace(path)
+
+    async def write_new(self, name: str, data: bytes) -> bool:
+        """Write *name* if it is free; False, leaving it as it was, when it is not."""
+        return await asyncio.to_thread(self._write_new, name, data)
+
+    def _write_new(self, name: str, data: bytes) -> bool:
+        """The file work of `write_new`, for a worker thread."""
+        path = self._path(name)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        # A link fails on a taken name, and no reader ever sees a half-written file. A
+        # crash may leave the temp file; `LiveRelayReader` skips names it does not know.
+        tmp = path.with_name(f".{uuid4().hex}.tmp")
+        try:
+            tmp.write_bytes(data)
+            os.link(tmp, path)
+        except FileExistsError:
+            return False
+        finally:
+            tmp.unlink(missing_ok=True)
+        return True
 
     def open_read(self, name: str) -> IO[bytes]:
         """The object at *name*, read as it streams."""
@@ -175,6 +205,20 @@ class GcsNamedObjectStore:
         await asyncio.to_thread(
             blob.upload_from_string, data, content_type="application/json"
         )
+
+    async def write_new(self, name: str, data: bytes) -> bool:
+        """Write *name* if it is free; False, leaving it as it was, when it is not."""
+        blob = self._bucket.blob(name)
+        try:
+            await asyncio.to_thread(
+                blob.upload_from_string,
+                data,
+                content_type="application/json",
+                if_generation_match=0,
+            )
+        except PreconditionFailed:
+            return False
+        return True
 
     def open_read(self, name: str) -> IO[bytes]:
         """A reader downloading *name* in chunks; never the whole object at once."""

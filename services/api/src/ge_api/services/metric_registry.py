@@ -13,7 +13,6 @@ from typing import Any, Literal, NamedTuple
 
 from ge_api.services.gateway_ttft import TTFT_PERCENTILES, Ttft
 from ge_api.services.trace_tool_metrics import (
-    CODE_MODE_MCP,
     TOOL_CLASS_NAMES,
     has_tool_classes,
     reports_mcp_servers,
@@ -83,22 +82,27 @@ class TrialMetricInput:
     ttft_ms: Ttft | None = None
 
     @cached_property
-    def tool_counts(self) -> Counter[str]:
-        """Tool calls by class, from a trace whose coverage was complete."""
-        counts: Counter[str] = Counter()
+    def called_tools(self) -> dict[str, int] | None:
+        """Calls by tool name, None without a trace whose coverage was complete."""
         trace = self.trace
         if trace is None or trace.get("trace_status") != "available":
-            return counts
+            return None
         # `inner_tools` is `tool_usage` over every call: a code-mode exec is unpacked
         # into its inner tools and every direct call is kept as itself, so a direct
         # call beside an exec is counted here; `tools` is only a fallback.
         tools = trace.get("inner_tools") or trace.get("tools") or {}
+        return {str(name): n for name, n in tools.items() if isinstance(n, int)}
+
+    @cached_property
+    def tool_counts(self) -> Counter[str]:
+        """Tool calls by class, from a trace whose coverage was complete."""
+        counts: Counter[str] = Counter()
+        trace = _mapping(self.trace)
         harness = self.agent_name or _mapping(trace.get("trace_metadata")).get("agent")
-        if not has_tool_classes(harness):
+        if not self.called_tools or not has_tool_classes(harness):
             return counts
-        for name, count in tools.items():
-            if isinstance(count, int):
-                counts[tool_class(harness, str(name))] += count
+        for name, count in self.called_tools.items():
+            counts[tool_class(harness, name)] += count
         # Shell calls that only read or search (`shell_classes`) move from run.
         shell = _mapping(trace.get("shell_classes"))
         moved = {k: n for k in ("read", "search") if isinstance(n := shell.get(k), int)}
@@ -338,11 +342,7 @@ def _invoked(field: str, *, distinct: bool = False):
         harness = _harness(source)
         if field == "mcp_servers":
             tools = _mapping(_mapping(source.trace).get("tools"))
-            # A code-mode script's counts are call sites, and one in a loop runs more
-            # than once, so only the servers it names are known.
-            known = reports_mcp_servers(harness, tools) and (
-                distinct or (harness or "") not in CODE_MODE_MCP
-            )
+            known = reports_mcp_servers(harness, tools)
         else:
             known = reports_skills(harness)
         if counts is None or not known:
@@ -382,6 +382,12 @@ def _turns(source: TrialMetricInput) -> Measured | None:
     if trace.get("trace_status") != "available" or not isinstance(steps, list):
         return None
     return Measured(float(len(steps)))
+
+
+def _tool_calls(source: TrialMetricInput) -> Measured | None:
+    """Every call the trace names, which Tool mix splits and Tools called lists."""
+    tools = source.called_tools
+    return None if tools is None else Measured(float(sum(tools.values())))
 
 
 def _commands(source: TrialMetricInput) -> Measured | None:
@@ -452,6 +458,10 @@ _SHARE_METHOD = (
     "Calls of this tool class divided by all tool calls, classed by the harness's "
     "own tool names; a shell call running only cat, rg, ls and similar counts as "
     "a read or search."
+)
+#: How Tool calls and MCP calls count a script, as Tool mix and Tools called do.
+_WRITTEN_CALLS = (
+    "Calls written in a script count once each, however often a loop runs them."
 )
 STORED_METRICS: tuple[MetricRow, ...] = (
     _row(
@@ -605,6 +615,7 @@ STORED_METRICS: tuple[MetricRow, ...] = (
         _EFFICIENCY,
         "Trial finish minus trial start.",
         _column("runtime_seconds"),
+        "median",
     ),
     _row(
         "agent_execution_seconds",
@@ -614,6 +625,7 @@ STORED_METRICS: tuple[MetricRow, ...] = (
         _EFFICIENCY,
         "Harbor's agent execution time, or the sum over the steps that recorded one.",
         _agent_time,
+        "median",
     ),
     _row(
         "output_tokens_per_second",
@@ -687,8 +699,8 @@ STORED_METRICS: tuple[MetricRow, ...] = (
         "count",
         "neutral",
         _BEHAVIOUR,
-        "Tool calls in the primary trajectory.",
-        _trace_count("tool_calls"),
+        f"Tool calls in the primary trajectory. {_WRITTEN_CALLS}",
+        _tool_calls,
     ),
     _row(
         "llm_calls",
@@ -745,7 +757,8 @@ STORED_METRICS: tuple[MetricRow, ...] = (
         "count",
         "neutral",
         _BEHAVIOUR,
-        "Calls to MCP servers, named by the harness's MCP tool names or dispatcher.",
+        "Calls to MCP servers, named by the harness's MCP tool names or dispatcher. "
+        f"{_WRITTEN_CALLS}",
         _invoked("mcp_servers"),
     ),
     _row(
@@ -772,11 +785,14 @@ STORED_METRICS: tuple[MetricRow, ...] = (
         "ratio",
         "neutral",
         _BEHAVIOUR,
-        "Read plus search calls divided by edit calls.",
+        "Read plus search calls divided by edit calls, over the trials "
+        "that made an edit.",
         _read_edit_ratio,
     ),
 )
 _BY_KEY = {row.key: row for row in STORED_METRICS}
+#: The measures whose one figure for a run group is the median of its task means.
+MEDIAN_KEYS = tuple(m.key for m in STORED_METRICS if m.config_aggregate == "median")
 
 
 @dataclass(frozen=True)

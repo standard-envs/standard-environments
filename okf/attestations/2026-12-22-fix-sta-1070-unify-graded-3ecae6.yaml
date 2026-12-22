@@ -1,0 +1,140 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-1070-unify-graded"
+  at: "2026-12-22T06:03:44.957090Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for listed_graded_run, imported.version, GradedRunsToggle, History button, queue_imported_member_counts, imported_history and /runs/imported. No matches. Did not reread those notes."
+  details: "These dependencies retain the same interfaces and behavior."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/sta-1070-unify-graded"
+  at: "2026-12-22T06:03:44.957090Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for listed_graded_run, imported.version, GradedRunsToggle, History button, queue_imported_member_counts, imported_history and /runs/imported. No matches. Did not reread those notes."
+  details: "These dependencies retain the same interfaces and behavior."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1070-unify-graded"
+  at: "2026-12-22T06:03:44.957090Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for listed_graded_run, imported.version, GradedRunsToggle, History button, queue_imported_member_counts, imported_history and /runs/imported. No matches. Did not reread those notes."
+  details: "These dependencies retain the same interfaces and behavior."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/sta-1070-unify-graded"
+  at: "2026-12-22T06:03:44.957090Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for listed_graded_run, imported.version, GradedRunsToggle, History button, queue_imported_member_counts, imported_history and /runs/imported. No matches. Did not reread those notes."
+  details: "These dependencies retain the same interfaces and behavior."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/sta-1070-unify-graded"
+  at: "2026-12-22T06:03:44.957090Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for listed_graded_run, imported.version, GradedRunsToggle, History button, queue_imported_member_counts, imported_history and /runs/imported. No matches. Did not reread those notes."
+  details: "These dependencies retain the same interfaces and behavior."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-1070-unify-graded"
+  at: "2026-12-22T06:03:44.957090Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for listed_graded_run, imported.version, GradedRunsToggle, History button, queue_imported_member_counts, imported_history and /runs/imported. No matches. Did not reread those notes."
+  details: "These dependencies retain the same interfaces and behavior."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/sta-1070-unify-graded"
+  at: "2026-12-22T06:03:44.957090Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for listed_graded_run, imported.version, GradedRunsToggle, History button, queue_imported_member_counts, imported_history and /runs/imported. No matches. Did not reread those notes."
+  details: "These dependencies retain the same interfaces and behavior."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "codex/sta-1070-unify-graded"
+  at: "2026-12-22T06:03:44.957090Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for listed_graded_run, imported.version, GradedRunsToggle, History button, queue_imported_member_counts, imported_history and /runs/imported. No matches. Did not reread those notes."
+  details: "These dependencies retain the same interfaces and behavior."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "codex/sta-1070-unify-graded"
+  at: "2026-12-22T06:03:44.957090Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for listed_graded_run, imported.version, GradedRunsToggle, History button, queue_imported_member_counts, imported_history and /runs/imported. No matches. Did not reread those notes."
+  details: "These dependencies retain the same interfaces and behavior."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-1070-unify-graded"
+  at: "2026-12-22T06:03:44.957090Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for listed_graded_run, imported.version, GradedRunsToggle, History button, queue_imported_member_counts, imported_history and /runs/imported. No matches. Did not reread those notes."
+  details: "These dependencies retain the same interfaces and behavior."
+- note: "okf/adrs/adr-0049-leaderboard-first-read.md"
+  by: "codex/sta-1070-unify-graded"
+  at: "2026-12-22T06:03:46.312538Z"
+  kind: reread
+  status: pass
+  method: "Compared the graded count control, version mapping, member count refresh and guide passages applicable to this change with the task tables, run reader, run list builder and docs seeds. Other sections were not reread."
+  details: "The count uses one numeric control. The run reader preserves an unknown execution version. Rebuilding the run list queues refreshed counts for imported families."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1070-unify-graded"
+  at: "2026-12-22T06:03:46.312538Z"
+  kind: reread
+  status: pass
+  method: "Compared the graded count control, version mapping, member count refresh and guide passages applicable to this change with the task tables, run reader, run list builder and docs seeds. Other sections were not reread."
+  details: "The count uses one numeric control. The run reader preserves an unknown execution version. Rebuilding the run list queues refreshed counts for imported families."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-1070-unify-graded"
+  at: "2026-12-22T06:03:46.312538Z"
+  kind: reread
+  status: pass
+  method: "Compared the graded count control, version mapping, member count refresh and guide passages applicable to this change with the task tables, run reader, run list builder and docs seeds. Other sections were not reread."
+  details: "The count uses one numeric control. The run reader preserves an unknown execution version. Rebuilding the run list queues refreshed counts for imported families."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1070-unify-graded"
+  at: "2026-12-22T06:03:46.312538Z"
+  kind: reread
+  status: pass
+  method: "Compared the graded count control, version mapping, member count refresh and guide passages applicable to this change with the task tables, run reader, run list builder and docs seeds. Other sections were not reread."
+  details: "The count uses one numeric control. The run reader preserves an unknown execution version. Rebuilding the run list queues refreshed counts for imported families."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-1070-unify-graded"
+  at: "2026-12-22T06:03:46.312538Z"
+  kind: reread
+  status: pass
+  method: "Compared the graded count control, version mapping, member count refresh and guide passages applicable to this change with the task tables, run reader, run list builder and docs seeds. Other sections were not reread."
+  details: "The count uses one numeric control. The run reader preserves an unknown execution version. Rebuilding the run list queues refreshed counts for imported families."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-1070-unify-graded"
+  at: "2026-12-22T06:03:46.312538Z"
+  kind: reread
+  status: pass
+  method: "Compared the graded count control, version mapping, member count refresh and guide passages applicable to this change with the task tables, run reader, run list builder and docs seeds. Other sections were not reread."
+  details: "The count uses one numeric control. The run reader preserves an unknown execution version. Rebuilding the run list queues refreshed counts for imported families."
+- note: "okf/adrs/adr-0049-leaderboard-first-read.md"
+  by: "codex/sta-1070-unify-graded"
+  at: "2026-12-22T06:46:03.230664Z"
+  kind: reread
+  status: pass
+  method: "Compared the task control and the in-app guide with the count and run fields, manual expansion and Show all on the two member pages. Other sections were not reread."
+  details: "The control displays a dash if the graded count is missing. A visible run makes the dash or zero clickable. Bulk expansion still requires a positive count."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-1070-unify-graded"
+  at: "2026-12-22T06:46:03.230664Z"
+  kind: reread
+  status: pass
+  method: "Compared the task control and the in-app guide with the count and run fields, manual expansion and Show all on the two member pages. Other sections were not reread."
+  details: "The control displays a dash if the graded count is missing. A visible run makes the dash or zero clickable. Bulk expansion still requires a positive count."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1070-unify-graded"
+  at: "2026-12-22T06:46:03.230664Z"
+  kind: reread
+  status: pass
+  method: "Compared the task control and the in-app guide with the count and run fields, manual expansion and Show all on the two member pages. Other sections were not reread."
+  details: "The control displays a dash if the graded count is missing. A visible run makes the dash or zero clickable. Bulk expansion still requires a positive count."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-1070-unify-graded"
+  at: "2026-12-22T06:55:58.793316Z"
+  kind: reread
+  status: pass
+  method: "Compared both Show all passages with the custom member filter, useCanonicalTaskPage and the benchmark selection branches. Other sections were not reread."
+  details: "On the derived corpus a truncated names lookup also admits unknown counts to Show all after a selection."

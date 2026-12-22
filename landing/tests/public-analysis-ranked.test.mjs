@@ -1,4 +1,4 @@
-// See more's Ranked, Wall time per trial and Score per $100 tiles, and Per round's measures that read the measures part.
+// See more's Ranked, Median wall time per trial and Score per $100 tiles, and Per round's measures that read the measures part.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { tokens } from "../src/lib/public-benchmark/analysis.ts";
@@ -50,11 +50,81 @@ test("Reasoning tokens per round reads the measures part's round total, and a gr
   assert.ok(!barsOf(root, charts, "Ranked").last.series[0].data.some(/** Whether *bar* is the first group's. */ bar => bar.model === first), "nor in Ranked");
 });
 
-test("Wall time per trial draws each group's stored median as the app prints a duration, on a tile with no switch", /** Fails if wall time prints as a bare number, is read from another key, or the tile grows a one-button switch. */ async () => {
+test("a round total or median recorded on under half of a group's scored tasks draws no bar, and exactly half does", /** Fails if a total summed on 57 of 362 tasks stands beside totals summed on all of them, as on RandomBench on 2026-12-22. */ async () => {
+  const kept = fixture("public-measures-row.json");
+  const keys = ["reasoning_tokens", "wall_seconds"];
+  /** Every group scored on 362 tasks: the first group's reasoning tokens and wall time recorded on 57 of them, the second's on 181. */
+  const counted = index => {
+    const tasks = [57, 181][index] ?? 362;
+    /** *each* recorded on *tasks* tasks when it is one of *keys*, else on all of them. */
+    const on = each => ({ ...each, tasks: keys.includes(each.key) ? tasks : 362 });
+    return { scored: 362, rounds: kept.rounds.map(on), measures: kept.measures.map(on) };
+  };
+  const { root, charts } = await opened(listing(undefined, analysisContent(), counted));
+  const models = analysisContent().models.map(/** *each*'s name. */ each => each.model);
+  /** The models with a bar in *title*'s chart now. */
+  const barred = title => barsOf(root, charts, title).last.series[0].data.map(/** *bar*'s model. */ bar => bar.model);
+  measure(root, "Reasoning tokens").click();
+  measure(root, "Reasoning tokens", "Ranked").click();
+  for (const title of ["Per round", "Ranked", "Median wall time per trial"]) {
+    assert.equal(barred(title).length, 9, title);
+    assert.ok(!barred(title).includes(models[0]) && barred(title).includes(models[1]), `${title} leaves out the group on 57 tasks and keeps the one on 181`);
+  }
+  measure(root, "Input tokens", "Ranked").click();
+  assert.equal(barred("Ranked").length, 10, "a measure recorded on every task keeps every bar");
+});
+
+test("under All, a leaderboard total recorded on under half of a group's scored tasks draws no bar once its count arrives, and exactly half does", /** Fails if Cost, a token total or Score per $100 stands on 57 of 362 tasks, waits for a count to draw, or takes another group's count. */ async () => {
+  const kept = fixture("public-measures-row.json");
+  /** Every group scored on 362 tasks: the first group's usage recorded on 57 of them, the second's on 181. */
+  const counted = index => ({ scored: 362, rounds: kept.rounds.map(/** *each* on the group's tasks. */ each => ({ ...each, tasks: [57, 181][index] ?? 362 })) });
+  const parts = listing(/** A figure for every token split. */ index => ({ input_tokens_per_round: 900 + index, cached_tokens_per_round: 500 + index, output_tokens_per_round: 100 + index }), analysisContent(), counted);
+  const measures = parts.find(/** Whether *part* is the measures part. */ part => part.part === "measures");
+  measures.content.rows.reverse();
+  const { root, charts, view } = await opened(parts.filter(/** Whether *part* is not the measures part. */ part => part !== measures));
+  const [thin, half] = analysisContent().models.map(/** *each*'s name. */ each => each.model);
+  /** The models with a bar for *name* in *title*'s chart, pressing its button where the tile has a switch. */
+  const barred = (title, name) => {
+    if (name) measure(root, name, title).click();
+    return barsOf(root, charts, title).last.series[0].data.map(/** *bar*'s model. */ bar => bar.model);
+  };
+  const shown = [...["Cost", "Total tokens", "Input tokens", "Cached tokens", "Output tokens"].map(/** Per round's *name*. */ name => ["Per round", name]), ["Score per $100", null]];
+  for (const [title, name] of shown) assert.equal(barred(title, name).length, 10, `${title} ${name} draws every group before a count arrives`);
+  view.setParts(parts, true);
+  for (const [title, name] of shown) {
+    const models = barred(title, name);
+    assert.equal(models.length, 9, `${title} ${name}`);
+    assert.ok(!models.includes(thin) && models.includes(half), `${title} ${name} leaves out the group on 57 tasks and keeps the one on 181`);
+  }
+});
+
+test("two groups of one identity draw their leaderboard totals without a count, since the parts can list them in another order", /** Fails if one group's count hides the other's bar, as when a run holds the measures part while the leaderboard is rebuilt. */ async () => {
+  const kept = fixture("public-measures-row.json");
+  /** Every group scored on 362 tasks: the first and third groups' usage recorded on 57 of them. */
+  const counted = index => ({ scored: 362, rounds: kept.rounds.map(/** *each* on the group's tasks. */ each => ({ ...each, tasks: [57, 362, 57][index] ?? 362 })) });
+  const parts = listing(undefined, analysisContent(), counted);
+  /** The rows of the part named *name*. */
+  const rowsOf = name => parts.find(/** Whether *each* is *name*. */ each => each.part === name).content.rows;
+  for (const rows of [rowsOf("leaderboard"), rowsOf("measures")]) Object.assign(rows[1], { model: rows[0].model, harness: rows[0].harness, reasoning: rows[0].reasoning });
+  const measures = rowsOf("measures");
+  [measures[0], measures[1]] = [measures[1], measures[0]];
+  const { root, charts } = await opened(parts);
+  const [twin, , thin] = analysisContent().models.map(/** *each*'s name. */ each => each.model);
+  /** The models with a bar in *title*'s chart now. */
+  const barred = title => barsOf(root, charts, title).last.series[0].data.map(/** *bar*'s model. */ bar => bar.model);
+  for (const title of ["Per round", "Score per $100"]) {
+    assert.equal(barred(title).filter(/** Whether *model* is the shared one. */ model => model === twin).length, 2, `${title} draws both groups`);
+    assert.ok(!barred(title).includes(thin), `${title} still leaves out a group of its own identity on 57 tasks`);
+  }
+  measure(root, "Reasoning tokens").click();
+  assert.equal(barred("Per round").filter(/** Whether *model* is the shared one. */ model => model === twin).length, 1, "a total beside its own count follows it");
+});
+
+test("Median wall time per trial draws each group's stored median as the app prints a duration, on a tile with no switch", /** Fails if wall time prints as a bare number, is read from another key, or the tile grows a one-button switch. */ async () => {
   const { root, charts } = await opened();
-  const wallTile = tile(root, "Wall time per trial");
+  const wallTile = tile(root, "Median wall time per trial");
   assert.equal(wallTile.querySelector(".pairChips"), null, "one measure, no switch");
-  const series = barsOf(root, charts, "Wall time per trial").last.series[0];
+  const series = barsOf(root, charts, "Median wall time per trial").last.series[0];
   const seconds = storedMedian("wall_seconds");
   assert.deepEqual(values(series.data).slice(0, 2), [seconds, seconds * 2]);
   assert.equal(series.data[0].figures, `${formatDuration(seconds * 1000)} per trial`);

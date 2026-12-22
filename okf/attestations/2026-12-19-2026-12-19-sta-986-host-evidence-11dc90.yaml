@@ -1,0 +1,56 @@
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "agent9/sta-986"
+  at: "2026-12-19T12:58:43.679806Z"
+  kind: reread
+  status: pass
+  method: "Scoped check: read edited paragraphs (two-vm-gcp-batch.md lines 340-378, security-threat-model.md lines 620-642) against local_runner.py and gcp_batch/runner.py in this worktree. The rest of both notes was not re-read."
+  details: "STA-986: added sanitized Compose interpolation (local_runner.compose_interpolation_env), direct AR target discovery (_task_direct_ar_targets), host-owned O_NOFOLLOW/UID trial-root evidence readers (including hardened image_digests), and per-builder BuildKit pull_candidates reconciliation (_source_build_pull_plan)."
+- note: "okf/architectures/security-threat-model.md"
+  by: "agent9/sta-986"
+  at: "2026-12-19T12:58:43.679806Z"
+  kind: reread
+  status: pass
+  method: "Scoped check: read edited paragraphs (two-vm-gcp-batch.md lines 340-378, security-threat-model.md lines 620-642) against local_runner.py and gcp_batch/runner.py in this worktree. The rest of both notes was not re-read."
+  details: "STA-986: added sanitized Compose interpolation (local_runner.compose_interpolation_env), direct AR target discovery (_task_direct_ar_targets), host-owned O_NOFOLLOW/UID trial-root evidence readers (including hardened image_digests), and per-builder BuildKit pull_candidates reconciliation (_source_build_pull_plan)."
+- note: "okf/architectures/live-events.md"
+  by: "agent9/sta-986"
+  at: "2026-12-19T12:58:46.193827Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all four notes for compose_interpolation_env, _verifier_channel, _task_direct_ar, _host_owned_trial_files, _read_host_owned_evidence_text, _source_build_pull_plan, _lock_ar_refs, image_digests, and pull_candidates: zero hits. Bodies were not re-read."
+  details: "Dependency-only check: STA-986 adds additive local_runner/runner helpers and hardens image_digests without altering live-events, gateway routing, source-image approval, or worker-loop contracts."
+- note: "okf/architectures/platform-gateway.md"
+  by: "agent9/sta-986"
+  at: "2026-12-19T12:58:46.193827Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all four notes for compose_interpolation_env, _verifier_channel, _task_direct_ar, _host_owned_trial_files, _read_host_owned_evidence_text, _source_build_pull_plan, _lock_ar_refs, image_digests, and pull_candidates: zero hits. Bodies were not re-read."
+  details: "Dependency-only check: STA-986 adds additive local_runner/runner helpers and hardens image_digests without altering live-events, gateway routing, source-image approval, or worker-loop contracts."
+- note: "okf/architectures/source-image-approval.md"
+  by: "agent9/sta-986"
+  at: "2026-12-19T12:58:46.193827Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all four notes for compose_interpolation_env, _verifier_channel, _task_direct_ar, _host_owned_trial_files, _read_host_owned_evidence_text, _source_build_pull_plan, _lock_ar_refs, image_digests, and pull_candidates: zero hits. Bodies were not re-read."
+  details: "Dependency-only check: STA-986 adds additive local_runner/runner helpers and hardens image_digests without altering live-events, gateway routing, source-image approval, or worker-loop contracts."
+- note: "okf/runbooks/worker-loop.md"
+  by: "agent9/sta-986"
+  at: "2026-12-19T12:58:46.193827Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all four notes for compose_interpolation_env, _verifier_channel, _task_direct_ar, _host_owned_trial_files, _read_host_owned_evidence_text, _source_build_pull_plan, _lock_ar_refs, image_digests, and pull_candidates: zero hits. Bodies were not re-read."
+  details: "Dependency-only check: STA-986 adds additive local_runner/runner helpers and hardens image_digests without altering live-events, gateway routing, source-image approval, or worker-loop contracts."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "agent9/sta-986"
+  at: "2026-12-19T13:14:45.811032Z"
+  kind: reread
+  status: pass
+  method: "Scoped check: read edited paragraphs (two-vm-gcp-batch.md lines 355-375, security-threat-model.md lines 626-640) against runner.py after local-review fixes. The rest of both notes was not re-read."
+  details: "STA-986 local-review fixes: _task_direct_ar_targets now reads task.toml and docker-compose.yaml through _read_host_owned_evidence_text, and run_phase passes job_id to default image_digests."
+- note: "okf/architectures/security-threat-model.md"
+  by: "agent9/sta-986"
+  at: "2026-12-19T13:14:45.811032Z"
+  kind: reread
+  status: pass
+  method: "Scoped check: read edited paragraphs (two-vm-gcp-batch.md lines 355-375, security-threat-model.md lines 626-640) against runner.py after local-review fixes. The rest of both notes was not re-read."
+  details: "STA-986 local-review fixes: _task_direct_ar_targets now reads task.toml and docker-compose.yaml through _read_host_owned_evidence_text, and run_phase passes job_id to default image_digests."

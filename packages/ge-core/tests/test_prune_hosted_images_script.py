@@ -337,6 +337,7 @@ def test_current_and_previous_release_payloads_hold_plugin_run(
         "sha256:" + "a" * 64,
         "sha256:" + "b" * 64,
     }
+    assert "runtime" not in holds
 
 
 def test_deploy_prunes_only_with_the_previous_successful_payload(tmp_path) -> None:

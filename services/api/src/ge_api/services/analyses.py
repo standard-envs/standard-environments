@@ -5,7 +5,14 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import AsyncIterator, Callable, Iterable, Mapping, Sequence
+from collections.abc import (
+    AsyncIterator,
+    Callable,
+    Collection,
+    Iterable,
+    Mapping,
+    Sequence,
+)
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -42,7 +49,7 @@ from ge_api.services.bundle_stream import (
     store_streamed_bundle,
 )
 from ge_api.services.run_group_membership import credited_membership
-from ge_api.services.run_group_visibility import shared_analysis
+from ge_api.services.run_group_visibility import shared_analysis, shared_analysis_job
 from ge_api.services.run_groups import can_read_run_group
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_api.services.runs import viewer_owns
@@ -88,6 +95,7 @@ __all__ = [
     "iter_analysis_files",
     "list_analyses",
     "read_analysis_file",
+    "readable_history_jobs",
     "record_analysis_files",
     "resolve_target",
     "store_analysis",
@@ -210,6 +218,39 @@ def target_owner_only(
     return False
 
 
+async def readable_history_jobs(
+    session: AsyncSession, spec: AnalysisTargetSpec, principal: Principal
+) -> list[UUID]:
+    """Check history access without loading submissions or their relations."""
+    from ge_api.services.visibility import job_owned
+
+    ids = uuid_array(spec.job_ids)
+    shared = shared_job(
+        principal,
+        JobSubmission.job_id,
+        candidate_job_ids=sa.select(sa.func.unnest(ids)),
+    )
+    found = set(
+        await session.scalars(
+            sa.select(JobSubmission.job_id).where(
+                JobSubmission.kind == HARBOR_RUN_KIND,
+                JobSubmission.job_id == sa.any_(ids),
+                sa.or_(job_owned(principal), shared),
+            )
+        )
+    )
+    _require_jobs(spec, found)
+    await _check_trials(session, spec)
+    return list(spec.job_ids)
+
+
+def _require_jobs(spec: AnalysisTargetSpec, found: Collection[UUID]) -> None:
+    """Name the first unreadable or missing job in request order."""
+    missing = next((j for j in spec.job_ids if j not in found), None)
+    if missing is not None:
+        raise AnalysisTargetMissing(f"no job {missing}")
+
+
 async def resolve_target(
     session: AsyncSession,
     spec: AnalysisTargetSpec,
@@ -287,9 +328,7 @@ async def resolve_target(
         for job in jobs
         if viewer_owns(job, principal) or job.job_id in shared_ids
     }
-    missing = next((j for j in spec.job_ids if j not in found), None)
-    if missing is not None:
-        raise AnalysisTargetMissing(f"no job {missing}")
+    _require_jobs(spec, found)
     await _check_trials(session, spec)
     return [found[job_id] for job_id in spec.job_ids]
 
@@ -922,7 +961,7 @@ async def list_analyses(
                 .where(
                     AnalysisJob.analysis_id == Analysis.analysis_id,
                     JobSubmission.submitted_by.is_distinct_from(principal.user_id),
-                    ~shared_job(principal, JobSubmission.job_id),
+                    ~shared_analysis_job(principal, JobSubmission.job_id),
                 )
                 .exists()
             )

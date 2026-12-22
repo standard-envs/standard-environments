@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
+from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -33,8 +35,11 @@ from ge_api.services.evaluation_config_lineage import (
     FrozenCompaction,
     ModelParameters,
     frozen_settings,
+    load_job_team_seat_rows,
     self_hosted_route_facts,
+    team_seat_config_map,
 )
+from ge_cli_core.team import TEAM_HARNESS
 from ge_core.models.credential import (
     CredentialKind,
     CredentialProvider,
@@ -57,6 +62,15 @@ class EvaluationConfigBackfillReport:
     unresolved_reasons: dict[str, int] = field(default_factory=dict)
     last_trial_id: UUID | None = None
     page_exhausted: bool = True
+
+
+def _is_team_trial(trial: Trial) -> bool:
+    """Return True when *trial* or its payload names `team-harness`."""
+    if getattr(trial, "agent_name", None) == TEAM_HARNESS:
+        return True
+    payload = getattr(trial, "harbor_payload", None)
+    info = payload.get("agent_info") if isinstance(payload, Mapping) else None
+    return isinstance(info, Mapping) and info.get("name") == TEAM_HARNESS
 
 
 async def backfill_evaluation_configs(
@@ -137,6 +151,7 @@ async def backfill_evaluation_configs(
     source_job_ids: set[UUID] = set()
     route_facts: dict[UUID, tuple[str | None, ModelParameters | None]] = {}
     frozen_by_job: dict[UUID, FrozenCompaction | None] = {}
+    team_seats_by_job: dict[UUID, dict[str, dict[str, Any]]] = {}
     if job_ids:
         job_query = (
             sa.select(
@@ -250,6 +265,18 @@ async def backfill_evaluation_configs(
                 judge_providers_by_job[source_job_id] = provider
 
         route_facts = await self_hosted_route_facts(session, job_ids | source_job_ids)
+        team_agent_job_ids = {
+            lineage_by_job.get(trial.job_id, (None, None))[1] or trial.job_id
+            for trial in trials
+            if trial.job_id is not None and _is_team_trial(trial)
+        }
+        if team_agent_job_ids:
+            seat_rows = await load_job_team_seat_rows(session, team_agent_job_ids)
+            team_seats_by_job = {
+                seat_job_id: team_seat_config_map(rows)
+                for seat_job_id, rows in seat_rows.items()
+                if rows
+            }
 
     projected: list[UUID] = []
     unresolved: list[UUID] = []
@@ -368,6 +395,11 @@ async def backfill_evaluation_configs(
                     else False
                 ),
                 agent_uses_gateway_route=agent_job_id in route_facts,
+                team_seats=(
+                    team_seats_by_job.get(agent_job_id)
+                    if _is_team_trial(trial)
+                    else None
+                ),
             )
         except (TypeError, ValueError, OverflowError):
             document = UnrecordedReason.RECORD_UNREADABLE

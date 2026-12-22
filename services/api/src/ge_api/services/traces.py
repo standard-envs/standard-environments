@@ -12,7 +12,14 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import TraceFolder, TraceFolderShare, TraceGroup, TraceLane, User
+from ge_api.db.tables import (
+    TraceFolder,
+    TraceFolderShare,
+    TraceGroup,
+    TraceLane,
+    TraceRun,
+    User,
+)
 from ge_api.services.deleted_analysis_trees import remember_deleted_cas_roots
 from ge_api.services.live_changes import notify_trace_folder
 from ge_api.services.transcript_projection import run_read_in_projection_slot
@@ -36,16 +43,13 @@ class TraceDisplayTooLarge(Exception):
     """The ATIF exceeds the existing trial playback limits."""
 
 
-def _require_reader(principal: Principal) -> None:
-    """Refuse operators before querying any private trace records."""
-    if principal.is_admin:
-        raise TraceNotFound
-
-
 def _read_access(principal: Principal) -> sa.ColumnElement[bool]:
-    """Inherit folder access through ownership or one explicit recipient grant."""
+    """Operators can read their own folders but cannot use earlier shares."""
+    owned = TraceFolder.owner_id == principal.user_id
+    if principal.is_admin:
+        return owned
     return sa.or_(
-        TraceFolder.owner_id == principal.user_id,
+        owned,
         sa.select(TraceFolderShare.folder_id)
         .where(
             TraceFolderShare.folder_id == TraceFolder.folder_id,
@@ -58,8 +62,7 @@ def _read_access(principal: Principal) -> sa.ColumnElement[bool]:
 async def list_trace_folders(
     session: AsyncSession, principal: Principal
 ) -> list[TraceFolder]:
-    """List the caller's own and explicitly shared folders, once per folder."""
-    _require_reader(principal)
+    """List each folder the caller can read once."""
     return list(
         await session.scalars(
             sa.select(TraceFolder)
@@ -72,11 +75,7 @@ async def list_trace_folders(
 async def readable_trace_folders(
     session: AsyncSession, principal: Principal, folder_ids: set[UUID]
 ) -> set[UUID]:
-    """The folders among *folder_ids* the caller may read; an operator reads none."""
-    try:
-        _require_reader(principal)
-    except TraceNotFound:
-        return set()
+    """Return the requested folders visible to this subscriber."""
     return set(
         await session.scalars(
             sa.select(TraceFolder.folder_id).where(
@@ -86,11 +85,27 @@ async def readable_trace_folders(
     )
 
 
+async def readable_trace_runs(
+    session: AsyncSession, principal: Principal, run_ids: set[UUID]
+) -> set[UUID]:
+    """The live runs among *run_ids* whose workflow folder the caller may read."""
+    # Review, shown invalid: "return early for an admin, who can probe run ids here". An
+    # admin reads their own workflows (`_read_access`), so that would end their live run
+    # page, and a run they may not read is left out exactly as one that does not exist.
+    rows = await session.execute(
+        sa.select(TraceRun.run_id, TraceRun.workflow_id).where(
+            TraceRun.run_id.in_(run_ids)
+        )
+    )
+    workflows = {run_id: workflow_id for run_id, workflow_id in rows}
+    readable = await readable_trace_folders(session, principal, set(workflows.values()))
+    return {run for run, workflow in workflows.items() if workflow in readable}
+
+
 async def read_trace_folder(
     session: AsyncSession, principal: Principal, folder_id: UUID
 ) -> tuple[TraceFolder, list[TraceGroup]]:
     """Authorize the folder before reading its uploaded groups."""
-    _require_reader(principal)
     folder = await session.scalar(
         sa.select(TraceFolder).where(
             TraceFolder.folder_id == folder_id, _read_access(principal)
@@ -112,7 +127,6 @@ async def read_trace_group(
     session: AsyncSession, principal: Principal, group_id: UUID
 ) -> tuple[TraceGroup, list[TraceLane]]:
     """Authorize through the parent folder before reading the group's lanes."""
-    _require_reader(principal)
     group = await session.scalar(
         sa.select(TraceGroup)
         .join(TraceFolder, TraceFolder.folder_id == TraceGroup.folder_id)
@@ -137,7 +151,6 @@ async def read_trace_lane_display(
     lane_id: UUID,
 ) -> tuple[dict[str, Any], list[dict[str, Any]], int]:
     """Authorize the lane before a bounded, verified read of its masked ATIF."""
-    _require_reader(principal)
     lane = await session.scalar(
         sa.select(TraceLane)
         .join(TraceGroup, TraceGroup.group_id == TraceLane.group_id)
@@ -179,7 +192,6 @@ async def _owned_folder(
     session: AsyncSession, principal: Principal, folder_id: UUID
 ) -> TraceFolder:
     """Lock the owning folder before changing any of its grants or descendants."""
-    _require_reader(principal)
     folder = await session.scalar(
         sa.select(TraceFolder)
         .where(
@@ -194,15 +206,10 @@ async def _owned_folder(
     return folder
 
 
-def require_trace_actor(principal: Principal) -> None:
-    """Refuse operators before querying or mutating private trace records."""
-    _require_reader(principal)
-
-
 async def require_owned_folder(
     session: AsyncSession, principal: Principal, folder_id: UUID
 ) -> TraceFolder:
-    """Lock and return *folder_id* only when owned by non-operator *principal*."""
+    """Lock and return *folder_id* only when owned by *principal*."""
     return await _owned_folder(session, principal, folder_id)
 
 
@@ -210,7 +217,6 @@ async def get_or_create_trace_folder(
     session: AsyncSession, principal: Principal, name: str
 ) -> TraceFolder:
     """Get or idempotently create the caller's own trace folder named *name*."""
-    _require_reader(principal)
     await session.execute(
         pg_insert(TraceFolder)
         .values(owner_id=principal.user_id, name=name)
@@ -230,8 +236,7 @@ async def get_or_create_trace_folder(
 async def create_trace_folder(
     session: AsyncSession, principal: Principal, name: str
 ) -> TraceFolder:
-    """Create a private folder owned by the authenticated non-operator account."""
-    _require_reader(principal)
+    """Create a private folder owned by the authenticated account."""
     folder = TraceFolder(owner_id=principal.user_id, name=name)
     session.add(folder)
     await _flush_folder_name(session)
@@ -319,7 +324,6 @@ async def delete_trace_group(
     session: AsyncSession, principal: Principal, group_id: UUID
 ) -> None:
     """Lock folder, group and lanes before retaining roots and cascading a group."""
-    _require_reader(principal)
     folder_id = await session.scalar(
         sa.select(TraceGroup.folder_id)
         .join(TraceFolder, TraceFolder.folder_id == TraceGroup.folder_id)

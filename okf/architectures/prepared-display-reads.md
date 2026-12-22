@@ -11,6 +11,7 @@ sources:
   - "services/api/src/ge_api/services/display_limits.py"
   - "services/api/src/ge_api/services/display_purge.py"
   - "services/api/src/ge_api/services/trial_display.py"
+  - "packages/ge-cli-core/src/ge_cli_core/job_history.py"
   - "services/api/src/ge_api/services/trial_artifacts.py"
   - "services/api/src/ge_api/routers/trials.py"
   - "web/src/data/trial-stream.ts"
@@ -22,6 +23,7 @@ sources:
   - "services/api/migrations/versions/20261130_keep_display_transcripts.py"
   - "services/api/src/ge_api/db/tables/display_projections.py"
   - "services/api/src/ge_api/services/sync_reads.py"
+  - "web/src/components/read-intent-prefetch.tsx"
   - "web/src/data/prepared-display.ts"
   - "web/src/data/prepared-display-hooks.tsx"
   - "web/src/lib/zero-reads.tsx"
@@ -40,6 +42,13 @@ Task workspace reads reuse verified instruction, configuration and criteria from
 Postgres when the task digest, archive digest and projector version match. The API
 still evaluates current caller permissions and mutable workspace gates on every read.
 A cold workspace read can prepare and store content from the original bundle.
+
+On same-origin task and trial links with a UUID, moving the pointer over a link,
+focusing it or touching it warms the viewer’s reads. Scrolling rows past a still
+pointer does not. A swipe that begins on a link warms it at `touchstart`.
+Moving a finger across links starts no further reads. A task warms the workspace,
+a trial warms detail and root trajectory metadata, and both preload their display
+when Zero is available (STA-1294).
 
 Standalone trial detail adds a task navigation target only when the viewer can read
 the trial's exact task version (STA-885), and adds `readable_job_id` in the same
@@ -70,6 +79,8 @@ steps. A normal step fits one chunk; larger steps use ordered fragments, each no
 than 128 KiB of UTF-8. The browser requests eight chunks at a time and renders complete
 steps as they arrive. The root trajectory, retained step trajectories and each
 `team-harness` member's `agent/<member>/trajectory.json` use the same contract.
+The CLI, Git importer and playback reader share the path matcher. A retained
+root, step or member trajectory can identify an incomplete trial by itself.
 The artifact API pages local and stored catalogs by step or member. Each request
 checks visibility, selects at most 1,000 groups plus one lookahead by path digest
 and stats only the selected groups and first-page trial files. A step's files

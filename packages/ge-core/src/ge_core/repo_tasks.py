@@ -10,6 +10,7 @@ from pathlib import PurePosixPath
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from ge_cli_core.job_history import history_member, job_trials
 from ge_cli_core.repo_manifest import CommittedTasks, package_names
 from ge_core.github_app import TreeEntry
 from ge_core.layer_manifest import LayerEntry
@@ -42,6 +43,7 @@ class FolderFiles:
     files: tuple[TreeEntry, ...]
     evidence: TreeEntry | None
     skipped: tuple[str, ...] = ()
+    history: tuple[TreeEntry, ...] = ()
 
 
 def under(root: str, path: str) -> bool:
@@ -97,6 +99,19 @@ def task_folders(
     return found
 
 
+def history_folders(entries: Sequence[TreeEntry]) -> set[str]:
+    """Find recognized regular trial markers, even under a root named jobs."""
+    found = set()
+    for entry in entries:
+        if entry.kind != "blob" or entry.mode not in REGULAR_MODES:
+            continue
+        parts = entry.path.split("/")
+        for i, part in enumerate(parts):
+            if part == "jobs" and job_trials(["/".join(parts[i:])]):
+                found.add("/".join(parts[:i]))
+    return found
+
+
 def folder_files(
     entries: Sequence[TreeEntry],
     evidence: str,
@@ -106,6 +121,10 @@ def folder_files(
     """Split one folder's listing into the bundle's files, the gate result (kept out so
     re-running the gate makes no new version) and the links and submodules."""
     gate = None
+    history = []
+    jobs = job_trials(
+        e.path for e in entries if e.kind == "blob" and e.mode in REGULAR_MODES
+    )
     files = []
     skipped = []
     for entry in entries:
@@ -118,6 +137,14 @@ def folder_files(
         ):
             gate = entry
             continue
+        if entry.path.startswith("jobs/"):
+            if (
+                history_member(entry.path, jobs)
+                and entry.mode in REGULAR_MODES
+                and entry.kind == "blob"
+            ):
+                history.append(entry)
+            continue
         if package is not None:
             dest = package.package_path(entry.path)
             if dest is None:
@@ -127,7 +154,7 @@ def folder_files(
             skipped.append(entry.path)
         else:
             files.append(entry)
-    return FolderFiles(tuple(files), gate, tuple(skipped))
+    return FolderFiles(tuple(files), gate, tuple(skipped), tuple(history))
 
 
 class StorePointer(BaseModel):

@@ -8,7 +8,15 @@ digests are comparable across the two systems without translation.
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Callable, Iterable, Mapping, Sequence
+from collections.abc import (
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Iterable,
+    Mapping,
+    Sequence,
+)
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
@@ -69,6 +77,37 @@ class GenerationVerifiedStorage(Protocol):
         self, digest: str, *, expected_size: int, generation: int
     ) -> BinaryIO:
         """Verify one live generation, refusing replacement during the read."""
+        ...
+
+
+@runtime_checkable
+class InventoryStorage(GenerationVerifiedStorage, Protocol):
+    """An adapter supporting partial generation reads and scoped upload receipts."""
+
+    @property
+    def upload_attempts(self) -> int:
+        """Total attempts when a publication manages its own backoff."""
+        ...
+
+    def single_attempt(self) -> AbstractContextManager[None]:
+        """Delegate retries for this upload and tasks spawned in its context."""
+        ...
+
+    def is_transient(self, error: BaseException) -> bool:
+        """Identify transport failures eligible for a later attempt."""
+        ...
+
+    async def available_generations(
+        self, expected_sizes: Mapping[str, int]
+    ) -> dict[str, int]:
+        """Omit missing keys. Raise CorruptObject for wrong sizes. Propagate errors."""
+        ...
+
+    def upload_receipts(
+        self, record: Callable[[str, int], Awaitable[None]]
+    ) -> AbstractContextManager[None]:
+        """Await record(digest, full_size) even on reuse and propagate its errors.
+        Include tasks spawned within this context."""
         ...
 
 

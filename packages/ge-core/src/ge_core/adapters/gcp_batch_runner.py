@@ -54,6 +54,7 @@ from ge_core.gcp_batch.egress import canonical_image_name, sidecar_local_name
 from ge_core.gcp_batch.gpus import GpuUnavailable, gpu_of, gpu_requests
 from ge_core.gcp_batch.handle import (
     HANDLE_SCHEMA_VERSION,
+    TEAM_HANDLE_SCHEMA_VERSION,
     AdvanceTarget,
     GcpBatchHandle,
     PhaseRecord,
@@ -62,7 +63,7 @@ from ge_core.gcp_batch.handle import (
     secret_id_for,
     tree_location,
 )
-from ge_core.gcp_batch.machine_types import fit_to, launch_type
+from ge_core.gcp_batch.machine_types import fit_to, launch_type, launched_on
 from ge_core.gcp_batch.manifest import (
     AGENT_DISK_PEAK,
     BUILT_AT_LABEL,
@@ -121,6 +122,7 @@ from ge_core.gcp_batch.shape import (
     at_once_of,
     declared_task,
     grader_boot_disk_gb,
+    hosted_team_shape,
     measured_boot_disk_gb,
     parse_host_kernel_min,
     parse_kernel_version,
@@ -143,6 +145,7 @@ from ge_core.harbor.evidence import LOCAL_JOBS_SUBDIR, EvidenceCleanupResult
 from ge_core.harbor.guarded_environment import CONTAINER_CPUS_ENV, CONTAINER_MEMORY_ENV
 from ge_core.harbor.image_sources import EXECUTED_COMPOSE_FILE
 from ge_core.harbor.lane_reservation import LANE_RESERVATION_KEY
+from ge_core.harbor.team_contract import is_team_harness_contract
 from ge_core.harbor.team_environment import is_team_job_config, team_sizing_inputs
 from ge_core.layer_manifest import manifest_logical_bytes, read_layer_manifest
 from ge_core.metering.shapes import machine_shape
@@ -1322,6 +1325,48 @@ class GcpBatchRunner:
         config.pop("n_attempts", None)
         return config
 
+    def _phase_manifest(
+        self,
+        spec: JobSpec,
+        phase: BatchPhase,
+        config: dict[str, Any],
+        digests: list[str],
+        images: dict[str, str],
+        *,
+        regrade: _RegradeReference | None = None,
+    ) -> PhaseManifest:
+        """Project public agent data only onto the phase that runs the agent."""
+        assert self._task_cas is not None
+        agent = phase is BatchPhase.AGENT
+        team = spec.team_execution if agent else None
+        single = team is not None or (
+            regrade is None and is_team_job_config(spec.harbor_job_config)
+        )
+        return PhaseManifest(
+            schema_version=2 if team is not None else 1,
+            team_execution=team,
+            job_id=spec.job_id,
+            phase=phase,
+            harbor_job_config=config,
+            task_archive_digests=digests,
+            skill_overlay_digests=skill_reference_digests(config),
+            task_cas=self._task_cas,
+            tree_cas=self._task_cas,
+            source_output_digest=regrade.source_output_digest if regrade else None,
+            source_job_id=regrade.source_job_id if regrade else None,
+            source_trial_name=regrade.trial_name if regrade else None,
+            extra_env=dict(spec.extra_env),
+            images=images,
+            model_route=(
+                _MODEL_ROUTE.dump_python(spec.model_route, mode="json")
+                if agent and spec.model_route is not None
+                else None
+            ),
+            gateway_channel=config.get("gateway_channel"),
+            submitted_by=spec.submitted_by,
+            n_concurrent_trials=1 if single else self._n_concurrent_trials,
+        )
+
     def _job_request(
         self,
         job_id: UUID,
@@ -1671,6 +1716,8 @@ class GcpBatchRunner:
         self, typed: GcpBatchHandle, observer: PlacementObserver | None
     ) -> RunHandle:
         """Reserving -> Creating for the live phase; every insert is budget-checked."""
+        if typed.team_execution is not None:
+            raise GcpBatchRefused("hosted team execution is not enabled")
         clients = await self._c()
         s = self._placement_settings(typed)
         record = typed.live()
@@ -2805,6 +2852,9 @@ class GcpBatchRunner:
         if existing is not None:
             return self._run_handle(existing, RunStatus.RUNNING)
 
+        if spec.team_execution is not None or spec.team_roles is not None:
+            raise GcpBatchRefused("hosted team execution is not enabled")
+
         # The worker map enrolls new UUIDs. The rollout installs Terraform's
         # output in that map before controlled submission (ADR-0036).
         runner_service_account = s.canary_runner_service_accounts.get(spec.job_id)
@@ -2823,52 +2873,27 @@ class GcpBatchRunner:
             )
 
         digests = self._task_digests(spec.harbor_job_config)
-        team_job = is_team_job_config(spec.harbor_job_config)
-        graded_in_place = bool(kwargs.get(GRADED_IN_PLACE)) or team_job
+        graded_in_place = (
+            bool(kwargs.get(GRADED_IN_PLACE))
+            or is_team_job_config(spec.harbor_job_config)
+            or spec.team_execution is not None
+        )
         agent_config = self._agent_config(
             spec, digests, graded_in_place=graded_in_place
         )
         images = await self._launch_images(kwargs)
         # Refused before anything durable is written, so nothing needs cleaning.
         shape = await self._submit_shape(spec, digests, images, kwargs)
-        route = (
-            _MODEL_ROUTE.dump_python(spec.model_route, mode="json")
-            if spec.model_route is not None
-            else None
-        )
+        payload = SecretPayload.for_phase(spec, BatchPhase.AGENT)
         phases = [(BatchPhase.AGENT, agent_config)]
         if not graded_in_place:
             phases.append((BatchPhase.GRADER, self._grader_config(agent_config)))
         for phase, config in phases:
-            manifest = PhaseManifest(
-                job_id=spec.job_id,
-                phase=phase,
-                harbor_job_config=config,
-                task_archive_digests=digests,
-                skill_overlay_digests=skill_reference_digests(config),
-                task_cas=self._task_cas,
-                tree_cas=self._task_cas,
-                extra_env=dict(spec.extra_env),
-                images=dict(images),
-                # The regrade runs Harbor's NopAgent; the admitted route is the
-                # agent phase's to enforce and would refuse a config without it.
-                model_route=route if phase is BatchPhase.AGENT else None,
-                gateway_channel=config.get("gateway_channel"),
-                submitted_by=spec.submitted_by,
-                n_concurrent_trials=1 if team_job else self._n_concurrent_trials,
-            )
+            manifest = self._phase_manifest(spec, phase, config, digests, images)
             await self._write_named(
                 manifest_object(spec.job_id, phase), manifest.model_dump_json().encode()
             )
 
-        payload = SecretPayload(
-            credential=spec.credential,
-            judge_credential=spec.judge_credential,
-            litellm_key=spec.litellm_key,
-            gateway_runtime=spec.gateway_runtime,
-            judge_gateway_runtime=spec.judge_gateway_runtime,
-            task_secrets=spec.task_secrets,
-        )
         secret_id = secret_id_for(spec.job_id)
         await self._ensure_secret(
             secret_id,
@@ -2878,6 +2903,12 @@ class GcpBatchRunner:
         )
         # Deciding (KTD5): no Compute or Batch call yet; `status()` places it.
         typed = GcpBatchHandle(
+            schema_version=(
+                TEAM_HANDLE_SCHEMA_VERSION
+                if spec.team_execution is not None
+                else HANDLE_SCHEMA_VERSION
+            ),
+            team_execution=spec.team_execution,
             job_id=spec.job_id,
             project=s.project,
             region=s.region,
@@ -2943,24 +2974,10 @@ class GcpBatchRunner:
         shape = await self._submit_shape(
             spec, digests, images, kwargs, agent_runs=False
         )
-        manifest = PhaseManifest(
-            job_id=spec.job_id,
-            phase=BatchPhase.GRADER,
-            harbor_job_config=config,
-            task_archive_digests=digests,
-            skill_overlay_digests=skill_reference_digests(config),
-            task_cas=self._task_cas,
-            tree_cas=self._task_cas,
-            source_output_digest=regrade.source_output_digest,
-            source_job_id=regrade.source_job_id,
-            source_trial_name=regrade.trial_name,
-            extra_env=dict(spec.extra_env),
-            images=images,
-            model_route=None,
-            gateway_channel=config.get("gateway_channel"),
-            submitted_by=spec.submitted_by,
-            n_concurrent_trials=self._n_concurrent_trials,
+        manifest = self._phase_manifest(
+            spec, BatchPhase.GRADER, config, digests, images, regrade=regrade
         )
+        payload = SecretPayload.for_phase(spec, BatchPhase.GRADER)
         secret_id = secret_id_for(spec.job_id)
         typed = GcpBatchHandle(
             job_id=spec.job_id,
@@ -3004,13 +3021,6 @@ class GcpBatchRunner:
         await self._write_named(
             manifest_object(spec.job_id, BatchPhase.GRADER),
             manifest.model_dump_json().encode(),
-        )
-        payload = SecretPayload(
-            judge_credential=spec.judge_credential,
-            litellm_key=spec.litellm_key,
-            gateway_runtime=spec.gateway_runtime,
-            judge_gateway_runtime=spec.judge_gateway_runtime,
-            task_secrets=spec.task_secrets,
         )
         await self._ensure_secret(
             secret_id,
@@ -3183,6 +3193,8 @@ class GcpBatchRunner:
         """The handle's VM type, boot image, disk, provisioning and run limits, one
         rule for a fresh run and a regrade; a task the estate cannot hold is refused."""
         s = self._settings
+        if is_team_harness_contract(spec.team_execution) and kwargs.get("gpus"):
+            raise GcpBatchRefused("hosted team demand cannot be fitted to a GPU shape")
         machine_type, requested, gpu_shapes = self._shapes(kwargs)
         # The type the agent asks for first, a regrade's grader-only child having none.
         own_type = gpu_shapes.get("agent", [machine_type])[0] if agent_runs else None
@@ -3246,7 +3258,7 @@ class GcpBatchRunner:
             need=replace(
                 derived.agent_need,
                 boot_disk_gb=boot_disk_gb,
-                own_type=own_type,
+                own_type=derived.agent_need.own_type or own_type,
                 own_gpu_types=own_gpu_types,
                 floor=named_gpu or derived.agent_need.floor,
             ),
@@ -3268,8 +3280,21 @@ class GcpBatchRunner:
 
         A task needing more than Batch or the estate allows is refused here."""
         clients = await self._c()
+        team = (
+            spec.team_execution
+            if is_team_harness_contract(spec.team_execution)
+            else None
+        )
         if clients.tree_cas is None:
+            if team is not None:
+                raise GcpBatchRefused("hosted team sizing requires task files")
             return _DerivedShape(read=False)
+        if team is not None and (
+            not agent_runs
+            or digests != [team.task_digest]
+            or trial_count(spec.harbor_job_config) != 1
+        ):
+            raise GcpBatchRefused("hosted team sizing requires one matching trial")
         s = self._settings
         declared = DeclaredTask()
         read = True
@@ -3280,21 +3305,31 @@ class GcpBatchRunner:
         host_kernel_min: str | None = None
         for digest in digests:
             try:
-                files = await _read_task_files(clients.tree_cas, digest, agent_runs)
-                # A TOML or UTF-8 fault is a ValueError too, and keeps the default.
+                files = await _read_task_files(
+                    clients.tree_cas, digest, agent_runs, strict=team is not None
+                )
                 task = (
                     declared_task(files["task.toml"]) if "task.toml" in files else None
                 )
                 if task is not None and agent_runs:
                     # Parsing a worst-case admitted Compose takes about a second, so it
                     # runs off the loop the worker dispatches on.
-                    task = await asyncio.to_thread(_with_compose, task, files)
+                    task = await asyncio.to_thread(
+                        _with_compose, task, files, strict=team is not None
+                    )
             except InvalidHostKernelMin as exc:
                 raise GcpBatchRefused(str(exc)) from exc
-            except (FileNotFoundError, ValueError):
+            except (FileNotFoundError, ValueError) as exc:
+                if team is not None:
+                    raise GcpBatchRefused("hosted team task unreadable") from exc
                 logger.warning("task %s unreadable; default VM shape kept", digest)
                 read = False
                 continue
+            if team is not None:
+                if task is None:
+                    raise GcpBatchRefused("hosted team sizing requires task.toml")
+                declared = task
+                break
             if task is not None:
                 host_kernel_min = _max_kernel_min(host_kernel_min, task.host_kernel_min)
                 declared = DeclaredTask(
@@ -3323,6 +3358,42 @@ class GcpBatchRunner:
         base = _cpu_machine_type(kwargs) or s.machine_type
         # A CPU type the launch names is also the floor: tasks raise it, never lower it.
         floor = _cpu_machine_type(kwargs) if _job_named_machine_type(kwargs) else None
+        if team is not None:
+            image_bytes, images_read = await _image_sizes(
+                clients, images, require_reader=True
+            )
+            if not images_read:
+                raise GcpBatchRefused("hosted team image size unavailable")
+            try:
+                sized = hosted_team_shape(
+                    declared,
+                    team,
+                    machine_type=floor or s.machine_type,
+                    named=floor is not None,
+                    gpu=bool(gpu_phases)
+                    or (_job_named_machine_type(kwargs) and floor is None),
+                    image_bytes=image_bytes,
+                    disk_floor=int(kwargs.get("disk_gb") or s.boot_disk_gb),
+                    disk_cap=s.boot_disk_gb_max,
+                    seconds_floor=s.max_run_seconds,
+                    short_ceiling=provisioning_model == "FLEX_START",
+                    multipliers=spec.harbor_job_config,
+                )
+            except ValueError as exc:
+                raise GcpBatchRefused(str(exc)) from None
+            placement = kwargs.get("placement_machine_type")
+            fitted = (
+                launched_on(sized.need, placement) if placement else sized.machine_type
+            )
+            if fitted is None:
+                raise GcpBatchRefused(f"hosted team does not fit on {placement}")
+            return _DerivedShape(
+                machine_type=fitted,
+                boot_disk_gb=sized.need.boot_disk_gb,
+                run_seconds={BatchPhase.AGENT.value: sized.seconds},
+                agent_need=sized.need,
+                host_kernel_min=declared.host_kernel_min,
+            )
         team_job = is_team_job_config(spec.harbor_job_config)
         in_place = bool(kwargs.get(GRADED_IN_PLACE)) or team_job
         trials = trial_count(spec.harbor_job_config)
@@ -3428,21 +3499,8 @@ class GcpBatchRunner:
                 limits = ContainerLimits(cpus=cpus, memory_mib=memory_mib)
         # A named type counts as sized too, so fallbacks and group shapes must hold it.
         machine = agent if agent != base or floor else None
-        image_bytes = 0
-        # One remote behind several local aliases (`frozen_images`) is stored once.
-        # Shared base layers count per image: that only adds disk, and a refusal waits
-        # for `boot_disk_gb_max` (500 GB); the largest set measured is 72 GiB, f7b5d84f.
-        for reference in sorted(set(images.values())):
-            counter = getattr(clients.images, "compressed_bytes_for", None)
-            try:
-                size = await counter(reference) if counter else 0
-            except Exception:  # noqa: BLE001 -- an unreadable size keeps the default disk
-                logger.warning("image size of %s unreadable", reference)
-                read = False
-                continue
-            # A registry that cannot say (a timeout, a non-200) leaves the disk a guess.
-            read = read and size is not None
-            image_bytes += size or 0
+        image_bytes, images_read = await _image_sizes(clients, images)
+        read = read and images_read
         # The configured type, not a named GPU one, sets the ceiling: no job names an A3
         # type (0 of 8,168) and the longest task declares 24 h (checked 2026-10-29).
         short = provisioning_model == "FLEX_START" or (
@@ -4422,15 +4480,15 @@ class GcpBatchRunner:
             typed = await self.read_typed_handle(job_id)
             if typed is None and external_ref:
                 typed = await self._adopt_fallback_pending(
-                    _refuse_newer(GcpBatchHandle.model_validate_json(external_ref))
+                    _parse_handle(external_ref, "external_ref")
                 )
         except GcpBatchRefused:
             logger.warning("gcpbatch handle for %s cannot be probed", job_id)
             return RuntimeState.UNKNOWN  # a newer schema than this worker's
-        except ValueError as exc:
+        except ValueError:
             # A malformed handle is never "absent": relaunching over a live job
             # would be worse than an unknown probe.
-            logger.warning("gcpbatch handle for %s is malformed: %s", job_id, exc)
+            logger.warning("gcpbatch handle for %s is malformed", job_id)
             return RuntimeState.UNKNOWN
         if typed is None:
             return RuntimeState.INACTIVE
@@ -4870,11 +4928,33 @@ class _SizedSiblingObserver:
 _ENVIRONMENT_COMPOSE = f"environment/{EXECUTED_COMPOSE_FILE}"
 
 
+async def _image_sizes(
+    clients: GcpBatchClients, images: Mapping[str, str], *, require_reader: bool = False
+) -> tuple[int, bool]:
+    """Sum distinct compressed images and report whether each size was read."""
+    read = True
+    image_bytes = 0
+    counter = getattr(clients.images, "compressed_bytes_for", None)
+    if not counter:
+        return 0, not images or not require_reader
+    # Aliases share one remote image. Different images count shared layers separately.
+    for reference in sorted(set(images.values())):
+        try:
+            size = await counter(reference)
+        except Exception:  # noqa: BLE001 -- an unreadable size keeps the default disk
+            logger.warning("image size of %s unreadable", reference)
+            read = False
+            continue
+        # A registry that cannot say (a timeout, a non-200) leaves the disk a guess.
+        read = read and size is not None
+        image_bytes += size or 0
+    return image_bytes, read
+
+
 async def _read_task_files(
-    storage: Any, digest: str, compose: bool
+    storage: Any, digest: str, compose: bool, *, strict: bool
 ) -> dict[str, bytes]:
-    """task.toml, and with *compose* the environment Compose beside it; a Compose that
-    cannot be read leaves task.toml alone."""
+    """Read task.toml and optional Compose, propagating errors in strict mode."""
     if not compose:
         return await read_bundle_files(storage, digest, ["task.toml"])
     try:
@@ -4882,6 +4962,8 @@ async def _read_task_files(
             storage, digest, ["task.toml", _ENVIRONMENT_COMPOSE]
         )
     except (FileNotFoundError, ValueError):
+        if strict:
+            raise
         logger.warning("task %s Compose unreadable; task.toml only", digest)
         return await read_bundle_files(storage, digest, ["task.toml"])
 
@@ -4893,9 +4975,10 @@ def _skipped_limit(service: str, field: str) -> None:
     )
 
 
-def _with_compose(task: DeclaredTask, files: Mapping[str, bytes]) -> DeclaredTask:
-    """*task* with its environment Compose's limits summed by `compose_demand`; an
-    unlimited sidecar adds none, and an unreadable file changes nothing."""
+def _with_compose(
+    task: DeclaredTask, files: Mapping[str, bytes], *, strict: bool = False
+) -> DeclaredTask:
+    """Sum declared Compose limits, requiring a complete count in strict mode."""
     if (data := files.get(_ENVIRONMENT_COMPOSE)) is None:
         return task
     try:
@@ -4905,9 +4988,11 @@ def _with_compose(task: DeclaredTask, files: Mapping[str, bytes]) -> DeclaredTas
             task.task_cpus,
             task.task_memory_mib,
             unlimited=(0.0, 0),
-            unreadable=_skipped_limit,
+            unreadable=None if strict else _skipped_limit,
         )
-    except (ValueError, OverflowError):
+    except (ValueError, OverflowError) as exc:
+        if strict:
+            raise ValueError("environment Compose sizes unreadable") from exc
         logger.warning("environment Compose sizes unreadable; task.toml sizes kept")
         return task
     return replace(task, compose_cpus=cpus, compose_memory_mib=memory)
@@ -5329,34 +5414,30 @@ def _subnetwork_path(name: str | None, region: str) -> str | None:
 def _parse_handle(raw: str, source: str) -> GcpBatchHandle:
     """Refuse a newer schema before validation; a malformed handle is never 'absent'."""
     try:
-        version = json.loads(raw).get("schema_version", 1)
-    except (ValueError, AttributeError) as exc:
-        raise GcpBatchRefused(f"{source} is not a gcpbatch handle") from exc
-    if isinstance(version, int) and version > HANDLE_SCHEMA_VERSION:
+        data = json.loads(raw)
+        version = data.get("schema_version", 1)
+    except (ValueError, AttributeError):
+        raise GcpBatchRefused(f"{source} is not a gcpbatch handle") from None
+    reader = (
+        TEAM_HANDLE_SCHEMA_VERSION
+        if data.get("team_execution") is not None
+        else HANDLE_SCHEMA_VERSION
+    )
+    if isinstance(version, int) and version > reader:
         raise GcpBatchRefused(
             f"gcpbatch handle schema_version {version} is newer than this "
-            f"worker's {HANDLE_SCHEMA_VERSION}; upgrade the worker"
+            f"worker's {reader}; upgrade the worker"
         )
     try:
-        return _refuse_newer(GcpBatchHandle.model_validate_json(raw))
-    except ValueError as exc:
-        raise GcpBatchRefused(f"{source} is not a readable gcpbatch handle") from exc
+        return GcpBatchHandle.model_validate_json(raw)
+    except ValueError:
+        raise GcpBatchRefused(f"{source} is not a readable gcpbatch handle") from None
 
 
 def _look_job_name(typed: GcpBatchHandle) -> str | None:
     """The job a look reads: the live record's, or None before the phase has a job
     or once the handle has ended."""
     return None if typed.terminal_status is not None else typed.live().job_name
-
-
-def _refuse_newer(typed: GcpBatchHandle) -> GcpBatchHandle:
-    """KTD13: a handle this code does not understand is refused, never rewritten."""
-    if typed.schema_version > HANDLE_SCHEMA_VERSION:
-        raise GcpBatchRefused(
-            f"gcpbatch handle schema_version {typed.schema_version} is newer than "
-            f"this worker's {HANDLE_SCHEMA_VERSION}; upgrade the worker"
-        )
-    return typed
 
 
 def _live_job_name(typed: GcpBatchHandle) -> str:

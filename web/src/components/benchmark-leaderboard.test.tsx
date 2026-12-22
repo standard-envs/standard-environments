@@ -107,7 +107,7 @@ describe("BenchmarkLeaderboard", () => {
   it("lets lab viewers save their own dataset model groups while public setup stays read-only", /** Verify the dataset audience contract through the real leaderboard. */ async () => {
     const user = userEvent.setup();
     identityStore.setIdentity(identityStore.PRESETS.lab);
-    localStorage.setItem(`ge.leaderboard-grouping:${identityStore.PRESETS.lab.userId}:dataset:${APEX_AGENTS.id}`, "models");
+    localStorage.setItem(`ge.leaderboard-grouping:${identityStore.PRESETS.lab.userId}:dataset:${APEX_AGENTS.id}`, JSON.stringify({ mode: "models", opening: JSON.stringify([null, null]) }));
     const settings: modelGroupsApi.ModelGroupSettings = {
       version: "v1", groups: [], task_ids: [], archived: false, editable: true, unavailable: false, task_count: 1,
       tasks: [{ task_id: AGENCY_BENCH.id, task_name: "Visible task", org: "ge", versions: [1] }],

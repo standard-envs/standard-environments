@@ -9,7 +9,7 @@ tags:
   - job-submission
   - trial-execution
   - temporal
-timestamp: "2026-10-12T11:52:40.731656+00:00"
+timestamp: "2026-12-22"
 status: stable
 sources:
   - resource: "services/api/migrations/versions/20261127_score_cost_authority.py"
@@ -19,6 +19,7 @@ sources:
   - resource: "packages/ge-core/src/ge_core/runner_build_events.py"
   - resource: "services/worker/src/ge_worker/runner_build_events.py"
   - resource: "services/worker/src/ge_worker/launch_needs.py"
+  - resource: "services/worker/tests/test_hosted_team_launch_need.py"
   - resource: "services/worker/tests/test_job_workflow_continue_decisions.py"
   - resource: "services/orchestrator/src/ge_orchestrator/runner_build_events.py"
   - resource: "services/orchestrator/src/ge_orchestrator/runner_build_executor.py"
@@ -242,7 +243,7 @@ publisher, watcher and cost estimate moved from `ge_worker` into ge-core in
 ticket 414 because a batch VM runs only ge-core (installed per job since
 2026-09-23; see below). Which
 projector folds a harness's log into steps is one `HarnessLiveProfile` row per
-runnable harness (`ge_core.native_projection_registry`;
+runnable harness (`ge_cli_core.native_projection_registry`, in standardenvs-core since STA-1137;
 `test_every_runnable_harness_has_a_live_profile` fails on a missing row) rather
 than a growing if-chain: Codex reads its rollout JSONL tree with
 `agent/codex.txt` (exec JSONL) as the declared fallback; goose, claude-code
@@ -710,6 +711,15 @@ and launches on it, so the disk its group's fit counted is the disk it gets, eve
 sibling raised the task's peak. Both read only the runs of the job's own
 account (`submitted_by`, the account the launch is metered to), so one account's runs
 never resize another's.
+
+For [hosted team sizing](../architectures/two-vm-gcp-batch.md#hosted-team-sizing),
+`launch_needs.launch_spec` accepts the same explicit operator descriptor
+at preflight and launch. Neither path loads a team binding from a job row yet.
+With that descriptor, one trial contributes one VM. Its kept need uses the
+sized CPU host as its floor, even when that host matches the configured type.
+Quota fit and the Batch shape calculation both use `launched_on` to fit that
+host to a group decision. The disk travels with the need. Remote team
+execution remains disabled.
 
 Since 2026-11-16 (#1898) that fit prices each sibling at its own launch. The
 runner's `launch_need(spec)` runs `submit`'s own shape rule and returns a
@@ -2130,10 +2140,10 @@ MCP tool names are matched on the same unpacked calls as tool mix (`_entries`), 
 stored no MCP servers (trial 43437e1f called 4 servers from its scripts and stored none).
 Codex has a `CODE_MODE_MCP` row: its MCP servers are known only for a trace that ran
 `exec`, since an older Codex trace calls MCP tools top-level under bare names (a sampled
-2026-10 trial's `clock__curr_time`) that name no server. Its `mcp_calls` stays unknown
-even then: a script's counts are call sites, and 74 of 200 sampled scripts that call an
-MCP tool also loop (`files.map(...)` runs one call site once per file). Its
-`mcp_servers_used` is reported. No other argument text is kept. OpenCode MCP calls stay unattributed: OpenCode joins
+2026-10 trial's `clock__curr_time`) that name no server. Since 2026-12-22 (STA-1232) its
+`tool_calls` and `mcp_calls` count each call a script writes once, as Tools called does: a
+floor where the script loops, as 74 of 200 sampled scripts that call an MCP tool do
+(`files.map(...)` runs one written call once per file). No other argument text is kept. OpenCode MCP calls stay unattributed: OpenCode joins
 server and tool with a single `_`.
 In a sample of 8 prod traces per harness, Codex recorded no tool failure (all 4,899
 calls had status `completed`), Grok Build had no per-turn tokens or timestamps, and no

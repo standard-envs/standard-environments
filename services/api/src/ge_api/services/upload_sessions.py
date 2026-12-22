@@ -18,6 +18,7 @@ import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
+    JobSubmission,
     Task,
     UploadSession,
     UploadSessionFile,
@@ -26,6 +27,7 @@ from ge_api.db.tables import (
 )
 from ge_api.db.tables.uploads import UploadSessionKind
 from ge_api.schemas import (
+    HistoryImportRead,
     UploadSessionCreate,
     UploadSessionRead,
     UploadTargetPage,
@@ -61,7 +63,8 @@ from ge_api.services.trace_upload_finalize import (
     iter_bounded_utf8_lines as _iter_bounded_utf8_lines,  # noqa: F401
 )
 from ge_api.services.upload_secrets import check_upload_secrets, member_scan
-from ge_cli_core.secret_scan import task_toml_refusal
+from ge_cli_core.scrubber import scrub
+from ge_cli_core.secret_scan import name_matters, task_toml_refusal
 from ge_cli_core.trace_layout import (
     TraceLayoutError,
     validate_trace_group_paths,
@@ -71,6 +74,7 @@ from ge_core.bundle import (
     MAX_BUNDLE_ENTRIES,
     LegacyTarballBundle,
     bundle_entries,
+    task_reference_digest,
 )
 from ge_core.layer_manifest import (
     CONTENT_TYPE,
@@ -125,12 +129,11 @@ class UploadForbidden(PermissionError):
 
 
 def _require_kind_access(principal: Principal, kind: str) -> None:
-    """Enforce `Contributor` for task uploads and non-operator access for traces."""
+    """Allow signed-in users to upload traces and require `Contributor` for tasks."""
     if kind == UploadSessionKind.TRACE_GROUP:
         # Review (PR 3446), declined: Role.LAB access to private trace uploads is
         # required by STA-172/STA-280, and durable per-owner byte/group quotas
         # require a measured incident under Code rule 12 (cf. PR 2340 below).
-        trace_service.require_trace_actor(principal)
         return
     if not principal_has_any_role(principal, (Role.CONTRIBUTOR,)):
         raise UploadForbidden(
@@ -180,6 +183,11 @@ async def open_session(
             raise UploadRefused(str(exc)) from exc
     if is_trace and body.folder_id is not None:
         await trace_service.require_owned_folder(session, principal, body.folder_id)
+    historical: set[tuple[str, int]] = set()
+    if body.history_task_id is not None:
+        target = await _history_target(session, principal, body.history_task_id)
+        jobs = {scrub(ref.path.split("/")[1]) for ref in body.files}
+        historical = await _history_files(session, storage, principal, target, jobs)
     now = datetime.now(UTC)
     owned = (
         set()
@@ -236,6 +244,7 @@ async def open_session(
     row = UploadSession(
         owner_id=principal.user_id,
         kind=UploadSessionKind(body.kind),
+        history_task_id=body.history_task_id,
         task_name=body.task,
         folder_name=body.folder,
         folder_id=body.folder_id,
@@ -259,6 +268,12 @@ async def open_session(
         )
         for ordinal, ref in enumerate(body.files)
     ]
+    if body.history_task_id is not None:
+        seen = historical.copy()
+        for file in files:
+            key = (file.digest, file.size)
+            file.needed = key not in seen
+            seen.add(key)
     session.add_all(files)
     await session.commit()
     await _clear_staged(storage, replaced)
@@ -309,6 +324,13 @@ def _check_files(body: UploadSessionCreate) -> None:
             f"bundle lists more than {MAX_TREE_ENTRIES} entries with its folders"
         )
     if body.kind == UploadSessionKind.TRACE_GROUP:
+        return
+    if body.history_task_id is not None:
+        from ge_cli_core.job_history import history_member, job_trials
+
+        jobs = job_trials(paths)
+        if not jobs or any(not history_member(path, jobs) for path in paths):
+            raise UploadRefused("history requires files under a Harbor job")
         return
     toml = next((ref for ref in body.files if ref.path == "task.toml"), None)
     if toml is None:
@@ -488,7 +510,7 @@ async def finalize(
     session_id: UUID,
     *,
     key_prefix: str,
-) -> IngestResult | TraceUploadResult:
+) -> IngestResult | TraceUploadResult | HistoryImportRead:
     """Verify and publish listed files, then index a task or create a trace group."""
     peek = await session.scalar(
         sa.select(UploadSession).where(
@@ -505,6 +527,8 @@ async def finalize(
     is_trace = peek.kind == UploadSessionKind.TRACE_GROUP
     if peek.finalized_at is not None:
         row = await _owned_session(session, principal, session_id)
+        if row.history_summary is not None:
+            return HistoryImportRead(history_summary=row.history_summary, created=False)
         if is_trace:
             return await _finalized_trace_group(session, row)
         return await _indexed(session, row)
@@ -535,6 +559,8 @@ async def finalize(
                 finalized_lookup=_finalized_trace_group,
             )
         row = await _owned_session(session, principal, session_id)
+        if row.history_summary is not None:
+            return HistoryImportRead(history_summary=row.history_summary, created=False)
         if row.finalized_at is not None:
             return await _indexed(session, row)
         return await _finalize(session, storage, principal, row, key_prefix)
@@ -666,13 +692,92 @@ async def _read_and_publish_files(
     return staged, flagged
 
 
+async def _history_files(
+    session: AsyncSession,
+    storage: ObjectStorage,
+    principal: Principal,
+    target: Task,
+    jobs: set[str],
+) -> set[tuple[str, int]]:
+    """Offer reuse only for evidence retained by this owner in the same family."""
+    outputs = await session.scalars(
+        sa.select(JobSubmission.output_dir)
+        .join(Task, Task.task_id == JobSubmission.task_id)
+        .where(
+            JobSubmission.submitted_by == principal.user_id,
+            JobSubmission.purged_at.is_(None),
+            JobSubmission.imported_history.is_not(None),
+            JobSubmission.imported_history["job"].astext.in_(jobs),
+            Task.org == target.org,
+            Task.name == target.name,
+        )
+    )
+    files: set[tuple[str, int]] = set()
+    for output in outputs:
+        if output and (digest := task_reference_digest(output)):
+            try:
+                entries = await bundle_entries(storage, digest)
+            except (LegacyTarballBundle, LayerManifestError, FileNotFoundError):
+                continue
+            files.update(
+                (e.digest, e.size) for e in entries if e.digest and e.size is not None
+            )
+    return files
+
+
+async def _history_target(
+    session: AsyncSession, principal: Principal, task_id: UUID
+) -> Task:
+    """Only the contributor can attach private history to a task family."""
+    task = await session.get(Task, task_id)
+    if task is None or task.contributor_id != principal.user_id:
+        raise UploadRefused("history requires an owned task")
+    return task
+
+
+async def _publish_history_files(
+    storage: ObjectStorage,
+    row: UploadSession,
+    files: list[UploadSessionFile],
+    scans: Callable[[str, int], MemberScan],
+) -> tuple[dict[str, str], set[str]]:
+    """Publish once per blob. Share verdicts only where the name has no effect."""
+    first: dict[tuple[str, int], UploadSessionFile] = {}
+    shared: dict[tuple[str, int], str] = {}
+    representatives: dict[str, str] = {}
+    aliases = []
+    for file in files:
+        key = (file.digest, file.size)
+        representative = (
+            file.path if name_matters(file.path) else shared.setdefault(key, file.path)
+        )
+        representatives[file.path] = representative
+        if key not in first:
+            first[key] = file
+        elif representative == file.path:
+            aliases.append(file)
+    # Only the first occurrence can be staged. Its aliases can read CAS
+    # as soon as that occurrence has been published.
+    staged, flagged = await _read_and_publish_files(
+        storage, row, list(first.values()), scans
+    )
+    if aliases:
+        _, additional = await _read_and_publish_files(storage, row, aliases, scans)
+        flagged.update(additional)
+    return staged, {
+        path
+        for path, representative in representatives.items()
+        if representative in flagged
+    }
+
+
 async def _finalize(
     session: AsyncSession,
     storage: ObjectStorage,
     principal: Principal,
     row: UploadSession,
     key_prefix: str,
-) -> IngestResult:
+) -> IngestResult | HistoryImportRead:
     """Verify, publish, check and index an open session's files, then mark it done."""
     files = list(
         await session.scalars(
@@ -682,6 +787,27 @@ async def _finalize(
         )
     )
     scans = member_scan(key_prefix, row.allow)
+    if row.history_task_id is not None:
+        from ge_api.services.task_history import import_history
+        from ge_api.services.upload_secrets import check_entry_secrets
+
+        task = await _history_target(session, principal, row.history_task_id)
+        staged, flagged = await _publish_history_files(storage, row, files, scans)
+        entries = _layer_entries(files)
+        await check_entry_secrets(
+            storage,
+            entries,
+            flagged,
+            row.allow,
+            # Like Git imports, retain private native sessions as opaque archives.
+            archives=False,
+        )
+        counts = await import_history(session, storage, principal, task, entries)
+        row.history_summary = counts
+        row.finalized_at = datetime.now(UTC)
+        await session.commit()
+        await _drop_staged(storage, staged)
+        return HistoryImportRead(history_summary=counts, created=True)
     staged, flagged = await _read_and_publish_files(storage, row, files, scans)
     entries = _layer_entries(files)
     manifest = await storage.put_bytes(

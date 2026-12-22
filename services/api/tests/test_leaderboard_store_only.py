@@ -22,6 +22,7 @@ from ge_api.services import (
 )
 from ge_api.services.leaderboard_groups import UNKNOWN_PARTITION
 from ge_api.services.leaderboard_scoring import BenchmarkRevisionNotFound
+from ge_core.ports.identity import Principal, Role
 
 BENCHMARK, GROUP = uuid4(), uuid4()
 OWNER = ("benchmark", BENCHMARK)
@@ -201,6 +202,101 @@ def _covered_row() -> SimpleNamespace:
     )
     row.page_trial_ids = None
     return row
+
+
+@pytest.mark.parametrize(
+    "source", ["model", "standard", "summary", "dataset", "rounds"]
+)
+async def test_stored_task_check_scopes_public_history_to_its_benchmark(
+    monkeypatch, source
+):
+    """A public benchmark includes approved older versions in coverage. Datasets
+    still require direct visibility for each covered task."""
+    viewer = Principal(user_id="reader", role=Role.CONTRIBUTOR)
+    benchmark = SimpleNamespace(benchmark_id=BENCHMARK, archived_at=None)
+    row = _covered_row()
+    row.task_ids = [uuid4()]
+    row.group_id, row.board_id = GROUP, uuid4()
+    row.group_summary = {}
+    session = SimpleNamespace(
+        scalar=AsyncMock(return_value=True),
+        execute=AsyncMock(return_value=SimpleNamespace(all=lambda: [row])),
+    )
+    for check in ("viewer_reads_all", "viewer_sees_no_extra_run", "trial_set_readable"):
+        monkeypatch.setattr(stored_leaderboard, check, AsyncMock(return_value=True))
+    listing = SimpleNamespace(definitions=AsyncMock(return_value=[]))
+    monkeypatch.setattr(stored_leaderboard, "benchmark_owner", lambda b: listing)
+    monkeypatch.setattr(stored_leaderboard, "saved_groups", lambda _: [row])
+    if source == "summary":
+        assert (
+            await stored_leaderboard.stored_groups_summary(session, benchmark, viewer)
+            is None
+        )
+    elif source == "standard":
+        monkeypatch.setattr(
+            stored_leaderboard,
+            "_flagged_row",
+            AsyncMock(return_value=(row, (False, False))),
+        )
+        assert (
+            await stored_leaderboard.stored_leaderboard_page(
+                session,
+                benchmark,
+                viewer,
+                revision=None,
+                group_id=GROUP,
+                partition_id=None,
+                sort=(),
+                offset=0,
+                limit=50,
+            )
+            is None
+        )
+    elif source == "rounds":
+        assert not await stored_leaderboard.viewer_may_read_stored_page(
+            session, viewer, benchmark, stored_leaderboard.coverage_of(row)
+        )
+    else:
+        assert not await leaderboard_model_groups.reads_stored_setup(
+            session, viewer, None if source == "dataset" else benchmark, row
+        )
+    session.scalar.assert_awaited_once()
+    statement = session.scalar.await_args.args[0].compile(dialect=postgresql.dialect())
+    sql = str(statement)
+    assert "tasks.task_id = ANY" in sql
+    if source in {"dataset", "rounds"}:
+        assert "held_version" not in sql
+        return
+    assert BENCHMARK in statement.params.values()
+    assert "AND NOT (tasks.case_key IS NULL AND NOT (EXISTS" in sql
+    history = sql.split("tasks.case_key IS NULL", 1)[1]
+    assert history.count(".generated_origin =") == 2
+    assert "held_version.org = tasks.org AND held_version.name = tasks.name" in history
+    assert "held_version.version > tasks.version" in sql
+    assert "held_version.digest = custom_benchmark_tasks.task_digest" in sql
+    assert "custom_benchmarks.archived_at IS NULL" in history
+    assert "custom_benchmarks.deletion_started_at IS NULL" in history
+
+
+async def test_model_setup_rechecks_task_coverage_on_withdrawal_and_recovery(
+    monkeypatch,
+):
+    """A prior answer cannot mask loss or restoration of access on the next read."""
+    viewer = Principal(user_id="reader", role=Role.CONTRIBUTOR)
+    benchmark = SimpleNamespace(benchmark_id=BENCHMARK)
+    row = _covered_row()
+    row.task_ids = [uuid4()]
+    session = SimpleNamespace(scalar=AsyncMock(side_effect=[False, True, False]))
+    for check in ("viewer_reads_all", "viewer_sees_no_extra_run"):
+        monkeypatch.setattr(stored_leaderboard, check, AsyncMock(return_value=True))
+    for readable in (True, False, True):
+        assert (
+            await leaderboard_model_groups.reads_stored_setup(
+                session, viewer, benchmark, row
+            )
+            is readable
+        )
+    assert session.scalar.await_count == 3
 
 
 def _group_row(
@@ -393,8 +489,9 @@ async def test_a_rebuild_after_the_default_read_routes_an_excluded_viewer_live(
 
     asked = []
 
-    async def may_read(session, principal, benchmark, coverage):
+    async def may_read(session, principal, benchmark, coverage, *, include_history):
         """The viewer may read the first page, not the new one covering *hidden*."""
+        assert include_history
         asked.append(coverage.task_ids)
         return hidden not in coverage.task_ids
 

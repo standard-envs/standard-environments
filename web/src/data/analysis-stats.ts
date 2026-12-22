@@ -1,5 +1,6 @@
 import { configurationKey, type ExecutionMetrics } from "./observability";
 import { passes as verdict } from "./runs-client";
+import { coversHalf } from "@/components/analyze-board/board-model";
 import { effortLabel } from "@/lib/effort-label";
 import { displayModelName } from "@/lib/self-hosted";
 
@@ -30,19 +31,21 @@ export interface Estimate { mean: number | null; sd: number | null; se: number |
 /** One configuration's attempts on one task, with pass@k and pass^k at the configuration's common k. */
 export interface TaskSummary {
   configuration: string; taskId: string; taskName: string | null; runs: number; passes: number; meanReward: number | null; sdReward: number | null;
-  k: number; passAtK: number | null; passHatK: number | null; systemFailures: number; agentFailures: number; ungraded: number; regrades: number; retried: number;
+  k: number; passAtK: number | null; passHatK: number | null; systemFailures: number; gradingFailures: number; agentFailures: number; ungraded: number; regrades: number; retried: number;
   rewardMeans: Record<string, number | null>;
 }
 
-/** One configuration across its rounds: per-round pass rate and mean reward with intervals, and pass@k/pass^k over tasks. */
+/** One configuration: pass@1, pass@k, pass^k and mean reward over its scored tasks, and `passRate` and `reward` over
+ *  rounds on the `roundTasks` every round ran, empty when those are under half of the scored ones. */
 export interface ConfigurationSummary {
-  configuration: string; tasks: number; runs: number; passRate: Estimate; reward: Estimate; k: number;
-  passAt1: number | null; passAtK: number | null; passHatK: number | null; systemFailures: number; agentFailures: number; ungraded: number; regrades: number; retried: number;
+  configuration: string; tasks: number; scoredTasks: number; runs: number; meanReward: number | null; roundTasks: number; passRate: Estimate; reward: Estimate; k: number;
+  passAt1: number | null; passAtK: number | null; passHatK: number | null; systemFailures: number; gradingFailures: number; agentFailures: number; ungraded: number; regrades: number; retried: number;
 }
 
-/** Candidate minus baseline on the tasks both ran, by Welch's t over rounds. */
+/** Candidate minus baseline: each delta over every task both have a counted run on, and `passRate` and `reward` by
+ *  Welch's t over rounds on the `roundTasks` every round of both ran, empty when those are under half of the shared ones. */
 export interface Comparison {
-  baseline: string; candidate: string; sharedTasks: number; passRate: Difference; reward: Difference;
+  baseline: string; candidate: string; sharedTasks: number; passRateDelta: number | null; rewardDelta: number | null; roundTasks: number; passRate: Difference; reward: Difference;
 }
 export interface Difference { delta: number | null; se: number | null; df: number | null; low: number | null; high: number | null; excludesZero: boolean | null }
 
@@ -128,29 +131,53 @@ export function passHatK(n: number, c: number, k: number): number {
 }
 
 /** An attempt's role in the statistics: counted with its reward, or left out with a reason. */
-type Role = { kind: "counted"; reward: number; solved: boolean | null } | { kind: "system" | "ungraded" | "regrade" | "retried" };
+type Role = { kind: "counted"; reward: number; solved: boolean | null } | { kind: "system" | "grader" | "ungraded" | "retried" };
 function roleOf(e: ExecutionMetrics): Role {
-  if (e.detail?.graded_trial_of) return { kind: "regrade" };
   // A slot a later retry replaced counts once, by its current attempt.
   if (e.lineage?.is_current === false) return { kind: "retried" };
-  if (e.outcome === "failed") return e.detail?.failure_class === "system" ? { kind: "system" } : { kind: "counted", reward: 0, solved: false };
+  // A regrade counts by its own outcome: past the replaced attempts above, the board's list (`authoritative_trial` in
+  // trial_policy.py) holds no grade a complete regrade replaced, so nothing here picks between two grades of a run.
+  // Review finding (a partly graded regrade counts beside its scored original) does not hold: a board lists a scored trial only
+  // with a complete grade from a succeeded job, which is what replaces the original, and a failed or void regrade never counts.
+  if (e.outcome === "failed") {
+    const failure = e.detail?.failure_class;
+    // A void trial records no failed attempt, and the boards count it in no rate.
+    if (failure === null) return { kind: "ungraded" };
+    // Review finding (a failed row with no failure_class scores 0) does not hold: when the API sends none, `failureOf` in
+    // run-observability.ts fills in the job's class, else the agent's, so the field is never missing here.
+    // Review finding (a failed regrade of class `agent` scores 0 beside its original) does not hold: a board lists only trials,
+    // `graded_trial_of` needs the job's `retry_of_trial_id`, and `class_of_failure` then returns only system or grader.
+    return failure === "system" || failure === "grader" ? { kind: failure } : { kind: "counted", reward: 0, solved: false };
+  }
   if (e.outcome === "scored" && e.reward != null) return { kind: "counted", reward: e.reward, solved: e.solved ?? null };
   return { kind: "ungraded" };
+}
+
+/** Two attempts by board row, then by the board's order, in which a regrade and a retry keep the place of the run they
+ *  stand for; one the order leaves out comes after its row's rest, and 0 is two such attempts of one row. */
+function sampleOrder(x: ExecutionMetrics, y: ExecutionMetrics): number {
+  // Rows that differ only in a setting the configuration leaves out, such as an agent option, share it; each has its own places.
+  const row = (x.detail?.sample_list ?? "").localeCompare(y.detail?.sample_list ?? "");
+  const [a, b] = [x.detail?.sample_place ?? Infinity, y.detail?.sample_place ?? Infinity];
+  return row || (a === b ? 0 : a - b);
 }
 
 /** Each counted attempt with its round: one per run group and repeat ordinal, so several run groups of one
  *  configuration are successive rounds; with no recorded ordinal, the attempt's order among its task's attempts. */
 function rounds(executions: readonly ExecutionMetrics[]): { e: ExecutionMetrics; reward: number; solved: boolean | null; round: string }[] {
-  const seen = new Map<string, number>();
+  const places = new Map<string, Map<string, number>>();
   return [...executions]
-    .sort((x, y) => (x.started_at ?? "").localeCompare(y.started_at ?? ""))
+    .sort((x, y) => sampleOrder(x, y) || (x.started_at ?? "").localeCompare(y.started_at ?? ""))
     .flatMap((e) => {
-      // A regrade or a replaced attempt shares its slot with another row, so it takes no place of its own;
-      // any other attempt keeps its place, so leaving it out cannot shift the next.
+      // A replaced attempt takes no place, and a run takes one however many of its grades are listed;
+      // an attempt left out of the rates keeps its place, so it cannot shift the next.
       const role = roleOf(e);
-      if (role.kind === "regrade" || role.kind === "retried") return [];
-      const order = seen.get(e.task_id) ?? 0;
-      seen.set(e.task_id, order + 1);
+      if (role.kind === "retried") return [];
+      const runs = places.get(e.task_id) ?? places.set(e.task_id, new Map()).get(e.task_id)!;
+      // Review finding (key by `execution_id`, as two rows can share a trial id) does not hold: a listed trial's
+      // `execution_id` is its trial id (run-observability.ts), so either key gives the same places.
+      const run = e.detail?.graded_trial_of ?? e.trial_id ?? e.execution_id;
+      const order = runs.get(run) ?? runs.set(run, runs.size).get(run)!;
       if (role.kind !== "counted") return [];
       const ordinal = e.lineage?.sample_ordinal;
       return [{ e, reward: role.reward, solved: role.solved, round: ordinal != null ? `${e.lineage!.run_group_id}:${ordinal}` : `:${order}` }];
@@ -184,16 +211,16 @@ function completeTasks(executions: readonly ExecutionMetrics[], tasks?: Readonly
 function perRound(executions: readonly ExecutionMetrics[], passLine: number, tasks?: ReadonlySet<string>) {
   const common = completeTasks(executions, tasks);
   const values = byRound(executions, common).filter((rs) => rs.length);
-  return { passRates: values.map((rs) => rs.filter((r) => passed(r.reward, r.solved, passLine)).length / rs.length), rewards: values.map((rs) => mean(rs.map((r) => r.reward))!) };
+  return { tasks: common.size, passRates: values.map((rs) => rs.filter((r) => passed(r.reward, r.solved, passLine)).length / rs.length), rewards: values.map((rs) => mean(rs.map((r) => r.reward))!) };
 }
 
 /** Per-task, per-configuration and pairwise statistics for the given executions. `labels` names each
- *  configuration key; system failures, ungraded attempts and regrades are counted but left out of rates. */
+ *  configuration key; system and grading failures and ungraded attempts are counted but left out of rates. */
 export function summarize(executions: readonly ExecutionMetrics[], passLine = DEFAULT_PASS_LINE, labels: ReadonlyMap<string, string> = new Map(),
   gradings: readonly ExecutionMetrics[] = []) {
   const name = (key: string) => labels.get(key) ?? key;
   const configurations = groupBy(executions, configurationKey);
-  const tasks: TaskSummary[] = [], summaries: ConfigurationSummary[] = [];
+  const tasks: TaskSummary[] = [], summaries: ConfigurationSummary[] = [], sides: Side[] = [];
   for (const [key, own] of configurations) {
     const byTask = groupBy(own, (e) => e.task_id);
     const counted = [...byTask.values()].map((rows) => rounds(rows));
@@ -207,19 +234,23 @@ export function summarize(executions: readonly ExecutionMetrics[], passLine = DE
         configuration: name(key), taskId, taskName: rows.find((e) => e.task_name)?.task_name ?? null, runs: rs.length, passes,
         meanReward: mean(rs.map((r) => r.reward)), sdReward: sd(rs.map((r) => r.reward)), k: common,
         passAtK: rs.length && common ? passAtK(rs.length, passes, common) : null, passHatK: rs.length && common ? passHatK(rs.length, passes, common) : null,
-        systemFailures: count(rows, "system"), agentFailures: rows.filter((e) => e.outcome === "failed" && roleOf(e).kind === "counted").length,
-        ungraded: count(rows, "ungraded"), regrades: count(rows, "regrade"), retried: count(rows, "retried"),
+        systemFailures: count(rows, "system"), gradingFailures: count(rows, "grader"), agentFailures: rows.filter((e) => e.outcome === "failed" && roleOf(e).kind === "counted").length,
+        ungraded: count(rows, "ungraded"), regrades: rows.filter((e) => e.detail?.graded_trial_of).length, retried: count(rows, "retried"),
         rewardMeans: Object.fromEntries(keys.map((d) => [d, mean(rows.filter((e) => roleOf(e).kind === "counted").flatMap((e) => (e.rewards?.[d] != null ? [e.rewards[d]!] : [])))])),
       };
     });
     tasks.push(...taskRows);
     const scored = taskRows.filter((t) => t.runs > 0);
-    const { passRates, rewards } = perRound(own, passLine);
+    sides.push({ configuration: name(key), rows: own, scored: new Map(scored.map((t) => [t.taskId, t])) });
+    const { tasks: roundTasks, passRates, rewards } = perRound(own, passLine);
+    /** The estimate over rounds, with its count of rounds alone when their tasks are under half of the scored ones. */
+    const overRounds = (values: readonly number[]) => (coversHalf(roundTasks, scored.length) ? estimate(values) : { ...estimate([]), n: values.length });
     summaries.push({
-      configuration: name(key), tasks: byTask.size, runs: scored.reduce((s, t) => s + t.runs, 0), passRate: estimate(passRates), reward: estimate(rewards), k: common,
+      configuration: name(key), tasks: byTask.size, scoredTasks: scored.length, runs: scored.reduce((s, t) => s + t.runs, 0), meanReward: mean(scored.map((t) => t.meanReward!)),
+      roundTasks, passRate: overRounds(passRates), reward: overRounds(rewards), k: common,
       passAt1: mean(scored.map((t) => t.passes / t.runs)), passAtK: mean(scored.flatMap((t) => (t.passAtK != null ? [t.passAtK] : []))),
       passHatK: mean(scored.flatMap((t) => (t.passHatK != null ? [t.passHatK] : []))),
-      systemFailures: taskRows.reduce((s, t) => s + t.systemFailures, 0), agentFailures: taskRows.reduce((s, t) => s + t.agentFailures, 0),
+      systemFailures: taskRows.reduce((s, t) => s + t.systemFailures, 0), gradingFailures: taskRows.reduce((s, t) => s + t.gradingFailures, 0), agentFailures: taskRows.reduce((s, t) => s + t.agentFailures, 0),
       ungraded: taskRows.reduce((s, t) => s + t.ungraded, 0), regrades: taskRows.reduce((s, t) => s + t.regrades, 0),
       retried: taskRows.reduce((s, t) => s + t.retried, 0),
     });
@@ -227,7 +258,7 @@ export function summarize(executions: readonly ExecutionMetrics[], passLine = DE
   // Another judge's gradings join the configuration of the run they grade: repeat judgings, never rates.
   const judged = new Map([...configurations].map(([key, own]) => [key, [...own]]));
   for (const [key, rows] of gradingsByConfiguration(executions, gradings)) (judged.get(key) ?? judged.set(key, []).get(key)!).push(...rows);
-  return { tasks, configurations: summaries, comparisons: compareAll(configurations, passLine, name), judge: judgeConsistency(judged, passLine, name) };
+  return { tasks, configurations: summaries, comparisons: compareAll(sides, passLine), judge: judgeConsistency(judged, passLine, name) };
 }
 
 /** The configuration a row counts under: the run whose trial it grades when it grades one of `executions`, else its own. */
@@ -330,23 +361,27 @@ function judgeConsistency(configurations: ReadonlyMap<string, ExecutionMetrics[]
   });
 }
 
-/** Candidate − baseline for one pair, over the tasks complete in every round on both sides. */
-export function compare(baseline: readonly ExecutionMetrics[], candidate: readonly ExecutionMetrics[], passLine = DEFAULT_PASS_LINE) {
-  const ran = (rows: readonly ExecutionMetrics[]) => new Set(rounds(rows).map((r) => r.e.task_id));
-  const [a, b] = [ran(baseline), ran(candidate)];
-  const shared = new Set([...a].filter((task) => b.has(task)));
+/** One configuration in a comparison: its attempts, and its summary of each task with a counted run. */
+interface Side { configuration: string; rows: readonly ExecutionMetrics[]; scored: ReadonlyMap<string, TaskSummary> }
+
+/** Candidate − baseline for one pair: task by task over every shared task, and over rounds on those complete on both sides. */
+function compare(baseline: Side, candidate: Side, passLine: number): Comparison {
+  const shared = new Set([...baseline.scored.keys()].filter((task) => candidate.scored.has(task)));
+  /** The mean over the shared tasks of candidate − baseline in one task figure. */
+  const delta = (of: (t: TaskSummary) => number) => mean([...shared].map((task) => of(candidate.scored.get(task)!) - of(baseline.scored.get(task)!)));
   // One task set, complete on both sides, so the comparison cannot pit one side's easy task against the other's hard one.
-  const [onA, onB] = [completeTasks(baseline, shared), completeTasks(candidate, shared)];
+  const [onA, onB] = [completeTasks(baseline.rows, shared), completeTasks(candidate.rows, shared)];
   const common = new Set([...onA].filter((task) => onB.has(task)));
-  const [x, y] = [perRound(baseline, passLine, common), perRound(candidate, passLine, common)];
-  return { sharedTasks: common.size, passRate: welch(x.passRates, y.passRates), reward: welch(x.rewards, y.rewards) };
+  const [x, y] = [perRound(baseline.rows, passLine, common), perRound(candidate.rows, passLine, common)];
+  /** Welch's difference over rounds, empty when their tasks are under half of the shared ones. */
+  const overRounds = (a: readonly number[], b: readonly number[]) => (coversHalf(common.size, shared.size) ? welch(a, b) : welch([], []));
+  return {
+    baseline: baseline.configuration, candidate: candidate.configuration, sharedTasks: shared.size, passRateDelta: delta((t) => t.passes / t.runs), rewardDelta: delta((t) => t.meanReward!),
+    roundTasks: common.size, passRate: overRounds(x.passRates, y.passRates), reward: overRounds(x.rewards, y.rewards),
+  };
 }
 
-/** Every pair of configurations, in first-seen order, with at least one task complete on both sides. */
-function compareAll(configurations: ReadonlyMap<string, ExecutionMetrics[]>, passLine: number, name: (key: string) => string): Comparison[] {
-  const keys = [...configurations.keys()];
-  return keys.flatMap((a, at) => keys.slice(at + 1).flatMap((b) => {
-    const result = compare(configurations.get(a)!, configurations.get(b)!, passLine);
-    return result.sharedTasks ? [{ baseline: name(a), candidate: name(b), ...result }] : [];
-  }));
+/** Every pair of configurations, in first-seen order, that share a task with a counted run. */
+function compareAll(sides: readonly Side[], passLine: number): Comparison[] {
+  return sides.flatMap((a, at) => sides.slice(at + 1).map((b) => compare(a, b, passLine)).filter((c) => c.sharedTasks));
 }

@@ -121,9 +121,15 @@ async def verify_carried_generations(
     session_scope: SessionScope,
     expected_sizes: Mapping[str, int],
     carried_digests: frozenset[str],
+    *,
+    observed: Mapping[str, int] | None = None,
 ) -> bool:
     """Use exact live metadata for proven generations and verify the misses."""
-    generations = await storage.object_generations(expected_sizes)
+    generations = (
+        dict(observed)
+        if observed is not None
+        else await storage.object_generations(expected_sizes)
+    )
     if generations is None:
         return False
     namespace = storage.generation_namespace

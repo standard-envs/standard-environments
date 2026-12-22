@@ -66,6 +66,8 @@ context targets bind to the guide that explains them, and `DOCS_TARGETS` names t
 Since STA-700 the Runs guide remains in the reader without a site-wide Runs target:
 it describes the benchmark Runs tab and task runs, and trial reveals fall back to Evaluations.
 The Runs guide describes how browser history restores the benchmark tab and run group named in the address.
+Since STA-1236 its `runs-comparison-verdict` paragraph says how a comparison's verdict is decided and why its interval agrees with it.
+It also explains when comparison verdicts update in an open Runs tab or Analyze issue list.
 Quickstart, Review and Retry and rerun direct readers to those scoped surfaces.
 Read a trial and Retry and rerun explain the replacement workbench action and its access recheck.
 The Workbench guide explains when a batched rubric with separate evidence files needs a CLI judge and why its source stays read-only.
@@ -83,7 +85,17 @@ The Custom benchmarks guide explains how Community search and filters narrow pub
 The Benchmarks guide describes the stale-score notice and its precedence over the updating notice.
 The Analyze guide covers model group editing in Metrics and custom SE Analyze, including
 dataset audiences, exact model selection and the Standard results shown when model statistics are unavailable.
+Its `analyze-metrics-lineup` and `analyze-metrics-p` paragraphs (STA-1233) cover the lineup before a viewer chooses and a board with no complete round; [`analyze-board.md`](analyze-board.md#reading-a-board) states the rules.
+The Analyze and Custom benchmarks guides describe Create model group on the Standard group bar, including who is offered it, and say the form it opens scrolls into view (STA-1285).
+The Analyze guide's `analyze-cost-p` and `analyze-time-p` paragraphs also say which tasks the two reward scatters' dots, frontier and Cost per 0.1 reward use (STA-1223).
+The Analyze guide also says which measures the Sector card's bars take as a median and which as a mean, and why Where the time goes shows means (STA-1224).
+The Analyze guide also says which failed attempts raise the agent failure rate, that Trial outcomes splits failures into agent, grading and system (STA-1222), and how each figure treats an attempt a retry replaced (STA-1226).
+The `analyze-standard-lineup` paragraph (STA-1229) explains when the lineup can change while trial details load, which row Task QA receives by default and how it checks a new selection.
 The Analyze guide also says an attempt whose agent window overlaps sibling attempts throughout can have calls left unplaced even with a session header (STA-940).
+Since STA-1231 its `analyze-outcome-p` paragraph says what a Rasch ability bar measures, and `analyze-significance-p` says a gap's interval and its detectable gap are widened to match the Holm-adjusted p.
+Its `analyze-metrics-narrow` paragraph (STA-1278) says how a chart narrower than 480 px, as on a phone, is laid out.
+Its `analyze-metrics-hidden-tasks` paragraph (STA-1039) says how a task you cannot see is named and lists when a published benchmark names an earlier version of its task instead.
+Its `analyze-metrics-shared` paragraph (STA-1034-P2) says which selections of a published, live custom benchmark show one shared board to every signed-in reader, the owner included, what that board counts, that a selection with no shared board reads with the reader's own access, that the board updates by itself only where the reader's own access already lets it and otherwise on reload, and that after unpublishing or archiving the next read uses the reader's own access; `test_docs_seed_content.py` checks those predicates.
 The Task format guide covers API downloads by version UUID and distinguishes errors before streaming
 from interrupted downloads. It directs clients to verify the gzip trailer before extracting (STA-775).
 STA-958 adds the prepaid download and retry instructions to Task format, Harnesses, MCP,
@@ -112,18 +124,29 @@ through a saved key with an optional model and reasoning level, `env` prints a
 placeholder instead of the key unless `--reveal-key` is given, `exec` sets the key in
 the child's environment only, and `trial` follows a hosted trial's steps and exits 1
 unless it completes. The command table lists all three.
+The workflow tracing section covers connecting a project (verifying the address,
+key and workflow against `GET /workflows/{workflow_id}` before writing), the
+user-held key, status (including how to correct an invalid API address), off, the detached hook,
+named runs, seats, lanes and ending a run.
+It lists the credentials the uploader masks, the symlink rules and how
+to sign back in. It covers resumed sessions, retries and which session pauses
+when a batch is malformed or a step is too large.
 The API keys guide's CLI example prints the signed-in user ID. The Credentials
 guide says each role can list its own keys while contributors and admins can
 create them. The Harnesses guide says init updates a supported manifest or
 creates `se.toml`, while pull requires a new destination that can be validated
 and pushed.
-The Custom benchmarks guide's See more entry says that under a picked term a tile hides only when none of its measures has figures, and otherwise the tile says so in one line (2026-12-04, STA-334).
+The Custom benchmarks guide's See more entry says that under a picked term a tile hides only when none of its measures has figures, and otherwise the tile says so in one line (2026-12-04, STA-334). It also says that on a thin term every tile but By task draws nothing (2026-12-22, STA-1235).
 The Custom benchmarks guide's public-site paragraph says the Benchmarks page keeps the rows it has received in the visitor's browser so a return visit to a benchmark's results draws them from that copy at once and then brings them up to date from the live results, and loads as before when a browser cannot keep them (2026-12-11, STA-461).
 The Read a trial guide's failure table explains when provider rejections and exhausted
 budgets count as zero and names the current one-machine Harbor grading gap (STA-345).
 Its budget evidence paragraph names readable Batch sidecars, the source-trial, task-digest
 and artifact-manifest checks, and the checked grader-only regrade case.
 The Benchmarks and Custom benchmarks guides say where the Library and Community counts sit, and the Benchmarks, Custom benchmarks and Analyze guides describe each detail page's back arrow and where it returns to (2026-12-03, STA-291).
+The half rule (2026-12-22, STA-1218) is stated in full once per guide: in the Analyze guide's `analyze-metrics-half-rule` paragraph, which its other blocks name, and in the Custom benchmarks guide's See more entry.
+The Analyze guide's `analyze-metrics-export` paragraph lists the files Export CSV downloads and which attempts their summaries leave out (STA-1228).
+The `analyze-metrics-export-figures` paragraph after it says which tasks each summary figure rests on, when the figures over rounds are empty, and what sets k (STA-1299).
+The Analyze guide's `analyze-behaviour-p` paragraph says what Tool calls and MCP calls count, when two spellings of an MCP server share a row in Tools called, which measures a board that mixes harnesses leaves out, and that Tool mix keeps the lineup's order there (STA-1232).
 The Campaigns guide explains when an expired pledge quote is checked again,
 that the quote includes the token bound plus one request fee for each trial and
 that model calls inside a trial sit outside that bound, that an older pledge
@@ -134,6 +157,7 @@ Its rules table has a Tasks added later row: a task added to a Community benchma
 campaigns at the end of the board, and a removed or reordered one stays where it was (2026-11-25).
 Reading the board explains where Refresh appears and how it updates saved standings
 or retries a failed read on a completed campaign.
+It also explains that spectators see the live board without participant details.
 The Run setup guide's who-pays row
 for a saved key says a gateway launch includes the token bound plus a request
 fee once for each trial when that key's catalog price has one, and that model
@@ -154,10 +178,14 @@ says what the builder's `task_times` reports and lists every run it leaves out o
 Its opening sentence (STA-89) says opening the chat starts the agent, and that the agent
 does not start when the builder is off, when its credential is no longer available, or
 when the conversation owner or credential owner is inactive, which the page shows.
-Its Agent traces section (`tasks-agent-traces`, STA-284) says the trace-to-skill switch decides
-who sees it and that admins and devs never do. It also says what a group row and each status
+Its Agent traces section (`tasks-agent-traces`) explains that every role can upload
+to its own folders and that admins and devs can read only their own folders.
+The folder instructions cover deletion of live runs, background file cleanup and the folders kept after account deletion.
+It also says what a group row and each status
 show, that live updates refresh folder groups when a group is uploaded or deleted, and how the
-group page plays the lead lane or a picked lane. Its upload paragraph (`tasks-agent-traces-upload-p`,
+group page plays the lead lane or a picked lane, shows a step's thinking and a call's whole input,
+and loads no image from the thinking, as Read a trial's Transcript row says of a transcript.
+Its upload paragraph (`tasks-agent-traces-upload-p`,
 2026-12-05, STA-284-DROP) documents the upload drop zone's Target folder (owned folders only,
 New folder… / New folder name, blank-name refusal), optional Trace label, Choose trace files /
 Choose trace folder buttons, supported trace layouts, credential-filename, token-bearing
@@ -170,12 +198,29 @@ fails, and shows a `curl` request that creates a folder with an SE key (2026-12-
 Its conversion paragraph (`tasks-agent-traces-conversion-p`, STA-283) explains offline
 per-lane conversion, D4 credential masking, ATIF-optional native retention, raw upload
 deletion, and failed-group reasons.
+Its Live workflow runs subsection (`tasks-agent-traces-live-run`, STA-1214) covers opening
+`/tasks/workflows/<workflowId>/runs/<runId>`, header details and load/error states,
+selecting a session or subagent with `?session=` links, completed-step arrival, collapsed
+prompts behind `+ context`, and stream reconnection from the last received step.
+Its runs list and bounds paragraphs (`tasks-agent-traces-runs-p` and
+`tasks-agent-traces-run-bounds-p`, STA-1143) cover the lane-grouped runs list, Show more
+paging, live updates without timers, the owner-only End run confirmation (closing the run
+here without stopping the agent; later steps are saved and the run stays ended), and the
+CLI's `SE_WORKFLOW_RUN`, `SE_WORKFLOW_LANE`, and `se workflow done` behavior.
+Its sessions paragraph (`tasks-agent-traces-live-run-sessions-p`) says the open session's
+cost shows in the transcript header, marked estimated, that the server estimates a
+batch that names no cost of its own, that a cost the client sends is shown as sent, and
+that it is left out when a step's model or usage has no price and the client sent none.
+
+The Analyze guide's `analyze-se-analyze-where` describes opening benchmark history, refreshing after a failure and pausing reads by closing the list (STA-1288).
+The Analyze guide's `analyze-se-analyze-ownership` explains how rows load histories together and match reports by job and trial selection (STA-1242).
+
 Getting started defines Round in its Core concepts table and has a Roles section (contributor, dev, admin and
 lab) with a "Who can read a run" table, both written from `ADMIN_ROLES`, `job_visible_to`, `can_read_run_group` and, for a shared organization's members, `organization_run` and `organization_group`;
 a run carrying a private skill's instructions is owner-only even for an admin. Getting started's "Signing in" section distinguishes open sign-up deployments from invite-only deployments, describes signing in or creating an account with Google, GitHub or an email code, and says signing in agrees to the Terms, which the sign-in page links to `TERMS_URL` in `web/src/lib/site.ts`; `site.test.ts` pins that origin to `landing/wrangler.jsonc`. Run setup's Run on row names both
 lanes (Local Docker, GCP Batch); its boot disk row is not part of this slice. The Analyze guide has one heading for each board section and `analyze-se-analyze-where` for where a finished
 SE analyze report opens; `analyze-se-analyze-diagnosis-p` and `analyze-se-analyze-issues-p` (run-analysis 0.21.0, extended in 0.24.0 with the per-attempt `invented_claim` assessment) give the own score, the 0.60 line, the
-failure tiers, grader ratings, issue kinds with their owners and realism points from the shared Task QA method `METHOD.md`; its Cost and tokens paragraph (`analyze-cost-p`) says a reasoning figure is what a harness reports in its usage, so one that reports none has none; its Time and speed section explains the task means and configuration medians of measured trial percentiles (`analyze-time-first-token`, STA-971) and which gateway calls count and why unassigned calls are left out (`analyze-time-gateway`, STA-121); its Grader agreement paragraph (`analyze-judge-p`) excludes pairs with conflicting retained-output references or local evidence digests (STA-111); its Metrics sections and sector paragraphs (`analyze-metrics-sections`, `analyze-cost-p`, `analyze-time-p`, `analyze-outcome-p`, `analyze-outcome-invented-claims`, `analyze-reliability-p`, `analyze-behaviour-p`, `analyze-tasks-p`, `analyze-sectors-p`) describe Sectors first, the upright linear-from-0 ranking bar cards, Chart-first defaults on By task and Task discrimination, `(i)`-only card explanations, and the Show detailed statistics fold for dense tables (2026-12-11, STA-795; By task/Coverage/pass@k pickers and Sectors measure switch from 2026-12-01, STA-109); `analyze-outcome-invented-claims` (2026-12-12, STA-111) gives the Model-judged hallucination (invented-claim) rate's rule: each scored attempt's newest assessment from a finished in-app SE Analyze report the reader can read, no fallback past an unknown newest, uploads and older reports never counted, and a round's report only for its launcher and admins; Read a trial's section table lists what the trial page draws, and its transcript, grades
+failure tiers, grader ratings, issue kinds with their owners and realism points from the shared Task QA method `METHOD.md`; its Cost and tokens paragraph (`analyze-cost-p`) says a reasoning figure is what a harness reports in its usage, so one that reports none has none; its Time and speed section explains the task means and configuration medians of measured trial percentiles (`analyze-time-first-token`, STA-971) and which gateway calls count and why unassigned calls are left out (`analyze-time-gateway`, STA-121); its Grader agreement paragraph (`analyze-judge-p`) excludes pairs with conflicting retained-output references or local evidence digests (STA-111) and says its judge cards count one judge per model and recorded effort, over grades that gave a score (STA-1230); its Metrics sections and sector paragraphs (`analyze-metrics-sections`, `analyze-cost-p`, `analyze-time-p`, `analyze-outcome-p`, `analyze-outcome-invented-claims`, `analyze-reliability-p`, `analyze-behaviour-p`, `analyze-tasks-p`, `analyze-sectors-p`) describe Sectors first, the upright linear-from-0 ranking bar cards, Chart-first defaults on By task and Task discrimination, `(i)`-only card explanations, and the Show detailed statistics fold for dense tables (2026-12-11, STA-795; By task/Coverage/pass@k pickers and Sectors measure switch from 2026-12-01, STA-109; `analyze-cost-p` and `analyze-time-p` say how the two reward scatters name their run groups and fit their cost and time axes, 2026-12-22, STA-1220; `analyze-sectors-order-p` says when Where the order changes calls a sector's leader different, 2026-12-22, STA-1225, and `analyze-sectors-marks-p` when a sector counts as strong or weak, STA-1281); `analyze-outcome-invented-claims` (2026-12-12, STA-111) gives the Model-judged hallucination (invented-claim) rate's rule: each scored attempt's newest assessment from a finished in-app SE Analyze report the reader can read, no fallback past an unknown newest, uploads and older reports never counted, and a round's report only for its launcher and admins; Read a trial's section table lists what the trial page draws, and its transcript, grades
 and SE analyze headings are bound; its Traces row says direct ATIF trajectory downloads keep recognized metadata and record containers
 while the document exceeds the saved composite credential span. Explicit Draft 3 dependency
 property names survive only under one unambiguous Draft 3 URI, with or without a trailing #;
@@ -194,6 +239,10 @@ while a public run is still in progress), and shows the Building notice until it
 publish build finishes (2026-12-01, STA-135).
 The Benchmarks and Custom benchmarks guides explain the leaderboard's Columns control and
 its unsaved visibility choices; the Benchmarks guide also describes compact judge and contributor cells.
+The Custom benchmarks and repository guides describe imported grades in
+the usual trial count and say an owner's imports, ungraded ones too, sit in a
+task's graded runs and the Runs list.
+
 The Custom benchmarks guide's `custom-benchmarks-leaderboard-revisions` paragraph says which runs
 add an entry to a private benchmark's Benchmark revision menu for their launcher, the owner and
 admins, and which saved task sets every reader sees (2026-12-17).
@@ -208,6 +257,8 @@ missing, and links to a campaign holding the round.
 The Custom benchmarks guide's `custom-benchmarks-model-groups-stored` paragraph says which
 readers are served the stored Model groups page, lists each check and says which one a
 published, live benchmark skips (STA-880, 2026-12-17).
+The Custom benchmarks guide explains which earlier task versions a live published
+benchmark can include on stored Standard and Model groups pages (STA-1292).
 The guide's Run scores paragraph explains when stored rounds can include a readable
 trial on a task version the reader cannot open and when the tab calculates scores live.
 The Benchmarks guide lists the three fork destinations. It and the Custom benchmarks
@@ -222,10 +273,11 @@ The Custom benchmarks Prompts row and the Repositories guide say a Prompts edit 
 through Open pull request, which opens a pull request and never writes the default branch. While it is open the
 same button reads Push edits to GitHub and adds commits to it. The row also
 says the tab shows for every benchmark a repository keeps (2026-12-11; `test_docs_seed_content.py` checks both).
-The Admin settings guide's Dataset imports paragraph says a run keeps the result it finishes with and that
-cancelling a finished import is refused, that a start which reported an error may still run (shown queued, then
-running) and a cancel stops it even before it starts, that a refused start shows failed and never runs, and that
-a dataset has one unfinished import: a retry re-sends a queued one, and any other refuses with its run id
+The Admin settings guide's Dataset imports section separates a lost start response,
+a stalled upload and a scheduled retry. An operator can cancel a queued or running import.
+Cancel retry clears the schedule and changes the error code to `dataset_retry_cancelled`.
+The attempt stays failed. A matching
+start can redeliver a queued run. A conflicting start names the unfinished run
 (`dataset-loading-pipeline.md`). It also says a cancel that cannot read how the stopped workflow ended returns 503
 `cancellation_dispatch_failed` and can be retried, and that publication for a finished run is refused with
 `publication_run_finished`. Its Compute usage amounts paragraph (`settings-admin-compute-usage-amounts-p`) describes the displayed cost and actual charge fields and missing values. STA-701 removes the pricing derivation from the guide. STA-844 adds the monthly spend email to the operator section, including the default amount, exclusions and where to inspect the charges. The Organizations guide’s Charges section describes My charges, the shared owner scope, month, person and feature filters, 50-run pages, and the three run states.
@@ -380,8 +432,8 @@ Its `[metadata.ge] host_kernel_min` row documents the strict `"MAJOR.MINOR"` flo
 payer row of the attempt table, the quoted refusals (`OWNER_KEYS_SPEND_REFUSAL`, `OWNERS_JUDGE_REASON`, the roster
 reason and `NO_OWN_CREDENTIAL`), the labels `compute-usage.tsx` and `compute-usage-client.ts` draw, the Python
 floor, the words "checkout" and "clone" and the commands `uv sync` and `uv run se doctor` in the CLI's Set up (`se`
-and its alias `ge` are scripts in `cli/pyproject.toml` whose targets must each resolve to the `app` the test imports, so
-a retargeted script turns it red, and `doctor` a command of that app), and both switch defaults against `plugin_launch`.
+and its alias `ge` are scripts in `cli/pyproject.toml` whose targets must each resolve to the fast dispatcher,
+with `doctor` a command of the app it loads), and both switch defaults against `plugin_launch`.
 `validate-and-push` states what stops `se push` (a structure failure or a flagged credential stops
 it; a missing `[ge]` profile or canary only prints a note), how `--allow` globs clear a checked file,
 and that `--repo` says after the upload whether that GitHub repository is connected, even when a `--trust` receipt is then refused, and which URLs it takes (`repo-sources.md`);
@@ -395,7 +447,10 @@ links the CLI guide's Set up before its first one, because `se` is not published
 where it comes from; `test_docs_seed_content.py` checks this for every guide (a block before the first command that links
 `/docs/cli` and says Set up), so a new one that runs `se` needs the link. The CLI guide's Set up says those bare `se`
 commands are `uv run se` from the checkout, or `se` once its `.venv` is activated (issue #1658).
-The Admin settings guide's Dataset imports section says when a registered import reuses an earlier release, which imports are validated in full, the checks made before publication and the codes a refusal carries.
+Dataset imports also explains when a registered import reuses an earlier release,
+which imports require full validation and which checks can refuse publication.
+It distinguishes a run ID used for recovery from the dataset ID used at launch.
+Replay confirms that repeating the import returns the same publication.
 
 The Task format guide's Separate verifier approval section explains when Docker and
 GCP Batch require approval and how to run a draft without privileged verifier settings.
@@ -471,3 +526,6 @@ entered fields, an operator confirms before importing; while a request is pendin
 leaving the form prevents its completion from redirecting back into the editor.
 Created and imported drafts retain the originating workspace and selected passage
 through the editor return link.
+
+The CLI, Repositories and Custom benchmarks guides cover historical job
+discovery, duplicate handling, version labels and the private trial links.

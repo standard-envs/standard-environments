@@ -28,7 +28,13 @@ from session_reads_support import Rows
 from ge_api.services import score_projection
 from ge_api.services.metric_registry import AGENT_FAILURE
 from ge_api.services.reward_policy import PREFERRED_REWARD_DIMENSION
-from ge_core.harbor.attempt_outcome import NO_ANSWER, REFUSAL, SCORE_REASON_KEY
+from ge_core.harbor.attempt_outcome import (
+    ATTEMPT_FAILURE_KEY,
+    ATTEMPT_OUTCOME_KEY,
+    NO_ANSWER,
+    REFUSAL,
+    SCORE_REASON_KEY,
+)
 from ge_core.reward_map import DEFAULT_ROW, RewardMapRow
 
 # --- _metric_values -----------------------------------------------------------
@@ -507,6 +513,55 @@ async def test_a_failed_trial_has_the_failure_class_its_job_reason_gives(
     assert classes == {A: "agent", B: None, C: "system"}
 
 
+def _failed(trial_id: UUID, phase: str, code: str, **fields: Any) -> SimpleNamespace:
+    """A failed trial as ingest stores it: its phase and code on the payload, and the
+    code as its job's reason."""
+    return _loaded(
+        trial_id,
+        outcome_class="failed",
+        failure_reason=code,
+        harbor_payload={
+            ATTEMPT_OUTCOME_KEY: "failed",
+            ATTEMPT_FAILURE_KEY: {
+                "phase": phase,
+                "code": code,
+                "message": None,
+                "retryable": True,
+            },
+            "agent_execution": {"started_at": "2026-12-22T00:00:00Z"},
+            "step_results": None,
+        },
+        **fields,
+    )
+
+
+async def test_only_an_agents_own_failure_stores_the_agent_failure_measure(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """A grading failure, a failed regrade, an unbuilt image and a silent agent store no
+    agent-failure row; the agent's own failure keeps its 1."""
+    graded = _failed(A, "verifier", "verifier_not_scored")
+    regrade = _failed(B, "agent", "agent_environment_error", retry_of_trial_id=A)
+    image = _failed(C, "agent", "task_image_build_failed")
+    own = _failed(D, "agent", "agent_environment_error")
+    silent = _failed(UUID(int=5), "agent", "agent_environment_error", n_output_tokens=0)
+    run = await _compute(monkeypatch, [graded, regrade, image, own, silent])
+    classes = {t: o["failure_class"] for t, o in run.projection.outcomes.items()}
+    assert classes == {
+        A: "grader",
+        B: "grader",
+        C: "system",
+        D: "agent",
+        UUID(int=5): "system",
+    }
+    stored = {
+        trial: row["value"]
+        for (trial, key), row in run.projection.metric_values.items()
+        if key == AGENT_FAILURE
+    }
+    assert stored == {D: 1.0}
+
+
 async def test_an_unscored_sentinel_without_agent_output_moves_to_ungraded(
     monkeypatch: pytest.MonkeyPatch,
 ):
@@ -590,7 +645,14 @@ async def test_a_rewarded_trial_stores_its_grade_with_its_run_and_count(
     counted when it ranked as eligible."""
     run = await _compute(
         monkeypatch,
-        [_loaded(A), _loaded(B)],
+        [
+            _loaded(
+                A,
+                grader_task_digest="sha256:" + "a" * 64,
+                rubric_revision="rubric-v2",
+            ),
+            _loaded(B),
+        ],
         eligible={A: _ranked(A)},
         rewards=[reward_row(trial_id=A), reward_row(value=0.0, trial_id=B)],
     )
@@ -603,6 +665,8 @@ async def test_a_rewarded_trial_stores_its_grade_with_its_run_and_count(
             "status": SCORED,
             "submitted_at": NOON,
             "counted": True,
+            "grader_task_digest": "sha256:" + "a" * 64,
+            "rubric_revision": "rubric-v2",
         },
         B: {
             "grade_trial_id": B,
@@ -612,6 +676,8 @@ async def test_a_rewarded_trial_stores_its_grade_with_its_run_and_count(
             "status": SCORED,
             "submitted_at": NOON,
             "counted": False,
+            "grader_task_digest": None,
+            "rubric_revision": None,
         },
     }
 
@@ -632,6 +698,8 @@ async def test_a_regrade_without_a_reward_is_stored_as_a_missing_grade_of_its_ru
             "status": "missing",
             "submitted_at": NOON,
             "counted": False,
+            "grader_task_digest": None,
+            "rubric_revision": None,
         }
     }
 

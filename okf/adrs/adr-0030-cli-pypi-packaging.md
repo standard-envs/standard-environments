@@ -39,6 +39,15 @@ sources:
   - "packages/ge-cli-core/src/ge_cli_core/gateway_protocol.py"
   - "packages/ge-core/src/ge_core/harbor/langgraph_project.py"
   - "packages/ge-cli-core/src/ge_cli_core/harbor/supervisor.py"
+  - "packages/ge-cli-core/src/ge_cli_core/native_projection_registry.py"
+  - "packages/ge-cli-core/src/ge_cli_core/live_models.py"
+  - "packages/ge-cli-core/src/ge_cli_core/claude_code_projection.py"
+  - "packages/ge-cli-core/src/ge_cli_core/codex_exec_projection.py"
+  - "packages/ge-cli-core/src/ge_cli_core/codex_projection.py"
+  - "packages/ge-cli-core/src/ge_cli_core/goose_projection.py"
+  - "packages/ge-cli-core/src/ge_cli_core/grok_build_projection.py"
+  - "packages/ge-cli-core/src/ge_cli_core/harness_shapes.py"
+  - "packages/ge-cli-core/src/ge_cli_core/universal_projection.py"
   - "packages/ge-core/src/ge_core/harbor_process.py"
   - "cli/src/ge_cli/_harbor.py"
   - ".github/workflows/pypi-publish.yml"
@@ -73,12 +82,20 @@ installs `se` and its `ge` alias. PyPI already lists unrelated projects under
 `se` and `se-cli`. The original decision below uses the workspace names
 `ge-cli` and `ge-cli-core`. The Python imports remain `ge_cli` and `ge_cli_core`.
 
+Both installed commands now enter `ge_cli._entry:main`. It starts the detached
+uploader for `workflow hook` before importing the full CLI; other commands load
+the existing `ge_cli.main` app.
+
 PyPI rejected two pending projects with identical publisher settings.
 Each package now uses its own environment on each index and uploads only
 its directory from the shared artifact. Both TestPyPI jobs must finish
 before production review. The [release runbook](../runbooks/cli-pypi-release.md)
 lists the four environments and both approvals for
 [STA-790](https://linear.app/standard-environments/issue/STA-790).
+
+On 2026-12-22 both distributions were set to version 0.2.0 in source, and `cli/pyproject.toml`
+pins `standardenvs-core==0.2.0`. The public and in-app install commands stay on 0.1.0
+until 0.2.0 is on PyPI and the smoke check passes.
 
 ## Status
 
@@ -279,6 +296,15 @@ A warm `se --help` took 1.02 to 1.09 s on the lane VM (STA-769).
   plan supports required reviewers on `pypi`. The
   [release runbook](../runbooks/cli-pypi-release.md) covers environment setup,
   registration and release approval.
+
+## Step projectors, STA-1137
+
+The `se` uploader turns Claude Code logs into steps on the user's machine,
+so the step projectors, their harness shape rows and the live step models are `ge_cli_core`
+modules, and `ge_core` imports them from there. `ge_core.live_trajectory` imports `fcntl`,
+which Windows lacks, so only its models moved. The Grok projector carries copies of Harbor's
+`GrokUsage` and tick constant, which a `ge_core` test holds to the installed Harbor. `se` gets
+these modules with a new `standardenvs-core` version, pinned in `cli/pyproject.toml`.
 
 ## Release setup
 

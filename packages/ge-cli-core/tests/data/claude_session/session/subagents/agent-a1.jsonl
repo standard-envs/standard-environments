@@ -1,0 +1,23 @@
+{"type":"user","uuid":"uuid-38","sessionId":"session-1","version":"2.1.296","isSidechain":true,"timestamp":"2026-12-01T10:00:00.000Z","cwd":"/workspace","agentId":"a1","message":{"role":"user","content":"prompt 33"}}
+{"type":"attachment","attachment":{"type":"date"}}
+{"type":"attachment","attachment":{"type":"date"}}
+{"type":"attachment","attachment":{"type":"date"}}
+{"type":"attachment","attachment":{"type":"date"}}
+{"type":"attachment","attachment":{"type":"date"}}
+{"type":"attachment","attachment":{"type":"date"}}
+{"type":"attachment","attachment":{"type":"date"}}
+{"type":"attachment","attachment":{"type":"date"}}
+{"type":"assistant","uuid":"uuid-39","sessionId":"session-1","version":"2.1.296","isSidechain":true,"timestamp":"2026-12-01T10:00:09.000Z","cwd":"/workspace","agentId":"a1","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu-40","name":"Read","input":{"command":"command 34"}}],"id":"msg-41","model":"claude-sonnet-5-5","stop_reason":"tool_use","usage":{"input_tokens":2,"output_tokens":81,"cache_read_input_tokens":7193,"cache_creation_input_tokens":3196}}}
+{"type":"user","uuid":"uuid-42","sessionId":"session-1","version":"2.1.296","isSidechain":true,"timestamp":"2026-12-01T10:00:10.000Z","cwd":"/workspace","agentId":"a1","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu-40","content":"output 35"}]}}
+{"type":"attachment","attachment":{"type":"date"}}
+{"type":"attachment","attachment":{"type":"date"}}
+{"type":"attachment","attachment":{"type":"date"}}
+{"type":"assistant","uuid":"uuid-43","sessionId":"session-1","version":"2.1.296","isSidechain":true,"timestamp":"2026-12-01T10:00:14.000Z","cwd":"/workspace","agentId":"a1","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu-44","name":"Read","input":{"command":"command 36"}}],"id":"msg-45","model":"claude-sonnet-5-5","stop_reason":null,"usage":{"input_tokens":2,"output_tokens":16,"cache_read_input_tokens":10389,"cache_creation_input_tokens":1966}}}
+{"type":"user","uuid":"uuid-46","sessionId":"session-1","version":"2.1.296","isSidechain":true,"timestamp":"2026-12-01T10:00:15.000Z","cwd":"/workspace","agentId":"a1","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu-44","content":"output 37"}]}}
+{"type":"assistant","uuid":"uuid-47","sessionId":"session-1","version":"2.1.296","isSidechain":true,"timestamp":"2026-12-01T10:00:16.000Z","cwd":"/workspace","agentId":"a1","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu-48","name":"Bash","input":{"command":"command 38"}}],"id":"msg-45","model":"claude-sonnet-5-5","stop_reason":"tool_use","usage":{"input_tokens":2,"output_tokens":191,"cache_read_input_tokens":10389,"cache_creation_input_tokens":1966}}}
+{"type":"user","uuid":"uuid-49","sessionId":"session-1","version":"2.1.296","isSidechain":true,"timestamp":"2026-12-01T10:00:17.000Z","cwd":"/workspace","agentId":"a1","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu-48","content":"output 39","is_error":false}]}}
+{"type":"attachment","attachment":{"type":"date"}}
+{"type":"assistant","uuid":"uuid-50","sessionId":"session-1","version":"2.1.296","isSidechain":true,"timestamp":"2026-12-01T10:00:19.000Z","cwd":"/workspace","agentId":"a1","message":{"role":"assistant","content":[{"type":"tool_use","id":"toolu-51","name":"Write","input":{"command":"command 40"}}],"id":"msg-52","model":"claude-sonnet-5-5","stop_reason":"tool_use","usage":{"input_tokens":2,"output_tokens":1717,"cache_read_input_tokens":12355,"cache_creation_input_tokens":989}}}
+{"type":"user","uuid":"uuid-53","sessionId":"session-1","version":"2.1.296","isSidechain":true,"timestamp":"2026-12-01T10:00:20.000Z","cwd":"/workspace","agentId":"a1","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"toolu-51","content":"output 41"}]}}
+{"type":"attachment","attachment":{"type":"date"}}
+{"type":"assistant","uuid":"uuid-54","sessionId":"session-1","version":"2.1.296","isSidechain":true,"timestamp":"2026-12-01T10:00:22.000Z","cwd":"/workspace","agentId":"a1","message":{"role":"assistant","content":[{"type":"text","text":"text 42"}],"id":"msg-55","model":"claude-sonnet-5-5","stop_reason":"end_turn","usage":{"input_tokens":2,"output_tokens":40,"cache_read_input_tokens":13344,"cache_creation_input_tokens":1808}}}

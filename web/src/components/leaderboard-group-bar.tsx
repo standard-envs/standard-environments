@@ -11,6 +11,7 @@ import { leaderboardPageKey } from "@/lib/comparison-query-keys";
 import { groupChangedAt, hiddenResult, pageReadResult, useLeaderboardRestEnabled, useReadRefusedAgain, useRefreshComparisonMetadata, useRestFollowsStoredRow, useZeroLeaderboardPage } from "@/lib/zero-leaderboard-page";
 import { useLeaderboardGroupSelection } from "@/lib/leaderboard-group-selection";
 import { LeaderboardGroupEditor, newComparisonGroup } from "@/components/leaderboard-groups";
+import { DANGER, SECONDARY } from "@/components/leaderboard-model-group-editor";
 import { LeaderboardSettingsPanel } from "@/components/leaderboard-settings";
 import { qaEvidenceChoicesKey } from "@/data/task-qa-client";
 import { analyzeBoardKey } from "@/data/analyze-board";
@@ -20,7 +21,7 @@ import { type BenchmarkLeaderboardPage, type ComparisonGroup, type LeaderboardGr
 /** Saved comparison group, its scores and the shared editor, read by the Leaderboard and Analyze tabs alike. */
 // Review: only Analyze requests complete evidence; that read shares the selection,
 // viewer and reconnect lifecycle with Standard, so extracting it splits those invariants.
-export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", isAdmin = false, devUserId, canEdit = true, showEditing = true, enabled = true, sort = [], completeEvidence = false, keepComparisonFocus = false }: {
+export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", isAdmin = false, devUserId, canEdit = true, showEditing = true, enabled = true, sort = [], completeEvidence = false, keepComparisonFocus = false, onCreateModelGroup }: {
   /** The owner's id: a custom benchmark's, or a public dataset's when `ownerKind` is "dataset". */
   benchmarkId: string;
   ownerKind?: GroupOwnerKind;
@@ -37,6 +38,8 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   /** Analyze derives its targets from every row's evidence. */
   completeEvidence?: boolean;
   keepComparisonFocus?: boolean;
+  /** Opens a new model group; absent where the viewer is offered none. */
+  onCreateModelGroup?: () => void;
 }) {
   const queryClient = useQueryClient();
   const owner = GROUP_OWNERS[ownerKind];
@@ -89,14 +92,15 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   const summaryScope = groupScopes.summary(ownerKey);
   const summaryKey = [...summaryScope, ...(live.freshAfter > 0 ? ["sync-fallback", live.freshAfter] : [])];
   // First and last groups cannot rely on a stored page to refresh the list.
-  const summaryWake = enabled && revision === null;
+  const summaryWake = enabled && navigationRestored && revision === null;
+  const groupsSubject = ownerKind === "dataset" ? liveSubject.comparisonDefinition(benchmarkId) : liveSubject.benchmarkGroups(benchmarkId);
   // The first read waits for a stream that hears the definition, so its ready asks for no second read (ADR-0049).
   // Review finding (a warm board's selector waits for the ready) shown invalid: the definition re-read
   // runs with or without a Zero row, while the table continues to paint from Zero.
   // Review finding (a Standard page with no group waits two readies) shown invalid: subscribing the page
   // earlier would reopen the stream on the warm Zero path; the extra wait has its own 1 s deadline.
-  const readSummary = useLeaderboardRestEnabled({ key: hashKey(summaryKey), subject: liveSubject.comparisonDefinition(benchmarkId, devUserId),
-    scope: hashKey(summaryScope), enabled, eligible: summaryWake && live.freshAfter === 0, hasRow: false });
+  const readSummary = useLeaderboardRestEnabled({ key: hashKey(summaryKey), subject: groupsSubject,
+    scope: hashKey(summaryScope), enabled: enabled && navigationRestored, eligible: summaryWake && live.freshAfter === 0, hasRow: false });
   const summaryRead = useBenchmarkQuery<Awaited<ReturnType<typeof owner.summary>>>({
     queryKey: summaryKey,
     placeholderData: /** Retain the prior summary only for this owner when not access-refused. */ (previous, previousQuery) =>
@@ -109,12 +113,9 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
     refetchOnWindowFocus: false,
     enabled: readSummary,
   });
-  // Review finding (dataset guard hides the custom wake) shown invalid: the guard scopes
-  // the public subject only; both current custom readers subscribe to the recipient subject.
-  // Review finding (public viewer cannot subscribe to its key) shown invalid: admission
-  // checks the recipient's identity; only delivery depends on the writer's grant audience.
+  // The viewer's own subject also names a personal dataset group, and a share that was withdrawn or reduced.
   useLiveSubjects([
-    summaryWake && ownerKind === "dataset" && liveSubject.comparisonDefinition(benchmarkId),
+    summaryWake && groupsSubject,
     summaryWake && liveSubject.comparisonDefinition(benchmarkId, devUserId),
   ], summaryKey);
   const summaryRefused = useQueryScopeAccessRefused(summaryScope);
@@ -235,7 +236,15 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   // while the list is hidden, and the list's next answer replaces it.
   // The first group's id is kept while a purge hides the list, so the list's return starts no new read of a refused page.
   const effectiveGroupId = groupId ?? (listedFirst !== undefined ? listedFirst : first?.owner === ownerScope ? first.id : null);
-  const pageScope = groupScopes.page(ownerKey, effectiveGroupId, partitionId);
+  const groupSettings = groupsQuery.data;
+  const selectedGroup = groupSettings?.groups.find(/** Find the selected saved group. */ (g) => g.group_id === groupId) ?? (groupId ? undefined : groupSettings?.groups[0]);
+  // The checked first-position row can name the board before the catalog names the evidence GET.
+  const split = enabled && ownerKind === "custom" && needsFullPage && navigationRestored && navigation.hydrated
+    && live.row?.pageId && "benchmarkId" in live.row && live.page?.group_id && live.page.group_id === live.row.groupId
+    && (live.page.partition_id ?? "") === live.row.partitionId && live.page.revision && !live.page.building && !live.page.source_unavailable
+    && !groupsQuery.isError && !selectedGroup?.unavailable && (groupSettings ? selectedGroup?.group_id === live.row.groupId
+      : effectiveGroupId === null || effectiveGroupId === live.row.groupId) ? live.page : undefined;
+  const pageScope = groupScopes.page(ownerKey, effectiveGroupId ?? split?.group_id ?? null, partitionId);
   const pageRefused = useQueryScopeAccessRefused(pageScope);
   /** A page's key under the owner's prefix, which a save invalidates; a custom one is `leaderboardPageKey`'s. */
   const pageKey = (dimensions: Parameters<typeof leaderboardPageKey>[2]) => [...ownerKey, dimensions];
@@ -253,7 +262,7 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   // Only a REST read shows a refused page again, so it runs whatever Zero holds and, once its group is known, whatever the list answers.
   const restEnabled = enabled && (!summaryRefused || (pageRefused && effectiveGroupId !== null)) && navigationRestored && (effectiveGroupId !== null || !groupsQuery.isPending)
     && (needsFullPage ? !unsettledFullPage || unsettledAsked !== fullScope : pageRefused ? Number.isFinite(live.freshAfter) : !live.page && live.fallbackReady)
-    && (!owner.groupRequired || effectiveGroupId !== null);
+    && (!(owner.groupRequired || needsFullPage) || effectiveGroupId !== null);
   const leaderboardSubject = liveSubject.leaderboard(benchmarkId);
   const readRest = useLeaderboardRestEnabled({
     key: hashKey(restKey), subject: leaderboardSubject, scope: ownerScope, enabled: restEnabled, hasRow: !!live.row,
@@ -298,8 +307,11 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   ], restKey);
   // Review finding (Zero's page shows over a refused key) shown invalid: a REST answer for any page
   // of the scope lifts its refusal, and REST does not re-read a key while Zero has its page.
-  const query = summaryRefused ? hiddenResult<BenchmarkLeaderboardPage>(summaryRead)
+  // Refresh calls refetch even on a disabled query. Until the catalog names a split page, refresh the catalog.
+  const unnamedSplit = needsFullPage && effectiveGroupId === null;
+  const query = summaryRefused || unnamedSplit ? hiddenResult<BenchmarkLeaderboardPage>(summaryRead)
     : pageReadResult(maskRefusedQueryResult(queryClient, restKey, restQuery), needsFullPage ? undefined : live.page, freshAfter, live.updatedAt, pageRefused);
+  const metricsPage = query.isPending && !summaryRefused && !pageRefused ? split : undefined;
   // A first answer is the page itself arriving, not a change to it.
   if (restQuery.dataUpdatedAt && restQuery.dataUpdatedAt !== rest.seen) setRest({ seen: restQuery.dataUpdatedAt, changedAt: rest.seen ? restQuery.dataUpdatedAt : 0 });
   /** Read the list again and, once it answers, the page refused beside it. */
@@ -307,8 +319,13 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
     const list = await summaryRead.refetch();
     if (list.isSuccess && pageRefused && restEnabled) await restQuery.refetch({ cancelRefetch: false });
   };
-  const groupSettings = groupsQuery.data;
-  const selectedGroup = groupSettings?.groups.find(/** Find the selected saved group. */ (g) => g.group_id === groupId) ?? (groupId ? undefined : groupSettings?.groups[0]);
+  /** Read the group list for a Refresh whose page read will not: a stored row keeps its stamp, a dataset's Refresh reads no page, and a first or failed page answer marks no change. */
+  const refreshList = async () => {
+    // On an unnamed split, the custom Analyze page refresh already asks for the summary.
+    if (ownerKind === "custom" && unnamedSplit) return;
+    if (live.updatedAt === undefined && ownerKind !== "dataset" && rest.seen && (await restQuery.refetch({ cancelRefetch: false })).isSuccess) return;
+    await summaryRead.refetch();
+  };
   const settings = <div className="space-y-3">
     {groupsQuery.isPending && <p role="status">Loading comparison groups…</p>}
     {groupsQuery.isError && <p role="status">Could not load comparison groups: {groupsQuery.error.message} <button onClick={/** Retry loading the saved comparison settings. */ () => void retryList()}>Retry groups</button></p>}
@@ -317,14 +334,17 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
       {groupSettings.groups.length === 0 && <p role="status">No run group yet.{showEditing && " Create one from runs that have already finished to see this benchmark's statistics."}</p>}
       <div className="flex flex-wrap items-center gap-4">{groupSettings.groups.length > 0 && <label>Leaderboard group <select aria-label="Leaderboard group" value={groupId ?? groupSettings.groups[0]?.group_id} onChange={/** Select a group and reset its partition and page. */ (e) => chooseComparison(e.target.value)}>{groupSettings.groups.map(/** Render each saved group as a selector option, naming a dataset group's audience. */ (group) => <option key={group.group_id} value={group.group_id}>{group.name}{group.kind ? ` · ${group.kind === "public" ? "public" : "yours"}` : ""}</option>)}</select></label>}
         {showEditing && <>
-          <button disabled={!canEdit || groupSettings.archived || editorLoading} onClick={/** Load choices for a new group. */ () => void prepareEditor("create")}>Create group</button>
-          <button disabled={!canEdit || !selectedGroup || selectedGroup.editable === false || editorLoading} onClick={/** Load choices for the selected group. */ () => void prepareEditor("edit", selectedGroup)}>Edit group</button>
-          <button disabled={!canEdit || groupSettings.archived || !selectedGroup || editorLoading} onClick={/** Load choices for a copy of the selected group. */ () => void prepareEditor("duplicate", selectedGroup)}>Duplicate group</button>
-          {owner.remove && <button disabled={!canEdit || !selectedGroup || selectedGroup.editable === false || editorLoading || deleteBusy} onClick={/** Ask to confirm removing the selected group. */ () => setConfirmDelete(selectedGroup?.group_id)}>Delete group</button>}
+          <button className={SECONDARY} disabled={!canEdit || groupSettings.archived || editorLoading} onClick={/** Load choices for a new group. */ () => void prepareEditor("create")}>Create group</button>
+          {/* Review finding (guides should also bar archived datasets) shown invalid: only a custom
+              benchmark has `archived_at`, and a dataset's group read answers `archived: false`. */}
+          {onCreateModelGroup && canEdit && !groupSettings.archived && <button className={SECONDARY} disabled={editorLoading} onClick={onCreateModelGroup}>Create model group</button>}
+          <button className={SECONDARY} disabled={!canEdit || !selectedGroup || selectedGroup.editable === false || editorLoading} onClick={/** Load choices for the selected group. */ () => void prepareEditor("edit", selectedGroup)}>Edit group</button>
+          <button className={SECONDARY} disabled={!canEdit || groupSettings.archived || !selectedGroup || editorLoading} onClick={/** Load choices for a copy of the selected group. */ () => void prepareEditor("duplicate", selectedGroup)}>Duplicate group</button>
+          {owner.remove && <button className={DANGER} disabled={!canEdit || !selectedGroup || selectedGroup.editable === false || editorLoading || deleteBusy} onClick={/** Ask to confirm removing the selected group. */ () => setConfirmDelete(selectedGroup?.group_id)}>Delete group</button>}
         </>}
       </div>
       {showEditing && <>
-        {selectedGroup && confirmDelete === selectedGroup.group_id && <p role="status">Delete this group and its stored board? <button disabled={deleteBusy} onClick={/** Remove the confirmed group. */ () => void removeGroup(selectedGroup)}>Delete “{selectedGroup.name}”</button> <button onClick={/** Keep the group. */ () => setConfirmDelete(undefined)}>Cancel</button></p>}
+        {selectedGroup && confirmDelete === selectedGroup.group_id && <p role="status">Delete this group and its stored board? <button className={DANGER} disabled={deleteBusy} onClick={/** Remove the confirmed group. */ () => void removeGroup(selectedGroup)}>Delete “{selectedGroup.name}”</button> <button className={SECONDARY} onClick={/** Keep the group. */ () => setConfirmDelete(undefined)}>Cancel</button></p>}
         {/* The removed watch toggle was never in an in-app guide (analyze.json's only "watch" is "swatch"), so its removal changes no guide. */}
         {editorLoading && <p role="status">Loading editor choices…</p>}
         {editorError && <p role="alert">{editorError}</p>}
@@ -337,7 +357,7 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
     </>}
     {showEditing && !owner.groupRequired && (!selectedGroup || selectedGroup.legacy) && <>
 
-    <button disabled={!canEdit} onClick={/** Toggle the task settings editor. */ () => setSettingsOpen(!settingsOpen)} aria-expanded={settingsOpen}>Leaderboard settings</button>
+    <button className={SECONDARY} disabled={!canEdit} onClick={/** Toggle the task settings editor. */ () => setSettingsOpen(!settingsOpen)} aria-expanded={settingsOpen}>Leaderboard settings</button>
     {settingsOpen && <LeaderboardSettingsPanel benchmarkId={benchmarkId} devUserId={devUserId} canEdit={canEdit} onClose={/** Dismiss the editor without saving. */ () => setSettingsOpen(false)} onSaved={/** Discard stale reads and refresh the current leaderboard after saving. */ async () => {
       await queryClient.cancelQueries({ queryKey: ownerKey });
       setRevision(null); setOffset(0); setSettingsOpen(false);
@@ -347,7 +367,7 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
     }} />}
     </>}
   </div>;
-  return { settings, query, groupsQuery, retry: summaryRefused ? retryList : query.refetch, summaryRefused, pageRefused, live, changedAt, selectedGroup, groupId, partitionId, effectiveGroupId, chooseComparison, revision, setRevision, offset, setOffset, navigationRestored };
+  return { settings, query, metricsPage, groupsQuery, retry: summaryRefused ? retryList : query.refetch, refreshList, summaryRefused, pageRefused, live, changedAt, selectedGroup, groupId, partitionId, effectiveGroupId, chooseComparison, revision, setRevision, offset, setOffset, navigationRestored };
 }
 
 /** Partition choice, coverage and exclusion counts for the selected comparison. */

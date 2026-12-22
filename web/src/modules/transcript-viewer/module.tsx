@@ -6,13 +6,12 @@ import { TranscriptReadStatus } from "@/components/transcript-read-status";
 import { displayModelName } from "@/lib/self-hosted";
 import { retainedCostLabel, retainedTokenLabel } from "@/lib/retained-metrics";
 
-import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import type { Transcript, TranscriptStep } from "@/contracts";
-import { Markdown } from "@/components/ui/markdown";
-import { redactSecrets } from "@/lib/atif";
+import { ProseText, useRedacted } from "@/components/ui/prose-text";
+import { ThinkingRow } from "@/components/ui/thinking-row";
 import {
-  PROSE_MARKDOWN_MAX_CHARS,
   outlineTrajectory,
   segmentTimeline,
   type SegmentPart,
@@ -35,6 +34,7 @@ const COST_SOURCE_LABEL = {
   harbor_context: "Harbor context",
   atif_final_metrics: "ATIF final metrics",
   model_gateway_snapshot: "Model gateway snapshot",
+  uploader_estimate: "estimated",
 } as const;
 
 const TIER_LABEL = {
@@ -62,20 +62,6 @@ function WrenchIcon() {
       <path
         fill="currentColor"
         d="M11.2 1.2a4 4 0 0 0-4.5 5.3L1.6 11.6a1.4 1.4 0 0 0 0 2l.8.8a1.4 1.4 0 0 0 2 0l5.1-5.1a4 4 0 0 0 5.3-4.5l-2.4 2.4-2.3-.6-.6-2.3 2.4-2.4a4 4 0 0 0-.7-.7z"
-      />
-    </svg>
-  );
-}
-
-function BrainIcon() {
-  return (
-    <svg viewBox="0 0 16 16" width="13" height="13" aria-label="thinking" role="img">
-      <path
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.3"
-        strokeLinejoin="round"
-        d="M6.2 2.2a2 2 0 0 0-2.4 1.4A2.1 2.1 0 0 0 2.4 6a2.2 2.2 0 0 0 .3 3.3 2.1 2.1 0 0 0 1.3 2.6 2 2 0 0 0 3.5.6 2 2 0 0 0 3.5-.6 2.1 2.1 0 0 0 1.3-2.6A2.2 2.2 0 0 0 13.6 6a2.1 2.1 0 0 0-1.4-2.4 2 2 0 0 0-2.4-1.4A2 2 0 0 0 8 3a2 2 0 0 0-1.8-.8zM8 3v10M5.5 6.5c.7.3 1.3.2 2.5-.5M10.5 9.5c-.7-.3-1.3-.2-2.5.5"
       />
     </svg>
   );
@@ -124,26 +110,6 @@ function SpeechIcon() {
     </svg>
   );
 }
-
-/** The text a mounted row shows, credential-shaped spans masked.
- * Masking keeps the length and runs only when a body mounts. */
-function useRedacted(text: string): string {
-  // Synchronous on purpose: it runs once when a reader opens a row (1.7 s measured
-  // for a 25 MB result), and chunking it would mount unmasked text or need a second
-  // render path; collapsed rows never pay it.
-  return useMemo(() => redactSecrets(text), [text]);
-}
-
-/** Agent prose, masked when mounted: markdown, or plain text in a scrolling box when long. */
-const ProseText = memo(function ProseText({ text }: { text: string }) {
-  const shown = useRedacted(text);
-  if (shown.length <= PROSE_MARKDOWN_MAX_CHARS) return <Markdown>{shown}</Markdown>;
-  return (
-    <pre className="max-h-[40em] overflow-auto whitespace-pre-wrap break-words font-mono text-[12px] leading-[1.6]">
-      {shown}
-    </pre>
-  );
-});
 
 /** Lines in *text* without allocating a line array. */
 function countLines(text: string): number {
@@ -404,12 +370,18 @@ export default function TranscriptViewer({ instanceId, config, data }: Props) {
             </span>
           ) : null;
         })}
-        <Sep />
-        <span title={transcript.retainedMetrics?.pricing_basis ?? undefined}>{retainedCostLabel(transcript.costUsd, transcript.retainedMetrics, "cost not retained")}</span>
-        {transcript.costMeasurementSource ? (
-          <span className="text-faint">
-            {COST_SOURCE_LABEL[transcript.costMeasurementSource]}
-          </span>
+        {transcript.costUsd !== null ||
+        transcript.retainedMetrics ||
+        !transcript.hideMissingCost ? (
+          <>
+            <Sep />
+            <span title={transcript.retainedMetrics?.pricing_basis ?? undefined}>{retainedCostLabel(transcript.costUsd, transcript.retainedMetrics, "cost not retained")}</span>
+            {transcript.costMeasurementSource ? (
+              <span className="text-faint">
+                {COST_SOURCE_LABEL[transcript.costMeasurementSource]}
+              </span>
+            ) : null}
+          </>
         ) : null}
       </div>
 
@@ -695,7 +667,7 @@ function Prose({
   );
 }
 
-/** One thought, one line; the text is one click away. */
+/** A transcript's thought as the shared row, with its token and time figures. */
 function ReasoningRow({
   instanceId,
   step,
@@ -705,42 +677,16 @@ function ReasoningRow({
   step: TranscriptStep;
   config: TranscriptViewerConfig;
 }) {
-  const [open, setOpen] = useState(config.expandPayloads);
   const name = useRedacted(step.name);
-  const dense = config.density === "dense";
   return (
-    <div className="border-b border-border-soft">
-      <button
-        type="button"
-        aria-expanded={open}
-        aria-controls={`${instanceId}-${step.id}-payload`}
-        onClick={() => setOpen((v) => !v)}
-        className={cn(
-          "flex w-full cursor-pointer items-center gap-2.5 px-3 text-left hover:bg-elev",
-          dense ? "py-1" : "py-1.5",
-        )}
-      >
-        <span className="w-[13px] shrink-0 text-model">
-          <BrainIcon />
-        </span>
-        <span className="flex min-w-0 flex-1 items-baseline gap-2 font-mono text-[11.5px] text-faint">
-          <span>{name}</span>
-          <span>· {step.detail.length.toLocaleString()} chars</span>
-        </span>
-        <Meta step={step} config={config} />
-        <span className="shrink-0 rounded-[var(--radius)] border border-border bg-panel px-1.5 py-0.5 font-mono text-[10.5px] text-muted">
-          {open ? "Hide" : "Show"}
-        </span>
-      </button>
-      {open ? (
-        <div
-          id={`${instanceId}-${step.id}-payload`}
-          className="mx-3 mb-2 mt-1 max-w-[74ch] border-l-2 border-border pl-2.5 text-[12.5px] text-muted"
-        >
-          <ProseText text={step.detail} />
-        </div>
-      ) : null}
-    </div>
+    <ThinkingRow
+      payloadId={`${instanceId}-${step.id}-payload`}
+      name={name}
+      text={step.detail}
+      dense={config.density === "dense"}
+      initialOpen={config.expandPayloads}
+      meta={<Meta step={step} config={config} />}
+    />
   );
 }
 
@@ -804,7 +750,7 @@ function ToolRow({
         <button
           type="button"
           aria-expanded={open}
-          aria-controls={payloadId}
+          aria-controls={open ? payloadId : undefined}
           className={rowClass}
           onClick={() => setOpen((value) => !value)}
         >

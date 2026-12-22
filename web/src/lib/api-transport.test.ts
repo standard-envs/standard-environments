@@ -741,6 +741,13 @@ describe("API-key bridge (TM-01)", () => {
     expect((await send(file, 2 * 1024 * 1024, true, "POST")).status).toBe(413);
     expect((await send(["uploads"], 2 * 1024 * 1024)).status).toBe(413);
     expect((await send(["uploads", "s1", "finalize"], 2 * 1024 * 1024)).status).toBe(413);
+    // One step holding an image can pass 1 MiB, and a sender may not skip a step.
+    const batches = ["workflows", "w1", "batches"];
+    expect((await send(batches, 2 * 1024 * 1024)).status).toBe(200);
+    expect((await send(batches, 64 * 1024 * 1024)).status).toBe(200);
+    expect((await send(batches, 64 * 1024 * 1024 + 1)).status).toBe(413);
+    expect((await send(batches, 64 * 1024 * 1024 + 1, false)).status).toBe(413);
+    expect((await send(["workflows", "w1", "end"], 2 * 1024 * 1024)).status).toBe(413);
   });
 
   it("holds an upload session's file list to 1 MiB on the sign-in lanes too", async () => {

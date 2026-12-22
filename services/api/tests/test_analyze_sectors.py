@@ -2,6 +2,7 @@
 the sector-balanced score, and what a viewer who cannot see a task is shown."""
 
 import re
+from itertools import combinations
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -23,9 +24,9 @@ def _row(task, axis, term, primary=True):
     return SimpleNamespace(task=task, axis=axis, term_key=term, is_primary=primary)
 
 
-def _board(sizes, reward):
+def _board(sizes, reward, configs=("cA", "cB")):
     """Tasks split across domains by *sizes*, each with a capability primary, and
-    reward cells from ``reward(config, domain_index, j)`` for two run groups."""
+    reward cells from ``reward(config, domain_index, j)`` for each of *configs*."""
     rows, cells, tasks = [], [], []
     for d, size in enumerate(sizes):
         for j in range(size):
@@ -35,7 +36,7 @@ def _board(sizes, reward):
                 _row(task, "domain", DOMAINS[d]),
                 _row(task, "capability", CAPABILITIES[j % 2]),
             ]
-            for config in ("cA", "cB"):
+            for config in configs:
                 cells.append(
                     {
                         "config": config,
@@ -95,6 +96,119 @@ def test_a_planted_gap_is_marked_and_a_flat_group_is_not():
     assert {m["contrasts"] for m in domain["marks"] if m["config"] == "cA"} == {4}
 
 
+def _marks(sizes, reward, configs, axis="domain"):
+    """The marks of *axis* on `_board`'s board, by run group and term."""
+    rows, cells, tasks = _board(sizes, reward, configs)
+    out = board_sectors(rows, cells, tasks, configs, configs, tasks)
+    [found] = [a for a in out["axes"] if a["axis"] == axis]
+    return {(m["config"], m["term"]): m for m in found["marks"]}
+
+
+def _exact(values, inside):
+    """The two-sided shuffle p of the tasks at *inside*, over every equal choice."""
+    n, total = len(inside), sum(values)
+
+    def gap(chosen):
+        """The mean of the *chosen* tasks less the mean of the others."""
+        held = sum(values[i] for i in chosen)
+        return held / n - (total - held) / (len(values) - n)
+
+    real, gaps = gap(inside), [gap(c) for c in combinations(range(len(values)), n)]
+    tails = sum(g <= real + 1e-9 for g in gaps), sum(g >= real - 1e-9 for g in gaps)
+    return min(1.0, 2 * min(tails) / len(gaps))
+
+
+def test_a_small_sector_that_scored_well_by_luck_is_not_marked():
+    """Five of 60 tasks land in one sector and all score 1 where the rest split evenly:
+    a resample of those five never scores low, but a shuffle often does as well."""
+    marks = _marks([5, 20, 20, 15], lambda c, d, j: 1.0 if d == 0 else j % 2, ("cA",))
+    lucky = marks["cA", DOMAINS[0]]
+    assert lucky["diff"] == pytest.approx(1 - 27 / 55)
+    assert 0.05 < lucky["p"] < 0.11
+    assert not [m for m in marks.values() if m["mark"]]
+
+
+@pytest.mark.parametrize(("others", "mark"), [((), "strong"), (tuple("BCDE"), None)])
+def test_a_mark_is_corrected_over_every_run_group_on_the_axis(others, mark):
+    """cA scores 10 of 12 in one sector and 14 of 36 elsewhere, p 0.017: real among its
+    own four sectors, not among the twenty the table shows with four more groups."""
+    ones = [10, 5, 5, 4]
+    marks = _marks(
+        [12, 12, 12, 12],
+        lambda c, d, j: float(j < ones[d]) if c == "cA" else 0.5,
+        ("cA", *(f"c{x}" for x in others)),
+    )
+    assert marks["cA", DOMAINS[0]]["p"] == pytest.approx(0.0173, abs=0.004)
+    assert marks["cA", DOMAINS[0]]["mark"] == mark
+    assert {m["contrasts"] for m in marks.values()} == {4}
+
+
+def test_a_gap_no_shuffle_reaches_is_weak_at_the_smallest_p_twenty_thousand_give():
+    """Twelve tasks at 0 beside 36 at 1: about one order in 70 billion is as far out."""
+    marks = _marks([12, 12, 12, 12], lambda c, d, j: float(d > 0), ("cA",))
+    found = marks["cA", DOMAINS[0]]
+    assert (found["diff"], found["mark"]) == (-1.0, "weak")
+    assert found["p"] == pytest.approx(2 / 20_001)
+
+
+def test_a_sectors_p_is_the_exact_shuffle_p_over_the_tasks_the_group_ran():
+    """cB ran 13 of the 40 tasks, some in two environments: every p is the one counted
+    over all choices, and a sector with four of them inside or outside is not tested."""
+    scores = [1, 1, 0.8, 0.6, 0.9, 0.2, 0, 0.4, 0.1, 0.3, 0.7, 0, 0.5]
+    ran = [(0, j) for j in range(5)] + [(1, j) for j in range(4)]
+    ran += [(2, j) for j in range(4)]
+    rows, cells, tasks = _board([10, 10, 10, 10], lambda c, d, j: 0.5)
+    environments = [
+        t.key for t in TAXONOMY_REGISTRY.terms_for(TaxonomyAxis.ENVIRONMENT)
+    ][:3]
+    held = {f"org/d{d}-t{j}": s for (d, j), s in zip(ran, scores, strict=True)}
+    cells = [
+        c | {"mean": held.get(c["task"], c["mean"])}
+        for c in cells
+        if c["config"] == "cA" or c["task"] in held
+    ]
+    carried = {t: {i % 3, (i // 2) % 3} for i, t in enumerate(tasks)}
+    rows += [
+        _row(task, "environment", environments[k], primary=False)
+        for task, some in carried.items()
+        for k in sorted(some)
+    ]
+    out = board_sectors(rows, cells, tasks, ["cA", "cB"], ["cA"], tasks)
+    names, values = list(held), list(held.values())
+    marks = {
+        (a["axis"], m["term"]): m
+        for a in out["axes"]
+        for m in a["marks"]
+        if m["config"] == "cB"
+    }
+    sectors = {("domain", DOMAINS[0]): list(range(5))} | {
+        ("environment", environments[k]): [
+            i for i, name in enumerate(names) if k in carried[name]
+        ]
+        for k in (0, 2)
+    }
+    assert sum(1 in carried[name] for name in names) == 9
+    assert {k for k in marks if k[0] != "capability"} == set(sectors)
+    for key, inside in sectors.items():
+        assert marks[key]["p"] == pytest.approx(_exact(values, inside), abs=0.015), key
+
+
+def test_two_builds_of_one_board_agree_on_every_mark():
+    """The same figures in another row order give the same p and q to the last digit."""
+    rng = np.random.default_rng(3)
+    scores = rng.random((3, 4, 12))
+    rows, cells, tasks = _board(
+        [12, 12, 12, 12],
+        lambda c, d, j: float(scores["ABC".index(c[1]), d, j]),
+        ("cA", "cB", "cC"),
+    )
+    ids = ["cA", "cB", "cC"]
+    first = board_sectors(rows, cells, tasks, ids, ids, tasks)
+    again = board_sectors(rows[::-1], cells[::-1], tasks, ids, ids, tasks)
+    assert [a["marks"] for a in first["axes"]] == [a["marks"] for a in again["axes"]]
+    assert len({m["p"] for m in first["axes"][0]["marks"]}) > 6
+
+
 def test_a_sector_whose_winner_is_not_the_overall_winner_is_a_reversal():
     """cA leads overall; cB leads one sector; tau of that sector's order is -1."""
 
@@ -117,6 +231,89 @@ def test_a_sector_whose_winner_is_not_the_overall_winner_is_a_reversal():
     assert ranks[DOMAINS[0]]["tau"] == pytest.approx(
         scipy_stats.kendalltau([0, 1], [1, 0]).statistic
     )
+
+
+def _first_rank(sizes, reward, configs=("cA", "cB")):
+    """The first domain's rank row on a board of *configs*, cA leading overall."""
+    rows, cells, tasks = _board(sizes, reward, configs)
+    out = board_sectors(rows, cells, tasks, configs, configs, tasks)
+    [domain] = [a for a in out["axes"] if a["axis"] == "domain"]
+    assert domain["overall_order"][0] == "cA"
+    [row] = [r for r in domain["ranks"] if r["term"] == DOMAINS[0]]
+    return row
+
+
+def test_a_sector_led_by_noise_names_its_leader_and_is_no_reversal():
+    """cB wins six of the first sector's ten tasks and cA the other four: cB has the top
+    mean there, by no more than chance."""
+
+    def reward(config, d, j):
+        """One winner per task in the first sector; cA ahead in the other three."""
+        if d == 0:
+            return float((config == "cB") == (j < 6))
+        return 0.9 if config == "cA" else 0.5
+
+    row = _first_rank([10, 10, 10, 10], reward)
+    assert row["order"] == ["cB", "cA"]
+    assert row["leaders"] == ["cB"]
+    assert row["reversal"] is False
+
+
+@pytest.mark.parametrize(("odd", "holds"), [(-0.6, True), (-0.45, False)])
+def test_a_lead_is_corrected_for_the_other_leads_tested_on_its_axis(odd, holds):
+    """cB's lead in the first domain has p 0.07: it holds as its axis's one test, though
+    a capability is tested too, and not beside two more domains cB leads by noise."""
+    lead = [0.4] * 7 + [-0.25] * 3
+
+    def reward(config, d, j):
+        """cB's gap over cA, split evenly about 0.5: cB leads the even tasks by noise,
+        cA the odd ones, and *odd* sets who leads the second and third domains."""
+        gap = lead[j]
+        if d and j % 2:
+            gap = odd if d < 3 else -0.6
+        elif d:
+            gap = 0.5 if d < 3 else -0.5
+        return 0.5 + (gap if config == "cB" else -gap) / 2
+
+    row = _first_rank([10] * 5, reward)
+    assert row["leaders"] == ["cB"]
+    assert row["reversal"] is holds
+
+
+@pytest.mark.parametrize(("lucky", "holds"), [(True, False), (False, True)])
+def test_groups_tied_for_a_sectors_lead_must_each_be_really_ahead(lucky, holds):
+    """cB and cC tie for the first sector's lead: cC's, when it comes from two tasks
+    alone, is chance, so the sector has no different leader."""
+
+    def reward(config, d, j):
+        """cB steadily ahead of cA in the first sector, cC level with cB on the mean."""
+        if d:
+            return 0.9 if config == "cA" else 0.3
+        if config == "cC" and lucky:
+            return 1.0 if j < 2 else 0.5
+        return 0.5 if config == "cA" else 0.6
+
+    row = _first_rank([10, 10, 10, 10], reward, ("cA", "cB", "cC"))
+    assert row["leaders"] == ["cB", "cC"]
+    assert row["reversal"] is holds
+
+
+@pytest.mark.parametrize(("swings", "holds"), [(True, False), (False, True)])
+def test_every_group_tied_for_the_overall_lead_must_be_really_beaten(swings, holds):
+    """cA and cC tie overall: cB beats cA steadily in the first sector, and cC only by
+    chance when cC wins half of its tasks outright."""
+
+    def reward(config, d, j):
+        """cB ahead in the first sector only; cC has cA's mean there and elsewhere."""
+        if d:
+            return 0.25 if config == "cB" else 1.0
+        if config == "cC" and swings:
+            return float(j % 2)
+        return 0.65 if config == "cB" else 0.5
+
+    row = _first_rank([10, 10, 10, 10], reward, ("cA", "cB", "cC"))
+    assert row["leaders"] == ["cB"]
+    assert row["reversal"] is holds
 
 
 def test_a_sector_where_the_groups_tie_is_no_reversal_and_has_no_tau():
@@ -199,7 +396,7 @@ def test_the_sector_balanced_score_weighs_each_sector_once():
 
 
 def test_a_sectors_interval_does_not_move_when_another_sector_changes():
-    """Each sector draws from its own seed, so adding a task elsewhere leaves it."""
+    """Each sector's interval reads its own tasks, so a task elsewhere leaves it."""
     rows, cells, tasks = _board([12, 12, 12], lambda c, d, j: 0.1 * (j % 7))
     first = board_sectors(rows, cells, tasks, ["cA", "cB"], ["cA", "cB"], tasks)
     rows2, cells2, tasks2 = _board([12, 12, 13], lambda c, d, j: 0.1 * (j % 7))
@@ -216,6 +413,18 @@ def test_a_sectors_interval_does_not_move_when_another_sector_changes():
         return cell["lo"], cell["hi"]
 
     assert interval(first) == interval(second)
+
+
+def test_a_sectors_interval_is_the_t_interval_from_five_tasks_up():
+    """Five tasks give the Student t interval of their mean; four give none."""
+    rows, cells, tasks = _board([5, 12, 12, 4], lambda c, d, j: 0.2 * (j % 4))
+    out = board_sectors(rows, cells, tasks, ["cA"], ["cA"], tasks)
+    [domain] = [a for a in out["axes"] if a["axis"] == "domain"]
+    by = {c["term"]: c for c in domain["cells"]}
+    five = [0.0, 0.2, 0.4, 0.6, 0.0]
+    t = scipy_stats.t.interval(0.95, 4, np.mean(five), scipy_stats.sem(five))
+    assert (by[DOMAINS[0]]["lo"], by[DOMAINS[0]]["hi"]) == pytest.approx(t)
+    assert (by[DOMAINS[3]]["lo"], by[DOMAINS[3]]["hi"]) == (None, None)
 
 
 def test_a_thin_sector_holding_a_hidden_task_shows_no_figure():
@@ -282,6 +491,37 @@ def test_pairs_of_equal_size_keep_one_order_whatever_the_task_order():
 
     assert order(tasks) == order(tasks[::-1]) == sorted(order(tasks))
     assert len(order(tasks)) == 6
+
+
+def test_a_sector_cell_stores_the_registrys_aggregate_beside_the_mean():
+    """Times and output tokens store the median, so one runaway task moves no bar; cost
+    and the agent failure rate, which no registry row makes a median, store the mean."""
+    rows, cells, tasks = _board([12, 12, 12], lambda c, d, j: 0.5)
+    medians = ("wall_seconds", "agent_execution_seconds", "output_tokens")
+    keys = (*medians, "cost_usd", "agent_failure")
+    # RandomBench's shape (2026-12-22): most tasks take minutes and one takes 20 hours.
+    cells += [
+        {
+            "config": "cA",
+            "task": f"org/d0-t{j}",
+            "key": key,
+            "mean": 72_000.0 if j == 11 else 100.0 + j,
+        }
+        for key in keys
+        for j in range(12)
+    ]
+    out = board_sectors(rows, cells, tasks, ["cA", "cB"], ["cA", "cB"], tasks)
+    axis = next(a for a in out["axes"] if a["axis"] == "domain")
+    found = {
+        c["key"]: c
+        for c in axis["cells"]
+        if (c["config"], c["term"]) == ("cA", DOMAINS[0])
+    }
+    mean = pytest.approx(6096.25)
+    assert {k: found[k]["mean"] for k in keys} == dict.fromkeys(keys, mean)
+    assert {k: found[k]["value"] for k in medians} == dict.fromkeys(medians, 105.5)
+    assert found["cost_usd"]["value"] == found["agent_failure"]["value"] == mean
+    assert found["reward"]["value"] == 0.5
 
 
 def test_the_sector_module_names_no_registry_term():

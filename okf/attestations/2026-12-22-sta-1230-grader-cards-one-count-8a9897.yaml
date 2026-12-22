@@ -1,0 +1,79 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1230-grader-cards-one-count"
+  at: "2026-12-22T02:50:29.095577Z"
+  kind: reread
+  status: pass
+  method: "Read lines 561-566 and 1597-1609 after editing them, against scored_grades, counted_judge_label, named_judge_label and summarize in analyze_judging.py and _regrades in analyze_stats.py. Rest of the note not re-read."
+- note: "okf/adrs/adr-0034-analytics-label-sources.md"
+  by: "claude/sta-1230-grader-cards-one-count"
+  at: "2026-12-22T02:50:33.835821Z"
+  kind: reread
+  status: pass
+  method: "Read lines 90-108 and, after the last edit, 99-107, against named_judge_label, counted_judge_label, reference_agreement and judge_model_identity. Rest of the ADR not re-read."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1230-grader-cards-one-count"
+  at: "2026-12-22T02:50:37.410256Z"
+  kind: reread
+  status: pass
+  method: "Read lines 63, 65 and 67 in full; line 65 named the renamed _judge_model, now judge_model_identity, checked against evaluation_config.py lines 366-414. Rest not read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1230-grader-cards-one-count"
+  at: "2026-12-22T02:50:42.132674Z"
+  kind: reread
+  status: unknown
+  method: "Read the line 181 clause about analyze-judge-p after adding the STA-1230 rule, against that guide paragraph's text in analyze.json. Rest of the note not read."
+  details: "Retraction: Retracted: the rebase onto main moved the clause from line 181 to 182; re-recorded below."
+- note: "okf/adrs/adr-0070-compaction-and-window-outside-scoring.md"
+  by: "claude/sta-1230-grader-cards-one-count"
+  at: "2026-12-22T02:50:45.201508Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read lines 25-47. Named for evaluation_config.py, where only a judge helper was renamed; they decide window and compaction and name no judge helper. Frontmatter not reviewed."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1230-grader-cards-one-count"
+  at: "2026-12-22T02:50:49.249870Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read lines 978-986, 1058-1066, 1071-1079 and 1090-1098, which cover judge identity and unrecorded reasons; _judge_key behaves as described after the helper rename. Rest not read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1230-grader-cards-one-count"
+  at: "2026-12-22T02:58:50.847229Z"
+  kind: reread
+  status: pass
+  method: "Read the line 182 clause about analyze-judge-p after the rebase onto 97c7f8dfc; it matches the STA-1230 sentences of that guide paragraph, which main did not change. Rest of the note not read."
+- note: "okf/adrs/adr-0061-public-analyze-boards.md"
+  by: "claude/sta-1230-grader-cards-one-count"
+  at: "2026-12-22T03:01:56.269604Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Two of this ADR's sources changed (git diff origin/main...HEAD at 72a682346, read): analyze_stats.py _regrades now counts only grades with a score, and one stub grade row in test_public_analyze_boards.py gained reward=1.0. Read the ADR's lines 1-139 with sed at 72a682346 and ran rg -n -i 'regrades|judging|judge|graded' over it: it lists regrades and judging among the fields the stand-in supplies and never says how they are counted, so no sentence changes. Not re-read: board_keys.py, public_analyze_inputs.py, db/tables/analyze_stats.py, the two migrations, the rest of analyze_stats.py."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1230-grader-cards-one-count"
+  at: "2026-12-22T03:08:57.880125Z"
+  kind: reread
+  status: pass
+  method: "After adding CheaperInference and Gradiated, read lines 1596-1611 (sed, 1c8edcb22 plus this commit's edits) against judge_model_identity and the registry's judge prefixes (scratch prefixes.py run). Rest of the note not re-read."
+- note: "okf/adrs/adr-0034-analytics-label-sources.md"
+  by: "claude/sta-1230-grader-cards-one-count"
+  at: "2026-12-22T03:09:00.449355Z"
+  kind: reread
+  status: pass
+  method: "After adding CheaperInference and Gradiated, read lines 99-107 (sed, 1c8edcb22 plus this commit's edits) against judge_model_identity and the registry's judge prefixes. Rest of the ADR not re-read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1230-grader-cards-one-count"
+  at: "2026-12-22T03:09:03.624069Z"
+  kind: reread
+  status: pass
+  method: "Read the line 182 clause on analyze-judge-p against that guide paragraph's STA-1230 sentences after the reseller correction (sed and rg, 1c8edcb22 plus this commit's edits); it still holds. Rest of the note not read."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1230-grader-cards-one-count"
+  at: "2026-12-22T04:09:03.372183Z"
+  kind: reread
+  status: pass
+  method: "After the review fix, re-read lines 1596-1612 with sed against scored_grades, _score and _comparable_key in analyze_judging.py and _regrades in analyze_stats.py. Rest of the note not re-read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1230-grader-cards-one-count"
+  at: "2026-12-22T04:09:06.182050Z"
+  kind: reread
+  status: pass
+  method: "Printed the line 182 clauses on analyze-judge-p and Read a trial after adding the OpenRouter and Gradiated sentence to both guides: neither states how a label spells a model. Rest of the note not read."

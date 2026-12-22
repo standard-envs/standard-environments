@@ -1,7 +1,7 @@
 ---
 type: architecture
 title: "Uploaded trace data"
-description: "Private trace folders, inherited reader grants, agent lane trees and CAS retention."
+description: "Private trace folders, inherited reader grants, agent lane trees, CAS retention and live workflow runs."
 status: draft
 tags: [architecture, traces, privacy, retention]
 related:
@@ -15,13 +15,27 @@ sources:
   - resource: "packages/ge-cli-core/src/ge_cli_core/secret-filename-policy.json"
   - resource: "cli/src/ge_cli/_trace_discovery.py"
   - resource: "cli/src/ge_cli/_traces.py"
+  - resource: "cli/src/ge_cli/_entry.py"
+  - resource: "cli/src/ge_cli/_workflow.py"
+  - resource: "cli/src/ge_cli/_workflow_state.py"
+  - resource: "cli/src/ge_cli/_workflow_cli.py"
+  - resource: "cli/src/ge_cli/_workflow_upload.py"
+  - resource: "cli/src/ge_cli/_workflow_batches.py"
   - resource: "packages/ge-cli-core/src/ge_cli_core/trace_layout.py"
+  - resource: "packages/ge-cli-core/src/ge_cli_core/claude_code_projection.py"
   - resource: "services/api/src/ge_api/db/session.py"
   - resource: "services/api/src/ge_api/db/tables/traces.py"
   - resource: "services/api/src/ge_api/db/tables/uploads.py"
   - resource: "services/api/src/ge_api/routers/traces.py"
   - resource: "services/api/src/ge_api/routers/uploads.py"
   - resource: "services/api/src/ge_api/services/traces.py"
+  - resource: "services/api/src/ge_api/routers/workflows.py"
+  - resource: "services/api/src/ge_api/services/trace_ingest.py"
+  - resource: "services/api/src/ge_api/services/trace_reads.py"
+  - resource: "services/api/migrations/versions/20261222_workflow_deletion.py"
+  - resource: "services/worker/src/ge_worker/call_record_deletion.py"
+  - resource: "packages/ge-core/src/ge_core/live_relay.py"
+  - resource: "packages/ge-core/src/ge_core/gcp_batch/objects.py"
   - resource: "services/api/src/ge_api/services/trace_upload_finalize.py"
   - resource: "services/api/src/ge_api/services/transcript_projection.py"
   - resource: "services/api/src/ge_api/services/upload_sessions.py"
@@ -37,8 +51,15 @@ covers:
   - "cli/tests/test_trace_discovery.py"
   - "cli/tests/test_traces_push.py"
   - "cli/tests/test_traces_cli.py"
+  - "cli/tests/test_workflow_cli_rows.py"
+  - "cli/tests/test_workflow_upload.py"
   - "packages/ge-core/tests/test_trace_layout.py"
+  - "packages/ge-cli-core/tests/test_claude_session_projection.py"
   - "services/api/tests/test_traces.py"
+  - "services/api/tests/test_trace_ingest.py"
+  - "services/api/tests/test_workflow_reads.py"
+  - "services/worker/tests/test_workflow_deletion.py"
+  - "packages/ge-core/tests/test_named_object_store_names.py"
   - "services/api/tests/test_trace_display_projection.py"
   - "services/api/tests/test_trace_lane_tree.py"
   - "web/src/components/agent-traces.test.tsx"
@@ -62,15 +83,128 @@ a lane in the same group. At most one lead per group has no parent and depth zer
 Trace conversion (STA-283) owns cross-row ancestry and cycle validation and
 derives each child's depth from its parent when writing lanes.
 
+## CLI workflow connection
+
+`se workflow connect <workflow-id>` (STA-1243) reads the address saved by
+`se auth` before prompting for the key. After the local link checks it calls
+`GET /workflows/{workflow_id}` with the workflow key. It shares the URL and
+bearer header helpers in `_workflow_state` with `done` and the uploader.
+A 200 must include the matching ID and a nonblank name. An invalid reply,
+a redirect, 404 or 405 indicates an incompatible or outdated API. The CLI
+distinguishes a missing login, an unreachable address, a rejected key (401)
+and a missing workflow or mismatched key (403). Other HTTP errors include
+the status code. These failures exit 1 without changing the project, key
+or tracing history. Success prints the workflow name, ID and address.
+Displayed addresses omit userinfo. The CLI replaces the submitted key in
+the name and turns nonprintable characters into spaces.
+
+Workflow requests append their path to the saved URL. A non-string value
+or a literal `?` or `#`, even at the end, makes that URL invalid. In this
+case `connect` refuses before prompting and `done` cannot send an end.
+If tracing is on and a workflow key is saved, the uploader records the error
+when the next hook attempts an upload. `status` shows
+`invalid API address` and exits normally. Run `se auth --url https://<site>/api/ge`
+again to correct the address.
+
+The command stores the UUID in `.se/workflow.json` at the
+Git root, or the current directory outside Git. It prompts for the workflow key
+and saves that key in the user's `se` config folder with owner-only permissions;
+`--key-stdin` reads it from standard input. A nonempty `SE_WORKFLOW_ID` overrides
+the project file and must be a UUID.
+The project's file contains no key or server URL. A clone naming a workflow
+uses the key saved for that workflow unless tracing is off for the project.
+Lookup walks from the current directory to the Git root. Outside Git it checks
+the current directory. Reads and writes refuse linked `.se` directories and
+workflow files.
+Workflow commands and connection lookup are refused where the platform cannot
+open relative to a directory fd; the fast hook still exits quietly.
+`se workflow off` starts a private interval in the user's config for that project.
+With a steady clock, repeating it keeps the first start. A successful
+`connect` closes the interval. The old plain `off` marker uses its modification
+time. New histories are replaced atomically. Unreadable or invalid histories
+disable uploads. `status` explains how to repair one with `se workflow off`
+then `se workflow connect`. A refused connect leaves the project file and
+keys unchanged when history is damaged. Repair discards unsent history.
+If reconnect finds the clock behind the last switch, the uploader skips
+work dated before that switch and sends work dated at or after it, even
+while the clock is behind.
+The uploader checks the switch history again before sending. While off, it
+records a lead's `SessionEnd` locally. A resume while off cancels the saved
+end for a previously started lead without sending a request. Otherwise the
+next hook for that lead after reconnect sends the end for an uploaded session
+unless a resume supersedes it.
+Without another hook, the owner can end the run on the page.
+
+`status` shows the saved API address or `not signed in` without a network request.
+It shows sending off during an open interval or if the user's workflow
+key is absent. It reads the connected workflow and its saved session
+batch and error state. `done` ends the run named
+by `SE_WORKFLOW_RUN`, or the most recently sent session's run for that project.
+It sends `SE_WORKFLOW_LANE` when set, or the selected session's lane when
+ending that session's run. It sends the workflow key to the URL from `se auth`;
+a 404 means nothing to end.
+The fast `se workflow hook` entry starts `ge_cli._workflow_upload` detached with
+its original stdin and inherited environment, with `-P` preventing the project
+directory from being prepended to the module search path; that uploader owns
+session state and dispatches per-CLI hook validation, child discovery and
+session projection through `ge_cli._workflow_cli.WORKFLOW_CLIS` (holding only
+the `claude-code` row; the fast entry does not import that registry).
+
+For Claude Code, each worker records the hook event before trying the lead's
+waiter lock. One waiter can block on the send lock. It releases the waiter
+lock before collecting the events, so a hook arriving during an upload can
+start the next send. The worker lists pending events, waits one second for
+Claude to finish writing, then consumes the listed events. A stop arriving
+during the wait gets another full second before its final read. If the waiter
+dies, its pending event stays on disk for the next hook. Each send
+reads the lead file and `agent-*.jsonl` under both `<session>/subagents/`
+and its `workflows/wf_*/` directories. A sidecar's `toolUseId` identifies
+the spawning Agent or Task call. A child can upload as soon as both the sidecar
+and the call are present. Without a match, it appears under the lead at its
+own `SubagentStop` or at the lead's `SessionEnd`.
+
+The worker resolves the configured Claude home once and accepts paths under
+either spelling. It refuses links below that root. When an enabled hook
+finds no saved login it records an error asking the user to run `se auth`.
+`status` displays that saved error separately from the current login address.
+
+The uploader masks known credential shapes and uses the same login key,
+provider environment values and nested tokens as `se traces push`, plus
+the workflow key. It skips exact matches shorter than eight characters or
+with fewer than five distinct characters. Manual push still refuses them.
+The uploader saves each session's byte position, token count, batch and
+step numbers under the user's workflow config. It retries interrupted
+requests on the next hook, using the saved byte boundary. A 200 or 409
+sets the counters from the receipt. A 413 splits a batch between steps.
+If a single step is too large, status shows its ID and byte size and the
+cursor stays behind that step. A 413 that cannot split or a 422 leaves
+the error on that session and lets other sessions and end requests proceed.
+A transport failure, 401, 403 or server error stops the group and preserves
+the stop and end events for the next hook.
+
+`Stop` and `SubagentStop` record the end of the file as read after the wait.
+An incomplete turn keeps its stop until the cursor reaches that position.
+Later hooks can send the missing result without treating a newer turn as
+stopped. `SessionEnd` flushes remaining turns before ending the implicit run
+or just its sessions when `SE_WORKFLOW_RUN` names a shared run.
+`SessionStart` with source `resume` requests reopening until a new batch is stored.
+After the uploader ends the lead, its next `UserPromptSubmit` also requests reopening
+if the resume hook was lost. Late tool and stop events leave it ended.
+Ending on the page sets no local flag.
+Blank run and lane values count as unset. `SE_WORKFLOW_LANE` selects
+the lane for both writes and ends, and `SE_WORKFLOW_SEAT` labels the session.
+
 ## Routes and access
 
-Signed-in owners and explicit sharees can list folders, read folder details
-with group summaries, read a group's nested lanes and read a lane's display.
-Each read queries the folder's current owner or grant. A denied ID has the same
-404 response as a missing ID. Admins and devs are refused even when they own the
-folder or hold a share. Only the owner can create a folder under their account,
-rename or delete it, grant or revoke a share, or delete a group. A share gives
-no write access.
+Every signed-in user can create folders and read and upload to their own folders.
+Contributors and lab accounts can also read folders shared with them. Admins and
+devs get 404 for another user's folder, even with a grant from before a role
+change. This keeps other users' private traces out of operator access (STA-1136).
+`_read_access` checks the folder list, folder details, groups and lane displays
+on each read. The REST routes return 404 for both missing and denied IDs.
+The stream checks `trace_folder` access when the subscription opens.
+Only the owner can rename or delete a folder, grant or revoke a share, upload
+a group or delete one.
 
 Creation and rename trim surrounding whitespace and reject an empty name.
 Sharing returns an empty 204 for an eligible recipient or an unknown account.
@@ -90,12 +224,12 @@ playback returns 413.
 
 Private trace groups reuse the existing `/uploads` session endpoints with
 `kind: "trace_group"` and either `folder` (owner get-or-create by name) or
-`folder_id` (an existing folder owned by the caller; sharees, strangers, and
-operators receive 404), plus an optional `label`. All five `/uploads` routes
-authenticate via `CurrentUser` and enforce per-kind authorization in
-`services/upload_sessions.py`: `kind: "task"` retains `Contributor` access
-(403 for `Role.LAB`), while `kind: "trace_group"` permits signed-in
-non-operators (`contributor`, `lab`) and refuses `admin`/`dev` with 404.
+`folder_id` (an existing folder the caller owns), plus an optional `label`.
+All five `/uploads` routes authenticate via `CurrentUser`. In
+`services/upload_sessions.py`, `kind: "task"` retains `Contributor` access
+(403 for `Role.LAB`). Any signed-in user can open a `trace_group` upload.
+The API checks session ownership on subsequent requests. A folder ID the caller
+does not own returns 404 at open and at the ownership check before conversion billing.
 
 File lists are held to the existing bundle entry, path, tree, and decompressed
 size caps with no new caps, and relative paths are validated by
@@ -205,8 +339,43 @@ material. It cleans the temporary snapshot after the
 push, and the API masks again at conversion. Partial multi-group failures name
 the failed lead and report previously finalized group IDs. The result links to
 `/tasks/traces/{group_id}`. `se traces ls [--folder <name>]` uses authorized
-folder and group reads and prints status and lane count. The same owner-only
-write and no-admin/dev access rules apply to the CLI.
+folder and group reads and prints status and lane count. The CLI uses the same folder permissions as the web app.
+
+## Session files in the live view
+
+`ge_cli_core.claude_code_projection.project_claude_session` turns a Claude Code session file
+under `~/.claude/projects` or `$CLAUDE_CONFIG_DIR/projects` into ATIF steps in pieces.
+A piece's `consumed` offset stops before a turn that is still pending, so the caller keeps
+that offset and `next_step_id`, and a file fed in pieces gives the same steps as the whole file.
+
+- The worker checks lead and child timestamps against the project's off periods,
+  including the start and excluding the end. Undated lines follow the previous
+  dated line across reads. Leading undated lines take the first date. With switch
+  history and no date yet, the uploader waits. After a history reset it treats
+  undated lines as private until a new timestamp establishes their interval.
+- A message and its tool results are omitted together if any part falls in an
+  off period or they span a switch. Omitted bytes consume no step numbers or
+  tokens. A wholly private session sends neither batches nor an end. Retries
+  use the original switch history unless it was reset. After a reset, a retry
+  with no steps recovers the server counters. The uploader skips the pending
+  batch's completed turns even if dated after the reset boundary. It keeps
+  the start of an unfinished turn for the next read.
+- A turn is returned once a later line closes it.
+- With `final=True` (a turn-stop hook) the newest turn is returned too, if its last assistant
+  line has a terminal `stop_reason` and a `text` block and the turn began before
+  the stop's byte boundary when one was supplied. A thinking line of the same message
+  already carries that `stop_reason`, so it alone does not count. In a subagent's
+  own file, a last assistant line with `stop_reason: tool_use` and pending calls
+  also qualifies. A subagent must have a result for every call. A null stop
+  reason leaves the turn pending even when the calls have results.
+- With `force=True` (session end) the newest turn is returned as it is, and a last line with no
+  newline is read if it is whole JSON.
+- A tool's result text includes the output streams in `toolUseResult`, `isMeta` user lines are
+  skipped, and `isSidechain` lines are read only from a subagent's own file.
+- Steps count output tokens, since a session file holds a message's final usage.
+
+A saved trace can hold more than the live view: `ge_core.trace_convert` converts an uploaded
+lane with Harbor's Claude Code converter, which keeps `isMeta` lines as user steps.
 
 ## Retention
 
@@ -220,26 +389,12 @@ preserving objects that another live record or its manifest still references.
 ## Agent traces under Workflows on Evaluations
 
 `/tasks?section=workflows` (the **Workflows** sidebar section on Evaluations) shows the
-Agent traces section (`web/src/components/agent-traces.tsx`)
-only when `traceAccess` answers `open`: `useChatAccess("trace-to-skill")` is `shown`
-and not `keptOut`, so only the plugin's launch switch admits a caller. Saved
-trace-to-skill conversations keep a chat readable for a caller the switch keeps
-out, but they open no trace section or group page, so `traceAccess` reads only the
-switch (`useChatAccess`'s `keptOut`): a kept-out caller whose saved-conversation read
-fails still gets no section and the group page's "not open" line, never the
-check-failed alert. While no plugin has that name,
-`useChatAccess` opts in to a 204 from `/analyses/launch-options` for an unknown plugin,
-and accepts a legacy 404 for the same case, so the section is hidden from everyone
-without an error. Any other failed read of the switch shows the section with an
-alert saying the check failed, and the group page says the same.
-The section also hides itself when `GET /trace-folders` answers 404, which is how
-the API refuses admins and devs. An operator the switch admits therefore sees no
-section instead of an error, and the operator rule stays in `_require_reader`.
-Neither rule reads a run lane, so both apply alike on every lane.
-
-The section lists the caller's own and shared folders. Once the initial folder read
-succeeds (so 404-refused operators and first-read errors never see it), it renders an
-upload drop zone (`web/src/components/trace-drop-zone.tsx`) above the folder list.
+Agent traces section (`web/src/components/agent-traces.tsx`) for every signed-in
+user. Neither the section nor a group's page checks the refinement plugin's
+launch switch or saved conversations. Both use the API's folder permissions
+on every lane. After the first successful folder list read, the section shows
+the upload drop zone (`web/src/components/trace-drop-zone.tsx`) above the list,
+even when the list is empty. A failed first read shows an alert with Retry.
 The target folder selector includes only folders the caller owns (`owner_id === userId`)
 plus a "New folder…" option (or a direct "New folder name" field when the caller owns
 none), keeping shared folders read-only; a blank new folder name shows an inline alert
@@ -259,7 +414,7 @@ from `packages/ge-cli-core/src/ge_cli_core/secret-filename-policy.json`, shared 
 binary or non-UTF-8 files before any bytes are sent, masks each file sequentially
 using `redactSecrets` (`web/src/lib/credential-patterns.mjs`, reading the same
 `packages/ge-cli-core/src/ge_cli_core/sensitive-key-policy.json` registry as Python and the CLI,
-including `github-fine-grained-token` and `google-oauth`)
+including `se-api-key`, `github-fine-grained-token` and `google-oauth`)
 before hashing the masked UTF-8 bytes with Web Crypto SHA-256 and staging those masked
 bytes for upload (browser masking covers known secret shapes and sensitive JSON keys
 only, never local environment-variable secrets or CLI login keys, and the server re-masks
@@ -281,17 +436,21 @@ group shows its label, source, lane count, upload time and status chip: grey for
 `uploaded`, blue for `converting`, green for `ready`, red for `failed`. A failed
 group also shows its `failure` text. A folder row whose detail answers 404, because
 the folder was deleted or unshared after the list was read, renders nothing until
-the list's re-read drops it. Open goes to `/tasks/traces/<group_id>`,
-which is behind the same switch. That page shows the lane tree from
+the list's re-read drops it. Open goes to `/tasks/traces/<group_id>`.
+That page shows the lane tree from
 `GET /trace-groups/{id}` as one flat list in reading order, the lead first and
 each subagent after the lane that started it, one indent level (`aria-level`)
 deeper. The client validates the tree and builds that list from a queue and a
 stack, never by recursion, because the API serves chains of any depth: a recursive
 schema overflowed the stack near 1,000 levels and nested lists near 2,000. It plays
-the lead lane in the trajectory viewer (`diagnosticsLayout`'s `trajectory` slot),
-or the lane the reader picks. The page body is keyed by group id, because Next keys
-a dynamic segment without its value, and moving to another group would otherwise
-keep the last group's picked lane. Until the switch and the group have been read,
+the lead lane in the trajectory viewer (`diagnosticsLayout`'s `trajectory` slot), or
+the lane the reader picks. That viewer shows a step's `reasoning_content`, masked,
+as a closed thinking row that its search reads and that loads no image the thinking
+points at, and shows a call's whole input as a block instead of the one-line view
+when an argument is a string over 42 characters, an object or a list, or that view
+would be over 110 characters (`previewCuts`). The page body is keyed by group id,
+because Next keys a dynamic segment without its value, and moving to another group
+would otherwise keep the last group's picked lane. Until the group has been read,
 the page shows a "Loading trace group…" status. While the group is `uploaded` or `converting`
 the viewer pane says its lanes play once it is ready, and while a lane's display
 loads it says so. The client decodes the lane display with the trial display's
@@ -304,13 +463,197 @@ Retry under its header, and the section's folder list and folders keep their row
 same way. A group re-read that answers 404 replaces the page with not found. A group
 with no lanes says so in the viewer pane.
 
+## Live workflow runs (STA-1139)
+
+A workflow is a trace folder: its id is the `folder_id`. A user's own agents send their
+steps to it while they work. `trace_runs` holds one row per run, named by the sender and
+unique in its lane of the workflow, with its folder and an optional `source_url` link, which
+nothing writes until STA-1181. The sender names the lane too, and one that names none gets
+`default`. `trace_sessions` holds one row per CLI session or subagent in a run: its CLI and
+the CLI's own id, its seat, its parent by name, the last batch number, step and token
+counts, and the prefix of the key that opened it. `trace_group_id` is for the finished
+session saved as an ordinary trace; nothing writes it yet.
+
+| Route | Does |
+| -- | -- |
+| `GET /workflows/{workflow_id}` | checks the workflow key and returns `{workflow_id, name}` |
+| `POST /workflows/{workflow_id}/batches` | stores one numbered batch of steps |
+| `POST /workflows/{workflow_id}/end` | ends a run and its open sessions, or one session |
+| `GET /workflows/{workflow_id}/runs` | lists runs newest start first (`limit`, `before`, `lane`) |
+| `GET /workflows/{workflow_id}/runs/{run_id}` | reads one run and its sessions, oldest start first |
+| `GET /workflows/{workflow_id}/sessions/{session_id}/stream` | streams `step` and `state` SSE frames without polling |
+
+**Who may call them.** The connection check and both writes use `_require_workflow_key`
+to match the authenticated key's `api_keys.workflow_id` to the path. A different
+or unmapped key gets the same 403 whether or not the workflow exists, and on
+the batch route before the body is read. A browser session without a key gets 403 on
+the connection check and batch route. `end` also takes the workflow owner's browser session.
+A sharee or stranger signed in gets 404. Batches skip the prepaid credit check. The three run and session
+reads (`trace_reads.py`) authorize through `readable_trace_folders`, allowing the workflow owner
+and explicit sharees and answering 404 to everyone else (and for missing or cross-workflow ids).
+
+**Reading and streaming (STA-1209).** `GET /workflows/{workflow_id}/runs` pages by
+`(started_at DESC, run_id ASC)` using `ix_trace_runs_workflow_id_started_at`, returns empty when
+`before` does not match a run in the workflow (and lane, when filtered), and sums `session_count`,
+`step_count` and `total_tokens` (null when no session reported tokens) across each run's sessions.
+
+**Cost (STA-1147).** The server prices a batch that names no cost of its own, in the
+off-loop step, and adds it to the session's `estimated_cost_usd` under the lock that
+advances the batch, so a batch stored twice adds nothing. Each agent step is priced by
+its own model from LiteLLM's bundled list, then from a small table in `ge_core/live/cost.py`
+for the current Claude models that list lacks: Sonnet 5.6, Opus 5.6 and Fable 5.2, read
+2026-12-22 from Anthropic's pricing page and LiteLLM's published list, which agree. The
+`us.`, `eu.`, `apac.`, `au.`, `jp.`, `ca.` and `in.` Bedrock forms are 1.1x and `global.`
+and the plain `anthropic.` and `anthropic/` forms are 1x, as the bundled list prices Sonnet 5.5 and Haiku
+5.5. AWS's Bedrock offer file of that day lists no Claude 5 model, so the Bedrock rows
+rest on those two sources. A user step costs nothing. One step whose model or usage has
+no price, or a total that is not finite, clears the session's figure, and a session that stored a batch while it had no
+figure stays empty. A run has no total while any session has stored a batch and has no
+figure; a session with no batch yet does not blank it. A cost the client sends is stored
+as sent.
+`GET /workflows/{workflow_id}/runs/{run_id}` orders sessions by `(started_at ASC, session_id ASC)`,
+resolves `parent_session_id` from `(cli, parent_cli_session_id)` in the same run (ignoring self-links
+and leaving it null when the parent has not arrived), and omits `se_key_prefix`.
+
+`GET /workflows/{workflow_id}/sessions/{session_id}/stream` returns 503 when the shared database
+listener is disconnected, closes the request's database session before streaming, and subscribes
+via `open_trial_stream_wakes` to `trace_session:<session_id>`, `trace_run:<run_id>` (so
+late-arriving parent sessions resolve `parent_session_id`), and `trace_folder:<workflow_id>`
+(plus `user:<user_id>` auth hints) before its first read. It reads stored batches through
+`LiveRelayReader` under `workflow_run_prefix(...) + "live/"` without closing the shared
+`WorkflowTraceStore`, loops across pages until caught up (stopping on `stalled_at` so an
+unreadable batch never spins), reauthenticates the presented credential via
+`reauthenticate_stream` (`services/api/src/ge_api/services/trial_stream.py`) and rechecks folder
+access after storage reads (and again if a `user:` hint arrives during the DB read) before
+yielding any frame, ignores `restarted`, enforces monotonic `step_id > cursor` from `Last-Event-ID`,
+emits `step` (with `id: <step_id>`) and `state` (at connect and on change, no `id`), stays open
+after `ended_at` so late batches arrive, and follows the quiet-heartbeat, sign-in and closing rules
+in [Browser Live Events](live-events.md).
+
+**What one batch does** (`trace_ingest.add_batch`):
+
+1. Reads the session's counters. A number already stored returns them and changes nothing.
+   A skipped number, or a first step that does not follow the last one, is a 409 with the
+   counters to resume from. The live reader lists what is stored past its cursor and does
+   not notice a hole, so a gap is never stored.
+2. Masks the steps by known credential shapes. A batch whose masked form is over the
+   reader's 64 MiB limit is a 413, since the reader stops for good at such an object.
+   Parsing and masking each run in a worker thread through `asyncio.to_thread`, not in the
+   two projection slots transcript views share.
+3. Makes the run and session rows on a session's first batch.
+4. Writes one create-only object (`write_new`) with no database connection held.
+5. Moves the rows on and queues the notices in one transaction, locking the run before its
+   session, as `end_run` does.
+
+If the API stops between 4 and 5, the retry finds the object there. The row then takes its
+steps, tokens, cost and model from that object and not from the retry, because the object is
+what readers get. Its `byte_count` grows by the retry's own request size. If
+the workflow was deleted meanwhile, step 5 finds no rows and answers 403 after deleting the late
+object or queuing another prefix cleanup if deletion fails.
+One gap stays: when the prefix was swept before a late write and step 5 then never finishes, because the
+API stops or cannot reach the database, that batch's object remains.
+
+A run stays ended when a late batch arrives; the batch is still stored. A batch with
+`reopen: true` clears the end of its session and run. Ending twice returns the first time.
+
+Names must be printable text. A lane and run name together, or a CLI and session id
+together, are at most 2,600 bytes, the measured index limit `MODEL_ID_MAX_BYTES`. A lane is
+one folder of the stored path: no `/` or `\`, not `.` or `..`, and at most 255 bytes, since a
+GCS object name stops at 1,024 bytes and the rest of the run's path shares it. Any other
+name is a 422, as is a step id over 2,147,483,647, the limit of the `step_count` column, or a
+batch number over 99,999,999 (`MAX_BATCH_NUMBER`), the last one with an eight-digit name.
+A body over 64 MiB is a 413, since the live reader takes no larger batch
+(`MAX_LIVE_STREAM_BYTES`). The web bridge streams the batch route with the same limit.
+
+**Storage.** Batches go to a private bucket of their own, `<project>-workflow-traces`
+(`StorageSettings.workflow_traces_bucket`, derived from `storage.project`), because the Batch
+runner account can list and read the CAS bucket. When a call to the store fails (the bucket
+is missing, refuses the API or cannot be reached), the batch route answers 503, the counters
+stay as they were and the client sends the same batch again. Nothing falls back to the CAS
+bucket, and the API starts without asking for the new one.
+
+Each run has one folder there, placed as rex-agent-teams saves a run, with the workflow as
+the root:
+`users/<owner>/workflows/<workflow>/<lane>/<YYYY-MM-DD-HHMMSS>-<id8>/`
+(`workflow_run_prefix`). `<owner>` is the user id, percent-encoded so that an id with a `/`,
+a `.` or another special character stays one path part (`workflow_prefix`). The server names
+the folder when it makes the run and never renames it: the UTC start, then the first 8
+characters of the lead session's id. The lead is the first batch's `parent_session`, or its
+`session` when it has none. The run's own id stands in when the lead's id has characters
+other than letters, digits and `-`, or when another run in the lane already has that folder.
+
+Batches are in that folder at `live/<session_id>/batches/NNNNNNNN.jsonl`, one
+`LiveStepBatch` each, readable by `LiveRelayReader` with the run's prefix plus `live/` and a
+session id. Its `trials()` is not for these: a run's sessions are its `trace_sessions` rows. An
+app that stores files locally keeps them under `<data_dir>/workflow-traces`.
+
+**Deletion (STA-1207).** Deleting a trace folder directly or through a hard delete of
+its owner's `users` row cascades the runs and sessions. A user delete blocked by
+a reference such as `organizations.created_by` leaves the workflows intact.
+The `trace_folder_deletion_ask`
+trigger records the owner and folder IDs in `gateway_call_work` before commit, including
+for empty folders. The control worker deletes everything under `workflow_prefix` in
+the private store. It acknowledges the work after success, so a failed listing,
+partial delete or worker restart leaves a retry that lists the prefix again.
+A WorkOS deletion writes a tombstone and requests removal of recorded gateway calls
+through `gateway_call_deletion_identity`. It leaves trace folders and their files in place.
+
+**Volume.** Each accepted batch adds its request's size to `trace_sessions.byte_count`. Each end
+of a session, alone or with its run, records the bytes since its last end as one zero-charge
+ingress event ([transfer metering](../adrs/adr-0048-per-user-transfer-metering.md)), and
+`metered_bytes` keeps how many are recorded, so a repeated end adds none. When
+the event cannot be recorded the session still ends, and its next end tries again. A session
+nobody ends adds no event, and batches after an end wait for the next one.
+
+**Load.** The target, no measurable change in read p95 with 50 sessions each sending a batch a
+second, is not met. Measured on 2026-12-22 with the API held to two cores: with no batches, p95
+was 14 to 24 ms for a user's own `/tasks`, 25 to 35 ms for forks and 43 to 61 ms for the run page;
+at 10 batches a second in total 31, 33 and 74 ms; at 50 a second 293, 401 and 448 ms. The main cost
+is the event loop's work for each batch (key check, database steps, framework), not masking.
+
 ## Live updates
 
-`services/live_changes.py` registers two kinds:
+`services/live_changes.py` registers three kinds:
 
 - `trace_folder:<folder_id>` is a `rest` kind admitted by `readable_trace_folders`.
-  That is the routes' owner-or-sharee rule, with operators refused.
+  It applies the routes' folder read rule at subscription time.
 - `trace_folders:<user_id>` is a `self` kind for the folder list.
+- `trace_run:<run_id>` is a `rest` kind admitted by `readable_trace_runs`, which applies
+  `readable_trace_folders` to the run's workflow.
+
+`notify_trace_run` queues `trace_run:<id>` when a run or session starts or ends and on each
+stored batch, with `trace_session:<id>` beside it for a batch or an end. `trace_session` is
+for a stream inside the server and is not a browser subject. When a run starts, ends or
+reopens it also calls `notify_trace_folder`, so a runs list need not re-read on every batch.
+
+**The runs list (STA-1143).** Each workflow's row on Evaluations › Workflows lists its runs,
+grouped by lane and newest start first inside a lane, from `GET /workflows/{id}/runs`. A run
+shows its name, running or ended, its session count, its tokens and its last event time, and
+links to `/tasks/workflows/<workflow_id>/runs/<run_id>`. The list is one `useInfiniteQuery`
+under `workflowKeys.runs`, subscribed only to `trace_folder:<workflow_id>`; Show more asks for
+the next page with `before` set to the last run of the previous full page, and a
+`trace_folder` notice re-reads every page shown. Each row has its own `useQuery` under root key
+`workflow-run-row` (outside `workflowKeys.runs`), seeded from the list row with
+`initialDataUpdatedAt` and `staleTime: Infinity`, and displays whichever of the list row or
+single-run read has the later `dataUpdatedAt`. While the displayed run has `ended_at === null`,
+the row subscribes to `trace_run:<run_id>` and re-reads only that run with `fetchWorkflowRun`;
+once it ends, the row keeps its place and drops that subscription, and a `trace_folder` notice
+that reopens it restores the subscription. Nothing refetches on a timer.
+
+**End run** is on each open row for the owner, and on the run page for the owner. It posts
+`{ "lane", "run" }` to `POST /workflows/{id}/end`. A sharee sees the runs and no button. The
+confirmation says it closes the run here and does not stop the agent: steps a session
+still sends are saved, and the run stays ended. `add_batch` clears
+`ended_at` only when a batch carries `reopen: true`, so a session that keeps sending without
+`reopen: true` leaves the run ended. Ending a run that already ended returns the first time,
+so it shows no error.
+
+**Where a run starts and stops.** With `SE_WORKFLOW_RUN` set, `se workflow done` ends that
+run in the lane `SE_WORKFLOW_LANE` names, or in `default` when `SE_WORKFLOW_LANE` is unset, so
+a named run in another lane needs both. With `SE_WORKFLOW_RUN` unset, it ends the most
+recently sent session's run, in that session's lane unless `SE_WORKFLOW_LANE` is set.
+A run name joins the run that already has it, even one that has ended, and that run stays ended
+until a batch with `reopen: true` arrives, so a new run needs a new name.
 
 `notify_trace_folder(session, folder_id)` queues `trace_folder:<id>` and one
 `trace_folders:<user>` for the owner and each sharee. Its SQL reads those
@@ -332,8 +675,8 @@ What re-reads on each notice:
 - It re-reads each folder on that folder's `trace_folder:<id>`.
 - The group page re-reads on its folder's subject.
 
-Like every `rest` kind, `trace_folder` is checked only when a tab subscribes
-(`live-events.md`). A sharee whose share is withdrawn while the page is open keeps
-hearing the subject name, never data, until the page drops it. The unshare
-notice on `trace_folders:<sharee>` makes the list re-read without that folder,
-so the page stops subscribing.
+If a share is revoked or its recipient becomes an admin or dev, an open
+stream can still report the folder ID and the timing of changes until the
+tab drops the subscription or reconnects. The notice contains no trace data.
+The next read of that folder returns 404. On unshare, the `trace_folders:<sharee>`
+notice makes the page reload the list and drop the folder's subscription.

@@ -99,6 +99,7 @@ from ge_cli_core.models.model_shapes import (
 from ge_cli_core.repo_manifest import MAX_MANIFEST_PATH, manifest_path
 from ge_cli_core.scrubber import without_stray_whitespace
 from ge_cli_core.secret_scan import MAX_ALLOW_GLOB_CHARS, MAX_ALLOW_GLOBS
+from ge_cli_core.team import LineupChoices
 from ge_core.credentials.usage import MAX_STATED_BALANCE, UsageStatus
 from ge_core.harbor.harness_releases import VersionCheck
 from ge_core.harbor.launch_options import GATEWAY_OPTION_PROVIDERS
@@ -952,6 +953,10 @@ class JobSubmitRequest(BaseModel):
     skill_overlay_id: UUID | None = None
     #: Team runner sizing and hub proxy dollar caps (`agents=["team-agent"]` only).
     team: TeamLaunchConfig | None = None
+    #: The task's own team in one of these lineups; more go to `POST /run-groups`.
+    team_lineup: LineupChoices | None = None
+    #: Seat or profile name -> the caller's saved key for every seat it runs.
+    profile_credentials: dict[str, UUID] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def exact_target_matrix_or_legacy_fanout(self) -> JobSubmitRequest:
@@ -966,6 +971,12 @@ class JobSubmitRequest(BaseModel):
             raise ValueError(
                 "provide task_id or draft_id with expected_revision_id, but not both"
             )
+        if names_a_team(self):
+            if self.n_attempts != 1:
+                raise ValueError(
+                    "a team job runs one round; launch more through POST /run-groups"
+                )
+            return self
         if self.targets:
             if self.agents or self.models:
                 raise ValueError("targets cannot be combined with agents or models")
@@ -978,6 +989,11 @@ class JobSubmitRequest(BaseModel):
         require_valid_launch_options(self)
         return self
 
+    @property
+    def seat_credential_ids(self) -> list[UUID]:
+        """Every saved key this launch names for a team seat."""
+        return named_seat_keys(self)
+
 
 class RunGroupAllSelection(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -987,6 +1003,8 @@ class RunGroupAllSelection(BaseModel):
 
 #: The most tasks one run group's subset may name; round completion splits by it.
 RUN_GROUP_SUBSET_LIMIT = 500
+#: The targets one group holds, as exact models or as team lineups.
+RUN_GROUP_TARGET_LIMIT = 32
 
 
 class RunGroupSubsetSelection(BaseModel):
@@ -1313,6 +1331,7 @@ class RepoImportTaskRead(BaseModel):
     state: Literal["pending", "done", "failed"]
     task_id: UUID | None
     trusted: bool
+    history_summary: dict[str, int] | None = None
     #: Why the folder failed, or why its version is not trusted.
     reason: str | None
 
@@ -1412,7 +1431,14 @@ class RunGroupLaunchRequest(BaseModel):
     keeps_default_effort: bool = False
     #: Same as `JobSubmitRequest`, applied to every child job.
     compaction: CompactionChoices = Field(default_factory=dict, max_length=32)
-    targets: list[ModelTargetRequest] | None = Field(default=None, max_length=32)
+    targets: list[ModelTargetRequest] | None = Field(
+        default=None, max_length=RUN_GROUP_TARGET_LIMIT
+    )
+    #: Each task's own team in these lineups, one target per distinct lineup;
+    #: `n_attempts` is its rounds and `env` its judge.
+    team_lineup: LineupChoices | None = None
+    #: Seat or profile name -> the caller's saved key for every seat it runs.
+    profile_credentials: dict[str, UUID] = Field(default_factory=dict)
     gateway: Literal["litellm"] | None = None
     n_attempts: int = Field(default=1, ge=1, le=8)
     automatic_retry: RunGroupAutomaticRetryPolicy = Field(
@@ -1440,6 +1466,8 @@ class RunGroupLaunchRequest(BaseModel):
     @model_validator(mode="after")
     def exact_target_matrix_or_legacy_fanout(self) -> RunGroupLaunchRequest:
         """Validate target selection and the shared launch-option routing policy."""
+        if names_a_team(self):
+            return self
         if self.targets:
             if self.agents or self.models:
                 raise ValueError("targets cannot be combined with agents or models")
@@ -1449,6 +1477,53 @@ class RunGroupLaunchRequest(BaseModel):
             raise ValueError("a run group needs agents or an exact target matrix")
         require_valid_launch_options(self)
         return self
+
+    @property
+    def seat_credential_ids(self) -> list[UUID]:
+        """Every saved key this launch names for a team seat."""
+        return named_seat_keys(self)
+
+
+#: Launch fields that describe one agent, or a subject no team launch takes.
+_NOT_BESIDE_A_TEAM = (
+    "agents",
+    "models",
+    "targets",
+    "gateway",
+    "credential_id",
+    "agent_options",
+    "model_effort",
+    "keeps_default_effort",
+    "compaction",
+    "skill_overlay_id",
+    "use_active_skill",
+    "task_drafts",
+    "draft_id",
+    "estimated_usd",
+    "team",
+)
+
+
+def names_a_team(request: JobSubmitRequest | RunGroupLaunchRequest) -> bool:
+    """Whether a launch names a team lineup, refusing any single-agent field beside
+    it, since its seats name their own runtimes."""
+    if request.team_lineup is None:
+        if request.profile_credentials:
+            raise ValueError("profile_credentials needs a team_lineup")
+        return False
+    if request.profile_credentials and request.team_lineup.seats:
+        raise ValueError("a seat selection names its own credential_id")
+    named = sorted(n for n in _NOT_BESIDE_A_TEAM if getattr(request, n, None))
+    if named:
+        raise ValueError(f"team_lineup cannot be combined with {', '.join(named)}")
+    return True
+
+
+def named_seat_keys(request: JobSubmitRequest | RunGroupLaunchRequest) -> list[UUID]:
+    """Every saved key a launch names for its team's seats, each once."""
+    seats = request.team_lineup.seats.values() if request.team_lineup else ()
+    named = [*request.profile_credentials.values(), *(s.credential_id for s in seats)]
+    return list(dict.fromkeys(key for key in named if key is not None))
 
 
 def require_valid_launch_options(
@@ -1780,8 +1855,12 @@ class RunGroupComparisonSubmitRequest(BaseModel):
 
     @model_validator(mode="after")
     def _one_task_source(self) -> Self:
-        """Refuses a request naming both sources or neither."""
+        """Refuses a request naming both sources or neither, or a team lineup."""
         require_one_task_source(self.dataset_id, self.custom_benchmark_id)
+        if any(run.team_lineup is not None for run in self.runs):
+            raise ValueError(
+                "a comparison cannot hold team lineups; one run group compares them"
+            )
         return self
 
     @field_validator("idempotency_key")
@@ -1799,6 +1878,8 @@ class RunGroupLaneRead(BaseModel):
     description: str
     accepts_drafts: bool
     sizes_boot_disk: bool = False
+    #: False when the lane refuses a launch with a `team_lineup`.
+    supports_team_harness: bool = False
     ready: bool
     can_prepare: bool = False
     reason: str | None = None
@@ -1946,6 +2027,21 @@ class JudgeSelectorsRead(BaseModel):
     effort: str | None = None
 
 
+class RunGroupSeatRead(BaseModel):
+    """One seat of a team target, without its command, prompt or credential."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    seat_name: str
+    role: str | None = None
+    cli: str
+    model: str | None = None
+    reasoning: str | None = None
+    harness_version: str | None = None
+    gateway: str | None = None
+    is_scripted: bool = False
+
+
 class RunGroupTargetRead(BaseModel):
     harness: str
     model_name: str | None
@@ -1961,6 +2057,9 @@ class RunGroupTargetRead(BaseModel):
     #: target in the group today -- one credential funds the whole run (430).
     credential_source: CredentialSource | None = None
     judge: JudgeSelectorsRead | None = None
+    #: The frozen team lineup this target runs; None for a single-agent target.
+    lineup_digest: str | None = None
+    seat_summary: list[RunGroupSeatRead] = Field(default_factory=list)
 
 
 class RunGroupAttemptsRead(BaseModel):
@@ -2463,6 +2562,8 @@ class ApiKeyCreate(BaseModel):
     label: str = Field(min_length=1, max_length=100)
     #: Every self-service key expires: 90 days unless chosen, a year at most (ADR-0013).
     expires_in_days: int = Field(default=90, ge=1, le=365)
+    #: Optional trace folder for this key; set only at creation, cleared on delete.
+    workflow_id: UUID | None = None
 
 
 class GatewayCallsSetting(BaseModel):
@@ -2570,6 +2671,7 @@ class ApiKeyRead(ORMModel):
     #: How the key's text begins: this deployment's key prefix, then `prefix`.
     starts_with: str
     label: str | None
+    workflow_id: UUID | None = None
     created_at: datetime
     last_used_at: datetime | None
     expires_at: datetime | None
@@ -2655,6 +2757,7 @@ class UploadSessionCreate(BaseModel):
     # ship with the Agent Traces UI in STA-172 PR 7 once the UI and CLI exist.
     #: Upload target kind: `task` (default) or `trace_group` (STA-281).
     kind: Literal["task", "trace_group"] = "task"
+    history_task_id: UUID | None = None
     #: The `org/name` being pushed; only the caller's versions of it skip files.
     task: str | None = Field(default=None, max_length=512)
     #: Target trace folder name for `kind='trace_group'` (created if missing).
@@ -2695,8 +2798,10 @@ class UploadSessionCreate(BaseModel):
                 if not stripped_label:
                     raise ValueError("label must not be blank")
                 self.label = stripped_label
-            if self.task is not None or self.allow:
-                raise ValueError("trace_group uploads do not accept task or allow")
+            if self.task is not None or self.allow or self.history_task_id is not None:
+                raise ValueError(
+                    "trace_group uploads do not accept task or allow or history_task_id"
+                )
         else:
             if (
                 self.folder is not None
@@ -2707,6 +2812,13 @@ class UploadSessionCreate(BaseModel):
                     "task uploads do not accept folder, folder_id, or label"
                 )
         return self
+
+
+class HistoryImportRead(BaseModel):
+    """Trial counts from one private history upload."""
+
+    history_summary: dict[str, int]
+    created: bool
 
 
 class UploadSessionRead(BaseModel):
@@ -3218,7 +3330,26 @@ class DatasetPipelineDefinitionRead(ORMModel):
     observed_at: datetime
 
 
+class UploadProgressRead(ORMModel):
+    """Durable counters and one matching failure from the object inventory."""
+
+    declared: int
+    confirmed: int
+    pending: int
+    retrying: int
+    failed: int
+    verified_bytes: int
+    last_progress: datetime | None
+    next_retry: datetime | None
+    error_class: str | None
+    failed_digest: str | None
+
+
 class DatasetPipelineRunRead(ORMModel):
+    resume_of: UUID | None = None
+    retry_at: datetime | None = None
+    retry_attempt: int = 0
+    upload_progress: UploadProgressRead | None = None
     run_id: UUID
     definition_id: UUID
     workflow_id: str | None
@@ -3561,6 +3692,33 @@ class TrialLatestVersionRerunRead(BaseModel):
     version: int
 
 
+class TrialTeamMemberRead(ORMModel):
+    """One team seat's lifecycle, assignment evidence, usage, and trace ref."""
+
+    seat_name: str
+    role: str | None = None
+    planned_cli: str | None = None
+    planned_model: str | None = None
+    planned_reasoning: str | None = None
+    observed_cli: str | None = None
+    observed_model: str | None = None
+    observed_version: str | None = None
+    lifecycle_status: Literal[
+        "completed", "unassigned", "startup_failed", "errored", "timed_out", "unknown"
+    ]
+    assigned: bool | None = None
+    assignment_count: int | None = None
+    startup_error: str | None = None
+    trajectory_path: str | None = None
+    n_steps: int | None = None
+    n_input_tokens: int | None = None
+    n_cache_tokens: int | None = None
+    n_output_tokens: int | None = None
+    cost_usd: float | None = None
+    unpriced_requests: int | None = None
+    trace_digest: str | None = None
+
+
 class TrialDetail(TrialRead):
     """A trial with its rewards and, for the submitter, the Harbor document.
 
@@ -3587,11 +3745,27 @@ class TrialDetail(TrialRead):
     #: The one newer task a no-agent-output trial's page may rerun, when offered.
     latest_version_rerun: TrialLatestVersionRerunRead | None = None
     criterion_results: list[TrialCriterionResultRead] = Field(default_factory=list)
+    #: Grader rubric task digest when recorded at grading ingest.
+    grader_task_digest: str | None = None
+    #: Explicit rubric revision identifier captured at grading ingest.
+    rubric_revision: str | None = None
+    #: Verifier completeness at ingest (complete, incomplete, withheld, errored).
+    grade_status: Literal["complete", "incomplete", "withheld", "errored"] | None = None
+    #: Per-seat lifecycle, assignment evidence, usage, and trace refs for team trials.
+    team_members: list[TrialTeamMemberRead] = Field(default_factory=list)
     harbor_payload: dict = Field(default_factory=dict)
     #: Standalone trial detail only. Null means the viewer cannot open the task.
     navigation_task_id: UUID | None | MISSING = MISSING  # type: ignore[valid-type]
     #: Standalone trial detail only. Null means the viewer cannot read job detail.
     readable_job_id: UUID | None | MISSING = MISSING  # type: ignore[valid-type]
+    #: The import's own record, for its submitter; null for everyone else and for
+    #: a trial the platform ran.
+    imported: TrialImportedRead | None = None
+    #: Observability snapshot only: whose failure it was, by `class_of_failure`.
+    #: Null means no failed attempt is recorded: the trial is scored, unscored or void.
+    failure_class: (  # type: ignore[valid-type]
+        Literal["agent", "grader", "system"] | None | MISSING
+    ) = MISSING
 
 
 # --------------------------------------------------------------------------
@@ -4798,6 +4972,13 @@ class AnalyzeBoardStatusQuery(AnalyzeBoardQuery):
     include_refusal: bool = False
 
 
+class CustomAnalyzeBoardStatusQuery(AnalyzeBoardStatusQuery):
+    """A custom benchmark's status read can also opt in to a pending answer while its
+    public selection's shared answer is owed."""
+
+    include_pending: bool = False
+
+
 class AnalyzeBoardRead(BaseModel):
     """A group's or model setup's stored Analyze board and a group's judge pairing; its
     documents are keyed by the metric registry, so they stay open mappings."""
@@ -4840,6 +5021,12 @@ class AnalyzeSetupRefusalRead(BaseModel):
 
     kind: Literal["refused"]
     detail: str
+
+
+class AnalyzeBoardPendingRead(BaseModel):
+    """A public selection's shared answer is owed: an ask or a waiting outcome."""
+
+    kind: Literal["pending"]
 
 
 class AnalyzeNewTrials(BaseModel):
@@ -5304,6 +5491,8 @@ class RunTrialSummaryRead(BaseModel):
     n_output_tokens: int | None = None
     cost_usd: float | None = None
     retained_metrics: RetainedMetricsRead | None = None
+    #: An import's own record, as its run row carries it; null for a hosted trial.
+    imported: ImportedRunRead | None = None
 
 
 class RunTrialSummaryBatchRequest(BaseModel):
@@ -5311,6 +5500,50 @@ class RunTrialSummaryBatchRequest(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
     trial_ids: list[UUID] = Field(min_length=1, max_length=100)
+
+
+type ImportedRunLabel = Literal["control", "partial", "regrade", "ungraded"]
+
+
+class ImportedRunRead(BaseModel):
+    """What an imported attempt's own record says, beside its run row's facts."""
+
+    #: The import's one trial, named even when a regrade superseded it.
+    trial_id: UUID
+    #: The imported trial this one regrades.
+    source_trial_id: UUID | None = None
+    label: ImportedRunLabel | None = None
+    #: The task version that ran; null when no version has the `executed` digest.
+    version: int | None = None
+    executed: str | None = None
+    grader: str | None = None
+    earned: float | None = None
+    available: float | None = None
+    models: list[str] = Field(default_factory=list)
+    #: Spend the import recorded, for display only: never part of `cost_usd`.
+    usage_usd: float | None = None
+    unpriced: int | None = None
+    #: The key of the totals this attempt compares under; null when not comparable.
+    comparison: str | None = None
+
+
+class ImportedSeatRead(BaseModel):
+    """One seat of an imported team, as the import recorded it."""
+
+    role: str | None = None
+    cli: str | None = None
+    model: str | None = None
+    effort: str | None = None
+    reasoning_effort: str | None = None
+    version: str | None = None
+
+
+class TrialImportedRead(ImportedRunRead):
+    """An import's run facts plus the revision and roster its trial page shows."""
+
+    #: The commit the evidence was imported from; null when unrecorded.
+    revision: str | None = None
+    seats: dict[str, ImportedSeatRead] = Field(default_factory=dict)
 
 
 class RunRead(BaseModel):
@@ -5432,6 +5665,8 @@ class RunRead(BaseModel):
     #: The launch's declared result role and saved preference counts across this
     #: run's outputs; null when no run group launched the run.
     human_preference: HumanPreferenceRead | None = None
+    #: Set when the run was imported rather than run here; only its owner reads one.
+    imported: ImportedRunRead | None = None
 
     #: Ingested trials, in start order. Ids only -- whether one of them opens
     #: is `trial_visible_to`'s decision at `/trials/{id}`, not this row's.
@@ -5500,7 +5735,7 @@ class TaskRunBatchRequest(BaseModel):
 
 class RunConfigurationTotalRead(BaseModel):
     """One task version's configuration totalled over every run the viewer may see,
-    keyed by the public digest the page's run rows carry."""
+    keyed by the public digest or import `comparison` the page's run rows carry."""
 
     task_id: UUID
     configuration_digest: str
@@ -6307,7 +6542,8 @@ class ObservedJobRead(BaseModel):
     draft_revision_id: UUID | None = None
     started_at: datetime | None = None
     finished_at: datetime | None = None
-    # The recorded failure's kind, and whether a system kind explains it or the agent.
+    # The recorded failure's kind, and whether a system kind explains it or the agent,
+    # from the job's reason alone; a trial's own `failure_class` reads its evidence too.
     failure_kind: str | None = None
     failure_class: Literal["system", "agent"] | None = None
     retry_of_trial_id: UUID | None = None
@@ -6424,6 +6660,9 @@ class ObservabilitySnapshotRead(BaseModel):
     trials: dict[str, TrialDetail]
     tasks: dict[str, ObservedTaskRead]
     projections: dict[str, TraceProjectionRead]
+    # A trial set's ids in the order the boards number a task's repeats, where a regrade
+    # and a retry keep their run's place; a run group and a round send none.
+    sample_order: list[UUID] | None = None
 
 
 class TraceMetricsRead(BaseModel):

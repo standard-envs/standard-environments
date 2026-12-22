@@ -1,0 +1,433 @@
+"""Live workflow runs sent by a user's own agents; a workflow is a trace folder."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+from collections.abc import AsyncIterator
+from typing import Annotated, Any
+from uuid import UUID
+
+import sqlalchemy as sa
+from fastapi import APIRouter, HTTPException, Query, Request, status
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import StreamingResponse
+from pydantic import BaseModel, ValidationError
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from ge_api.db.session import get_sessionmaker
+from ge_api.db.tables import TraceFolder
+from ge_api.deps import (
+    CoreServices,
+    CurrentUser,
+    DbSession,
+    WorkflowTraceStore,
+    get_services,
+    presented_api_key,
+)
+from ge_api.services import trace_ingest, trace_reads
+from ge_api.services.api_keys import key_opens_workflow
+from ge_api.services.task_qa_commands import command_listener_available
+from ge_api.services.trace_ingest import (
+    BatchReceipt,
+    BatchRefused,
+    EndReceipt,
+    RunEnd,
+    SessionBatch,
+)
+from ge_api.services.trace_reads import (
+    WorkflowRunDetailRead,
+    WorkflowRunsRead,
+    WorkflowSessionRead,
+)
+from ge_api.services.traces import TraceNotFound
+from ge_api.services.trial_stream import (
+    open_trial_stream_wakes,
+    reauthenticate_stream,
+)
+from ge_core.live_relay import LiveRelayReader
+from ge_core.live_trajectory import MAX_LIVE_STREAM_BYTES
+from ge_core.ports.identity import Principal
+
+router = APIRouter(prefix="/workflows", tags=["workflows"])
+logger = logging.getLogger(__name__)
+
+_NOT_THIS_WORKFLOW = "this key does not belong to this workflow"
+
+
+class BatchRefusal(BaseModel):
+    """Why a batch does not follow, and the counters to resume from."""
+
+    code: str
+    message: str
+    last_batch: int
+    last_step_id: int
+
+
+class BatchRefusalRead(BaseModel):
+    """The 409 body of a batch that leaves a gap."""
+
+    detail: BatchRefusal
+
+
+class WorkflowConnectionRead(BaseModel):
+    """The workflow a key belongs to, proved before `se workflow connect` saves."""
+
+    workflow_id: UUID
+    name: str
+
+
+_REFUSALS: dict[int | str, dict[str, Any]] = {
+    403: {"description": "The key belongs to no workflow, or to another one"},
+}
+
+
+async def _require_workflow_key(
+    session: AsyncSession, request: Request, workflow_id: UUID
+) -> str:
+    """The public prefix of the request's key, refused with 403 unless the key is
+    mapped to this workflow; the answer is the same when no such workflow exists."""
+    key = presented_api_key(request)
+    key_prefix = get_services(request).settings.identity.api_key_prefix
+    prefix = (
+        await key_opens_workflow(session, key, key_prefix, workflow_id) if key else None
+    )
+    if prefix is None:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, _NOT_THIS_WORKFLOW)
+    return prefix
+
+
+def _too_large() -> HTTPException:
+    """The 413 for a batch over the live reader's limit, as sent or once masked."""
+    return HTTPException(
+        status.HTTP_413_CONTENT_TOO_LARGE,
+        f"a batch is at most {MAX_LIVE_STREAM_BYTES} bytes, also once masked",
+    )
+
+
+async def _batch_body(request: Request) -> bytes:
+    """The request body, refused with 413 past what a live reader takes as one batch."""
+    chunks: list[bytes] = []
+    size = 0
+    async for chunk in request.stream():
+        size += len(chunk)
+        if size > MAX_LIVE_STREAM_BYTES:
+            raise _too_large()
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
+@router.get(
+    "/{workflow_id}",
+    response_model=WorkflowConnectionRead,
+    responses=_REFUSALS,
+    summary="Verify a workflow API key and return its workflow's id and name",
+)
+async def check_workflow_connection(
+    workflow_id: UUID,
+    request: Request,
+    _principal: CurrentUser,
+    session: DbSession,
+) -> WorkflowConnectionRead:
+    """Prove the request's SE key belongs to this workflow and return its name."""
+    await _require_workflow_key(session, request, workflow_id)
+    name = await session.scalar(
+        sa.select(TraceFolder.name).where(TraceFolder.folder_id == workflow_id)
+    )
+    if name is None:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, _NOT_THIS_WORKFLOW)
+    return WorkflowConnectionRead(workflow_id=workflow_id, name=name)
+
+
+@router.post(
+    "/{workflow_id}/batches",
+    response_model=BatchReceipt,
+    responses=_REFUSALS
+    | {
+        409: {"model": BatchRefusalRead, "description": "The batch leaves a gap"},
+        413: {"description": "The batch is too large, as sent or once masked"},
+        422: {"description": "The body is not a batch"},
+        503: {"description": "The batch cannot be stored now; send it again"},
+    },
+    openapi_extra={
+        "requestBody": {
+            "content": {
+                "application/json": {
+                    "schema": SessionBatch.model_json_schema(
+                        ref_template="#/components/schemas/{model}"
+                    )
+                }
+            },
+            "required": True,
+        }
+    },
+    summary="Send one numbered batch of a live session's steps",
+)
+async def send_batch(
+    workflow_id: UUID,
+    request: Request,
+    _principal: CurrentUser,
+    store: WorkflowTraceStore,
+) -> BatchReceipt:
+    """Store the batch after the last one; the same number twice changes nothing.
+
+    Takes an SE key made for this workflow; a first batch makes the run and session."""
+    sessions = getattr(request.app.state, "sessionmaker", None) or get_sessionmaker()
+    # The key is settled before the body is read, on a connection given back at once.
+    async with sessions() as session:
+        prefix = await _require_workflow_key(session, request, workflow_id)
+    body = await _batch_body(request)
+    try:
+        batch = await asyncio.to_thread(SessionBatch.model_validate_json, body)
+    except ValidationError as exc:
+        # Without the input: the shared 422 handler would decode it, and it may not be
+        # UTF-8.
+        errors = exc.errors(include_context=False, include_input=False)
+        raise RequestValidationError(errors) from exc
+    try:
+        return await trace_ingest.add_batch(
+            sessions,
+            store,
+            workflow_id,
+            batch,
+            n_bytes=len(body),
+            se_key_prefix=prefix,
+        )
+    except trace_ingest.BatchTooLarge as exc:
+        raise _too_large() from exc
+    except BatchRefused as exc:
+        refusal = BatchRefusal(
+            code=exc.code,
+            message=str(exc),
+            last_batch=exc.last_batch,
+            last_step_id=exc.last_step_id,
+        )
+        raise HTTPException(status.HTTP_409_CONFLICT, refusal.model_dump()) from exc
+    except trace_ingest.WorkflowGone as exc:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, _NOT_THIS_WORKFLOW) from exc
+    except trace_ingest.StoreUnavailable as exc:
+        logger.warning("live batch store failed: %r", exc.__cause__)
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            "the batch cannot be stored now; send it again",
+        ) from exc
+
+
+@router.post(
+    "/{workflow_id}/end",
+    response_model=EndReceipt,
+    responses=_REFUSALS | {404: {"description": "No such run or session"}},
+    summary="End a live run, or one session of it",
+)
+async def end_workflow_run(
+    workflow_id: UUID,
+    body: RunEnd,
+    request: Request,
+    principal: CurrentUser,
+    session: DbSession,
+) -> EndReceipt:
+    """End the run and its open sessions, or the one session named; ending twice
+    returns the first time. Takes the workflow's key, or its owner signed in."""
+    if presented_api_key(request) is not None:
+        await _require_workflow_key(session, request, workflow_id)
+    elif principal.user_id != await session.scalar(
+        sa.select(TraceFolder.owner_id).where(TraceFolder.folder_id == workflow_id)
+    ):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Run not found")
+    try:
+        return await trace_ingest.end_run(
+            session,
+            workflow_id,
+            body.run,
+            lane=body.lane,
+            cli=body.cli,
+            cli_session_id=body.session,
+        )
+    except trace_ingest.RunNotFound as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Run not found") from exc
+
+
+class _WorkflowEventStreamResponse(StreamingResponse):
+    """Server-sent events response whose OpenAPI media type is `text/event-stream`."""
+
+    media_type = "text/event-stream"
+
+
+def _sse(event: str, data: dict[str, Any], *, event_id: int | None = None) -> str:
+    """Format one server-sent event frame with optional `id:` and JSON `data:`."""
+    prefix = f"id: {event_id}\n" if event_id is not None else ""
+    payload = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+    return f"{prefix}event: {event}\ndata: {payload}\n\n"
+
+
+@router.get(
+    "/{workflow_id}/runs",
+    response_model=WorkflowRunsRead,
+    responses={404: {"description": "Workflow not found"}},
+    summary="List a workflow's live runs, newest start first",
+)
+async def list_workflow_runs(
+    workflow_id: UUID,
+    principal: CurrentUser,
+    session: DbSession,
+    # Review note (#4299): no upper cap on `limit` (CLAUDE.md Code rule 12 forbids
+    # caps with no measured incident); the route cursor-pages with default 50.
+    limit: Annotated[int, Query(ge=1)] = 50,
+    before: Annotated[UUID | None, Query()] = None,
+    lane: Annotated[str | None, Query()] = None,
+) -> WorkflowRunsRead:
+    """Return a page of runs for a workflow the caller owns or has a share on."""
+    try:
+        runs = await trace_reads.list_workflow_runs(
+            session, principal, workflow_id, limit=limit, before=before, lane=lane
+        )
+    except TraceNotFound as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Workflow not found") from exc
+    return WorkflowRunsRead(runs=runs)
+
+
+@router.get(
+    "/{workflow_id}/runs/{run_id}",
+    response_model=WorkflowRunDetailRead,
+    responses={404: {"description": "Run not found"}},
+    summary="Read one live workflow run and its sessions",
+)
+async def get_workflow_run(
+    workflow_id: UUID,
+    run_id: UUID,
+    principal: CurrentUser,
+    session: DbSession,
+) -> WorkflowRunDetailRead:
+    """Return one run and its sessions oldest start first for an authorized reader."""
+    try:
+        return await trace_reads.read_workflow_run(
+            session, principal, workflow_id, run_id
+        )
+    except TraceNotFound as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Run not found") from exc
+
+
+@router.get(
+    "/{workflow_id}/sessions/{session_id}/stream",
+    response_class=_WorkflowEventStreamResponse,
+    responses={
+        404: {"description": "Session not found"},
+        503: {"description": "Live listener reconnecting"},
+    },
+    summary="Stream live ATIF steps and state for one workflow session",
+)
+async def stream_workflow_session(
+    workflow_id: UUID,
+    session_id: UUID,
+    request: Request,
+    principal: CurrentUser,
+    session: DbSession,
+    services: CoreServices,
+    store: WorkflowTraceStore,
+) -> StreamingResponse:
+    """Stream `step` and `state` SSE frames from stored batches, woken by database
+    notices with no polling; stays open past session end so late batches arrive."""
+    if not command_listener_available(request):
+        # Review note (#4299): refused before any read, matching trials.py, so a
+        # disconnected listener never opens a stream that cannot hear revocations.
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Command listener reconnecting",
+        )
+    resolved = await trace_reads.resolve_workflow_session_stream(
+        session, principal, workflow_id, session_id
+    )
+    if resolved is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Session not found")
+    # Release the request's database connection before holding a long-lived stream.
+    await session.close()
+    sessions = getattr(request.app.state, "sessionmaker", None) or get_sessionmaker()
+    headers = dict(request.headers)
+    try:
+        cursor = max(int(request.headers.get("last-event-id", "0")), 0)
+    except ValueError:
+        cursor = 0
+
+    async def reauthenticate() -> Principal | None:
+        """Revalidate the presented credential for the original caller."""
+        return await reauthenticate_stream(
+            services.identity, headers, principal.user_id
+        )
+
+    async def events() -> AsyncIterator[str]:
+        """Catch up across stored pages, reauthorize per page, then await wakes."""
+        shutdown = getattr(request.app.state, "stream_shutdown", None)
+        if shutdown is not None and shutdown.is_set():
+            return
+        nonlocal cursor
+        sequence = 0
+        previous_state: WorkflowSessionRead | None = None
+        # Review note (#4299): no per-user stream cap (CLAUDE.md Code rules 12, 14;
+        # live.py); no stream exhaustion incident has been measured.
+        reader = LiveRelayReader(store, prefix=resolved.live_prefix())
+        subjects = (
+            f"trace_session:{session_id}",
+            f"trace_run:{resolved.run_id}",
+            f"trace_folder:{workflow_id}",
+        )
+        with open_trial_stream_wakes(request, subjects) as wakes:
+            wakes.identify({f"user:{principal.user_id}"})
+            while True:
+                # Clear before reads so any notice landing mid-read survives to wait.
+                wakes.data.clear()
+                steps, reached = await reader.steps(
+                    str(session_id), after_sequence=sequence, after_step=cursor
+                )
+                # Ignore `reader.restarted` (step ids never restart); stop on stalls.
+                stalled = reader.stalled_at is not None
+                advanced, sequence = reached > sequence and not stalled, reached
+                # Re-verify credential and folder access after async storage I/O and
+                # again if an auth hint lands during the DB read, before yielding.
+                wakes.take_hint()
+                current_principal = await reauthenticate()
+                if current_principal is None:
+                    return
+                async with sessions() as read_session:
+                    state = await trace_reads.read_workflow_session(
+                        read_session, current_principal, workflow_id, session_id
+                    )
+                if state is None:
+                    return
+                if wakes.take_hint():
+                    current_principal = await reauthenticate()
+                    if current_principal is None:
+                        return
+                    async with sessions() as read_session:
+                        state = await trace_reads.read_workflow_session(
+                            read_session, current_principal, workflow_id, session_id
+                        )
+                    if state is None:
+                        return
+                for step in steps:
+                    step_id = step.get("step_id")
+                    if type(step_id) is not int or step_id <= cursor:
+                        continue
+                    cursor = step_id
+                    yield _sse("step", step, event_id=cursor)
+                if state != previous_state:
+                    yield _sse("state", state.model_dump(mode="json"))
+                    previous_state = state
+                if await request.is_disconnected() or wakes.shutting_down():
+                    return
+                if not wakes.listening():
+                    return
+                if not advanced:
+                    async for frame in wakes.keepalive():
+                        yield frame
+                    if await request.is_disconnected() or wakes.shutting_down():
+                        return
+
+    return _WorkflowEventStreamResponse(
+        events(),
+        headers={
+            "Cache-Control": "private, no-store",
+            "Vary": "X-Dev-User",
+            "X-Accel-Buffering": "no",
+        },
+    )

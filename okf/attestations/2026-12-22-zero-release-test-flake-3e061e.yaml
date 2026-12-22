@@ -1,0 +1,6 @@
+- note: "okf/architectures/zero-display-sync.md"
+  by: "grok/zero-release-test-flake"
+  at: "2026-12-22T04:14:04.932220Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for release-helpers, startup.test, docker login and registry login: only ge-zero-release.sh is a source at line 42. Did not read the note against the code; the diff only makes the test fake docker read its login stdin."

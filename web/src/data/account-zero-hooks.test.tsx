@@ -34,7 +34,7 @@ function wrapper({ children }: { children: ReactNode }) {
 const OWNER = { displayName: "Alice", email: "alice@example.test", role: "contributor" } as const;
 const PROFILE: ZeroViewerProfile = { userId: "alice", firstName: "Alice", lastName: "A", githubUsername: "alice",
   linkedinUrl: null, websiteUrl: null, profileComplete: true, recordGatewayCalls: false };
-const KEY: ZeroApiKey = { prefix: "abc123", userId: "alice", label: "laptop", createdAt: 1_700_000_000_000,
+const KEY: ZeroApiKey = { prefix: "abc123", userId: "alice", label: "laptop", workflowId: null, createdAt: 1_700_000_000_000,
   lastUsedAt: null, expiresAt: null, revokedAt: null };
 
 const profileWire = { first_name: "Alice", last_name: "A", github_username: null, linkedin_url: null, website_url: null,
@@ -76,12 +76,13 @@ it("reads the profile over REST when the replica holds no row", /** No replica r
 });
 
 it("shows the deployment prefix on a replica key row and reads no REST list", /** The token prefix decorates the replica row. */ async () => {
-  replica.keys = [KEY];
+  replica.keys = [KEY, { ...KEY, prefix: "wf1234", label: "agent", workflowId: "11111111-1111-1111-1111-111111111111" }];
   const fetchMock = vi.fn();
   vi.stubGlobal("fetch", fetchMock);
   const { result } = renderHook(/** Render the key list. */ () => useApiKeys("alice"), { wrapper });
-  await waitFor(() => expect(result.current.data).toHaveLength(1));
-  expect(result.current.data?.[0]).toMatchObject({ prefix: "abc123", startsWith: "ge-sk-abc123", label: "laptop" });
+  await waitFor(() => expect(result.current.data).toHaveLength(2));
+  expect(result.current.data?.[0]).toMatchObject({ prefix: "abc123", startsWith: "ge-sk-abc123", label: "laptop", workflowId: null });
+  expect(result.current.data?.[1]).toMatchObject({ prefix: "wf1234", startsWith: "ge-sk-wf1234", label: "agent", workflowId: "11111111-1111-1111-1111-111111111111" });
   expect(fetchMock).not.toHaveBeenCalled();
 });
 
@@ -224,7 +225,7 @@ it("does not hide the replica's other keys when a create seeds no REST cache", /
 
 it("keeps a key hidden when its create reaches the replica after its revoke", /** The later revoke wins over the create. */ async () => {
   replica.keys = [KEY];
-  const created = { prefix: "newkey", userId: "alice", label: "new", createdAt: 1_700_000_000_000,
+  const created = { prefix: "newkey", userId: "alice", label: "new", workflowId: null, createdAt: 1_700_000_000_000,
     lastUsedAt: null, expiresAt: null, revokedAt: null };
   const fetchMock = vi.fn(/** Answer the create or revoke call. */ async (_url: string, init?: RequestInit) => init?.method === "DELETE"
     ? new Response(null, { status: 204 })

@@ -34,7 +34,9 @@ const stored = (settingsId: string) => ({ settingsId, page, pageId: SETUP, pageO
 /** Mount a leaderboard whose reads answer as the API does, remembering Model groups for this viewer. */
 function mount({ replica = pageReplica(() => stored(SETUP)), opening = { audience: "custom", settings_ids: { custom: SETUP } } as object, saved = summary as object, ownerKind = "custom" as "custom" | "dataset", answer = page as object, live = false } = {}) {
   synced.zero = replica;
-  localStorage.setItem(`ge.leaderboard-grouping:owner:${ownerKind}:${ID}`, "models");
+  const initialOpening = opening as { audience: "custom" | "public" | null; settings_ids: { custom?: string; public?: string } };
+  const audience = initialOpening.audience;
+  localStorage.setItem(`ge.leaderboard-grouping:owner:${ownerKind}:${ID}`, JSON.stringify({ mode: "models", opening: JSON.stringify([audience, audience ? initialOpening.settings_ids[audience] ?? null : null]) }));
   const answers = { saved, choicesStatus: 200, page: answer };
   const fetch = vi.fn(async (url: string) => {
     const path = String(url);
@@ -66,6 +68,17 @@ it("opens from the stored row with no REST page read and no settings read", asyn
   expect(reads("/settings")).toHaveLength(0);
   expect(reads("/summary")).toHaveLength(1);
   expect(reads("/default")).toHaveLength(1);
+});
+
+it("reads the setup once on Refresh now, which the stored row's unchanged stamp would not ask for", async () => {
+  const { reads } = mount();
+  await screen.findByRole("table", { name: "Ranked configurations" });
+  await waitFor(() => expect(reads("/summary")).toHaveLength(1));
+  fireEvent.click(screen.getByRole("button", { name: "Refresh now" }));
+  await waitFor(() => expect(reads("/summary")).toHaveLength(2));
+  await waitFor(() => expect(reads()).toHaveLength(1));
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+  expect(reads("/summary")).toHaveLength(2);
 });
 
 it("reads the editor's choices once, when the editor opens", async () => {

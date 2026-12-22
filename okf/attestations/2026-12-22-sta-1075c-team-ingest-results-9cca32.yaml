@@ -1,0 +1,21 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agy/sta-1075c-team-ingest-results"
+  at: "2026-12-22T11:32:25.003971Z"
+  kind: reread
+  status: unknown
+  method: "read edited section lines 2996-3056 against results.py, evaluation_config_lineage.py, evaluation_config_backfill.py, and team_evidence.py; lines 1-2995 not reread"
+  details: "Documented STA-1075C results.py team-harness ingest, metadata-only replay preservation, hub usage fallback, lock-first rubric metadata, reward_valid=False withholding, and frozen JobTeamSeat loading in ingest and backfill.\nRetraction: retracted prior reread recorded before reopening edited team_evidence.py, evaluation_config_lineage.py, and evaluation_config_backfill.py (mistake 19)"
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agy/sta-1075c-team-ingest-results"
+  at: "2026-12-22T11:36:46.136955Z"
+  kind: reread
+  status: pass
+  method: "read edited section lines 2996-3056 alongside post-edit diffs of team_evidence.py, evaluation_config_lineage.py, evaluation_config_backfill.py, and previously read full results.py diff (1-897) and post-edit files; lines 1-2995 not reread"
+  details: "Verified STA-1075C results.py, evaluation_config_lineage.py, evaluation_config_backfill.py, and team_evidence.py against okf/architectures/run-outcome-classification.md:2996-3056."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agy/sta-1075c-team-ingest-results"
+  at: "2026-12-22T12:11:14.722347Z"
+  kind: reread
+  status: pass
+  method: "read edited lines 3030-3059 via read_file against post-edit team_evidence.py:300-395 and results.py:3980-4020,4285-4302; lines 1-3029 not reread"
+  details: "Updated STA-1075C note for parsed-trace authority and authoritative empty member cleanup (PR #4355 round 1)."

@@ -580,11 +580,13 @@ class GatewayCallDeletion(Base):
 
 
 class GatewayCallWork(Base):
-    """Call-record asks kept out of the old gateway-sync queue."""
+    """Call-record work and private workflow cleanups on the same worker wake."""
 
     __tablename__ = "gateway_call_work"
     __table_args__ = (
-        sa.CheckConstraint("kind IN ('delete', 'backfill', 'expiry')", name="kind"),
+        sa.CheckConstraint(
+            "kind IN ('delete', 'backfill', 'expiry', 'workflow')", name="kind"
+        ),
         sa.Index("ix_gateway_call_work_kind_subject", "kind", "subject"),
     )
 

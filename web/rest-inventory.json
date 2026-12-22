@@ -134,6 +134,7 @@
     {"method":"GET","path":"/dataset-pipelines","tag":"dataset-pipelines","summary":"Get Dataset Pipelines","kind":"page-read","files":["src/data/dataset-pipeline-client.ts"]},
     {"method":"GET","path":"/dataset-pipelines/runs","tag":"dataset-pipelines","summary":"Get Dataset Pipeline Runs","kind":"page-read","files":["src/data/dataset-pipeline-client.ts"]},
     {"method":"POST","path":"/dataset-pipelines/runs/{run_id}/cancel","tag":"dataset-pipelines","summary":"Cancel Dataset Pipeline Run","kind":"write","files":["src/data/dataset-pipeline-client.ts"]},
+    {"method":"POST","path":"/dataset-pipelines/runs/{run_id}/resume","tag":"dataset-pipelines","summary":"Resume Dataset Pipeline Run","kind":"write","files":[]},
     {"method":"POST","path":"/dataset-pipelines/sync","tag":"dataset-pipelines","summary":"Sync Dataset Pipeline Catalog","kind":"write","files":["src/data/dataset-pipeline-client.ts"]},
     {"method":"POST","path":"/dataset-pipelines/{definition_id}/runs","tag":"dataset-pipelines","summary":"Create Dataset Pipeline Run","kind":"write","files":["src/data/dataset-pipeline-client.ts"]},
     {"method":"GET","path":"/datasets","tag":"datasets","summary":"List canonical dataset publications","kind":"page-read","files":["src/data/dataset-client.ts"]},
@@ -385,6 +386,8 @@
     {"method":"POST","path":"/sync/token","tag":"sync","summary":"Token","kind":"write","files":[]},
     {"method":"POST","path":"/task-qa/benchmarks/{benchmark_id}/analyze-context","tag":"task-qa","summary":"Preview Analyze Context","kind":"page-read","files":["src/data/task-qa-client.ts"]},
     {"method":"GET","path":"/task-qa/benchmarks/{benchmark_id}/evidence-choices","tag":"task-qa","summary":"Benchmark Evidence Choices","kind":"page-read","files":["src/data/task-qa-client.ts"]},
+    {"method":"GET","path":"/task-qa/benchmarks/{benchmark_id}/evidence-groups","tag":"task-qa","summary":"Benchmark Evidence Groups","kind":"page-read","files":["src/data/task-qa-client.ts"]},
+    {"method":"POST","path":"/task-qa/benchmarks/{benchmark_id}/evidence-selection","tag":"task-qa","summary":"Preview Benchmark Evidence Selection","kind":"page-read","files":["src/data/task-qa-client.ts"]},
     {"method":"GET","path":"/task-qa/benchmarks/{benchmark_id}/issues/{issue_id}/start","tag":"task-qa","summary":"Start From Issue","kind":"page-read","files":["src/data/task-qa-client.ts"]},
     {"method":"GET","path":"/task-qa/runtime/{session_id}/{generation}/events","tag":"task-qa","summary":"Runtime Commands","kind":"file-or-stream","files":["src/data/task-qa-client.ts"]},
     {"method":"POST","path":"/task-qa/runtime/{session_id}/{generation}/events","tag":"task-qa","summary":"Runtime Event","kind":"write","files":["src/data/task-qa-client.ts"]},
@@ -478,7 +481,13 @@
     {"method":"DELETE","path":"/uploads/{session_id}","tag":"bundles","summary":"Cancel an open upload, freeing its slot","kind":"write","files":["src/data/traces-client.ts"]},
     {"method":"PUT","path":"/uploads/{session_id}/files/{ordinal}","tag":"bundles","summary":"Send one file through the API, where the store signs no upload URL","kind":"write","files":["src/data/traces-client.ts"]},
     {"method":"POST","path":"/uploads/{session_id}/finalize","tag":"bundles","summary":"Verify the upload's files and index the task or create the trace group","kind":"write","files":["src/data/traces-client.ts"]},
-    {"method":"GET","path":"/uploads/{session_id}/targets","tag":"bundles","summary":"Where to send the upload's missing files","kind":"page-read","files":["src/data/traces-client.ts"]}
+    {"method":"GET","path":"/uploads/{session_id}/targets","tag":"bundles","summary":"Where to send the upload's missing files","kind":"page-read","files":["src/data/traces-client.ts"]},
+    {"method":"GET","path":"/workflows/{workflow_id}","tag":"workflows","summary":"Verify a workflow API key and return its workflow's id and name","kind":"api-read","files":[]},
+    {"method":"POST","path":"/workflows/{workflow_id}/batches","tag":"workflows","summary":"Send one numbered batch of a live session's steps","kind":"write","files":[]},
+    {"method":"POST","path":"/workflows/{workflow_id}/end","tag":"workflows","summary":"End a live run, or one session of it","kind":"write","files":["src/data/workflow-runs-client.ts"]},
+    {"method":"GET","path":"/workflows/{workflow_id}/runs","tag":"workflows","summary":"List a workflow's live runs, newest start first","kind":"page-read","files":["src/data/workflow-runs-client.ts"]},
+    {"method":"GET","path":"/workflows/{workflow_id}/runs/{run_id}","tag":"workflows","summary":"Read one live workflow run and its sessions","kind":"page-read","files":["src/data/workflow-runs-client.ts"]},
+    {"method":"GET","path":"/workflows/{workflow_id}/sessions/{session_id}/stream","tag":"workflows","summary":"Stream live ATIF steps and state for one workflow session","kind":"file-or-stream","files":["src/data/workflow-runs-client.ts"]}
   ],
   "unresolved": [
     {"file":"src/data/analyses-client.ts","text":"`/analyses/launch-options${query}`"},
@@ -508,7 +517,8 @@
     {"file":"src/data/repo-sources-client.ts","text":"`/${sourceId}/imports${query}`"},
     {"file":"src/data/skill-overlays-client.ts","text":"`${API_BASE_URL}/skill-overlays${query}`"},
     {"file":"src/data/task-qa-client.ts","text":"`${API_BASE_URL}/task-qa${path}`"},
-    {"file":"src/data/trial-stream.ts","text":"`/trials/${encodeURIComponent(trialId)}/files/archive${query}`"}
+    {"file":"src/data/trial-stream.ts","text":"`/trials/${encodeURIComponent(trialId)}/files/archive${query}`"},
+    {"file":"src/data/workflow-runs-client.ts","text":"`${API_BASE_URL}/workflows/${encodeURIComponent(workflowId)}/runs${query}`"}
   ],
   "unusedMarks": []
 }

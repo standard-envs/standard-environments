@@ -1,0 +1,80 @@
+- note: "okf/architectures/live-events.md"
+  by: "claude/sta-970-group-notices"
+  at: "2026-12-22T04:39:40.986206Z"
+  kind: reread
+  status: pass
+  method: "Read the stream access bullet, the benchmark_groups table row, the paragraph on the Standard and Model writers' notices and the readable_subjects paragraph against notify_comparison_definition, REST_READS, guarded_subjects and refresh_privileged_subjects in live_changes.py, the frame loop in routers/live.py and the subscribers in leaderboard-group-bar.tsx, leaderboard-model-groups.tsx and benchmark-analyze.tsx. The rest of the note was not read."
+  details: "A custom benchmark's group or member change also sends benchmark_groups, admitted and rechecked by the benchmark read rule."
+- note: "okf/adrs/adr-0049-leaderboard-first-read.md"
+  by: "claude/sta-970-group-notices"
+  at: "2026-12-22T04:39:43.595575Z"
+  kind: reread
+  status: pass
+  method: "Read the Summaries and Analyze model rows section against the subject each useLeaderboardRestEnabled call passes in leaderboard-group-bar.tsx, useModelGroupSummary and benchmark-analyze.tsx. The other sections were not re-read against code."
+  details: "Custom benchmark summaries wait on benchmark_groups."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-970-group-notices"
+  at: "2026-12-22T04:39:46.218522Z"
+  kind: reread
+  status: pass
+  method: "Read the Refresh sentences of the Model groups fallback paragraph against the Refresh handler in benchmark-analyze.tsx and refreshList in leaderboard-group-bar.tsx. The rest of the note was not read."
+  details: "Under Standard, Refresh reads the group list once."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-970-group-notices"
+  at: "2026-12-22T04:41:51.701683Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on who a saved comparison wakes against notify_comparison_definition and its callers in custom_benchmarks.py, leaderboard_groups.py and leaderboard_model_groups.py. Searched the note for the group list, its summary route and Refresh now. The rest was not read."
+  details: "A saved comparison wakes every account that may read the benchmark."
+- note: "okf/architectures/live-events.md"
+  by: "claude/sta-970-group-notices"
+  at: "2026-12-22T04:41:54.312708Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence on Analyze's Model rows subjects against the two useLiveSubjects calls in benchmark-analyze.tsx and leaderboard-model-groups.tsx."
+  details: "The Model rows follow the viewer's own subject, not benchmark_groups."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-970-group-notices"
+  at: "2026-12-22T04:41:56.918578Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the four notes for comparison_definition, comparisonDefinition, benchmark_groups, group list, groups/summary, Refresh now, BenchmarkFreshness, definition notice, useRefreshComparisonMetadata, readable_subjects and refresh_privileged: no hits. They were not read."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/sta-970-group-notices"
+  at: "2026-12-22T04:41:56.918578Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the four notes for comparison_definition, comparisonDefinition, benchmark_groups, group list, groups/summary, Refresh now, BenchmarkFreshness, definition notice, useRefreshComparisonMetadata, readable_subjects and refresh_privileged: no hits. They were not read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-970-group-notices"
+  at: "2026-12-22T04:41:56.918578Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the four notes for comparison_definition, comparisonDefinition, benchmark_groups, group list, groups/summary, Refresh now, BenchmarkFreshness, definition notice, useRefreshComparisonMetadata, readable_subjects and refresh_privileged: no hits. They were not read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-970-group-notices"
+  at: "2026-12-22T04:41:56.918578Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the four notes for comparison_definition, comparisonDefinition, benchmark_groups, group list, groups/summary, Refresh now, BenchmarkFreshness, definition notice, useRefreshComparisonMetadata, readable_subjects and refresh_privileged: no hits. They were not read."
+- note: "okf/architectures/live-events.md"
+  by: "claude/sta-970-group-notices"
+  at: "2026-12-22T05:06:05.334934Z"
+  kind: reread
+  status: pass
+  method: "Read the stream access bullet, the benchmark_groups table row, the paragraph on the per-change check and the sentence on public-only streams against LIVE_KINDS, guarded_subjects, held_with_guarded and refresh_privileged_subjects in live_changes.py and the frame loop in routers/live.py. The rest of the note was not read."
+  details: "Only the group notice and the viewer's own notice for the same benchmark wait for the check; benchmark_groups is the guarded kind."
+- note: "okf/adrs/adr-0081-benchmark-group-notice-readers.md"
+  by: "claude/sta-970-group-notices"
+  at: "2026-12-22T05:36:15.525798Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note against notify_comparison_definition, LIVE_KINDS, REST_READS, _rest_readable_benchmarks, held_with_guarded and refresh_privileged_subjects in live_changes.py, remove_benchmark_share in routers/custom_benchmarks.py, the notice call in dataset_groups.py, read_groups in leaderboard_groups.py and the subscribers in leaderboard-group-bar.tsx, leaderboard-model-groups.tsx and custom-benchmark-detail.tsx. The timings are from this branch's own runs on 2026-12-22. That a stored-page rebuild misses a reorder is from STA-970's comments and was not re-tested."
+  details: "New decision."
+- note: "okf/adrs/adr-0081-benchmark-group-notice-readers.md"
+  by: "claude/sta-970-group-notices"
+  at: "2026-12-22T07:51:10.159201Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note after the edit. Checked the resync sentences against LiveWakes.resync in live_changes.py and the frame loop in routers/live.py, and in a local run that ended a share while the listener was down; checked the summary read against read_groups in leaderboard_groups.py. The other claims were checked at the earlier stamps."
+  details: "A resync after a listener gap is the same for every stream, and only the summary read skips the evidence query."

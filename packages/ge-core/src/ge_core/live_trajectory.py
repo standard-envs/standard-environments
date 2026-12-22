@@ -14,7 +14,14 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
 
-from pydantic import BaseModel, ConfigDict, Field, model_serializer
+from pydantic import BaseModel, ConfigDict
+
+from ge_cli_core.live_models import (
+    LiveStepBatch,
+    LiveStreamState,
+    LiveTailCursor,
+    LiveTier,
+)
 
 LIVE_DIR = ".ge-live"
 _TRIAL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,254}")
@@ -30,24 +37,6 @@ _MAX_LIVE_STREAMS = 256
 
 class LiveStreamFull(ValueError):
     """The live stream file is at its budget; the live view pauses."""
-
-
-class LiveTier(StrEnum):
-    """How much structure a harness's live stream carries (414)."""
-
-    INCREMENTAL = "incremental"
-    SNAPSHOT = "snapshot"
-    RAW = "raw"
-
-
-class LiveStreamState(StrEnum):
-    SUPPORTED = "supported"
-    RUNNING = "running"
-    COMPLETE = "complete"
-    FAILED = "failed"
-    CANCELLED = "cancelled"
-    UNSUPPORTED = "unsupported"
-    DEGRADED = "degraded"
 
 
 _TERMINAL_STATES = frozenset(
@@ -76,46 +65,6 @@ class LiveStreamMeta(BaseModel):
     # Reconciliation returns this to the caller, but it is never duplicated in
     # meta.json: trajectory.json stays the one authoritative durable document.
     authoritative_trajectory: dict[str, Any] | None = None
-
-
-class LiveTailCursor(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    source: str
-    device: int
-    inode: int
-    offset: int
-    checkpoint_sha256: str
-    event_count: int
-
-
-class LiveStepBatch(BaseModel):
-    """One recoverable preview publication and its native source checkpoint."""
-
-    model_config = ConfigDict(extra="forbid")
-
-    stream_ref: str | None = None
-    cursor: LiveTailCursor
-    steps: list[dict[str, Any]]
-    last_step_id: int
-    model_name: str | None = None
-    agent_version: str | None = None
-    agent_extra: dict[str, str] = Field(default_factory=dict)
-    estimated_cost_usd: float | None = None
-    total_tokens: int | None = None
-    evidence_digests: dict[str, str] = Field(default_factory=dict)
-    #: 450: a relay-only boundary marker, never written locally -- no steps of
-    #: its own, standing in for a retry that pushed no first batch.
-    restart: bool = False
-
-    @model_serializer(mode="wrap")
-    def _without_a_false_restart(self, handler: Any) -> Any:
-        """Only the boundary carries the key: a reader one release behind
-        forbids extra keys and must still stream every ordinary batch (414)."""
-        data = handler(self)
-        if isinstance(data, dict) and not data.get("restart"):
-            data.pop("restart", None)
-        return data
 
 
 def make_stream_ref(job_id: UUID | str, trial_name: str) -> str:

@@ -1010,7 +1010,7 @@ not depend on metadata. Local authentication behavior remains unchanged.
 
 Only the owner (role `admin`) may launch or retry a run the platform gateway funds, except for local `dev_header` fixtures. Local OIDC logins require the owner. `services/owner_key_spend.py` holds the rule: `may_spend_owner_keys` requires `is_owner` or both `settings.is_local_environment` and the `dev_header` identity backend, and `spends_owner_keys` counts a route unless it is a caller's own key or every model on it is served by a self-hosted entry (the route's `entry_model` and its judge are both self-hosted aliases, whichever shape the route has). A route is a caller's own key exactly when it names a credential (`JobGatewayRoute.is_byok`); the `funding_route` column only restates that. `submit_task_job` and `retry_run_group_failures` refuse everyone else with `OWNER_KEYS_SPEND_REFUSAL`; the retry checks the acting principal because a clone keeps the original submitter. The agent roster omits the owner's-keys model route for a non-owner and says why, and the judge picker lists no judges billed to the owner's keys for them. Devs and contributors launch with their own provider credentials. The keys are the owner's own, so since 2026-11-14 (#1581) the refusal, the judge reason ("This judge is billed to the owner's own key."), the roster reason ("This harness runs only on the owner's own key.") and the route badge ("<Provider> · owner's key") all say that, on every lane. #1581 renamed the identifiers (`platform_spend.py`, `may_spend_platform`, `platform_funded`, `PLATFORM_SPEND_REFUSAL`) in code; the stored and wire values stay `platform` this release, and a later release drops `funding_route` and flips the names the API sends.
 
-Agent retries and regrades take the same gate. `_retry_gateway_route` refuses a non-owner a cloned route on the owner's keys, and `_regrade_judge_route` refuses a switch to a judge billed to them, and `_regrade_source_judge_route` refuses a kept one (2026-10-10), so `POST /jobs/{id}/retry-agent` and `POST /trials/{id}/retry-grading` answer 409 `OWNER_KEYS_SPEND_REFUSAL`.
+Agent retries and regrades take the same gate. `_retry_gateway_route` refuses a non-owner a cloned route on the owner's keys, and `_regrade_judge_route` refuses a switch to a judge billed to them, and `_regrade_source_judge_route` refuses a kept one (2026-10-10), so `POST /jobs/{id}/retry-agent` and `POST /trials/{id}/retry-grading` answer 409 `OWNER_KEYS_SPEND_REFUSAL`. A team job has no route, so `team_submission.retry_seat_keys` applies the rule to its gateway seats that name no key of their own (2026-12-22, STA-1076).
 
 ## Self-hosted deployment sampling (2026-10-04)
 
@@ -1120,8 +1120,16 @@ An own-key row is an API-key `ModelProvider` with no harness and an upstream row
   only the launch's own-key admission and the roster's own-key routes call; a native listing
   never fetches OpenRouter's catalog).
   Anthropic and OpenAI list no prices (probe `models-listing-fields.json`), so both take
-  OpenRouter's. Matching makes version separators and a trailing date uniform and requires
-  exactly one match in the namespace; an unmatched model remains selectable without a price.
+  OpenRouter's. To borrow a rate for an eligible own-key route, listings and team
+  previews use a fresh public OpenRouter snapshot. They keep the last priced row
+  per public ID and match the registered namespace exactly. Within that namespace,
+  names compare case-insensitively, treating dots and hyphens between digits alike
+  and dropping a trailing `-YYYYMMDD`. A missing match or multiple distinct matching
+  IDs leave the model without a borrowed rate.
+  Direct team preview rates use the first available priced row for the exact
+  provider and catalog model ID. OpenRouter uses its stored public snapshot while
+  it is younger than `PRICE_MAX_AGE`. Other platform routes use the last catalog
+  synced for that gateway and provider.
   A static price past its 30-day window counts as missing: it takes OpenRouter's fresh price,
   and a listing that was stale only for expired prices reads fresh once every one is replaced.
 - **Registration checks.** Only gateway-only keys list their catalog at save time; Anthropic
@@ -1949,7 +1957,9 @@ one waits adds no row and no wake. Each legacy insert lacking a creation time qu
 backfill row: a pass reads its NULL rows once, so a row inserted mid-pass keeps an ask the drain
 did not read. Record work and the `gateway_sync_asks` drain share one `drain_asks_by_subject`: each subject
 settles in its own session, which deletes the ask ids it read only after the settle succeeds, so a
-failure keeps them for the retry.
+failure keeps them for the retry. The same queue carries private [workflow file
+deletions](trace-data.md) as kind `workflow` (STA-1207). The worker handles these
+before opening the gateway bucket, even when call recording is unconfigured.
 
 The index insert excludes a tombstoned owner and an object at or before its owner's deletion
 cutoff. A notice lacking its creation time is still indexed. The post-commit check marks its owner's deletion request pending, and that pass deletes the object only if its GCS creation time is at or before the cutoff, then removes the row only if the object is gone. A post-commit check requeues a deletion that raced the insert; a generation compare-and-set

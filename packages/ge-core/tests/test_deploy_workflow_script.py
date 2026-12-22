@@ -1858,7 +1858,8 @@ def test_with_zero_off_the_web_releases_alone(tmp_path: Path, zero: str) -> None
 def test_both_workflows_build_the_zero_image(filename: str) -> None:
     """Zero is built on merge like the other release images."""
     text = (WORKFLOWS / filename).read_text()
-    assert "for image in control-plane web plugin-run; do" in text
+    images = "runtime control-plane web plugin-run"
+    assert f"for image in {images}; do" in text
     assert 'build_hosted_image.py zero --image-version "sha-${COMMIT}" --reuse' in text
 
 
@@ -1896,6 +1897,7 @@ def _build_without_zero(
     bin_dir.mkdir()
     (bin_dir / "uv").write_text(
         '#!/bin/bash\ncase "$4" in\n'
+        f"  runtime) digest={'d' * 64};;\n"
         f"  control-plane) digest={'a' * 64};;\n"
         f"  web) digest={'b' * 64};;\n"
         f"  plugin-run) digest={'c' * 64};;\n"
@@ -1936,12 +1938,20 @@ def test_a_failed_zero_image_on_merge_leaves_it_to_deploy(tmp_path: Path) -> Non
     assert done.returncode == 0, done.stderr
     assert "::warning title=Zero image not built::" in done.stdout
     calls = (tmp_path / "built").read_text().splitlines()
-    assert len(calls) == 3
+    assert len(calls) == 4
     assert all("--reuse --build-record" in call for call in calls)
+    runtime_args = calls[0].split()
+    assert runtime_args[3] == "runtime"
+    assert "--base-ref" not in runtime_args
+    control_args = calls[1].split()
+    assert control_args[3] == "control-plane"
+    assert control_args[control_args.index("--base-ref") + 1] == (
+        "r/ge/runtime@sha256:" + "d" * 64
+    )
     plugin_args = calls[-1].split()
     assert plugin_args[3] == "plugin-run"
     assert plugin_args[plugin_args.index("--base-ref") + 1] == (
-        "r/ge/control-plane@sha256:" + "a" * 64
+        "r/ge/runtime@sha256:" + "d" * 64
     )
     assert json.loads((tmp_path / "hosted-image-build.json").read_text()) == {
         "run_attempt": 2,
@@ -1956,6 +1966,7 @@ def test_a_failed_zero_image_on_merge_leaves_it_to_deploy(tmp_path: Path) -> Non
             for image, digest in (
                 ("control-plane", "a"),
                 ("plugin-run", "c"),
+                ("runtime", "d"),
                 ("web", "b"),
             )
         ],

@@ -44,6 +44,19 @@ function row(n: number, options: {
   };
 }
 
+/** An owner's imported attempt as its stored row and owner part publish it; `run` changes the row's own fields. */
+function importedRow(n: number, imported: object, options: { solved?: boolean | null; graded?: boolean; run?: object } = {}): ZeroRunRow {
+  const trialId = `55555555-5555-4555-8555-${String(n).padStart(12, "0")}`;
+  const { solved = true, graded = true } = options;
+  const reward = graded ? (solved ? 1 : 0.4) : null;
+  const stored = row(n, { outcomes: { [trialId]: { configuration: null, eligible: false, graded, solved, reward, grades: [] } } });
+  return { ...stored, bestReward: reward, row: {
+    ...(stored.row as object), evaluation_configurations: [], best_reward: reward, solved, models: ["unknown"],
+    imported: { trial_id: trialId, version: 1, executed: DIGEST, earned: 4, available: 5, models: ["opus"], comparison: "sha256:lineup-a", ...imported },
+    ...options.run,
+  } };
+}
+
 /** One outcome body as the replica publishes it. */
 function outcome(solved: boolean, grades: string[] = []) {
   return { configuration: DIGEST, eligible: true, graded: true, solved, reward: solved ? 1 : 0, grades };
@@ -191,5 +204,28 @@ describe("familyTotals", () => {
     } })]);
     expect(totals.size).toBe(0);
     expect(gradeCounts).toEqual({ [TRIALS[0]]: 2 });
+  });
+
+  it("totals each imported lineup apart, from the attempts the server counts", () => {
+    const { runs, totals } = familyTotals([
+      importedRow(1, {}),
+      importedRow(2, {}, { solved: false }),
+      importedRow(3, { comparison: "sha256:lineup-b" }),
+      // A control has no comparison; each other row fails one thing the server's sample needs.
+      importedRow(4, { comparison: null, label: "control" }, { solved: false }),
+      importedRow(5, {}, { run: { trial_ids: [] } }),
+      importedRow(6, {}, { run: { status: "failed" } }),
+      importedRow(7, {}, { graded: false }),
+      importedRow(8, {}, { solved: null }),
+      // The table groups by the row, so a row without its reward yet adds nothing the table cannot place.
+      importedRow(9, {}, { run: { best_reward: null } }),
+    ]);
+    expect(runs).toHaveLength(9);
+    expect([...totals.keys()].sort()).toEqual([`${TASK} sha256:lineup-a`, `${TASK} sha256:lineup-b`]);
+    expect(totals.get(`${TASK} sha256:lineup-a`)).toEqual({
+      taskId: TASK, configurationDigest: "sha256:lineup-a", trialCount: 2, gradedCount: 2, successCount: 1,
+      bestReward: 1, bestTrialId: "55555555-5555-4555-8555-000000000001", passAtK: { "1": 0.5, "2": 1 },
+    });
+    expect(totals.get(`${TASK} sha256:lineup-b`)).toMatchObject({ trialCount: 1, successCount: 1, passAtK: { "1": 1 } });
   });
 });

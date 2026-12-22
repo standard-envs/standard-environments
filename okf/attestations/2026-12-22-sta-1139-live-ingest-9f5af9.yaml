@@ -1,0 +1,105 @@
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/sta-1139-live-ingest"
+  at: "2026-12-22T01:12:50.007347Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body, frontmatter left out, for require_session, presented, trace folder/group/run/session, named object, api_keys, deps.py, LocalTransfer, /traces and users/, and read every matching line. No line matched. The rest of each note was not read."
+  details: "STA-1139 adds the trace_runs and trace_sessions tables, two workflow write routes with their store in deps.py, presented_api_key (which require_session now calls, with the same answers), and key_opens_workflow in api_keys.py."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/sta-1139-live-ingest"
+  at: "2026-12-22T01:12:50.007347Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body, frontmatter left out, for require_session, presented, trace folder/group/run/session, named object, api_keys, deps.py, LocalTransfer, /traces and users/, and read every matching line. No line matched. The rest of each note was not read."
+  details: "STA-1139 adds the trace_runs and trace_sessions tables, two workflow write routes with their store in deps.py, presented_api_key (which require_session now calls, with the same answers), and key_opens_workflow in api_keys.py."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/sta-1139-live-ingest"
+  at: "2026-12-22T01:12:50.007347Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body, frontmatter left out, for require_session, presented, trace folder/group/run/session, named object, api_keys, deps.py, LocalTransfer, /traces and users/, and read every matching line. No line matched. The rest of each note was not read."
+  details: "STA-1139 adds the trace_runs and trace_sessions tables, two workflow write routes with their store in deps.py, presented_api_key (which require_session now calls, with the same answers), and key_opens_workflow in api_keys.py."
+- note: "okf/adrs/adr-0010-invite-only-hosted-dev.md"
+  by: "claude/sta-1139-live-ingest"
+  at: "2026-12-22T01:12:50.007347Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body, frontmatter left out, for require_session, presented, trace folder/group/run/session, named object, api_keys, deps.py, LocalTransfer, /traces and users/, and read every matching line. No line matched. The rest of each note was not read."
+  details: "STA-1139 adds the trace_runs and trace_sessions tables, two workflow write routes with their store in deps.py, presented_api_key (which require_session now calls, with the same answers), and key_opens_workflow in api_keys.py."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "claude/sta-1139-live-ingest"
+  at: "2026-12-22T01:12:50.007347Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body, frontmatter left out, for require_session, presented, trace folder/group/run/session, named object, api_keys, deps.py, LocalTransfer, /traces and users/, and read every matching line. No line matched. The rest of each note was not read."
+  details: "STA-1139 adds the trace_runs and trace_sessions tables, two workflow write routes with their store in deps.py, presented_api_key (which require_session now calls, with the same answers), and key_opens_workflow in api_keys.py."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1139-live-ingest"
+  at: "2026-12-22T01:12:52.534926Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body, frontmatter left out, for require_session, presented, trace folder/group/run/session, named object, api_keys, deps.py, LocalTransfer, /traces and users/, and read every matching line. The matches describe Task QA trace files, key storage, workflow key creation, profile and draft-author rules, none of which this changes. The rest of each note was not read."
+  details: "STA-1139 adds the trace_runs and trace_sessions tables, two workflow write routes with their store in deps.py, presented_api_key (which require_session now calls, with the same answers), and key_opens_workflow in api_keys.py."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/sta-1139-live-ingest"
+  at: "2026-12-22T01:12:57.839664Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body, frontmatter left out, for require_session, presented, trace folder/group/run/session, named object, api_keys, deps.py, LocalTransfer, /traces and users/, and read every matching line. No line matched. Also read its Live subjects section: docs and docs_drafts are untouched by the new trace_run kind. The rest was not read."
+  details: "STA-1139 adds the trace_runs and trace_sessions tables, two workflow write routes with their store in deps.py, presented_api_key (which require_session now calls, with the same answers), and key_opens_workflow in api_keys.py."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/sta-1139-live-ingest"
+  at: "2026-12-22T01:27:16.309401Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note. Checked decisions 1 to 6 and 8 against deps.require_session, deps.upload_slot and _hold_slot, ApiKeyCreate, create_api_key, issue_own_key and key_opens_workflow. Decision 7 (gateway use), the profile-completion paragraph, the web page and the alternatives were read but not checked against code."
+  details: "Decision 6 now says live workflow batches take no upload slot; decision 8 says the live write routes accept only a key mapped to their workflow."
+- note: "okf/adrs/adr-0078-live-agent-tracing.md"
+  by: "claude/sta-1139-live-ingest"
+  at: "2026-12-22T02:06:49.659652Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note. Checked decision 3, the write-route, placement, metering and reopen statements in decisions 5 and 6 against db/tables/traces.py, services/trace_ingest.py, routers/workflows.py and ge_core/live_relay.py at 9b3864d5e. Decisions 1, 2, 4 and 7, the alternatives and the parts decided for later tickets were read but not checked against code."
+  details: "STA-1139 marked the run and session tables, both write routes, live/ batch storage and metering as implemented, and added its two source files."
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "claude/sta-1139-live-ingest"
+  at: "2026-12-22T02:59:02.339668Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note as ADR-0078, then every line that differs in the renumbered ADR-0079. Checked decision 3 and the write-route, placement, metering and reopen statements in decisions 5 and 6 against db/tables/traces.py, services/trace_ingest.py, routers/workflows.py and ge_core/live_relay.py. Decisions 1, 2, 4 and 7, the alternatives and the parts decided for later tickets were read but not checked against code."
+  details: "STA-1139 marked the run and session tables, both write routes, live/ batch storage and metering as implemented, added its source files, dropped the signed-URL fallback and added the measured load limit."
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "claude/sta-1139-live-ingest"
+  at: "2026-12-22T03:09:37.566679Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note, then its final diff against the STA-1138 head. Checked decision 3 and the write-route, placement, metering and reopen statements in decisions 5 and 6 against db/tables/traces.py, deps.build_workflow_trace_store, services/trace_ingest.py, routers/workflows.py and ge_core/live_relay.py on the rebased branch. The load figures were compared with plans/agent1-STA-1139-load.md. Decisions 1, 2, 4 and 7, the alternatives and the parts decided for later tickets were read but not checked against code."
+  details: "STA-1139 marked the run and session tables, both write routes, live/ batch storage and metering as implemented, replaced the signed-URL fallback with the measured load limit, and split the folder rule into its conditions."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/sta-1139-live-ingest"
+  at: "2026-12-22T03:09:40.148391Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note again. Checked decision 6's live batch sentence and decision 8 against deps.upload_slot, routers/workflows.py (_require_workflow_key, end_workflow_run), key_opens_workflow and create's workflow lock in services/api_keys.py. The other decisions, the web page and the alternatives were read but not checked against code this time."
+  details: "Decision 6 says live workflow batches take no upload slot; decision 8 says the batch route takes only a key mapped to its workflow and the end route also takes the owner's browser session."
+- note: "okf/adrs/adr-0032-gateway-call-record-deletion-status.md"
+  by: "claude/sta-1139-live-ingest"
+  at: "2026-12-22T04:11:33.061160Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body, frontmatter left out, for workflow_id, workflowId, api-keys-hooks, api-keys-client, zero-api-key, apiKeyFromZero, ZeroApiKey, api_keys and apiKeys, and read every matching line. No line matched. The rest of the note was not read."
+  details: "The replica key row's workflowId is typed as always present instead of optional, its test rows carry it, and createApiKey sends an empty workflow id for the API to refuse instead of dropping it."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-1139-live-ingest"
+  at: "2026-12-22T04:11:35.576194Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body, frontmatter left out, for workflow_id, workflowId, api-keys-hooks, api-keys-client, zero-api-key, apiKeyFromZero, ZeroApiKey, api_keys and apiKeys, and read every matching line. Three lines matched: apiKeys.own includes a nullable workflow_id, which still holds; the other two describe apiKeys.runs and hidden refused scopes, which this does not touch. The rest of the note was not read."
+  details: "The replica key row's workflowId is typed as always present instead of optional, its test rows carry it, and createApiKey sends an empty workflow id for the API to refuse instead of dropping it."
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "claude/sta-1139-live-ingest"
+  at: "2026-12-22T04:11:38.107987Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note after its round two edits. Checked the storage, 503 and 403 statements of decision 6 against StorageSettings.workflow_traces_bucket, deps.build_workflow_trace_store, add_batch and send_batch; decision 1's folder rule against _read_access in services/traces.py; the CAS alternative against runner_cas_reader in infra/gcpbatch/main.tf and the TM-27 row; and the cited lines of services/api_keys.py. The bucket and its permissions are in another pull request and were not checked. Decisions 2, 4, 5 and 7 were read, not checked against code this time."
+  details: "Batches go to a private bucket instead of the CAS, a failed store answers 503, the STA-1206 grant is gone, and the folder rule is the one STA-1136 put on main."

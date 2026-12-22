@@ -124,6 +124,11 @@
 .pairChip.thin { color: var(--muted); }
 .pairChip:focus-visible { outline: 2px solid var(--lime); outline-offset: 2px; }
 .noPairs { margin: 0; padding: 8px 12px; border: 1px solid var(--rule); border-radius: 8px; background: var(--bg); color: var(--muted); font-size: 13px; }
+/* One group's figure, in place of a chart of one bar. */
+.oneFigure strong { display: block; font-size: 34px; font-weight: 650; letter-spacing: -.02em; line-height: 1.2; }
+.oneFigure p { margin: 6px 0 0; font-size: 13px; overflow-wrap: anywhere; }
+.oneFigure i { display: inline-block; box-sizing: border-box; width: 10px; height: 10px; margin-right: 6px; border-radius: 2px; }
+.oneFigure .figureFacts { margin-top: 2px; color: var(--muted); font-size: 12px; }
 /* Upright bars, a slot each and as tall as the ring; the frame scrolls them sideways when the row is narrower. */
 .barFrame { overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin; scrollbar-color: var(--frame) transparent; }
 .barFrame:focus-visible { outline: 2px solid var(--lime); outline-offset: 2px; }

@@ -439,3 +439,83 @@ describe("a step message keeps its line spacing", () => {
     expect(classes("scene text")).not.toContain("line-clamp-2");
   });
 });
+
+/** One agent step calling `read` with *args*, the shape the converter writes. */
+function calling(args: Record<string, unknown>): AtifTrajectory {
+  return {
+    ...CODEX,
+    steps: [
+      {
+        step_id: 1,
+        source: "agent",
+        tool_calls: [{ tool_call_id: "c1", function_name: "read", arguments: args }],
+      },
+    ],
+  };
+}
+
+describe("a tool call's input is never cut without the rest", () => {
+  const PATH = "/work/repo/services/api/src/ge_api/services/trace_reads.py";
+
+  it.each([
+    ["a string over 42 characters", { path: PATH }, PATH],
+    ["an object", { options: { a: 1 } }, '"a": 1'],
+    ["a list", { files: ["a.ts", "b.ts"] }, '"b.ts"'],
+    ["a line over 110 characters", { a: "x".repeat(40), b: "y".repeat(40), c: "z".repeat(40) }, "z".repeat(40)],
+  ])("shows the whole input for %s", (_, args, whole) => {
+    renderViewer(calling(args));
+    expect(document.querySelector("pre")?.textContent).toContain(whole);
+  });
+
+  it("keeps two short strings on one line", () => {
+    renderViewer(calling({ path: "a.ts", mode: "r" }));
+    expect(screen.getByText('path="a.ts" mode="r"')).toBeInTheDocument();
+    expect(document.querySelector("pre")).toBeNull();
+  });
+
+  it("wraps the one-line input in a narrow window instead of cutting it off", () => {
+    renderViewer(calling({ path: "a.ts", mode: "r" }));
+    const line = screen.getByText('path="a.ts" mode="r"');
+    expect(line).toHaveClass("break-all");
+    expect(line).not.toHaveClass("truncate");
+  });
+});
+
+describe("a step's thinking", () => {
+  const THOUGHT: AtifTrajectory = {
+    ...CODEX,
+    steps: [
+      { step_id: 1, source: "agent", message: "reading", reasoning_content: "weigh the ledger first" },
+      { step_id: 2, source: "agent", message: "done" },
+    ],
+  };
+
+  it("is a closed row marked as thinking that opens to the text", async () => {
+    renderViewer(THOUGHT);
+    const row = screen.getByRole("button", { name: /thinking/ });
+    expect(row).toHaveAttribute("aria-expanded", "false");
+    expect(row).toHaveTextContent("thinking· 22 chars");
+    expect(screen.getByLabelText("thinking")).toBeInTheDocument();
+    expect(screen.queryByText("weigh the ledger first")).not.toBeInTheDocument();
+    expect(row).not.toHaveAttribute("aria-controls");
+    await userEvent.click(row);
+    expect(document.getElementById(row.getAttribute("aria-controls")!)).toHaveTextContent("weigh the ledger first");
+  });
+
+  it("never loads an image the trace text points at", async () => {
+    renderViewer({
+      ...CODEX,
+      steps: [{ step_id: 1, source: "agent", reasoning_content: "![shot](https://example.test/p.png)" }],
+    });
+    await userEvent.click(screen.getByRole("button", { name: /thinking/ }));
+    expect(screen.getByText("[image: shot]")).toBeInTheDocument();
+    expect(document.querySelector("img[src]")).toBeNull();
+  });
+
+  it("is found by the page's search and stays closed", async () => {
+    renderViewer(THOUGHT);
+    await userEvent.type(screen.getByRole("searchbox", { name: "Search trajectory" }), "ledger");
+    expect(visibleCount()).toEqual({ shown: 1, total: 2 });
+    expect(screen.queryByText("weigh the ledger first")).not.toBeInTheDocument();
+  });
+});

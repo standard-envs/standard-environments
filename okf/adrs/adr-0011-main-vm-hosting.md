@@ -96,7 +96,9 @@ nightly window this ADR first set.
 6. **Every merge builds, migrates and releases** (superseded by ADR-0028 on 2026-12-10:
    a merge builds only, and a published release starts Migrate, then Deploy). Build images makes the release images
    (control-plane and web, plus plugin-run since 2026-10-11) and an immutable
-   egress sidecar tagged by commit. It triggers Migrate database, which triggers
+   egress sidecar tagged by commit. Since 2026-12-19 (STA-1059), Build images and
+   Deploy build `runtime` first, as the base of control-plane and plugin-run;
+   `runtime` is not in the release payload. It triggers Migrate database, which triggers
    Deploy. Deploy reuses the merge's images by digest and releases the commit
    Migrate decided on, so production's code and schema change with the same merge;
    its payload names the sidecar digest, and the VM's API/worker read it. Dispatching

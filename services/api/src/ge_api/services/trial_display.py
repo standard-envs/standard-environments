@@ -44,7 +44,15 @@ from ge_api.services.trial_artifacts import (
     read_trajectory_metrics_source,
     with_agent_tree,
 )
-from ge_cli_core.harbor.task_instruction import is_step_name
+from ge_cli_core.job_history import (
+    DEFAULT_ARTIFACT as DEFAULT_ARTIFACT,
+)
+from ge_cli_core.job_history import (
+    artifact_step_name as artifact_step_name,
+)
+from ge_cli_core.job_history import (
+    valid_artifact_path as valid_artifact_path,
+)
 from ge_cli_core.scrubber import scrub, scrub_structure
 from ge_cli_core.team import SEAT_PATH, TEAM_HARNESS
 from ge_core.ports.identity import Principal
@@ -62,35 +70,12 @@ MAX_PLAYBACK_CHUNKS = 4096
 MAX_TRIAL_BYTES = 128 * 1024 * 1024
 INSERT_BATCH_CHUNKS = 32
 MAX_PREPARATION_ATTEMPTS = 5
-DEFAULT_ARTIFACT = "agent/trajectory.json"
 TERMINAL_RUN_STATUSES = (RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED)
 
 
 def trial_is_finished(trial: Trial, job: JobSubmission) -> bool:
     """Whether a trial has finished or its owning run reached any terminal outcome."""
     return trial.finished_at is not None or job.status in TERMINAL_RUN_STATUSES
-
-
-def artifact_step_name(path: str) -> str | None:
-    """Use Harbor's shared path-component contract for per-step artifacts."""
-    segments = path.split("/")
-    return (
-        segments[1]
-        if len(segments) == 4
-        and segments[0] == "steps"
-        and segments[2:] == ["agent", "trajectory.json"]
-        and is_step_name(segments[1])
-        else None
-    )
-
-
-def valid_artifact_path(path: str) -> bool:
-    """Recognize combined, root, step and team member playback paths."""
-    return (
-        path in {DEFAULT_ARTIFACT, "agent/root-trajectory.json"}
-        or artifact_step_name(path) is not None
-        or SEAT_PATH.fullmatch(path) is not None
-    )
 
 
 def source_revision(trial: Trial, job: JobSubmission) -> str:

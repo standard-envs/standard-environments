@@ -91,8 +91,7 @@ the historical amounts above or establish provider billing.
 
 ## Evaluation statistics (2026-10-22)
 
-`analysis-stats.ts` feeds the export's summary files and the Compare runs reliability
-panel. Formulas:
+`analysis-stats.ts` feeds the export's summary files. Formulas:
 
 - A counted run passes, at the default line of 1, on its task's pass verdict (`solved`, from
   the reward map), else on `reward >= 1`; a moved line compares the mean `reward` to it.
@@ -100,11 +99,15 @@ panel. Formulas:
 - pass@k per task is 1 − C(n−c, k)/C(n, k) (Chen et al. 2021), as a running product;
   pass^k is C(c, k)/C(n, k) (Yao et al. 2025). A configuration's value is the mean over
   its tasks, at one k: the fewest counted runs on any of its tasks.
-- Each round (one run group's repeat ordinal) yields one pass rate and one mean reward over the tasks it
-  counted; the estimate is the mean of rounds with sample SD (n − 1), SE = SD/√n and a 95%
-  Student's t interval at n − 1 degrees of freedom.
-- A comparison is Welch's t on the two sides' per-round values over shared tasks:
-  SE = √(s²a/na + s²b/nb), Welch–Satterthwaite degrees of freedom, 95% interval.
+- A configuration's mean pass rate and mean reward are the mean over its scored tasks of each task's
+  own mean, as on the board; a pair's delta is the mean over shared tasks of the candidate's task
+  mean minus the baseline's (STA-1299).
+- Each round (one run group's repeat ordinal) yields one pass rate and one mean reward over the tasks
+  counted in every round; the estimate is the mean of rounds with sample SD (n − 1), SE = SD/√n and a
+  95% Student's t interval at n − 1 degrees of freedom.
+- A comparison's round figures are Welch's t on the two sides' per-round values over the tasks counted
+  in every round on both: SE = √(s²a/na + s²b/nb), Welch–Satterthwaite degrees of freedom, 95% interval.
+- Both kinds of round figure are empty when their tasks are under half of the scored, or shared, ones.
 - Judge consistency treats an agent output judged n ≥ 2 times as one example: flip rate is
   the share with more than one verdict, pairwise disagreement averages 2s(n − s)/(n(n − 1))
   for s passes, and pairwise delta averages the mean |difference| of repeat rewards. A

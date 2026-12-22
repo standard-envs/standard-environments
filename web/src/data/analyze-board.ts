@@ -15,6 +15,8 @@ const configurationSchema = z.object({
   complete: z.boolean(), compared: z.boolean().optional(), rank: z.number().nullable(), tasks: z.number(), task_count: z.number(),
   // What Export writes for the run group: the trials the board counts, and on a custom board each one's run and job.
   trial_ids: z.array(z.string()).optional(), trial_runs: z.record(z.string(), z.tuple([z.string(), z.string()])).optional(),
+  // Those of `trial_ids` a retry replaced: Export's statistics leave them out. Boards stored before it counted none.
+  replaced: z.array(z.string()).optional(),
 });
 const metricSchema = z.object({
   key: z.string(), label: z.string(), unit: z.string(), direction: z.enum(["higher", "lower", "neutral"]), group: z.string(), method: z.string(),
@@ -43,9 +45,11 @@ const sectorsSchema = z.object({
   axes: z.array(z.object({
     axis: z.string(), primaries: z.boolean(), unlabelled: z.number(), overall_order: z.array(z.string()),
     terms: z.array(z.object({ key: z.string(), label: z.string(), tasks: z.number(), thin: z.boolean(), task_keys: z.array(z.string()) })),
-    cells: z.array(z.object({ config: z.string(), term: z.string(), key: z.string(), mean: z.number(), n_tasks: z.number(), sd: num, lo: num.optional(), hi: num.optional() })),
+    // `value` is the registry's aggregate; a board stored before 2026-12-22 has only the mean until its rebuild.
+    cells: z.array(z.object({ config: z.string(), term: z.string(), key: z.string(), value: z.number().optional(), mean: z.number(), n_tasks: z.number(), sd: num, lo: num.optional(), hi: num.optional() })),
     marks: z.array(z.object({ config: z.string(), term: z.string(), diff: z.number(), p: z.number(), q: z.number(), mark: z.enum(["strong", "weak"]).nullable(), contrasts: z.number() })),
-    ranks: z.array(z.object({ term: z.string(), order: z.array(z.string()), shared: z.number(), tau: num, reversal: z.boolean() })),
+    // `reversal`: `leaders`, the groups sharing the top reward, are each really ahead of every overall leader; untested on a board stored without them.
+    ranks: z.array(z.object({ term: z.string(), order: z.array(z.string()), shared: z.number(), tau: num, leaders: z.array(z.string()).optional(), reversal: z.boolean() })),
     balanced: z.array(z.object({ config: z.string(), micro: num, macro: z.number(), sectors: z.number() })),
   })),
   cross: z.array(z.object({ domain: z.string(), capability: z.string(), tasks: z.number(), cells: z.array(z.object({ config: z.string(), mean: z.number(), n_tasks: z.number().optional() })) })),
@@ -80,6 +84,10 @@ const claimCountsSchema = z.object({ invented: z.number(), assessed: z.number(),
 /** Each run group's invented-claim rate over its scored runs, and the board's, from reports the viewer may read. */
 const inventedClaimsSchema = z.object({ configs: z.array(claimCountsSchema.extend({ config: z.string() })), total: claimCountsSchema });
 
+/** What a frontier card draws for a run group: its mean reward against its cost or time, over *tasks* tasks, which are the
+    ones every ranked run group has both for when *shared*. */
+const frontierPointSchema = z.object({ value: z.number(), reward: z.number(), ci_low: num, ci_high: num, tasks: z.number(), shared: z.boolean() });
+
 /** One stored board, of a custom group, a public dataset or a model setup (`kind: "model"`), as `analyze_stats` writes it. */
 export const boardSchema = z.object({
   group: z.object({ id: z.string(), name: z.string(), partition_id: z.string(), revision: z.string().nullable(), default: z.boolean().optional(), kind: z.enum(["public", "custom", "model"]).optional() }),
@@ -107,11 +115,17 @@ export const boardSchema = z.object({
   compared: z.object({ configs: z.array(z.string()), tasks: z.number() }).optional(),
   // Present on boards built under complete-rounds-only Analyze eligibility (STA-867).
   full_rounds: z.boolean().optional(),
+  // Present on boards whose gap intervals match the Holm p and whose Rasch errors are against the group average (STA-1231).
+  matched_intervals: z.boolean().optional(),
+  // Present on boards whose strong and weak marks come from the shuffle test (STA-1281).
+  shuffled_marks: z.boolean().optional(),
   configs: z.array(z.object({ config: z.string(), key: z.string(), value: num, mean: num, sd: num, ci_low: num, ci_high: num, attempts: num, ...spread })),
   pairs: z.array(z.object({ key: z.string(), a: z.string(), b: z.string(), delta: num, a_wins: z.number(), b_wins: z.number(), ties: z.number() })),
   outcomes: z.array(z.object({ config: z.string(), outcome_class: z.string(), no_answer: z.boolean(), refusal: z.boolean().optional().default(false), fclass: z.string().nullable(), trials: z.number() })),
   task_field: z.array(z.object({ key: z.string(), task: z.string(), mean: num, ...spread })),
-  frontier: z.array(z.object({ config: z.string(), reward: num, cost: num, wall: num, cost_frontier: z.boolean(), time_frontier: z.boolean(), cost_per_tenth: num })),
+  frontier: z.array(z.object({ config: z.string(), reward: num, cost: num, wall: num, cost_frontier: z.boolean(), time_frontier: z.boolean(), cost_per_tenth: num,
+    // Null for a run group whose measure covers under half of its scored tasks; a board stored before STA-1223 has none.
+    points: z.object({ cost: frontierPointSchema.nullable(), wall: frontierPointSchema.nullable() }).optional() })),
   metric_field: z.array(z.object({ key: z.string(), ...spread })),
   stats: z.object({
     config: z.record(z.string(), configStatsSchema),

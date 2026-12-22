@@ -21,18 +21,18 @@ function wrapper({ children }: { children: ReactNode }) {
 }
 
 it.each([
-  [null, { known: true, shown: true, needsPick: false, closed: false, failed: false, keptOut: false }],
-  ["not_picked", { known: true, shown: true, needsPick: true, closed: false, failed: false, keptOut: false }],
-  ["not_set_up", { known: true, shown: true, needsPick: false, closed: false, failed: false, keptOut: false }],
-  ["admins_only", { known: true, shown: false, needsPick: false, closed: false, failed: false, keptOut: true }],
-  ["off", { known: true, shown: false, needsPick: false, closed: false, failed: false, keptOut: true }],
+  [null, { known: true, shown: true, needsPick: false, closed: false, failed: false }],
+  ["not_picked", { known: true, shown: true, needsPick: true, closed: false, failed: false }],
+  ["not_set_up", { known: true, shown: true, needsPick: false, closed: false, failed: false }],
+  ["admins_only", { known: true, shown: false, needsPick: false, closed: false, failed: false }],
+  ["off", { known: true, shown: false, needsPick: false, closed: false, failed: false }],
 ] as const)("reads a chat plugin's launch refusal %s as its access", async (refusal, access) => {
   const options = vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions").mockResolvedValue({ plugin: "benchmark-builder", version: "0.2.0", targets: [], refusal });
   vi.spyOn(qaApi, "hasSavedConversations").mockResolvedValue(false);
 
   const { result } = renderHook(() => useChatAccess("benchmark-builder"), { wrapper });
 
-  expect(result.current).toEqual({ known: false, shown: false, needsPick: false, closed: false, failed: false, keptOut: false });
+  expect(result.current).toEqual({ known: false, shown: false, needsPick: false, closed: false, failed: false });
   await waitFor(() => expect(result.current).toEqual(access));
   expect(options).toHaveBeenCalledWith(expect.anything(), "benchmark-builder", true);
 });
@@ -42,7 +42,7 @@ it("says the answer failed instead of staying unknown", async () => {
 
   const { result } = renderHook(() => useChatAccess("benchmark-builder"), { wrapper });
 
-  await waitFor(() => expect(result.current).toEqual({ known: false, shown: false, needsPick: false, closed: false, failed: true, keptOut: false }));
+  await waitFor(() => expect(result.current).toEqual({ known: false, shown: false, needsPick: false, closed: false, failed: true }));
 });
 
 it("reads a plugin this deployment does not ship (404) as a known answer that hides the entry point", async () => {
@@ -50,7 +50,7 @@ it("reads a plugin this deployment does not ship (404) as a known answer that hi
 
   const { result } = renderHook(() => useChatAccess("trace-to-skill"), { wrapper });
 
-  await waitFor(() => expect(result.current).toEqual({ known: true, shown: false, needsPick: false, closed: false, failed: false, keptOut: false }));
+  await waitFor(() => expect(result.current).toEqual({ known: true, shown: false, needsPick: false, closed: false, failed: false }));
 });
 
 it("hides previously shown access when a refetch finds the plugin absent, without retrying", async () => {
@@ -66,7 +66,7 @@ it("hides previously shown access when a refetch finds the plugin absent, withou
 
   await waitFor(() => expect(result.current.shown).toBe(true));
   await act(async () => { await client.refetchQueries({ queryKey: ["analyses", "launch-options"] }); });
-  await waitFor(() => expect(result.current).toEqual({ known: true, shown: false, needsPick: false, closed: false, failed: false, keptOut: false }));
+  await waitFor(() => expect(result.current).toEqual({ known: true, shown: false, needsPick: false, closed: false, failed: false }));
   expect(fetch).toHaveBeenCalledTimes(2);
   expect(fetch.mock.calls[1][0]).toBe("/api/ge/analyses/launch-options?plugin=trace-to-skill&empty_if_absent=true");
 });
@@ -77,7 +77,7 @@ it("keeps a caller the switch shuts out in, closed, while they have conversation
 
   const { result } = renderHook(() => useChatAccess("task-qa", "bench-1"), { wrapper });
 
-  await waitFor(() => expect(result.current).toEqual({ known: true, shown: true, needsPick: false, closed: true, failed: false, keptOut: true }));
+  await waitFor(() => expect(result.current).toEqual({ known: true, shown: true, needsPick: false, closed: true, failed: false }));
   expect(saved).toHaveBeenCalledWith(expect.anything(), "task-qa", "bench-1");
 });
 
@@ -97,5 +97,5 @@ it("says the check failed when a shut-out caller's saved conversations cannot be
 
   const { result } = renderHook(() => useChatAccess("task-qa"), { wrapper });
 
-  await waitFor(() => expect(result.current).toEqual({ known: false, shown: false, needsPick: false, closed: false, failed: true, keptOut: true }));
+  await waitFor(() => expect(result.current).toEqual({ known: false, shown: false, needsPick: false, closed: false, failed: true }));
 });

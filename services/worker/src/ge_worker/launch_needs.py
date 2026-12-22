@@ -25,7 +25,31 @@ from ge_api.db.tables import (
 from ge_core.config import RunnerEnvironment
 from ge_core.gcp_batch.shape import LaunchNeed
 from ge_core.harbor.lane_reservation import LANE_RESERVATION_KEY
-from ge_core.ports.runner import RunStatus
+from ge_core.ports.runner import JobSpec, RunStatus, TeamExecutionDescriptor
+
+
+def launch_spec(
+    job_id: UUID,
+    row: JobSubmission,
+    *,
+    team_execution: TeamExecutionDescriptor | None = None,
+    harbor_job_config: dict[str, Any] | None = None,
+    environment_kwargs: dict[str, Any] | None = None,
+    **launch_fields: Any,
+) -> JobSpec:
+    """Share public demand inputs between preflight and the materialized launch."""
+    return JobSpec(
+        job_id=job_id,
+        environment=row.environment,
+        harbor_job_config=(
+            row.harbor_job_config if harbor_job_config is None else harbor_job_config
+        ),
+        environment_kwargs=(
+            row.environment_kwargs if environment_kwargs is None else environment_kwargs
+        ),
+        team_execution=team_execution,
+        **launch_fields,
+    )
 
 
 def siblings_needing_vms(group_id: UUID, *columns: Any) -> sa.Select[Any]:

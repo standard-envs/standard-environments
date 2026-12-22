@@ -55,6 +55,7 @@ covers:
   - "services/api/migrations/versions/20261112_drop_board_config_sampled.py"
   - "services/api/src/ge_api/services/board_inputs.py"
   - "services/api/migrations/versions/20261103_trial_failure_class.py"
+  - "services/api/migrations/versions/20261222_grader_failure_class.py"
   - "services/api/migrations/versions/20261103_analyze_board_cells.py"
   - "services/api/tests/test_board_inputs.py"
   - "services/api/migrations/versions/20261102_watched_groups.py"
@@ -189,6 +190,9 @@ task list used for freshness stay unchanged.
 An unchanged proof with no visible omissions skips
 the finished-trial check. Otherwise it checks changed groups and visible omissions,
 or every eligible trial if the proof is missing, invalid or for another generation.
+On a live published benchmark, the GET checks the resulting candidate IDs for
+both graded and ungraded trials in one query under the shared run group scope.
+With no usable proof it retains separate checks under the viewer's scope.
 Pause release stays in the writing transaction. It checks every eligible trial against
 the held page on any uncertainty, including that transaction's pending revisions.
 A completed run outside
@@ -451,8 +455,8 @@ the commit (see "Marks and the rebuild"). The writers:
   or role change holds the board-key lock (`lock_board_keys`) that a board rebuild takes
   after marking. `ge users set-role`, whose process names no Temporal starter, sets a
   starter that starts nothing for its role change, so its rows stay queued through its
-  commit, then runs `drain_queued` itself once that commit has released the lock. A viewer who lost a covered task already reads a stored leaderboard
-  page live (`viewer_may_read_stored_page` ends in `viewer_sees_every_task`).
+  commit, then runs `drain_queued` itself once that commit has released the lock. A viewer who lost access to a covered task reads live unless the task still qualifies
+  as public history under the board rule below.
 - **A member of a custom benchmark is added, dropped or repointed.** Since STA-316 an
   insert, delete or `task_id` update on `custom_benchmark_tasks` queues that member's
   family; since STA-441 PR 2 (revision `d9a5b3f82c14`), this applies to every custom
@@ -556,12 +560,14 @@ delete paths remove its runs first in their own commit, which marks the boards w
 the version's memberships still find them. The SQL in `analyze_queries.py` builds the descriptive
 tables, and `analyze_statistics.group_statistics` the inferential ones. A
 configuration's `value` for a metric follows the registry row's `config_aggregate`,
-either the mean or the median of its task means. A regraded run's
+either the mean or the median of its task means. Since 2026-12-22 (STA-1224) wall time and
+agent time are medians, as the token kinds were (`metric_registry.MEDIAN_KEYS`): one 20-hour
+task had put a model's mean minutes above its typical trial, and two cards showed both. A regraded run's
 reward, reward dimensions and verifier time come from the regrade the leaderboard counts,
 and every other measurement (registry rows not `graded`) from the run itself
 (`root_trial_id`), as the leaderboard's usage reads it. Since 2026-11-30 (STA-110) a judge
 criterion gets no cell. `stats.regrades`
-counts the runs graded more than once, by run, not by the regrade trial; the read
+counts the runs with more than one scored grade, by run, not by the regrade trial; the read
 fills it per viewer (see below). Each mean's 95%
 interval uses scipy's t quantile (`mean_interval`); a median carries no interval.
 A pair row's `delta` is A's mean minus B's, while its wins follow the registry row's
@@ -650,11 +656,16 @@ the `rounds` lap of the timing line). It scores them (`dataset_rounds_for_store`
 transaction open, then one short commit under the dataset's advisory lock
 (`write_dataset_rounds`) takes the header row and replaces the rows, and `clear_mark` settles
 the mark by its digest, so a mark made while the rows score outlives the pass and the pass
-asks another. That commit writes nothing when a mark the step saw is gone or a `definition`
+asks another. The commit takes the board's mark row before the header (`_lock_rounds`),
+because a score marks the board first and locks the header when it commits. It also needs the
+publication row, for the header's foreign-key check, which passes while a score holds that row
+`FOR NO KEY UPDATE` (`refresh_publication_run_counts`). Until STA-1287 (2026-12-22) the store
+took the header before the mark and the score held the publication `FOR UPDATE`, so the two
+could deadlock. The store writes nothing when a mark the step saw is gone or a `definition`
 mark moved (`_rebuild_step`), or when the dataset is no longer published. A failed build keeps
-the old rows and the mark and reports the pass failed. A family event marks without the dataset lock and without locking an existing
-header row, so it never waits for a build, which a two-connection test shows with a lock
-timeout. A publish or group save takes the dataset lock as before, so it waits behind a
+the old rows and the mark and reports the pass failed. A family event marks without the
+dataset lock, so it does not wait while a build scores. It does wait for a build's short store
+commit, which holds the mark row. A publish or group save takes the dataset lock as before, so it waits behind a
 header write as it waits behind a group board's store. A NaN cost never gets this far: the
 family's projection fails first, for every board, and the queue row stays.
 The start-up pass (`backfill_dataset_headers`) creates missing unbuilt headers in one
@@ -896,7 +907,7 @@ A dataset group's board is calculated again when:
 The reader takes generated approval from `tasks.generated_origin`. D1 mirrors the
 existing decision without changing which trials can count. The retained origin
 triggers still provide the score queue's notification during this rollout.
-On a live published custom benchmark (`is_live_public`), stored boards, pages, rounds, `counted_trials` and folded totals use the signed-in stranger's scope (`shared_group(None)` / `shared_group_scope` plus anchored `shared_job_exists` on non-direct trials, STA-1036..1039) so owner, admin, submitter and ordinary readers share one count. Direct-slot trials on a superseded older version remain counted (`ran_in_slot`). `_compared_task_ids` (legacy and saved) and `build_model_setup` normalize stored `task_ids` via `task_access.normalize_public_task_ids` (resolving superseded private task UUIDs via `public_benchmark_family_aliases` and dropping unaliased non-public ids), `_listed_task_ids` and `leaderboard_snapshots` filter members via `task_access.benchmark_member_tasks_query(..., public=True)`, model-setup `_families` resolves superseded private task UUIDs to the current public member UUID, `_page_runs` omits excluded legacy `leaderboard_source_group_id`, `stored_benchmark_rounds` `slot_ids` filter to `public_task()`, `mark_publication_scope_boards` marks setups and boards `DEFINITION` (dropping Zero page keys and forcing live reads until rebuild) and deletes `StoredBenchmarkRounds` on publish (under `project_then_mark`), unpublish, published archive and startup recovery, and `queue_published_nonpublic_benchmarks` re-queues and marks affected already-published benchmarks once at worker start.
+On a live published custom benchmark (`is_live_public`), stored boards, pages, rounds, `counted_trials` and folded totals use the signed-in stranger's scope (`shared_group(None)` / `shared_group_scope` plus anchored `shared_job_exists` on non-direct trials, STA-1036..1039) so owner, admin, submitter and ordinary readers share one count. Direct-slot trials on a superseded older version remain counted (`ran_in_slot`), and since STA-1039 the Analyze board names them when "A live published benchmark names its own history" (Rules that hide) holds. `_compared_task_ids` (legacy and saved) and `build_model_setup` normalize stored `task_ids` via `task_access.normalize_public_task_ids` (resolving superseded private task UUIDs via `public_benchmark_family_aliases` and dropping unaliased non-public ids), `_listed_task_ids` and `leaderboard_snapshots` filter members via `task_access.benchmark_member_tasks_query(..., public=True)`, model-setup `_families` resolves superseded private task UUIDs to the current public member UUID, `_page_runs` omits excluded legacy `leaderboard_source_group_id`, `stored_benchmark_rounds` `slot_ids` filter to `public_task()`, `mark_publication_scope_boards` marks setups and boards `DEFINITION` (dropping Zero page keys and forcing live reads until rebuild) and deletes `StoredBenchmarkRounds` on publish (under `project_then_mark`), unpublish, published archive and startup recovery, and `queue_published_nonpublic_benchmarks` re-queues and marks affected already-published benchmarks once at worker start.
 
 The startup recovery commits its drain-only family rows without projecting them inline,
 then attempts the queued family drain before marking that benchmark for a publication-scope rebuild.
@@ -998,13 +1009,22 @@ $525.19 (the leaderboard no longer adds them); the query takes 85 to 334 ms on i
 `retried` the same way (`analyze-board.ts`), as their totals summed retries in. The
 worker's start-up pass (`project_queued`) marks every stored board whose `board` part lacks
 a section `BOARD_SECTIONS` names, holds a usage round without a field
-`USAGE_ROUND_FIELDS` names, or is a group board whose stored page lacks `task_keys` (2026-11-27, 23 group
+`USAGE_ROUND_FIELDS` names, a frontier row without one `FRONTIER_FIELDS` names (`complete`,
+and since STA-1223 `points`, so each board stored before it is rebuilt once) or a configuration
+without a field that `CONFIGURATION_FIELDS` names, or is a group board whose stored page lacks `task_keys` (2026-11-27, 23 group
 pages on production, scanned in 1.6 ms), or is a custom or dataset group board whose
 stored page lacks `saved_order` (added 2026-11-27; no earlier build wrote it, so each is
 rebuilt once), and asks its owner's rebuild, in one commit
 (`backfill_board_sections`). Since 2026-12-15 (STA-867), `BOARD_SECTIONS` includes
 `full_rounds`, written into `BOARD_PART` so pre-STA-867 group, dataset, and model setup
-boards rebuild once. The
+boards rebuild once; since 2026-12-22 (STA-1232) it includes `written_calls`, which marks a board
+built after Tool calls and MCP calls took the counts Tools called lists. Since 2026-12-22 (STA-1224)
+the same query also marks a board whose stored
+`metrics` rows do not call every `MEDIAN_KEYS` measure a median: it holds that measure's mean
+as `value`, and no `value` on its sector cells. A rebuilt board names them all, so it is marked once.
+Since 2026-12-22 (STA-1225) `BOARD_SECTIONS` includes `tested_leaders`, so a board whose sector
+leaders were never tested rebuilds once, and `shuffled_marks` (STA-1281), so a board whose
+marks and sector intervals came from a bootstrap does too. The
 control worker's own start, not this step, asks the refresh (kind `listing`) of each public
 listing missing a part's digest or stored under an older shape of the public models, figure precision, complete-rounds rule (`full_rounds` in `public_benchmarks._SHAPE_DIGEST`) or run cell wording (`LABELS_VERSION`)
 (`ask_unsourced_listings`; `okf/datasets/custom-benchmarks.md`), so no older release's
@@ -1073,7 +1093,10 @@ ranks the one-resample loop gave (`_field` 0.098 s, now 0.018 s). A pair whose d
 1e-9, so float noise counts) stores `p_t` none and joins its Holm family, the tiers and the comparison
 verdicts (`comparison_verdicts._measure_rows`) with its exact sign test p (`family_p`: 2 / 2**n), so it
 decides from six tasks up, and the Gap card's explanation names that test; `irt_ability` carries each group's
-`tasks`, the scored tasks that place it.
+`tasks`, the scored tasks that place it, and `se`, the standard error of the group's distance from
+the average of all fitted groups, from the full inverse Hessian (`rasch`). Before STA-1231 (2026-12-22) `se` was the
+ability's own error, which also held the scale's zero point that every group shares. A board with one
+fitted group stores no `se`, and the card draws its ability with no bar. `irt_difficulty` keeps each difficulty's own error.
 STA-110 (2026-11-30) removed these statistics with the board cards they fed: the task correlation
 matrix (`task_corr`) and its duplicate-pair marks (`task_corr_marks`, built by `_pairs_correlation_p`,
 `_pair_shares` and `_duplicate_marks`), length bias (`length_bias`, and the `JUDGED` trial query that fed
@@ -1098,9 +1121,24 @@ The web reads the board's `compared` set; on a board stored before that set exis
 configuration's `compared`, and on an older board `complete`. Migration `e4a9c7d21f58` marked
 historical model setups so owner rebuilds stored their compared set (a definition mark stays one).
 Each configuration also lists `trial_ids`, every trial the board counts for that run
-group, its errored attempts included. A custom board adds `trial_runs`, the run and job of
+group, its errored attempts included and, since STA-1226, the attempts a retry replaced, which
+`replaced` names again (sorted, `[]` for none). A board stored without `replaced` is rebuilt once
+by `backfill_board_sections` (`CONFIGURATION_FIELDS`; 14 boards on production, read-only,
+2026-12-22). A custom board adds `trial_runs`, the run and job of
 each of those trials, since a trial-set read returns no lineage; a public board has none.
-Gap intervals and the smallest detectable gap use the paired t distribution.
+Gap intervals and the smallest detectable gap use the paired t distribution. `pair` computes both
+at 95%, and `match_holm` restates them for a pair in the Holm family (STA-1231, 2026-12-22): at 5%
+divided by `p_holm / p_t`, the multiplier behind the pair's final adjusted p (never under 1, and the family's
+size where `p_t` underflowed to 0), so the interval excludes
+zero exactly when `p_holm` is under 0.05. The pair's own rank would not do, since Holm can hold a pair back
+behind an earlier one. A pair with no `p_t` (equal non-zero differences) stores no interval and no
+detectable gap, in the family or not. Any other pair outside the family keeps its 95% interval. The run comparison verdicts call
+`pair` themselves and store the 95% interval, and `match_holm` restates it when a row is read
+(`comparison_verdict_reads._read`; STA-1236). On
+RandomBench's 16-group board of 2026-12-22, 21 of 120 pairs had a 95% interval excluding zero beside a
+Holm p of 0.05 or more. The document's `matched_intervals: true` marks a board built
+with both rules. It is in `BOARD_SECTIONS`, so `backfill_board_sections` has every group, dataset and model setup
+board without it rebuilt once, and until then the web keeps the older wording for that board (`isMatched`).
 Since STA-121 (ADR-0035) the registry's `ttft_p50_ms` and `ttft_p90_ms` rows (Efficiency and cost,
 unit `milliseconds`, lower is better, median across tasks) hold each trial's median and 90th
 percentile first-token delay from `gateway_ttft`, as `platform-gateway.md` describes. Only a trial of a
@@ -1516,8 +1554,16 @@ The board build adds three sections to the document, and the status read adds on
   (the configuration's read traces), `per_trial` (calls over `traced`) and, for a tool, its
   class from `trace_tool_metrics.tool_class` under the trial's harness. Antigravity calls
   MCP tools through `call_mcp_tool`, so its servers come only from `mcp_servers`; Codex names
-  `mcp__<server>__<tool>` in `inner_tools`, and its counts are call sites. The web's "Tools
-  called" card shows the table.
+  `mcp__<server>__<tool>` in `inner_tools`. A call written in a script counts once, however
+  often a loop runs it. The web's "Tools called" card shows the table. Since 2026-12-22
+  (STA-1232) the trial measures `tool_calls` and `mcp_calls` sum these same maps for every
+  harness, so Tool calls and MCP calls count what Tool mix splits and this table lists.
+  One MCP server is one name (`_server_spellings`): a name that equals exactly one other on
+  the board once that one's punctuation is `_` takes its spelling, as Codex writes
+  `vita-runtime` as `vita_runtime`. On production (read-only, 2026-12-22) 11 servers had two
+  names this way, each called under both on at least one task, and none of the 4,551 server
+  names tasks declare equals another. Names differing in a letter or in case stay apart, as
+  does a `_` name that two others match; tools' own names are never joined.
 - **`sectors`**, built by `analyze_sectors.board_sectors` from the board's cells and the
   taxonomy labels of the newest task version among each task's counted trials (`LABELS`, the
   registry's current version). A task counts once per axis, in its primary term, or in
@@ -1527,13 +1573,32 @@ The board build adds three sections to the document, and the status read adds on
   - terms with task counts, thin flags, low-confidence counts, and secondary counts (tasks
     that carry the term but are not counted in it); the web reads neither count since
     2026-11-13 (see "The composition card has no label columns" below);
-  - per configuration and term, the mean of task means for `KEYS`, with a seeded bootstrap
-    interval for reward;
-  - strong or weak marks against the configuration's own other tasks, Benjamini-Hochberg over
-    its non-thin terms, q below 0.10;
+  - per configuration and term, for `KEYS`, `value`, the registry's aggregate of the task means
+    (a median for output tokens, wall time and agent time since 2026-12-22, STA-1224), and their
+    `mean`, with `mean_interval`'s 95% t interval for reward from five tasks up, which the web
+    holds to 0 to 1 (STA-1281). On sectors drawn at random from RandomBench it held the true mean
+    89% of the time at 5 tasks, 92% at 7 and 94% at 10; the bootstrap before it, 84%, 88% and 91%;
+  - strong or weak marks against the configuration's own other tasks, on terms with five or more
+    of its scored tasks inside and outside (STA-1281, 2026-12-22): `_shuffled` shuffles its
+    rewards between its tasks 20,000 times, and p is twice the smaller share of shuffled gaps
+    at or past the real one (at most 1), the real order counted as one. One Benjamini-Hochberg runs
+    over every configuration and term of the axis, q below 0.10. The seed is the configuration
+    and axis, so two builds of one board agree. With RandomBench's tasks shuffled between
+    sectors, so no mark was real, 13% of 300 boards had one; the bootstrap before it marked all
+    60 tried. The real board went from 17 marks to 0. The smallest p is 1 in 10,000, so on an
+    axis of more than about 1,000 tests one real mark alone cannot show (RandomBench has 224 on
+    its larger axis). The web shows a dash on a board without `shuffled_marks`;
   - the compared configurations' order per term on the tasks they all ran, with Kendall tau-b
-    over their reward values against their overall ones (a tie counts as a tie), and the
-    leader differs only when no overall leader shares the term's top value;
+    over their reward values against their overall ones (a tie counts as a tie). `leaders`
+    names the ones sharing the term's top value. `reversal` (the web's "Place changes") is
+    true only when none of them leads overall and each is really ahead of every overall leader
+    on those tasks (STA-1225, 2026-12-22): `analyze_statistics.pair`'s paired t p, or its sign
+    test p when every difference is equal and not zero, the largest of the pairs on a tie, then
+    Benjamini-Hochberg over the axis's terms with another leader, q below 0.10. The web
+    names no other move ("Where the order changes" under "Rules that hide"). With RandomBench's rewards shuffled between groups 400 times, so no
+    lead was real, this said yes on 9% of the boards and a paired bootstrap on 83%. On the real
+    board it says yes in 0 of 26 terms, where the untested rule said 21. A row without `leaders`
+    was stored before the test, so the web reads no change from it;
   - the sector-balanced score beside the task-weighted one.
 
   The overall order and the task-weighted score are taken over the board's shared tasks
@@ -1586,7 +1651,8 @@ The board build adds three sections to the document, and the status read adds on
   as `regrades` is. Since STA-894 both come from one statement, `analyze_judging.visible_grades`:
   every `trial_grades` row of the board's runs the viewer may read (`job_visible_to`,
   `trial_visible_to`), counted and additional, null rewards included, in `submitted_at` order.
-  The runs are the roots of the board's trial ids: `visible_grades` returns `[]` without
+  The runs are the roots of the board's trial ids, less the attempts a retry replaced
+  (`held_by_a_round`, STA-1226): `visible_grades` returns `[]` without
   querying when `trial_ids` is empty, and otherwise joins a `DISTINCT`
   `trial_outcomes.root_trial_id` subquery (`grade_roots`) on `trial_grades.run_trial_id`
   with correlated `OFFSET 0` `LATERAL` lookups for `Trial` (`visible_trial`, applying
@@ -1596,12 +1662,18 @@ The board build adds three sections to the document, and the status read adds on
   one `grade_roots` CTE between `trial_grades` and a same-statement `UNION` of candidate
   `grading_job_id` and non-null `Trial.job_id` values passed to `trial_visible_to` and
   `job_visible_to` via `candidate_job_ids` (keeping `IN` and both STA-949 laterals), while
-  admin calls keep the `grade_roots` subquery without building unused candidates. `regrades` counts every row;
-  `board_judging` uses only the rows with a
-  reward, so a null reward names no judge and adds no lookup, source, contract or count. It
-  names each grade's judge by its grading job's `REWARDKIT_JUDGE`,
-  `REWARDKIT_MODEL` and `AGY_MODEL_EFFORT` (`jobs.judge_selectors_for_jobs`); a job that names
-  no judge is labelled "no judge". It reports:
+  admin calls keep the `grade_roots` subquery without building unused candidates. `regrades` and
+  `board_judging` both use only the rows with status `scored` and a reward (`scored_grades`,
+  STA-1230; comparable grades pass the same test), so on every lane an `errored` or `missing`
+  grade, even one with a reward, counts in neither grader card, names no judge and adds no lookup,
+  source, contract or count. It reads each grade's judge from its grading job's `REWARDKIT_JUDGE`,
+  `REWARDKIT_MODEL` and effort selector (`jobs.judge_selectors_for_jobs`) and names it by model
+  and recorded effort (`counted_judge_label` over `evaluation_config.judge_model_identity`), so
+  a CLI and an API-key route of one model at one level are one judge (principal, 2026-11-28).
+  A grade with no recorded effort stays apart from one that has it, an Antigravity,
+  OpenRouter, CheaperInference or Gradiated judge keeps its own prefix, a judge the registry
+  cannot resolve keeps its selectors as its name, and a job that names no judge is labelled
+  "no judge". It reports:
   - each judge's grades and runs;
   - for each judge pair, the runs both graded (a run's grades by one judge averaged), mean
     difference, mean absolute difference, Pearson r and Spearman rho;
@@ -1668,7 +1740,8 @@ The board build adds three sections to the document, and the status read adds on
   (invented plus not), `unknown` (scored runs with no usable assessment) and `rate`
   (`invented / assessed`, null at none assessed). Uploaded reports are never projected, so they
   never count. The Model-judged hallucination (invented-claim) rate card in Outcome and quality
-  draws it once `total.assessed` is above 0, its totals under (i).
+  follows the half rule ("Rules that hide", STA-1218) over each run group's scored runs (`assessed` plus
+  `unknown`). It is hidden while no run group passes, and its totals are under (i).
 
   On a scratch database (2026-12-12: 1,400 runs, 21,406 trials, 26,009 attempts in 204 reports)
   the first form read in 43 to 47 ms for an admin and 168 to 181 ms for a contributor, most of the
@@ -1772,7 +1845,11 @@ The viewer check is one function, `viewer_reads_all` (`stored_leaderboard.py`): 
 viewer must read every trial (the trial-set rule) and see every run (the leaderboard's
 run rule). The board refuses a viewer who fails it; the leaderboard's stored page
 instead falls back to the live computation, and also falls back when the viewer cannot
-see a task in `task_ids`, which the board aliases. `viewer_may_read_stored_page` asks all
+see a task in `task_ids` and the board would alias it. Since STA-1292 the REST reads of
+Standard pages (including missing partition checks), group summaries and Model groups
+accept the same `public_history` as Analyze. Run scores checks counted versions separately.
+Dataset pages and Zero page keys keep their existing task checks.
+`viewer_may_read_stored_page` asks all
 of it together, for the REST reader and the groups summary: the
 viewer must see every run in `named_run_group_ids` and no run of the benchmark the owner
 does not (`viewer_sees_no_extra_run`). It does not compare task versions: the stored page
@@ -1800,8 +1877,9 @@ dump.
 dataset group or model setup page does not store it, as nothing reads it there. Zero syncs
 the stored `page` whole, so that row's `task_ids` also hold every id in `task_keys`. When
 the owner cannot read a saved task version, a key names another version of its family. A
-viewer who cannot see that version is granted no page id and reads live, on the REST read
-and through Zero, whatever lane ran the trials. A row that gains an id this way gets a new
+viewer without the required task key receives no page through Zero. On every lane,
+REST checks coverage separately and may still serve a stored page for public history
+(STA-1292). A row that gains an id this way gets a new
 `page_id`. The gap never reads an attempt's `completion_seconds`, the one field the stored
 page fills and the completion read's live build leaves empty. Model-group round gap and
 completion (on a benchmark and on `Yours`/`Public` dataset audiences alike), plus Community
@@ -1868,16 +1946,34 @@ stored row's trials and runs; for a dataset setup, any signed-in viewer of a pub
 and only the creator of a personal one, over `authorize_trial_set`. A setup of another
 owner, one with no stored row yet ("no statistics stored for this setup yet") and a
 refused viewer are each a 404. Its flags cover every task the stored row compares.
-Analyze's Metrics tab follows the Leaderboard's grouping (`useGroupingChoice`: the viewer's
-remembered choice for that benchmark or dataset, else the saved setup's opening view, and a dataset's
-`leaderboard_models_audience`), reads the setup's `/summary` under the Leaderboard's own
+Analyze's Metrics tab follows the [Leaderboard grouping rule](../datasets/custom-benchmarks.md)
+in `useGroupingChoice`. A successful opening read uses the saved default unless the viewer
+chose a grouping for the same opening audience and setup ID or switched while the read
+was pending. A failed read keeps the remembered choice, falling back to Standard if there
+is none. On datasets, `leaderboard_models_audience` can select which Model groups to show.
+Metrics reads the setup's `/summary` under the Leaderboard's own
 query key, and under Model groups draws the setup's board with its own lineup
-(`model_lineup`, ids `group:<saved group id>`, matched to the board's rows by their stored `group_id`, which a rename leaves unchanged, or by name on a board stored before it; a lineup saved before 2026-11-03 names each row by its board key, `group:c<prefix of the group id without dashes>` (eight characters, more when two ids share them), and is read as that saved group and rewritten once in the URL and the remembered selection) and no Standard group bar. An empty lineup ticks the model page's top row with graded attempts (its best-ranked group, as Standard ticks its top leaderboard row), on benchmarks and datasets alike, since a group not run yet has none to hand over. The board is drawn once the model page has loaded, and a failed page read shows its error instead of a board.
+(`model_lineup`, ids `group:<saved group id>`, matched to the board's rows by their stored `group_id`, which a rename leaves unchanged, or by name on a board stored before it; a lineup saved before 2026-11-03 names each row by its board key, `group:c<prefix of the group id without dashes>` (eight characters, more when two ids share them), and is read as that saved group and rewritten once in the URL and the remembered selection) and no Standard group bar. Before the viewer chooses (2026-12-22, STA-1233), that is while the address and the remembered selection name no rows, a custom board under either grouping and a dataset's Model groups board draw every row of the leaderboard page they read (`boardLineup` in `benchmark-analyze.tsx`), and the board keeps the first 20 it holds, in the page's order. The default is never written; adding, removing or clearing writes the viewer's choice. A public dataset's Standard board starts on an empty `lineup`, which draws every run group. `selected` still holds one row then: the first, or under Model groups the first with graded attempts. It feeds a custom benchmark's Task QA handoff (that row and its ready report) and a dataset's run list, baseline, reports and launch; custom SE Analyze shows the report of the row whose View analysis was clicked. Until 2026-12-22 the board drew that one row too, to show what Task QA received, and Analyze opened on one group of many. The board is drawn once the model page has loaded, and a failed page read shows its error instead of a board.
 When the viewer selects Model groups, Metrics and custom SE Analyze show the same
 `Manage model groups` panel as Leaderboard. The panel uses the summary even before
 the first group or stored board exists. Dataset Metrics offers Yours and Public.
 During a Standard fallback the viewer can select a Standard group and partition.
-Only switching to Standard exposes the Standard editor. See [ADR-0063](../adrs/adr-0063-analyze-model-groups.md).
+Only switching to Standard exposes the Standard editor, whose group bar also offers `Create
+model group` (see [ADR-0063](../adrs/adr-0063-analyze-model-groups.md) for who is offered it
+and when a draft opens).
+
+On a custom benchmark, Standard Metrics can open the board from the viewer's
+stored leaderboard page while its trial evidence loads. This includes a
+Standard fallback under Model groups. The page supplies the group, partition
+and score flags. Before the viewer chooses, Metrics passes the ranked rows
+followed by the incomplete rows to the board, which keeps the first 20 it
+holds. Task QA gets the first ranked row or, if none is ranked, the first
+incomplete row. An explicit choice, including Clear, overrides both defaults.
+A saved run selects its row in Metrics and stays in the URL for SE Analyze.
+The board supplies the export. SE Analyze and
+[Task QA](task-qa.md) still need the attempts behind the selected rows.
+Opening from the split page lets the cold status read wait for the live
+subscription under [ADR-0049](../adrs/adr-0049-leaderboard-first-read.md).
 
 The SE Analyze tab of a custom benchmark follows the same grouping and lists the saved
 Model groups as its rows. Both workspaces read the model page under `analyze-rows` and
@@ -1898,6 +1994,20 @@ read, and the public dataset's SE Analyze gets submitters from its own run candi
 On 2026-12-13, the previous per-run detail read started 185 overlapping requests on
 RandomBench. API logs captured SQLAlchemy QueuePool timeouts in the same window (STA-919).
 
+SE Analyze reads report histories for jobs through `analysesQuery` (STA-1242).
+The browser combines nonempty job targets queued in the same turn by the same
+viewer and query client. Each row keeps its own cache key, invalidations and
+cancellation. A later read starts a new batch even while the first is pending.
+The server returns reports that name any requested job, newest first. The loader
+keeps that order for each overlapping history. The row still matches the entire
+job and trial selection before offering a report. For a 400, 403, 404, 413 or
+422 response or a report schema error, each active row retries separately.
+Server outages do not trigger this retry. Comparisons and paged benchmark history keep their own requests.
+On custom benchmarks and datasets, SE Analyze shows the collapsed benchmark
+history list even when there are no reports (STA-1288, ADR-0049). Opening it
+enables the read. Closing it pauses reads. A 401, 403 or 404 hides cached
+reports and the empty notice until a successful read.
+
 An open SE Analyze report follows its row in the viewer's setup across edits to other
 groups. Its report files stay selected across a sibling edit or evidence reorder and resume
 after a Building page only for the same row, trial evidence and report. A settled page that
@@ -1905,10 +2015,14 @@ omits the viewed row or a saved setup with no groups dismisses the report. Task 
 names the ticked groups. A setup with no saved group, one whose saved
 tasks are unavailable, no stored board or one the viewer may not read shows Standard with
 a note saying why; Refresh under Model groups, on Metrics or SE Analyze, reads the summary,
-the model rows and the setup's board again, so a group saved or a board built since replaces the note. On a dataset, the summary
+the model rows and the setup's board again, so a group saved or a board built since replaces the note. Under
+Standard, Refresh also reads the group list, once per click (STA-970). On a dataset, the summary
 is read only after the saved opening view answers; until then Metrics shows "Loading stored
-statistics…" and draws no board. Under Model groups the hidden Standard group's loading,
-empty ("No graded attempts in this group yet.") and error lines are not shown.
+statistics…" and draws no board. While Model groups is deciding or on screen, Analyze
+starts no Standard summary, definition subscription or page (`standardComparisonEnabled`).
+A Standard selection or a real fallback starts them. Under Model groups the hidden
+Standard group's loading, empty ("No graded attempts in this group yet.") and error
+lines are not shown.
 
 On a dataset, Metrics also shows Standard when it falls back from Model groups.
 If the selected group is listed but its page read fails with no usable data,
@@ -2026,8 +2140,8 @@ replaces only the kept order. Other controls are not among these choices.
 The lineup lives in the address (`lineup` on a public dataset board and `model_lineup` on a model
 setup's, through `selectLineup`; `compare` on a custom benchmark board, through `select`) and in
 the viewer's remembered selection for the benchmark (`rememberSelection`, browser storage), which
-fills an address that names none; whether the lineup is collapsed is kept in browser storage per
-viewer. The pass line, Show detailed statistics and the Add run group panel are `AnalyzeBoard`
+fills an address that names none; the viewer's Collapse lineup or Expand lineup choice is kept in
+browser storage. The pass line, Show detailed statistics and the Add run group panel are `AnalyzeBoard`
 state: they last while Metrics keeps it mounted and open on 0.5 and closed when it mounts again.
 The sector axis and term, coverage's line, pass@k's k and switch, and the reference judge and its
 measure (defaults: the first reference judge offered and ROC-AUC) are each card's own state: a pick
@@ -2039,7 +2153,8 @@ building or error state.
 
 `GET .../analyze/new-trials` (custom benchmark or dataset, same parameters and read rule as
 the status) lists the board's trials that no ready report this reader may read has read,
-by `analysis_attempts.trial_id`, whatever the report's target. `launch_job_ids` and
+by `analysis_attempts.trial_id`, whatever the report's target. An attempt a retry replaced is never
+new (`held_by_a_round`, STA-1226), and the card's total of counted trials leaves it out. `launch_job_ids` and
 `launch_trial_ids` name those in runs the reader submitted, or in any run an admin may
 read. `resolve_target` lets a launch name exactly those runs, and a public board's reader
 learns no other person's job id. It takes 15 to 34 ms on the largest board, 773 trials
@@ -2130,10 +2245,11 @@ picked a nested loop, which compared every cell with every entry: 4.5 s for a gr
 10,930 cells and 28 of a rebuild pass's 42 s, to delete nothing.
 
 Three inputs the board used to derive from raw rows are projected with each trial:
-`trial_outcomes.failure_class` (`system` or `agent`, of a failed trial only, from its job's
-failure reason; the reason is a watched column of the score trigger), an `agent_failure`
+`trial_outcomes.failure_class` (`agent`, `grader` or `system`, of a failed trial only, by
+`board_inputs.class_of_failure`; the job's failure reason is a watched column of the score
+trigger), an `agent_failure`
 row in `trial_metric_values` (1 for an agent failure, 0 for a scored trial, none for a
-void, unscored or system-failed one) and, on a run's root trial, `retried:<usage key>` and
+void, unscored, grading-failed or system-failed one) and, on a run's root trial, `retried:<usage key>` and
 `retried_attempts` (what its earlier attempts spent and how many there were, so a task
 whose retry recorded no usage still counts as retried). `BASE` reads none of these rows as a
 measure, because it reads a stored row only for a registry key or a `reward:*` dimension, and it
@@ -2141,8 +2257,24 @@ takes `agent_failure` from `trial_outcomes`. `board_inputs.py` holds these as pu
 backfill (a few hundred rows a commit, no re-projection, no board marked) share. The
 backfill skips a row another writer stored after it read the row missing (a second
 start-up pass against the same database, or the live drain), so the pass goes on to its
-later start-up marks, and sets a class only where it is still missing, so a class the live
-drain wrote after the backfill's read stands.
+later start-up marks. It sets no class: `queue_failure_classes`, a later step of the same
+start-up pass, applies `class_of_failure` to every stored failed outcome and queues each
+family holding one stored under another class or none, so the ordinary drain re-projects it
+and marks its boards (STA-1222; 1,530 of 1,996 failed outcomes in 469 families, 2026-12-22).
+It selects the four facts the rule reads from each payload (the recorded phase and code, whether an agent
+window is recorded, and whether the agent started), never the payload, since every worker start reads them all.
+A corrected family no longer matches. One an older worker projects after the pass waits for
+the family's next change or a worker restart.
+
+The backfill's last step corrects stored call counts (`_backfill_call_counts`, STA-1232). A
+trial stored with `mcp_servers_used` and no `mcp_calls` was counted before 2026-12-22, when a
+script was one tool call and its MCP calls were unknown (5,022 trials in 962 families on
+production, all Codex; Tool calls was short on 2,274 of them). Fifty families a commit
+(`FAMILIES_PER_COMMIT`), it takes their score locks, reads their stored traces, writes both measures
+as the registry now counts them and, unlike the steps before it, marks every board counting one of
+those families. No trajectory file is read again and no family is re-projected. A corrected trial no
+longer matches, so a later start writes nothing; one an older worker projects after the pass is
+corrected, and its boards marked, at the next start.
 
 A scored trial changes no board in its own transaction: the drain marks, and the owner's
 rebuild pass builds. While the trial's run still has a job going, the mark is a `score`
@@ -2704,7 +2836,7 @@ uses `_store_board`, so it contributes to `parts_ms` and `inputs_ms` too.
   step's lock is not counted.
 - `leaderboard_ms`: the read of the group's whole leaderboard (`benchmark_leaderboard`,
   `score_saved_group`, `model_group_page`).
-- `selection_ms`: choosing the trials (`_selection` and `_failed_attempts` in `_document`,
+- `selection_ms`: choosing the trials (`_selection` and `_add_attempts` in `_document`,
   not the in-memory work after them).
 - `descriptive_ms`, `statistics_ms`, `sectors_ms`, `clean_ms`: the descriptive SQL and the
   reads after it, the statistics and sectors threads (timed from outside, so the hand-off
@@ -2751,7 +2883,8 @@ writes each output as JSON with repr floats, and `--module PATH` loads another r
 holds eleven fixtures to digests recorded before the 2026-11-17 rewrites (floats to nine digits).
 STA-110 (2026-11-30) re-recorded them without the removed fields. The three-attempt fixture's rewards
 changed too, since the removed extra measures had drawn from its random stream; run on the old
-fixtures, both builds wrote the same value for every kept key. The Rasch fit's `irt_ability` and `irt_difficulty` are compared by a
+fixtures, both builds wrote the same value for every kept key. STA-1231 (2026-12-22) re-recorded only
+the `pairs` digests and each ability's `se`. The Rasch fit's `irt_ability` and `irt_difficulty` are compared by a
 relative tolerance instead, since L-BFGS-B stops at its default tolerance and lands on different
 digits per platform (a Linux run moved `irt_difficulty` on one fixture). `IRT_RTOL` is 1e-9, about
 60 times the largest Mac-to-Linux gap measured on 2026-11-17 (1.6e-11), and `gap` prints the
@@ -2774,9 +2907,42 @@ the worker stores a separate `public_analyze_states` row with no relation to
 parts (`waiting=true` when an unbuilt partition falls back to another marked
 partition, `waiting=false` on `AnalyzeStatsUnavailable`, a non-pending mismatch
 or a hidden-task alias) and deletes it when a grant is written or the board
-stops being live. Pass five leaves `public_analyze_states` unchanged.
-This writer release leaves the status and document endpoints and the Zero
-publication below unchanged. A stored answer alone opens no parts.
+stops being live. Since revision `1e2ab0933b2e` pass five deletes that row in the
+commit that asks again, so a repeated identical denial is a new row; the
+revision also asked once for every board then stored as denied.
+
+Since STA-1034-P2 both REST reads of a custom benchmark answer a live public selection
+from its stored answer (ADR-0061, Delivery). The rule, in `analyze_stats.py`:
+
+- The selection's shared row is the one under `audience:signed_in` for its model
+  setup, its group's named partition, or else the row with `is_default` set, while the
+  benchmark is public, not archived and not being deleted (`_public_row`;
+  `public_benchmark` in `task_access.py`).
+- With that grant, the status read returns its stored status with the reader's
+  `replicated` flag (`read_group_status`, `_replication`), and the board read returns
+  the stored status spliced with both boards' part texts from one statement
+  (`read_group_stats` through `_public_document`). Neither reads coverage, grades or
+  report visibility.
+- With no grant, a status read that sends `include_pending=true` (the custom status
+  route only, in `custom_benchmarks.py`) returns `{"kind": "pending"}` while the board
+  is owed an answer: the selection has a waiting state, or the model setup's or named
+  partition's board has an ask. One statement reads the grant, the waiting state and
+  that ask (`_public_status`).
+- A default selection with neither a grant nor a state row has no public row naming
+  its board, so a pending read takes the partition `benchmark_partition` picks, as the
+  drain does for a grant's `is_default` (`_is_default_group` in `board_keys.py`), and
+  reads that board's ask (`_public_status`). It picks among the group's built rows, or
+  its marked rows when none is built, the one whose stored document names its group
+  the default, else the first by partition (`benchmark_partition`, `_partition_rows`).
+  When it finds no row the read is not pending. A drain committing between the two
+  statements has removed the ask, so the checked status answers.
+- Otherwise both reads keep the per-viewer rule. A status read without the flag still
+  gets a grant's stored status when one exists, but never a pending answer, so an
+  existing client keeps the response shapes it parses, not necessarily the same values.
+
+The page reads these REST answers as it reads any stored board: where `replicated`
+is true it draws the board's own parts from Zero, otherwise it reads the REST board,
+and the reader reloads for a newer one. This change publishes no new Zero table.
 
 ## Delivery through Zero
 
@@ -2896,13 +3062,20 @@ while scores updated. A zero-cache stopped for 18 s and restarted under an open 
 sent it nothing new and left its rows complete. Neither figure has been measured over a
 hosted network.
 The lineup's Collapse lineup / Expand lineup button hides or restores the selector and
-export controls while keeping its guidance and sector links visible on every board kind.
+export controls on every board kind. At 1280 px and wider a closed lineup keeps its guidance
+and sector links. Below that width (`BELOW_DESKTOP`, STA-1233) it draws one line, the lineup's
+count or that no row is chosen, and the button, so the pinned bar leaves the charts in view. There a
+sector link, which shows only in the open lineup, closes it before the jump without saving
+that: only the button writes the stored choice.
 The controls stay mounted, preserving the open picker and export settings, and the choice
-is remembered per signed-in user in this browser across boards, starting expanded.
+is remembered per signed-in user in this browser across boards. With none saved the lineup
+starts open at 1280 px and wider and closed below it, following a resize across that width.
 When storage is unavailable the toggle still works for the current visit.
 The sticky bar sits below the workspace header; ResizeObserver measures both heights
 so section jumps account for wrapping and the current expanded or collapsed height.
 The board omits the former final calculation-method paragraph and source citations.
+
+What the lineup and `selected` hold before the viewer chooses is stated under [Reading a board](#reading-a-board) (STA-1233).
 
 Selection changes only change the lineup drawn from the stored document, up to 20
 run groups, and a restored or shared selection naming more keeps the first 20 for
@@ -2926,22 +3099,24 @@ fit their top value labels to each slot width (`fitted()` and `uprightLabels()` 
 label fitting (`fitted`, `uprightLabels`), the upright bar option (`uprightBarOption`), and the sector ring
 (`sectorSlices`, `sectorPie`) live together in `web/src/components/analyze-board/chart-primitives.ts` while `board-theme.ts`
 stays in place for `landing/`'s palette test; dead legacy chart exports in `observability-charts.tsx` and `observability-label.tsx`
-were deleted with `PassLineField` moved into `benchmark-analyze.tsx`. `t-spread` draws each run group's median wall time per trial as an upright
+were deleted with `PassLineField` moved into `benchmark-analyze.tsx`. `t-spread`, titled Median wall time per trial since 2026-12-22 (STA-1224), draws that median as an upright
 bar with Highest/Upper quartile/Lower quartile/Lowest spread lines in the hover tooltip. Per round
 still sums each task's mean over counted attempts (`usage.rounds`) with "Tasks summed" on hover,
-and Retries per round still shows only when some run group retried (`retried_tasks > 0`).
+and Retries per round still shows only when some run group retried (`retried_tasks > 0`) in a round that covers half of its scored tasks.
+Since 2026-12-22 (STA-1235) it draws only the run groups that retried, a recorded $0 included, and counts the rest under the chart ("9 run groups did not retry.").
 By task's chart draws upright bars from 0 on a linear axis, as the public page's By task does
 (2026-12-01, STA-109); its table still compares by ratio where `logScale` holds over the values it shows (`taskGaps`). Where the time goes draws each part as
 its share of the run group's total, with that total printed at the bar's end (it
 shares only setup, agent setup and the agent working, each out of the three together, not out of wall time; grading
 runs after the agent finishes, so it follows the bar as its own span, 2026-11-03), so a
-run group whose trials ran 5.6 hours no longer flattens the rest. Its parts are means, so their end is
-the total. The token split, whose median parts summed to a "Sum of medians", went with its card on
-2026-11-30 (STA-110). A part a run group did not record is unknown, not
+run group whose trials ran 5.6 hours no longer flattens the rest. Medians of phases do not add up, so `stacked`
+reads each part's `mean` and orders the rows by mean wall time, whatever the registry's aggregate. The card's title says
+"mean per trial" and the hover calls the end "Mean total" (2026-12-22, STA-1224), as it can be several times the median beside it. A part a run group did not record is unknown, not
 zero: its bar shares out the parts it has, its hover reads "not recorded", and a note under the
-chart names it (on RandomBench, environment setup for three run groups). A part measured on fewer
-tasks than the run group's other parts is a different sample, and the note names it with both
-counts (seven stored run groups time environment setup on 2 to 7 tasks and the rest on 23 to 256). A fraction under 0.1 keeps
+chart names it (on RandomBench, environment setup for three run groups). A part the half rule leaves out
+(STA-1218) is not drawn either: the bar shares out the others, and the hover and the note give its count.
+A part that passes it on fewer tasks than the run group's other parts is a different sample, and the note
+names it with both counts. A fraction under 0.1 keeps
 a third decimal and one under 0.001 a significant digit, so a stored edit share of 0.0002 does not
 print as 0.000, nor one of 0.0005 as 0.001, and RandomBench's failure rates of 0.0121 and 0.0144 no
 longer both print 0.01 (2026-11-02). Axis ticks print to three significant digits, so ticks at
@@ -2956,8 +3131,8 @@ configuration's `effort_label` (the API's `effective_reasoning_effort`, null on 
 `effort` stays the request the rows match on. When a default that ran at medium and a requested
 medium would share a name, the next part is "not requested" or "requested". A board stored before
 `effort_label` reads "default effort" until the effort backfill rebuilds it. A
-chart cuts a name at 180 px and shows it whole on hover, the grader dumbbell's axis
-included, and "By task" task names lie flat, cut at 88 px. Where two orgs share a task name,
+chart cuts a name at 180 px (a narrow row chart at its own width less 24 px, below)
+and shows it whole on hover, the grader dumbbell's axis included, and "By task" task names lie flat, cut at 88 px. Where two orgs share a task name,
 the axis prints org/name less the start every such org shares, so Writing Output Bench's
 `writing-article/wordcraft` reads `article/wordcraft` instead of every task cutting to
 `writing-ar…`; tooltips and sentences print the full name. A model board's text says
@@ -2965,18 +3140,20 @@ the axis prints org/name less the start every such org shares, so Writing Output
 states, tables and the lineup bar. Every chart's (i) explains the chart where the card
 names one (`card.info`), and the measure it draws otherwise. A card that draws some lineup
 run groups but not others names the missing ones under it ("No value here for: …"), and
-so does a card that draws none of them. Upright bar rows give these notes the row's width while
-the chart keeps its fitted width, so a single bar does not narrow the text. A Ranked row of a run
+so does a card that draws none of them; one the half rule leaves out has its count
+beside its name ("Argon 4 high (57 of 362 tasks)", STA-1218). Upright bar rows give these notes the row's width while
+the chart keeps its fitted width, so few bars do not narrow the text. A Ranked row of a run
 group scored on only some tasks prints no coverage note beside its value; its hover card's subtitle
 carries "(n/N tasks)". One whose
-measure covers fewer tasks than it was scored on (368 stored rows of complete run groups, mostly cost and
+measure passes the half rule on fewer tasks than it was scored on (368 stored rows of complete run groups, mostly cost and
 grader criteria, 2026-11-01) prints "recorded on n of N tasks" (`board-charts.shortOf`, from `covered_tasks`).
 Every run group keeps one colour on every card, set by its place on the board, so joining
 or leaving the lineup never repaints it. The lineup adds weight instead: its members are
 drawn heavier and labelled, and stacked bars dim the rest.
 A card with an All/Lineup switch draws only the lineup while the lineup holds at least
 one run group but fewer than the board, and every run group when the lineup is empty or
-holds them all, so narrowing the lineup to one run group shows that run group on its own.
+holds them all, so narrowing the lineup to one run group shows that run group on its own, as a figure
+("One value is a figure" under "Rules that hide").
 Pressing All or Lineup on a card keeps that card's choice as the lineup changes; the other
 cards keep following the lineup. With no lineup chosen, the lineup bar says every chart
 shows every run group "except one set to Lineup". Coverage, both By task cards, Tools called,
@@ -2990,14 +3167,14 @@ search result across the board offers no action. Show all selects All on that ca
 the lineup and other cards alone. Choose Lineup to return.
 The discrimination chart
 shows 30 tasks at a time with a slider, since RandomBench's 254 tasks drew a 7,780 px task heatmap. Long lists under a card (measures
-holding one value, saturated tasks) open from a one-line count. Rank intervals say "tied"
+holding one value, measures recorded on too few tasks, saturated tasks) open from a one-line count. Rank intervals say "tied"
 where run groups share a stored rank, whose chance of first counts the ties.
 Since 2026-11-30 (STA-110) one picker offers reward: since 2026-12-01 (STA-109) the What the
 benchmark is made of card's (`sec-mix`), which lists the sector measures (`analyze_sectors.KEYS`); the
 Each run group in each sector table (`sec-grid`) that offered them before is gone.
 The Outcome and quality card Agent precision, recall and F1 (ANALYTICS-UI-3) offers the
-exact stored `reward:precision`, `reward:recall` and `reward:f1` keys in that order when a
-configuration row exists. It uses the existing reward-dimension eligibility rule above,
+exact stored `reward:precision`, `reward:recall` and `reward:f1` keys in that order, each when the
+half rule passes it for some run group (STA-1218). It uses the existing reward-dimension eligibility rule above,
 without new projections or board parts, on Standard, model and custom boards. Each bar
 is the mean of the measured task means, ranked best first, with a zero-based linear axis
 for nonnegative values. Recorded zeros and ties remain; missing values are not inferred,
@@ -3014,7 +3191,8 @@ configuration offers the measured `ttft_p50_ms` and `ttft_p90_ms` rows (STA-971,
 By task shows each task's mean of the measured trial percentiles for that configuration.
 The configuration card ranks the stored median of those task means (`configs.value`),
 lowest first. Hover gives measured task and trial counts. The two cards keep independent
-scope and measure choices. A single measured cell stays selectable, including a zero.
+scope and measure choices. By task keeps a single measured cell selectable; the configuration card
+follows the half rule (STA-1218). Both draw a zero.
 The page's code names no grader criterion or benchmark. Apart from the two first-token
 measures and three native reward dimensions, the measures it names itself (reward, cost, time, pass@k and the like)
 are ones every run records. An every-effort preset groups run groups that agree on
@@ -3029,11 +3207,16 @@ trials the board lists for each (`trial_ids`), read again after a recalculation
 (`computed_at`). On a model board each row is read under its group (`group:<key>`) and
 its configuration carries the group's name (`model_group`), so two groups of one model
 export as two configurations. On a custom board each execution carries the run and job `trial_runs`
-names; a public export names no run, since the community pool has none. A board export
+names; a public export names no run, since the community pool has none. A trial in the
+configuration's `replaced` exports with `is_current: false`, so the export's own statistics leave
+it out as they do any replaced attempt. A board export
 records no row filter, since the board applies none. A Ranked card over a measure with no better direction (`neutral`, such as
 tool calls) still sorts largest first, and its subtitle says the
-order is by size alone. The Trial outcomes stack has a Scored, refusal segment beside Scored, no answer, and an Unscored
-segment for an attempt the projector classes `unscored`. A pair of graders too small for either agreement level
+order is by size alone. The Trial outcomes stack has a Scored, refusal segment beside Scored, no answer, a Failed (grading)
+segment between Failed (agent) and Failed (system), and an Unscored
+segment for an attempt the projector classes `unscored`. A stacked card starts its bars under every row its
+legend wraps to (`belowLegend`; under 480 px the phone layout below does), so a phone's legend never covers the first
+run group. A pair of graders too small for either agreement level
 (fewer than three run groups and five cases) gets a row naming its counts, and a pair with
 only one level gets a row naming what the other needs. No card draws a line series but the
 frontiers' dashed step and the grader cases' y = x diagonal (`judgeCases`); Head to head also keeps its zero
@@ -3041,8 +3224,12 @@ reference line (2026-12-01, STA-109; an interaction plot per task, a coverage cu
 search box over a task select and one upright bar per measured group in scope, its mean on the task picked
 (`board-charts.taskBars`), sized by `rowFit` as a ringless row; hover gives its trials there and, where the
 board stores them, the field's median and range on the task. The select lists the tasks some group in scope
-has a value for, in the table's "Where they differ most" order (`taskGaps`), so both views open on
-one task; a pick stays while the search lists it. Coverage (`CoverBars`) is a Line τ select of every
+has a value for, in the table's "Where they differ most" order (`taskGaps`). The chart opens on the typical task
+(`typicalTask`, 2026-12-22, STA-1235): of the tasks the most groups in scope have a value on, the one where those values lie
+closest to each group's own stored median, relative to size (`apart`), so a costly group does not outvote cheap ones. A search
+opens on its first match, unless the task the reader picked is still listed.
+The task of largest gap, where it opened before, is an outlier by construction: on RandomBench its longest wall time bar was 172
+times the middle one, against 3.5 times on the typical task. The table still opens on that order, which its pressed button names. Coverage (`CoverBars`) is a Line τ select of every
 stored line, opening at 0.50, over each lineup run group's share of tasks reaching it (`coverBars`).
 pass@k (`PassBars`) is a pass@k / pass^k switch and a chip per stored k over each lineup run group's
 rate at the board's pass line (`passBars`), opening on the largest k every lineup run group that reran
@@ -3058,12 +3245,45 @@ and the `Head to head and significance`, `Grader agreement` and `Tasks` sections
 stay mounted inside the `<details>` so `DocsProvider.showInApp` opens the ancestor `<details>`,
 which a `MutationObserver` on its `open` attribute syncs into React state, and clicking a folded
 sector's jump link under the lineup opens the fold as well. Output speed is drawn in the Time and speed sector.
-Each chart gives screen readers its data, or the
-reason it has none, under its card title (ECharts `aria`), and a grader-pair card's (i)
+Each chart gives screen readers its data (ECharts `aria`), or the
+reason it has none, under its card title, and a grader-pair card's (i)
 explains the card, since the pair it shows has no description of its own. A frontier card with nothing to
 plot says why. An empty lineup offers Show all when another group can be plotted and
-asks for a group otherwise. Values all zero or missing say a log axis needs a value above zero. The waiting-time frontier's caption and axis name its x value
-as the stored frontier row holds it: the median across tasks of each task's mean wall time.
+asks for a group otherwise. Values all zero or missing say a log axis needs a value above zero, and a
+card with a group left out for coverage and none to draw says no group has a cost (or waiting time) above zero on at
+least half of its scored tasks. The waiting-time frontier's caption and axis name its x value
+as the stored frontier row's point holds it: the median across the point's tasks of each task's mean wall time.
+Since 2026-12-22 (STA-1220) both frontier scatters are half-width cards, and so is Time to first token by
+configuration, so on a board that draws every Cost and Time card each half card has a neighbour. A half card with
+none spans the row (`alone` in `analyze-board.tsx`), and a wide or lone card keeps that span when it can offer none of its
+measures and draws no chart. Each scatter names every run group it draws in one column right of the
+plot (`frontierScatter` in `board-charts.ts`), highest reward first, with the group's swatch and a line in its colour
+to its dot. ECharts' `moveOverlap: "shiftY"` keeps the names apart, but only when a label's layout also sets x or y.
+The scatters' labels set neither before this change, so names printed over each other. A name is cut at 180 px
+(`NAME_WIDTH`) at every width. The chart is 440 px tall, and taller from the 29th run group drawn, at 15 px a name
+(`NAME_LINE`). A name outside the lineup and off the frontier used to be hidden where names collided; now every name
+is drawn. The x axis runs from the lowest to the highest drawn value with 15% to spare at each end (`fittedLogAxis`),
+or out to the nearest ticks when fewer than two fall inside. Cost ticks are 1, 2 and 5 of each power of ten. Time
+ticks are 1, 2, 5, 10 and 30 of each second and minute, and 1, 2 and 5 of each power of ten of a second below 1 s and
+of an hour from 1 h (`logTicks`). This holds on Standard and Model groups, for custom benchmarks and public datasets
+alike.
+
+Since 2026-12-22 (STA-1278) a chart measured under 480 px wide is laid out for a phone. `EChart` applies
+`chart-primitives.narrowed` at its own width; at 480 px and over, before it is measured, or for a shape the rule does
+not name, the builder's option is drawn unchanged (at a 1440 px window a half card's chart is 662 px).
+A row chart (an inverse category y axis, one value x axis, and bar, scatter or custom series) stands each name above
+its row with the row's figures under it, taken from the right-hand value column or else from the bars' end labels,
+which are then hidden, so the plot spans the card. It sets the top margin from its own count of legend rows and drops
+a stacked chart's `belowLegend` width rules, which would reset it. A figure wider than the card less 24 px breaks at its double
+spaces and a longer axis title at its spaces; a name wider than that is cut and shows whole on hover. Where two rows share a name no figure moves: end
+labels stay at their bars, and a chart with a right-hand column is drawn unchanged. The gap matrix makes each cell as
+wide as its longest line plus 12 px, wraps its names in a 100 px column, and scrolls sideways in its card when wider
+than it. Below 640 px a card's (i) box spans the card's header. Upright bars, rings and scatters with a value on both
+axes (reward against cost or time, difficulty against discrimination) are drawn as before.
+
+A chart with nothing to draw is not drawn. `EChart` prints the reason (`Built.empty`) as page text, in a space at least
+as tall as the chart, with lines of at most 520 px that wrap to a narrower card. Until 2026-12-22 (STA-1291) it was
+canvas text in a box 520 px wide, which a phone's card cut at both ends.
 
 ## Rules that hide or relabel results
 
@@ -3078,14 +3298,20 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   live and sees each score as it lands. This holds on every lane, for custom benchmark and
   dataset groups, their model setups and the public listing.
 
+- **A published benchmark's shared board stops being served when its grant is withdrawn
+  (STA-1034-P2).** An unpublish, an archive, a loss of access or a rebuild's new parts
+  withdraw the grant at commit. The next status or board read then answers under the
+  reader's own access. This holds on every lane.
 - **No judge criterion, criteria count or Rubric row is stored (2026-11-30, STA-110).** Once
   STA-110 removed the Quality cards, no card read the `judge:`, `criteria_passed:`,
   `criteria_scored:` or `criteria_pass:` keys, `criterion_pass_fraction` or `criterion_all_pass`,
   so the projector and the board compute none of them, on every lane.
 - **The Sector section shows only on a board with 30 tasks labelled by domain and three
   domains of five or more tasks (2026-11-04).** Otherwise the board says so with its counts.
-  A sector under five tasks is shown, marked thin, and never marked strong or weak, ranked or
-  counted in the balanced score. For a viewer who cannot see one of a sector's tasks, a
+  A sector under five tasks keeps its chip and slice, marked thin, and is never marked strong or weak, ranked or
+  counted in the balanced score. Since 2026-12-22 (STA-1235) picking it on What the benchmark is made of draws no bars: the card says how many tasks it has
+  and how many it needs, on every measure. The public page draws none too, in the Analysis tile or in See more's tiles but By
+  task. RandomBench has two such capabilities, of 3 and 2 tasks. This holds on every lane. For a viewer who cannot see one of a sector's tasks, a
   sector of fewer than three tasks keeps its count and loses its figures
   (`analyze_stats._trim_hidden_sectors`), since a mean over so few would reveal that task.
 - **"What the benchmark is made of" is one card: a measure switch, an axis switch and term chips, then a row of the ring beside the
@@ -3099,7 +3325,7 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   row's width with a `ResizeObserver` before paint and lays it out from the fit: ring and
   bars side by side, 40 px apart (`ROW_GAP`), when the row holds the ring's 320 px least
   twice plus the gap (680 px); stacked, ring over bars, below that. Beside the bars the ring is
-  28% of the row (`RING_SHARE`), held to 320 to 472 px (`UPRIGHT_HEIGHT`, the row's height), at any
+  28% of the row (`RING_SHARE`), held to 320 to 472 px (`RING_MIN`, `RING_MAX`), at any
   run group count. Stacked, it is the row's width or 472 px. A run group's slot is the
   room for bars (the row less the ring and the gap when side by side, the whole row
   when stacked or without a ring axis) less the plot's 16 px sides, split by `n`, held to 40
@@ -3115,14 +3341,16 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   offers every axis with terms (`mixAxes`); the ring shows only on an axis with primaries (domain and capability), where
   each task counts once, and an axis without primaries (environment) draws its chips and bars with no ring, and All's bars when no
   term has a cell of the measure. The card is not shown (`sec-mix`'s `show`) on a board with no axis with terms. The measure
-  switch lists the measures the build stored sector cells for (`analyze_sectors.KEYS`) in the board's measure order
+  switch lists the measures the build stored sector cells for (`analyze_sectors.KEYS`) and the half rule passes for some
+  run group, over the board or on a term (`sectorCovered`, STA-1218), in the board's measure order
   (`INFO`), with any key missing from `INFO` placed after every key it names (2026-12-01, #3104's follow-up), so reward comes first even when
   the first cell stored is cost, as cells skip a measure a run group lacks, and
   offers reward alone when no cell is stored, since a card with an empty list is dropped and the ring would go with it; a term gets a chip
-  once a run group has a cell of the measure picked, and its bars are those cells (`termScores`), All's each run group's
-  mean of task means over the board (`overallScores`). A term bar's hover names its scored tasks for reward or tasks
+  once the half rule passes a run group's cell of the measure picked there (`cellCovers`), and its bars are those cells (`termScores`), All's each run group's
+  own `value` over the board (`overallScores`), so a term, All and the ranking cards use the registry's aggregate for a measure
+  (STA-1224). A board stored before 2026-12-22 has no `value` on its cells, so its bars, on a term and on All, are means until it is rebuilt. A term bar's hover names its scored tasks for reward or tasks
   measured otherwise, and its 95% interval where the cell stores one. The sector table, the card naming one sector under
-  the ring and the slice pick are gone; a thin term's bar values print in the muted colour (`termScores`), as its chip is greyed. Every sector is a slice, plus a grey "No label" slice for unlabelled tasks, so the
+  the ring and the slice pick are gone; a thin term draws no bars and gives its task count and the least it needs instead (`termScores`, 2026-12-22, STA-1235). Every sector is a slice, plus a grey "No label" slice for unlabelled tasks, so the
   slices sum to the board's tasks (`chart-primitives.sectorSlices`), and that total sits in the
   ring's middle. `chart-primitives.sectorPie(v, axis, size, definitions)` draws the ring from 56%
   to 88% of its radius, starting at 90 degrees, `size` pixels square, the `ring` `rowFit`
@@ -3188,13 +3416,16 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   same upright form, but the two share no code): best first from the left, the
   mean above each bar (below one under zero, which hangs from the line), each run group's
   whole name hanging under it, leaning to read up (`NAME_LEAN`, 20 degrees off vertical, so ECharts
-  rotates it 70; never cut) and ending
-  at its swatch (`nameMarkup(v, id, true)` puts the swatch after the name, with the `nu` and
-  `bu` styles' gap on the name's far side), so the swatches make one row under the axis, a 0 to 1 axis with
-  dotted lines every 0.25 and no tick labels, in a 472 px chart whose name band is what the
-  longest name needs, about cos 20 degrees of its length; a name long enough to leave the plot under 200 px makes the
-  chart taller instead (`PLOT_MIN`; `nameReach` counts about 7 px a character plus 15 for the gap and swatch, a 14 px
-  line and the 10 px margin). A leaning name reaches left of its bar by about sin 20 degrees of its length, so `rowFit`
+  rotates it 70; never cut) on two lines with no swatch, the model over its muted harness and reasoning
+  (`uprightMarkup`), a 0 to 1 axis with
+  dotted lines every 0.25 and no tick labels. Since 2026-12-22 (STA-1035) every upright chart on the board has the same
+  240 px plot (`PLOT_HEIGHT`, the public page's least plot) at every width, and the chart is that plus the 26 px the means
+  use and the band the longest name needs: the 10 px margin, cos 20 degrees of its length and sin 20 degrees of its two 13 px
+  lines (`nameDrop`). Until then the chart was 472 px tall and the plot took what the names left, 343 px beside a ring drawn
+  339 px across on RandomBench at 1440 px and 285 px across at 390 px. The ring is drawn across 88% of its box
+  (`RING_RADIUS`), so stacked in a row under about 273 px, on a page under about 340 px wide, it is still drawn under 240 px.
+  A leaning name reaches left of its bar by sin 20 degrees of its length, at about 7 px a character, and cos 20 degrees of
+  one 13 px line, since the tick sits between its two lines (`nameReach`), so `rowFit`
   takes each name's length, left to right, and widens the bars by `lean`, what the first names reach past the plot's
   8 px side. The lean comes out of the bars' room in every layout, never the ring's: beside the ring that room is the row
   less the ring and the gap, and stacked or with no ring it is the whole row. `rowFit` takes the widest slot, from 64 px
@@ -3214,8 +3445,8 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   the ranked cards do. A run group with no cell for the term has no bar, and a lineup member
   without one is named under the chart. An empty chart in place of the bars (an empty Lineup) flexes beside the ring
   and, since 2026-11-14, takes the row's width when stacked, as the ring's column does; its wrapper had been 0 px wide
-  on a phone, so the notice never drew. Beside the ring in a row under about 880 px (the ring's 320 + 40 + the notice's 520 px
-  text width) that notice is still clipped. `rowFit`'s `notice` option keeps the ring at 28% of the row beside that notice; with
+  on a phone, so the notice never drew. Beside the ring its words wrap within the remaining width (STA-1291). `rowFit`'s `notice`
+  option keeps the ring at 28% of the row beside that notice; with
   nothing built (no term has a score) the row stacks and the ring stands alone at up to 472 px, as on the public page.
   A bar prints its value alone, even over fewer of the
   term's tasks than the chip's count, and every bar's hover card has a Scored tasks line, "n of N". `n_tasks` counts reward cells, which come only from scored
@@ -3243,7 +3474,7 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   After a complete round, `_selection` collects digests, tasks, board-wide sampled `(task_id, task_version)` pairs, runs, and per-row `row_runs` only from `included=True` evidence.
   Analyze `meta` derives `harness` and `harness_version` from included `original_configurations` via `merged_field_label`, and `effort_label` from a build-only `PrivateAttr` (`BenchmarkLeaderboardRow.included_effort_label`) computed in `merge_original_configurations` from `observed` levels of included digests only (retained across `_model_rows` rewrap, never serialized on `row.page`).
   A partial next round does not freeze every board field unconditionally: same-pool unpositioned failures/voids (below), global per-digest `ConfigurationObservedEfforts` updates on an already-included `PROVIDER_DEFAULT` digest, and upstream graded replacements for an existing ordinal (`eligible_round_trials(ungraded=False)` regrades or Dataset existing-ordinal higher-version replacements) still update the board, while partial next-ordinal graded samples (`included=False`) stay out until the next round completes.
-  On the web Analyze board, legacy boards without `full_rounds` keep their truthful legacy wording and `All compared` model preset; rebuilt `full_rounds: true` boards use `All complete` and complete-group wording and render `No complete round yet.` in `text-warn` (matching the four board notices) only when zero configurations exist and no run-in-progress, recalculation/mark, out-of-date, or refresh-error notice is active.
+  On the web Analyze board, legacy boards without `full_rounds` keep their truthful legacy wording and `All compared` model preset; rebuilt `full_rounds: true` boards use `All complete` and complete-group wording and render `No complete round yet.` in `text-warn` (matching the four board notices) only when zero configurations exist and no run-in-progress, recalculation/mark, out-of-date, or refresh-error notice is active. A `full_rounds` board with zero configurations, group, dataset or model setup alike, draws no lineup, Export or card under any of those notices (`noRunGroup` in `analyze-board.tsx`, 2026-12-22).
 - **A failed attempt changes only the failure figures.** The leaderboard samples graded
   attempts, so the board adds each complete configuration's errored attempts (the failed
   or void ones of the run scores' `ungraded` set; a failed job's scored sibling is no
@@ -3254,15 +3485,48 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   Admission uses the executed `Task.version` (matching Dataset evidence and model windows), while representative ranking uses the family version (so a returned fork ranks at its parent's version).
   **Shared-digest disjoint-window boundary:** two complete groups sharing one `config_digest` with disjoint version windows still share one representative per digest ordinal (matching the graded leaderboard), so a group that completes on the newer version takes that ordinal from its sibling.
   **Same-pool unpositioned boundary:** because `trial_outcomes.ungraded` carries no round identity and `trials` carries no attempt-slot column, a late partial-round failed or void attempt sharing the exact same `round_pool` (a multi-attempt Benchmark `RunGroup` or Dataset `'community'` pool), `config_digest`, and already-sampled admitted `(task_id, version)` remains unpositioned and counts in `outcomes`, `meta["trial_ids"]`, and `analyze_board_trials`.
-  A failed attempt whose `fclass` is not `system` also counts in `agent_failure`, including the board's Sectors `agent_failure` cells (`analyze_sectors.KEYS`); a void or system failure counts in `outcomes` only.
+  A failed attempt whose `fclass` is `agent` also counts in `agent_failure`, including the board's Sectors `agent_failure` cells (`analyze_sectors.KEYS`); a void, grading or system failure counts in `outcomes` only.
   None counts in reward, cost, tokens, wall time, reward Sectors cells, or the public `measures`, `bytask`, and sectors parts (which read reward cells and `MEASURED` only).
   Only a failed attempt takes a failure
-  class from its job's reason, so a scored attempt in a job with a reason stays plain
-  scored. An agent failure, including a failed
-  attempt with no job reason, counts in the outcome breakdown (class `agent`) and the
-  agent failure rate; a void, unscored or platform-failed attempt shows in the outcome
-  breakdown only. Reward, cost, tokens, time and criteria come from scored attempts, as the
+  class, so a scored attempt in a job with a reason stays plain
+  scored. The first rule that matches decides, on every lane (`class_of_failure`, STA-1222):
+  1. `system` when the payer rule (`payer.failure_class`) names the job's reason the
+     platform's, whatever phase the attempt recorded.
+  2. `grader` when the job is a regrade (`retry_of_trial_id`), which runs no agent, or the
+     attempt recorded phase `verifier`.
+  3. `system` when its code says the task's image never came up (`IMAGE_FAILURES`:
+     `task_image_build_failed`, `task_image_build_setup_failed`,
+     `environment_image_unavailable`).
+  4. `system` when the agent wrote nothing (`agent_wrote_nothing`): `trials.n_output_tokens`
+     is exactly 0, or it is null and neither the trial nor any step records an agent start.
+  5. `agent` for the rest, an attempt whose agent started with no output count recorded and
+     one with no reason or record included.
+
+  Rule 4 reads no message or exception name, so a harness that crashes before its first token
+  is `system` too, and a quota, billing or network stop after output began stays `agent`.
+  Export CSV classes each trial it reads with the same function (`observability._project_trial`, STA-1228),
+  but counts an `agent` failure as reward 0 ([export statistics](../strategy/ge-analyze-implementation.md)).
+  The payer rule itself is unchanged, so no charge moves. An `agent` failure counts in the outcome
+  breakdown and the agent failure rate; a void, unscored, grading-failed or platform-failed
+  attempt shows in the outcome breakdown only, a grading failure as Failed (grading). Reward, cost, tokens, time and criteria come from scored attempts, as the
   leaderboard's usage does.
+- **An attempt a retry replaced changes only the failure figures too (STA-1226).** The rounds
+  leave it out, so `_add_attempts` adds it after the errored attempts, on every lane, for custom
+  benchmarks, datasets and model setups alike. `agent_receipts.replaced_attempts` starts from the
+  runs of the trials the row already counts, keeps the runs whose job succeeded and is no regrade
+  (`replaces_its_ancestors`), and walks each one's retries back (`_retry_lineage`, the walk the
+  receipts use). It takes an earlier job's trial when all of these hold: the same task version and
+  the same `evaluation_config_digest`; a Harbor run that succeeded or failed, is not purged and is
+  no regrade; a stored outcome; and `BoardSource.counted`, the clause that says what the board's
+  builder may count. Each counts once per run group, under the counted trial's run and its own job,
+  by its own outcome, whoever regraded it later. It adds to `outcomes`, and to `agent_failure` when
+  its class is `agent` or when it was scored. A run whose retries all failed replaces nothing: its
+  attempts stay as the errored attempts above hold them.
+  Its `trial_outcomes` row is neither `eligible` nor `ungraded`, and that is what keeps a scored one
+  out of everything else: the reward and measure cells, the task field, tool names, retried spend and
+  invented claims ask for `eligible`, and regrade counts and New trials ask `held_by_a_round`.
+  On production (read-only, 2026-12-22) this adds 177 attempts on RandomBench (172 failed, 3 void, 2
+  scored) and 12 failed ones on one other board, and none on the other 12.
 - **A viewer who cannot read every covered trial, or whose leaderboard hides a covered
   run, is refused the board (404).** These are the existing trial-set rule
   (`authorize_trial_set`) and the leaderboard's run rule (`visible_run_scope`: no other
@@ -3284,6 +3548,31 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   and each hidden case gets one number, whatever versions the board combines, so the
   count of hidden versions stays hidden. This matches the
   trial-set read, which omits such tasks' identities. Its values still count.
+- **A live published benchmark names its own history.** Since STA-1039 (2026-12-21)
+  `_hidden_tasks` (`analyze_stats.py`) gives no alias to a covered task for which
+  `public_history(benchmark_id)` in `visibility.py` holds: `Task.case_key IS NULL`, `~unapproved_origin(Task.task_id)`
+  and `superseded_version(benchmark_id, public=True)` (`visibility.py`). The last is an EXISTS over
+  that benchmark's `custom_benchmark_tasks` row joined to `custom_benchmarks` under
+  `public_benchmark()` (published, not archived, not deleting), whose held task has
+  `digest = task_digest`, the same `org` and `name`, a higher `version`, and no
+  `unapproved_origin`.
+  - The id is passed by `read_group_stats` (through `_served`), by `zero_readable_boards` for
+    rows with a benchmark, and by `board_keys.public_answers`. `read_dataset_stats` and dataset
+    rows pass none, so dataset boards keep the rule above.
+  - Aliases are keyed by `org/name` (`names.setdefault`), and `TASKS` (`analyze_queries.py`) gives
+    one key per family, so a history version is named only while no other covered version of its
+    family is aliased.
+  - `drain_public_asks` (`board_keys.py`) registers a board's new `public_inputs` ids and asks
+    again before it answers, so a grant is written only after its watches are registered. The
+    member branch of `public_inputs` now covers Model setups' boards too. A board registered before
+    STA-1039 gains those watches at its next ask.
+  - Migration `20261217_public_analyze_status` captures `custom_benchmarks`,
+    `custom_benchmark_tasks` and the compared `tasks` fields with withdrawal: a change to an id a
+    board watches deletes its grant at commit and asks again. Since revision `7fccea373e13`
+    (`20261221_public_analyze_case_capture`) the `tasks` comparison includes `case_key`. Before it,
+    a case-only change asked again only through the family's new `score_refresh_queue` row, a
+    status input, and the grant stayed until the worker's next answer (scratch PostgreSQL 18,
+    2026-12-21).
 - **The field statistics compare one set of run groups on the tasks they all share.**
   Omnibus tests, the Holm family, rank intervals and tiers, task discrimination, and the
   field's bands and medians run over the compared set (`compared_set` in `analyze_statistics.py`),
@@ -3305,23 +3594,73 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   compared set. The cards these
   statistics feed open with "Over N run groups on M shared tasks"; the difficulty card plots each
   task's field mean on that set against its discrimination (2026-11-03; it no longer plots Rasch
-  difficulty). The frontier cards draw each run group at its mean over every task it ran, with its
-  interval, and rank on those same means (below). This applies to every lane alike.
+  difficulty). The frontier cards rank run groups on the tasks they share (below).
+  This applies to every lane alike.
 - **A task shows its name; where two orgs' tasks share one, it shows `org/name`.** The
   board lists every task the stored task list holds, complete configuration or not, and
   the "By task" task select lists every task some group in scope has a value for; the field's
   median and range come from the compared set's shared tasks, so a task outside it, a measure the
   set did not record there (as RandomBench's read_edit_ratio on 6 shared tasks), or a group with no
   compared set gets bars whose hover names no field.
+- **The half rule: a run group's figure is drawn only when it covers at least half of what that run
+  group was scored on (2026-12-22, STA-1218).** This bullet is its one full statement in the notes; other
+  passages name it. Exactly half counts, and with nothing scored nothing is drawn. No benchmark, grader or
+  measure is named in it. RandomBench drew precision for all 16 model groups at 0.67 from 3 of their 362 tasks.
+  - **What a figure is judged against.** A stored measure and a round's usage: the run group's scored tasks
+    (`configurations[].tasks`). A sector term: the tasks that run group was scored on in the term (its reward
+    cell's `n_tasks`). An invented-claim rate and a Tools called column: its scored attempts. On the public
+    page: the `measures` part's `scored`, or the picked term's own. Export's `_round_` columns: the tasks with
+    a counted run, or for a pair the shared ones ([GE Analyze](../strategy/ge-analyze-implementation.md)).
+  - **Where it lives.** `coversHalf` in `board-model.ts`, applied by `Model.row` and `Model.round`, while
+    `Model.stored` reads a figure whatever it covers, and by Export's statistics (`analysis-stats.ts`); its copy in
+    `landing/src/lib/public-benchmark/analysis-more.ts`; and `_covers_half` in `analyze_stats.py`, which the
+    build applies to the frontier cards and Cost per 0.1 reward.
+  - **A measure no run group passes on** leaves the picker of the precision card, Time to first token by
+    configuration, Failure signals, Ranked, Per round, Retries per round and What the benchmark is made of,
+    which list it under "recorded on under half of the tasks" with its best count ("Read:edit ratio (10 of
+    166 tasks)"). A measure that also holds one value everywhere is listed there alone. A card left with
+    no measure but such ones is hidden.
+  - **Where only some run groups fall short,** their bars, or their Tools called columns, go, and those in the
+    lineup are named with their counts. Where the time goes drops only the part that falls short and gives its
+    count; a grading time that falls short goes from the end of its bar with no note. A lineup of such run
+    groups alone says the measure was recorded on under half of what they were scored on, not that nothing was
+    recorded.
+  - **On the public page** a group that falls short has no bar, and a measure no group passes on says no
+    model has it yet. Under All, Cost, its other token totals and Score per $100 read their figures from the
+    `leaderboard` part and their task counts from the `measures` part's `rounds`, joined by model, harness and
+    reasoning. Under a term every tile but By task takes its count from the `analysis` part the same way. A row
+    with no count there keeps its bar, and so does one whose identity either part repeats, as two providers of
+    one model do (`countsBeside`): a run holds `measures` and `analysis` while the `leaderboard` part is
+    rebuilt, so two such groups can be in another order. The leaderboard itself prints every total.
+  - **Exempt: By task,** which shows one task's own mean, with the measure's other tasks one pick away.
+  - The reward, pass, rank and pairwise figures rest on the scored tasks themselves.
+  - This applies to every lane, harness and board kind alike.
+- **One value is a figure, not a chart (2026-12-22, STA-1235).** Where a card would draw one bar or one dot (a board or lineup
+  of one run group, one run group with a value, one candidate judge), it shows that value in large type with the run group's
+  swatch and name and the hover card's other lines, the 95% interval and task counts among them (`Built.figure`,
+  `board-ui.Figure`). The two frontier cards show reward beside cost or time. A run group's name is a button that adds it to the
+  lineup or takes it out; a candidate judge's is plain text. Notes on run groups left out stay. Stacked bars, tables and rings are drawn as before, since they
+  show several values. The public page does the same in its Analysis tile and See more (`oneFigure`), hidden from a screen
+  reader, which reads the hidden table. This holds on every lane and board kind.
+- **Where the order changes names only a tested change of leader (2026-12-22, STA-1235).** Each row gives the sector, its
+  shared tasks, who leads it and Kendall tau. Place changes lists the places of the run groups in a `reversal`
+  (every run group leading the sector ahead of every one leading overall), and the column is left out when no sector of the axis has one, as on RandomBench. The line above the table names the overall leader, or every
+  run group tied for that lead (`balanced[].micro` within a billionth of the best, as `_leaders` counts a tie), each placed first overall, and says
+  no sector's leader is ahead by more than chance when every row was tested and none is. The build tests no other place, so
+  none is named: 10 to 16 of RandomBench's 16 model groups change place in each of its 26 ranked sectors. A board of one compared run group
+  says it needs two, as Gap on shared tasks does. This holds on every lane.
 - **A measure with one value everywhere is not offered.** Ranked, By task,
   Time to first token by configuration and Failure signals omit a measure from the picker
   when it has at least two cells and every measured trial across those cells has the same
   value. The board compares the lowest and highest trial values. Equal cell means alone
-  leave the measure selectable, as does a single cell. The same rule applies to a single
-  model group across tasks. The card lists each omitted measure and its value under
-  "the same value wherever measured". If all measures are omitted, the card keeps its
-  title and that list. On RandomBench (2026-11-01)
-  one such Behaviour measure is models used (1). Failure signals says how many of all run groups
+  leave the measure selectable, as does a single cell on By task. The same rule applies to a single
+  model group across tasks. Since 2026-12-22 (STA-1235) Ranked, Time to first token by configuration and Failure signals
+  also leave out a measure two or more run groups have when every bar would print the same text (`alike`, on the text
+  `uprightLabels` puts over a bar, in the unit the bar draws: a percent for a Failure signals fraction), as RandomBench's
+  models used, 1.000 to 1.039, prints 1.0 sixteen times. By task still offers such a measure, since single tasks can differ.
+  The card lists each omitted measure and its value under
+  "the same rounded value for every run group with a value". If all measures are omitted, the card keeps its
+  title and that list. Failure signals says how many of all run groups
   record its measure. This applies to every lane alike.
 - **A recorded zero cannot sit on a log axis**, so the log frontier scatters (`cost_frontier`,
   `time_frontier`) leave a `$0` or `0 s` run group off the axis and name it under the chart in
@@ -3334,10 +3673,11 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   the card says no task discriminates. A discrimination bar that is not significant for the
   group count is drawn grey, never hidden, as are the difficulty dots.
 - **Pairs and ranks say what they rest on (2026-11-03).** A paired test of equal non-zero
-  differences shows "all differences equal" instead of a p, a gap on fewer than five tasks shows its
+  differences shows "all differences equal" instead of a p and, on a board with `matched_intervals`, draws no
+  interval, a gap on fewer than five tasks shows its
   n, a Rasch ability placed on fewer than five tasks shows "(n = k)" the same way, Trial outcomes counts attempts including those a retry replaced, and
   Failure signals add the attempt-level agent-failure rate beside the task average, over the attempts the stored
-  measure counts (void and system failures left out, `analyze_queries.py`).
+  measure counts (void, grading and system failures left out, `analyze_queries.py`).
 - **A fraction ranking starts at zero** unless a value drawn falls below it. On a ranking, a
   fraction or reward measure (registry unit `reward`) whose stored and drawn values all lie in
   0 to 1 has its interval drawn, printed and shown in the tooltip from 0 to 1 at most, since the
@@ -3352,29 +3692,55 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   cache-write tokens), tool error rate, thinking share, truncated turns, models used,
   criterion pass fraction, summed agent time and output speed (output tokens over that
   agent time), in every lane.
-- **A Codex run shows the MCP servers it used, never its MCP call count.** Codex calls MCP
-  tools inside the scripts its `exec` tool runs. A call written once inside a loop runs once
-  per item, so the calls a script names are not the calls it made. The registry
-  (`CODE_MODE_MCP` in `trace_tool_metrics.py`) therefore reports `mcp_servers_used` from the
-  server names in those scripts and leaves `mcp_calls` unknown. A server named
-  only in a branch the script did not take still counts as used. A Codex trace that never ran
-  `exec` reports neither measure. This holds in every lane.
-- **Only complete run groups (or model groups) are ranked on the cost and time frontiers**
-  (2026-11-06), on the means the chart draws (`FRONTIER` in `analyze_queries.py` ranks the
-  keys the board passes as `:finished`). A group short of every task keeps its hollow dot and its hover card reads "no,
-  covered N/M tasks"; it is on no frontier and knocks no complete group off one. A chart with no
+- **Tool calls and MCP calls count the calls a script writes, not the times they ran.** Codex
+  calls tools inside the scripts its `exec` tool runs. A call written once inside a loop runs
+  once per item, so for such a script the count is a floor: 214 of 954 sampled scripts naming a
+  tool hold a loop (production, 2026-12-22). MCP calls stayed unknown for Codex until STA-1232;
+  it is shown now because Tools called already listed the same count per server, so the board
+  gave the figure on one card and called it unknown on another. A server or tool named only in a
+  branch the script did not take still counts. A Codex trace that never ran `exec` names no
+  server (`CODE_MODE_MCP` in `trace_tool_metrics.py`) and reports neither MCP measure. This holds
+  in every lane.
+- **A board that mixes harnesses does not rank its groups by reads (STA-1232).** Where the board's
+  run groups run more than one harness, or one of them merges several and is labelled `Mixed (…)`
+  (`mixesHarnesses` in `board-model.ts`), Ranked and By task leave out Read share, Search share,
+  Run share and Read:edit ratio, and Tool mix keeps the lineup's order instead of sorting by Read
+  share. Each harness reads files its own way, and a shell call cannot be told apart well enough
+  to correct for it. In 281 sampled RandomBench traces (2026-12-22), 40 to 74% of shell lines ran
+  a script, which may read, compute or both; and one counted read line held more than one program
+  in 57% of Codex's, 80% of Claude Code's and 16% of Antigravity's. Edit and Other share, and a
+  board with one harness, are unchanged. This applies to custom benchmark, public dataset and
+  model setup boards in every lane.
+- **The cost and time frontier cards rank run groups (or model groups) on the tasks every ranked one has
+  both figures for** (STA-1223, 2026-12-22; `frontier_rows` in `analyze_stats.py`). Each card works on
+  its own measure, cost or wall time, and follows the half rule: a run group with that measure on
+  under half of its scored tasks is left out first. It gets no dot, and the list under the chart gives
+  its count ("Not drawn: … (3 of 362 tasks)", or "(no value)" with none recorded). A group left off
+  the cost card has no Cost per 0.1 reward bar either; when it is in the lineup, the line under that
+  card names it with the same count. The ranked groups are the board's complete ones left, whatever
+  the lineup. Their shared tasks are those where every one of them has a reward and the measure.
+  When the shared tasks are at least half of the tasks the board holds any measure on (one with only
+  agent failures counts), each ranked group's reward, interval and cost (mean) or time (median) come
+  from them, and the dashed step joins the groups none beats there. Otherwise no group is ranked:
+  each dot comes from the group's own tasks with both figures, and a note under the chart says "No
+  frontier: the run groups share a cost on under half of the tasks." ("a waiting time" on the other
+  card). Cost per 0.1 reward divides the cost card's own two figures. A dot's hover, and a Cost per
+  0.1 reward bar's, give "Shared tasks" or "Own tasks" as "348 of 362". A row's own `reward`, `cost`
+  and `wall` stay over all its tasks, which the lineup picker prints beside the leaderboard's, so a
+  dot can differ from them: by up to 0.018 reward and 2.9% cost on RandomBench (2026-12-22). There,
+  12 of 16 complete groups lacked a cost on 1 to 7 of 362 tasks and were on no cost frontier before;
+  the 16 share 348. This holds in every lane, on Standard and Model groups, for custom benchmarks
+  and public datasets.
+- **A group short of a task is drawn and not ranked on those cards** (2026-11-06). It keeps its hollow dot, on its own
+  tasks, and its hover card reads "no, covered N/M tasks"; it takes no task from the shared ones and knocks no
+  complete group off the step (`frontier_rows` ranks the keys the build passes as `finished`). A chart with no
   complete group in scope has no step and says so under it ("No frontier yet: no complete run group
   to rank."; 2 of 15 stored boards on 2026-11-06). A ranked group the log axis cannot place, such as
-  a self-hosted group's $0 cost, is listed under "Not on the log axis" beneath the chart, and a note says the frontier includes it,
-  also when no scoped group is on the axis and the chart shows its empty state. Before 2026-11-06, a model
-  board ranked on the tasks every group with attempts shared, so one partial group (Opus 5.5 high
-  at 91 of RandomBench's 275 tasks) moved the step off the drawn points. A key under each frontier
+  a self-hosted group's $0 cost, is listed under "Not drawn" beneath the chart, and a note says the frontier includes it,
+  also when no scoped group is on the axis and the chart shows its empty state. A key under each frontier
   chart names the dashed step when it joins two or more groups (one point draws no line) and,
   when one is drawn, the hollow dot. The captions say no cheaper (or faster) complete group scores
   higher, since a hollow dot may sit above the step. This holds in every lane.
-- **A configuration whose cost or time is missing on any task with a reward is on no
-  frontier for that measure**, and does not knock a fully measured one off it: an average
-  over fewer tasks is not comparable. Its cost and time still show.
 - **A task family whose scored versions name different cases (or some none) has no
   case**, so the judge pairing leaves it out. A version with only failed or void attempts
   adds no value to pair, so its case is not counted.

@@ -2,15 +2,14 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 from dataclasses import replace
 from functools import partial
 from pathlib import Path
 
 # The importer loads this module at sparse dispatch, after initializing these helpers.
 from ge_api.services.harbor_dataset_import import (
-    DatasetRecord,
     DatasetReusePlan,
+    EnvelopeSource,
     HarborDatasetManifestV1,
     ImportLimits,
     ImportReport,
@@ -25,8 +24,7 @@ from ge_api.services.harbor_dataset_import import (
     _Refusal,
     _relative_parts,
     _Snapshot,
-    _validate_task_snapshot,
-    taxonomy_evidence_expectation,
+    _validated_task,
 )
 from ge_core.layer_manifest import (
     MAX_LAYER_MANIFEST_BYTES,
@@ -38,8 +36,7 @@ from ge_core.layer_manifest import (
 from ge_core.ports.storage import ObjectStorage
 from ge_core.publish_progress import end_pass, file_done, start_pass
 from ge_core.storage_stream import CorruptObject, TooLarge, run_blocking_to_completion
-from ge_core.task_tree import LazyFiles, ManifestPath, ManifestTree, StoredTreeCorrupt
-from ge_core.taxonomy_evidence import TaxonomyEvidenceError
+from ge_core.task_tree import LazyFiles, ManifestTree, StoredTreeCorrupt
 
 
 async def publish_sparse(
@@ -54,15 +51,16 @@ async def publish_sparse(
     limits: ImportLimits,
 ) -> ImportReport:
     """Validate authenticated task layers and stage each new digest once."""
-    assert reuse.predecessor is not None
     if manifest.apps:
         raise _Refusal("sparse_apps_unsupported", kind="app")
     objects = {obj.digest: obj for obj in manifest.objects}
-    base = {obj.digest: (obj.size_bytes, obj.kind) for obj in reuse.predecessor.objects}
+    prior = reuse.predecessor.objects if reuse.predecessor is not None else ()
+    base = {obj.digest: (obj.size_bytes, obj.kind) for obj in prior}
     matching = {
         obj.digest
         for obj in manifest.objects
-        if base.get(obj.digest) == (obj.size_bytes, obj.kind)
+        if obj.digest in reuse.confirmed
+        or base.get(obj.digest) == (obj.size_bytes, obj.kind)
     }
     staging_limits = replace(
         limits,
@@ -70,11 +68,15 @@ async def publish_sparse(
         max_job_bytes=limits.max_file_bytes,
     )
     staged: dict[str, ValidatedObjectSnapshot] = {}
+    # Exact-manifest recovery also covers loose blobs and archives.
     # Evidence and diagnostics are bound directly by the authenticated header.
-    carried = matching & {
-        *(task.validation.evidence_digest for task in manifest.tasks),
-        *(failure.diagnostic_digest for failure in manifest.conversion_failures),
-    }
+    carried = set(reuse.confirmed) | (
+        matching
+        & {
+            *(task.validation.evidence_digest for task in manifest.tasks),
+            *(failure.diagnostic_digest for failure in manifest.conversion_failures),
+        }
+    )
 
     async def stage(record: ObjectRecord) -> Path:
         """Open and authenticate one new-to-base object from the envelope."""
@@ -149,7 +151,7 @@ async def publish_sparse(
             tasks.append(
                 await run_blocking_to_completion(
                     partial(
-                        _validate_sparse_view,
+                        _validated_task,
                         task,
                         _Snapshot(tree.root, entries, resources),
                         objects,
@@ -158,10 +160,18 @@ async def publish_sparse(
                     )
                 )
             )
+            if reuse.stream and staged:
+                await run_blocking_to_completion(partial(_discard_task, staged))
         _check_sparse_loose_objects(manifest, covered, limits)
         for record in manifest.objects:
             if record.digest in carried:
                 file_done()
+            elif reuse.stream:
+                if record.digest not in covered:
+                    await run_blocking_to_completion(
+                        partial(reader.read_object, root_fd, record, limits)
+                    )
+                    file_done()
             else:
                 await stage(record)
     except (CorruptObject, FileNotFoundError, StoredTreeCorrupt, TooLarge) as exc:
@@ -177,26 +187,11 @@ async def publish_sparse(
             tuple(staged.values()),
             sparse=True,
             carried_digests=frozenset(carried),
+            source=EnvelopeSource(reader, root_fd, root, limits)
+            if reuse.stream
+            else None,
         )
     )
-
-
-def _validate_sparse_view(
-    task: TaskRecord,
-    snapshot: _Snapshot[ManifestPath],
-    objects: Mapping[str, ObjectRecord],
-    dataset: DatasetRecord,
-    taxonomy_required: bool,
-) -> ValidatedSparseTask:
-    """Consume one view and retain only the semantic results for publication."""
-    metadata = _validate_task_snapshot(task, snapshot, objects, dataset)
-    taxonomy = None
-    if taxonomy_required:
-        try:
-            taxonomy = taxonomy_evidence_expectation(task, snapshot.path, dataset)
-        except TaxonomyEvidenceError as exc:
-            raise _Refusal("taxonomy_report_invalid", kind="task") from exc
-    return ValidatedSparseTask(task, metadata, taxonomy)
 
 
 def _decode_sparse_layer(
@@ -235,3 +230,10 @@ def _check_sparse_loose_objects(
         > limits.max_files_per_job
     ):
         raise _Refusal("resource_limit")
+
+
+def _discard_task(staged: dict[str, ValidatedObjectSnapshot]) -> None:
+    """Release the validation copies before the next task stages any entries."""
+    for item in staged.values():
+        item.snapshot.unlink()
+    staged.clear()

@@ -3,11 +3,13 @@ from __future__ import annotations
 import asyncio
 import base64
 import dataclasses
+import errno
 import gzip
 import hashlib
 import io
 import logging
 import os
+import random
 import shutil
 import stat
 import tarfile
@@ -15,7 +17,17 @@ import tempfile
 import threading
 import time
 import uuid
-from collections.abc import AsyncIterator, Callable, Coroutine, Mapping, Sequence
+from collections.abc import (
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Coroutine,
+    Iterator,
+    Mapping,
+    Sequence,
+)
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import timedelta
 from itertools import batched
 from pathlib import Path
@@ -33,6 +45,7 @@ from google.api_core.exceptions import (
     NotFound,
     PreconditionFailed,
     RequestRangeNotSatisfiable,
+    RetryError,
     ServiceUnavailable,
     TooManyRequests,
     from_http_response,
@@ -41,6 +54,7 @@ from google.auth.credentials import Credentials
 from google.auth.exceptions import RefreshError, TransportError
 from google.auth.transport.requests import Request
 
+from ge_core.adapters.gcs_upload_window import UploadStats, UploadWindow
 from ge_core.adapters.local_storage import LocalFileStorage, _HashingWriter
 from ge_core.gcs_http import DEFAULT_HTTP_POOL_SIZE, gcs_client
 from ge_core.gcs_locations import (
@@ -77,15 +91,18 @@ from ge_core.storage_stream import (
     VerifyingReader,
     read_exactly,
     run_blocking,
+    upload_ordered,
     validate_upload_chunk,
 )
-from ge_core.thread_work import joined
+from ge_core.thread_work import joined, shielded_thread
 
 _logger = logging.getLogger(__name__)
 #: What one staging delete did; only a refusal is worth a warning.
 _StagingDelete = Literal["deleted", "gone", "refused"]
 _TIMEOUT = 30.0
 _MAX_ATTEMPTS = 4
+#: Full-jitter backoff base; the ceiling doubles per attempt from here.
+_BACKOFF_BASE_SECONDS = 0.05
 #: Cloud Storage JSON batch limit: https://docs.cloud.google.com/storage/docs/batch
 _GCS_BATCH_SIZE = 100
 #: Provider 5xx/429 plus the transport failures `retry=None` stops the client retrying
@@ -106,14 +123,41 @@ TRANSIENT_ERRORS = (
 _T = TypeVar("_T")
 
 
+def _backoff_delay(attempt: int) -> float:
+    """Full-jitter backoff over the exponential ceiling, so concurrent retries
+    do not re-trip a burst filter in lockstep (2026-12-21)."""
+    return random.uniform(0, _BACKOFF_BASE_SECONDS * (2**attempt))
+
+
 def _transient(error: BaseException) -> bool:
-    """One of `TRANSIENT_ERRORS`, or a token refresh that failed on one: compute-engine
-    credentials wrap the metadata server's `TransportError` in `RefreshError`."""
-    if isinstance(error, TRANSIENT_ERRORS):
+    """Unwrap known retry and credential wrappers without following policy errors."""
+    seen: set[int] = set()
+    while isinstance(error, (RefreshError, RetryError)):
+        if id(error) in seen:
+            return False
+        seen.add(id(error))
+        cause = error.cause if isinstance(error, RetryError) else error.__cause__
+        if not isinstance(cause, BaseException):
+            return False
+        error = cause
+    if isinstance(error, requests.exceptions.SSLError):
+        # Retry interrupted TLS records. Refuse certificate and policy errors.
+        detail = str(error).lower()
+        return "certificate" not in detail and any(
+            marker in detail
+            for marker in (
+                "unexpected_eof",
+                "eof occurred",
+                "connection reset",
+                "timed out",
+            )
+        )
+    if isinstance(error, OSError) and error.errno in {
+        errno.ENETUNREACH,
+        errno.EHOSTUNREACH,
+    }:
         return True
-    return isinstance(error, RefreshError) and isinstance(
-        error.__cause__, TRANSIENT_ERRORS
-    )
+    return isinstance(error, TRANSIENT_ERRORS + (TimeoutError,))
 
 
 def _key_for(digest: str) -> str:
@@ -343,17 +387,19 @@ class GcsStorage:
         #: Provider calls in flight, sized to the connection pool by default (the
         #: principal set both to 10,000 on 2026-10-21 so reads never queue at 16).
         self._operations = asyncio.Semaphore(max_concurrency)
-        #: *Objects* in flight in a layered upload -- not requests. The two are
-        #: different bounds doing different jobs: an object spends most of its
-        #: life hashing and staging off-loop, so a pool wider than the call
-        #: bound still helps (more objects prepared while the wire stays busy)
-        #: without asking the provider for more concurrent requests than
-        #: `max_concurrency` allows. See `StorageSettings.upload_concurrency`.
-        self._object_uploads = asyncio.Semaphore(upload_concurrency)
+        #: Limit open temporary copies across concurrent tree walks.
+        self._layer_staging = asyncio.Semaphore(upload_concurrency)
+        #: Each distinct file or manifest transfer takes one slot after deduplication.
+        self._object_uploads = UploadWindow(upload_concurrency)
         self._upload_concurrency = upload_concurrency
         self._credential_refresh = threading.Lock()
         self._materialisations = asyncio.Semaphore(2)
         self._uploads = SharedUploads()
+        self._attempt_uploads = SharedUploads()
+        self._single_attempt = ContextVar[bool]("single_attempt", default=False)
+        self._receipts: ContextVar[Callable[[str, int], Awaitable[None]] | None] = (
+            ContextVar("gcs_upload_receipts", default=None)
+        )
         self._bytes_read = 0
         self._bytes_read_lock = threading.Lock()
         if native_client:
@@ -436,6 +482,11 @@ class GcsStorage:
         """The `StorageSettings.upload_concurrency` this store was opened with."""
         return self._upload_concurrency
 
+    @property
+    def upload_stats(self) -> UploadStats:
+        """Report the active upload limit independently of the configured ceiling."""
+        return self._object_uploads.stats
+
     def is_transient(self, error: BaseException) -> bool:
         """A provider 5xx/429 or transport failure, the set `_call` retries."""
         return _transient(error)
@@ -478,19 +529,44 @@ class GcsStorage:
             except Exception as exc:
                 if not _transient(exc) or attempt + 1 == _MAX_ATTEMPTS:
                     raise
-                time.sleep(0.05 * (2**attempt))
+                time.sleep(_backoff_delay(attempt))
+
+    @property
+    def _active_uploads(self) -> SharedUploads:
+        """Coalesce writers with matching retry budgets under one semaphore."""
+        return self._attempt_uploads if self._single_attempt.get() else self._uploads
+
+    @property
+    def upload_attempts(self) -> int:
+        """Share the same attempt budget with the dataset transfer executor."""
+        return _MAX_ATTEMPTS
+
+    @contextmanager
+    def single_attempt(self) -> Iterator[None]:
+        """Leave retry scheduling to the calling worker and its child tasks."""
+        token = self._single_attempt.set(True)
+        try:
+            yield
+        finally:
+            self._single_attempt.reset(token)
 
     async def _call(
         self, function: Callable[..., _T], /, *args: Any, **kwargs: Any
     ) -> _T:
-        for attempt in range(_MAX_ATTEMPTS):
+        attempts = 1 if self._single_attempt.get() else _MAX_ATTEMPTS
+        for attempt in range(attempts):
             try:
                 async with self._operations:
                     return await run_blocking(function, *args, **kwargs)
             except Exception as exc:
-                if not _transient(exc) or attempt + 1 == _MAX_ATTEMPTS:
+                if not _transient(exc):
                     raise
-                await asyncio.sleep(0.05 * (2**attempt))
+                retrying = attempt + 1 < attempts
+                if self._object_uploads.writing:
+                    self._object_uploads.failure(exc, retrying=retrying)
+                if not retrying:
+                    raise
+                await asyncio.sleep(_backoff_delay(attempt))
         raise AssertionError("unreachable retry state")
 
     async def _finish_on_cancel(self, operation: Coroutine[Any, Any, _T]) -> _T:
@@ -711,7 +787,7 @@ class GcsStorage:
             existing = Path(name)
             try:
                 await self._download_file(digest, existing, expected_size=size)
-                if await asyncio.to_thread(_digest_file, source) != (digest, size):
+                if await shielded_thread(_digest_file, source) != (digest, size):
                     raise ValueError(f"staged source changed for {digest}")
             finally:
                 existing.unlink(missing_ok=True)
@@ -722,6 +798,17 @@ class GcsStorage:
             raise ValueError(f"uploaded object size does not match for {digest}")
         return True
 
+    @contextmanager
+    def upload_receipts(
+        self, record: Callable[[str, int], Awaitable[None]]
+    ) -> Iterator[None]:
+        """Follow the caller's transfers, including its worker tasks."""
+        token = self._receipts.set(record)
+        try:
+            yield
+        finally:
+            self._receipts.reset(token)
+
     async def put_bytes(
         self,
         data: bytes,
@@ -731,11 +818,18 @@ class GcsStorage:
     ) -> StoredObject:
         """Report payload size or only the bytes this writer created."""
         digest = digest_bytes(data)
-        created = await self._uploads.create(
-            digest,
-            lambda: self._upload_bytes(digest, data, content_type),
-            claim=newly_stored,
-        )
+
+        async def upload() -> bool:
+            """The shared write keeps its slot even if a waiter is cancelled."""
+            async with self._object_uploads.slot():
+                written = await self._upload_bytes(digest, data, content_type)
+                if written:
+                    self._object_uploads.success(len(data))
+                return written
+
+        created = await self._active_uploads.create(digest, upload, claim=newly_stored)
+        if record := self._receipts.get():
+            await record(digest, len(data))
         size = len(data) if not newly_stored or created else 0
         return StoredObject(digest=digest, size_bytes=size, content_type=content_type)
 
@@ -749,10 +843,17 @@ class GcsStorage:
         newly_stored: bool = False,
     ) -> tuple[StoredObject, bool]:
         """Only a layered upload needs to claim the new file bytes."""
-        created = await self._uploads.create(
-            digest,
-            lambda: self._upload_file(digest, source, size, content_type),
-            claim=newly_stored,
+
+        async def upload() -> bool:
+            """Count a file once, including probes, retries and receipt verification."""
+            async with self._object_uploads.slot():
+                written = await self._upload_file(digest, source, size, content_type)
+                if written:
+                    self._object_uploads.success(size)
+                return written
+
+        created = await self._active_uploads.create(
+            digest, upload, claim=newly_stored, retain_source=True
         )
         return (
             StoredObject(digest=digest, size_bytes=size, content_type=content_type),
@@ -788,7 +889,7 @@ class GcsStorage:
         under this digest, but the caller never gets told it succeeded.
         """
         source = Path(source)
-        digest, size = await asyncio.to_thread(_digest_file, source)
+        digest, size = await shielded_thread(_digest_file, source)
         if digest != expected_digest:
             raise ValueError(
                 f"expected digest {expected_digest!r} does not match "
@@ -797,8 +898,10 @@ class GcsStorage:
         stored, _created = await self._put_staged_file(
             digest, source, size, content_type
         )
-        if await asyncio.to_thread(_digest_file, source) != (digest, size):
+        if await shielded_thread(_digest_file, source) != (digest, size):
             raise ValueError(f"staged source changed for {digest}")
+        if record := self._receipts.get():
+            await record(digest, size)
         return stored
 
     async def put_dir(
@@ -841,7 +944,7 @@ class GcsStorage:
         object was already stored, which is what keeps `size_bytes` a count of
         new content rather than of content seen.
         """
-        async with self._object_uploads:
+        async with self._layer_staging:
             digest, size = await asyncio.to_thread(_digest_file, path)
             fd, name = tempfile.mkstemp()
             os.close(fd)
@@ -863,6 +966,8 @@ class GcsStorage:
                 else REGULAR_MODE
             )
             entry = LayerEntry(path=relative, digest=digest, size=size, mode=mode)
+            if record := self._receipts.get():
+                await record(digest, size)
             file_done()
             return entry, size if created else 0
 
@@ -903,33 +1008,17 @@ class GcsStorage:
 
         stored_bytes = 0
         if pending:
-            # `TaskGroup` rather than `gather`, and the difference is not
-            # stylistic: `gather` hands the first exception to its awaiter and
-            # leaves every sibling *running*. Measured on a 20-file tree at
-            # pool 4, the caller saw the failure and 19 objects went on to
-            # upload afterwards -- full local staging copies and bytes on the
-            # wire for a publication that had already aborted. `TaskGroup`
-            # cancels the siblings, so only the batch in flight when the error
-            # landed can finish.
-            #
-            # What this does *not* buy, stated because the tempting stronger
-            # claim is false: it does not make every failure visible. The first
-            # error cancels the rest, so a transient `OSError` here will cancel
-            # `_settle_from_metadata`'s conflict check on another file before
-            # it runs, and that run reports the transient. The conflict is
-            # found on the retry the aborted publication requires. That is
-            # still strictly better than `gather`, which detected the conflict,
-            # discarded it, and kept writing.
             try:
-                async with asyncio.TaskGroup() as group:
-                    tasks = [
-                        group.create_task(self._layer_one_file(relative, path))
-                        for _, relative, path in pending
-                    ]
+                results = await upload_ordered(
+                    pending,
+                    lambda item: self._layer_one_file(item[1], item[2]),
+                    self.upload_concurrency,
+                )
             except BaseExceptionGroup as group_error:
                 raise _first_error(group_error) from group_error
-            for (index, relative, _path), task in zip(pending, tasks, strict=True):
-                entry, created_bytes = task.result()
+            for (index, relative, _path), (entry, created_bytes) in zip(
+                pending, results, strict=True
+            ):
                 slots[index] = dataclasses.replace(
                     entry, link=layered.links.get(relative)
                 )
@@ -1034,7 +1123,7 @@ class GcsStorage:
             except Exception as exc:
                 if not _transient(exc) or attempt + 1 == _MAX_ATTEMPTS:
                     raise
-                time.sleep(0.05 * (2**attempt))
+                time.sleep(_backoff_delay(attempt))
         raise AssertionError("unreachable retry state")
 
     def open_reader(
@@ -1256,6 +1345,7 @@ class GcsStorage:
         expected_sizes: Mapping[str, int] | None,
         *,
         include_generation: bool = False,
+        partial_inventory: bool = False,
     ) -> dict[str, int] | None:
         """Check exact-key metadata for one batch of digests."""
         keys = tuple(map(_key_for, digests))
@@ -1303,6 +1393,8 @@ class GcsStorage:
             except ValueError as exc:
                 raise OSError("invalid size in GCS presence batch response") from exc
             if stored_size != expected_sizes[digest]:
+                if partial_inventory:
+                    raise CorruptObject(f"wrong size for {digest}")
                 inventory_matches = False
             if include_generation:
                 generation = metadata.get("generation")
@@ -1315,7 +1407,7 @@ class GcsStorage:
                 ):
                     raise OSError("missing or invalid generation in GCS metadata")
                 generations[digest] = int(generation)
-        return generations if inventory_matches else None
+        return generations if inventory_matches or partial_inventory else None
 
     async def all_exist(
         self, digests: Sequence[str], *, expected_sizes: Mapping[str, int] | None = None
@@ -1334,6 +1426,21 @@ class GcsStorage:
         self, expected_sizes: Mapping[str, int]
     ) -> dict[str, int] | None:
         """Check live metadata once per exact-key batch without downloading objects."""
+        return await self._generations(expected_sizes, partial_inventory=False)
+
+    async def available_generations(
+        self, expected_sizes: Mapping[str, int]
+    ) -> dict[str, int]:
+        """Keep matches beside 404s. Wrong sizes and provider failures raise."""
+        found = await self._generations(expected_sizes, partial_inventory=True)
+        if found is None:
+            raise OSError("incomplete GCS inventory")
+        return found
+
+    async def _generations(
+        self, expected_sizes: Mapping[str, int], *, partial_inventory: bool
+    ) -> dict[str, int] | None:
+        """Return live versions, omitting absent keys only for partial inventories."""
         generations: dict[str, int] = {}
         for group in batched(expected_sizes, _GCS_BATCH_SIZE):
             result = await self._finish_on_cancel(
@@ -1342,6 +1449,7 @@ class GcsStorage:
                     group,
                     expected_sizes,
                     include_generation=True,
+                    partial_inventory=partial_inventory,
                 )
             )
             if result is None:
@@ -1510,7 +1618,7 @@ class GcsStorage:
             except Exception as exc:
                 if not _transient(exc) or attempt + 1 == _MAX_ATTEMPTS:
                     raise
-                time.sleep(0.05 * (2**attempt))
+                time.sleep(_backoff_delay(attempt))
         # The reloaded handle carries its generation, so every range is read from it.
         what = f"staged upload {name} at the version first read"
         reader = _OneGeneration(

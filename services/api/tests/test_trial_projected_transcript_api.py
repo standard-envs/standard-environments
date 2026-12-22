@@ -19,10 +19,10 @@ from ge_api.services.run_outputs import JobOutputReference
 from ge_api.services.trial_artifacts import (
     ResolvedTrialArtifacts,
 )
+from ge_cli_core.native_projection_registry import agent_log_name
 from ge_core.models.market import CredentialSource
 from ge_core.models.review import ReviewState
 from ge_core.models.task import TaskProvenance, TaskVisibility
-from ge_core.native_projection_registry import agent_log_name
 from ge_core.ports.runner import RunStatus
 
 RUNNER = "dev-contributor"

@@ -14,7 +14,7 @@ import {
   TaskSetTable,
   type TaskSetColumn,
 } from "@/components/task-set-table";
-import { GradedRunsToggle, useGradedRunExpansion } from "@/components/task-graded-runs";
+import { GradedRunsToggle, opensGradedRuns, useGradedRunExpansion } from "@/components/task-graded-runs";
 import { UnavailablePanel } from "@/components/unavailable-panel";
 import { Button } from "@/components/ui/button";
 import { RowMenu } from "@/components/ui/row-menu";
@@ -69,7 +69,7 @@ function withSelectedOption(
 }
 
 
-const EMPTY_GRADED_TRIAL_COUNTS: ReadonlyMap<string, { readonly gradedTrialCount: number }> = new Map();
+const EMPTY_GRADED_TRIAL_COUNTS: ReadonlyMap<string, { readonly gradedTrialCount: number; readonly runCount: number }> = new Map();
 const EMPTY_TASK_IDS: ReadonlySet<string> = new Set();
 /* The server's page cap, so a whole-benchmark fork pages its ids in few calls. */
 const FORK_RESOLVE_PAGE_SIZE = 500;
@@ -292,8 +292,8 @@ function BenchmarkDetailForDataset({
   const pageTaskIds = rows.filter(({ task }) => isSelectable(task)).map(({ task }) => task.id);
   const pageGradedTaskIds = page?.items
     .filter((task) => {
-      const count = gradedTrialCounts.get(task.id)?.gradedTrialCount;
-      return count === undefined ? countsTruncated : count > 0;
+      const counts = gradedTrialCounts.get(task.id);
+      return counts === undefined ? countsTruncated : opensGradedRuns(counts.gradedTrialCount, counts.runCount);
     })
     .map((task) => task.id) ?? [];
   const graded = useGradedRunExpansion(
@@ -643,49 +643,53 @@ function BenchmarkDetailForDataset({
         <>
           {/* A launch captured this selection; nothing in the table moves until it lands. */}
           <fieldset disabled={launching} className="contents">
-            <TaskSetTable
-              rows={rows}
-              people={people.data}
-              selection={{
-                isSelected: (id) => wholeBenchmarkSelected || selectedTaskIds.has(id),
-                isDisabled: (id) =>
-                  wholeBenchmarkSelected ||
-                  (!selectedTaskIds.has(id) && launchTaskIds.length >= MAX_SUBSET_TASKS),
-                onToggle: toggleTaskSelection,
-                header: {
-                  label: "Select all tasks on this page",
-                  checked: pageAllSelected,
-                  indeterminate: pageSomeSelected,
-                  disabled: headerDisabled,
-                  title: headerTitle,
-                  onToggle: toggleCurrentPageSelection,
-                },
-              }}
-              columns={[
-                domainColumn(),
-                capabilityColumn(),
-                {
-                  heading: "Graded trials",
-                  cellClassName: "px-3.5 py-2.5 font-mono text-[11.5px]",
-                  cell: ({ task }) => (
-                    <GradedRunsToggle
-                      count={gradedTrialCounts.get(task.id)?.gradedTrialCount}
-                      expanded={graded.isExpanded(task.id)}
-                      onToggle={() => graded.toggleTask(task.id)}
-                    />
-                  ),
-                },
-                ...(showMetadata ? metadataColumns : []),
-              ]}
-              actions={({ task }) => (
-                <TaskRowActions
-                  task={task}
-                  canFork={capabilities.canWrite}
-                  onFork={(forked) => setForking({ count: 1, resolve: async () => [forked] })}
-                />
-              )}
-              expansion={({ task }) => graded.renderExpansion(task.id, `${task.org}/${task.name}`)}
-            />
+            {/* A wide table scrolls inside this frame instead of widening the page. */}
+            <div role="region" aria-label="Benchmark task table" tabIndex={0} className="overflow-x-auto">
+              <TaskSetTable
+                rows={rows}
+                people={people.data}
+                selection={{
+                  isSelected: (id) => wholeBenchmarkSelected || selectedTaskIds.has(id),
+                  isDisabled: (id) =>
+                    wholeBenchmarkSelected ||
+                    (!selectedTaskIds.has(id) && launchTaskIds.length >= MAX_SUBSET_TASKS),
+                  onToggle: toggleTaskSelection,
+                  header: {
+                    label: "Select all tasks on this page",
+                    checked: pageAllSelected,
+                    indeterminate: pageSomeSelected,
+                    disabled: headerDisabled,
+                    title: headerTitle,
+                    onToggle: toggleCurrentPageSelection,
+                  },
+                }}
+                columns={[
+                  domainColumn(),
+                  capabilityColumn(),
+                  {
+                    heading: "Graded trials",
+                    cellClassName: "px-3.5 py-2.5 font-mono text-[11.5px]",
+                    cell: ({ task }) => (
+                      <GradedRunsToggle
+                        count={gradedTrialCounts.get(task.id)?.gradedTrialCount}
+                        runCount={gradedTrialCounts.get(task.id)?.runCount}
+                        expanded={graded.isExpanded(task.id)}
+                        onToggle={() => graded.toggleTask(task.id)}
+                      />
+                    ),
+                  },
+                  ...(showMetadata ? metadataColumns : []),
+                ]}
+                actions={({ task }) => (
+                  <TaskRowActions
+                    task={task}
+                    canFork={capabilities.canWrite}
+                    onFork={(forked) => setForking({ count: 1, resolve: async () => [forked] })}
+                  />
+                )}
+                expansion={({ task }) => graded.renderExpansion(task.id, `${task.org}/${task.name}`)}
+              />
+            </div>
           </fieldset>
 
           <nav
@@ -714,7 +718,7 @@ function BenchmarkDetailForDataset({
 
       {/* Publication provenance remains visible in both benchmark views. */}
       {dataset.data ? (
-        <dl className="grid max-w-2xl grid-cols-[150px_1fr] gap-x-3 gap-y-1 p-3.5 font-mono text-[11.5px]">
+        <dl className="grid max-w-2xl grid-cols-[150px_1fr] gap-x-3 gap-y-1 p-3.5 font-mono text-[11.5px] [overflow-wrap:anywhere]">
           <dt className="text-faint">licence</dt>
           <dd className={license ? undefined : "text-faint"}>
             {license ?? "not recorded"}
@@ -726,9 +730,9 @@ function BenchmarkDetailForDataset({
             </Fragment>
           ) : null}
           <dt className="text-faint">upstream</dt>
-          <dd className="break-all">{dataset.data.provenance.sourceUpstream}</dd>
+          <dd>{dataset.data.provenance.sourceUpstream}</dd>
           <dt className="text-faint">source revision</dt>
-          <dd className="break-all">
+          <dd>
             {dataset.data.provenance.sourceRevisionKind}{" "}
             {dataset.data.provenance.sourceRevisionValue}
           </dd>

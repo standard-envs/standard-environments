@@ -1,14 +1,22 @@
 """Team setup reads only approved fields from the caller's versioned task manifests."""
 
-from unittest.mock import AsyncMock
-from uuid import uuid4
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, Mock, patch
+from uuid import UUID, uuid4
 
 import pytest
 from fastapi import HTTPException
 
 from ge_api.routers import team_plans
 from ge_api.services.task_tree import TaskTreeNotFound
+from ge_cli_core.models.model_providers import MODEL_PROVIDERS
 from ge_core.layer_manifest import LayerEntry, encode_layer_manifest
+from ge_core.ports.identity import Principal, Role
+
+
+def _services(**fields) -> Mock:
+    """Expose just the service dependencies expected for this preview."""
+    return Mock(spec_set=list(fields), **fields)
 
 
 async def stored(storage, declaration):
@@ -16,6 +24,17 @@ async def stored(storage, declaration):
     task = await storage.put_bytes(b'[task]\nname="a/b"\n' + declaration)
     entry = LayerEntry(path="task.toml", digest=task.digest, size=task.size_bytes)
     return (await storage.put_bytes(encode_layer_manifest((entry,)))).digest
+
+
+async def plan_tasks_without_prices(body, principal, session, storage):
+    """Exercise the original planner contract with pricing isolated."""
+    services = _services(
+        settings=SimpleNamespace(gcpbatch=SimpleNamespace(machine_type="e2-standard-4"))
+    )
+    with patch.object(team_plans, "price_plans", AsyncMock()):
+        return await team_plans.plan_tasks(
+            body, principal, session, storage, services, Mock(spec_set=[])
+        )
 
 
 TEAM = b"""
@@ -62,7 +81,7 @@ async def test_plan_exact_versions_and_seat_overrides(monkeypatch, bundle_storag
     )
     session = AsyncMock()
     principal = object()
-    result = await team_plans.plan_tasks(plan, principal, session, bundle_storage)
+    result = await plan_tasks_without_prices(plan, principal, session, bundle_storage)
     access.assert_awaited_once_with(session, principal, [task, second, ordinary])
     session.close.assert_awaited_once()
     assert result.trials == "6"
@@ -84,7 +103,7 @@ async def test_invisible_task_stops_before_storage(monkeypatch):
     plan = team_plans.TeamPlanRequest.model_validate({"tasks": {str(uuid4()): {}}})
     storage = AsyncMock()
     with pytest.raises(HTTPException) as error:
-        await team_plans.plan_tasks(plan, object(), AsyncMock(), storage)
+        await plan_tasks_without_prices(plan, object(), AsyncMock(), storage)
     assert error.value.status_code == 404
     assert not storage.mock_calls
 
@@ -98,7 +117,7 @@ async def test_scripted_seat_is_fixed(monkeypatch, bundle_storage):
         {"tasks": {str(task): {"seats": {"clock": {"harness": "new"}}}}}
     )
     with pytest.raises(HTTPException) as error:
-        await team_plans.plan_tasks(plan, object(), AsyncMock(), bundle_storage)
+        await plan_tasks_without_prices(plan, object(), AsyncMock(), bundle_storage)
     assert error.value.status_code == 422
 
 
@@ -110,6 +129,7 @@ def test_cli_linked_group_counts_distinct_profiles():
         {"axes": [{"seats": ["lead", "worker"], "choices": ["lead", "worker", "lead"]}]}
     )
     result = team_plans.plan_version(TEAM, choices, 3, 2)
+    assert result is not None
     assert result.lineups == "2" and result.trials == "6"
 
 
@@ -128,6 +148,7 @@ def test_download_replays_the_same_profiles_and_counts():
         }
     )
     result = team_plans.plan_version(TEAM, choices, 3, 2)
+    assert result is not None
     assert result.trials == "6"
     replay = json.loads(
         "".join(preview(TEAM, result.experiment.encode(), summary=False))
@@ -142,6 +163,7 @@ def test_authored_download_includes_the_trial_settings():
     import tomllib
 
     result = team_plans.plan_version(TEAM, team_plans.SeatChoices(), 1, 1)
+    assert result is not None
     assert tomllib.loads(result.experiment) == {"rounds": 1, "concurrency": 1}
 
 
@@ -157,14 +179,16 @@ async def test_plan_version_runs_outside_the_event_loop(monkeypatch, bundle_stor
     loop_thread = threading.get_ident()
     original = team_plans.plan_version
 
-    def checked(*args):
+    def checked(*args, **kwargs):
         """Check the thread at the point CPU work begins."""
         assert threading.get_ident() != loop_thread
-        return original(*args)
+        return original(*args, **kwargs)
 
     monkeypatch.setattr(team_plans, "plan_version", checked)
     plan = team_plans.TeamPlanRequest.model_validate({"tasks": {str(task): {}}})
-    result = await team_plans.plan_tasks(plan, object(), AsyncMock(), bundle_storage)
+    result = await plan_tasks_without_prices(
+        plan, object(), AsyncMock(), bundle_storage
+    )
     assert result.trials == "1"
 
 
@@ -188,6 +212,7 @@ def test_named_seat_overrides_round_trip_without_expanding_the_team():
     plan = team_plans.plan_version(
         TEAM, LineupChoices.model_validate({"seats": seats}), 3, 1
     )
+    assert plan is not None
     assert plan.lineups == "1" and plan.trials == "3"
     result = json.loads("".join(preview(TEAM, plan.experiment.encode())))
     (target,) = result["targets"]
@@ -222,11 +247,11 @@ def test_team_preview_uses_benchmark_member_pages():
     """A direct preview request cannot ask for more than one benchmark page."""
     from pydantic import ValidationError
 
-    tasks = {uuid4(): {} for _ in range(500)}
-    assert len(team_plans.TeamPlanRequest(tasks=tasks).tasks) == 500
+    tasks: dict[UUID, dict] = {uuid4(): {} for _ in range(500)}
+    assert len(team_plans.TeamPlanRequest.model_validate({"tasks": tasks}).tasks) == 500
     tasks[uuid4()] = {}
     with pytest.raises(ValidationError, match="500"):
-        team_plans.TeamPlanRequest(tasks=tasks)
+        team_plans.TeamPlanRequest.model_validate({"tasks": tasks})
 
 
 @pytest.mark.parametrize(
@@ -258,6 +283,7 @@ def test_single_lineup_never_expands_task_command_templates(monkeypatch):
 
     monkeypatch.setattr(team, "_profile_key", unexpected)
     result = team_plans.plan_version(TEAM, team.LineupChoices(), 2, 1)
+    assert result is not None
     assert (result.lineups, result.trials) == ("1", "2")
 
 
@@ -276,7 +302,9 @@ async def test_preview_large_rosters_continue_in_request_order(
     body = team_plans.TeamPlanRequest.model_validate(
         {"tasks": {str(k): {} for k in ids}, "rounds": 2}
     )
-    result = await team_plans.plan_tasks(body, object(), AsyncMock(), bundle_storage)
+    result = await plan_tasks_without_prices(
+        body, object(), AsyncMock(), bundle_storage
+    )
     assert list(result.tasks) == ids[:1]
     assert result.next_offset == 1 and result.trials == "2"
 
@@ -294,7 +322,9 @@ async def test_preview_pages_by_total_task_bytes(monkeypatch, bundle_storage):
     body = team_plans.TeamPlanRequest.model_validate(
         {"tasks": {str(k): {} for k in ids}}
     )
-    result = await team_plans.plan_tasks(body, object(), AsyncMock(), bundle_storage)
+    result = await plan_tasks_without_prices(
+        body, object(), AsyncMock(), bundle_storage
+    )
     assert list(result.tasks) == ids[:1]
     assert result.next_offset == 1 and result.trials == "1"
 
@@ -320,7 +350,7 @@ def test_preview_counts_streamed_bytes_before_json(monkeypatch, declared):
 def test_preview_counts_overrides_across_tasks_before_validating_values():
     """Each half fits alone. Inspect the count before expanding any bad picks."""
     seats = {str(i): {"harness": "x"} for i in range(8192)}
-    tasks = {str(uuid4()): {"seats": seats} for _ in range(2)}
+    tasks: dict[str, object] = {str(uuid4()): {"seats": seats} for _ in range(2)}
     tasks[str(uuid4())] = {"seats": {"bad": None}}
     with pytest.raises(HTTPException) as error:
         team_plans.TeamPlanRequest.model_validate({"tasks": tasks})
@@ -350,7 +380,7 @@ async def test_team_judge_export(monkeypatch, bundle_storage):
     request = team_plans.TeamPlanRequest.model_validate(
         {"tasks": {str(i): {} for i in ids}, "judge": judge}
     )
-    response = await team_plans.plan_tasks(
+    response = await plan_tasks_without_prices(
         request, object(), AsyncMock(), bundle_storage
     )
     assert response.trials == "2"
@@ -379,3 +409,1084 @@ def test_judge_rejects_arbitrary_environment():
                 }
             }
         )
+
+
+def test_team_preview_counts_full_machine_and_peak_concurrency():
+    """An 11-seat team needs the selected VM's capacity, twice at concurrency two."""
+    raw = b"[environment]\ncpus=1\nmemory_mb=2048\n" + b"".join(
+        f'[[metadata.team.members]]\nname="seat{i}"\ncli="agent"\nmodel="example"\n'.encode()
+        for i in range(11)
+    )
+    result = team_plans.plan_version(
+        raw, team_plans.SeatChoices(), 3, 2, machine_type="e2-standard-4"
+    )
+    assert result is not None and result.compute is not None
+    assert result.compute.model_dump() == {
+        "machine_type": "e2-standard-16",
+        "vcpus": 16,
+        "memory_mib": 65536,
+        "peak_vms": 2,
+        "peak_vcpus": 32,
+        "peak_memory_mib": 131072,
+    }
+
+
+@pytest.mark.parametrize(
+    ("limits", "configured", "machine", "cpus", "memory"),
+    [
+        (
+            b"[verifier.environment]\ncpus=8\nmemory_mb=16384\n",
+            "e2-standard-4",
+            "e2-standard-8",
+            8,
+            32768,
+        ),
+        (
+            b"[environment]\ncpus=1\n[verifier.environment]\ncpus=2\nmemory_mb=16384\n",
+            "e2-standard-4",
+            "e2-highmem-4",
+            4,
+            32768,
+        ),
+        (
+            b"[environment]\ncpus=1\nmemory_mb=2048\n[verifier.environment]\ncpus=2\n",
+            "e2-standard-16",
+            "e2-standard-16",
+            16,
+            65536,
+        ),
+        (
+            b"[environment]\ncpus=1\nmemory_mb=2048\n",
+            "e2-standard-4",
+            "e2-standard-4",
+            4,
+            16384,
+        ),
+        (b"[environment]\ngpus=1\n", "e2-standard-4", None, None, None),
+    ],
+)
+def test_preview_sizes_play_and_verification_separately(
+    limits, configured, machine, cpus, memory
+):
+    """Use hosted limits and the verifier floor, leaving GPU demand unestimated."""
+    raw = limits + (
+        b'[[metadata.team.members]]\nname="lead"\ncli="agent"\n'
+        b'[[metadata.team.members]]\nname="worker"\ncli="agent"\nstart="on_message"\n'
+    )
+    plan = team_plans.plan_version(
+        raw, team_plans.SeatChoices(), 3, 2, machine_type=configured
+    )
+    assert plan is not None
+    if machine is None:
+        assert plan.compute is None
+        return
+    assert plan.compute is not None
+    assert plan.compute.model_dump() == {
+        "machine_type": machine,
+        "vcpus": cpus,
+        "memory_mib": memory,
+        "peak_vms": 2,
+        "peak_vcpus": 2 * cpus,
+        "peak_memory_mib": 2 * memory,
+    }
+
+
+async def test_preview_prices_only_identified_gateway_models(
+    monkeypatch, bundle_storage
+):
+    """A gateway model and judge have rates while unknown seats stay unpriced."""
+    from datetime import UTC, datetime
+    from decimal import Decimal
+    from types import SimpleNamespace
+
+    from ge_core.models.credential import CredentialProvider
+    from ge_core.ports.model_gateway import (
+        CatalogFreshness,
+        CatalogModel,
+        ModelCatalog,
+        ModelPrice,
+    )
+
+    task = uuid4()
+    raw = b"".join(
+        f'[[metadata.team.members]]\nname="seat{i}"\ncli="agent"\nmodel="unknown"\nprompt="private-prompt"\n'.encode()
+        for i in range(11)
+    )
+    monkeypatch.setattr(
+        team_plans,
+        "read_visible_task_digests",
+        AsyncMock(return_value={task: await stored(bundle_storage, raw)}),
+    )
+    observed = datetime(2026, 12, 1, tzinfo=UTC)
+    rate = ModelPrice(Decimal("0.000002"), Decimal("0.000008"), observed)
+    model = CatalogModel(
+        "openai/gpt-4.1", "openrouter/openai/gpt-4.1", "GPT", price=rate
+    )
+    catalog = ModelCatalog(
+        CredentialProvider.OPENROUTER,
+        None,
+        "stored",
+        CatalogFreshness.FRESH,
+        (model,),
+        observed,
+        None,
+        None,
+        provider_total=1,
+    )
+    monkeypatch.setattr(
+        team_plans, "admission_snapshot", AsyncMock(return_value=catalog), raising=False
+    )
+    monkeypatch.setattr(
+        team_plans, "list_credentials", AsyncMock(return_value=[]), raising=False
+    )
+    settings = SimpleNamespace(
+        gcpbatch=SimpleNamespace(machine_type="e2-standard-4"),
+        is_local_environment=False,
+    )
+    services = _services(
+        settings=settings, litellm_proxy=SimpleNamespace(base_url="gateway")
+    )
+    body = team_plans.TeamPlanRequest.model_validate(
+        {
+            "tasks": {
+                str(task): {
+                    "seats": {
+                        "seat0": {
+                            "harness": "agent",
+                            "provider_model_id": "openai/gpt-4.1",
+                            "gateway": "litellm",
+                        }
+                    }
+                }
+            },
+            "rounds": 3,
+            "concurrency": 2,
+            "judge": {"env": {"REWARDKIT_JUDGE": "openrouter/openai/gpt-4.1"}},
+        }
+    )
+    session = AsyncMock()
+    result = await team_plans.plan_tasks(
+        body,
+        Principal(user_id="owner", role=Role.ADMIN),
+        session,
+        bundle_storage,
+        services,
+        Mock(spec_set=[]),
+    )
+    plan = result.tasks[task]
+    assert plan is not None and plan.pricing is not None
+    pricing = plan.pricing
+    assert pricing.judge is not None
+    assert (pricing.priced_seats, pricing.unpriced_seats) == (1, 10)
+    assert pricing.seats[0].input_usd_per_million == "2.000000"
+    assert pricing.seats[0].output_usd_per_million == "8.000000"
+    assert pricing.judge.input_usd_per_million == "2.000000"
+    assert "private-prompt" not in result.model_dump_json()
+    session.add.assert_not_called()
+    session.commit.assert_not_awaited()
+
+
+async def test_preview_unpriceable_keyed_model_does_not_break_page(monkeypatch):
+    """Malformed gateway model IDs stay unpriced instead of breaking the preview."""
+    from ge_core.models.credential import CredentialKind, CredentialProvider
+
+    task, key = uuid4(), uuid4()
+    member = b'[[metadata.team.members]]\nname="lead"\ncli="agent"\n'
+    choices = team_plans.SeatChoices.model_validate(
+        {
+            "seats": {
+                "lead": {
+                    "harness": "agent",
+                    "provider_model_id": "not-ascii-☃",
+                    "gateway": "litellm",
+                    "credential_id": str(key),
+                }
+            }
+        }
+    )
+    plan = team_plans.plan_version(member, choices, 1, 1, machine_type="e2-standard-4")
+    body = team_plans.TeamPlanRequest(tasks={task: choices})
+    credential = SimpleNamespace(
+        credential_id=key,
+        provider=CredentialProvider.OPENAI,
+        kind=CredentialKind.API_KEY,
+        expires_at=None,
+        revoked_at=None,
+    )
+    monkeypatch.setattr(
+        team_plans, "list_credentials", AsyncMock(return_value=[credential])
+    )
+    services = _services(
+        settings=SimpleNamespace(cheaperinference_byok_enabled=True),
+        litellm_proxy=SimpleNamespace(base_url="gateway"),
+        gateway_route_lifecycle=object(),
+    )
+    await team_plans.price_plans(
+        {task: plan},
+        body,
+        Principal(user_id="owner", role=Role.ADMIN),
+        AsyncMock(),
+        services,
+        Mock(spec_set=[]),
+    )
+    assert plan is not None and plan.pricing is not None
+    assert plan.pricing.priced_seats == 0
+    assert plan.pricing.unpriced_seats == 1
+
+
+async def test_preview_does_not_price_oauth_or_owner_route_for_non_owner(monkeypatch):
+    """A subscription and an unavailable owner route do not acquire token rates."""
+    from ge_core.models.credential import CredentialKind, CredentialProvider
+
+    task, key = uuid4(), uuid4()
+    raw = (
+        b'[[metadata.team.members]]\nname="subscription"\ncli="codex"\n'
+        b'[[metadata.team.members]]\nname="platform"\ncli="agent"\n'
+    )
+    choices = team_plans.SeatChoices.model_validate(
+        {
+            "seats": {
+                "subscription": {
+                    "harness": "codex",
+                    "provider_model_id": "openai/gpt-4.1",
+                    "gateway": "litellm",
+                    "credential_id": str(key),
+                },
+                "platform": {
+                    "harness": "agent",
+                    "provider_model_id": "openai/gpt-4.1",
+                    "gateway": "litellm",
+                },
+            }
+        }
+    )
+    plan = team_plans.plan_version(raw, choices, 1, 1, machine_type="e2-standard-4")
+    credentials = [
+        SimpleNamespace(
+            credential_id=key,
+            provider=CredentialProvider.OPENAI,
+            kind=CredentialKind.OAUTH_SUBSCRIPTION,
+            expires_at=None,
+            revoked_at=None,
+        )
+    ]
+    monkeypatch.setattr(
+        team_plans, "list_credentials", AsyncMock(return_value=credentials)
+    )
+    snapshot = AsyncMock()
+    monkeypatch.setattr(team_plans, "admission_snapshot", snapshot)
+    services = _services(
+        settings=SimpleNamespace(is_local_environment=False),
+        litellm_proxy=SimpleNamespace(base_url="gateway"),
+    )
+    body = team_plans.TeamPlanRequest(tasks={task: choices})
+    await team_plans.price_plans(
+        {task: plan},
+        body,
+        Principal(user_id="reader", role=Role.CONTRIBUTOR),
+        AsyncMock(),
+        services,
+        Mock(spec_set=[]),
+    )
+    assert plan is not None and plan.pricing is not None
+    assert (plan.pricing.priced_seats, plan.pricing.unpriced_seats) == (0, 2)
+    assert all(seat.input_usd_per_million is None for seat in plan.pricing.seats)
+    snapshot.assert_not_awaited()
+
+
+def test_invalid_sizing_metadata_does_not_refuse_team_preview():
+    """A sizing parse failure leaves the existing lineup and counts available."""
+    raw = (
+        b'[metadata.ge]\nhost_kernel_min="invalid"\n'
+        b'[[metadata.team.members]]\nname="lead"\ncli="agent"\n'
+    )
+    result = team_plans.plan_version(
+        raw, team_plans.SeatChoices(), 2, 1, machine_type="e2-standard-4"
+    )
+    assert result is not None
+    assert result.trials == "2"
+    assert result.compute is None
+
+
+async def test_saved_api_key_uses_its_owned_gateway_price(monkeypatch):
+    """Only the caller's runnable key may select a stored own-key rate."""
+    from datetime import UTC, datetime
+    from decimal import Decimal
+
+    from ge_api.services import jobs
+    from ge_core.models.agent_roster import ModelCatalogState, NativeAgentDefinition
+    from ge_core.models.credential import CredentialKind, CredentialProvider
+    from ge_core.ports.model_gateway import (
+        CatalogFreshness,
+        CatalogModel,
+        ModelCatalog,
+        ModelPrice,
+    )
+
+    task, key, foreign = uuid4(), uuid4(), uuid4()
+    roster = (
+        NativeAgentDefinition(
+            name="agent",
+            credential_provider=None,
+            credential_kinds=(),
+            model_catalog_state=ModelCatalogState.UNKNOWN,
+        ),
+    )
+    monkeypatch.setattr(jobs, "native_agent_definitions", lambda: roster)
+    raw = (
+        b'[[metadata.team.members]]\nname="owned"\ncli="agent"\n'
+        b'[[metadata.team.members]]\nname="foreign"\ncli="agent"\n'
+    )
+    choices = team_plans.SeatChoices.model_validate(
+        {
+            "seats": {
+                name: {
+                    "harness": "agent",
+                    "provider_model_id": "openai/gpt-4.1",
+                    "gateway": "litellm",
+                    "credential_id": str(credential),
+                }
+                for name, credential in (("owned", key), ("foreign", foreign))
+            }
+        }
+    )
+    plan = team_plans.plan_version(raw, choices, 1, 1, machine_type="e2-standard-4")
+    credential = SimpleNamespace(
+        credential_id=key,
+        provider=CredentialProvider.OPENROUTER,
+        kind=CredentialKind.API_KEY,
+        expires_at=None,
+        revoked_at=None,
+    )
+    monkeypatch.setattr(
+        team_plans, "list_credentials", AsyncMock(return_value=[credential])
+    )
+    observed = datetime(2026, 12, 1, tzinfo=UTC)
+    rate = ModelPrice(Decimal("0.000002"), Decimal("0.000008"), observed)
+    model = CatalogModel(
+        "openai/gpt-4.1", "openrouter/openai/gpt-4.1", "GPT", price=rate
+    )
+    snapshot = ModelCatalog(
+        CredentialProvider.OPENROUTER,
+        None,
+        "stored",
+        CatalogFreshness.FRESH,
+        (model,),
+        observed,
+        None,
+        None,
+        provider_total=1,
+    )
+    monkeypatch.setattr(
+        team_plans, "admission_snapshot", AsyncMock(return_value=snapshot)
+    )
+    services = _services(
+        settings=SimpleNamespace(cheaperinference_byok_enabled=True),
+        litellm_proxy=SimpleNamespace(base_url="gateway"),
+        gateway_route_lifecycle=object(),
+    )
+    await team_plans.price_plans(
+        {task: plan},
+        team_plans.TeamPlanRequest(tasks={task: choices}),
+        Principal(user_id="owner", role=Role.ADMIN),
+        AsyncMock(),
+        services,
+        Mock(spec_set=[]),
+    )
+    assert plan is not None and plan.pricing is not None
+    assert (plan.pricing.priced_seats, plan.pricing.unpriced_seats) == (1, 1)
+    assert plan.pricing.seats[0].input_usd_per_million == "2.000000"
+    assert plan.pricing.seats[1].input_usd_per_million is None
+
+
+@pytest.mark.parametrize("participant", ["seat", "judge"])
+async def test_gateway_price_uses_stored_alias_for_seat_and_judge(
+    monkeypatch, participant
+):
+    """Wrapped judges and seats resolve the same stored gateway model rate."""
+    from datetime import UTC, datetime
+    from decimal import Decimal
+
+    from ge_core.ports.model_gateway import CatalogModel, ModelPrice
+
+    task = uuid4()
+    raw = b'[[metadata.team.members]]\nname="lead"\ncli="agent"\n'
+    choices = team_plans.SeatChoices.model_validate(
+        {
+            "seats": {
+                "lead": {
+                    "harness": "agent",
+                    "provider_model_id": "cheaperinference/glm-5.3-flash",
+                    "gateway": "litellm",
+                }
+            }
+        }
+    )
+    judge = team_plans.TeamJudge(
+        env={"REWARDKIT_JUDGE": "openai/cheaperinference/glm-5.3-flash"}
+    )
+    body = team_plans.TeamPlanRequest(tasks={task: choices}, judge=judge)
+    plan = team_plans.plan_version(
+        raw, choices, 1, 1, judge, machine_type="e2-standard-4"
+    )
+    observed = datetime(2026, 12, 1, tzinfo=UTC)
+    row = CatalogModel(
+        provider_model_id="cheaperinference/glm-5.3-flash",
+        harbor_model_name="openai/cheaperinference/glm-5.3-flash",
+        provider="cheaperinference",
+        display_name="GLM",
+        price=ModelPrice(Decimal("0.000001"), Decimal("0.000004"), observed),
+    )
+    monkeypatch.setattr(
+        team_plans, "stored_gateway_models", AsyncMock(return_value=(row,))
+    )
+    services = _services(
+        settings=SimpleNamespace(is_local_environment=False),
+        litellm_proxy=SimpleNamespace(base_url="gateway"),
+    )
+    await team_plans.price_plans(
+        {task: plan},
+        body,
+        Principal(user_id="owner", role=Role.ADMIN),
+        AsyncMock(),
+        services,
+        Mock(spec_set=[]),
+    )
+    assert plan is not None and plan.pricing is not None
+    rate = plan.pricing.seats[0] if participant == "seat" else plan.pricing.judge
+    assert rate is not None
+    assert rate.input_usd_per_million == "1.000000"
+    assert rate.output_usd_per_million == "4.000000"
+
+
+async def test_self_hosted_judge_does_not_borrow_public_model_rate(monkeypatch):
+    """A self-hosted alias must not be priced as a same-named public model."""
+    from datetime import UTC, datetime
+    from decimal import Decimal
+
+    from ge_core.models.credential import CredentialProvider
+    from ge_core.ports.model_gateway import (
+        CatalogFreshness,
+        CatalogModel,
+        ModelCatalog,
+        ModelPrice,
+    )
+
+    task = uuid4()
+    raw = b'[[metadata.team.members]]\nname="lead"\ncli="agent"\n'
+    choices = team_plans.SeatChoices()
+    judge = team_plans.TeamJudge(env={"REWARDKIT_JUDGE": "openai/sh-deadbeef-model"})
+    body = team_plans.TeamPlanRequest(tasks={task: choices}, judge=judge)
+    plan = team_plans.plan_version(
+        raw, choices, 1, 1, judge, machine_type="e2-standard-4"
+    )
+    observed = datetime(2026, 12, 1, tzinfo=UTC)
+    row = CatalogModel(
+        provider_model_id="openai/sh-deadbeef-model",
+        harbor_model_name="openrouter/openai/sh-deadbeef-model",
+        display_name="model",
+        price=ModelPrice(Decimal("0.000001"), Decimal("0.000004"), observed),
+    )
+    snapshot = ModelCatalog(
+        CredentialProvider.OPENROUTER,
+        None,
+        "stored",
+        CatalogFreshness.FRESH,
+        (row,),
+        observed,
+        None,
+        None,
+        provider_total=1,
+    )
+    monkeypatch.setattr(
+        team_plans, "admission_snapshot", AsyncMock(return_value=snapshot)
+    )
+    services = _services(
+        settings=SimpleNamespace(is_local_environment=False),
+        litellm_proxy=SimpleNamespace(base_url="gateway"),
+    )
+    await team_plans.price_plans(
+        {task: plan},
+        body,
+        Principal(user_id="owner", role=Role.ADMIN),
+        AsyncMock(),
+        services,
+        Mock(spec_set=[]),
+    )
+    assert plan is not None and plan.pricing is not None
+    assert plan.pricing.judge is not None
+    assert plan.pricing.judge.input_usd_per_million is None
+
+
+@pytest.mark.parametrize(
+    ("selector", "key_provider", "public_id", "priced"),
+    [
+        ("openai/byok/openrouter/openai/gpt-4.1", "openrouter", "openai/gpt-4.1", True),
+        ("openai/byok/openai/gpt-4.1", "openai", "openai/gpt-4.1", True),
+        (
+            "openai/byok/anthropic/claude-opus-5-5",
+            "anthropic",
+            "anthropic/claude-opus-5.5",
+            True,
+        ),
+        (
+            "openai/byok/deepseek/deepseek-flash",
+            "deepseek",
+            "deepseek/deepseek-flash",
+            True,
+        ),
+        ("openrouter/openai/gpt-4.1", "openrouter", "openai/gpt-4.1", True),
+        ("openai/byok/openai/gpt-4.1", "anthropic", "openai/gpt-4.1", False),
+        ("openai/byok/openai/gpt-4.1", "openai", "other/gpt-4.1", False),
+        ("openai/byok/openai/gpt-4.1", None, "openai/gpt-4.1", False),
+        (
+            "openai/byok/cheaperinference/glm-5.3-flash",
+            "cheaperinference",
+            "cheaperinference/glm-5.3-flash",
+            False,
+        ),
+        (
+            "openai/byok/gradiated/Qwen/Qwen3.8-27B",
+            "gradiated",
+            "qwen/qwen3.8-27b",
+            False,
+        ),
+    ],
+)
+async def test_own_key_judge_keeps_its_selected_public_rate(
+    monkeypatch, selector, key_provider, public_id, priced
+):
+    """A matching key and provider namespace are both required to quote a judge."""
+    from datetime import UTC, datetime
+    from decimal import Decimal
+
+    from ge_core.adapters.model_catalogs import ModelCatalogService
+    from ge_core.models.credential import CredentialKind, CredentialProvider
+    from ge_core.ports.model_gateway import (
+        CatalogFreshness,
+        CatalogModel,
+        ModelCatalog,
+        ModelPrice,
+    )
+
+    task, key = uuid4(), uuid4()
+    raw = b'[[metadata.team.members]]\nname="lead"\ncli="agent"\n'
+    choices = team_plans.SeatChoices()
+    judge = team_plans.TeamJudge(
+        env={"REWARDKIT_JUDGE": selector},
+        credential_id=key if key_provider else None,
+    )
+    body = team_plans.TeamPlanRequest(tasks={task: choices}, judge=judge)
+    plan = team_plans.plan_version(
+        raw, choices, 1, 1, judge, machine_type="e2-standard-4"
+    )
+    credential = SimpleNamespace(
+        credential_id=key,
+        provider=CredentialProvider(key_provider or "openai"),
+        kind=CredentialKind.API_KEY,
+        expires_at=None,
+        revoked_at=None,
+    )
+    monkeypatch.setattr(
+        team_plans, "list_credentials", AsyncMock(return_value=[credential])
+    )
+    observed = datetime(2026, 12, 1, tzinfo=UTC)
+    row = CatalogModel(
+        provider_model_id=public_id,
+        harbor_model_name=f"openrouter/{public_id}",
+        display_name=public_id,
+        price=ModelPrice(Decimal("0.000002"), Decimal("0.000008"), observed),
+    )
+    snapshot = ModelCatalog(
+        CredentialProvider.OPENROUTER,
+        None,
+        "stored",
+        CatalogFreshness.FRESH,
+        (row,),
+        observed,
+        None,
+        None,
+        provider_total=1,
+    )
+    monkeypatch.setattr(
+        team_plans, "admission_snapshot", AsyncMock(return_value=snapshot)
+    )
+    services = _services(
+        settings=SimpleNamespace(cheaperinference_byok_enabled=True),
+        litellm_proxy=SimpleNamespace(base_url="gateway"),
+        gateway_route_lifecycle=object(),
+    )
+    await team_plans.price_plans(
+        {task: plan},
+        body,
+        Principal(user_id="owner", role=Role.ADMIN),
+        AsyncMock(),
+        services,
+        ModelCatalogService({"openrouter": Mock(spec_set=[])}),
+    )
+    assert plan is not None and plan.pricing is not None
+    assert plan.pricing.judge is not None
+    if not priced:
+        assert plan.pricing.judge.input_usd_per_million is None
+        assert plan.pricing.judge.output_usd_per_million is None
+        assert plan.pricing.judge.observed_at is None
+        return
+    assert plan.pricing.judge.input_usd_per_million == "2.000000"
+    assert plan.pricing.judge.output_usd_per_million == "8.000000"
+
+
+@pytest.mark.parametrize(
+    "model",
+    [
+        "self-hosted/gpt-4.1",
+        "openai/sh-deadbeef-model",
+        "openrouter/openai/sh-deadbeef-model",
+    ],
+)
+@pytest.mark.parametrize("keyed", [False, True])
+def test_reserved_team_price_routes(model, keyed, monkeypatch):
+    """A provider prefix must not turn a private endpoint into a public quote."""
+    from ge_api.services import jobs
+    from ge_core.models.credential import CredentialProvider
+
+    monkeypatch.setattr(jobs, "native_agent_definitions", lambda: ())
+    seat = team_plans.SeatTarget(
+        harness="codex",
+        provider_model_id=model,
+        credential_id=uuid4() if keyed else None,
+        gateway="litellm",
+    )
+    provider = CredentialProvider.OPENROUTER if keyed else None
+    assert team_plans._price_route(seat, provider) is None
+
+
+@pytest.mark.parametrize(
+    "selector",
+    [
+        "openai/byok/openai/sh-deadbeef-model",
+        "openai/byok/openrouter/openai/sh-deadbeef-model",
+        "openai/byok/gradiated/self-hosted/model",
+    ],
+)
+def test_reserved_team_price_routes_for_judges(selector):
+    """A keyed judge must not borrow a public rate for a wrapped endpoint."""
+    judge = team_plans.TeamJudge(
+        env={"REWARDKIT_JUDGE": selector}, credential_id=uuid4()
+    )
+    assert team_plans._price_route(judge) is None
+
+
+@pytest.mark.parametrize("provider_id", MODEL_PROVIDERS)
+def test_price_routes_follow_the_provider_registry(monkeypatch, provider_id):
+    """Keyed seats and judges keep the same provider ID, including slashed IDs."""
+    from ge_api.services import jobs
+
+    monkeypatch.setattr(jobs, "native_agent_definitions", lambda: ())
+    provider = MODEL_PROVIDERS[provider_id]
+    model = {
+        "openrouter": "openai/gpt-4.1",
+        "cheaperinference": "glm-5.3-flash",
+        "deepseek": "deepseek-flash",
+        "gradiated": "Qwen/Qwen3.8-27B",
+        "openai": "gpt-4.1",
+        "anthropic": "claude-opus-5-5",
+    }.get(provider_id)
+    key = uuid4()
+    if model is None:
+        if provider_id in {"agy", "codex", "claude-code", "self-hosted"}:
+            selector = (
+                "openai/sh-deadbeef-model"
+                if provider_id == "self-hosted"
+                else provider_id
+            )
+            judge = team_plans.TeamJudge(env={"REWARDKIT_JUDGE": selector})
+            assert team_plans._price_route(judge) is None
+        else:
+            seat = team_plans.SeatTarget(
+                harness="agent",
+                provider_model_id=f"{provider.harbor_model_prefix}/model",
+                credential_id=key,
+                gateway="litellm",
+            )
+            assert team_plans._price_route(seat, provider.credential_provider) is None
+        return
+
+    seat = team_plans.SeatTarget(
+        harness="agent",
+        provider_model_id=f"{provider_id}/{model}",
+        credential_id=key,
+        gateway="litellm",
+    )
+    judge = team_plans.TeamJudge(
+        env={"REWARDKIT_JUDGE": f"openai/byok/{provider_id}/{model}"},
+        credential_id=key,
+    )
+    assert team_plans._price_route(seat, provider.credential_provider) == (
+        provider,
+        model,
+    )
+    assert team_plans._price_route(judge) == (provider, model)
+
+
+async def test_pricing_releases_session_before_routing_seats(monkeypatch):
+    """Catalog reads finish and the session closes before seat routing begins."""
+    from datetime import UTC, datetime
+    from decimal import Decimal
+
+    from ge_core.models.credential import CredentialKind, CredentialProvider
+    from ge_core.ports.model_gateway import (
+        CatalogFreshness,
+        CatalogModel,
+        ModelCatalog,
+        ModelPrice,
+    )
+
+    task, key = uuid4(), uuid4()
+    raw = (
+        b'[[metadata.team.members]]\nname="keyed"\ncli="agent"\n'
+        b'[[metadata.team.members]]\nname="platform"\ncli="agent"\n'
+    )
+    choices = team_plans.SeatChoices.model_validate(
+        {
+            "seats": {
+                "keyed": {
+                    "harness": "agent",
+                    "provider_model_id": "openai/gpt-4.1",
+                    "gateway": "litellm",
+                    "credential_id": str(key),
+                },
+                "platform": {
+                    "harness": "agent",
+                    "provider_model_id": "cheaperinference/glm-5.3-flash",
+                    "gateway": "litellm",
+                },
+            }
+        }
+    )
+    judge = team_plans.TeamJudge(
+        env={"REWARDKIT_JUDGE": "openai/cheaperinference/glm-5.3-flash"}
+    )
+    body = team_plans.TeamPlanRequest(tasks={task: choices}, judge=judge)
+    plan = team_plans.plan_version(
+        raw, choices, 1, 1, judge, machine_type="e2-standard-4"
+    )
+    credential = SimpleNamespace(
+        credential_id=key,
+        provider=CredentialProvider.OPENROUTER,
+        kind=CredentialKind.API_KEY,
+        expires_at=None,
+        revoked_at=None,
+    )
+    observed = datetime(2026, 12, 1, tzinfo=UTC)
+    price = ModelPrice(Decimal("0.000001"), Decimal("0.000004"), observed)
+    public = CatalogModel(
+        "openai/gpt-4.1", "openrouter/openai/gpt-4.1", "GPT", price=price
+    )
+    snapshot = ModelCatalog(
+        CredentialProvider.OPENROUTER,
+        None,
+        "stored",
+        CatalogFreshness.FRESH,
+        (public,),
+        observed,
+        None,
+        None,
+        provider_total=1,
+    )
+    gateway = CatalogModel(
+        "cheaperinference/glm-5.3-flash",
+        "openai/cheaperinference/glm-5.3-flash",
+        "GLM",
+        provider="cheaperinference",
+        price=price,
+    )
+    session = AsyncMock()
+    events = []
+
+    async def credentials(*args, **kwargs):
+        """Record the credential snapshot while the fake session is open."""
+        assert session.close.await_count == 0
+        events.append("credentials")
+        return [credential]
+
+    async def public_snapshot(*args, **kwargs):
+        """Record the public snapshot while the fake session is open."""
+        assert session.close.await_count == 1
+        events.append("public")
+        return snapshot
+
+    async def gateway_snapshot(*args, **kwargs):
+        """Record the gateway snapshot while the fake session is open."""
+        assert session.close.await_count == 1
+        events.append("gateway")
+        return (gateway,)
+
+    def route(*args, **kwargs):
+        """Refuse a seat routing call while the session is checked out."""
+        assert session.close.await_count == 2
+        assert {"credentials", "public", "gateway"} <= set(events)
+        events.append("route")
+        return MODEL_PROVIDERS["openrouter"]
+
+    monkeypatch.setattr(team_plans, "list_credentials", credentials)
+    monkeypatch.setattr(team_plans, "admission_snapshot", public_snapshot)
+    monkeypatch.setattr(team_plans, "stored_gateway_models", gateway_snapshot)
+    monkeypatch.setattr(team_plans, "_byok_launch_row", route)
+    services = _services(
+        settings=SimpleNamespace(
+            is_local_environment=False, cheaperinference_byok_enabled=True
+        ),
+        litellm_proxy=SimpleNamespace(base_url="gateway"),
+        gateway_route_lifecycle=object(),
+    )
+    await team_plans.price_plans(
+        {task: plan},
+        body,
+        Principal(user_id="owner", role=Role.ADMIN),
+        session,
+        services,
+        Mock(spec_set=[]),
+    )
+    assert plan is not None and plan.pricing is not None
+    assert plan.pricing.priced_seats == 2
+    assert plan.pricing.judge is not None
+    assert plan.pricing.judge.input_usd_per_million == "1.000000"
+    assert [seat.input_usd_per_million for seat in plan.pricing.seats] == [
+        "1.000000",
+        "1.000000",
+    ]
+    assert events[-1] == "route"
+
+
+async def test_pricing_reads_the_current_snapshot_on_each_request(monkeypatch):
+    """A later preview reflects a changed stored rate without process caching."""
+    from datetime import UTC, datetime
+    from decimal import Decimal
+
+    from ge_core.models.credential import CredentialProvider
+    from ge_core.ports.model_gateway import (
+        CatalogFreshness,
+        CatalogModel,
+        ModelCatalog,
+        ModelPrice,
+    )
+
+    task = uuid4()
+    raw = b'[[metadata.team.members]]\nname="lead"\ncli="agent"\n'
+    choices = team_plans.SeatChoices.model_validate(
+        {
+            "seats": {
+                "lead": {
+                    "harness": "agent",
+                    "provider_model_id": "openai/gpt-4.1",
+                    "gateway": "litellm",
+                }
+            }
+        }
+    )
+    body = team_plans.TeamPlanRequest(tasks={task: choices})
+    observed = datetime(2026, 12, 1, tzinfo=UTC)
+    snapshots = []
+    for input_rate in ("0.000001", "0.000003"):
+        model = CatalogModel(
+            "openai/gpt-4.1",
+            "openrouter/openai/gpt-4.1",
+            "GPT",
+            price=ModelPrice(Decimal(input_rate), Decimal("0.000004"), observed),
+        )
+        snapshots.append(
+            ModelCatalog(
+                CredentialProvider.OPENROUTER,
+                None,
+                "stored",
+                CatalogFreshness.FRESH,
+                (model,),
+                observed,
+                None,
+                None,
+                provider_total=1,
+            )
+        )
+    monkeypatch.setattr(
+        team_plans, "admission_snapshot", AsyncMock(side_effect=snapshots)
+    )
+    services = _services(
+        settings=SimpleNamespace(is_local_environment=False),
+        litellm_proxy=SimpleNamespace(base_url="gateway"),
+    )
+    rates = []
+    for _ in range(2):
+        plan = team_plans.plan_version(raw, choices, 1, 1, machine_type="e2-standard-4")
+        await team_plans.price_plans(
+            {task: plan},
+            body,
+            Principal(user_id="owner", role=Role.ADMIN),
+            AsyncMock(),
+            services,
+            Mock(spec_set=[]),
+        )
+        assert plan is not None and plan.pricing is not None
+        rates.append(plan.pricing.seats[0].input_usd_per_million)
+    assert rates == ["1.000000", "3.000000"]
+
+
+@pytest.mark.parametrize("provider", ["openai", "openrouter", "platform"])
+async def test_seat_prices_do_not_rescan_the_snapshot(monkeypatch, provider):
+    """Different selections on one page share the catalog lookup work."""
+    from datetime import UTC, datetime
+    from decimal import Decimal
+
+    from ge_api.services import jobs
+    from ge_cli_core.models import provider_upstreams
+    from ge_core.adapters.model_catalogs import ModelCatalogService
+    from ge_core.models.credential import CredentialKind, CredentialProvider
+    from ge_core.ports.model_gateway import (
+        CatalogFreshness,
+        CatalogModel,
+        ModelCatalog,
+        ModelPrice,
+    )
+
+    class Rows(tuple):
+        """Count traversals of the stored catalog without changing row order."""
+
+        scans = 0
+
+        def __iter__(self):
+            """Observe actual reads, including unsuccessful searches."""
+            self.scans += 1
+            return super().__iter__()
+
+    observed = datetime(2026, 12, 1, tzinfo=UTC)
+    prefix = "cheaperinference" if provider == "platform" else "openai"
+    task, key = uuid4(), uuid4()
+    picks = {}
+    models = []
+    for i in range(12):
+        model = f"{prefix}/test-{i}"
+        picks[f"s{i}"] = dict(
+            harness="agent",
+            provider_model_id=model,
+            credential_id=None if provider == "platform" else key,
+            gateway="litellm",
+        )
+        if i < 10:
+            price = ModelPrice(
+                Decimal(i + 1) / 1_000_000, Decimal("0.000004"), observed
+            )
+            models.append(
+                CatalogModel(model, f"openrouter/{model}", model, price=price)
+            )
+
+    if provider != "openai":
+        from dataclasses import replace
+
+        from ge_core.ports.model_gateway import CatalogUnavailableReason
+
+        models.insert(
+            0,
+            replace(
+                models[0],
+                availability_reason=CatalogUnavailableReason.CACHE_EXPIRED,
+                price=models[1].price,
+            ),
+        )
+        models.append(replace(models[1], price=models[2].price))
+    choices = team_plans.SeatChoices.model_validate({"seats": picks})
+    raw = "".join(
+        f'[[metadata.team.members]]\nname="{name}"\ncli="agent"\n' for name in picks
+    )
+    plan = team_plans.plan_version(
+        raw.encode(), choices, 1, 1, machine_type="e2-standard-4"
+    )
+    tasks = {task: choices}
+    plans = {task: plan}
+    if provider == "openrouter":
+        other = uuid4()
+        tasks[other] = team_plans.SeatChoices.model_validate(
+            {
+                "seats": {
+                    "s0": picks["s0"],
+                    "s1": dict(picks["s0"], credential_id=uuid4()),
+                }
+            }
+        )
+        plans[other] = team_plans.plan_version(
+            raw.encode(), tasks[other], 1, 1, machine_type="e2-standard-4"
+        )
+    rows = Rows(models)
+    monkeypatch.setattr(jobs, "native_agent_definitions", lambda: ())
+    if provider == "platform":
+        monkeypatch.setattr(
+            team_plans, "stored_gateway_models", AsyncMock(return_value=rows)
+        )
+    else:
+        credential = SimpleNamespace(
+            credential_id=key,
+            provider=CredentialProvider(provider),
+            kind=CredentialKind.API_KEY,
+            expires_at=None,
+            revoked_at=None,
+        )
+        monkeypatch.setattr(
+            team_plans, "list_credentials", AsyncMock(return_value=[credential])
+        )
+        snapshot = ModelCatalog(
+            CredentialProvider.OPENROUTER,
+            None,
+            "stored",
+            CatalogFreshness.FRESH,
+            rows,
+            observed,
+            None,
+            None,
+            provider_total=len(rows),
+        )
+        monkeypatch.setattr(
+            team_plans, "admission_snapshot", AsyncMock(return_value=snapshot)
+        )
+    services = _services(
+        settings=SimpleNamespace(
+            is_local_environment=False, cheaperinference_byok_enabled=True
+        ),
+        litellm_proxy=SimpleNamespace(base_url="gateway"),
+        gateway_route_lifecycle=object(),
+    )
+    with (
+        patch.object(
+            provider_upstreams,
+            "_comparable_model_id",
+            wraps=provider_upstreams._comparable_model_id,
+        ) as normalize,
+        patch.object(
+            team_plans.asyncio, "to_thread", wraps=team_plans.asyncio.to_thread
+        ) as worker,
+        patch.object(
+            team_plans, "_byok_launch_row", wraps=team_plans._byok_launch_row
+        ) as route,
+    ):
+        await team_plans.price_plans(
+            plans,
+            team_plans.TeamPlanRequest(tasks=tasks),
+            Principal(user_id="viewer", role=Role.ADMIN),
+            AsyncMock(),
+            services,
+            ModelCatalogService({"openrouter": Mock(spec_set=[])}),
+        )
+    assert plan is not None and plan.pricing is not None
+    assert (plan.pricing.priced_seats, plan.pricing.unpriced_seats) == (10, 2)
+    assert plan.pricing.seats[0].input_usd_per_million == "1.000000"
+    assert plan.pricing.seats[9].input_usd_per_million == "10.00000"
+    assert rows.scans <= 2
+    assert normalize.call_count <= len(rows) + len(picks)
+    if provider == "platform":
+        worker.assert_not_awaited()
+        return
+    worker.assert_awaited_once()
+    assert route.call_count == len(picks)
+    if provider != "openrouter":
+        return
+    second = plans[other]
+    assert second is not None and second.pricing is not None
+    assert second.pricing.seats[0].input_usd_per_million == "1.000000"
+    assert second.pricing.seats[1].input_usd_per_million is None

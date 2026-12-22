@@ -30,6 +30,7 @@ from ge_api.db.tables import (
     Trial,
     TrialCriterionResult,
     TrialMetricProjection,
+    TrialOutcome,
     TrialReward,
 )
 from ge_api.db.tables.authoring import DraftRevisionRun
@@ -41,6 +42,8 @@ from ge_api.schemas import (
     TrialDetail,
     TrialRewardRead,
 )
+from ge_api.services.board_inputs import class_of_failure
+from ge_api.services.dataset_leaderboard import stored_sample_order
 from ge_api.services.jobs import (
     JobSubmissionRefused,
     judge_selectors_for_jobs,
@@ -462,6 +465,16 @@ def _project_trial(
         worked=worked,
         agent_name=trial.agent_name,
     )
+    # Review finding (the board calls more trials failed than `attempt_outcome` does)
+    # does not hold: `failed_attempt` in `trial_policy.py` tests the same payload key,
+    # and an exception or errored grade without it is stored as `void`, with no class.
+    detail.failure_class = class_of_failure(  # type: ignore[assignment]
+        detail.attempt_outcome or "",
+        job.failure_reason if job else None,
+        trial.harbor_payload,
+        trial.n_output_tokens,
+        regrade=job is not None and job.retry_of_trial_id is not None,
+    )
     detail.judge = judge
     # Unlike trial detail, this snapshot keeps only chart timing and step fields.
     if not detail.redacted and (job is None or job.purged_at is None):
@@ -589,6 +602,28 @@ def _project_jobs(
     return job_reads
 
 
+async def _sample_order(session: AsyncSession, trials: Sequence[Trial]) -> list[str]:
+    """The *trials*' ids in the order the boards number a task's repeats; one with no
+    stored key is placed by its own finish."""
+    stored = {
+        trial_id: key
+        for trial_id, *key in await session.execute(
+            sa.select(TrialOutcome.trial_id, *stored_sample_order()).where(
+                TrialOutcome.trial_id.in_([trial.trial_id for trial in trials])
+            )
+        )
+    }
+
+    def place(trial: Trial) -> list[tuple[bool, Any]]:
+        """The trial's stored key with its own values in the gaps, nulls last."""
+        own = (trial.finished_at, None, trial.finished_at, trial.trial_id)
+        key = stored.get(trial.trial_id, own)
+        filled = [a if a is not None else b for a, b in zip(key, own, strict=True)]
+        return [(value is None, value) for value in filled]
+
+    return [str(trial.trial_id) for trial in sorted(trials, key=place)]
+
+
 async def _cached_projections(
     session: AsyncSession,
     principal: Principal,
@@ -707,7 +742,7 @@ async def indexed_snapshot(
         jobs, trials, drafts, routes, principal, await _regraded_trials(session, jobs)
     )
     projections = await _cached_projections(session, principal, trials, jobs)
-    snapshot = {
+    snapshot: dict[str, Any] = {
         "projections": projections,
         "group": group,
         "lineage": lineage,
@@ -715,6 +750,11 @@ async def indexed_snapshot(
         "trials": details,
         "tasks": tasks,
     }
+    if isinstance(target, frozenset):
+        # Of the trials read above, so never an id this reader may not see, and without
+        # another judge's gradings, which ride beside the set.
+        asked = [trial for trial in trials if trial.trial_id in target]
+        snapshot["sample_order"] = await _sample_order(session, asked)
     encoded_bytes = 0
     for chunk in json.JSONEncoder(default=str, ensure_ascii=False).iterencode(snapshot):
         encoded_bytes += len(chunk.encode("utf-8"))

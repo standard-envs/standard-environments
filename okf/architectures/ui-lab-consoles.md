@@ -133,6 +133,18 @@ there. Under the verdict the trial page shows "Gradings of this run" (`TrialGrad
 grading: one row per grading, the counted one first and marked `counted`, with its judge,
 kind (launch judge, regrade, another judge), reward, criteria passed and job status, each
 other grading linking to its own trial page. A run graded once shows no list.
+The submitter of an imported trial also reads `TrialDetail.imported` (`TrialImportedRead`).
+The header shows points when `earned` and `available` are both recorded, and a label chip when
+`import_label` returns one: the first that applies of `control`, `partial`, `regrade` and
+`ungraded` (a succeeded run with no earned points). Any other import has no chip, so a partial
+regrade reads `partial` and an ungraded regrade reads `regrade`. When `source_trial_id` is set,
+the header links to `/trials/<source_trial_id>` whether or not a verdict was recorded.
+Once the traces read succeeds, each roster seat with no `agent/<seat>/trajectory.json` in the
+list reads "trace missing". The API lists seat files for `team-harness` trials. A 404 on that
+read counts as an empty list, so every roster seat reads "trace missing"; any other failed read
+marks none, and an import with no roster adds no such rows. `imported` is null for a hosted
+trial and for a viewer who fails `viewer_owns`, another admin included, because the importer
+stores every import `owner_only`.
 When a workbench source job becomes terminal, its existing refresh also invalidates
 that viewer's detail so cached partial grading metadata cannot survive the refresh.
 Finished detail stays fresh for 30 seconds; unfinished detail stays immediately
@@ -397,8 +409,8 @@ left-sidebar layout (`tasks-sections.ts`, `tasks-surface.tsx`,
 `benchmarks-pane.tsx`, hosting My benchmarks with conditional Shared with me and My
 organization benchmark tabs mirrored in `?tab=`), Tasks (`?section=tasks`, `tasks-pane.tsx`,
 hosting Tasks, Drafts, Forks, and conditional teammates' organization tasks), Evals
-(`?section=evals`, blank), and Workflows (`?section=workflows`, blank for most callers and
-hosting conditional `AgentTraces` when `trace-to-skill` allows the caller), while keeping
+(`?section=evals`, blank), and Workflows (`?section=workflows`, which shows
+`AgentTraces` for every signed-in user), while keeping
 `+ New task`, `Create custom benchmark`, `Build with agent`, and shared `SelectionRun` state
 mounted across section switches. Only runnable versions can be ticked, at
 most the run's subset cap in total; each pick is read from the live rows when they hold
@@ -486,8 +498,9 @@ starts a fresh plan. Reordering the same versions keeps edits. Editing the
 plan hides stale counts and downloads.
 The API reports which fields the command uses without exposing its text.
 Each workflow starts with its task defaults. Opening a seat leaves them intact.
-The Credential field changes the saved sign-in, API key or proxy while
-preserving the command. Each editable row shows the selected credential
+The seat editor opens the ordinary harness selector first. Keep task harness
+opens a credential picker for the original command. Choose another harness
+clears that credential and returns to the harness selector. Each editable row shows the selected credential
 label and provider or the applicable default. An unavailable key stays
 visible. An empty list of usable keys links to Settings. A replacement opens one
 AgentSelector card with the viewer's catalog, model routes and launch options.
@@ -495,7 +508,14 @@ Use task default removes just that seat's override. Scripts stay fixed.
 The page plans one trial per team version per round. Grids remain CLI-only.
 Grading uses the standard judge picker once for the selection. Preview trials
 opens a review of the judge, rounds, concurrency and rosters even when the plan
-has not changed. The preview cannot submit a job. The published dataset launch form is unchanged.
+has not changed. Each task shows its estimated per-trial machine and per-task peak
+concurrent footprint when available, or an unavailable-shape notice otherwise.
+The estimate uses the roster and `task.toml` with a separate verifier phase.
+It excludes Compose services and operator requests. GPU demand, invalid kernel
+metadata or a machine family that cannot fit the request leave no estimate.
+Available seat and judge token rates are shown per million input and output
+tokens; unavailable seats are counted as unpriced. The preview
+cannot submit a job. The published dataset launch form is unchanged.
 
 My tasks also lists the caller's custom benchmarks and has a "Create custom
 benchmark" form; a create refetches that list, and a failed load shows a Retry. Beside

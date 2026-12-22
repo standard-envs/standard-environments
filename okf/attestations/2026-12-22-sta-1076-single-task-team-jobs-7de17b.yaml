@@ -1,0 +1,84 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1076-single-task-team-jobs"
+  at: "2026-12-22T11:24:36.228068Z"
+  kind: reread
+  status: pass
+  method: "Read the new section 'One team job outside a run group' and the paragraph before it. Checked them against routers/jobs.create_job, schemas.names_a_team and JobSubmitRequest, team_submission.submit_team_job, _lineup_identity, retry_seat_keys and clone_team, and credentials.revoke_credential. The rest of the note was not read for this record."
+  details: "New section: POST /jobs takes one team lineup, and its ungrouped retry copies it."
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "claude/sta-1076-single-task-team-jobs"
+  at: "2026-12-22T11:24:38.847689Z"
+  kind: reread
+  status: pass
+  method: "Read the implementation boundary section to its end. Checked its POST /jobs sentences against team_submission.plan_lineups, submit_team_job and clone_team, JobSubmitRequest and EXECUTION_LANES. The section's planner, importer and schema claims were not re-checked."
+  details: "POST /jobs takes one lineup of one task; its retry copies lineup, seats and seat keys."
+- note: "okf/adrs/adr-0080-hosted-team-harness-execution.md"
+  by: "claude/sta-1076-single-task-team-jobs"
+  at: "2026-12-22T11:24:41.476790Z"
+  kind: reread
+  status: pass
+  method: "Read the implementation boundary section to its end. Checked its admission sentences against routers/jobs.create_job, run_group_lanes.team_lane_refusal and EXECUTION_LANES, team_submission.plan_lineups and _write_team_jobs. Its Batch, worker and runner sentences were not re-checked."
+  details: "Names POST /jobs beside POST /run-groups in the lane refusal and the admission check."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/sta-1076-single-task-team-jobs"
+  at: "2026-12-22T11:24:44.102206Z"
+  kind: reread
+  status: pass
+  method: "Read the section on retries that use the owner's keys. Checked the new sentence against team_submission.retry_seat_keys and require_seat_keys, and its call in jobs.retry_agent_job. The rest of the note was not read."
+  details: "An ungrouped team job's retry follows the group's two seat key rules."
+- note: "okf/adrs/adr-0066-grader-credential-boundary.md"
+  by: "claude/sta-1076-single-task-team-jobs"
+  at: "2026-12-22T11:24:46.745438Z"
+  kind: reread
+  status: pass
+  method: "Read the API admission entry and searched services for the callers of require_judge_key: submit_task_job and team_submission._team_judge, which submit_team_jobs and submit_team_job call. The rest of the note was not read."
+  details: "Names submit_team_job among the paths that refuse a raw judge key."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/sta-1076-single-task-team-jobs"
+  at: "2026-12-22T11:24:49.420161Z"
+  kind: reread
+  status: pass
+  method: "Read the owner-only platform spend section. Checked the new sentence against team_submission.retry_seat_keys and owner_key_spend.spends_owner_keys. The section's roster, judge picker and regrade claims and the rest of the note were not re-checked."
+  details: "A team job's keyless gateway seats take the owner-only rule on retry."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1076-single-task-team-jobs"
+  at: "2026-12-22T11:25:15.667860Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Not re-read. Searched each body for team_lineup, team lineup, team-harness, seat, submit_task_job, retry_agent_job, retry-agent, POST /jobs, JobSubmitRequest, _incompatible_active_fields and retry_run_group: no match. Each only links to run-submission.md, at sections this change does not edit."
+  details: "run-submission.md gained a section on one team job from POST /jobs."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/sta-1076-single-task-team-jobs"
+  at: "2026-12-22T11:25:15.667860Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Not re-read. Searched each body for team_lineup, team lineup, team-harness, seat, submit_task_job, retry_agent_job, retry-agent, POST /jobs, JobSubmitRequest, _incompatible_active_fields and retry_run_group: no match. Each only links to run-submission.md, at sections this change does not edit."
+  details: "run-submission.md gained a section on one team job from POST /jobs."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1076-single-task-team-jobs"
+  at: "2026-12-22T11:25:15.667860Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Not re-read. Searched each body for team_lineup, team lineup, team-harness, seat, submit_task_job, retry_agent_job, retry-agent, POST /jobs, JobSubmitRequest, _incompatible_active_fields and retry_run_group: no match. Each only links to run-submission.md, at sections this change does not edit."
+  details: "run-submission.md gained a section on one team job from POST /jobs."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/sta-1076-single-task-team-jobs"
+  at: "2026-12-22T11:25:15.667860Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Not re-read. Searched each body for team_lineup, team lineup, team-harness, seat, submit_task_job, retry_agent_job, retry-agent, POST /jobs, JobSubmitRequest, _incompatible_active_fields and retry_run_group: no match. Each only links to run-submission.md, at sections this change does not edit."
+  details: "run-submission.md gained a section on one team job from POST /jobs."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-1076-single-task-team-jobs"
+  at: "2026-12-22T11:25:15.667860Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Not re-read. Searched each body for team_lineup, team lineup, team-harness, seat, submit_task_job, retry_agent_job, retry-agent, POST /jobs, JobSubmitRequest, _incompatible_active_fields and retry_run_group: no match. Each only links to run-submission.md, at sections this change does not edit."
+  details: "run-submission.md gained a section on one team job from POST /jobs."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1076-single-task-team-jobs"
+  at: "2026-12-22T11:34:38.624648Z"
+  kind: reread
+  status: pass
+  method: "Read the section 'One team job outside a run group' again after its edit. Checked the two new sentences against submit_task_job (its key selection, preflight, active-job comparison and _active_lineup call) and submit_team_job, and against test_team_jobs.py and a script that replayed both launches with a dead key. The rest of the note was not read for this record."
+  details: "A single-agent launch is refused beside an active team job; a dead key refuses either replay."

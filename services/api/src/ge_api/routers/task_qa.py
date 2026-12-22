@@ -35,6 +35,7 @@ from ge_api.refinement_schemas import (
 from ge_api.routers.task_qa_sessions import (
     ChatUser,
     QaRoute,
+    ReadOnlyTaskQaUser,
     TaskQaUser,
     proposals_router,
 )
@@ -76,6 +77,9 @@ from ge_api.services.task_tree import TaskTreeError, read_manifest_file
 from ge_api.task_qa_schemas import (
     QaAnalyzeSelection,
     QaEvidenceChoices,
+    QaEvidenceGroups,
+    QaEvidenceSelection,
+    QaEvidenceSelectionRequest,
     QaIssueStart,
     QaRuntimeEvent,
     QaToolCall,
@@ -102,6 +106,36 @@ async def benchmark_evidence_choices(
     from ge_api.services.task_qa_choices import evidence_choices
 
     return await evidence_choices(db, principal, benchmark_id)
+
+
+@router.get(
+    "/benchmarks/{benchmark_id}/evidence-groups", response_model=QaEvidenceGroups
+)
+async def benchmark_evidence_groups(
+    benchmark_id: UUID,
+    principal: ReadOnlyTaskQaUser,
+    db: DbSession,
+) -> dict[str, Any]:
+    """Read selectable comparison group metadata without execution inventory."""
+    from ge_api.services.task_qa_choices import evidence_groups
+
+    return await evidence_groups(db, principal, benchmark_id)
+
+
+@router.post(
+    "/benchmarks/{benchmark_id}/evidence-selection",
+    response_model=QaEvidenceSelection,
+)
+async def preview_benchmark_evidence_selection(
+    benchmark_id: UUID,
+    body: QaEvidenceSelectionRequest,
+    principal: ReadOnlyTaskQaUser,
+    db: DbSession,
+) -> dict[str, Any]:
+    """Read complete facets and bounded selection for one comparison group."""
+    from ge_api.services.task_qa_choices import evidence_selection
+
+    return await evidence_selection(db, principal, benchmark_id, body)
 
 
 @router.post("/benchmarks/{benchmark_id}/analyze-context")

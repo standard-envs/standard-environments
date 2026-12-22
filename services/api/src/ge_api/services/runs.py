@@ -67,6 +67,7 @@ from ge_api.db.tables import (
 from ge_api.schemas import (
     EvaluationConfigurationRead,
     HumanPreferenceRead,
+    ImportedRunRead,
     JobEnvSelectors,
     RunContinuationRead,
     RunRead,
@@ -90,6 +91,7 @@ from ge_api.services.failure_evidence import (
     matching_failure_trial,
 )
 from ge_api.services.human_review_results import run_preferences
+from ge_api.services.imported_runs import imported_run_read
 from ge_api.services.retained_job_metrics import PARTIAL_TRIAL_COST_KEY
 from ge_api.services.retained_metrics import (
     combine_trial_summaries,
@@ -112,9 +114,10 @@ from ge_api.services.sandbox_stage import sandbox_stage
 from ge_api.services.trial_policy import (
     agent_worked_sql,
     authoritative_trial,
-    completed_graded_run,
     counted_trial,
+    grade_status_unscored,
     leaderboard_counted_trial,
+    listed_graded_run,
 )
 from ge_api.services.visibility import (
     public_task_trial_clause,
@@ -127,6 +130,7 @@ from ge_cli_core.models.job_env import (
     safe_job_env_selectors,
 )
 from ge_cli_core.models.model_shapes import is_self_hosted_alias
+from ge_cli_core.team import TEAM_HARNESS
 from ge_core.bundle import SKILL_OVERLAY_CONFIG_KEY
 from ge_core.harbor.trajectory_metrics import RETAINED_METRICS_KEY
 from ge_core.models.load_settings import (
@@ -217,6 +221,7 @@ class RunRow:
     solved: bool | None = None
     human_preference: HumanPreferenceRead | None = None
     failure_trial_id: UUID | None = None
+    imported: ImportedRunRead | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -297,6 +302,7 @@ async def trial_grade_summaries(
     counted: dict[UUID, bool] = {}
     families: dict[UUID, tuple[str, str] | None] = {}
     agents: dict[UUID, str] = {}
+    grade_statuses: dict[UUID, str | None] = {}
     for (
         trial_id,
         task_id,
@@ -305,6 +311,7 @@ async def trial_grade_summaries(
         org,
         name,
         agent,
+        grade_status,
     ) in await session.execute(
         sa.select(
             Trial.trial_id,
@@ -314,11 +321,13 @@ async def trial_grade_summaries(
             Task.org,
             Task.name,
             Trial.agent_name,
+            Trial.grade_status,
         )
         .outerjoin(Task, Task.task_id == Trial.task_id)
         .where(Trial.trial_id == ids)
     ):
         agents[trial_id] = agent
+        grade_statuses[trial_id] = grade_status
         tasks[trial_id] = task_id
         worked[trial_id] = bool(did_work)
         counted[trial_id] = bool(is_counted)
@@ -342,6 +351,15 @@ async def trial_grade_summaries(
             scored.setdefault(trial_id, []).append((dimension, value))
     grades: dict[UUID, TrialGradeSummary] = {}
     for trial_id, entries in grouped.items():
+        if grade_status_unscored(grade_statuses.get(trial_id)):
+            grades[trial_id] = TrialGradeSummary(
+                None,
+                None,
+                None,
+                False,
+                families.get(trial_id),
+            )
+            continue
         rule, did_work = row_of(rules, tasks.get(trial_id)), worked.get(trial_id, False)
         dimension, reward = display_reward(
             entries, rule, worked=did_work, agent_name=agents[trial_id]
@@ -409,6 +427,21 @@ def config_agent_entries(config: dict[str, Any] | None) -> list[dict[str, Any]]:
         if isinstance(entries, list)
         else []
     )
+
+
+def runs_team(config: dict[str, Any] | None) -> bool:
+    """Whether a job runs one team lineup, whose rows hold its seats."""
+    return [entry.get("name") for entry in config_agent_entries(config)] == [
+        TEAM_HARNESS
+    ]
+
+
+def slot_agent_index(
+    entries: Sequence[object], target_ordinal: int, attempt_number: int
+) -> int:
+    """The entry of a job's `agents` a slot runs: a job with one agent, or a
+    replacement, runs only its slot's target; a first job lists every target."""
+    return 0 if attempt_number or len(entries) == 1 else target_ordinal
 
 
 def config_agents(config: dict[str, Any] | None) -> tuple[list[str], list[str]]:
@@ -683,6 +716,7 @@ def run_public_read(row: RunRow) -> RunRead:
         best_reward=row.best_reward,
         solved=row.solved,
         human_preference=row.human_preference,
+        imported=row.imported,
         trial_ids=list(row.trial_ids),
         trial_rewards=row.trial_rewards or {},
         trial_summaries_deferred=bool(row.trial_ids),
@@ -804,7 +838,7 @@ def run_conditions(
         ~JobSubmission.adds_grade,
     ]
     if filters.graded_only:
-        conditions.extend((completed_graded_run(), ~replaced_by_retry()))
+        conditions.extend((listed_graded_run(), ~replaced_by_retry()))
     if not filters.include_purged:
         # 455: a purged run's files are gone; it is listed only when asked for.
         conditions.append(JobSubmission.purged_at.is_(None))
@@ -962,7 +996,8 @@ def _seeds(fetched: Sequence[sa.Row[Any]]) -> list[RunRowSeed]:
     ]
 
 
-#: The job columns a run read can use; asks share this set.
+#: The job columns a run read can use; asks share this set. `imported_history` is loaded
+#: beside it: what a row shows of it never changes after the insert that asks.
 RUN_JOB_COLUMNS = (
     JobSubmission.job_id,
     JobSubmission.kind,
@@ -991,7 +1026,7 @@ RUN_JOB_COLUMNS = (
 
 #: The columns the projection reads off each joined row; unlisted reads raise.
 _PROJECTED = (
-    sa.orm.load_only(*RUN_JOB_COLUMNS, raiseload=True),
+    sa.orm.load_only(*RUN_JOB_COLUMNS, JobSubmission.imported_history, raiseload=True),
     sa.orm.load_only(
         Job.job_id,
         Job.harbor_payload,
@@ -1087,11 +1122,11 @@ async def retry_access(
 
 def graded_run_conditions(principal: Principal | None) -> sa.ColumnElement[bool]:
     """Which runs a task's graded history (`list_graded_runs_by_tasks`) lists for
-    *principal*: completed and graded, not replaced by a retry, not purged."""
+    *principal*: graded or imported, not replaced by a retry, not purged."""
     return sa.and_(
         JobSubmission.kind == HARBOR_RUN_KIND,
         job_visible_to(principal),
-        completed_graded_run(),
+        listed_graded_run(),
         ~replaced_by_retry(),
         JobSubmission.purged_at.is_(None),
     )
@@ -1212,7 +1247,9 @@ def _graded_runs_by_tasks_statement(
             JobSubmission.job_id.desc(),
         )
         .options(
-            sa.orm.load_only(*RUN_JOB_COLUMNS, raiseload=True),
+            sa.orm.load_only(
+                *RUN_JOB_COLUMNS, JobSubmission.imported_history, raiseload=True
+            ),
             sa.orm.selectinload(JobSubmission.env),
             sa.orm.noload(JobSubmission.credentials),
             sa.orm.noload(JobSubmission.model_route),
@@ -1232,7 +1269,7 @@ async def list_graded_runs_by_tasks(
     limit: int,
     offset: int = 0,
 ) -> dict[UUID, tuple[list[RunRow], bool]]:
-    """The newest completed graded runs per task in one bounded query."""
+    """The newest graded or imported runs per task in one bounded query."""
     requested = list(task_ids)
     if not requested:
         return {}
@@ -1314,6 +1351,8 @@ async def read_trial_summaries(
     # run evidence without private cross-module dependencies or a broader refactor.
     if not trial_ids:
         return {}
+    # An alias: the visibility rules below query `job_submissions` themselves.
+    job = sa.orm.aliased(JobSubmission)
     rows = await session.execute(
         sa.select(
             Trial.trial_id,
@@ -1332,7 +1371,13 @@ async def read_trial_summaries(
             Trial.evaluation_config["reasoning_effort"].astext.label(
                 "configured_effort"
             ),
-        ).where(
+            Trial.evaluation_config_digest,
+            job.imported_history,
+            job.retry_of_trial_id,
+            job.status,
+        )
+        .join(job, job.job_id == Trial.job_id)
+        .where(
             Trial.trial_id == sa.any_(sa.literal(list(trial_ids), sa.ARRAY(sa.Uuid))),
             Trial.job_id.in_(
                 sa.select(JobSubmission.job_id).where(
@@ -1368,6 +1413,9 @@ async def read_trial_summaries(
             n_output_tokens=row.n_output_tokens,
             cost_usd=row.cost_usd,
             retained_metrics=metrics,
+            imported=imported_run_read(
+                row, row.trial_id, row.model_name, row.evaluation_config_digest
+            ),
         )
     return summaries
 
@@ -1584,6 +1632,34 @@ def _visible_failure_trial_id(
     return None
 
 
+async def _imported_by_job(
+    session: AsyncSession, fetched: Sequence[RunRowSeed]
+) -> dict[UUID, ImportedRunRead]:
+    """Each import's facts, read with its trial even when a regrade superseded it; a
+    page of hosted runs reads nothing."""
+    jobs = {
+        row.job.job_id: row.job
+        for row in fetched
+        if row.job.imported_history is not None
+    }
+    if not jobs:
+        return {}
+    rows = await session.execute(
+        sa.select(
+            Trial.job_id,
+            Trial.trial_id,
+            Trial.model_name,
+            Trial.evaluation_config_digest,
+        ).where(Trial.job_id == sa.any_(uuid_array(jobs)))
+    )
+    reads = {
+        job_id: imported_run_read(jobs[job_id], trial_id, model_name, digest)
+        for job_id, trial_id, model_name, digest in rows
+        if job_id is not None
+    }
+    return {job_id: read for job_id, read in reads.items() if read is not None}
+
+
 async def _hydrate_run_rows(
     session: AsyncSession,
     fetched: Sequence[RunRowSeed],
@@ -1624,6 +1700,7 @@ async def _hydrate_run_rows(
     replacements = await _replacements_by_job(session, job_ids)
     frozen_models = await _frozen_models_by_job(session, job_ids)
     preferences = await run_preferences(session, principal, job_ids)
+    imports = await _imported_by_job(session, fetched)
     return [
         RunRow(
             job=row.job,
@@ -1686,6 +1763,7 @@ async def _hydrate_run_rows(
             model_sampling=frozen_models.get(row.job.job_id, _NO_ROUTE)[2],
             model_load_settings=frozen_models.get(row.job.job_id, _NO_ROUTE)[3],
             model_parallel_slots=frozen_models.get(row.job.job_id, _NO_ROUTE)[4],
+            imported=imports.get(row.job.job_id),
         )
         for row in fetched
         for trial_ids in (evidence.trials.get(row.job.job_id, ()),)

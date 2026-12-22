@@ -5,11 +5,12 @@ import inspect
 import re
 import tomllib
 from pathlib import Path
+from typing import get_args
 
 from ge_api.analysis_targets import PluginLaunch
 from ge_api.routers.judges import OWNERS_JUDGE_REASON
 from ge_api.routers.runs import run_filters
-from ge_api.schemas import JobSubmitRequest
+from ge_api.schemas import ImportedRunLabel, JobSubmitRequest
 from ge_api.services.docs_content import walk_blocks
 from ge_api.services.docs_seed import load_seed_guides
 from ge_api.services.jobs import NO_STORED_ARCHIVE_REFUSAL
@@ -17,6 +18,7 @@ from ge_api.services.owner_key_spend import OWNER_KEYS_SPEND_REFUSAL
 from ge_api.services.plugin_runs import NO_OWN_CREDENTIAL, plugin_launch
 from ge_api.services.run_group_lanes import EXECUTION_LANES
 from ge_api.services.run_visibility import AUDIENCES
+from ge_cli._entry import main as se_entry
 from ge_cli.main import app as se_app
 from ge_core.config import RunnerEnvironment
 from ge_core.credentials.oauth_refresh import SUBSCRIPTION_REFRESH
@@ -230,6 +232,31 @@ def test_tasks_guide_explains_prompt_recovery_after_downgrade():
         "If you had retained instruction recovery open in Prompts, "
         "the workspace closes it and shows the committed prompt tree."
     ) in text
+
+
+def test_tasks_guide_describes_live_workflow_run_page():
+    """The Evaluations guide covers the live workflow run page behavior."""
+    guide = next(g for g in load_seed_guides() if g["slug"] == "tasks")
+    assert "okf/adrs/adr-0079-live-agent-tracing.md" in guide["source_refs"]
+    run = _inline(_block("tasks", "tasks-agent-traces-live-run-p")["content"])
+    sessions = _inline(
+        _block("tasks", "tasks-agent-traces-live-run-sessions-p")["content"]
+    )
+    stream = _inline(_block("tasks", "tasks-agent-traces-live-run-stream-p")["content"])
+    assert "/tasks/workflows/<workflowId>/runs/<runId>" in run
+    assert "Loading workflow run…" in run
+    assert "This workflow run was not found." in run
+    assert "Could not load this workflow run." in run
+    assert "?session=<session_id>" in sessions
+    assert "later run updates do not switch your selected lane" in sessions
+    assert "once it finishes and is stored, not token by token" in stream
+    assert "rows. Click + context" in stream
+    assert "Stream lost. Reconnecting…" in stream
+    assert (
+        "carries on from the last step it received; nothing is shown twice." in stream
+    )
+    assert "If it cannot reconnect, an alert says why." in stream
+    assert "Last-Event-ID" not in stream
 
 
 def test_prompts_guides_say_edits_reach_the_repository_by_pull_request():
@@ -462,6 +489,34 @@ def test_benchmarks_guide_says_what_releases_a_held_round():
     ) in analyze
 
 
+def test_analyze_guide_explains_a_published_benchmarks_shared_board():
+    """Metrics says which selections share a board, what it counts and its fallback."""
+    shared = _inline(_block("analyze", "analyze-metrics-shared")["content"])
+    assert (
+        "On a published custom benchmark that is not archived or being deleted"
+        in shared
+    )
+    assert (
+        "a group or saved model setup with a stored shared board shows that one board"
+        " to every signed-in reader, its owner included"
+    ) in shared
+    assert "every run it counts is one any signed-in reader may see" in shared
+    assert "no task on it would show as hidden" in shared
+    assert "an owner's private reports never change them" in shared
+    assert "no shared board reads the board with your own access" in shared
+    assert "only where your own access already lets that board do so" in shared
+    assert "reload to see a recalculated one" in shared
+    assert "the page's next read of the board uses your own access" in shared
+    claims = _inline(_block("analyze", "analyze-outcome-invented-claims")["content"])
+    assert (
+        "reports any signed-in reader may read and are the same for everyone" in claims
+    )
+    assert (
+        "A shared board's card changes only when the shared board is stored again"
+        in claims
+    )
+
+
 def test_analyze_guide_says_where_a_finished_report_opens():
     """SE Analyze describes opening, dismissal and file selection."""
     where = _inline(_block("analyze", "analyze-se-analyze-where")["content"])
@@ -483,10 +538,15 @@ def test_analyze_and_trial_guides_explain_byok_model_labels():
     judge = _inline(_block("analyze", "analyze-judge-p")["content"]).lower()
     alone = "a judge label shows the model alone, without the openai/byok/ route"
     assert f"{alone} or the provider" in judge
-    assert "recorded backend, model and effort" in judge
+    assert "one judge for each model and recorded reasoning effort" in judge
+    assert "count only grades that gave a score" in judge
     trial = _inline(_block("read-a-trial", "read-a-trial-grades-p")["content"]).lower()
     assert f"{alone} or the provider" in trial
     assert "grading record keeps the full route" in trial
+    # The two resellers whose model ids carry a maker, which `displayModelName` keeps.
+    for guide in (judge, trial):
+        assert "openrouter or gradiated judge keeps the model maker's name" in guide
+        assert "anthropic/claude-haiku-5-5 or z-ai/glm-5.3" in guide
 
 
 def test_trace_guide_distinguishes_dependency_arrays_from_draft3_strings():
@@ -722,7 +782,7 @@ def test_cli_guide_pins_both_install_commands_and_keeps_checkout_setup():
         # Review finding shown invalid: the scripts hold a plain module:attribute
         # target, so no other entry-point form needs parsing.
         module, _, attribute = scripts[name].partition(":")
-        assert getattr(importlib.import_module(module), attribute) is se_app, name
+        assert getattr(importlib.import_module(module), attribute) is se_entry, name
     assert "doctor" in {command.name for command in se_app.registered_commands}
     setup = _inline(_block("cli", "cli-set-up-code")["content"])
     assert "uv sync" in setup and "uv run se doctor" in setup
@@ -1121,6 +1181,25 @@ def test_trial_guide_names_the_empty_preview_option_and_what_it_leaves_alone():
     assert "steps/<name>/agent/trajectory.json" in text
     assert "empty 204 instead of a 404" in text
     assert "a purged run, a trial it may not read or a server error" in text
+
+
+def test_trial_guide_says_when_each_imported_trial_fact_shows():
+    """The guide names every import label in the order `import_label` picks, and when
+    the points, the chip and a missing seat trace do and do not show."""
+    text = _inline(_block("read-a-trial", "read-a-trial-imported")["content"])
+    chip = text[text.index("A chip shows for") : text.index("any other import")]
+    labels = get_args(ImportedRunLabel.__value__)
+    places = [chip.index(label) for label in labels]
+    assert places == sorted(places)
+    assert "using the first of those that applies" in chip
+    assert "ungraded means the run succeeded with no points recorded" in chip
+    assert "any other import has no chip" in text
+    assert "when both numbers were recorded" in text
+    assert "every regrade, graded or not" in text
+    assert "once the list has loaded" in text
+    assert "A list that fails to load marks no seat" in text
+    assert "the list is empty, every recorded seat reads trace missing" in text
+    assert "an import that recorded no seats shows only the files it has" in text
 
 
 def test_cli_proxy_guides_separate_agent_judge_and_backend_keys():

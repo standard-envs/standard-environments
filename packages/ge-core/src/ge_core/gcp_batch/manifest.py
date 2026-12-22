@@ -6,14 +6,19 @@ from __future__ import annotations
 
 from datetime import datetime
 from enum import StrEnum
-from typing import Any, Literal
+from typing import Any, Literal, Self
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from ge_core.models.credential import CredentialMaterial
 from ge_core.ports.gateway_route import GatewayRuntime
-from ge_core.ports.runner import RunStatus
+from ge_core.ports.runner import (
+    JobSpec,
+    RunStatus,
+    TeamExecutionDescriptor,
+    TeamRolePayload,
+)
 
 #: Placeholder scheme for a task bundle path inside a manifest's job config.
 #: The VM resolves it by materialising the digest from the task CAS bucket.
@@ -68,9 +73,12 @@ class ContainerLimits(BaseModel):
 class PhaseManifest(BaseModel):
     """Everything the VM needs to run one phase, minus secrets."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
 
-    schema_version: Literal[1] = 1
+    schema_version: Literal[1, 2] = 1
+    team_execution: TeamExecutionDescriptor | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     source_build_protocol: Literal[1, 2, 3] = 3
     job_id: UUID
     phase: BatchPhase
@@ -108,6 +116,34 @@ class PhaseManifest(BaseModel):
     submitted_by: str | None = None
     n_concurrent_trials: int | None = None
 
+    @field_validator("schema_version", mode="before")
+    @classmethod
+    def _integer_version(cls, value: object) -> int:
+        """Keep floats and booleans from selecting a manifest reader."""
+        if type(value) is not int:
+            raise ValueError("expected an integer schema version")
+        return value
+
+    @model_validator(mode="after")
+    def _team_phase(self) -> Self:
+        """Only a team's single agent phase can carry a v2 descriptor."""
+        team = self.team_execution
+        if team is None:
+            if self.schema_version != 1:
+                raise ValueError("missing team descriptor")
+            return self
+        if (
+            self.schema_version != 2
+            or self.phase is not BatchPhase.AGENT
+            or self.task_archive_digests != [team.task_digest]
+            or self.n_concurrent_trials != 1
+            or self.source_job_id is not None
+            or self.source_output_digest is not None
+            or self.source_trial_name is not None
+        ):
+            raise ValueError("invalid team phase")
+        return self
+
     @field_validator("images")
     @classmethod
     def images_are_registry_digests(cls, value: dict[str, str]) -> dict[str, str]:
@@ -128,8 +164,11 @@ class PhaseManifest(BaseModel):
 class SecretPayload(BaseModel):
     """Role credentials for one phase. Lives only in Secret Manager + VM env."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
 
+    team_roles: TeamRolePayload | None = Field(
+        default=None, repr=False, exclude_if=lambda value: value is None
+    )
     credential: CredentialMaterial | None = None
     judge_credential: CredentialMaterial | None = None
     litellm_key: str | None = None
@@ -139,7 +178,42 @@ class SecretPayload(BaseModel):
     #: Saved task secrets by host variable, for the variables the tasks declare.
     task_secrets: dict[str, str] = Field(default_factory=dict)
 
+    @classmethod
+    def for_phase(cls, spec: JobSpec, phase: BatchPhase) -> Self:
+        """Strip participants before encoding a regrade, preserving legacy gateways."""
+        agent = phase is BatchPhase.AGENT
+        hosted = spec.team_execution is not None or spec.team_roles is not None
+        payload = cls(
+            team_roles=spec.team_roles if agent else None,
+            credential=spec.credential if agent else None,
+            judge_credential=spec.judge_credential,
+            litellm_key=spec.litellm_key if agent or not hosted else None,
+            gateway_runtime=spec.gateway_runtime if agent or not hosted else None,
+            judge_gateway_runtime=spec.judge_gateway_runtime,
+            task_secrets=spec.task_secrets,
+        )
+        payload.check_team(spec.job_id, spec.team_execution if agent else None)
+        return payload
+
+    def check_team(self, job_id: UUID, team: TeamExecutionDescriptor | None) -> None:
+        """Check the private bindings against the public attempt in either direction."""
+        roles = self.team_roles
+        if roles is None and team is None:
+            return
+        if (
+            roles is None
+            or team is None
+            or roles.job_id != job_id
+            or roles.contract_digest != team.contract_digest
+            or len(roles.seats) > team.seat_count
+            or self.credential is not None
+            or self.litellm_key is not None
+            or self.gateway_runtime is not None
+        ):
+            raise ValueError("team credentials do not match the phase")
+
     def __repr__(self) -> str:
+        """Omit seat identities and grants along with credential values."""
         return (
             f"SecretPayload(credential={self.credential!r}, "
             f"judge_credential={self.judge_credential!r}, "

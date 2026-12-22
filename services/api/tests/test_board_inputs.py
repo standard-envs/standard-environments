@@ -2,18 +2,32 @@
 metrics: a failed trial's failure class, its agent-failure measure, and a run's
 retried spend, each equal to what the board derived from raw rows before."""
 
+from contextlib import asynccontextmanager
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import AsyncMock
+from uuid import UUID
+
+import pytest
 import sqlalchemy as sa
 from custom_benchmark_rounds_api_support import _trial
+from session_reads_support import Rows
+from sqlalchemy.dialects.postgresql import JSONB
 
 from ge_api.db.tables import (
     TrialMetricValue,
     TrialOutcome,
 )
+from ge_api.services import analyze_stats, board_inputs, score_projection
 from ge_api.services.board_inputs import (
+    _backfill_call_counts,
     agent_failure_value,
+    class_of_failure,
     retry_spend,
 )
-from ge_core.harbor.attempt_outcome import ATTEMPT_OUTCOME_KEY
+from ge_api.services.trace_metrics import compact_trajectory
+from ge_core.harbor.attempt_outcome import ATTEMPT_FAILURE_KEY, ATTEMPT_OUTCOME_KEY
+from ge_core.metering.payer import AttemptOutcome, Payer, payer_for
 
 
 async def _failed(session, group, task, reason):
@@ -45,8 +59,353 @@ def test_agent_failure_value_truth_table():
     assert agent_failure_value("scored", None) == 0.0
     assert agent_failure_value("failed", "agent") == 1.0
     assert agent_failure_value("failed", "system") is None
+    assert agent_failure_value("failed", "grader") is None
     assert agent_failure_value("void", None) is None
     assert agent_failure_value("unscored", None) is None
+
+
+STARTED = {"started_at": "2026-12-22T00:00:00Z", "finished_at": None}
+
+
+def _payload(
+    phase: str, code: str, ran: Any = STARTED, steps: list[Any] | None = None
+) -> dict[str, Any]:
+    """A failed trial's payload as ingest stores it: the failure record, and the agent
+    window Harbor writes on the trial or, for a multi-step one, on each step."""
+    record = {"phase": phase, "code": code, "message": None, "retryable": True}
+    return {
+        ATTEMPT_FAILURE_KEY: record,
+        "agent_execution": ran,
+        "step_results": steps and [{"agent_execution": step} for step in steps],
+    }
+
+
+@pytest.mark.parametrize(
+    ("phase", "code", "regrade", "expected"),
+    [
+        ("verifier", "verifier_not_scored", False, "grader"),
+        ("verifier", "judge_credential_unusable", False, "grader"),
+        # The tests image is the grader's; the task's own image is the platform's.
+        ("verifier", "task_image_build_failed", False, "grader"),
+        ("agent", "task_image_build_failed", False, "system"),
+        ("agent", "environment_image_unavailable", False, "system"),
+        ("agent", "agent_environment_error", False, "agent"),
+        # A regrade runs no agent, whatever phase it recorded.
+        ("agent", "agent_environment_error", True, "grader"),
+        ("agent", "task_image_build_failed", True, "grader"),
+        # A platform reason stays the platform's at either stage.
+        ("verifier", "capacity_unavailable", False, "system"),
+        ("agent", "runner_image_stale", True, "system"),
+    ],
+)
+def test_a_failure_is_classed_by_what_the_attempt_recorded(
+    phase: str, code: str, regrade: bool, expected: str
+):
+    """The recorded phase, code and regrade link decide whose failure it was."""
+    recorded = _payload(phase, code)
+    assert class_of_failure("failed", code, recorded, 9, regrade=regrade) == expected
+    assert class_of_failure("scored", code, recorded, 9, regrade=regrade) is None
+
+
+@pytest.mark.parametrize("payload", [None, "text", {}, {ATTEMPT_FAILURE_KEY: "text"}])
+def test_a_failure_with_no_usable_record_stays_the_agents(payload: Any):
+    """An old or malformed payload names no phase and no start, so the job's reason
+    alone decides."""
+    assert class_of_failure("failed", None, payload, None) == "agent"
+    assert class_of_failure("failed", "runner_image_stale", payload, None) == "system"
+
+
+@pytest.mark.parametrize(
+    ("ran", "steps", "output", "expected"),
+    [
+        # The agent never started: set-up failed before it, on every step.
+        (None, None, None, "system"),
+        (None, [None, None], None, "system"),
+        # It started and its recorded output is a counted 0.
+        (STARTED, None, 0, "system"),
+        (None, [STARTED, STARTED], 0, "system"),
+        # It started and no count was recorded: unknown stays the agent's.
+        (STARTED, None, None, "agent"),
+        (None, [STARTED, None], None, "agent"),
+        # It wrote something before it failed.
+        (STARTED, None, 1, "agent"),
+        (None, [STARTED, None], 1, "agent"),
+    ],
+)
+def test_an_agent_that_wrote_nothing_did_not_fail(
+    ran: Any, steps: list[Any] | None, output: int | None, expected: str
+):
+    """The agent's own failure needs an agent that started and did not report 0 tokens;
+    a grader's failure and a regrade stay the grader's whatever the agent did."""
+    payload = _payload("agent", "agent_environment_error", ran, steps)
+    assert class_of_failure("failed", None, payload, output) == expected
+    assert class_of_failure("failed", None, payload, output, regrade=True) == "grader"
+    grading = _payload("verifier", "verifier_not_scored", ran, steps)
+    assert class_of_failure("failed", None, grading, output) == "grader"
+
+
+@pytest.mark.parametrize(
+    "code",
+    [
+        "task_image_build_failed",
+        "task_image_build_setup_failed",
+        "environment_image_unavailable",
+    ],
+)
+def test_an_image_failure_with_no_job_reason_is_classed_by_its_phase(code: str):
+    """A job may record no reason (2 live rows), so the recorded code alone must say
+    that no agent ran; in the verifier phase the image was the grader's."""
+    agent, verifier = (_payload(phase, code) for phase in ("agent", "verifier"))
+    assert class_of_failure("failed", None, agent, 9) == "system"
+    assert class_of_failure("failed", None, verifier, 9) == "grader"
+
+
+def test_a_grading_failure_is_still_the_users_to_pay():
+    """The statistics rule moves no charge: the payer rule reads the same reasons."""
+    for code in ("verifier_not_scored", "task_image_build_failed"):
+        assert payer_for(AttemptOutcome.FAILED, code) is Payer.USER
+
+
+async def test_the_start_pass_queues_each_misclassed_family_once():
+    """Families holding a failure stored under another class than its evidence gives are
+    queued once each; one stored right, as after the pass, is left alone."""
+
+    def row(
+        name: str,
+        stored: str | None,
+        phase: str,
+        retry_of: UUID | None = None,
+        output: int | None = 9,
+        windowed: bool = True,
+        started: bool = True,
+    ):
+        """One failed outcome of family *name* beside the facts the pass selects."""
+        return SimpleNamespace(
+            task_org="org",
+            task_name=name,
+            failure_class=stored,
+            failure_reason="agent_environment_error",
+            retry_of_trial_id=retry_of,
+            phase=phase,
+            code="agent_environment_error",
+            windowed=windowed,
+            started=started,
+            n_output_tokens=output,
+        )
+
+    rows = Rows(
+        [
+            row("grading", "agent", "verifier"),
+            row("grading", "agent", "verifier"),
+            row("regrade", "agent", "agent", UUID(int=1)),
+            row("unclassed", None, "agent"),
+            row("fixed", "grader", "verifier"),
+            row("own", "agent", "agent"),
+            row("silent", "agent", "agent", output=0),
+            row("unstarted", "agent", "agent", output=None, started=False),
+            row("uncounted", "agent", "agent", output=None),
+            row("unknown", "agent", "agent", None, None, False, False),
+        ]
+    )
+    queued: list[tuple[str, str]] = []
+
+    class Session:
+        """A session answering the one read and noting each queued family."""
+
+        execute = AsyncMock(return_value=rows)
+
+        def add(self, item: Any) -> None:
+            """Note the queue row."""
+            queued.append((item.task_org, item.task_name))
+
+        @asynccontextmanager
+        async def begin(self):
+            """One transaction."""
+            yield
+
+    @asynccontextmanager
+    async def sessions():
+        """One stub session."""
+        yield Session()
+
+    assert await score_projection.queue_failure_classes(sessions) == 5  # type: ignore[arg-type]
+    families = ("grading", "regrade", "silent", "unclassed", "unstarted")
+    assert queued == [("org", name) for name in families]
+    # A payload can be large and every failure is read, so none is loaded whole.
+    [read] = [call.args[0] for call in Session.execute.await_args_list]
+    assert not [c for c in read.selected_columns if isinstance(c.type, JSONB)]
+
+
+def _scripted(*scripts: str) -> dict[str, Any]:
+    """The stored trace of a Codex run whose steps each ran one of *scripts*."""
+    return compact_trajectory(
+        {
+            "schema_version": "ATIF-v1.6",
+            "agent": {"name": "codex"},
+            "steps": [
+                {
+                    "step_id": i,
+                    "source": "agent",
+                    "tool_calls": [
+                        {
+                            "tool_call_id": f"c{i}",
+                            "function_name": "exec",
+                            "arguments": {"input": script},
+                        }
+                    ],
+                }
+                for i, script in enumerate(scripts, 1)
+            ],
+        }
+    )
+
+
+class _CountSession:
+    """A session answering the correction's reads, in the order things happened."""
+
+    def __init__(self, stored: dict[tuple[str, str], list[Any]]) -> None:
+        """Hold each family's stored traces."""
+        self.stored = stored
+        self.log: list[tuple[str, Any]] = []
+
+    @asynccontextmanager
+    async def begin(self):
+        """One transaction, whose commit is logged."""
+        yield
+        self.log.append(("commit", None))
+
+    async def execute(self, statement: Any) -> Rows:
+        """Answer the read of families."""
+        self.log.append(("families", None))
+        return Rows([*self.stored])
+
+    async def stream(self, statement: Any) -> Any:
+        """Answer with the traces of the families *statement* binds, all if none."""
+        self.log.append(("traces", None))
+        bound = [
+            value
+            for value in statement.compile().params.values()
+            if isinstance(value, list)
+        ]
+        asked = {*zip(*bound, strict=True)} if bound else self.stored.keys()
+
+        async def rows():
+            """Each trace row in turn."""
+            for family, traces in self.stored.items():
+                for row in traces if family in asked else ():
+                    yield row
+
+        return rows()
+
+
+async def _corrected(
+    monkeypatch: pytest.MonkeyPatch, stored: dict[tuple[str, str], list[Any]]
+) -> tuple[int, list[tuple[str, Any]]]:
+    """What the correction returns and, in order, what it read, locked and wrote."""
+    session = _CountSession(stored)
+
+    def noted(step: str):
+        """A stand-in noting the families *step* was given."""
+
+        async def call(_session: Any, given: Any) -> None:
+            """Note them."""
+            session.log.append((step, sorted(given)))
+
+        return call
+
+    async def write(_session: Any, model: Any, rows: dict[Any, Any]) -> None:
+        """Note the stored values the projector's writer is given."""
+        assert model is TrialMetricValue
+        session.log.append(("write", list(rows.values())))
+
+    monkeypatch.setattr(score_projection, "_write_projection", write)
+    monkeypatch.setattr(board_inputs, "lock_families", noted("lock"))
+    monkeypatch.setattr(analyze_stats, "mark_family_boards", noted("mark"))
+
+    @asynccontextmanager
+    async def sessions():
+        """The one session."""
+        yield session
+
+    return await _backfill_call_counts(sessions), session.log  # type: ignore[arg-type]
+
+
+async def test_the_start_pass_counts_stored_script_calls_and_marks_their_boards(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """The calls each stored script writes are counted again, one naming no tool as its
+    own call, and the boards are marked in the commit that stores the counts."""
+    mail = "await tools.mcp__mail__send({to:1});"
+    both = _scripted(mail + mail, 'await tools.exec_command({cmd:"ls"});')
+    stored = {
+        ("org", "a"): [(UUID(int=1), "codex", both)],
+        ("org", "b"): [(UUID(int=2), "codex", _scripted("text(1 + 1);"))],
+    }
+    written, log = await _corrected(monkeypatch, stored)
+    [rows] = [value for step, value in log if step == "write"]
+    assert {(r["trial_id"].int, r["metric_key"]): r["value"] for r in rows} == {
+        (1, "tool_calls"): 3.0,
+        (1, "mcp_calls"): 2.0,
+        (2, "tool_calls"): 1.0,
+        (2, "mcp_calls"): 0.0,
+    }
+    assert all(r["complete"] for r in rows)
+    assert written == 4
+    # Read under the lock a projection takes, and marked before the commit.
+    assert [step for step, _ in log] == [
+        "families",
+        "lock",
+        "traces",
+        "write",
+        "mark",
+        "commit",
+    ]
+    assert dict(log)["lock"] == dict(log)["mark"] == [*stored]
+
+
+async def test_a_start_with_every_call_counted_locks_and_marks_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """The second start finds no family, so it takes no lock and marks no board."""
+    written, log = await _corrected(monkeypatch, {})
+    assert written == 0
+    assert [step for step, _ in log] == ["families"]
+
+
+async def test_the_correction_frees_each_batch_of_families_before_the_next(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """Each batch commits its counts and marks its own boards before the next is locked,
+    so a family another projection holds keeps no other batch's families waiting."""
+    monkeypatch.setattr(board_inputs, "FAMILIES_PER_COMMIT", 2)
+    families = [("org", "a"), ("org", "b"), ("org", "c")]
+    script = _scripted('await tools.exec_command({cmd:"ls"});')
+    written, log = await _corrected(
+        monkeypatch,
+        {f: [(UUID(int=i), "codex", script)] for i, f in enumerate(families, 1)},
+    )
+    assert written == 6
+    assert [
+        {row["trial_id"].int for row in rows} for step, rows in log if step == "write"
+    ] == [{1, 2}, {3}]
+    assert [entry for entry in log if entry[0] in ("lock", "mark", "commit")] == [
+        ("lock", families[:2]),
+        ("mark", families[:2]),
+        ("commit", None),
+        ("lock", families[2:]),
+        ("mark", families[2:]),
+        ("commit", None),
+    ]
+
+
+async def test_a_trace_another_writer_replaced_writes_and_marks_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """A trace no longer fully read has no count to store; its refresh projects it."""
+    gone = (UUID(int=1), "codex", {"trace_status": "unavailable"})
+    written, log = await _corrected(monkeypatch, {("org", "a"): [gone]})
+    assert written == 0
+    assert [step for step, _ in log] == ["families", "lock", "traces", "commit"]
 
 
 def test_retry_spend_sums_each_earlier_receipt_once_and_skips_unreadable_ones():

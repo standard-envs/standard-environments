@@ -23,7 +23,7 @@ function run(n: number): Row<typeof schema.tables.datasetPipelineRuns> {
   return {runId: id(n), definitionId: id(n), workflowId: `dataset-publish-${id(n)}`, status: 'succeeded', stage: 'complete',
     requestedBy: 'reader', forceAdd: false, conversionIdentity: `sha256:${'c'.repeat(64)}`, manifestDigest: null,
     publicationDatasetId: null, taskTotal: null, failureTotal: null, logicalBytes: null, uniqueBytes: null,
-    dedupRatio: null, walkSeconds: null, uploadSeconds: null, replayVerified: null, errorCode: null, errorDetail: null,
+    uploadProgress: null, retryAt: null, dedupRatio: null, walkSeconds: null, uploadSeconds: null, replayVerified: null, errorCode: null, errorDetail: null,
     createdAt: n === 4 ? 2000 : 1000, startedAt: null, finishedAt: null};
 }
 /** Supply in-memory sources to Zero's own query executor without a database. */
@@ -94,7 +94,7 @@ test('pipeline runs publish exactly the allowed REST list columns', /** Check th
   assert.deepEqual(runs.columns, [
     'run_id', 'definition_id', 'workflow_id', 'status', 'stage', 'requested_by', 'force_add', 'conversion_identity',
     'manifest_digest', 'publication_dataset_id', 'task_total', 'failure_total', 'logical_bytes', 'unique_bytes',
-    'dedup_ratio', 'walk_seconds', 'upload_seconds', 'replay_verified', 'error_code', 'error_detail',
+    'upload_progress', 'retry_at', 'dedup_ratio', 'walk_seconds', 'upload_seconds', 'replay_verified', 'error_code', 'error_detail',
     'created_at', 'started_at', 'finished_at',
   ].sort());
 });

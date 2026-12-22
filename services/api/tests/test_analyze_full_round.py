@@ -1756,7 +1756,8 @@ async def test_document_full_rounds_marker_held_updates_parts_and_backfill_predi
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Verify full_rounds marker, SCORED hold, split, backfill, and _SHAPE_DIGEST."""
-    assert "full_rounds" in BOARD_SECTIONS
+    markers = {"matched_intervals", "tested_leaders", "shuffled_marks"}
+    assert {"full_rounds"} | markers <= set(BOARD_SECTIONS)
     # _document holds cleanly under SCORED on an empty complete set.
     board_id = UUID("90000000-0000-0000-0000-000000000001")
     source = BoardSource(
@@ -1809,9 +1810,15 @@ async def test_document_full_rounds_marker_held_updates_parts_and_backfill_predi
     )
     assert built_doc is not None
     assert built_doc["full_rounds"] is True
+    # A section the pass asks for and no build writes would rebuild on every start.
+    assert "written_calls" in BOARD_SECTIONS
+    assert set(BOARD_SECTIONS) <= built_doc.keys()
     parts = analyze_parts.split(built_doc)
     board_part = next(p for p in parts if p.part == analyze_parts.BOARD_PART)
     assert board_part.content["full_rounds"] is True
+    assert board_part.content["matched_intervals"] is True
+    assert board_part.content["tested_leaders"] is True
+    assert board_part.content["shuffled_marks"] is True
     assert (
         analyze_parts.assemble([(p.part, p.content) for p in parts])["full_rounds"]
         is True
@@ -1856,8 +1863,24 @@ async def test_document_full_rounds_marker_held_updates_parts_and_backfill_predi
     assert "task_keys" in str(group_ds_params.values())
     assert "saved_order" in str(group_ds_params.values())
     assert "full_rounds" in str(group_ds_params.values())
+    assert "matched_intervals" in str(group_ds_params.values())
+    assert "tested_leaders" in str(group_ds_params.values())
+    assert "shuffled_marks" in str(group_ds_params.values())
     assert "retried" in str(group_ds_params.values())
     assert "complete" in str(group_ds_params.values())
+    assert "!(exists(@.points))" in str(group_ds_params.values())
+    # A board stored while the registry gave a time's mean lacks these `metrics` rows. A
+    # plain `contains`, without the NOT, would mark each rebuilt board instead.
+    held = r"NOT \(\(analyze_board_parts\.value\[%\((\w+)\)s\] @> %\((\w+)\)s"
+    for sql, params in captured_sql:
+        found = re.search(held, sql)
+        assert found is not None
+        assert params[found[1]] == "metrics"
+        rows = params[found[2]]
+        assert {row["config_aggregate"] for row in rows} == {"median"}
+        assert {"wall_seconds", "agent_execution_seconds"} <= {r["key"] for r in rows}
+    unnamed = "$.configurations[*] ? (!(exists(@.replaced)))"
+    assert unnamed in group_ds_params.values()
     assert "analyze_model_stats" in captured_sql[1][0]
     assert "analyze_dataset_model_stats" in captured_sql[2][0]
 

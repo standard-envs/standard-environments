@@ -5,11 +5,16 @@ description: "A workflow declares its roster. An experiment varies the runtime o
 resource: "packages/ge-cli-core/src/ge_cli_core/team.py"
 tags: [adr, harbor, evaluations, teams]
 status: stable
-timestamp: "2026-12-17"
+timestamp: "2026-12-22"
 sources:
   - "packages/ge-cli-core/src/ge_cli_core/team.py"
+  - "services/api/src/ge_api/db/tables/run_groups.py"
+  - "services/api/src/ge_api/db/tables/jobs.py"
+  - "services/api/src/ge_api/db/tables/harbor.py"
+  - "services/api/src/ge_api/db/tables/score_projection.py"
   - "services/api/src/ge_api/services/bundles.py"
   - "services/api/src/ge_api/routers/team_plans.py"
+  - "services/api/src/ge_api/services/team_submission.py"
   - "web/src/components/team-planner.tsx"
   - "web/src/components/team-seat-picker.tsx"
   - "web/src/data/team-plans-client.ts"
@@ -48,6 +53,9 @@ Keep the rubric with its task. Store the judge selectors and credential ID
 outside the seats so changing a judge keeps each lineup digest and trial count.
 Only credential IDs enter the plan. A preview cannot establish runtime
 compatibility or spend on providers.
+The [hosted credential resolver](adr-0082-team-credentials.md) checks each
+seat and judge separately against the selected account's listing. Scripted
+members receive no model credential.
 
 The CLI can also select the authored team, replace every model-backed
 seat, replace particular seats, or cross independent choices. Seats on one axis
@@ -70,16 +78,32 @@ The task workbench and My Benchmarks share a read-only planner. The importer
 adds a discovery tag so an ordinary selection needs no extra storage reads.
 The API reads the frozen workflow after checking task visibility. Both clients
 use the same lineup counter. The web planner exports one CLI experiment per
-version and shows the sum of trial counts before anyone allocates a machine.
+version and shows trial counts, estimated machine capacity and peak concurrency,
+and available per-token rates before anyone allocates a machine. It counts seats
+without an established stored rate as unpriced.
 
-Only the CLI accepts profile experiments. The hosted preview accepts one
-configuration per seat and skips template comparisons.
+The CLI and `POST /run-groups` accept profile experiments. The hosted preview
+accepts one configuration per seat and skips template comparisons.
+A run group stores each distinct lineup as one target and each task, lineup and
+round as one job (STA-1076, 2026-12-22). Its tasks must share the same lineups and
+seats. A comparison ignores whose key a seat uses and whether it compacts.
+[Run submission](../architectures/run-submission.md#team-lineup-run-groups-2026-12-22-sta-1076)
+lists the refusals. `POST /jobs` takes one lineup of one stored task as a single job, and
+sends more lineups or rounds to a run group. Its retry copies the lineup, seats and seat keys.
+No lane accepts a team launch until STA-1072 and STA-1073 turn one on.
 The CLI previews one task's lineups. It groups identical runtimes on each axis
 before counting combinations. A command template counts only the model
 and reasoning arguments it consumes, including reasoning inside a model name.
 An implicit command takes a model. Preserve original fields on unchanged seats. It counts explicit choices outside the grid once. Count from changed seats and
 linked group membership. Build full rosters only when streaming CLI targets.
 `--summary` returns these counts directly. Full output streams each distinct target. Import, stored version identity, seat playback
-and grade display can be checked independently of a hosted run. The private runtime
-distribution, provider routing, Batch launch, experiment scheduling and comparison
+and grade display can be checked independently of a hosted run. The normalized persistence schema (`run_group_team_target_seats`,
+`job_team_lineups`, `job_team_seats`, `job_seat_credentials`, and
+`trial_team_members`, plus nullable `lineup_digest`/`lineup_label` on
+`run_group_targets`, `grader_task_digest`/`rubric_revision`/`grade_status` on
+`trials`, and `grader_task_digest`/`rubric_revision` on `trial_grades`) is
+shipped in place while keeping `run_groups.planned_trials_exact`,
+`job_credentials`, and Zero publications (`services/zero/publication.json`,
+which do not publish these tables) untouched. Hosted ingest/projection wiring, private runtime
+distribution, provider routing, Batch launch and comparison
 UI are separate acceptance steps on STA-1070. A preview does not allocate compute.

@@ -104,7 +104,7 @@ export const tile = (root, title) => [...section(root).querySelectorAll(".moreTi
 /** The bar chart drawn into *box*. */
 export const chartIn = (charts, box) => charts.made.find(made => made.box === box);
 /** The See more tiles' titles, in page order. */
-export const TITLES = ["Per round", "Ranked", "Wall time per trial", "Score per $100"];
+export const TITLES = ["Per round", "Ranked", "Median wall time per trial", "Score per $100"];
 /** By task, hidden until its measure's part arrives. */
 export const BY_TASK = "By task";
 /** The bar chart of the tile titled *title*. */

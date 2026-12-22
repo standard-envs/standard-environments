@@ -157,6 +157,22 @@ export const evaluationConfigurationWireSchema = z.object({
   }),
 });
 
+/** What an imported attempt's own record says; only its owner is sent one. */
+const importedRunWireSchema = z.object({
+  trial_id: z.string().uuid(),
+  source_trial_id: z.string().uuid().nullable().default(null),
+  // Text, not an enum: a label this bundle does not know still shows.
+  label: z.string().nullable().default(null),
+  version: z.number().int().nullable().default(null),
+  executed: z.string().nullable().default(null),
+  earned: z.number().nullable().default(null),
+  available: z.number().nullable().default(null),
+  models: z.array(z.string()).default([]),
+  usage_usd: z.number().nullable().default(null),
+  unpriced: z.number().int().nullable().default(null),
+  comparison: z.string().nullable().default(null),
+});
+
 const trialSummaryWireSchema = z.object({
   started_at: z.string().datetime({ offset: true }).nullable(),
   finished_at: z.string().datetime({ offset: true }).nullable(),
@@ -169,6 +185,7 @@ const trialSummaryWireSchema = z.object({
   n_output_tokens: z.number().nullable().optional(),
   cost_usd: z.number().nullable(),
   retained_metrics: retainedMetricsSchema.nullable(),
+  imported: importedRunWireSchema.nullable().optional(),
 });
 
 /** A visible authoritative trial's retained evidence, independent of its job totals. */
@@ -244,6 +261,7 @@ const runWireSchema = z.object({
   started_at: z.string().datetime({ offset: true }).nullable().default(null),
   finished_at: z.string().datetime({ offset: true }).nullable().default(null),
   submitted_by: z.string().nullable().default(null),
+  imported: importedRunWireSchema.nullable().default(null),
   trial_ids: z.array(z.string().uuid()).default([]),
   trial_rewards: z.record(z.string(), z.number().nullable()).default({}),
   trial_summaries: z.record(z.string(), trialSummaryWireSchema).default({}),
@@ -286,11 +304,30 @@ const taskRunBatchWireSchema = z.object({
   })),
 });
 
+/** An imported attempt's own facts, beside its run's. */
+export interface ImportedRun {
+  /** Its one trial, named even after a regrade empties the run's `trialIds`. */
+  readonly trialId: string;
+  /** The imported trial this one regrades. */
+  readonly sourceTrialId: string | null;
+  /** Why it is not an ordinary graded attempt: control, partial, regrade or ungraded. */
+  readonly label: string | null;
+  /** The digest of the task that ran, shown when no version has it. */
+  readonly executed: string | null;
+  readonly earned: number | null;
+  readonly available: number | null;
+  /** Spend the import recorded, for display only: never part of `costUsd`. */
+  readonly usageUsd: number | null;
+  readonly unpriced: number | null;
+  /** The key of the totals it compares under; read it through `importedComparison`. */
+  readonly comparison: string | null;
+}
+
 export interface Run {
   readonly jobId: string;
   readonly taskId: string | null;
   readonly taskName: string | null;
-  /** Which version of the task ran; runs listed across versions show it. */
+  /** Which version of the task ran; runs listed across versions show it. Null on an import no version matches. */
   readonly taskVersion: number | null;
   readonly org: string | null;
   /** The benchmark this run's task belongs to; the first aggregation level. */
@@ -344,6 +381,8 @@ export interface Run {
   readonly finishedAt: string | null;
   /** Who submitted it. Compared against the viewer to decide "own run". */
   readonly submittedBy: string | null;
+  /** Set when the run was imported rather than run here. */
+  readonly imported?: ImportedRun;
   readonly trialIds: readonly string[];
   readonly trialRewards?: Readonly<Record<string, number | null>>;
   readonly trialSummaries?: Readonly<Record<string, RunTrialSummary>>;
@@ -557,18 +596,35 @@ async function runsPage(
   };
 }
 
+/** An import's own record as a run row or a trial summary carries it; undefined for a hosted one. */
+export function importedFromWire(wire: z.infer<typeof importedRunWireSchema> | null | undefined): ImportedRun | undefined {
+  return wire ? {
+    trialId: wire.trial_id,
+    sourceTrialId: wire.source_trial_id,
+    label: wire.label,
+    executed: wire.executed,
+    earned: wire.earned,
+    available: wire.available,
+    usageUsd: wire.usage_usd,
+    unpriced: wire.unpriced,
+    comparison: wire.comparison,
+  } : undefined;
+}
+
 function runFromWire(wire: z.infer<typeof runWireSchema>): Run {
+  const { imported } = wire;
   return {
     jobId: wire.job_id,
     taskId: wire.task_id,
     taskName: wire.task_name,
-    taskVersion: wire.task_version,
+    // An import is filed under the pushed task, so only its own record says which version ran.
+    taskVersion: imported ? imported.version : wire.task_version,
     org: wire.task_org,
     /* Group by the human name, fall back to the id — a run whose task left
        its dataset still lands in a bucket rather than vanishing. */
     dataset: wire.dataset_name ?? wire.dataset_id,
     agent: wire.agents.join(RUN_LIST_JOIN) || null,
-    model: wire.models.join(RUN_LIST_JOIN) || null,
+    model: (imported?.models.length ? imported.models : wire.models).join(RUN_LIST_JOIN) || null,
     reasoningEfforts: wire.reasoning_efforts,
     modelQuantization: wire.model_quantization ?? undefined,
     modelSampling: wire.model_sampling ?? undefined,
@@ -610,6 +666,7 @@ function runFromWire(wire: z.infer<typeof runWireSchema>): Run {
     startedAt: wire.started_at,
     finishedAt: wire.finished_at,
     submittedBy: wire.submitted_by,
+    imported: importedFromWire(imported),
     trialIds: wire.trial_ids,
     trialRewards: wire.trial_rewards,
     trialSummaries: wire.trial_summaries,
@@ -619,6 +676,15 @@ function runFromWire(wire: z.infer<typeof runWireSchema>): Run {
     ),
     evaluationConfigurationUnresolvedCount: wire.evaluation_configuration_unresolved_count,
   };
+}
+
+/** The comparison an import counts under, by the server's sample rule (`scored_import`); null when it only stands alone. */
+export function importedComparison(run: Run): string | null {
+  // Review finding shown invalid: `trialIds` holds only authoritative trials, and `outcome_class` is always
+  // scored here. An exception fails the run unless its grade counts, and then none is stored; a reward error
+  // leaves no points and so no comparison; a failed attempt loses its reward (`results.py`, `read_attempt`).
+  const counts = run.trialIds.length > 0 && run.status === "succeeded" && run.reward !== null && run.solved != null;
+  return counts ? run.imported?.comparison ?? null : null;
 }
 
 /** A stored run row read as the run REST returns for it; `canRetryAgent` stays unknown here, as the row holds no viewer. */

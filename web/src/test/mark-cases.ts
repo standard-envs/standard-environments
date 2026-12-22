@@ -103,7 +103,7 @@ export const MARK_CASES: MarkCase[] = [
   { page: "benchmark-analyze", state: "public rows pending", marks: 0 },
   { page: "benchmark-analyze", state: "public rows read", marks: 1 },
   { page: "benchmark-analyze", state: "run list read, rows pending", marks: 1 },
-  { page: "benchmark-analyze-model-groups", state: "Model groups choice not settled, Standard rows read", marks: 0 },
+  { page: "benchmark-analyze-model-groups", state: "Model groups choice not settled, Standard rows not read", marks: 0 },
   { page: "benchmark-analyze-model-groups", state: "Model groups choice settled", marks: 1 },
   { page: "settings-compute-usage", state: "months pending", marks: 0 },
   { page: "settings-compute-usage", state: "months read failed", marks: 0 },

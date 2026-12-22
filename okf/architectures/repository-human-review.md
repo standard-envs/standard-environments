@@ -173,7 +173,8 @@ for these keys. An archive or a deletion holds one of them exclusively, so it wa
 the writers or makes them wait (see below).
 
 The database-free preparation tests (`test_human_review_preparation.py`) hold how a slot is matched to its
-output: a first attempt runs the slot's target entry and a retry the first, a regrade with no stored agents
+output: a first attempt runs the slot's target entry (the only one when its job has one, as a team job does)
+and a retry the first, a regrade with no stored agents
 takes its agent from the regraded run, and a regrade on a newer version compares the version its regraded
 trial ran. They hold the reason each unavailable slot records and which reasons make the cohort wait, that a
 launch under other settings or a replaced revision stays out as `contract_changed`, that Originals are

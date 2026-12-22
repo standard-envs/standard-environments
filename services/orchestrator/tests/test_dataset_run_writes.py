@@ -43,7 +43,7 @@ def run_table(monkeypatch: pytest.MonkeyPatch):
     Postgres re-checks a waiting UPDATE's WHERE on the new row under READ COMMITTED."""
     table = DatasetPipelineRun.__table__
     names = ("run_id", "stage", "status", "finished_at", "task_total")
-    names += ("publication_dataset_id", "error_code", "error_detail")
+    names += ("publication_dataset_id", "error_code", "error_detail", "retry_at")
     copy = sa.Table(
         table.name, sa.MetaData(), *(sa.Column(n, table.c[n].type) for n in names)
     )
@@ -236,8 +236,7 @@ async def test_a_retried_cleanup_is_a_no_op(run_table) -> None:
 async def test_a_cancel_during_publish_keeps_the_publication_link(
     monkeypatch: pytest.MonkeyPatch, run_table
 ) -> None:
-    """A cancel finalized while publish commits leaves the run cancelled and still
-    linked to the publication it made: a write of facts alone is not refused."""
+    """A cancellation after publication preserves the link that already committed."""
     run_id = uuid4()
     dataset_id = uuid4()
     stored = run_table(
@@ -251,8 +250,9 @@ async def test_a_cancel_during_publish_keeps_the_publication_link(
         return SimpleNamespace()
 
     async def publish_once(context: object, run: str) -> PublishResult:
-        """Commit the publication after the cancel has finished the run."""
+        """Model the atomic publication link landing just before cancellation."""
         del context
+        await activities._update(run, publication_dataset_id=dataset_id)
         await activities.mark_cancelled(DatasetCancellationInput(run_id=run))
         return PublishResult(status="accepted", dataset_id=str(dataset_id))
 

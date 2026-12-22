@@ -26,6 +26,7 @@ from .dataset_activities import DatasetActivities
 from .dataset_workflow import (
     CatalogSyncWorkflow,
     DatasetPublishWorkflow,
+    DatasetRetryWorkflow,
     McpCatalogSyncWorkflow,
 )
 from .image_activities import ImageActivities
@@ -61,6 +62,7 @@ async def run() -> None:
         task_queue=settings.dataset_task_queue,
         workflows=[
             DatasetPublishWorkflow,
+            DatasetRetryWorkflow,
             DatasetImagesWorkflow,
             CatalogSyncWorkflow,
             McpCatalogSyncWorkflow,

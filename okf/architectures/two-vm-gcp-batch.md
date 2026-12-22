@@ -10,7 +10,7 @@ tags:
   - sandbox
   - isolation
   - regrade
-timestamp: "2026-10-11T01:30:00Z"
+timestamp: "2026-12-22"
 status: stable
 sources:
   - resource: "packages/ge-core/src/ge_core/config.py"
@@ -58,6 +58,7 @@ covers:
   - "infra/gcpbatch/job_identities.tf"
   - "packages/ge-core/src/ge_core/gcp_batch/handle.py"
   - "packages/ge-core/tests/test_gcp_batch_runner_live.py"
+  - "packages/ge-core/tests/test_gcp_batch_compose_shape.py"
   - "packages/ge-core/src/ge_core/gcp_batch/usage.py"
   # Deleted in SN-U11; kept so a change at this path still maps here.
   - "packages/ge-core/src/ge_core/batch_scratch.py"
@@ -298,17 +299,21 @@ The Two-VM GCP Batch Execution Architecture provides cryptographic isolation, an
    (`compute-usage-metering.md`); a missing file records nothing and fails nothing.
    `PhaseUsage` (`gcp_batch/usage.py`) also carries optional `cas_read_bytes`,
    `registry_pull_bytes`, `registry_pull_bytes_by_region`, `net_rx_bytes`, and
-   `net_tx_bytes` fields normalized before field coercion so missing, negative, or
+   `net_tx_bytes` fields normalized before field coercion so missing, negative,
+   out-of-range (`> 2**63 - 1`, PostgreSQL `BIGINT` bound), or
    malformed values (including floats, booleans, or null regional entries) become
    `None` without dropping unrelated phase data or measured zeros, while retaining
    consistent single-field payloads and clearing both `registry_pull_bytes` and
-   `registry_pull_bytes_by_region` to `None` on malformed, negative, or conflicting
-   registry totals/sums; alongside pure raw `/proc/net/dev` helpers (`vm_net_bytes`,
+   `registry_pull_bytes_by_region` to `None` on malformed, negative, out-of-range, or
+   conflicting registry totals/sums; alongside pure raw `/proc/net/dev` helpers (`vm_net_bytes`,
    `read_net_dev`, `net_dev_delta`) that skip `lo`, `docker*`, `br-*`, `veth*`, malformed
    rows, and newly appearing or missing NICs without a baseline, and clamp per-counter
    resets to zero, other virtual or overlay interfaces (`tun*`, `virbr*`, etc.) may
    still be included, so these raw NIC sums cannot independently establish a billable
-   pull or Cloud NAT bytes, and runner/worker wiring ships separately.
+   pull or Cloud NAT bytes. STA-987 stores the four VM-reported scalar totals on
+   `compute_usage_measurements` at close as untrusted observations only and emits no
+   transfer events or charges ([STA-987](https://linear.app/standard-environments/issue/STA-987)). STA-988 owns collecting these phase
+   transfer counters, and VM transfer billing awaits an authenticated source.
    `RegistryImageResolver.observed_layer_bytes` (`gcp_batch/registry.py`, STA-984)
    prices Artifact Registry pulls only from what one image store reported fetching in
    one phase: Docker's 12-hex layer IDs or BuildKit's full blob digests, one
@@ -343,7 +348,41 @@ The Two-VM GCP Batch Execution Architecture provides cryptographic isolation, an
    already cached, so that pull is a verified zero. When only some pulls' output was
    readable, the caller records the rest as incomplete itself and passes only the
    confirmed pulls. No cache snapshot, configuration, manifest or NIC byte is ever
-   priced (STA-998). The runner wiring ships separately (STA-988).
+   priced (STA-998).
+   `gcp_batch/runner.py` (STA-986) adds the pure discovery and host-owned evidence
+   helpers upstream of `observed_layer_bytes` (with no NIC-cap helper). `_task_direct_ar_targets`
+   derives executed roles from `image_sources.executed_build_roles` through a host-owned,
+   link-free `TaskPath` view (skipping unused `tests/`, shared verifiers, shared steps,
+   and undeclared `steps/*`, and gating `AGENT` verifier roles on `verifier_disabled`
+   via `_active_direct_ar_roles` because graded-in-place `AGENT` jobs execute verifiers;
+   skipping sibling `.yml` files, profiled services, building services, and `pull_policy`
+   `never`/`build`, and restricting to `type: image` volumes when `volumes_only=True`).
+   It resolves `${...}`/`$VAR` in a single pass via `local_runner.compose_interpolation_layers`
+   (explicit `(child_env, service_env)` mappings: Docker client names, safe selectors,
+   limits, and masked service-channel presence flags with no ambient host env or agent
+   credentials, applying `[environment.env]` to `child_env` before overlaying `service_env`
+   last to match `GuardedDockerEnvironment._compose_env_vars`) and keeps full-digest
+   (`@sha256:<64-hex>`) strict AR refs with platforms validated via `registry._requested_platform`.
+   `_host_owned_trial_files` and `_read_host_owned_evidence_text` restrict `task.toml`,
+   `docker-compose.yaml`, `lock.json`, and `image-build-*.jsonl` reads (including
+   `image_digests`, which `run_phase` confines to the current `job_id`, and `_lock_ar_refs`,
+   which is discovery data rather than transfer proof) to host-UID regular files
+   directly under host-UID roots opened with `O_NOFOLLOW` on every directory
+   and leaf within `MAX_INGEST_JSON_BYTES`, skipping symlinks and nested subdirs such
+   as `agent/`. `_source_build_pull_plan` reconciles host-owned `pull_candidates` by
+   `builder` store ID into `SourceBuildStoreEvidence(builder, pulls, withheld, incomplete)`:
+   a digest enters `PullEvidence` when `delivery == "confirmed"`, `source == "remote"`,
+   `digest` is a full sha256, `reference` is a full-pinned approved ref, `platform` is
+   valid, `"ingest"` precedes `"commit"` in `observations`, no earlier malformed line
+   or builder conflict compromised history, and one supplier alone claimed that digest
+   across prior and concurrent observations (preserving same-region, cross-region,
+   non-AR, `local_oci`, and `unknown` conflicts upstream of `observed_layer_bytes`).
+   Earlier proven layers stay counted once across later no-`ingest`, non-confirmed reuse
+   rows in the same builder, while later ingested, confirmed, or malformed-observation
+   claims from a conflicting or compromised source withhold the digest;
+   unverified `delivery="unknown"` candidates and empty `pull_candidates` stay
+   incomplete with `pulls=None` (never failing a run), distinct from an explicit
+   `delivery="cached"` zero-layer `PullEvidence`. The runner wiring ships separately (STA-988).
    `usage.json` sits in the shared `jobs/` scratch (item 5 below), so the adapter holds its
    `disk_peak_gib` to the disk the phase launched on, read from the worker's own handle. No disk
    reports more than its size, so a real reading never changes, and a forged peak raises the
@@ -968,9 +1007,10 @@ and immediately closes any fallback ([fallback source](https://github.com/samuel
 scrubber comes from the VM's own secret payload (`scrub_materials(spec)`, including
 `task_secrets` values meeting the scrubber's length/variety floor and nested tokens), the VM never seals (the API
 builds the final document when the stream closes, below), and the grader
-phase publishes nothing. Since 2026-09-23 the live modules and projectors reach
-the VM in the ge-core wheel the worker ships with the job, so a VM publishes with
-the launching worker's own live code. The native watcher dependency is in the
+phase publishes nothing. Since 2026-09-23 the live modules reach the VM in the
+ge-core wheel the worker ships with the job, and since STA-1137 the projectors reach
+it in the standardenvs-core wheel shipped beside it, so a VM publishes with the
+launching worker's own live code. The native watcher dependency is in the
 runner image's frozen ge-core requirements; its first adoption requires that
 rebuilt image, while later code-only changes still travel in per-job wheels.
 
@@ -1328,6 +1368,133 @@ operator CLI (`ge-api gcpbatch reconcile`, which keeps default `live_only=False`
 ## Skill2Env (removed)
 
 Skill2Env conversion was removed on 2026-11-21 (see [Skill2Env](skill2env-authoring.md)), and no phase runner uses the Batch adapter for it. `GcpBatchRunner.client_channels()`, which shared the estate's client bundle with such runners, stays and only tests call it.
+
+## Hosted team wire format
+
+[ADR-0080](../adrs/adr-0080-hosted-team-harness-execution.md) reserves
+manifest schema 2 for an agent phase with a version 1 `team_execution`
+descriptor. The task archive list must contain just its task digest,
+concurrency must be one and the three regrade source fields must be absent
+or null. A grader gets a schema 1 manifest without the descriptor.
+
+A schema 10 handle carries that descriptor for an agent graded in place.
+The worker checks the phase and grading mode. It rejects a grader record
+or regrade source ID on that handle. The row and the external reference
+preserve the same descriptor
+when a worker recovers a preparation hold. Earlier workers refuse schema
+10. Other jobs still write schema 9 and omit the optional field.
+
+`JobSpec.team_roles` is excluded from job dumps. The agent's
+`SecretPayload.team_roles` carries version 1, the job UUID, the contract
+digest and a map keyed by seat name. Each entry holds either a credential
+with a nonempty environment or a gateway runtime. Scripted seats need no
+entry. Encoding and VM reconstruction require matching job and contract,
+no more entries than seats and no shared agent credential, gateway runtime
+or LiteLLM key. The descriptor carries a count. Checking names against
+the full roster still requires the private contract.
+
+The judge uses `judge_credential` and `judge_gateway_runtime`. For a team
+regrade, the worker omits the seat map and agent channels when it
+serializes the secret. The VM rejects seat grants paired with a grader manifest.
+Ordinary regrades retain their existing gateway fields.
+
+These codecs do not enable execution. Fresh hosted submissions stop
+before writes, recovered team handles cannot enter placement, and
+`run_phase` stops before materializing a team task.
+
+## Hosted team image preparation
+
+The API helper `jobs.hosted_team_images` takes a stored task, a hosted
+descriptor and the selected Batch image map. It requires an archive and
+an accepted version or trusted runtime. `bundles.team_bundle_images` reads
+the admission files from that archive. It returns the selected dependencies
+for both roles without adding unrelated platform images or creating a job.
+
+The API and VM use `approved_team_images` to check the archive and package
+stamp against [ADR-0080](../adrs/adr-0080-hosted-team-harness-execution.md#source-approval-for-one-attempt).
+The version must specify `on_demand`, its build network and the exact
+source approvals. A selected mirror must keep the approved digest.
+The environment must have one main recipe at `environment/Dockerfile`,
+use `environment/` as its context and omit the platform or set it to
+`linux/amd64`. An image-only environment service would add an import
+build and is refused.
+
+Inspection starts at the Compose build target or the last Dockerfile stage
+and follows its `FROM` chain. Each explicit platform there must resolve to
+`linux/amd64`. A tool stage used solely by `COPY --from` may use another
+platform. The separate verifier needs a main recipe or image under the
+`tests` role. Its dependencies cannot include an environment recipe.
+Hosted preparation rejects separate step verifiers even when a fallback
+grader exists under `tests/`.
+
+The VM helper `hosted_team_image` requires the team descriptor and source
+build protocol 3. It materializes the manifest's archive and runs
+`TaskImageBuilder` once with `--platform linux/amd64 --output type=docker`.
+The task image stays in the local daemon. The builder neither exports an
+OCI layout for it nor pushes it. The helper yields the inspected `sha256:`
+image ID and separate verifier pins. It closes the builder by tag on exit.
+A cleanup error propagates on normal exit. During failure or cancellation
+the helper logs the cleanup error and preserves the original exception.
+
+These helpers have no launch path. The VM's `run_phase` still refuses
+hosted teams before it reads the task archive.
+
+## Hosted team sizing
+
+For [ADR-0080](../adrs/adr-0080-hosted-team-harness-execution.md),
+`JobSpec.team_execution` supplies a frozen roster count and optional operator
+requests. Batch can calculate the shape for one matching task and trial.
+A fresh submission stops before manifest and secret writes. An existing
+handle can still be adopted. The Bespoke runner below keeps its own formula.
+
+An absent environment Compose file adds no services. For a hosted team,
+a failed bundle read, an unparseable Compose file or an unreadable declared
+limit or replica count leaves no shape or kept quota need. Ordinary jobs
+keep the Compose fallback described above.
+
+`shape.hosted_team_shape` and the [team preview](run-submission.md#team-workflow-preview-sta-1070)
+share `hosted_team_resources`. The preview uses the roster and `task.toml`
+without Compose services, operator requests or verifier overlap. Batch also
+uses the bundle and frozen descriptor and sizes the disk and deadline.
+
+The calculation takes the largest vCPU, memory and storage totals
+independently across these intervals. Add each interval's operator requests
+times their replicas, including sidecars, caches, fixtures and evidence still
+on disk. Declare a retained file in each interval that holds it.
+
+| Interval | Compute before operator requests | Storage before operator requests |
+| --- | --- | --- |
+| Build and setup | One task environment | Writable space for each member and the hub |
+| Play | Hub and every seat, plus shared Compose demand above the declared main limits | Same writable space |
+| Seal and export | One task environment | Writable space and a collection copy |
+| Isolated verification | Verifier environment | Both copies and verifier storage |
+| Cleanup | Operator requests alone | Both copies |
+
+Each member and the hub use the task's limits, defaulting to 1 vCPU and
+2,048 MiB per missing limit. Deferred and scripted seats count. With
+`verifier_overlap`, play also includes the verifier's compute and storage.
+Eleven seats and a hub at 2 vCPUs and 4,096 MiB each need 24 vCPUs and
+49,152 MiB. A concurrent 1 vCPU, 2,048 MiB verifier raises that to 25 vCPUs
+and 51,200 MiB before host reserve.
+
+`sized_for` tries an extra 2,048 MiB once, then retries without that reserve.
+A named CPU type sets a floor. If any effective verifier pass omits CPU or
+memory, the configured type also serves as a floor when no type was named.
+Declared limits can still raise the size. An unsupported base family, an oversized
+request or a GPU request yields no hosted shape. For task declarations,
+count the task environment and the effective verifier of each pass. A step
+can override a root GPU verifier with a CPU environment. An explicit GPU
+request in the sandbox settings still rules out a CPU shape. The worker's
+[quota calculation](../runbooks/worker-loop.md) fits the selected host to
+each candidate. A GPU-led group keeps this trial on its own CPU host.
+
+The disk adds OS and image space under the existing Batch factors. The
+simultaneous storage peak already includes collection and must fit in full.
+The named or configured disk floor and measured or kept disk still apply.
+A missing task declaration file or unavailable image size leaves no kept
+need. The single agent deadline counts task and verifier builds, agent
+and verifier time with Harbor multipliers, phase overhead and the operator's
+unscaled setup and seal seconds. The usual Batch floor and ceiling apply.
 
 ## Multi-Sandbox Team Runner (`ge-docker`, 2026-12-07, STA-571)
 

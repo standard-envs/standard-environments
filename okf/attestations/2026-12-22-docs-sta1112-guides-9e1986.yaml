@@ -1,0 +1,41 @@
+- note: "okf/adrs/adr-0078-dataset-recovery.md"
+  by: "codex/sta-1112"
+  at: "2026-12-22T03:26:34.981518Z"
+  kind: reread
+  status: pass
+  method: "Read the retry decision, stage 5, queue placement and Beast worker sections. Compared timer and resume code, run fields, CLI flags, service and TestPrism logs with the checklist. Unrelated queues and VM settings were outside scope."
+  details: "Describe the retained envelope on Beast, follow a deferred upload, distinguish replay from transfer and explain the decision to defer cloud staging."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "codex/sta-1112"
+  at: "2026-12-22T03:26:34.981518Z"
+  kind: reread
+  status: pass
+  method: "Read the retry decision, stage 5, queue placement and Beast worker sections. Compared timer and resume code, run fields, CLI flags, service and TestPrism logs with the checklist. Unrelated queues and VM settings were outside scope."
+  details: "Describe the retained envelope on Beast, follow a deferred upload, distinguish replay from transfer and explain the decision to defer cloud staging."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/sta-1112"
+  at: "2026-12-22T03:26:34.981518Z"
+  kind: reread
+  status: pass
+  method: "Read the retry decision, stage 5, queue placement and Beast worker sections. Compared timer and resume code, run fields, CLI flags, service and TestPrism logs with the checklist. Unrelated queues and VM settings were outside scope."
+  details: "Describe the retained envelope on Beast, follow a deferred upload, distinguish replay from transfer and explain the decision to defer cloud staging."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/sta-1112"
+  at: "2026-12-22T03:26:34.981518Z"
+  kind: reread
+  status: pass
+  method: "Read the retry decision, stage 5, queue placement and Beast worker sections. Compared timer and resume code, run fields, CLI flags, service and TestPrism logs with the checklist. Unrelated queues and VM settings were outside scope."
+  details: "Describe the retained envelope on Beast, follow a deferred upload, distinguish replay from transfer and explain the decision to defer cloud staging."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1112"
+  at: "2026-12-22T03:26:36.427127Z"
+  kind: reread
+  status: pass
+  method: "Read Dataset imports and guide update sections against the admin guide, dataset imports screen, resume route and status schema. Other guide topics were outside scope."
+  details: "Split the operator steps by run state and clarify launch and retry identifiers."
+- note: "okf/architectures/capacity-model.md"
+  by: "codex/sta-1112"
+  at: "2026-12-22T03:27:20.319644Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for ge-dataset-publish, DatasetRetryWorkflow, dataset worker and dataset queue. No matches. Did not reread the capacity model. Only queue documentation changed."

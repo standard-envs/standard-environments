@@ -301,11 +301,11 @@ it("marks an attempt a later retry replaced as no longer current", async () => {
 it("carries the job's failure class and a regrade's root trial onto each execution", async () => {
   const ROOT = "55555555-5555-4555-8555-555555555555";
   /** The trial read for TRIAL with this attempt outcome and no recorded usage. */
-  const trial = (outcome: string | null) => ({ trial_id: TRIAL, task_id: TASK, agent_name: "codex", model_name: "model", exception_type: null,
+  const trial = (outcome: string | null, own: object = {}) => ({ ...own, trial_id: TRIAL, task_id: TASK, agent_name: "codex", model_name: "model", exception_type: null,
     started_at: null, finished_at: null, cost_usd: null, n_input_tokens: null, n_output_tokens: null, reward: null, attempt_outcome: outcome });
   /** Serve this job read and trial outcome, then read the run's metrics. */
-  const read = (job: object, outcome: string | null) => {
-    vi.stubGlobal("fetch", vi.fn(async (path: string) => new Response(JSON.stringify(path.includes("/jobs/") ? job : trial(outcome)), { status: 200 })));
+  const read = (job: object, outcome: string | null, own?: object) => {
+    vi.stubGlobal("fetch", vi.fn(async (path: string) => new Response(JSON.stringify(path.includes("/jobs/") ? job : trial(outcome, own)), { status: 200 })));
     return fetchRunObservability("group", new AbortController().signal);
   };
   const system = await read({ trial_ids: [TRIAL], status: "failed", failure_kind: "capacity_unavailable", failure_class: "system" }, "failed");
@@ -313,6 +313,12 @@ it("carries the job's failure class and a regrade's root trial onto each executi
   // A failed trial whose job records no failure reason is the agent's: nothing shows it was the system.
   const agent = await read({ trial_ids: [TRIAL], status: "failed", graded_trial_of: ROOT }, "failed");
   expect(agent.executions[0].detail).toMatchObject({ failure_kind: null, failure_class: "agent", graded_trial_of: ROOT });
+  // The trial's own class wins over its job's; null means no failed attempt was recorded, here an unscored trial in a failed job.
+  for (const [outcome, failure_class] of [["failed", "grader"], ["failed", "system"], ["failed", "agent"], [null, null]] as const) {
+    const own = await read({ trial_ids: [TRIAL], status: "failed", failure_class: "agent" }, outcome, { failure_class });
+    expect(own.executions[0].outcome).toBe("failed");
+    expect(own.executions[0].detail!.failure_class).toBe(failure_class);
+  }
   const passed = await read({ trial_ids: [TRIAL], status: "succeeded", graded_trial_of: ROOT }, null);
   expect(passed.executions[0].detail).toMatchObject({ failure_class: null, graded_trial_of: ROOT });
 });

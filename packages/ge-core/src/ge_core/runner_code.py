@@ -72,11 +72,12 @@ def workspace_members(export_text: str) -> list[str]:
     return members
 
 
-def export_requirements(root: Path) -> str:
-    """The image's `requirements.txt`: every workspace member left out."""
+def export_requirements(root: Path, *, extras: tuple[str, ...] = ()) -> str:
+    """The image's `requirements.txt`, workspace members left out, with *extras*."""
     # The shared export arguments omit both separately staged Harbor packages;
     # their VCS requirements cannot reach the hashed dependency install.
-    return uv_export(root, "--no-emit-workspace", hashes=True)
+    extra_args = tuple(arg for extra in extras for arg in ("--extra", extra))
+    return uv_export(root, "--no-emit-workspace", *extra_args, hashes=True)
 
 
 def requirements_digest(export_text: str) -> str:
@@ -101,16 +102,23 @@ def requirements_digest(export_text: str) -> str:
     return hashlib.sha256("\n".join(sorted(pins)).encode()).hexdigest()[:16]
 
 
+def execution_members(root: Path) -> tuple[str, ...]:
+    """Repo-relative paths of ge-core and the workspace members it depends on."""
+    return (
+        "packages/ge-core",
+        *sorted(workspace_members(uv_export(root, "--no-emit-project"))),
+    )
+
+
 def build_wheels(root: Path, out_dir: Path) -> tuple[CodeWheel, ...]:
     """ge-core plus the workspace members it depends on, built from `root`."""
-    members = workspace_members(uv_export(root, "--no-emit-project"))
     backend_wheels = os.environ.get("GE_RUNNER_BUILD_BACKENDS")
     build_options = (
         ["--offline", "--no-index", "--find-links", backend_wheels]
         if backend_wheels
         else []
     )
-    for project in ("packages/ge-core", *sorted(members)):
+    for project in execution_members(root):
         subprocess.run(
             [
                 "uv",

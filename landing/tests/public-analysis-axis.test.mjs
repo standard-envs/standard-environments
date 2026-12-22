@@ -227,23 +227,39 @@ test("every term of the axis is a chip, biggest first, all sixteen capabilities 
   assert.deepEqual(termChips(root).filter(node => node.classList.contains("thin")).map(node => node.textContent), names.slice(-5));
 });
 
-test("picking a thin term draws its means like any other term's, the printed values in the muted ink", async () => {
+test("picking a thin term says how few tasks it has in place of its bars and their table, and the next term draws again", /** Fails if a sector of under five tasks draws scores. */ async () => {
   const { root, view, charts } = page();
   view.setParts([...parts(), analysisPart(withThin())], true);
   await settle();
   axisButton(root, "Capability").click();
   chip(root, "Games & Simulation").click();
-  const bar = chartOf(charts, "bar").last;
-  assert.equal(bar.series[0].data.length, fixture("public-analysis-part.json").models.length);
-  assert.equal(bar.series[0].label.color, "var(--muted)");
+  const drawn = chartOf(charts, "bar").options.length, frame = section(root).querySelector(".barFrame");
+  assert.equal(section(root).querySelector(".noPairs").textContent, "Games & Simulation has 4 tasks, too few to compare models on.");
+  assert.deepEqual([frame.hidden, section(root).querySelector("table[aria-label^='Mean score']")], [true, null]);
   chip(root, "Analysis & Reasoning").click();
-  assert.notEqual(chartOf(charts, "bar").last.series[0].label.color, "var(--muted)");
+  assert.deepEqual([frame.hidden, chartOf(charts, "bar").options.length > drawn, section(root).querySelector(".noPairs")], [false, true, null]);
+});
+
+test("a term only one model has a mean on shows its score as a figure with its scored tasks, its table kept for a screen reader", /** Fails if one bar still stands beside the ring, or the figure loses the group, score or count. */ async () => {
+  const { root, view, charts } = page();
+  const content = fixture("public-analysis-part.json"), [first] = content.capabilities;
+  first.means = content.models.map(/** The third model's score alone. */ (_, index) => (index === 2 ? { mean: 0.5, scored: 3 } : null));
+  view.setParts([...parts(), analysisPart(content)], true);
+  await settle();
+  axisButton(root, "Capability").click();
+  const drawn = chartOf(charts, "bar").options.length, name = content.terms.capability[first.key].label;
+  chip(root, name).click();
+  const figure = section(root).querySelector(".oneFigure"), { model, harness, reasoning } = content.models[2];
+  assert.deepEqual([...figure.children].map(/** *line*'s text. */ line => line.textContent), ["0.50", model, `${harness} · ${reasoning}`, `Mean score · 3 of ${first.tasks} tasks scored`]);
+  assert.deepEqual(rows(root, `Mean score by model on ${name}`), [[`${model}${harness} · ${reasoning}`, "0.50", `3 of ${first.tasks}`]]);
+  assert.deepEqual([section(root).querySelector(".barFrame").hidden, chartOf(charts, "bar").options.length], [true, drawn]);
 });
 
 test("a term no model has a mean on still gets a chip, and picking it shows the tile's empty state", async () => {
   const content = fixture("public-analysis-part.json");
   // The build writes a mean per model on every term, thin ones too, and null where a model scored none of its tasks.
-  sectorAt(content, "capabilities", "games_simulation").means = content.models.map(() => null);
+  // Its four tasks alone would give the thin term's reason, so it is not marked thin here.
+  Object.assign(sectorAt(content, "capabilities", "games_simulation"), { thin: false, means: content.models.map(() => null) });
   const { root, view, charts } = page();
   view.setParts([...parts(), analysisPart(content)], true);
   await settle();

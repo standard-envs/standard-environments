@@ -1,0 +1,84 @@
+- note: "okf/adrs/adr-0063-analyze-model-groups.md"
+  by: "codex/sta-1129"
+  at: "2026-12-21T22:07:37.636914Z"
+  kind: reread
+  status: unknown
+  method: "Read ADR and grouping selection and editor control against the current code; ADR remains accurate."
+  details: "Grouping decisions are scoped to the opening setup; editor selection remains unchanged.\nRetraction: Retract: editor code had not been read in the attestation command."
+- note: "okf/adrs/adr-0063-analyze-model-groups.md"
+  by: "codex/sta-1129"
+  at: "2026-12-21T22:08:17.544997Z"
+  kind: reread
+  status: pass
+  method: "Read ADR and checked grouping, modelView and editor-control selection in benchmark-analyze.tsx and leaderboard-model-groups.tsx."
+  details: "Opening choice is now scoped to the saved setup; the selected grouping still selects the editor."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1129"
+  at: "2026-12-21T22:08:29.238916Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched campaigns.md for useGroupingChoice, leaderboard_grouping and opening view; did not reread the full note."
+  details: "Analyze grouping choice changed; campaign behavior was not changed."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1129"
+  at: "2026-12-21T22:08:38.109811Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched docs-authoring.md for seeded guide source and update endpoint; did not reread the full note."
+  details: "Changed guide prose only, not the seed or publishing machinery."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-1129"
+  at: "2026-12-21T22:08:48.997393Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched zero-display-sync.md for the changed leaderboard components; did not reread the full note."
+  details: "The grouping opening and comparison navigation timing changed; Zero storage and refusal rules did not."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/sta-1129"
+  at: "2026-12-21T22:27:43.528048Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched benchmark-builder.md for task-qa.md, Evidence group and grouping; did not reread the full note."
+  details: "Task QA grouping documentation changed; benchmark-builder behavior did not."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "codex/sta-1129"
+  at: "2026-12-21T22:27:56.702065Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched task-qa-comparisons.md for task-qa.md, Evidence group and grouping; did not reread the full note."
+  details: "Task QA grouping documentation changed; comparison behavior did not."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-1129"
+  at: "2026-12-21T23:32:05.573623Z"
+  kind: reread
+  status: pass
+  method: "Read grouping passages and ADR-0063 editor decision against leaderboard-model-groups.tsx:87-114, leaderboard-grouping.ts:26-84, benchmark-analyze.tsx:592-608,1006-1010, workspace.tsx:122, group-picker.tsx:42,68-80,189-194 and leaderboard_model_groups.py:209-239. Other sections were not reread."
+  details: "Opening audience and setup ID scope the choice. A switch while loading takes effect, a failed read keeps a remembered choice, and another mount can reread the opening. ADR-0063 still describes the editor selected by modelView independently of which rows are available."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-1129"
+  at: "2026-12-21T23:32:05.573623Z"
+  kind: reread
+  status: pass
+  method: "Read grouping passages and ADR-0063 editor decision against leaderboard-model-groups.tsx:87-114, leaderboard-grouping.ts:26-84, benchmark-analyze.tsx:592-608,1006-1010, workspace.tsx:122, group-picker.tsx:42,68-80,189-194 and leaderboard_model_groups.py:209-239. Other sections were not reread."
+  details: "Opening audience and setup ID scope the choice. A switch while loading takes effect, a failed read keeps a remembered choice, and another mount can reread the opening. ADR-0063 still describes the editor selected by modelView independently of which rows are available."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-1129"
+  at: "2026-12-21T23:32:05.573623Z"
+  kind: reread
+  status: pass
+  method: "Read grouping passages and ADR-0063 editor decision against leaderboard-model-groups.tsx:87-114, leaderboard-grouping.ts:26-84, benchmark-analyze.tsx:592-608,1006-1010, workspace.tsx:122, group-picker.tsx:42,68-80,189-194 and leaderboard_model_groups.py:209-239. Other sections were not reread."
+  details: "Opening audience and setup ID scope the choice. A switch while loading takes effect, a failed read keeps a remembered choice, and another mount can reread the opening. ADR-0063 still describes the editor selected by modelView independently of which rows are available."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/sta-1129"
+  at: "2026-12-21T23:32:05.573623Z"
+  kind: reread
+  status: pass
+  method: "Read grouping passages and ADR-0063 editor decision against leaderboard-model-groups.tsx:87-114, leaderboard-grouping.ts:26-84, benchmark-analyze.tsx:592-608,1006-1010, workspace.tsx:122, group-picker.tsx:42,68-80,189-194 and leaderboard_model_groups.py:209-239. Other sections were not reread."
+  details: "Opening audience and setup ID scope the choice. A switch while loading takes effect, a failed read keeps a remembered choice, and another mount can reread the opening. ADR-0063 still describes the editor selected by modelView independently of which rows are available."
+- note: "okf/adrs/adr-0063-analyze-model-groups.md"
+  by: "codex/sta-1129"
+  at: "2026-12-21T23:32:05.573623Z"
+  kind: reread
+  status: pass
+  method: "Read grouping passages and ADR-0063 editor decision against leaderboard-model-groups.tsx:87-114, leaderboard-grouping.ts:26-84, benchmark-analyze.tsx:592-608,1006-1010, workspace.tsx:122, group-picker.tsx:42,68-80,189-194 and leaderboard_model_groups.py:209-239. Other sections were not reread."
+  details: "Opening audience and setup ID scope the choice. A switch while loading takes effect, a failed read keeps a remembered choice, and another mount can reread the opening. ADR-0063 still describes the editor selected by modelView independently of which rows are available."

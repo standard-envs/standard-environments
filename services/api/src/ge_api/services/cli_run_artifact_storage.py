@@ -27,6 +27,7 @@ from ge_api.services.trial_artifacts import (
     DEFAULT_ARTIFACT_SNAPSHOT_MAX_BYTES,
     DEFAULT_ARTIFACT_SNAPSHOT_MAX_FILES,
 )
+from ge_cli_core.native_projection_registry import agent_log_name
 from ge_core.bundle import task_reference
 from ge_core.harbor.batch_evidence import strict_tree_digest
 from ge_core.harbor.verifier_details import VERIFIER_DETAIL_FORMATS
@@ -43,7 +44,6 @@ from ge_core.live_trajectory import (
     read_authoritative,
     read_meta,
 )
-from ge_core.native_projection_registry import agent_log_name
 from ge_core.ports.storage import ObjectStorage
 
 

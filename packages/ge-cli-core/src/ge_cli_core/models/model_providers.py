@@ -73,6 +73,9 @@ __all__ = [
     "ModelSurface",
     "ProviderModel",
     "ProviderPrice",
+    "TEAM_CLI_CAPABILITIES",
+    "TeamCliCapability",
+    "TeamCliRoute",
     "gateway_only_credential_providers",
     "litellm_byok_provider",
     "litellm_byok_provider_for_model",
@@ -185,6 +188,39 @@ def effort_log_field(spec: str) -> tuple[str, tuple[str, ...]]:
             f"an effort log field is '<entry type>:<dotted path>': {spec!r}"
         )
     return match.group(1), tuple(match.group(2).split("."))
+
+
+# https://platform.claude.com/docs/en/about-claude/model-deprecations
+# Exact IDs only. A proxy can also serve aliases that belong to the operator.
+RETIRED_MODELS: Mapping[CredentialProvider, frozenset[str]] = MappingProxyType(
+    {
+        CredentialProvider.ANTHROPIC: frozenset(
+            {
+                "claude-1.0",
+                "claude-1.1",
+                "claude-1.2",
+                "claude-1.3",
+                "claude-instant-1.0",
+                "claude-instant-1.1",
+                "claude-instant-1.2",
+                "claude-2.0",
+                "claude-2.1",
+                "claude-3-sonnet-20240229",
+                "claude-3-opus-20240229",
+                "claude-3-haiku-20240307",
+                "claude-3-5-sonnet-20240620",
+                "claude-3-5-sonnet-20241022",
+                "claude-3-5-haiku-20241022",
+                "claude-3-7-sonnet-20250219",
+                "claude-opus-4-20250514",
+                "claude-sonnet-4-20250514",
+                "claude-opus-4-1-20250805",
+                "claude-sonnet-4-5-20250929",
+                "claude-sonnet-4-5",
+            }
+        )
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -814,6 +850,105 @@ MODEL_PROVIDERS: Mapping[str, ModelProvider] = MappingProxyType(
             ),
         )
     }
+)
+
+
+@dataclass(frozen=True)
+class TeamCliRoute:
+    """One reviewed funding mode and its executable's model protocol."""
+
+    mode: str
+    provider_id: str
+    protocol: str
+    fold_effort: bool = False
+
+    @property
+    def catalog_provider(self) -> ModelProvider:
+        """Proxy listings use the proxy registry's prefix even for a native CLI."""
+        provider = MODEL_PROVIDERS[self.provider_id]
+        if self.mode == "proxy":
+            return MODEL_PROVIDERS[PROXY_PROVIDERS[provider.credential_provider][0]]
+        return provider
+
+    @property
+    def kind(self) -> CredentialKind:
+        """Return the one credential kind this route consumes."""
+        return {
+            "login": CredentialKind.OAUTH_SUBSCRIPTION,
+            "native": CredentialKind.API_KEY,
+            "gemini": CredentialKind.API_KEY,
+            "byok": CredentialKind.API_KEY,
+            "proxy": CredentialKind.API_PROXY,
+        }[self.mode]
+
+
+@dataclass(frozen=True)
+class TeamCliCapability:
+    """A version's executable aliases, explicit reasoning arguments and routes."""
+
+    harness: str
+    version: str
+    aliases: tuple[str, ...]
+    effort_args: tuple[str, ...]
+    routes: tuple[TeamCliRoute, ...]
+
+
+# These are compatibility records. An operator must separately approve the binary.
+TEAM_CLI_CAPABILITIES = (
+    TeamCliCapability(
+        "claude-code",
+        "2.1.348",
+        ("claude",),
+        ("--effort", "{effort}"),
+        (
+            TeamCliRoute("native", "claude-code", "messages"),
+            TeamCliRoute("login", "claude-code", "messages"),
+            TeamCliRoute("proxy", "claude-code", "messages"),
+        ),
+    ),
+    TeamCliCapability(
+        "codex",
+        "0.178.0",
+        (),
+        ("-c", "model_reasoning_effort={effort}"),
+        (
+            TeamCliRoute("native", "codex", "responses"),
+            TeamCliRoute("login", "codex", "responses"),
+            TeamCliRoute("proxy", "codex", "responses"),
+        ),
+    ),
+    TeamCliCapability(
+        "antigravity-cli",
+        "1.4.2",
+        ("agy",),
+        ("--effort", "{effort}"),
+        (
+            TeamCliRoute("gemini", "google", "gemini"),
+            TeamCliRoute("login", "agy", "antigravity", fold_effort=True),
+            TeamCliRoute("proxy", "agy", "openai"),
+            TeamCliRoute("byok", "openai", "openai"),
+        ),
+    ),
+    TeamCliCapability(
+        "grok-build",
+        "2.0.21",
+        ("cursor-agent", "grok"),
+        ("--reasoning-effort", "{effort}"),
+        (
+            TeamCliRoute("login", "grok", "responses", fold_effort=True),
+            TeamCliRoute("proxy", "grok", "chat_completions", fold_effort=True),
+        ),
+    ),
+    TeamCliCapability(
+        "pi",
+        "1.10.0",
+        (),
+        ("--thinking", "{effort}"),
+        (
+            TeamCliRoute("byok", "deepseek", "chat_completions"),
+            TeamCliRoute("proxy", "deepseek", "chat_completions"),
+        ),
+    ),
 )
 
 

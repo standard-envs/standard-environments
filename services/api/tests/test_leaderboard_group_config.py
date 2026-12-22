@@ -203,7 +203,13 @@ def reader(monkeypatch):
     run_id = UUID(int=24)
     run = SimpleNamespace(group_id=run_id, created_at=datetime(2026, 1, 1, tzinfo=UTC))
     state = SimpleNamespace(
-        executed=[], benchmark=benchmark, principal=principal, alias=alias
+        executed=[],
+        benchmark=benchmark,
+        principal=principal,
+        alias=alias,
+        stored=stored,
+        run_id=run_id,
+        evidence_builds=0,
     )
 
     class Session:
@@ -226,12 +232,19 @@ def reader(monkeypatch):
         assert session is state.session
         return stored
 
-    async def evidence_for(session, actual_benchmark, actual_principal):
-        """Expose only this principal's run and its evidence."""
+    async def inputs_for(session, actual_benchmark, actual_principal):
+        """Expose only this principal's run."""
         assert session is state.session
         assert actual_benchmark is benchmark
         assert actual_principal is principal
-        return evidence, [], [(run,)]
+        return [], [(run,)]
+
+    def evidence_for(actual_benchmark, actual_principal):
+        """Expose only this principal's evidence, counting each build of it."""
+        assert actual_benchmark is benchmark
+        assert actual_principal is principal
+        state.evidence_builds += 1
+        return evidence
 
     async def visible_for(session, actual_benchmark, actual_principal):
         """Return this principal's visible task versions."""
@@ -268,7 +281,8 @@ def reader(monkeypatch):
         return sa.true()
 
     monkeypatch.setattr(GroupOwner, "definitions", definitions)
-    monkeypatch.setattr(subject, "benchmark_group_evidence", evidence_for)
+    monkeypatch.setattr(subject, "_group_inputs", inputs_for)
+    monkeypatch.setattr(subject, "benchmark_evidence", evidence_for)
     monkeypatch.setattr(subject, "visible_benchmark_group_tasks", visible_for)
     monkeypatch.setattr(subject, "benchmark_member_families", members_for)
     monkeypatch.setattr(subject, "fetch_rows", fetch)
@@ -390,6 +404,30 @@ async def test_group_summary_masks_hidden_families_and_replaces_unreadable_alias
     assert hidden.run_group_ids == []
     assert hidden.harness_versions == {}
     assert reader.executed == []
+    # Building the evidence query was most of this read's cost (STA-970).
+    assert reader.evidence_builds == 0
+
+
+async def test_group_summary_masks_a_group_of_unreadable_runs(reader):
+    """A group limited to runs this viewer cannot read is unavailable; one limited to
+    a run they can read is not."""
+    for group_id, run_id in (
+        (UUID(int=25), reader.run_id),
+        (UUID(int=26), UUID(int=27)),
+    ):
+        limited = definition(group_id, f"Runs {group_id.int}")
+        limited["run_group_ids"] = [str(run_id)]
+        reader.stored.append(limited)
+
+    result = await subject.read_groups(
+        reader.session, reader.benchmark, reader.principal, summary_only=True
+    )
+
+    readable, unreadable = result.groups[2:]
+    assert not readable.unavailable
+    assert readable.run_group_ids == [reader.run_id]
+    assert unreadable.unavailable
+    assert unreadable.run_group_ids == []
 
 
 async def test_group_editor_offers_visible_versions_and_observed_runs(reader):
@@ -412,6 +450,7 @@ async def test_group_editor_offers_visible_versions_and_observed_runs(reader):
     assert result.harness_models == {"codex": {"1.0": [("provider", "model")]}}
     assert result.version
     assert len(reader.executed) == 1
+    assert reader.evidence_builds == 1
 
 
 def test_group_validation_rejects_duplicate_blank_and_changed_legacy():

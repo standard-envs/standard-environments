@@ -8,7 +8,7 @@ import base64
 import contextvars
 import hashlib
 import io
-from collections.abc import AsyncGenerator, Callable, Coroutine
+from collections.abc import AsyncGenerator, Awaitable, Callable, Coroutine, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from functools import partial
@@ -33,6 +33,27 @@ DEFAULT_UPLOAD_CONCURRENCY = 32
 _UPLOAD_CHUNK_QUANTUM = 256 * 1024
 
 
+async def upload_ordered[T, R](
+    items: Sequence[T], upload: Callable[[T], Awaitable[R]], concurrency: int
+) -> list[R]:
+    """Share one iterator across upload workers and return receipts in input order."""
+    pending = enumerate(items)
+    receipts: dict[int, R] = {}
+
+    async def worker() -> None:
+        """Claim the next item only after the previous upload finishes."""
+        for index, item in pending:
+            receipts[index] = await upload(item)
+
+    async with asyncio.TaskGroup() as group:
+        workers = [
+            group.create_task(worker()) for _ in range(min(concurrency, len(items)))
+        ]
+    for task in workers:
+        task.result()  # TaskGroup alone does not propagate a cancelled child.
+    return [receipts[index] for index in range(len(items))]
+
+
 @dataclass
 class _Upload:
     """One active CAS write and whether a waiting caller received creation credit."""
@@ -54,10 +75,12 @@ class SharedUploads:
         operation: Callable[[], Coroutine[Any, Any, bool]],
         *,
         claim: bool = True,
+        retain_source: bool = False,
     ) -> bool:
         """Give creation credit to the first surviving waiter that requests it."""
         key = asyncio.get_running_loop(), digest
         upload = self._active.get(key)
+        owns_source = upload is None and retain_source
         if upload is None:
             upload = _Upload(asyncio.create_task(operation()))
             self._active[key] = upload
@@ -71,7 +94,11 @@ class SharedUploads:
                     completed.exception()
 
             upload.task.add_done_callback(discard)
-        created = await asyncio.shield(upload.task)
+        # A cancelled file owner must keep its path alive until the transfer ends.
+        # Deliver cancellation before the caller can claim any bytes.
+        created = await (
+            joined(upload.task) if owns_source else asyncio.shield(upload.task)
+        )
         if not claim or not created or upload.claimed:
             return False
         upload.claimed = True

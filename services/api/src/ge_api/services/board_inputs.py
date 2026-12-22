@@ -7,21 +7,37 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Iterable, Mapping
-from typing import Any, cast
+from itertools import batched
+from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
-from sqlalchemy.dialects.postgresql import Insert, insert
-from sqlalchemy.engine import CursorResult
+from sqlalchemy.dialects.postgresql import JSONPATH, Insert, insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from ge_api.db.tables import JobSubmission, Trial, TrialMetricValue, TrialOutcome
-from ge_api.services.agent_receipts import split_receipts
+from ge_api.db.base import in_arrays, text_array
+from ge_api.db.tables import (
+    JobSubmission,
+    Trial,
+    TrialMetricProjection,
+    TrialMetricValue,
+    TrialOutcome,
+)
+from ge_api.services.agent_receipts import AGENT_STARTED, split_receipts
+from ge_api.services.lock_order import lock_families
 from ge_api.services.metric_registry import (
     AGENT_FAILURE,
     RETRIED_ATTEMPTS,
     RETRIED_PREFIX,
     USAGE_KEYS,
+    TrialMetricInput,
+    extract_metrics,
+)
+from ge_core.harbor.attempt_outcome import (
+    ATTEMPT_FAILURE_KEY,
+    ENVIRONMENT_IMAGE_UNAVAILABLE,
+    TASK_IMAGE_BUILD_FAILED,
+    TASK_IMAGE_BUILD_SETUP_FAILED,
 )
 from ge_core.metering.payer import failure_class
 
@@ -30,20 +46,72 @@ logger = logging.getLogger(__name__)
 #: Rows one backfill commit writes; the stored inputs are small, so a few hundred.
 OUTCOMES_PER_COMMIT = 200
 ROOTS_PER_COMMIT = 20
+#: Families, not rows: about ten counts each on production (2026-12-22).
+FAMILIES_PER_COMMIT = 50
 
 
-def class_of_failure(outcome_class: str, failure_reason: str | None) -> str | None:
-    """A failed trial's class from its job's reason (no reason is the agent's); None
-    for any other outcome, as the board classes failed trials only."""
-    return failure_class(failure_reason) if outcome_class == "failed" else None
+#: Agent-phase failure codes that say the task's image never came up, so no agent ran.
+IMAGE_FAILURES = frozenset(
+    {
+        TASK_IMAGE_BUILD_FAILED,
+        TASK_IMAGE_BUILD_SETUP_FAILED,
+        ENVIRONMENT_IMAGE_UNAVAILABLE,
+    }
+)
+
+
+def agent_wrote_nothing(payload: Any, n_output_tokens: int | None) -> bool:
+    """Whether the agent never started or its recorded output is exactly 0 tokens; an
+    unrecorded count after a start, or a payload with no agent window, is unknown."""
+    if n_output_tokens is not None:
+        return n_output_tokens == 0
+    # Review finding (a multi-step payload can name its agent windows only in its steps)
+    # does not hold: Harbor's `TrialResult` always dumps a root `agent_execution`, null
+    # when nothing ran; 0 of 2,139 stored multi-step attempts lack it (2026-12-22).
+    if not isinstance(payload, Mapping) or "agent_execution" not in payload:
+        return False
+    return not any(
+        isinstance(run, Mapping)
+        and (run.get("agent_execution") or {}).get("started_at")
+        for run in (payload, *(payload.get("step_results") or ()))
+    )
+
+
+def class_of_failure(
+    outcome_class: str,
+    failure_reason: str | None,
+    payload: Any,
+    n_output_tokens: int | None,
+    *,
+    regrade: bool = False,
+) -> str | None:
+    """A failed trial's class, None for any other outcome: from its job's reason, its
+    Harbor *payload*, its output and whether it is a *regrade*, which runs no agent."""
+    if outcome_class != "failed":
+        return None
+    failure = payload.get(ATTEMPT_FAILURE_KEY) if isinstance(payload, Mapping) else None
+    recorded = failure if isinstance(failure, Mapping) else {}
+    # The payer rule calls whatever is not the platform's `agent`; statistics split it.
+    if failure_class(failure_reason) == "system":
+        return "system"
+    # Review finding (class a job naming only `source_agent_job_id` as a regrade) does
+    # not hold: none of the 7 such live jobs has a source with a stored trial
+    # (2026-12-22), so its trial is the run's one record and counts once.
+    if regrade or recorded.get("phase") == "verifier":
+        return "grader"
+    if recorded.get("code") in IMAGE_FAILURES:
+        return "system"
+    # A quota, sign-in or network stop before the first token is not the agent's
+    # (STA-1222); a harness that crashes that early is indistinguishable and joins it.
+    return "system" if agent_wrote_nothing(payload, n_output_tokens) else "agent"
 
 
 def agent_failure_value(outcome_class: str, failure_class_: str | None) -> float | None:
-    """The agent-failure measure of one trial: 1 when it failed for the agent's reason,
-    0 when scored, none for void, unscored and platform failures (counted nowhere)."""
+    """The agent-failure measure of one trial: 1 when the agent failed, 0 when scored,
+    none for void, unscored, grading and platform failures (counted nowhere)."""
     if outcome_class == "scored":
         return 0.0
-    if outcome_class == "failed" and failure_class_ != "system":
+    if outcome_class == "failed" and failure_class_ == "agent":
         return 1.0
     return None
 
@@ -101,61 +169,62 @@ def input_rows(
     return rows
 
 
-async def backfill_stored_inputs(sessions: async_sessionmaker[AsyncSession]) -> int:
-    """Store the failure class, agent-failure rows and retried spend that outcomes
-    projected before they existed lack, from the rows already stored and the projector's
-    own functions, a few hundred rows a commit, queueing nothing and marking no board;
-    returns the rows written."""
-    written = 0
-    async with sessions() as session:
-        reasons = (
-            await session.execute(
-                sa.select(sa.distinct(JobSubmission.failure_reason))
-                .join(Trial, Trial.job_id == JobSubmission.job_id)
-                .join(TrialOutcome, TrialOutcome.trial_id == Trial.trial_id)
-                .where(
-                    TrialOutcome.outcome_class == "failed",
-                    TrialOutcome.failure_class.is_(None),
-                )
+def _selected_evidence(row: Any) -> dict[str, Any]:
+    """The payload `class_of_failure` reads, holding only *row*'s selected facts."""
+    evidence: dict[str, Any] = {
+        ATTEMPT_FAILURE_KEY: {"phase": row.phase, "code": row.code}
+    }
+    if row.windowed:
+        evidence["agent_execution"] = {"started_at": row.started}
+    return evidence
+
+
+async def misclassed_families(session: AsyncSession) -> list[tuple[str, str]]:
+    """The (org, name) families holding a failed outcome stored under another class than
+    `class_of_failure` gives its evidence, as projected before 2026-12-22."""
+    # Only the facts the rule reads: on production (read-only, 2026-12-22) the 1,996
+    # whole payloads came to 22 MB, loaded at every worker start.
+    failure = Trial.harbor_payload[ATTEMPT_FAILURE_KEY]
+    started = sa.cast(f"$ ? ({AGENT_STARTED})", JSONPATH)
+    rows = await session.execute(
+        sa.select(
+            TrialOutcome.task_org,
+            TrialOutcome.task_name,
+            TrialOutcome.failure_class,
+            JobSubmission.failure_reason,
+            JobSubmission.retry_of_trial_id,
+            failure["phase"].astext.label("phase"),
+            failure["code"].astext.label("code"),
+            Trial.harbor_payload.has_key("agent_execution").label("windowed"),
+            sa.func.jsonb_path_exists(Trial.harbor_payload, started).label("started"),
+            Trial.n_output_tokens,
+        )
+        .join(Trial, Trial.trial_id == TrialOutcome.trial_id)
+        .join(JobSubmission, JobSubmission.job_id == Trial.job_id)
+        .where(TrialOutcome.outcome_class == "failed")
+    )
+    return sorted(
+        {
+            (row.task_org, row.task_name)
+            for row in rows
+            if row.failure_class
+            != class_of_failure(
+                "failed",
+                row.failure_reason,
+                _selected_evidence(row),
+                row.n_output_tokens,
+                regrade=row.retry_of_trial_id is not None,
             )
-        ).scalars()
-        classes: dict[str | None, str | None] = {
-            r: class_of_failure("failed", r) for r in reasons
         }
-    for reason, klass in classes.items():
-        while True:
-            async with sessions() as session:
-                pending = sa.select(TrialOutcome.trial_id).where(
-                    TrialOutcome.outcome_class == "failed",
-                    TrialOutcome.failure_class.is_(None),
-                    TrialOutcome.trial_id.in_(
-                        sa.select(Trial.trial_id)
-                        .join(JobSubmission, JobSubmission.job_id == Trial.job_id)
-                        .where(
-                            JobSubmission.failure_reason.is_(None)
-                            if reason is None
-                            else JobSubmission.failure_reason == reason
-                        )
-                    ),
-                )
-                ids = list(await session.scalars(pending.limit(OUTCOMES_PER_COMMIT)))
-                if not ids:
-                    break
-                # Checked again: the live drain may have re-projected a row since the
-                # select, and the class it wrote comes from the job's newer reason.
-                updated = await session.execute(
-                    sa.update(TrialOutcome)
-                    .where(
-                        TrialOutcome.trial_id.in_(ids),
-                        TrialOutcome.outcome_class == "failed",
-                        TrialOutcome.failure_class.is_(None),
-                    )
-                    .values(failure_class=klass)
-                )
-                written += cast(CursorResult[Any], updated).rowcount or 0
-                await session.commit()
-    written += await _backfill_failure_rows(sessions)
+    )
+
+
+async def backfill_stored_inputs(sessions: async_sessionmaker[AsyncSession]) -> int:
+    """Store the agent-failure rows, retried spend and call counts older outcomes lack,
+    from stored rows alone and queueing nothing; returns the rows written."""
+    written = await _backfill_failure_rows(sessions)
     written += await _backfill_retried(sessions)
+    written += await _backfill_call_counts(sessions)
     logger.info("backfilled stored board inputs rows=%d", written)
     return written
 
@@ -190,7 +259,7 @@ async def _backfill_failure_rows(sessions: async_sessionmaker[AsyncSession]) -> 
                         ~has,
                         sa.or_(
                             TrialOutcome.outcome_class == "scored",
-                            TrialOutcome.failure_class.is_distinct_from("system"),
+                            TrialOutcome.failure_class == "agent",
                         ),
                     )
                     .order_by(TrialOutcome.trial_id)
@@ -276,3 +345,76 @@ async def _backfill_retried(sessions: async_sessionmaker[AsyncSession]) -> int:
                 await session.execute(_missing(), inserts)
                 await session.commit()
                 written += len(inserts)
+
+
+async def _backfill_call_counts(sessions: async_sessionmaker[AsyncSession]) -> int:
+    """Count again the calls of each trial stored with its MCP servers and no MCP calls,
+    as a script's were before 2026-12-22, and mark the boards counting one."""
+    # Deferred: both modules import this one as they load.
+    from ge_api.services.analyze_stats import mark_family_boards
+    from ge_api.services.score_projection import _write_projection
+
+    servers, calls = (sa.orm.aliased(TrialMetricValue) for _ in range(2))
+    # Review findings (misses trials, trusts an outdated trace, never empties) do not
+    # hold: a trace that ran a script stores how many servers it named, 0 included, and
+    # the projector drops that with an outdated trace. Read-only on production
+    # (2026-12-22): all 5,022 found have a current trace; none outside was miscounted.
+    uncounted = sa.and_(
+        servers.metric_key == "mcp_servers_used",
+        ~sa.exists().where(
+            calls.trial_id == servers.trial_id, calls.metric_key == "mcp_calls"
+        ),
+    )
+    async with sessions() as session:
+        found = await session.execute(
+            sa.select(TrialOutcome.task_org, TrialOutcome.task_name)
+            .distinct()
+            .join(servers, servers.trial_id == TrialOutcome.trial_id)
+            .where(uncounted)
+        )
+        families = [(org, name) for org, name in found]
+    written = 0
+    for batch in batched(families, FAMILIES_PER_COMMIT):
+        async with sessions() as session, session.begin():
+            # A projection writes under this lock, so neither overwrites a newer count.
+            await lock_families(session, batch)
+            # Review finding (skip ineligible trials) does not hold: a projection stores
+            # these for every trial, and `projection_differences` compares every one.
+            traces = await session.stream(
+                sa.select(
+                    Trial.trial_id, Trial.agent_name, TrialMetricProjection.document
+                )
+                .join(TrialOutcome, TrialOutcome.trial_id == Trial.trial_id)
+                .join(servers, servers.trial_id == Trial.trial_id)
+                .join(
+                    TrialMetricProjection,
+                    TrialMetricProjection.trial_id == Trial.trial_id,
+                )
+                .where(
+                    uncounted,
+                    in_arrays(
+                        (TrialOutcome.task_org, TrialOutcome.task_name),
+                        text_array(org for org, _ in batch),
+                        text_array(name for _, name in batch),
+                    ),
+                )
+                .execution_options(yield_per=100)
+            )
+            rows: dict[tuple[UUID, str], dict[str, Any]] = {}
+            async for trial_id, harness, document in traces:
+                counted = extract_metrics(
+                    TrialMetricInput(agent_name=harness, trace=document)
+                )
+                for key in counted.keys() & {"tool_calls", "mcp_calls"}:
+                    rows[(trial_id, key)] = {
+                        "trial_id": trial_id,
+                        "metric_key": key,
+                        "value": counted[key].value,
+                        "complete": counted[key].complete,
+                    }
+            if rows:
+                await _write_projection(session, TrialMetricValue, rows)
+                # The start pass asks for every marked board's rebuild when it ends.
+                await mark_family_boards(session, batch)
+                written += len(rows)
+    return written

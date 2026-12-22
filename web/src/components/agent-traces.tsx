@@ -2,10 +2,9 @@
 
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
-import type { ReactNode } from "react";
+import { useCallback, useState, type ReactNode } from "react";
 
 import { Chip, type ChipProps } from "@/components/ui/chip";
-import { type ChatAccess, useChatAccess } from "@/data/chat-access";
 import { DatasetRequestError } from "@/data/dataset-client";
 import {
   fetchTraceFolder,
@@ -20,9 +19,7 @@ import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { formatRelative } from "@/lib/utils";
 
 import { TraceDropZone } from "./trace-drop-zone";
-
-/** The conversational plugin whose launch switch gates every trace page and section. */
-export const TRACE_TO_SKILL = "trace-to-skill";
+import { WorkflowRuns } from "./workflow-runs";
 
 /** One tone per group status, the tones a run's stage uses: waiting grey, working blue, done green, failed red. */
 const STATUS_TONE: Readonly<Record<TraceStatus, ChipProps["tone"]>> = {
@@ -35,30 +32,6 @@ const STATUS_TONE: Readonly<Record<TraceStatus, ChipProps["tone"]>> = {
 /** A trace group's conversion status in its own color. */
 export function TraceStatusChip({ status }: { status: TraceStatus }) {
   return <Chip tone={STATUS_TONE[status]}>{status}</Chip>;
-}
-
-/** What the switch alone says for every trace surface: saved conversations keep a kept-out caller's
- *  chat readable but open no trace data, so their read neither opens nor fails a trace surface. */
-export function traceAccess(access: ChatAccess): "open" | "shut" | "failed" | "pending" {
-  if (access.keptOut) return "shut";
-  if (access.failed) return "failed";
-  if (access.shown) return "open";
-  return access.known ? "shut" : "pending";
-}
-
-/** My tasks' Agent traces section, shown only to a caller the trace-to-skill switch lets in. */
-export function AgentTraces() {
-  const access = traceAccess(useChatAccess(TRACE_TO_SKILL));
-  if (access === "failed") {
-    return (
-      <TracesSection>
-        <p role="alert" className="px-4 py-3 font-mono text-[11.5px] text-err">
-          Could not check whether agent traces are open to your account. Reload the page to try again.
-        </p>
-      </TracesSection>
-    );
-  }
-  return access === "open" ? <AgentTraceFolders /> : null;
 }
 
 /** The section's card and heading, with the folder count once it is known. */
@@ -75,13 +48,11 @@ function TracesSection({ count, children }: { count?: number; children: ReactNod
 }
 
 /** The caller's own and shared folders, re-read when one is created, renamed, deleted, shared or unshared. */
-function AgentTraceFolders() {
+export function AgentTraces() {
   const { identity } = useIdentity();
   const key = traceKeys.folders(identity.userId);
   const folders = useQuery({ queryKey: key, queryFn: ({ signal }) => fetchTraceFolders(signal) });
   useLiveSubjects([liveSubject.traceFolders(identity.userId)], key);
-  // The trace API refuses operators with 404 (`_require_reader`), so they get no section.
-  if (folders.error instanceof DatasetRequestError && folders.error.status === 404) return null;
   return (
     <TracesSection count={folders.data?.length}>
       {/* A failed re-read keeps the folders it showed, as My tasks' other lists do. */}
@@ -110,6 +81,8 @@ function AgentTraceFolders() {
 
 /** One folder and its groups, re-read when its own `trace_folder` subject changes. */
 function TraceFolderRow({ folder, userId }: { folder: TraceFolder; userId: string }) {
+  const [runsShown, setRunsShown] = useState(false);
+  const reportRuns = useCallback((count: number) => setRunsShown(count > 0), []);
   const key = traceKeys.folder(userId, folder.folder_id);
   // Review note: one read per folder, kept without a measured cost (CLAUDE.md Code 12, Evidence 4):
   // a folder's notice re-reads only that folder, and no incident has shown a caller with many folders.
@@ -128,7 +101,17 @@ function TraceFolderRow({ folder, userId }: { folder: TraceFolder; userId: strin
           </button>
         </p>
       ) : null}
-      {detail.data?.groups.length === 0 ? <p className="font-mono text-[11px] text-faint">No uploads yet.</p> : null}
+      {detail.data?.groups.length === 0 && !runsShown ? (
+        <p className="font-mono text-[11px] text-faint">No uploads yet.</p>
+      ) : null}
+      {detail.data ? (
+        <WorkflowRuns
+          workflowId={folder.folder_id}
+          userId={userId}
+          owned={folder.owner_id === userId}
+          onRuns={reportRuns}
+        />
+      ) : null}
       {detail.data?.groups.length ? (
         <ul className="space-y-1.5">
           {detail.data.groups.map((group) => <TraceGroupRow key={group.group_id} group={group} />)}

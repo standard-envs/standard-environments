@@ -369,16 +369,43 @@ def carried_trial_clause(benchmark_id: Any) -> sa.ColumnElement[bool]:
     earlier version of a task the campaign's Community benchmark still holds."""
     # The Community leaderboard keeps counting a shared group's run of the version it
     # launched after a fix replaces that version, so the tile keeps its score too.
+    return sa.or_(signed_in_trial_clause(), _trial_on(superseded_version(benchmark_id)))
+
+
+def superseded_version(
+    benchmark_id: Any, *, public: bool = False
+) -> sa.ColumnElement[bool]:
+    """Whether `Task` is an earlier version of a task *benchmark_id* holds at its
+    digest; with *public*, only while it is live and that held version approved."""
     newer = aliased(Task, name="held_version")
-    superseded = sa.exists().where(
+    published = (
+        [
+            CustomBenchmark.benchmark_id == CustomBenchmarkTask.benchmark_id,
+            public_benchmark(),
+            ~unapproved_origin(newer.task_id),
+        ]
+        if public
+        else []
+    )
+    return sa.exists().where(
         CustomBenchmarkTask.benchmark_id == benchmark_id,
         newer.task_id == CustomBenchmarkTask.task_id,
         newer.digest == CustomBenchmarkTask.task_digest,
         newer.org == Task.org,
         newer.name == Task.name,
         newer.version > Task.version,
+        *published,
     )
-    return sa.or_(signed_in_trial_clause(), _trial_on(superseded))
+
+
+def public_history(benchmark_id: Any) -> sa.ColumnElement[bool]:
+    """Whether this task is an approved, caseless earlier version of a task the
+    live published benchmark holds."""
+    return sa.and_(
+        Task.case_key.is_(None),
+        ~unapproved_origin(Task.task_id),
+        superseded_version(benchmark_id, public=True),
+    )
 
 
 def _trial_on(task_clause: sa.ColumnElement[bool]) -> sa.ColumnElement[bool]:

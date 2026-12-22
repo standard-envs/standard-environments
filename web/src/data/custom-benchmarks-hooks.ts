@@ -7,6 +7,7 @@ import { benchmarkFlags, isAdminRole, MEMBER_KEY } from "../../../services/zero/
 import { useIdentity } from "@/lib/identity";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { ZERO_PENDING } from "@/lib/zero-connection";
+import { useScoreReadEnabled } from "@/lib/zero-leaderboard-page";
 import {
   isZeroRevoked,
   useZeroCommunityBenchmarks,
@@ -945,14 +946,11 @@ export function useMembersRefreshOnSettle(devUserId: string, source: BenchmarkSo
  *  scores commit, and `useMembersRefreshOnSettle` re-reads them as each listed group settles. */
 export function useCustomBenchmarkRounds(devUserId: string, benchmarkId: string) {
   const queryKey = customBenchmarkKeys.rounds(devUserId, benchmarkId);
-  const rounds = useQuery({
-    queryKey,
-    queryFn: ({ signal }) => fetchCustomBenchmarkRounds(benchmarkId, signal),
+  const enabled = useScoreReadEnabled(queryKey, devUserId);
+  return useQuery({
+    queryKey, enabled,
+    queryFn: /** Read the benchmark rounds. */ ({ signal }) => fetchCustomBenchmarkRounds(benchmarkId, signal),
   });
-  // The open scores subject stays on while scores are settled: a rounds store
-  // that marks no board never sets scoresUpdating, and that commit is the event.
-  useLiveSubjects([liveSubject.userRuns(devUserId), liveSubject.scores], queryKey);
-  return rounds;
 }
 
 

@@ -282,7 +282,11 @@ def test_default_sharing_keeps_both_canonical_grant_arms():
         sa.select(1)
         .where(
             AnalysisJob.analysis_id == Analysis.analysis_id,
-            ~shared_job(principal, AnalysisJob.job_id),
+            ~shared_job(
+                principal,
+                AnalysisJob.job_id,
+                candidate_job_ids=sa.select(AnalysisJob.job_id).correlate(None),
+            ),
         )
         .correlate_except(AnalysisJob)
         .exists()
@@ -495,3 +499,20 @@ async def test_untargeted_group_visibility_consumers_keep_join_arm_without_offse
         captured_sql = " ".join(_sql(captured).split())
         assert _PROBE_RE.search(captured_sql) is None
         assert "JOIN trials ON trials.trial_id =" in captured_sql
+
+
+async def test_named_report_loses_and_regains_its_share():
+    """Sharing is checked again on the next read of the same named report."""
+    viewer = Principal(user_id="viewer", role=Role.CONTRIBUTOR)
+    report = _analysis("jobs")
+    grants = {report.analysis_id}
+    session, lookups = _session(shared=grants, jobs=[(report.analysis_id, uuid4())])
+    assert (await analysis_facts(session, [report], viewer)).readable == grants
+    grants.clear()
+    assert not (await analysis_facts(session, [report], viewer)).readable
+    grants.add(report.analysis_id)
+    assert (await analysis_facts(session, [report], viewer)).readable == grants
+    assert len(lookups) == 3
+    for lookup in lookups:
+        sql = " ".join(_sql(lookup).split())
+        assert ".job_id IN (SELECT analysis_jobs.job_id FROM analysis_jobs)" in sql

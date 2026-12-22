@@ -178,7 +178,8 @@
         "last_used_at",
         "prefix",
         "revoked_at",
-        "user_id"
+        "user_id",
+        "workflow_id"
       ]
     },
     {
@@ -628,12 +629,14 @@
         "publication_dataset_id",
         "replay_verified",
         "requested_by",
+        "retry_at",
         "run_id",
         "stage",
         "started_at",
         "status",
         "task_total",
         "unique_bytes",
+        "upload_progress",
         "upload_seconds",
         "walk_seconds",
         "workflow_id"

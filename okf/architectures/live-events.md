@@ -14,6 +14,7 @@ sources:
   - resource: "scripts/polling_guard/bindings.py"
   - resource: "scripts/polling_guard/python.py"
   - resource: "services/api/migrations/versions/20261103_live_changes_notify.py"
+  - resource: "services/api/migrations/versions/20261217_comparison_verdict_live_changes.py"
   - resource: "services/api/migrations/versions/20261106_studio_in_use_wakes.py"
   - resource: "services/api/migrations/versions/20261127_live_lane_readiness.py"
   - resource: "services/api/migrations/versions/20261202_credential_display_health.py"
@@ -25,6 +26,8 @@ sources:
   - resource: "packages/ge-core/src/ge_core/adapters/oidc_identity.py"
   - resource: "packages/ge-core/src/ge_core/adapters/api_key_identity.py"
   - resource: "web/src/lib/live-events.tsx"
+  - resource: "web/src/components/measured-verdicts.tsx"
+  - resource: "web/src/data/comparison-verdicts.ts"
   - resource: "web/src/lib/query-client.ts"
   - resource: "web/src/lib/api-transport.ts"
   - resource: "services/worker/src/ge_worker/service.py"
@@ -48,6 +51,7 @@ covers:
   - "scripts/polling_guard/bindings.py"
   - "scripts/polling_guard/python.py"
   - "services/api/migrations/versions/20261103_live_changes_notify.py"
+  - "services/api/migrations/versions/20261217_comparison_verdict_live_changes.py"
   - "services/api/migrations/versions/20261106_studio_in_use_wakes.py"
   - "services/api/migrations/versions/20261114_live_run_group_retry.py"
   - "services/api/migrations/versions/20261127_live_lane_readiness.py"
@@ -81,8 +85,11 @@ covers:
   - "services/api/migrations/versions/20261105_cli_listing_queue_wakes.py"
   - "services/api/src/ge_api/services/studio_control.py"
   - "web/src/lib/live-events.tsx"
+  - "web/src/components/measured-verdicts.tsx"
+  - "web/src/data/comparison-verdicts.ts"
   - "web/src/lib/api-transport.ts"
   - "web/src/lib/api-transport.test.ts"
+  - "web/src/components/measured-verdicts.test.tsx"
   - "web/src/lib/live-events.test-support.tsx"
   - "web/src/lib/live-events-drain.test.tsx"
   - "web/eslint.config.mjs"
@@ -231,6 +238,10 @@ one LISTEN connection per replica, and the SSE response shape of the Task QA str
   the other failed queries.
 - A stream carries only subject names ("this changed"), never data. Resource access is
   checked when the tab subscribes, with the read rules Zero and REST use (`sync_reads`).
+  `benchmark_groups` (kind `guarded`) is checked again before each delivery. Until the
+  check answers, it waits with the viewer's own notice for the same benchmark, and the
+  tab's other changes go out
+  ([ADR-0081](../adrs/adr-0081-benchmark-group-notice-readers.md)).
   Operator subjects also revalidate before ready, changed batches and reconnect resyncs;
   demotion removes them from the open stream. An operator-bearing stream whose identity
   becomes inactive, deleted or tombstoned loses all subscriptions. The re-check
@@ -506,6 +517,26 @@ score event commits after the consumer locked its asks is not in that set, and t
 measures it. The cost in production is reasoned from the code, not timed. Nothing on the
 page subscribes to it.
 
+An open comparison card in Runs, Analyze or Task QA follows
+`run_group_verdicts:<group id>` for each group it displays. The API checks the group's
+evidence access at subscription. A notice makes `ComparisonVerdicts` refresh that group's
+REST query for the current reader, even if the last answer was empty. Siblings with a
+known comparison id share a query key, so one batch refreshes it once. Without that id,
+each group has its own key. Unrelated comparisons keep their answers. REST still withholds
+a measure if the reader lacks access to any contributing group or trial. An ordinary
+`run_group` notice does not refresh verdicts.
+
+Revision `b87101c4f62e` sends these notices on insert, delete or any changed column of
+`comparison_verdicts`. A measurement rewrites `computed_at` even when the numbers stay
+the same, which can change the order of results on an issue. Each member reads the whole
+comparison, so the trigger names every group in the old and new comparisons and both
+endpoints of the old and new rows. That includes a group already gone in a cascading delete.
+For each origin linked to an issue it also sends `benchmark_analyses` for the issue's
+custom benchmark or dataset. The open issue list then refreshes even if the issue state
+stays the same. Deleting a baseline can remove the origin first, so an origin delete
+also notifies the issue's benchmark using the old issue id. Analysis-only origins have
+no issue list to refresh. Postgres folds repeated notices in the same transaction.
+
 A stored leaderboard page's keys are asked for the same way (revision `f4b8d2e6a371`,
 2026-11-30, STA-74). A page key drop that takes no lock, and the `task_keys` trigger that
 narrows a page, append asks to `analyze_page_key_asks` in the dropping commit (a row names
@@ -587,11 +618,13 @@ writes send neither subject.
 |---|---|---|
 | `job`, `trial`, `run_group` | row id | the `sync_reads` read rule of the same name |
 | `job_stage` | job id | the `job` read rule (`SAME_RULE` in `live_changes.py`): a run's stage, cancel request, error or finish moving |
+| `run_group_verdicts` | run group id | the `run_group` read rule (`SAME_RULE`) for comparison verdict changes |
 | `run_group_retry` | run group id | the `run_group` read rule (`SAME_RULE`): a write that can change the group's retry state |
 | `analysis` | row id | the REST read (`analysis_facts`) in any status, from `REST_READS`: Zero's rule serves only ready, indexed analyses, and a page waits on a queued one |
 | `benchmark_analyses` | benchmark or dataset id | the REST read (`_rest_readable_benchmarks` in `REST_READS`): published datasets and readable custom benchmarks (`benchmark_access(..., edit=False)`). Sent by `notify_benchmark_analyses` on commit when an analysis is uploaded (`store_analysis`), launched (`launch_plugin_run`), finished (`file_plugin_result`), or deleted (`delete_analysis`) for any `run_group`, `jobs` (via `credited_membership`), or `round` report belonging to that benchmark, so every viewer with its Analyze history open sees another author's new or deleted report without polling. Since 2026-12-01 (STA-76) the `improvement_issues` trigger sends it too, for the issue's own benchmark or dataset, on an issue's insert, delete, or change of `state` or `dismissed_reason`, and `project_findings` sends it whenever it projects a report, for every benchmark or dataset whose report history includes it (`benchmark_analysis_owners`), a jobs report spanning several included, and since STA-111 for the owner of every stored board (each `analyze_stats.BOARD_OWNERS` table) that counts a run, by regrade root, the report assessed, so a dataset board counting another owner's run by task hears it, on projection and on deletion (whose owners are read before the rows go) (`test_benchmark_analysis_owners.py`) (a verdict can leave both watched columns as they were, and since STA-111 the attempts it writes carry the invented-claim assessment); the Analyze panel's issues list follows both, and the Analyze board's status read follows this subject so the viewer's `invented_claims` count moves when a report is projected or deleted. The wake reaches every viewer who may watch the benchmark, including for a report that viewer cannot read; it carries no report data and the refetch still filters through `analysis_facts`, showing them nothing new. A jobs report uploaded over a regrade job before `TrialOutcome` records `root_agent_job_id` misses this wake and is not yet listed by `_benchmark_analyses_filter` (which uses the same `credited_membership` relation); 0 production analyses have hit that window as of 2026-11-28 |
 | `harbor_checks` | task id or draft id | the REST read from `REST_READS` (2026-11-11): `visible_to` for a task version, the draft read rule for a draft (`authoring.readable_drafts`): one set-based query on `task_drafts` drops unknown ids and admits the viewer's own drafts (any, for an operator), so only another author's draft takes the per-draft base-task check. `harbor_check_runs` sends it when a run is queued or deleted and when its `passed` or `recorded_at` moves; a draft's subject is its draft id, so one subscription covers every revision |
-| `trace_folder` | trace folder id | the REST read from `REST_READS` (2026-12-04, STA-284): `readable_trace_folders`, the trace routes' owner-or-sharee rule, with admins and devs refused. Sent by `notify_trace_folder` when the owner creates, renames, shares, unshares or deletes the folder or deletes a group in it. No code adds a group or moves its status yet; the upload finalize route and the conversion worker that will must send it. See `trace-data.md` |
+| `trace_folder` | trace folder id | the REST read from `REST_READS` (2026-12-04, STA-284): `readable_trace_folders`, which checks access at subscription time for owners in every role and shared readers who are neither admins nor devs. Sent by `notify_trace_folder` when the owner creates, renames, shares, unshares or deletes the folder or deletes a group in it. Upload finalize and the conversion worker also send it when they add a group or change its status. See `trace-data.md` |
+| `trace_run` | live workflow run id | the REST read from `REST_READS` (2026-12-22, STA-1139): `readable_trace_runs`, the `trace_folder` rule applied to the run's workflow. Sent by `notify_trace_run` when a run or one of its sessions starts, ends or reopens and on each stored batch. See `trace-data.md` |
 | `user` | user id | that user: their jobs, run groups and analyses |
 | `user_runs` | user id | that user: their runs appearing, finishing or going, kept apart from `user` so a run list does not re-read on a job's other columns |
 | `gateway_call_deletion` | user id | that user: changes to their call-record deletion status, including completion or requeue, when the Settings page falls back from Zero, and immediate cutoff wakes for open Settings > API keys run-calls panels (STA-510) |
@@ -606,6 +639,7 @@ writes send neither subject.
 | `community` | none | any signed-in viewer: a published custom benchmark changed or was unpublished; the Community list uses this for search or REST fallback, while Zero keeps the unfiltered list current |
 | `platform_models` | none | any signed-in viewer: a stored platform listing a roster or judge read had already answered with changed; sent by `refresh_platform_catalogs` (no table trigger) when a stored public list or a gateway `/model/info` listing changed, and by `scripts/dev_db.py` when an isolated stack's seed stores a first gateway list, queued with `notify_platform_model_pages` in the same commit as the `platform_catalogs` or `gateway_platform_catalogs` write (an unchanged write sends nothing), also sent in a harness release sync transaction when its live version list changes; picked cards hear it through `usePickerRoster`, including with Zero, while `useAgentRoster` handles the REST fallback; also heard by `useJudgeCatalog` and the vault's roster read |
 | `leaderboard` | benchmark or dataset id | any signed-in viewer (`open_id`: the key must be a row id): a stored leaderboard page of that owner was written, a dataset's rounds header was built or deleted, or a held score mark was written on that header (a public job scored in a run still going); `notify_leaderboard_pages` also sends a dataset's subject when a name, analysis link, effort level or round id its leaderboard reads changed |
+| `benchmark_groups` | benchmark id | viewers `benchmark_access` lets read the custom benchmark (`guarded` kind: a `rest` read asked again before each delivery): a Standard or Model group was saved or deleted, or a member added, dropped, moved or repointed |
 | `comparison_definition` | owner UUID, optionally followed by recipient account | the public dataset form uses `open_id`. The recipient form uses the same exact account check as `user:<id>`. |
 | `activity` | none | the owner alone (`owner` kind): Settings > Activity |
 
@@ -646,15 +680,20 @@ that changes the saved definition, including the campaign writer that updates th
 Community group. Saving the same definition sends no definition wake. A first save can
 send a wake before any page is built. A public dataset setup names the dataset. Personal
 dataset setups name their creator, and custom benchmarks name the owner and current
-explicit grantees. Repeating the same owner and recipient in one transaction sends one
+explicit grantees. For a custom benchmark the same call also sends
+`benchmark_groups:<benchmark id>`, which reaches every other reader: an operator without
+a share, an organization member, and any signed-in reader of a published benchmark
+(STA-970). The Standard and Model group lists and an open Model editor follow it.
+Analyze's Model rows do not, since a Model save rebuilds the page and that
+completion wakes them. Repeating the same owner and recipient in one transaction sends one
 notice. A custom benchmark member add, drop or version repoint sends the same
-recipient-scoped wake even before the first Model group exists, and a member reorder that
+wakes even before the first Model group exists, and a member reorder that
 moves any member's place sends it too, so an open editor's choices read shows the new
 order. The rewrite sends nothing when it neither drops a member nor writes an ordinal; a
 drop sends the wake even when no survivor moves, and so does closing a gap a task deletion
 left, because that gap still moves a member's place. `_rewrite_members` notifies on a drop
 or on the row count of its one ordinal UPDATE. Share deletion and Edit-to-View downgrade
-name only the old recipient in the transaction that changes the grant. An open custom
+name only the old recipient in the transaction that changes the grant, and send no `benchmark_groups`. An open custom
 benchmark detail follows its viewer's recipient subject on every tab for View and Edit
 access. It rereads that account's exact benchmark detail key and refreshes its member list
 when the list is active. These reads run independently so a member read cannot delay
@@ -670,8 +709,8 @@ When a completed page changes, its Standard or Model reader lets earlier metadat
 settle before reading that page's summary and any open Model editor's choices again.
 A stored page that arrives before its summary has been read marks just that summary
 stale, so enabling the read fetches once instead of showing an older group list.
-Analyze's active Model rows query listens to the same definition subject as its summary
-and to the owner's leaderboard completion. Both can re-read the rows key, even if the
+Analyze's active Model rows query listens to the viewer's own definition subject, as its summary
+does, and to the owner's leaderboard completion. Both can re-read the rows key, even if the
 last page was settled. A completion during the definition read is carried into its next read.
 When custom SE Analyze uses REST for ownership, the one read follows the viewer's
 recipient definition subject and user_runs subject. Ready catch-up and changed subjects
@@ -843,7 +882,7 @@ who retains public read access sees the detail with their current permissions.
 If the view loses access, a later successful Retry starts without the previous
 drafts or confirmations. A transient read failure keeps them.
 
-A trial stream (`routers/trials.py`) holds no authorization cache and has no timer. It
+A trial stream (`routers/trials.py`) holds no authorization cache and has no authorization timer. It
 subscribes before its first read to two kinds of notice. Data notices arrive on
 `worker_wakes`: `live_relay:<job>:<trial>`, which the worker's event consumer sends on
 `ge_worker_queues` in the commit that acknowledges the bucket notification of a relay write
@@ -852,12 +891,23 @@ arrive on `command_wakes` under a key of the stream's own: it scopes them with `
 subjects its read right rests on (`trial_stream.trial_stream_subjects`: the viewer, the job and the
 retry lineage that can grant it, their run groups and benchmarks and tasks, or a draft and its base
 task), so a status change on another job wakes nothing. It authorizes at connect, when a hint or a
-LISTEN resync arrives, and before anything it sends. `AUTH_TABLES` also watches
+LISTEN resync arrives, and before anything it sends after a wait. Before each access check, both
+trial streams and the workflow session stream call `reauthenticate_stream`
+(`services/api/src/ge_api/services/trial_stream.py`) on the saved request headers (closing on
+refusal, user mismatch or `IdentityUnavailable`) and pass the returned principal to access checks,
+subject scoping, `_shipped_closing_events` and `_closing_failure`; the local trial stream also
+runs that check when its folder disappears after a wait before calling `_shipped_closing_events`
+or yielding `failed`. `AUTH_TABLES` also watches
 `custom_benchmarks.visibility` and `task_shares.can_edit` (migration `7b2e9c41a5d8`) so a publish
 or an editor demotion reaches an open stream. Leaving a billing organization, or being removed
-from it, names the account to its open streams too (migration `6d2f8b41c9e5`). A source with no trigger (campaign exposure,
-security approval) is caught by the check before the next delivery: an idle stream may outlive such
-a revocation but never sends after it. With LISTEN down, an idle stream authorizes once more and
+from it, names the account to its open streams too (migration `6d2f8b41c9e5`). While quiet,
+`TrialStreamWakes.keepalive` (`services/api/src/ge_api/services/trial_stream.py`) emits only
+`: heartbeat` every `HEARTBEAT_SECONDS` (15 s) with no database, storage, sign-in or directory read,
+stops on shutdown or `request.is_disconnected()`, and keeps the local watcher's `next_change` future
+intact across beats. A stream whose access or credential is revoked while quiet can continue
+emitting content-free heartbeats until the next wake checks sign-in and access; no new `step`,
+`state` or closing data frame is sent after a wait without a fresh check. With LISTEN down, an idle
+stream authorizes once more and
 closes (one that sees the loss right after a pass that authorized closes at once), and a new stream
 is refused with 503 before any read. Opening a stream loads the job row without its collections
 (`raiseload("*")`), because the resolve reads none and each one costs a statement; a model route
@@ -896,7 +946,11 @@ down). A disconnect also disqualifies streams spanning the gap from proving a co
 through `readable_subjects` and the `LIVE_KINDS` registry, sends `event: ready` with the
 subjects it kept, then one `data:` frame per batch of changed subjects. Operator and owner membership
 come from that registry, and `refresh_privileged_subjects` reauthenticates the copied request
-headers before ready and each changed batch or resync. One credential check runs at a time;
+headers before ready and each changed batch or resync. The same call checks a
+`benchmark_groups` subject (`guarded_subjects`) in a changed batch only, since the subscribe
+just checked it. The viewer's own notice for the same benchmark waits with it
+(`held_with_guarded`), so an owner sent both notices of one save re-reads once, and the
+batch's other public subjects go out at once. One credential check runs at a time;
 additional private wakes coalesce and are checked again before delivery.
 The returned account must match the original viewer, and subjects can only be removed from
 the initially admitted set. Revoked or expired credentials silently lose all subscriptions;
@@ -924,7 +978,8 @@ Revoked subjects and queued changes leave `LiveWakes` together. Each stream snap
 changed subjects, resync and shared-timer heartbeat intent separately. A private notice
 queued during account lookup may leave a stale wake after revocation, but only explicit
 heartbeat intent emits a heartbeat; pending public changes, resync and timer intent survive.
-Ordinary public-only streams and heartbeats perform no principal lookup after admission.
+Ordinary public-only streams and heartbeats perform no principal lookup after admission;
+a `guarded` change does one lookup for its own delivery.
 A route regression disables authentication after admission and verifies public ready,
 change and resync frames still arrive. A stream that loses
 all subjects stays open for opaque heartbeats. A public resync held back while the account
@@ -1007,6 +1062,11 @@ ask waits, and that ends it; a consumer with nothing failing wakes on either not
 other timer. The listing, display and compute-usage consumers still end a failure wait on any
 notice, as they did before, which is why the gateway sync wake ends its backoff.
 
+The same wake reaches `run_record_work` on control workers. A trace folder delete
+queues a `workflow` row in `gateway_call_work`, whose insert sends the notice.
+The worker drains these requests on startup and wake, keeping failed ones for the
+existing failure backoff and shared reconcile (STA-1207).
+
 The control worker's [Stripe usage consumer](../adrs/adr-0047-stripe-usage-meter-delivery.md)
 subscribes to `queue:stripe-usage` before its startup read. A metering close
 with an enrolled charge inserts a pending delivery and sends the notice in
@@ -1028,8 +1088,31 @@ being read. `useLiveReads` does the same for a list of
 queries (`useQueries`), one subscription and gate per query, so one query's change re-reads no
 other. Falsy subjects subscribe to nothing, which is how a
 query waits only while it is queued or running. Subscriptions added in one tick reopen the
-stream once, and the old stream stays open until the new one sends `ready`, so no change
-falls between them. `readUntil` serves the first pick and the Studio load form.
+stream once. When the new request shares subjects with the last ready set and the
+current stream has an id, an ordinary swap sends that id as `retire` on the same GET
+unless a dropped stream already requires recovery.
+The server requests retirement after subscribing. The new stream delivers
+immediately. The old one can still have a batch queued from before the swap, so the
+tab listens until its `end`. After `ready`, the tab accepts old frames only for
+subjects the replacement admitted. A quiet, completed drain adds no reads for unchanged subjects.
+A change heard on both streams can still cause another read.
+
+A further change opens a replacement even if the current stream has sent
+neither an id nor `ready`. In that case the tab cannot request retirement.
+At the next `ready` it re-reads the subjects shared with the last ready set
+that the new stream still hears. New subjects use the usual catch-up.
+A query that needs both gets one read for that `ready` event.
+
+At most two old streams overlap the current one. Each swap keeps its immediate
+predecessor and the active drain or earliest remaining listener. The tab remembers
+gaps from superseded drains until the next `ready`. If a retirement notice fails,
+the old stream can stay open until a later swap, resync, token handover or teardown.
+An old stream that fails after `ready` triggers an immediate read of its shared
+subjects that the replacement admitted. A drop before `ready` uses the usual
+reconnect recovery. Token renewal covers unfinished drains with a recovery read
+when the handover finishes.
+
+`readUntil` serves the first pick and the Studio load form.
 It has its own deadline and no timer re-read. The first pick and the Studio
 load form's progress follow run one read at a time (`oneAtATime`): a change that lands
 mid-read asks for one more read after it, so an older reply never lands after a newer one.
@@ -1127,6 +1210,14 @@ delivery waits for the next change. Analyze subscribes both with
 the summary, so one ready releases both. A Standard tab with no group named
 subscribes its page after the summary answers and waits for a second ready. See
 [ADR-0049](../adrs/adr-0049-leaderboard-first-read.md).
+
+Run scores uses the same wait for `scores` and `user_runs:<viewer>` together. A task's
+graded runs do not wait: imports arrive with that read since 2026-12-22 (STA-1077).
+`LiveEvents.whenSubjectsSettle` keeps the first read pending while the tab
+is visible, the stream has not dropped and either subject still awaits the
+current stream, a scheduled replacement or a handover. A ready frame that
+omits a subject releases the wait. If a later frame admits it, the ordinary
+catch-up repeats the affected read. Both subjects share one deadline.
 
 A direct task-share change can leave a group or trial control visible until its next
 read (STA-885). While an observed refresh is pending, the protected actions retire

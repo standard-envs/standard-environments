@@ -166,6 +166,8 @@ from ge_api.db.tables.custom_benchmarks import (
 from ge_api.db.tables.dataset_pipelines import (
     DatasetPipelineDefinition,
     DatasetPipelineRun,
+    DatasetUploadObject,
+    DatasetUploadRun,
 )
 from ge_api.db.tables.dataset_private_apps import (
     CanonicalDatasetPrivateComponent,
@@ -233,6 +235,7 @@ from ge_api.db.tables.harbor import (
     TrialKey,
     TrialMetricProjection,
     TrialReward,
+    TrialTeamMember,
     TrialTranscriptProjection,
 )
 from ge_api.db.tables.harness_catalog import HarnessCatalogRow
@@ -284,7 +287,10 @@ from ge_api.db.tables.jobs import (
     JobProviderPhase,
     JobSandboxGpu,
     JobSandboxImage,
+    JobSeatCredential,
     JobSubmission,
+    JobTeamLineup,
+    JobTeamSeat,
     RunnerHandle,
 )
 from ge_api.db.tables.leaderboard_groups import LeaderboardGroup
@@ -348,6 +354,7 @@ from ge_api.db.tables.run_groups import (
     RunGroupTarget,
     RunGroupTask,
     RunGroupTaskRevision,
+    RunGroupTeamTargetSeat,
 )
 from ge_api.db.tables.run_list_rows import (
     RunListAsk,
@@ -399,6 +406,8 @@ from ge_api.db.tables.traces import (
     TraceGroup,
     TraceGroupStatus,
     TraceLane,
+    TraceRun,
+    TraceSession,
     TraceSource,
 )
 from ge_api.db.tables.trial_records import (
@@ -574,6 +583,8 @@ __all__ = [
     "DatasetPrivateAppTool",
     "DatasetPipelineDefinition",
     "DatasetPipelineRun",
+    "DatasetUploadObject",
+    "DatasetUploadRun",
     "DraftRevision",
     "DraftRevisionRun",
     "DraftRevisionGateResult",
@@ -645,7 +656,10 @@ __all__ = [
     "RunnerContractCheck",
     "RunnerPreparationPolicy",
     "JobSandboxImage",
+    "JobSeatCredential",
     "JobSubmission",
+    "JobTeamLineup",
+    "JobTeamSeat",
     "LeaderboardGroup",
     "LeaderboardTaskTotals",
     "LeaderboardTotalsAudience",
@@ -694,6 +708,7 @@ __all__ = [
     "RunGroupTarget",
     "RunGroupTask",
     "RunGroupTaskRevision",
+    "RunGroupTeamTargetSeat",
     "RunListAsk",
     "RunListKey",
     "RunListPart",
@@ -768,6 +783,8 @@ __all__ = [
     "TraceGroup",
     "TraceGroupStatus",
     "TraceLane",
+    "TraceRun",
+    "TraceSession",
     "TraceSource",
     "Trial",
     "TrialAnalysis",
@@ -779,6 +796,7 @@ __all__ = [
     "TrialRecordText",
     "TrialStep",
     "TrialReward",
+    "TrialTeamMember",
     "TrialTranscriptProjection",
     "HarnessRegistrySnapshot",
     "User",

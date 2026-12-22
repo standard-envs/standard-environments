@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { buildExport, csvCell, EXECUTION_COLUMNS, EXPORT_COLUMN_VERSION } from "./analysis-export";
 import { configurationKey, type ExecutionMetrics } from "./observability";
+import { snapshotReport } from "./run-observability";
 import { fetchRunObservability } from "./test-support/run-observability";
 
 const GROUP = "99999999-9999-4999-8999-999999999999";
@@ -103,10 +104,94 @@ it("splits system failures from the agent's and marks originals, then summarizes
   // The capacity failure is counted but left out of the rates; the one scored run misses the pass line of 1.
   expect(tasks.map((t) => [t.task_id, t.runs, t.passes, t.system_failures, t.mean_reward])).toEqual([[FAILED_TASK, "0", "0", "1", ""], [TASK, "1", "0", "0", "0.2222"]]);
   expect(configurations).toHaveLength(1);
-  expect(configurations[0]).toMatchObject({ runs: "1", rounds: "1", pass_rate_mean: "0", reward_mean: "0.2222", reward_ci_low: "", system_failures: "1", agent_failures: "0" });
+  expect(configurations[0]).toMatchObject({ runs: "1", rounds: "1", pass_rate_mean: "0", reward_mean: "0.2222", reward_round_mean: "0.2222", reward_round_ci_low: "", system_failures: "1", agent_failures: "0" });
   expect(comparisons).toEqual([]);
   expect(manifest.statistics.pass_line).toBe(1);
   expect(Object.keys(manifest.files)).toEqual(expect.arrayContaining(["summary_tasks.csv", "summary_configurations.csv", "comparisons.csv", "judge_consistency.csv"]));
+});
+
+it("leaves a grading failure out of the summary files and counts it in its own column", async () => {
+  const { executions, tasks, configurations, manifest } = await exported(false, { attempt_outcome: "failed", failure_class: "grader", reward: null, criterion_results: [],
+    rewards: [{ dimension: "reward", value: null, status: "errored", error: "agent_failed" }] });
+  expect([executions[1].status, executions[1].failure_class]).toEqual(["failed", "grader"]);
+  expect(tasks.map((t) => [t.task_id, t.runs, t.mean_reward, t.agent_failures, t.system_failures, t.grading_failures])).toEqual([[FAILED_TASK, "0", "", "0", "1", "0"], [TASK, "0", "", "0", "0", "1"]]);
+  expect(configurations[0]).toMatchObject({ runs: "0", pass_rate_mean: "", reward_mean: "", agent_failures: "0", system_failures: "1", grading_failures: "1" });
+  // `failure_class` no longer means the billing class, a regrade counts and the means cover every task, so a reader can tell the files apart.
+  expect(manifest.column_version).toBe(4);
+});
+
+it("gives each mean over every task apart from the round figures, which stay empty when few tasks ran in every round", async () => {
+  const { report } = await exported();
+  const original = report.executions.find((e) => e.trial_id === TRIAL)!;
+  /** A model's listed trial on a task; a trial set carries no lineage, so its start minute orders it. */
+  const row = (model: string, task: string, minute: number, reward: number) => ({ ...original, execution_id: `${model}-${task}-${minute}`, trial_id: `${model}-${task}-${minute}`, task_id: task, reward, rewards: { reward }, model,
+    requested: { ...original.requested, model }, lineage: undefined, started_at: `2026-10-13T00:0${minute}:00Z` });
+  // On each side a ran twice while b and c ran once, so one task of three is in every round.
+  const executions = [row("sonnet", "a", 0, 0), row("sonnet", "a", 1, 0), row("sonnet", "b", 0, 1), row("sonnet", "c", 0, 1),
+    row("opus", "a", 0, 1), row("opus", "a", 1, 0), row("opus", "b", 0, 1), row("opus", "c", 0, 0.5)];
+  const files = buildExport([{ ...report, executions }], { exportedAt: "2026-10-14T12:00:00.000Z", runIds: [GROUP], filter: "", includeCriterionText: false, passLine: 1 });
+  /** The named CSV file's header and first row. */
+  const first = (name: string) => { const [head, cells] = parse(files.find((f) => f.name === name)!.content); return head.map((h, i) => [h, cells[i]]); };
+  /** Empty cells under these column names. */
+  const empty = (...names: string[]) => names.map((name) => [name, ""]);
+  expect(first("summary_configurations.csv").slice(1, 18)).toEqual([["tasks", "3"], ["scored_tasks", "3"], ["runs", "4"], ["rounds", "2"], ["round_tasks", "1"],
+    ["pass_rate_mean", String(2 / 3)], ["reward_mean", String(2 / 3)],
+    ...empty(...["pass_rate", "reward"].flatMap((figure) => ["mean", "sd", "se", "ci_low", "ci_high"].map((part) => `${figure}_round_${part}`)))]);
+  expect(first("comparisons.csv").slice(2)).toEqual([["shared_tasks", "3"], ["round_tasks", "1"], ["pass_rate_delta", String((0.5 - 1) / 3)], ["reward_delta", "0"],
+    ...empty(...["pass_rate", "reward"].flatMap((figure) => ["delta", "se", "df", "ci_low", "ci_high", "excludes_zero"].map((part) => `${figure}_round_${part}`)))]);
+});
+
+it("counts a run by its listed regrade in the task, configuration and comparison files", async () => {
+  const { report } = await exported();
+  const original = report.executions.find((e) => e.trial_id === TRIAL)!;
+  /** A listed trial, as a board's trial set projects it: no lineage, and the trial's own id. */
+  const row = (id: string, reward: number, detail: object = {}, model = original.model) => ({ ...original, execution_id: id, trial_id: id, reward, rewards: { reward }, model,
+    requested: { ...original.requested, model }, lineage: undefined, detail: { ...original.detail!, ...detail } });
+  // The board lists the regrade and not the original it replaced, beside another configuration's run.
+  const executions = [row("regrade", 1, { graded_trial_of: TRIAL, grading_purpose: "replace" }), row("other", 0.5, {}, "gpt-5.4")];
+  const files = buildExport([{ ...report, executions }], { exportedAt: "2026-10-14T12:00:00.000Z", runIds: [GROUP], filter: "", includeCriterionText: false, passLine: 1 });
+  /** The named CSV file's rows, keyed by its header. */
+  const table = (name: string) => { const [head, ...rows] = parse(files.find((f) => f.name === name)!.content); return rows.map((r) => Object.fromEntries(head.map((h, i) => [h, r[i]]))); };
+  expect(table("executions.csv").map((r) => [r.trial_id, r.grading_kind, r.reward])).toEqual([["regrade", "regrade", "1"], ["other", "original", "0.5"]]);
+  expect(table("summary_tasks.csv").map((r) => [r.runs, r.mean_reward, r.regrades])).toEqual([["1", "1", "1"], ["1", "0.5", "0"]]);
+  expect(table("summary_configurations.csv").map((r) => [r.runs, r.reward_mean, r.regrades])).toEqual([["1", "1", "1"], ["1", "0.5", "0"]]);
+  expect(table("comparisons.csv").map((r) => [r.shared_tasks, r.reward_delta])).toEqual([["1", "-0.5"]]);
+});
+
+it.each([
+  ["the board's order", true, Math.SQRT1_2], ["its own start when the API sends no order", false, Math.SQRT1_2 / 3],
+])("places a trial set's attempts in rounds by %s", async (_, ordered, spread) => {
+  // Three tasks ran twice, 1 then 0. The first attempt of one is listed by a regrade and of another by a retry, both later than every second attempt.
+  const attempts = [["a1", 1, "09"], ["a2", 0, "05"], ["b1", 1, "10"], ["b2", 0, "06"], ["c1", 1, "00"], ["c2", 0, "07"]] as const;
+  /** A UUID ending in these two hex digits. */
+  const uuid = (end: string) => `22222222-2222-4222-8222-2222222222${end}`;
+  const snapshot = { group: null, lineage: [], projections: {}, tasks: {},
+    jobs: Object.fromEntries(attempts.map(([id]) => [uuid(`${id[1]}${id[0]}`), { trial_ids: [uuid(id)], status: "succeeded", environment: "gcpbatch", ...(id === "a1" ? { graded_trial_of: TRIAL, grading_purpose: "replace" } : {}) }])),
+    trials: Object.fromEntries(attempts.map(([id, reward, hour]) => [uuid(id), { ...trial, trial_id: uuid(id), job_id: uuid(`${id[1]}${id[0]}`), task_id: uuid(`${id[0]}0`), reward, started_at: `2026-10-13T${hour}:00:00Z`,
+      rewards: [{ dimension: "reward", value: reward, status: "scored", error: null }], harbor_payload: {} }])),
+    ...(ordered ? { sample_order: ["c1", "a1", "b1", "a2", "b2", "c2"].map(uuid) } : {}) };
+  const files = buildExport([await snapshotReport(snapshot, GROUP, "round", new AbortController().signal)], { exportedAt: "2026-10-14T12:00:00.000Z", runIds: [], filter: "", includeCriterionText: false, passLine: 1 });
+  const [head, ...rows] = parse(files.find((f) => f.name === "summary_configurations.csv")!.content);
+  expect(rows).toHaveLength(1);
+  const [runs, rounds, average, sd] = ["runs", "rounds", "reward_mean", "reward_round_sd"].map((name) => Number(rows[0][head.indexOf(name)]));
+  expect([runs, rounds, average, sd]).toEqual([6, 2, 0.5, expect.closeTo(spread)]);
+});
+
+it("keeps the rounds of two board rows apart when they share a configuration", async () => {
+  /** One row's answer: its two tasks ran twice at this reward, listed in this order; `row` keeps its ids its own. */
+  const answer = (row: string, reward: number, order: string[]) => {
+    /** A UUID of this row ending in these two hex digits. */
+    const uuid = (end: string) => `22222222-2222-4222-8222-22222222${row}${end}`;
+    return snapshotReport({ group: null, lineage: [], projections: {}, tasks: {}, jobs: {}, sample_order: order.map(uuid),
+      trials: Object.fromEntries(order.map((id) => [uuid(id), { ...trial, trial_id: uuid(id), task_id: `22222222-2222-4222-8222-2222222222${id[0]}0`, reward,
+        rewards: [{ dimension: "reward", value: reward, status: "scored", error: null }], harbor_payload: {} }])) }, `row:${row}`, "round", new AbortController().signal);
+  };
+  const reports = [await answer("01", 1, ["a1", "a2", "b1", "b2"]), await answer("02", 0, ["b1", "b2", "a1", "a2"])];
+  const files = buildExport(reports, { exportedAt: "2026-10-14T12:00:00.000Z", runIds: [], filter: "", includeCriterionText: false, passLine: 1 });
+  const [head, ...rows] = parse(files.find((f) => f.name === "summary_configurations.csv")!.content);
+  expect(rows).toHaveLength(1);
+  // Rounds that mixed the two rows would each average 0.5, a spread of 0.
+  expect(["runs", "rounds", "reward_mean", "reward_round_sd"].map((name) => Number(rows[0][head.indexOf(name)]))).toEqual([8, 4, 0.5, expect.closeTo(Math.sqrt(1 / 3))]);
 });
 
 it("executions.csv has one row per execution, a failed launch slot included, with configuration cells from the requested target", async () => {

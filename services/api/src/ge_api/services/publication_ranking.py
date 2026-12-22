@@ -215,7 +215,8 @@ async def refresh_publication_run_counts(
         return 0
 
     ordered_ids = sorted(target_ids)
-    # Lock only affected publication rows in deterministic order to avoid deadlocks.
+    # Lock only affected publication rows in deterministic order to avoid deadlocks, and
+    # FOR NO KEY UPDATE, so the foreign-key check of a rebuild's header write passes.
     locked = list(
         (
             await session.scalars(
@@ -225,7 +226,7 @@ async def refresh_publication_run_counts(
                     == sa.any_(uuid_array(ordered_ids))
                 )
                 .order_by(CanonicalDatasetPublication.dataset_id.asc())
-                .with_for_update()
+                .with_for_update(key_share=True)
             )
         ).all()
     )

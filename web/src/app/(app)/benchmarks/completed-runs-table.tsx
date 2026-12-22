@@ -4,7 +4,7 @@ import { Fragment, useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { frozenValuesLabel } from "@/lib/leaderboard-format";
 import { configurationModelLabel } from "@/lib/self-hosted";
-import { retainedCostLabel, retainedRunTokenCounts, type RetainedMetrics } from "@/lib/retained-metrics";
+import { retainedRunTokenCounts, type RetainedMetrics } from "@/lib/retained-metrics";
 import { RowLink } from "@/components/ui/row-link";
 import { OrgSlot, rawTitle } from "@/components/task-label";
 import { usePersonNames } from "@/data/person-names-hooks";
@@ -13,6 +13,8 @@ import { taskPageHref } from "@/lib/task-links";
 import {
   configurationTotalKey,
   displayRunModels,
+  importedComparison,
+  importedFromWire,
   type ConfigurationTotal,
   type EvaluationConfiguration,
   type Run,
@@ -20,6 +22,7 @@ import {
 } from "@/data/runs-client";
 import { formatDuration, formatViewerTimestamp } from "@/lib/utils";
 import { skillOverlayName } from "@/data/run-skill-overlay";
+import { ImportedLabel, importedPoints, runCostLabel } from "@/components/imported-run";
 import { PreferenceOrReward } from "@/components/preference-or-reward";
 import { PreferenceVotesRow } from "@/components/preference-votes";
 import { combinedPreference, soleTrialId } from "@/lib/human-preference";
@@ -189,23 +192,30 @@ function bestLoadedTrial(members: readonly Run[]): { id: string; reward: number 
   return best;
 }
 
+/** The digest a run is totalled under: its one proven configuration, or its import's comparison. */
+function runDigest(run: Run): string | null {
+  const configs = run.evaluationConfigurations ?? [];
+  return configs.length === 1 && !run.evaluationConfigurationUnresolvedCount ? configs[0].digest : importedComparison(run);
+}
+
 /** The server's total for a group of one configuration, under the key it uses. */
 function groupTotal(members: readonly Run[], totals: ReadonlyMap<string, ConfigurationTotal> | undefined) {
   const run = members[0];
-  const configs = run.evaluationConfigurations ?? [];
-  return run.taskId && configs.length === 1 && !run.evaluationConfigurationUnresolvedCount
-    ? totals?.get(configurationTotalKey(run.taskId, configs[0].digest)) : undefined;
+  const digest = runDigest(run);
+  return run.taskId && digest ? totals?.get(configurationTotalKey(run.taskId, digest)) : undefined;
 }
 
 /** Combine only proven matching configurations of the same task version. */
 function completedRunGroups(runs: readonly Run[], enabled: boolean): [string, Run[]][] {
   const groups = new Map<string, Run[]>();
   for (const run of runs) {
-    const configs = run.evaluationConfigurations ?? [];
     // The public digest is the configuration the server totals: it carries skill content,
     // frozen sampling and the continuation class, so rows and totals share one identity.
-    const key = enabled && run.taskId && run.taskVersion !== null && configs.length === 1 && !run.evaluationConfigurationUnresolvedCount
-      ? JSON.stringify([run.taskId, run.taskVersion, configs[0].digest])
+    // Review finding shown invalid: no versionless import needs the executed digest here. The importer
+    // compares only an import with a version (`comparable` in task_history.py), so its `comparison` is null.
+    const digest = runDigest(run);
+    const key = enabled && run.taskId && run.taskVersion !== null && digest
+      ? JSON.stringify([run.taskId, run.taskVersion, digest])
       : run.jobId;
     const group = groups.get(key) ?? [];
     group.push(run);
@@ -333,7 +343,12 @@ export function CompletedRunsTable({
             // Only a best trial still being read is loading; a loaded run's missing entry is not recorded.
             const bestLoading = bestId !== null && !evidence && !(bestId in details.summaries)
               && (!bestOwner || Boolean(bestOwner.trialSummariesDeferred));
+            // A group row shows its best attempt's points, from its summary while its run is not loaded;
+            // a label is about one attempt, so it stays on that trial's row.
+            const bestImport = bestOwner ? bestOwner.imported : importedFromWire(evidence?.imported);
+            const imported = !grouped ? first.imported : bestImport && { ...bestImport, label: null };
             const bestUsage = {
+              imported,
               retainedMetrics: evidence?.retained_metrics ?? null, costUsd: evidence?.cost_usd ?? null,
               inputTokens: evidence?.n_input_tokens, cachedTokens: evidence?.n_cache_tokens, outputTokens: evidence?.n_output_tokens,
             };
@@ -341,9 +356,11 @@ export function CompletedRunsTable({
             const run = grouped ? { ...first, skillOverlay: undefined, modelLoadSettings: undefined, modelParallelSlots: undefined,
               humanPreference: count === trialIds.length ? combinedPreference(members.map((member) => member.humanPreference)) : undefined, trialIds,
               trialRewards: Object.assign({}, ...members.map((member) => member.trialRewards)),
-              reward: bestReward } : { ...first, reward: bestReward ?? first.reward };
+              imported, reward: bestReward } : { ...first, reward: bestReward ?? first.reward };
             // A configuration row sums its runs' votes; each run's own votes open on its row.
             const voteTrialId = grouped ? null : soleTrialId(run.trialIds);
+            // A regraded import lists no trial of its own any more, and still opens the one it has.
+            const openTrialId = trialIds.length === 1 ? trialIds[0] : trialIds.length === 0 ? first.imported?.trialId : undefined;
             const expandable = count > 1 || expanded.has(groupKey);
             // Review: keep the trial projection beside the single shared column renderer.
             // A one-use wrapper would add indirection without changing the tested column contract.
@@ -355,7 +372,7 @@ export function CompletedRunsTable({
                 ...owner, reward: evidence ? owner.trialRewards?.[trialId] ?? null : null,
                 humanPreference: soleTrialId(owner.trialIds) === trialId ? owner.humanPreference : undefined,
                 startedAt: evidence?.started_at ?? null, finishedAt: evidence?.finished_at ?? null,
-                model: evidence?.model ?? null, agent: evidence ? `${evidence.agent}${evidence.agent_version ? ` ${evidence.agent_version}` : ""}` : null,
+                model: owner.imported ? owner.model : evidence?.model ?? null, agent: evidence ? `${evidence.agent}${evidence.agent_version ? ` ${evidence.agent_version}` : ""}` : null,
                 reasoningEfforts: evidence?.reasoning_efforts ?? [],
                 costUsd: evidence?.cost_usd ?? null, retainedMetrics: evidence?.retained_metrics ?? null,
                 inputTokens: evidence?.n_input_tokens, cachedTokens: evidence?.n_cache_tokens, outputTokens: evidence?.n_output_tokens,
@@ -369,7 +386,8 @@ export function CompletedRunsTable({
               // Review: missing best-trial evidence stays unknown; job totals cannot attribute usage to a trial.
               const usage = !child && (trialIds.length > 0 || bestId !== null) ? bestUsage : row;
               const grades = gradeCounts[child ? trialId : !grouped && trialIds.length === 1 ? trialIds[0] : ""];
-              const costTitle = [retainedCostLabel(usage.costUsd, usage.retainedMetrics), usage.retainedMetrics?.pricing_basis].filter(Boolean).join(" — ");
+              const costTitle = [runCostLabel(usage), usage.retainedMetrics?.pricing_basis].filter(Boolean).join(" — ");
+              const missingVersion = row.imported ? "Version unknown" : "—";
               const date = child ? row.startedAt : row.startedAt ?? row.submittedAt;
               const runtime = elapsedLabel(row.startedAt, row.finishedAt);
               const queued = child ? null : elapsedLabel(row.submittedAt, row.startedAt);
@@ -394,7 +412,8 @@ export function CompletedRunsTable({
                 ) : null}
                 {showVersion ? (
                   <td className="whitespace-nowrap px-3 py-2">
-                    {row.taskVersion === null ? "—" : `v${row.taskVersion}`}
+                    {row.taskVersion !== null ? `v${row.taskVersion}`
+                      : row.imported?.executed ? <span title={row.imported.executed}>{row.imported.executed.slice(7, 15)}</span> : missingVersion}
                   </td>
                 ) : null}
                 <td className="whitespace-nowrap px-3 py-2">
@@ -416,7 +435,7 @@ export function CompletedRunsTable({
                 </td>
                 <td className="px-3 py-2 text-muted">{child ? row.reasoningEfforts?.map((effort) => effortLabel(effort, row)).join(" + ") || "—" : runReasoningLabel(row)}</td>
                 <td className="px-3 py-2 text-ok"><PreferenceOrReward preference={row.humanPreference} trialId={votesTrial} reward={row.reward}
-                  votes={votesTrial ? { shown: votesShown.has(votesKey), onToggle: () => toggleVotes(votesKey) } : undefined}>{row.reward?.toFixed(2) ?? "—"}</PreferenceOrReward>{grades && grades > 1 ? <span className="text-muted"> · {grades} grades</span> : null}</td>
+                  votes={votesTrial ? { shown: votesShown.has(votesKey), onToggle: () => toggleVotes(votesKey) } : undefined}>{row.imported ? row.status === "failed" ? "error" : importedPoints(row.imported) : row.reward?.toFixed(2) ?? "—"}</PreferenceOrReward><ImportedLabel imported={row.imported} />{grades && grades > 1 ? <span className="text-muted"> · {grades} grades</span> : null}</td>
                 {child
                   ? ks.length > 0 ? <td className="px-3 py-2" colSpan={ks.length}>—</td> : null
                   : ks.map((k) => <td key={k} className="px-3 py-2" title="Solved runs (reward 1.0, or the dataset's pass measure) over every graded run of this configuration you may see.">
@@ -441,15 +460,15 @@ export function CompletedRunsTable({
                 </td>
                 <td className="px-3 py-2">
                   {!child && (trialIds.length > 0 || bestId !== null) ? <>
-                    {bestLoading ? <span>{details.error ? "Usage not loaded" : "Loading usage…"}</span> : <span title={costTitle}>{retainedCostLabel(bestUsage.costUsd, bestUsage.retainedMetrics, "Not recorded", false)}</span>}
-                  </> : <span title={costTitle}>{retainedCostLabel(row.costUsd, row.retainedMetrics, "Not recorded", false)}</span>}
+                    {bestLoading ? <span>{details.error ? "Usage not loaded" : "Loading usage…"}</span> : <span title={costTitle}>{runCostLabel(bestUsage, "Not recorded", false)}</span>}
+                  </> : <span title={costTitle}>{runCostLabel(row, "Not recorded", false)}</span>}
                 </td>
                 <td className="px-3 py-2">
                   {child ? <div className="flex flex-col items-start gap-1">
                       {detailsState === "available" ? <RowLink href={`/trials/${trialId}`} className="whitespace-nowrap underline">View trial {index}</RowLink> : <span className="text-faint">{detailsState === "unavailable" ? "Trial details unavailable" : details.error ? "Trial details not loaded" : "Loading trial details…"}</span>}
                       {grouped && firstTrialByJob.get(row.jobId) === trialId ? <RunDeleteMenu run={trials.get(trialId)!} /> : null}
                     </div> : <div className="flex flex-col items-start gap-1">
-                      {trialIds.length === 1 && trialIds[0] ? <RowLink href={`/trials/${trialIds[0]}`} className="whitespace-nowrap underline">View run</RowLink> : null}
+                      {openTrialId ? <RowLink href={`/trials/${openTrialId}`} className="whitespace-nowrap underline">View run</RowLink> : null}
                       {!grouped ? <RunDeleteMenu run={first} /> : null}
                     </div>}
                 </td>

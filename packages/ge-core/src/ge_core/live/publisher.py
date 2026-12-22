@@ -13,11 +13,16 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID
 
+from ge_cli_core.codex_projection import LIVE_PAUSED
 from ge_cli_core.harbor.reward_errors import JUDGE_KINDS
 from ge_cli_core.harbor.task_instruction import resolve_instruction_path
+from ge_cli_core.native_projection_registry import (
+    LiveSource,
+    agent_log_name,
+    live_profile_for,
+)
 from ge_cli_core.scrubber import scrub as shape_scrub
 from ge_cli_core.scrubber import scrub_structure
-from ge_core.codex_projection import LIVE_PAUSED
 from ge_core.live.cost import estimate_live_cost
 from ge_core.live.native_tail import (
     MAX_RAW_BYTES_PER_POLL,
@@ -46,11 +51,6 @@ from ge_core.live_trajectory import (
     remove_tail_cursor,
     write_authoritative,
     write_meta,
-)
-from ge_core.native_projection_registry import (
-    LiveSource,
-    agent_log_name,
-    live_profile_for,
 )
 
 Scrub = Callable[[str], str]

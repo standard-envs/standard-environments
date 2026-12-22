@@ -46,11 +46,18 @@ from ge_api.services.dataset_catalog import (
     load_catalog_snapshot,
 )
 from ge_api.services.dataset_license import LICENSE_EVIDENCE_FILENAMES
-from ge_api.services.dataset_pipelines import replace_catalog_snapshot
+from ge_api.services.dataset_pipelines import (
+    PipelineBlocked,
+    PipelineRunNotFound,
+    replace_catalog_snapshot,
+    resume_run,
+)
 from ge_api.services.dataset_source_metadata import (
     resolve_source_metadata,
     source_upstream_url,
 )
+from ge_api.services.dataset_transfers import DeferredUploads
+from ge_api.services.dataset_upload_inventory import RETRY_DELAY, InventoryUnavailable
 from ge_api.services.harbor_dataset_curate import (
     CuratedEnvelope,
     CurationRefused,
@@ -66,13 +73,14 @@ from ge_api.services.harbor_dataset_import import (
 )
 from ge_api.services.harbor_dataset_publish import (
     PostgresDatasetPublisher,
-    read_import_attempts,
+    read_run_publication_id,
 )
 from ge_api.services.mcp_catalog import sync_catalog
 from ge_api.services.owner_key_spend import (
     OWNER_KEYS_SPEND_REFUSAL,
     may_spend_owner_keys,
 )
+from ge_api.services.temporal_control import TemporalDatasetWorkflowClient
 from ge_api.settings import ApiSettings, get_api_settings
 from ge_core.adapters.factory import build_object_storage
 from ge_core.adapters.openrouter_taxonomy import (
@@ -87,6 +95,7 @@ from ge_core.dataset_pipeline import (
     DatasetPipelineDefinition as DatasetPipelineContract,
 )
 from ge_core.ports.identity import Principal
+from ge_core.ports.storage import InventoryStorage
 from ge_core.ports.taxonomy_classifier import TaxonomyClassifier
 from ge_core.publish_progress import end_pass, label_run, record_run, start_pass
 from ge_core.task_taxonomy import parse_subscription_routes
@@ -611,7 +620,10 @@ class DatasetActivities:
             source_root=_contained(self._settings.dataset_catalog_root, dataset_root),
             source_tasks_path=source_tasks_path,
             envelope_root=_contained(
-                self._settings.dataset_envelope_root, PurePosixPath(request.run_id)
+                self._settings.dataset_envelope_root,
+                PurePosixPath(
+                    str(getattr(run, "envelope_run_id", None) or request.run_id)
+                ),
             ),
             taxonomy_cache_root=_contained(
                 self._settings.dataset_envelope_root, PurePosixPath(CACHE_DIRNAME)
@@ -1192,6 +1204,17 @@ class DatasetActivities:
                 role=user.role,
                 display_name=user.display_name,
             )
+            if not replay and context.run.publication_dataset_id is not None:
+                linked = await read_run_publication_id(
+                    session, UUID(run_id), expected_digest
+                )
+                if linked != context.run.publication_dataset_id:
+                    raise ApplicationError(
+                        "publication_link_mismatch",
+                        type="publication_link_mismatch",
+                        non_retryable=True,
+                    )
+                return PublishResult(status="duplicate", dataset_id=str(linked))
         storage = build_object_storage(get_settings())
         publisher = PostgresDatasetPublisher(
             principal=principal,
@@ -1223,6 +1246,7 @@ class DatasetActivities:
             run=context.run,
             replay=replay,
         )
+        use_predecessor = getattr(self._settings, "dataset_reuse_predecessor", False)
         importer = HarborDatasetImporter(
             principal=principal,
             reader=LocalManifestReader(),
@@ -1233,8 +1257,10 @@ class DatasetActivities:
                 functools.partial(
                     predecessor.prepare_reuse,
                     taxonomy_required=taxonomy_report is not None,
+                    use_predecessor=use_predecessor,
                 )
-                if getattr(self._settings, "dataset_reuse_predecessor", False)
+                if use_predecessor
+                or (not replay and isinstance(storage, InventoryStorage))
                 else None
             ),
         )
@@ -1249,8 +1275,9 @@ class DatasetActivities:
                 await publisher.record_terminal(report)
             raise _publication_failure(report)
         async with session_scope(self._settings) as session:
-            attempts = await read_import_attempts(session, report.manifest_digest)
-        dataset_id = attempts[-1].dataset_id if attempts else None
+            dataset_id = await read_run_publication_id(
+                session, UUID(run_id), expected_digest
+            )
         if dataset_id is None:
             raise ApplicationError("publication_missing", type="publication_missing")
         publication_status = cast(Literal["accepted", "duplicate"], report.status)
@@ -1260,39 +1287,50 @@ class DatasetActivities:
     @_pulsed
     async def publish(self, request: DatasetWorkflowInput) -> PublishResult:
         context = await self._context(request)
-        await self._update(request.run_id, stage="publish")
-        with record_run(request.run_id) as elapsed:
-            result = await self._publish_once(context, request.run_id)
-        dataset_id = UUID(result.dataset_id)
-        if (upload_seconds := elapsed.get("object_upload")) is None:
-            await self._update(request.run_id, publication_dataset_id=dataset_id)
-        else:
+        if request.resume is not None:
+            if (
+                context.run.resume_of is None
+                or context.run.manifest_digest != request.resume["manifest_digest"]
+                or context.run.task_total != request.resume["task_total"]
+            ):
+                raise ApplicationError("resume_identity_mismatch", non_retryable=True)
             await self._update(
                 request.run_id,
-                publication_dataset_id=dataset_id,
-                upload_seconds=upload_seconds,
+                stage="publish",
+                status="running",
+                preserve_cancel_requested=True,
+                started_at=context.run.started_at or datetime.now(UTC),
             )
+        else:
+            await self._update(request.run_id, stage="publish")
+        with record_run(request.run_id) as elapsed:
+            try:
+                result = await self._publish_once(context, request.run_id)
+            except (DeferredUploads, InventoryUnavailable) as exc:
+                raise ApplicationError(
+                    str(exc),
+                    type="dataset_upload_deferred",
+                    next_retry_delay=RETRY_DELAY,
+                ) from exc
+        if (upload_seconds := elapsed.get("object_upload")) is not None:
+            await self._update(request.run_id, upload_seconds=upload_seconds)
         return result
 
     @activity.defn(name="dataset_verify")
     async def verify(self, request: DatasetWorkflowInput) -> None:
         context = await self._context(request)
         async with session_scope(self._settings) as session:
+            # A license update keeps the publication's original digest. Old runs
+            # without a committed link still verify by their original manifest.
+            dataset_id = context.run.publication_dataset_id
             publication = await session.scalar(
                 sa.select(CanonicalDatasetPublication).where(
-                    CanonicalDatasetPublication.manifest_digest
+                    CanonicalDatasetPublication.dataset_id == dataset_id
+                    if dataset_id is not None
+                    else CanonicalDatasetPublication.manifest_digest
                     == context.run.manifest_digest
                 )
             )
-            if publication is None and context.run.publication_dataset_id is not None:
-                # A licence-only update keeps the row's first manifest digest (134),
-                # so the dataset id the publish stage recorded names the row.
-                publication = await session.scalar(
-                    sa.select(CanonicalDatasetPublication).where(
-                        CanonicalDatasetPublication.dataset_id
-                        == context.run.publication_dataset_id
-                    )
-                )
             if publication is None:
                 raise ApplicationError(
                     "publication_missing", type="publication_missing"
@@ -1344,13 +1382,41 @@ class DatasetActivities:
 
     @activity.defn(name="dataset_mark_failed")
     async def mark_failed(self, request: DatasetFailureInput) -> None:
+        retry_at = None
+        if request.retry_at is not None:
+            retry_at = sa.case(
+                (
+                    DatasetPipelineRun.status != "cancel_requested",
+                    datetime.fromtimestamp(request.retry_at, UTC),
+                ),
+            )
         await self._update(
             request.run_id,
             status="failed",
             error_code=request.error_code,
             error_detail=request.error_detail,
             finished_at=datetime.now(UTC),
+            retry_at=retry_at,
         )
+
+    @activity.defn(name="dataset_resume_upload")
+    async def resume_upload(self, run_id: str) -> None:
+        """Recheck the durable request after the timer fires or a reply is lost."""
+        client = TemporalDatasetWorkflowClient(get_settings().temporal)
+        async with session_scope(self._settings) as session:
+            try:
+                await resume_run(
+                    session, client, run_id=UUID(run_id), requested_by=None
+                )
+            except (PipelineBlocked, PipelineRunNotFound):
+                await session.execute(
+                    sa.update(DatasetPipelineRun)
+                    .where(
+                        DatasetPipelineRun.run_id == UUID(run_id),
+                        DatasetPipelineRun.retry_at.is_not(None),
+                    )
+                    .values(retry_at=None)
+                )
 
     @activity.defn(name="dataset_mark_cancelled")
     async def mark_cancelled(self, request: DatasetCancellationInput) -> None:
@@ -1429,6 +1495,7 @@ class DatasetActivities:
             self.replay,
             self.cleanup,
             self.mark_failed,
+            self.resume_upload,
             self.mark_cancelled,
         ]
 

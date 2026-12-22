@@ -1185,10 +1185,10 @@
       "sd": 0.0,
       "key": "wall_seconds",
       "mean": 60.0,
-      "ci_low": 60.0,
+      "ci_low": null,
       "config": "c0",
       "median": 60.0,
-      "ci_high": 60.0,
+      "ci_high": null,
       "attempts": 3.0,
       "value": 60.0
     },
@@ -1201,10 +1201,10 @@
       "sd": 0.0,
       "key": "wall_seconds",
       "mean": 60.0,
-      "ci_low": 60.0,
+      "ci_low": null,
       "config": "c1",
       "median": 60.0,
-      "ci_high": 60.0,
+      "ci_high": null,
       "attempts": 3.0,
       "value": 60.0
     }
@@ -1343,7 +1343,7 @@
       "label": "Wall time",
       "method": "Trial finish minus trial start.",
       "direction": "lower",
-      "config_aggregate": "mean"
+      "config_aggregate": "median"
     },
     {
       "key": "agent_execution_seconds",
@@ -1352,7 +1352,7 @@
       "label": "Agent time",
       "method": "Harbor's agent execution time, or the sum over the steps that recorded one.",
       "direction": "lower",
-      "config_aggregate": "mean"
+      "config_aggregate": "median"
     },
     {
       "key": "setup_seconds",
@@ -1535,7 +1535,25 @@
       "cost_frontier": true,
       "time_frontier": true,
       "complete": true,
-      "cost_per_tenth": 0.04166666666666667
+      "cost_per_tenth": 0.04166666666666667,
+      "points": {
+        "cost": {
+          "value": 0.25,
+          "reward": 0.6,
+          "ci_low": -0.3936550847001321,
+          "ci_high": 1.593655084700132,
+          "tasks": 3,
+          "shared": true
+        },
+        "wall": {
+          "value": 60.0,
+          "reward": 0.6,
+          "ci_low": -0.3936550847001321,
+          "ci_high": 1.593655084700132,
+          "tasks": 3,
+          "shared": true
+        }
+      }
     },
     {
       "cost": 0.25,
@@ -1545,7 +1563,25 @@
       "cost_frontier": false,
       "time_frontier": false,
       "complete": true,
-      "cost_per_tenth": 0.09375
+      "cost_per_tenth": 0.09375,
+      "points": {
+        "cost": {
+          "value": 0.25,
+          "reward": 0.26666666666666666,
+          "ci_low": -0.307020363966595,
+          "ci_high": 0.8403536972999284,
+          "tasks": 3,
+          "shared": true
+        },
+        "wall": {
+          "value": 60.0,
+          "reward": 0.26666666666666666,
+          "ci_low": -0.307020363966595,
+          "ci_high": 0.8403536972999284,
+          "tasks": 3,
+          "shared": true
+        }
+      }
     }
   ],
   "outcomes": [

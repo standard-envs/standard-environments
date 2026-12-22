@@ -24,7 +24,53 @@ _TOKEN_FIELDS = (
     "output_tokens",
     "cache_write_input_tokens",
     "cached_input_tokens",
+    "cache_write_1h_input_tokens",
 )
+
+# USD per token: input, output, 5-minute write, 1-hour write, cache read.
+# Anthropic and LiteLLM, 2026-12-22; the bundled list wins where it has the model.
+_CURRENT_CLAUDE_PRICES: dict[str, tuple[float, float, float, float, float]] = {
+    "claude-sonnet-5-6": (2e-06, 1e-05, 2.5e-06, 4e-06, 1e-07),
+    "claude-opus-5-6": (4e-06, 2e-05, 5e-06, 8e-06, 2e-07),
+    "claude-fable-5-2": (8e-06, 4e-05, 1e-05, 1.6e-05, 2e-07),
+}
+# `global.` and the plain `anthropic.` form keep the direct price. Every other region
+# prefix the bundled list carries is 1.1x, as its Sonnet 5.5 and Haiku 5.5 rows are.
+_BEDROCK_REGIONS = ("us", "eu", "apac", "au", "jp", "ca", "in")
+
+
+def _current_claude_price(model_name: str) -> tuple[float, ...] | None:
+    """A published price for a current Claude model the bundled list lacks, or none."""
+    direct = _CURRENT_CLAUDE_PRICES.get(model_name)
+    if direct is not None:
+        return direct
+    region, dot, rest = model_name.partition(".")
+    if (
+        dot
+        and region in (*_BEDROCK_REGIONS, "global")
+        and rest.startswith("anthropic.")
+    ):
+        base = _CURRENT_CLAUDE_PRICES.get(rest.removeprefix("anthropic."))
+        if base is not None:
+            return (
+                tuple(part * 1.1 for part in base)
+                if region in _BEDROCK_REGIONS
+                else base
+            )
+    bare = model_name.removeprefix("anthropic.")
+    if bare != model_name:
+        return _CURRENT_CLAUDE_PRICES.get(bare)
+    return None
+
+
+def _pricing_name(model_cost: Any, model_name: str) -> str | None:
+    """The bundled-list key for *model_name*: itself, or its id inside an ARN."""
+    if model_cost.get(model_name):
+        return model_name
+    profile = model_name.split("inference-profile/", 1)
+    if len(profile) == 2 and model_cost.get(profile[1]):
+        return profile[1]
+    return None
 
 
 def litellm_module() -> Any | None:
@@ -57,18 +103,20 @@ def estimate_live_cost(model_name: str | None, usage: dict[str, Any]) -> float |
         if not isinstance(value, int) or isinstance(value, bool) or value < 0:
             return None
         tokens[field] = value
-    if tokens["cached_input_tokens"] > tokens["input_tokens"]:
+    if (
+        tokens["cached_input_tokens"] + tokens["cache_write_input_tokens"]
+        > tokens["input_tokens"]
+    ):
         return None
     litellm = litellm_module()
     if litellm is None:
         return None
 
     try:
-        exact = litellm.model_cost.get(model_name)
-        pricing_name = model_name if exact else None
-        if pricing_name is None and "/" not in model_name:
-            pricing_name = model_name if litellm.model_cost.get(model_name) else None
-        elif pricing_name is None:
+        named = model_name.split("inference-profile/", 1)[-1]
+        pricing_name = _pricing_name(litellm.model_cost, named)
+        published = None if pricing_name else _current_claude_price(named)
+        if pricing_name is None and published is None and "/" in model_name:
             provider, bare_name = model_name.split("/", 1)
             bare_pricing = litellm.model_cost.get(bare_name)
             if (
@@ -76,15 +124,76 @@ def estimate_live_cost(model_name: str | None, usage: dict[str, Any]) -> float |
                 and bare_pricing.get("litellm_provider") == provider
             ):
                 pricing_name = bare_name
-        if pricing_name is None:
+            elif provider in ("anthropic", "bedrock"):
+                published = _current_claude_price(bare_name)
+        if pricing_name is None and published is None:
             return None
-        input_cost, output_cost = litellm.cost_per_token(
-            model=pricing_name,
-            prompt_tokens=tokens["input_tokens"],
-            completion_tokens=tokens["output_tokens"],
-            cache_creation_input_tokens=tokens["cache_write_input_tokens"],
-            cache_read_input_tokens=tokens["cached_input_tokens"],
-        )
+        if published is not None:
+            hour = tokens["cache_write_1h_input_tokens"]
+            five = tokens["cache_write_input_tokens"] - hour
+            # The projector's prompt count already holds the cached and written tokens.
+            fresh = (
+                tokens["input_tokens"]
+                - tokens["cached_input_tokens"]
+                - tokens["cache_write_input_tokens"]
+            )
+            if five < 0 or fresh < 0:
+                return None
+            estimate = (
+                published[0] * fresh
+                + published[1] * tokens["output_tokens"]
+                + published[2] * five
+                + published[3] * hour
+                + published[4] * tokens["cached_input_tokens"]
+            )
+            return estimate if estimate >= 0 and math.isfinite(estimate) else None
+        hour = tokens["cache_write_1h_input_tokens"]
+        if hour > tokens["cache_write_input_tokens"]:
+            return None
+        if hour:
+            # Hand LiteLLM the whole prompt, so a prompt over 100,000 tokens keeps its
+            # higher rate; pricing the hour by hand makes the prompt look short.
+            entry = litellm.model_cost.get(pricing_name)
+            hour_rate = (
+                entry.get("cache_creation_input_token_cost_above_1hr")
+                if isinstance(entry, dict)
+                else None
+            )
+            if not isinstance(hour_rate, (int, float)) or isinstance(hour_rate, bool):
+                return None
+            from litellm.types.utils import (
+                CacheCreationTokenDetails,
+                PromptTokensDetailsWrapper,
+                Usage,
+            )
+
+            usage_object = Usage(
+                prompt_tokens=tokens["input_tokens"],
+                completion_tokens=tokens["output_tokens"],
+                total_tokens=tokens["input_tokens"] + tokens["output_tokens"],
+                prompt_tokens_details=PromptTokensDetailsWrapper(
+                    cached_tokens=tokens["cached_input_tokens"],
+                    cache_creation_tokens=tokens["cache_write_input_tokens"],
+                    cache_creation_token_details=CacheCreationTokenDetails(
+                        ephemeral_5m_input_tokens=tokens["cache_write_input_tokens"]
+                        - hour,
+                        ephemeral_1h_input_tokens=hour,
+                    ),
+                ),
+                cache_creation_input_tokens=tokens["cache_write_input_tokens"],
+                cache_read_input_tokens=tokens["cached_input_tokens"],
+            )
+            input_cost, output_cost = litellm.cost_per_token(
+                model=pricing_name, usage_object=usage_object
+            )
+        else:
+            input_cost, output_cost = litellm.cost_per_token(
+                model=pricing_name,
+                prompt_tokens=tokens["input_tokens"],
+                completion_tokens=tokens["output_tokens"],
+                cache_creation_input_tokens=tokens["cache_write_input_tokens"],
+                cache_read_input_tokens=tokens["cached_input_tokens"],
+            )
         parts = (input_cost, output_cost)
         if any(
             not isinstance(part, (int, float))

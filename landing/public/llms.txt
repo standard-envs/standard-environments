@@ -18,6 +18,7 @@ Every task is a container in Harbor's task format (https://harborframework.com/d
 - **Round**: one attempt at every evaluation of a benchmark by one setup (a harness and model with the same options). Launching three rounds attempts each evaluation three times. The model's context window and the token count its agent compacts at are not part of the setup.
 - **Run group**: one or more runs gathered as a single entry. Every comparison is between run groups, and a group can span dates and harness versions.
 - **Campaign**: a public benchmark split among contributors, each running their share on their own keys.
+- **Workflow run**: a live session of an agent's own work, sent to a workflow while it runs. `SE_WORKFLOW_RUN` names the run and `SE_WORKFLOW_LANE` names the lane. With `SE_WORKFLOW_RUN` set, `se workflow done` ends that run in the lane `SE_WORKFLOW_LANE` names (or `default` when unset, so a named run in another lane needs both); without `SE_WORKFLOW_RUN`, it ends the most recently sent session's run in that session's lane unless `SE_WORKFLOW_LANE` is set. A run name joins the run that already has it, even if ended, so each run needs a new name.
 
 ### The loop: create, run, explore, refine
 
@@ -113,7 +114,7 @@ A campaign lets several people finish one public benchmark on one locked setup: 
 
 Connect GitHub in **Settings → Repositories** so the platform can read the evaluations a repository commits. Nothing in your repository runs on the platform: your own CI generates and checks the tasks, and the platform reads what is committed. An `se.toml` file at the repository root says where the evaluations live, and a repository without one has its `evals/` folder read. Each import of a new commit can move a linked custom benchmark to the new versions, and an earlier import can be made current again.
 
-In My Benchmarks, select imported team tasks to preview one lineup per version. Keep the task defaults or change a seat’s harness, credential, model and reasoning. One judge, model, credential and optional effort apply to all selected teams. The preview shows each lineup and trial count. Download TOML for each task and pass it to `se task team-plan` with `--experiment`. Preview starts no jobs.
+In My Benchmarks, select imported team tasks to preview one lineup per version. Keep the task defaults or change a seat’s harness, credential, model and reasoning. One judge, model, credential and optional effort apply to all selected teams. The preview shows each lineup, trial count, estimated compute shape and peak footprint, available token rates, and the number of unpriced seats. Download TOML for each task and pass it to `se task team-plan` with `--experiment`. Preview starts no jobs.
 
 For committed team tasks, use schema 1 with `[tasks]`, `kind = "team"` and `root = "evals"`. For committed packages with `start.sh` and `task/task.toml`, use `kind = "team-package"` and list any local overrides in `launcher_files` relative to `task/`. Run `se task team-plan PATH` to preview a roster or add `--experiment FILE` to compare lineups locally. Use `--summary` to count trials without expanding the grid.
 
@@ -142,6 +143,8 @@ Every account has a **Personal** organization and can join one shared organizati
 Every new account can author evaluations and custom benchmarks and create API keys.
 
 ### The `se` command-line tool
+
+`se push` also uploads local Harbor jobs under each selected task as private history. GitHub imports read committed jobs. History stays separate from task versions. Imported attempts appear beside your other runs, in a task's graded runs and in the Runs list, and only you can see them.
 
 `se` authors evaluations on your machine and wraps `harbor`, so a task built locally also runs under stock `harbor run`, unless it relies on a change the platform has made to Harbor. `se task init` creates a task folder, `se task validate` runs the validity gate, and `se push` uploads the task to your private Evaluations. Add `--benchmark "Field Notes"` to create a private benchmark or append versions to one you own by exact name. For a new benchmark, `--benchmark-domain` and `--benchmark-capability` set keys that otherwise come from the tasks' most common primary labels. `se push` scans every file it uploads, including files inside archives, for credentials. A file that looks like one stops the upload until you fix it or mark it as checked. `se auth` signs the CLI in with an API key.
 

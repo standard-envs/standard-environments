@@ -18,7 +18,7 @@ let client: ReturnType<typeof createQueryClient>;
 beforeEach(() => {
   vi.useFakeTimers();
   client = createQueryClient();
-  localStorage.setItem(groupingKey, "standard");
+  localStorage.setItem(groupingKey, JSON.stringify({ mode: "standard", opening: JSON.stringify([null, null]) }));
   window.history.replaceState(null, "", `/?view=analyze&leaderboard_group=${group}`);
 });
 afterEach(() => { client.clear(); vi.useRealTimers(); });
@@ -46,7 +46,7 @@ async function openMetrics(read: () => Promise<unknown>, groups = DATASET_GROUPS
     if (path.includes("/model-groups?")) throw new CustomBenchmarkRequestError("Saved tasks unavailable", 409);
     return groupsResponse(path, groups);
   });
-  if (models) localStorage.setItem(groupingKey, "models");
+  if (models) localStorage.setItem(groupingKey, JSON.stringify({ mode: "models", opening: JSON.stringify([null, null]) }));
   mount("dataset", client);
   await deliver();
   return requests;
@@ -111,7 +111,8 @@ it("keeps a hidden Standard error out of Model groups and its Refresh", async ()
   await deliver(1001);
   expect(screen.getByRole("alert")).toHaveTextContent("Saved tasks unavailable");
   await refresh();
-  expect(requests).toEqual([page]);
+  // Model groups is on screen, so the refused Standard page is never requested.
+  expect(requests).toEqual([]);
   expect(fetchRunGroups).toHaveBeenCalledTimes(1);
 });
 

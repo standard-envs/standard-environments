@@ -58,12 +58,20 @@ async def notify_stream_retirement(
     await session.execute(sa.select(sa.func.pg_notify(LIVE_CHANNEL, payload)))
 
 
-#: `sync` and `rest` follow read rules; `comparison` admits a public owner UUID or
-#: that UUID addressed to this account, and the other rules name their audiences.
+#: `sync`, `rest` and `guarded` (`rest`, asked again at delivery) follow read rules;
+#: `comparison` admits an owner UUID, public or addressed to this account.
 LIVE_KINDS: dict[
     str,
     Literal[
-        "sync", "rest", "self", "open", "open_id", "operator", "owner", "comparison"
+        "sync",
+        "rest",
+        "guarded",
+        "self",
+        "open",
+        "open_id",
+        "operator",
+        "owner",
+        "comparison",
     ],
 ] = {
     "job": "sync",
@@ -71,13 +79,16 @@ LIVE_KINDS: dict[
     "trial": "sync",
     "run_group": "sync",
     "run_group_retry": "sync",
+    "run_group_verdicts": "sync",
     "analysis": "rest",
     "benchmark_analyses": "rest",
+    "benchmark_groups": "guarded",
     "harbor_checks": "rest",
     # Review note: as for every `rest` and `sync` kind, access is checked at subscribe
     # (`okf/architectures/live-events.md`): an unshared reader's open stream still hears
     # this subject's name, never its data, until it reconnects; REST refuses the read.
     "trace_folder": "rest",
+    "trace_run": "rest",
     "user": "self",
     "user_runs": "self",
     "gateway_call_deletion": "self",
@@ -162,12 +173,12 @@ async def notify_comparison_definition(
     benchmark: CustomBenchmark | None = None,
     benchmarks: Iterable[CustomBenchmark] = (),
 ) -> None:
-    """Queue wakes for a public dataset or the affected owners and their recipients;
-    Postgres folds identical notices within the caller's transaction."""
+    """Queue wakes for a public dataset, or for each benchmark's readers and its owner
+    and shares; Postgres folds identical notices within the caller's transaction."""
     if public:
         subjects = [f"comparison_definition:{owner_id}"] if owner_id is not None else []
     else:
-        rows = (benchmark, *benchmarks) if benchmark is not None else benchmarks
+        rows = [*([benchmark] if benchmark is not None else []), *benchmarks]
         audiences = {row.benchmark_id: {row.owner_id} for row in rows}
         if audiences:
             shares = await session.execute(
@@ -184,6 +195,8 @@ async def notify_comparison_definition(
             for benchmark_id, users in sorted(audiences.items())
             for user_id in sorted(users)
         ]
+        # Every other reader: no one lists them, `readable_subjects` admits them.
+        subjects += [f"benchmark_groups:{row.benchmark_id}" for row in rows]
     if subjects:
         changes = (
             sa.func.unnest(sa.cast(subjects, sa.ARRAY(sa.Text)))
@@ -333,6 +346,25 @@ async def notify_trace_folder(session: AsyncSession, folder_id: UUID) -> None:
     )
 
 
+async def notify_trace_run(
+    session: AsyncSession,
+    run_id: UUID,
+    *,
+    session_ids: Iterable[UUID] = (),
+    workflow_id: UUID | None = None,
+) -> None:
+    """Queue `trace_run:<id>` for pages and `trace_session:<id>` for open streams; pass
+    *workflow_id* when the run starts or ends, so the workflow's runs list re-reads."""
+    # Review (PR 4293), shown invalid: "add `trace_session` to `LIVE_KINDS`". Those are
+    # the subjects a browser asks `/live` for, and none asks for this one: the session
+    # stream (PR 4299) listens on the server and checks access to the workflow itself.
+    subjects = [f"trace_run:{run_id}", *(f"trace_session:{i}" for i in session_ids)]
+    changed = sa.func.unnest(text_array(subjects)).column_valued("subject")
+    await session.execute(sa.select(sa.func.pg_notify(LIVE_CHANNEL, changed)))
+    if workflow_id is not None:
+        await notify_trace_folder(session, workflow_id)
+
+
 async def _rest_readable_analyses(
     session: AsyncSession, principal: Principal, ids: set[UUID]
 ) -> set[UUID]:
@@ -395,6 +427,15 @@ async def _rest_readable_trace_folders(
     return await readable_trace_folders(session, principal, ids)
 
 
+async def _rest_readable_trace_runs(
+    session: AsyncSession, principal: Principal, ids: set[UUID]
+) -> set[UUID]:
+    """The live runs whose workflow the viewer may read."""
+    from ge_api.services.traces import readable_trace_runs
+
+    return await readable_trace_runs(session, principal, ids)
+
+
 #: Kinds a page reads over REST (an analysis in any status, an issues list), so their
 #: subjects follow the REST read. The next such kind is one row here.
 REST_READS: dict[
@@ -402,14 +443,20 @@ REST_READS: dict[
 ] = {
     "analysis": _rest_readable_analyses,
     "benchmark_analyses": _rest_readable_benchmarks,
+    "benchmark_groups": _rest_readable_benchmarks,
     "harbor_checks": _rest_readable_harbor_checks,
     "trace_folder": _rest_readable_trace_folders,
+    "trace_run": _rest_readable_trace_runs,
 }
 
 
 #: Kinds decided by another kind's read rule: `job_stage:` is readable when its job is,
-#: `run_group_retry:` when its group is.
-SAME_RULE: dict[str, str] = {"job_stage": "job", "run_group_retry": "run_group"}
+#: retry and verdict notices when their group is.
+SAME_RULE: dict[str, str] = {
+    "job_stage": "job",
+    "run_group_retry": "run_group",
+    "run_group_verdicts": "run_group",
+}
 
 
 def _names_id(key: str) -> bool:
@@ -455,12 +502,12 @@ async def readable_subjects(
             or (rule == "owner" and not key and principal.is_owner)
         ):
             allowed.add(subject)
-        elif rule in ("sync", "rest"):
+        elif rule in ("sync", "rest", "guarded"):
             try:
                 resource_id = UUID(key)
             except ValueError:
                 continue
-            if rule == "rest":
+            if rule != "sync":
                 rest[kind].add(resource_id)
             elif _is_resource_kind(decided := SAME_RULE.get(kind, kind)):
                 asked.append(SyncResource(kind=decided, id=resource_id))
@@ -484,14 +531,36 @@ def privileged_subjects(subjects: Iterable[str]) -> frozenset[str]:
     )
 
 
+def guarded_subjects(subjects: Iterable[str]) -> frozenset[str]:
+    """Select subjects whose access is asked again before each delivery: that a private
+    benchmark's groups changed is itself private, so an ended grant must not hear it."""
+    return frozenset(
+        s for s in subjects if LIVE_KINDS.get(s.partition(":")[0]) == "guarded"
+    )
+
+
+def held_with_guarded(changed: Iterable[str]) -> frozenset[str]:
+    """The guarded changes, and the viewer's own notice of the same owner id, which wait
+    for one check together so that one save reaches a page as one re-read."""
+    ids = {subject.split(":")[1] for subject in guarded_subjects(changed)}
+    return frozenset(
+        subject
+        for subject in changed
+        if LIVE_KINDS.get(subject.partition(":")[0]) in {"guarded", "comparison"}
+        and subject.split(":")[1] in ids
+    )
+
+
 async def refresh_privileged_subjects(
     session: AsyncSession,
     principal: Principal,
     subjects: frozenset[str],
     resolve: Callable[[str], Awaitable[Principal | None]],
+    delivering: frozenset[str] = frozenset(),
 ) -> frozenset[str] | None:
-    """Revalidate privileged subjects on events; None revokes all subscriptions."""
-    privileged = privileged_subjects(subjects)
+    """Revalidate privileged subjects, and guarded ones in *delivering*, on events;
+    None revokes all subscriptions."""
+    privileged = privileged_subjects(subjects) | guarded_subjects(subjects & delivering)
     if not privileged:
         return subjects
     current = await resolve(principal.user_id)

@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Awaitable, Callable, Sequence
+from typing import Literal, cast
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -45,16 +46,20 @@ from ge_api.db.tables import (
     TrialMetricProjection,
     TrialOutcome,
     TrialReward,
+    TrialTeamMember,
 )
 from ge_api.schemas import (
     AttemptFailureRead,
     GradingTaskVersionRead,
     HumanPreferenceRead,
+    ImportedSeatRead,
     TrialCriterionResultRead,
     TrialDetail,
+    TrialImportedRead,
     TrialLatestVersionRerunRead,
     TrialRead,
     TrialRewardRead,
+    TrialTeamMemberRead,
     UnrecordedReasonRead,
 )
 from ge_api.services.effective_effort import effective_effort, logged_levels
@@ -63,6 +68,7 @@ from ge_api.services.evaluation_config import (
     retained_reasoning_effort,
 )
 from ge_api.services.human_review_results import trial_preference
+from ge_api.services.imported_runs import imported_run_read
 from ge_api.services.jobs import (
     GRADING_ACTIVE_REPLACEMENT,
     OWNER_REGRADES_THE_RUN,
@@ -98,6 +104,7 @@ from ge_api.services.trial_policy import (
     agent_worked,
     authoritative_trial,
     complete_grade,
+    grade_status_unscored,
     leaderboard_counted_trial,
     no_answer_counts,
 )
@@ -121,6 +128,23 @@ logger = logging.getLogger(__name__)
 #: Set to null in the public view. Named once, here, so the list and detail
 #: routes cannot drift apart on what "redacted" means.
 REDACTED_FIELDS = ("trial_uri", "submitted_by")
+
+
+def apply_trial_grade_summary(
+    read: TrialRead,
+    *,
+    grade_status: str | None,
+    reward_dimension: str | None,
+    reward: float | None,
+    solved: bool | None,
+) -> None:
+    """Set reward/solved on a trial read, clearing withheld/errored/incomplete."""
+    if grade_status_unscored(grade_status):
+        read.reward_dimension, read.reward, read.solved = None, None, None
+        return
+    read.reward_dimension = reward_dimension
+    read.reward = reward
+    read.solved = solved
 
 
 def trial_read(trial: Trial, principal: Principal, *, scored: bool) -> TrialRead:
@@ -318,23 +342,49 @@ async def load_trial_detail(
     detail.criterion_results = [
         TrialCriterionResultRead.model_validate(row) for row in criterion_results
     ]
+    detail.grader_task_digest = trial.grader_task_digest
+    detail.rubric_revision = trial.rubric_revision
+    if trial.grade_status in ("complete", "incomplete", "withheld", "errored"):
+        detail.grade_status = cast(
+            Literal["complete", "incomplete", "withheld", "errored"],
+            trial.grade_status,
+        )
+    if trial.agent_name == TEAM_HARNESS:
+        team_rows = await session.scalars(
+            sa.select(TrialTeamMember)
+            .where(TrialTeamMember.trial_id == trial_id)
+            .order_by(TrialTeamMember.seat_name)
+        )
+        members = [TrialTeamMemberRead.model_validate(row) for row in team_rows]
+        if detail.redacted:
+            members = [
+                member.model_copy(update={"startup_error": None}) for member in members
+            ]
+        detail.team_members = members
     # Detail and list summaries use the same reward selection policy.
     rule = row_of(await reward_rows(session, [trial.task_id]), trial.task_id)
     values = [(reward.dimension, reward.value) for reward in detail.rewards]
     worked = agent_worked(trial.harbor_payload, trial.n_output_tokens)
-    detail.reward_dimension, detail.reward = display_reward(
+    reward_dimension, reward = display_reward(
         values, rule, agent_name=trial.agent_name, worked=worked
     )
     if trial.agent_name == TEAM_HARNESS:
-        detail.solved = display_solved(
+        solved = display_solved(
             values, rule, agent_name=trial.agent_name, worked=worked
         )
     else:
-        detail.solved = await session.scalar(
+        solved = await session.scalar(
             sa.select(TrialOutcome.solved).where(
                 TrialOutcome.trial_id == trial.trial_id
             )
         )
+    apply_trial_grade_summary(
+        detail,
+        grade_status=trial.grade_status,
+        reward_dimension=reward_dimension,
+        reward=reward,
+        solved=solved,
+    )
     detail.human_preference = (
         preferences.get(trial.trial_id)
         if preferences is not None
@@ -489,4 +539,30 @@ async def load_trial_detail(
             )
     if not detail.redacted and (source_job is None or source_job.purged_at is None):
         detail.harbor_payload = trial.harbor_payload
+    if (
+        source_job is not None
+        and source_job.imported_history is not None
+        and viewer_owns(trial, principal)
+    ):
+        detail.imported = _trial_imported(source_job, trial)
     return detail
+
+
+def _trial_imported(job: JobSubmission, trial: Trial) -> TrialImportedRead | None:
+    """The import record *trial*'s page shows: the shared run facts, the revision
+    and the roster, for a job that carries one."""
+    read = imported_run_read(
+        job, trial.trial_id, trial.model_name, trial.evaluation_config_digest
+    )
+    if read is None:
+        return None
+    history = job.imported_history or {}
+    return TrialImportedRead(
+        **read.model_dump(),
+        revision=history.get("revision"),
+        seats={
+            seat: ImportedSeatRead.model_validate(data)
+            for seat, data in (history.get("roster") or {}).items()
+            if isinstance(data, dict)
+        },
+    )

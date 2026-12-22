@@ -518,8 +518,8 @@ entry of `domains`, and of the new `capabilities` (each capability with its task
 also gives `means` in the same `{mean, scored}` form: a domain bar counts each model's mean reward over every task whose
 primary domain it is and on which the model has a rewarded attempt, and a capability bar the same over its primary
 capability. They are the stranger's `_axis` reward cells, so they count what the pairs count. A domain or capability
-under five tasks keeps its means and carries `thin: true` (owner, 2026-11-15), as the app shows a thin sector unranked
-(`analyze_sectors.THIN`); a mean is null only where that row has no reward cell. Since 2026-11-16 each entry also gives
+under five tasks keeps its means and carries `thin: true` (owner, 2026-11-15), and the page draws none of them, as the app does not
+(`analyze_sectors.THIN`; STA-1235, 2026-12-22); a mean is null only where that row has no reward cell. Since 2026-11-16 each entry also gives
 `task_keys`, the `org/name` of every task its count covers, copied from the same `_axis` term (`members`). The pair floor still leaves a thin pair
 unlisted. An axis mean minus the listed pairs can give an unlisted thin pair's mean, which the `tasks:*` labels and
 per-task figures already publish, so the floor decides what is drawn and hides nothing. The landing's Domain / Capability switch reads these
@@ -614,7 +614,7 @@ judge branch runs only when a `judge:` key is bound. Each of `rows` names its le
 characters, over a sha256 of the same saved model group id or configuration digest, so it is no prefix of either),
 which a page joins on instead of position, and `scored` (the row's `covered_tasks`). `measures` lists every key in `MEASURED`: mean
 reward, cost and wall time per trial, plus input, output, cached and reasoning tokens. Each entry
-gives the registry's aggregate over task means as `value` (a median for the token kinds) and the tasks it was recorded
+gives the registry's aggregate over task means as `value` (a median for the token kinds and wall time) and the tasks it was recorded
 on as `tasks` (the app's "recorded on N of M"), and the task means' `median`, which wall time draws. It carries no
 interval or quartile (owner, 2026-11-15: the page draws bars only, no whiskers or box). A key no task recorded for that row has every figure null and
 `tasks` 0, never a 0 figure. `rounds` gives `usage_totals`' one-round sum of each usage key and of total tokens, with the tasks summed. Figures are rounded to four decimals, a nonzero one under 0.0001 keeps six significant digits, digits past 12 decimals are dropped as float noise and a zero is never -0.0
@@ -671,7 +671,8 @@ no slice to draw and reports nothing. The part is read as the writer stored it, 
 first, and a part the section cannot draw hides only the section and reports with `console.error`. The section is one tile:
 a Domain / Capability switch (Domain pressed on load, shown only when the part's `domains` and `capabilities` both list
 terms, a switch returning the chips to All), an All chip, picked on load, then a chip for every term of the switched axis
-(its task count, biggest first; a term the part marks `thin` has its chip text and bar values in `muted`, pressed or not),
+(its task count, biggest first; a term the part marks `thin` has its chip text in `muted`, pressed or not, and since 2026-12-22 (STA-1235) no bars or table: "Games &
+Simulation has 4 tasks, too few to compare models on."),
 then that axis's ring beside the picked chip's bars, or switch, chips, ring, bars stacked on a phone. All (added
 2026-11-15, `allShown`) draws each leaderboard row's `mean_score`, the figure the leaderboard prints, coloured by
 `slotsBeside` as See more colours it, its chip counting the rows' `task_count` and each hover card giving `covered_tasks`;
@@ -709,7 +710,9 @@ each row in its own colour, slotted by its model, harness and reasoning sorted s
 model through two providers, take neighbouring slots),
 and a row narrower than the bars need scrolls them sideways inside their frame. A model
 with no entry has no bar, and a partial one's bar carries no note: its hover card gives "3 of 10 tasks scored", never "ran". A term
-that no model has a score on says so in the bars' room instead of bars. The section has no caption and its
+that no model has a score on says so in the bars' room instead of bars. One model with a score is a figure there, not a bar
+(`oneFigure`, STA-1235, 2026-12-22): the score in large type, the model beside its colour, its harness and reasoning, and its
+scored tasks. The figure is hidden from a screen reader, which reads the scores table. The section has no caption and its
 tile no note. While a run on a member's family is going, the writer keeps the part's figures from
 before it while the leaderboard above moves, and the page says nothing of that hold. A live update
 keeps the term on screen, whether the reader picked it or it was the default, while its axis lists it, and
@@ -720,7 +723,7 @@ loaded is fetched again when the part next changes.
 
 Under the tile, one See more button, closed on load and placed after the tiles it opens (under the last chart while open; closing
 scrolls the page by the distance it moved), opens five more tiles of the tile's own upright bars: Per round,
-Ranked, Wall time per trial, Score per $100 and By task. Their code (`landing/src/lib/public-benchmark/analysis-more.ts`) loads
+Ranked, Median wall time per trial, Score per $100 and By task. Their code (`landing/src/lib/public-benchmark/analysis-more.ts`) loads
 only on that first opening. Every tile is one `barTile(doc, title, measures, pen, { picker, about })`: a title carrying an (i) card, 20rem wide as the app's own and never wider than its tile, for its measure (`aboutInfo`; Per round's reads
 `round_total`, the others the picked measure's key, and Score per $100, which the app lacks, has its own sentence), a switch over its rows of the measure registry (shown
 only with more than one), and a data source; each draws through the tile's `barOption` and `analysisLayout`, each bar in
@@ -736,7 +739,8 @@ and See more) prints a cost in cents, four places under a cent, and two signific
 Per round's switch is Cost, Total tokens, Input tokens, Cached tokens, Output tokens and Reasoning tokens, Cost picked
 first: the first five read the `leaderboard` part's `cost_per_round`, `tokens_per_round`, `input_tokens_per_round`,
 `cached_tokens_per_round` and `output_tokens_per_round`, and Reasoning tokens reads the `measures` part's
-`reasoning_tokens` round total. Ranked's five buttons, in the app card's order (Input, Output, Cached and Reasoning tokens, and Cost), and Wall time per trial each draw the `measures`
+`reasoning_tokens` round total. Every tile but By task follows the half rule (2026-12-22, STA-1218,
+"Rules that hide" in `okf/architectures/analyze-board.md`). Ranked's five buttons, in the app card's order (Input, Output, Cached and Reasoning tokens, and Cost), and Median wall time per trial each draw the `measures`
 part's stored `median` for that key (the median of the group's task means, not of its trials), and wall time as the app prints a duration. The cache-write, uncached-input, thinking-share and cache-hit-rate measures are not offered in Ranked or By task.
 Score per $100 is a group's `mean_score` over its `cost_per_round`, times 100. Under a term picked in the Analysis tile every
 tile reads that term's tasks instead (STA-334): `mountAnalysis` hands `mountMore` `{ tasks: task_keys, means }` for the pick,
@@ -746,11 +750,12 @@ show, asked when the pick or a switch needs them, and repeat the worker's arithm
 Reasoning tokens sum the means, as `usage_totals` sums them over all tasks; Total tokens sums input plus output on each task
 the group has both; Ranked and Wall time take their median (`percentile_cont(0.5)`, the two middle ones averaged for an even
 count), as the stored `median` does; Score per $100 divides the tile's mean on the term, which the Analysis bars draw, by
-the summed cost, times 100. A group counts only the term's tasks it has a mean on, as `covered_tasks` does, and one with
+the summed cost, times 100. Under a thin term these four tiles draw nothing, ask for no part and give the tile's reason (`few`,
+STA-1235), and By task still draws the term's tasks one at a time. A group counts only the term's tasks it has a mean on, as `covered_tasks` does, and one with
 none has no bar. The task means are the parts' (rounded to four decimals), so a term's figure can differ from a stored one
 by that rounding. A tile whose parts have not arrived keeps the bars it drew, and shows the term's figures once they do; a
 switch to another measure whose part is pending empties the tile, so no bar sits under the wrong button. A listing with no
-`bytask` parts (one written before they existed) hides Per round, Ranked, Wall time per trial and Score per $100 under a
+`bytask` parts (one written before they existed) hides Per round, Ranked, Median wall time per trial and Score per $100 under a
 picked term, since there is nothing to read the term from, and All shows them again; a tile hides once each of its own measures has arrived with no figure; when the
 shown measure's part arrives empty, the tile asks for its other measures' parts, so an empty part never hides a tile that has a measure with figures. By task lists only the term's tasks. No caption on the page says so; the in-app guide does. By task has Ranked's five buttons and
 reads one measure's `bytask:<key>` part or its `bytask:<key>:<n>` chunks, joined into one part, through the `publicBenchmark.bytask` query (`client.ts` keeps one view per measure asked and never asks twice for the same
@@ -759,11 +764,13 @@ the measures it reads under a picked term (below). Where it reads from follows t
 need no release order: a page holding any `bytask:` row (an old Zero's `page` query returns them) hands the measure's part or chunks, joined,
 or none once complete; a complete page with no `bytask:` row but a `measures` part asks the `bytask` query; a partial
 page, or one with no `measures` part (an old API), decides nothing, and each page result asks again for the measure wanted. Its `taskPicker` lists the tasks with a mean on some group (n above 0),
-widest spread between groups first, named by `taskLabel` (org shown only for a name two orgs share), filtered by the
+widest spread between groups first, opening on the typical one as the app's does (`typicalTask`, STA-1235, 2026-12-22: of the listed
+term's tasks the most groups have a mean on, the one whose means lie closest to each group's own median over those tasks, relative to size) or, when a search hides the task shown, on its first match, named by `taskLabel` (org shown only for a name two orgs share), filtered by the
 search box, keeping the pick while it is listed; each bar is the group's mean on that task, joined to its `measures` row
 by the part's `groups` key, never by position, and a group with n 0 has no bar. A 0 draws a zero-height bar printing "0";
 a null or a missing figure (a leaderboard part stored before #1925, a group with no reasoning round, a measure no task
-recorded) leaves the group out, and a group with no cost or a $0 cost has no Score per $100. A measure no group has says
+recorded) leaves the group out, and a group with no cost or a $0 cost has no Score per $100. One group with a figure
+shows it in large type in place of its bar, as the tile does. A measure no group has says
 so in one line, and a tile none of whose measures has a figure hides, on every lane: a listing with no `measures` part
 yet shows Per round and Score per $100 only, with Reasoning tokens saying no model has it. By task stays hidden until
 its measure's part arrives, and on every lane a listing with no `bytask` part for the measure (one built before the
@@ -1014,6 +1021,8 @@ A single oversized set of overrides shows a preview error.
 The planner counts only team tasks when ordinary versions are selected
 alongside them. A preview saves no run group and starts no trial. The judge selection applies to every team across pages. Each download contains
 one version's seat choices and the shared judge when selected.
+The preview counts self-hosted seats as unpriced and shows no rate for
+a self-hosted judge, including when the model ID has a provider prefix.
 
 Runs using private Task QA skill revisions retain owner-only groups and execution
 evidence. The ordinary admin override does not expose those revisions through
@@ -1178,6 +1187,11 @@ transactions.
 
 ## Run scores
 
+On a visible cold open, Run scores shows loading while the live stream opens
+for stored scores and the viewer's runs. The first rounds request waits up to
+one second for both subjects together ([ADR-0049](../adrs/adr-0049-leaderboard-first-read.md)).
+If a change arrives during that request, the tab reads again after it finishes.
+
 `GET /custom-benchmarks/{id}/rounds` (the "Run scores" tab on `/benchmarks/custom/{id}`)
 scores the owner's run groups per target configuration. A round is one run group, one
 evaluation-config digest and one attempt number. After a pass, a covered reader
@@ -1293,9 +1307,15 @@ decodes, copies and re-encodes a large board's whole document (`okf/architecture
 `GET .../analyze/status?settings_id=&include_refusal=true` returns the
 [setup refusal result](../architectures/analyze-board.md#reading-a-board) when a
 readable stored setup covers a trial or run the viewer cannot read.
+Since STA-1034-P2 both reads first answer a published, live benchmark's selection from
+its shared answer under `audience:signed_in`, with no per-viewer check, and the status
+read also takes `include_pending=true`
+([ADR-0061](../adrs/adr-0061-public-analyze-boards.md), Delivery). The rule is listed
+once in `analyze-board.md` (Stored public benchmark status). Without a grant, the
+reads keep the rule above.
 `GET .../analyze/new-trials` (2026-11-01), under the same rule, lists the trials no report
 this viewer may read has read (`analyze-board.md`, "New trials").
-The board's lineup is the URL's `compare` field under Standard and `model_lineup` under Model groups, and Task QA's handoff reads whichever the viewer's grouping shows. Export
+The board's lineup is the URL's `compare` field under Standard and `model_lineup` under Model groups, and Task QA's handoff reads whichever the viewer's grouping shows. What both hold before a viewer chooses is stated in [`analyze-board.md`](../architectures/analyze-board.md#reading-a-board) (STA-1233). Export
 writes the lineup's run groups from the trials the stored board lists for each, under the
 run and job it names (`trial_runs`), so it exports what the board counts. Public datasets
 draw the same board over their community pool (2026-10-27), with the lineup in its own
@@ -1648,6 +1668,8 @@ owner is not an admin). STA-107 deleted `test_follow_origin.py`, which covered e
   holds the row and announces "Moved {name} to position {n} of {total}." in a screen-reader-only
   status line. Moves and removals stay local until "Save order". `TaskSetTable` takes `rowProps`
   for the drag, which `/tasks` and the catalog benchmark page do not pass, so they have no drag.
+  Since STA-1293 (2026-12-22) the member table, here and on the catalog benchmark page, sits in a
+  keyboard-reachable frame that scrolls sideways so the page does not, and a long tag wraps.
   The page also holds the launcher over the selection, the Runs tab and Archive.
   Submission confirms that the group was saved, before any execution lane starts
   its trials; the launcher caches the returned group so its Runs link can show
@@ -1662,8 +1684,11 @@ owner is not an admin). STA-107 deleted `test_follow_origin.py`, which covered e
   both tables). Both offer it on private versions only, since the delete API refuses any other
   visibility; a delete that empties a later Evaluations or Forks page steps back a page. A member's Runs cell labels its explicit `graded_trial_count` as graded trials and expands, as on a dataset
   page, into that task's completed graded runs (the same `TaskRunExpansion`, with
-  "Show all graded runs" for the page). The Trials column and Show all use the
-  same graded-trial count. On every lane, both counts and the member's graded-runs list leave out a run that a later succeeded run replaced, and any regrade of it, as the rounds do (`agent_receipts.replaced_by_retry`, which hashes the superseded ids once however many there are; `okf/architectures/run-outcome-classification.md`, 2026-11-19); zero or unknown counts stay collapsed. Once a run-list build has finished, both counts come from the stored run rows and equal the live statement's figures for every reader; the live statement answers a family with a run that holds a trial some reader of the run cannot read (`okf/architectures/run-submission.md`, "Member counts", 2026-11-18). Initial and continuation pages use the bounded
+  "Show all graded runs" for the page). Since 2026-12-21 (STA-1128), bulk
+  expansions from Show all load on demand as they enter within 200px of the
+  viewport or receive keyboard focus, while individually opened tasks and
+  browsers without `IntersectionObserver` load immediately. The Trials column and Show all use the
+  same counts: a task opens when it has a graded trial or a listed run (`opensGradedRuns`, since 2026-12-22, STA-1077), so an owner's import with no complete grade opens a task that shows 0 graded trials or a dash for an unknown count. On every lane, both counts and the member's graded-runs list leave out a run that a later succeeded run replaced, and any regrade of it, as the rounds do (`agent_receipts.replaced_by_retry`, which hashes the superseded ids once however many there are; `okf/architectures/run-outcome-classification.md`, 2026-11-19); a task with neither stays collapsed, and its count is plain text. Once a run-list build has finished, both counts come from the stored run rows and equal the live statement's figures for every reader; the live statement answers a family with a run that holds a trial some reader of the run cannot read (`okf/architectures/run-submission.md`, "Member counts", 2026-11-18). Initial and continuation pages use the bounded
   task-run batch endpoint, with an offset for older rows. Individually opened
   tasks share the same first-page batch and refresh as Show all. Each expansion fits its header and four measured rows, scrolls independently and
   appends older runs automatically, retaining loaded rows without pagination buttons.
@@ -1851,11 +1876,13 @@ while a page loads does nothing, so a second press cannot skip a page (STA-140,
 client, `pageReadResult` withholds the placeholder rows so no pre-revocation REST result
 shows; the loading section then replaces the table, Next unmounts and focus still drops.
 STA-140 leaves that route unfixed.
-A saved comparison wakes the owner and current explicit recipients. Removing a share
+A saved comparison wakes every account that may read the benchmark, on
+`benchmark_groups:<benchmark id>` ([ADR-0081](../adrs/adr-0081-benchmark-group-notice-readers.md)).
+The owner and current explicit recipients also hear their own notice. Removing a share
 wakes its old recipient so a denied read clears the comparison. An Edit-to-View change
 wakes the same reader. Standard reloads the benchmark detail to disable its editing
 controls, and Model reloads its editable settings. A View grant keeps the reads.
-Adding or dropping members or updating their pinned versions wakes the same audience, and so
+Adding or dropping members or updating their pinned versions wakes all of these, and so
 does a reorder that writes any member's ordinal, including closing a gap a task deletion left.
 An empty Model setup can then refresh its task count and enable Create model group.
 The public and operator views whose explicit grant the detail cannot identify retain
@@ -1886,7 +1913,9 @@ Zero page, row evidence arrives while its Details panel is open, under the same
 coverage-versioned page authorization. When Details opens while the replica is disconnected,
 it reads the authorized REST page once; reconnect returns it to the live part. Analyze reads
 the complete authorized REST page to derive its targets when that stored page has split
-evidence; older pages retain their inline evidence.
+evidence. Older pages retain their inline evidence. Standard Metrics can use
+the group and partition on the matching split page to open the board while
+that read runs. Access to the board does not authorize the page.
 A visible cold Standard or Model group first page that Zero confirms is absent
 can wait up to one second for live coverage before reading scores over REST. The
 comparison summary's cold first read waits the same way, on the viewer's definition
@@ -1967,20 +1996,26 @@ group the benchmark does not show refused on save, who may read private source g
 group summaries listed without loading their tasks.
 
 The Leaderboard tab has `Grouping: Standard | Model groups`. Choosing a button remembers
-it for that viewer and benchmark in the browser's storage
-(`ge.leaderboard-grouping:<user>:<owner kind>:<owner id>`, `web/src/lib/leaderboard-grouping.ts`),
-and every later visit or reload opens that view. The URL neither carries nor overrides the
+it for that viewer and benchmark in the browser's storage, along with the opening audience
+and setup ID (`ge.leaderboard-grouping:<user>:<owner kind>:<owner id>`,
+`web/src/lib/leaderboard-grouping.ts`). A later visit or reload keeps the choice when that
+opening identity is unchanged. A different opening audience or setup ID uses the new default.
+An older unscoped choice yields to a successful opening read. The URL neither carries nor overrides the
 choice: an old link's `leaderboard_grouping` is ignored, and Back and Forward no longer switch
 it. The trade-off of browser storage over a database row: the choice does not follow the
-viewer to another browser or device, where the leaderboard opens on the saved setup's default
-until they choose again. With no remembered choice it opens on Model groups once the
+viewer to another browser or device, where the leaderboard opens on the saved setup's default.
+With no applicable remembered choice it opens on Model groups once the
 benchmark's setup holds a saved group, and on
 Standard otherwise. `GET /custom-benchmarks/{id}/leaderboard/model-groups/default` answers
 which (`audience` `custom`, or null for Standard) and names the saved setup (`settings_ids`,
 empty with no setup, so the panel subscribes to its stored page at once) with indexed reads under the benchmark's
 read access, skipping the settings read's task, harness and model scans (on production
-2026-11-01: 14–31 ms against 0.51–0.79 s on a 258-task benchmark). The page asks once per
-visit, so a later save never swaps the open view; a failed read opens Standard. Standard's
+2026-11-01: 14–31 ms against 0.51–0.79 s on a 258-task benchmark).
+`useOpeningAudience` keeps the initial answer for that mounted view, viewer and owner.
+Another mount can request it again. A failed read uses the remembered choice, or
+Standard when there is none. A switch during the read takes effect immediately and
+is saved with the opening identity if the read succeeds while the view stays open.
+After a failure or an early exit the choice remains unscoped. Standard's
 comparison groups, URLs, ranks, sorts and evidence keep their existing behavior.
 
 Both Standard's saved groups and Model groups compare only current members' task families
@@ -2028,8 +2063,12 @@ places it by its value. Its pass@1 shows where the
 row carries one: Model groups and a saved comparison; Standard's overall and revision pages ask
 no pass@1 (below), so their unfinished rows show none. Details retains each
 attempt's executed version, original configuration and retry/regrade evidence.
+On Standard, the group bar of a custom benchmark's Leaderboard and of Analyze offers `Create
+model group` beside `Create group` (2026-12-22); ADR-0063 states who is offered it and when a
+draft opens. Standard view reads neither the setup summary nor the editor's choices for it. A
+dataset's Leaderboard and its SE Analyze have no group bar.
 Leaderboard and Analyze share `ModelGroupControls`. Each tab supplies its own summary and
-score rows. Opening an editor loads the current model choices and save token. Saving
+score rows. Opening an editor loads the current model choices and save token. Once they arrive, the editor's section scrolls into view once (`scroll-mt-24` sets its margin); typing, a list refresh and newer settings do not scroll it again, while opening, replacing an open draft and Reload each remount it and scroll once. Saving
 refreshes the setup, its existing Analyze board and the custom benchmark's Task QA choices.
 In the Model groups view, setup sits behind one `Manage model groups` button that shows the
 group count. Its panel holds the explanation, the shared-task count, `Create model group`,
@@ -2060,7 +2099,7 @@ definition token became outdated after the winner committed returns 409.
 A revoked reader's next REST request returns 404. Reading a dirty saved page requests its
 owner rebuild, so a failed preparation recovers through the REST fallback. Each reader's
 scores use their own visibility rules: the setup's stored page is served only to a reader
-who may see every trial, run and task it covers, and anyone else is scored live
+who may see every trial, run and task it covers, including public history as described below. A narrower reader is scored live
 (`okf/architectures/analyze-board.md`), so a share or run-privacy change is right on the
 next read.
 **Model groups for ordinary readers (STA-880, 2026-12-17).** On a custom benchmark's
@@ -2077,6 +2116,10 @@ answers Building itself); each miss logs
 `leaderboard_reader_miss reason=<operator|no_grant|organization|extra|stored>` with no account
 or benchmark id. Standard pages, comparison summaries, settings and `POST /preview` and dataset
 setups are unchanged.
+**Public history (STA-1292, 2026-12-22).** The REST check for the owner’s stored Model
+and Standard pages and the Standard summary accepts earlier versions under the
+[Analyze history rule](../architectures/analyze-board.md#reading-a-board). It still checks
+the trials, named runs and any extra runs. Zero still requires task keys for its page grant.
 **Complete this round (2026-11-03).** A private leaderboard offers the public card's
 "Closest incomplete round" panel (`web/src/components/round-completion.tsx`), for the rounds
 of the view it shows. Standard puts it under `In progress · unranked`, on the current revision
@@ -2474,7 +2517,12 @@ comparison-group and settings reads have no row, byte, membership-cell or respon
 cap and never return the capacity 503. Eligibility, lineage and usage come from stored
 outcomes (`okf/architectures/run-outcome-classification.md`, Stored outcomes).
 `score_samples` in `leaderboard_scoring.py` counts rounds, means, coverage and per-task
-full marks in SQL; only Harbor's pass@k estimator runs in Python. Task QA keeps its own
+full marks in SQL; only Harbor's pass@k estimator runs in Python. Since STA-1290
+(2026-12-22) one statement also counts each configuration's kept samples per judge:
+windows over `(config_key, judge)` sit in an outer select over the scoring select, so
+the mean's own sort is unchanged, and a group of equal JSON judges is named by its
+earliest sample by `(sample_rank, match_order)`. The second read that grouped the
+same evidence by judge is gone. Task QA keeps its own
 read budget (`leaderboard_budget.py`). The comparison-group metadata reader accepts
 previously loaded legacy settings, which Task QA shares across its inventory request.
 Exact task/version and namespace/name matching use separate keyed joins over JSON
@@ -2610,3 +2658,41 @@ Task QA reuses the saved comparison task-family, version, harness and run predic
 for its evidence picker. It includes retained failed and cancelled executions without
 changing leaderboard scoring or writing comparison settings. Chat selections freeze
 matching jobs and trials; model and harness drill-down affect only that chat.
+
+## Private job history
+
+Since 2026-12-22 (STA-1077) an owner's imports are ordinary rows of the task expansion and
+of the Runs tab, read with the other runs from Zero, or from `POST /runs/by-tasks` and
+`GET /runs` where no replica answers. The separate imported table, its read of
+`GET /runs/imported/{task_id}` and the History button are gone. The standard and custom
+benchmark pages both open a task that has a graded trial or a listed run, from its count or from
+Show all. On the derived corpus, when the membership lookup is truncated and the user has selected
+tasks, Show all also opens rows whose counts are missing.
+
+`Run.imported` (`web/src/data/runs-client.ts`) turns on everything below, so a hosted,
+sequential or Code Review row renders as it did.
+
+- **Version:** the one that ran, or the first eight characters of the execution digest in the
+  task expansion when no version matches, or Version unknown when the import recorded no digest.
+- **Grade:** earned over available points, `—` without a complete grade, and `error` for a
+  failed attempt, with a chip for a control, partial, regrade or ungraded attempt.
+  A regrade's chip opens its original trial. In the Runs tab it takes the place of "grading retry".
+- **Cost:** the spend the import recorded when the run has no cost of its own, marked
+  partial when some requests had no price. It is never added to `costUsd`.
+- **Original of a regrade:** it lists no trial of its own any more, and both tables open it
+  through `imported.trial_id`.
+
+Imports of one task version and comparison share a row and its pass@k. Only an attempt the
+server counts joins it (`importedComparison`: it still lists its trial, succeeded, and has a reward and a
+pass verdict), so the row's trials match its total. Every other import keeps its own row.
+`familyTotals` folds the same totals from Zero that `task_run_totals` answers over REST. On REST
+alone, a group's best attempt can be on a page not loaded yet. Its points and spend then come from
+its trial summary (`RunTrialSummaryRead.imported`), and until that read answers the row shows the
+server's best reward as a decimal.
+
+For private imports with no platform credential
+record, the reader matches the recorded agent version, model or seat lineup,
+launch settings and grader lock. Only authoritative scored outcomes count.
+A regrade links back to its source. Controls and partial evidence stay
+available even when no score qualifies. SE keeps imported scores private
+even when the underlying task is public.

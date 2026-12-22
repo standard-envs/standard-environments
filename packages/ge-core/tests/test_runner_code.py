@@ -20,7 +20,7 @@ from ge_core.runner_bootstrap import (
     install,
     parse_wheels,
 )
-from ge_core.runner_code import build_wheels
+from ge_core.runner_code import build_wheels, execution_members
 from ge_core.runner_contract import repo_root
 
 DIGEST = "sha256:" + "ab" * 32
@@ -124,6 +124,17 @@ def test_the_bootstrap_uses_only_the_image_toolchain() -> None:
     )
 
 
+def test_execution_members_are_ge_core_and_its_workspace_dependencies() -> None:
+    """Per-job wheels stage execution dependencies, never the application services."""
+    root = repo_root()
+    assert root is not None
+    assert execution_members(root) == (
+        "packages/ge-core",
+        "packages/ge-cli-core",
+        "packages/ge-cloud-run-identity",
+    )
+
+
 def test_the_worker_ships_a_wheel_that_carries_the_runner(tmp_path: Path) -> None:
     """Built from this checkout the way a worker builds it at its first launch."""
     root = repo_root()
@@ -131,12 +142,22 @@ def test_the_worker_ships_a_wheel_that_carries_the_runner(tmp_path: Path) -> Non
     wheels = build_wheels(root, tmp_path)
 
     by_name = {w.filename.split("-", 1)[0]: w for w in wheels}
+    assert set(by_name) == {"ge_core", "ge_cloud_run_identity", "standardenvs_core"}
     core = by_name["ge_core"]
     assert core.digest == "sha256:" + hashlib.sha256(core.path.read_bytes()).hexdigest()
     names = zipfile.ZipFile(core.path).namelist()
     assert "ge_core/gcp_batch/runner.py" in names
     assert "ge_core/aws_batch/runner.py" not in names
     assert "ge_cloud_run_identity" in by_name
+    for wheel in wheels:
+        with zipfile.ZipFile(wheel.path) as archive:
+            packages = {
+                name.split("/", 1)[0]
+                for name in archive.namelist()
+                if not name.split("/", 1)[0].endswith(".dist-info")
+            }
+        assert packages <= {"ge_core", "ge_cli_core", "ge_cloud_run_identity"}
+        assert not packages & {"ge_api", "ge_worker", "ge_orchestrator", "ge_hosted"}
 
 
 def test_a_failing_wheel_build_is_reported_as_unavailable_code(
@@ -573,6 +594,30 @@ def test_image_export_retains_locked_hashes_and_markers_without_workspace_member
     assert "--hash=" not in editable
     assert "packages/ge-cloud-run-identity" in workspace_members(editable)
     assert (root / "uv.lock").read_bytes() == original
+
+
+def test_export_requirements_includes_the_hosted_plugin_ge_core_extras() -> None:
+    """The image export can request ge-core extras for the plugin-run harness."""
+    import re
+
+    from ge_core.runner_code import export_requirements
+
+    root = repo_root()
+    assert root is not None
+    plain = export_requirements(root)
+    assert "deepagents==" not in plain
+    assert "claude-agent-sdk==" not in plain
+    text = export_requirements(root, extras=("anthropic-usage", "langgraph-runner"))
+    for name in (
+        "claude-agent-sdk",
+        "deepagents",
+        "fastmcp",
+        "langchain",
+        "langchain-anthropic",
+        "langchain-openai",
+        "langgraph",
+    ):
+        assert re.search(rf"^{re.escape(name)}==", text, re.MULTILINE), name
 
 
 def test_requirement_digest_keeps_each_hash_bound_to_its_requirement_and_marker() -> (

@@ -1,0 +1,25 @@
+- note: "okf/architectures/content-addressed-storage.md"
+  by: "claude/fix/gcs-upload-backoff-jitter"
+  at: "2026-12-21T18:51:41.263114Z"
+  kind: reread
+  status: pass
+  method: "Read gcs_storage._call/_retry_bucket_call/_backoff_delay against the note's 'up to four attempts with 50/100/200 ms backoff' sentence; updated it to full-jitter over the same ceiling."
+  details: "Backoff is now full-jitter over the 50/100/200 ms ceiling (_backoff_delay), not fixed."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/fix/gcs-upload-backoff-jitter"
+  at: "2026-12-21T18:51:42.568469Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because gcs_storage.py changed. Change is retry-timing jitter in _call/_retry_bucket_call; it does not alter submission/retry lineage, the threat model, or the content-addressed store contract. Did not re-read these notes in full."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/fix/gcs-upload-backoff-jitter"
+  at: "2026-12-21T18:51:42.568469Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because gcs_storage.py changed. Change is retry-timing jitter in _call/_retry_bucket_call; it does not alter submission/retry lineage, the threat model, or the content-addressed store contract. Did not re-read these notes in full."
+- note: "okf/adrs/adr-0002-content-addressed-task-store.md"
+  by: "claude/fix/gcs-upload-backoff-jitter"
+  at: "2026-12-21T18:51:42.568469Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because gcs_storage.py changed. Change is retry-timing jitter in _call/_retry_bucket_call; it does not alter submission/retry lineage, the threat model, or the content-addressed store contract. Did not re-read these notes in full."

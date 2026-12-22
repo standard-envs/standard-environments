@@ -881,7 +881,8 @@ rows join the same batch and refresh as the other visible expanded rows. The res
 completed graded runs of every version of each task (same `org/name`, each run
 marked with its version) back under those tasks. Membership adds an explicit
 `graded_trial_count` beside the job `run_count`; the task toggle labels graded trials.
-The Graded trials column and Show all use that same count; zero-count tasks stay
+The Graded trials column shows that count. A row and Show all open a task with a graded
+trial or a listed run, such as the owner's ungraded import (2026-12-22, STA-1077); a task with neither stays
 collapsed, and missing counts are checked only when the membership read is truncated.
 Trial counts apply completed-job eligibility plus authoritative-trial visibility, and
 both counts and the catalog `scored_run_count` leave out a run that a later succeeded
@@ -957,9 +958,11 @@ readable stored setup covers a trial the viewer cannot read.
 `GET` lists the public groups, then the viewer's own, with the member families, the harness versions seen in the viewer's pool and the `[provider, model]` pairs run on each version (`harness_models`) as editor choices. A group's per-version model lists, refusals and "Model not allowed" exclusion follow the custom benchmark rule (`okf/datasets/custom-benchmarks.md`), on public and custom groups alike. `POST` creates one (`kind` public or custom), `PUT /{group_id}` replaces one, `DELETE /{group_id}` removes one, `POST /preview` scores an unsaved group without saving it, and `GET /{group_id}/leaderboard` is a saved group's ranked page with one partition. A save or delete recalculates that group's board before it commits.
 
 The public benchmark leaderboard also has the optional `Grouping: Model groups` view.
-Each dataset card remembers its viewer's Standard or Model groups choice in browser storage,
-per card, as custom benchmarks do (`okf/datasets/custom-benchmarks.md`; the URL no longer
-carries it). With no remembered choice a dataset card opens on Model groups when the
+Each dataset card remembers its viewer's Standard or Model groups choice in browser storage.
+The [Leaderboard grouping rule](custom-benchmarks.md) matches the opening audience and setup ID
+for that card. If the opening read fails, the card uses the remembered choice or, without
+one, Standard. The URL can select an audience but does not set the grouping.
+With no applicable remembered choice a dataset card opens on Model groups when the
 viewer's own setup holds a group (audience Yours), else when the public setup does (Public),
 else on Standard; `GET /datasets/{id}/leaderboard/model-groups/default` answers which, and
 names each audience's saved setup (`settings_ids`).
@@ -1111,7 +1114,7 @@ for signed-out visitors, with zero `job_submissions` or `run_list_rows` reads on
 `GET /datasets` and `GET /datasets/{id}`. Which publications a viewer may list under
 task filters stays filtered by `publication_conditions(principal, filters)`.
 `publication_ranking.refresh_publication_run_counts` keeps both columns exact by
-locking only the affected publication rows in `dataset_id` order (`FOR UPDATE`) and
+locking only the affected publication rows in `dataset_id` order (`FOR NO KEY UPDATE`) and
 recomputing both distinct counts in one statement from `score_projection`
 (`_project_and_mark`, `_mark_skipped`, `skip_unscored` — covering scoring, regrade,
 purge, retry, returned forks, and `ScoreRefreshQueue` entries queued by

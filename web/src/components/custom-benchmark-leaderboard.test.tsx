@@ -13,6 +13,7 @@ import { markCases } from "@/test/mark-cases";
 import { openWithRetainedFailure } from "@/test/retained-failure";
 import { CustomBenchmarkLeaderboard } from "./custom-benchmark-leaderboard";
 import { useLeaderboardComparison } from "./leaderboard-group-bar";
+import { settings as modelSettings } from "./leaderboard-model-groups.test-support";
 
 const ID = "11111111-0000-4000-8000-0000000000aa";
 const CURRENT = `sha256:${"a".repeat(64)}`;
@@ -1048,4 +1049,116 @@ it.each(markCases("custom-benchmark-leaderboard"))("sends $marks page_load with 
   await MARK_STATES[state]!();
   if (marks) await waitFor(() => expect(loads()).toHaveLength(marks));
   else expect(loads()).toEqual([]);
+});
+
+/** Answer Standard's reads, and a model setup with no saved group for the reads Model groups makes. */
+function noModelGroups(setup: Record<string, unknown> = {}, saved: Record<string, unknown> = {}) {
+  return (url: string) => {
+    if (url.includes("/model-groups/")) return modelSettings({ groups: [], ...setup });
+    return /\/groups(?:\/summary)?$/.test(url) ? { ...groupSettings(), ...saved } : page();
+  };
+}
+
+it("offers Create model group beside Create group and opens a new model group in one click", async () => {
+  const fetch = mount(noModelGroups());
+  const create = await screen.findByRole("button", { name: "Create group" });
+  const model = screen.getByRole("button", { name: "Create model group" });
+  expect(create.nextElementSibling).toBe(model);
+  // Standard reads nothing about model groups to offer the button.
+  expect(fetch.mock.calls.filter(([url]) => url.includes("/model-groups"))).toEqual([]);
+  fireEvent.click(model);
+  expect(await screen.findByRole("heading", { name: "Create model group" })).toBeInTheDocument();
+  expect(screen.getByLabelText("Group name")).toHaveValue("Model group 1");
+  expect(screen.getByRole("button", { name: "Model groups" })).toHaveAttribute("aria-pressed", "true");
+});
+
+it("saves nothing when the new draft closes, and opens none on a later hand switch", async () => {
+  const fetch = mount(noModelGroups());
+  fireEvent.click(await screen.findByRole("button", { name: "Create model group" }));
+  await screen.findByRole("heading", { name: "Create model group" });
+  fireEvent.click(screen.getByRole("button", { name: "Close editor" }));
+  expect(screen.queryByRole("heading", { name: "Create model group" })).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Standard" }));
+  await screen.findByRole("button", { name: "Create group" });
+  fireEvent.click(screen.getByRole("button", { name: "Model groups" }));
+  await screen.findByRole("region", { name: "Manage model groups" });
+  expect(screen.queryByRole("heading", { name: "Create model group" })).not.toBeInTheDocument();
+  expect(fetch.mock.calls.filter(([, init]) => init?.method === "PUT")).toEqual([]);
+});
+
+it("opens no draft when the model setup turns out not writable", async () => {
+  const fetch = mount(noModelGroups({ task_count: 0 }));
+  fireEvent.click(await screen.findByRole("button", { name: "Create model group" }));
+  expect(await screen.findByText(/No visible task families are available/)).toBeInTheDocument();
+  expect(screen.queryByRole("heading", { name: "Create model group" })).not.toBeInTheDocument();
+  expect(fetch.mock.calls.filter(([url]) => url.includes("/model-groups/settings"))).toEqual([]);
+});
+
+it("takes no choices read left in flight by a draft since closed", async () => {
+  let name = "Old task", holding = true, release = () => {};
+  mount((url) => {
+    if (!url.includes("/model-groups/settings")) return noModelGroups()(url);
+    const answer = modelSettings({ groups: [], tasks: [{ ...modelSettings().tasks[0], task_name: name }] });
+    if (!holding) return answer;
+    holding = false;
+    return new Promise<object>((resolve) => { release = () => resolve(answer); });
+  });
+  await screen.findByRole("button", { name: "Create group" });
+  fireEvent.click(screen.getByRole("button", { name: "Model groups" }));
+  const panel = await screen.findByRole("region", { name: "Manage model groups" });
+  fireEvent.click(within(panel).getByRole("button", { name: "Create model group" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Close editor" }));
+  name = "New task";
+  fireEvent.click(within(panel).getByRole("button", { name: "Create model group" }));
+  await act(async () => release());
+  expect(await screen.findByRole("checkbox", { name: /New task/ })).toBeInTheDocument();
+  expect(screen.queryByRole("checkbox", { name: /Old task/ })).not.toBeInTheDocument();
+});
+
+it.each([
+  ["opens the asked draft when tasks were added since the setup was last read", 0, 1],
+  ["drops the asked draft when a new read still finds no task", 0, 0],
+  ["opens no draft when the tasks are gone since the setup was last read", 1, 0],
+])("%s", async (_, first, later) => {
+  let tasks = first;
+  const fetch = mount((url) => noModelGroups({ task_count: tasks })(url));
+  // A read stays fresh for 30 s, as on the app's client, so no remount reads it again by itself.
+  fetch.client.setDefaultOptions({ queries: { retry: false, staleTime: 30_000 } });
+  let clock = Date.now();
+  vi.spyOn(Date, "now").mockImplementation(() => clock);
+  const reads = () => fetch.mock.calls.filter(([url]) => String(url).includes("/model-groups/summary")).length;
+  await screen.findByRole("button", { name: "Create group" });
+  fireEvent.click(screen.getByRole("button", { name: "Model groups" }));
+  await screen.findByRole("region", { name: "Manage model groups" });
+  await waitFor(() => expect(fetch.client.isFetching()).toBe(0));
+  fireEvent.click(screen.getByRole("button", { name: "Standard" }));
+  tasks = later;
+  clock += 1000;
+  const before = reads();
+  fireEvent.click(await screen.findByRole("button", { name: "Create model group" }));
+  await waitFor(() => expect(reads() - before).toBe(1));
+  await waitFor(() => expect(fetch.client.isFetching()).toBe(0));
+  // Only the read made for the click decides it: a later writable answer opens nothing.
+  tasks = 1;
+  await act(() => fetch.client.invalidateQueries());
+  await waitFor(() => expect(screen.queryByText(/No visible task families are available/)).not.toBeInTheDocument());
+  expect(screen.queryAllByRole("heading", { name: "Create model group" })).toHaveLength(later);
+});
+
+it.each([
+  ["a viewer without Edit access", false, {}],
+  ["an archived benchmark", true, { archived: true }],
+])("offers no model group to %s", async (_, canEdit, saved) => {
+  mount(noModelGroups({}, saved), canEdit);
+  await screen.findByRole("button", { name: "Create group" });
+  expect(screen.queryByRole("button", { name: "Create model group" })).not.toBeInTheDocument();
+});
+
+it("draws every action of the group bar as an outlined button", async () => {
+  // A legacy group also keeps Leaderboard settings on the bar.
+  mount(noModelGroups({}, { groups: [{ ...groupSettings().groups[0], legacy: true }] }));
+  await screen.findByRole("button", { name: "Create group" });
+  for (const name of ["Create group", "Create model group", "Edit group", "Duplicate group", "Leaderboard settings"]) {
+    expect(screen.getByRole("button", { name })).toHaveClass("border", "border-border", "disabled:opacity-45");
+  }
 });

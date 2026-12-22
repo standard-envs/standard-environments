@@ -149,7 +149,7 @@ from ge_api.services.run_outputs import (
     trial_subtree,
 )
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
-from ge_api.services.runs import config_agents
+from ge_api.services.runs import config_agents, runs_team
 from ge_api.services.skill_overlays import overlay_skills
 from ge_api.services.trial_policy import (
     GRADING_REPLACEMENT_ACTIVE,
@@ -208,7 +208,7 @@ from ge_core.harbor.continuation import TaskContinuation
 from ge_core.harbor.evidence import LOCAL_JOBS_SUBDIR
 from ge_core.harbor.harness_registry import HarnessRegistryView
 from ge_core.harbor.harness_releases import harness_release, pinned_version
-from ge_core.harbor.image_sources import POLICY
+from ge_core.harbor.image_sources import POLICY, ImageSourceError
 from ge_core.harbor.lane_reservation import strip_lane_reservation
 from ge_core.harbor.launch_options import (
     CATALOG_CONTEXT_WINDOWS,
@@ -287,7 +287,7 @@ from ge_core.ports.model_gateway import (
     UsageDisposition,
     bound_price,
 )
-from ge_core.ports.runner import RunStatus
+from ge_core.ports.runner import RunStatus, TeamExecutionDescriptor
 from ge_core.ports.storage import ObjectStorage
 from ge_core.run_plugins import JUDGE_ROLE, role_route_id
 from ge_core.task_judge import names_no_judge_selector
@@ -2388,6 +2388,18 @@ async def retry_agent_job(
     ):
         raise JobSubmissionRefused("the original attempt has no judge credential")
 
+    team_keys: dict[str, UUID] | None = None
+    if runs_team(source.harbor_job_config):
+        # Lazy: that module imports this one.
+        from ge_api.services.team_submission import retry_seat_keys
+
+        team_keys = await retry_seat_keys(
+            session,
+            source.job_id,
+            user_id=submitted_by,
+            may_spend_owner_keys=may_spend_owner_keys,
+        )
+
     prepared_route: ModelRoute | None = None
     route_admission: tuple[UserCredential, str] | None = None
     if source.model_route is not None:
@@ -2542,6 +2554,16 @@ async def retry_agent_job(
         await session.rollback()
         await _abandon_prepared_route(model_gateway, prepared_route)
         raise
+    if team_keys is not None:
+        from ge_api.services.team_submission import clone_team
+
+        await clone_team(
+            session,
+            source.job_id,
+            replacement.job_id,
+            team_keys,
+            refusal=JobSubmissionRefused,
+        )
     if draft_run is not None:
         try:
             session.add(
@@ -4599,6 +4621,8 @@ def _incompatible_active_fields(
     gateway_secret_ref: str | None = None,
     gateway_route_fanout: tuple[str, str] | None = None,
     environment_kwargs: dict[str, Any] | None = None,
+    active_team_lineup: tuple[Any, ...] | None = None,
+    team_lineup: tuple[Any, ...] | None = None,
 ) -> list[str]:
     """The intent fields on which a replay differs from *active*; empty when none."""
     fields: list[str] = []
@@ -4622,6 +4646,8 @@ def _incompatible_active_fields(
     # active-job comparisons do not need a special case for held pledges.
     if active_fanout != fresh_fanout:
         fields.append("agents/models/task fanout")
+    if active_team_lineup != team_lineup:
+        fields.append("team lineup")
     if active.environment != environment:
         fields.append("environment")
     if not _sandbox_matches(
@@ -4861,6 +4887,30 @@ def task_job_config(
     return config
 
 
+async def hosted_team_images(
+    storage: ObjectStorage,
+    task: Task,
+    team: TeamExecutionDescriptor,
+    selected: dict[str, str],
+    *,
+    trusted_runtime: bool = False,
+) -> dict[str, str]:
+    """Check the frozen Batch images for a hosted attempt without submitting it."""
+    from ge_api.services.bundles import team_bundle_images
+    from ge_api.services.run_admission import source_build_admitted
+
+    require_stored_archive(task)
+    assert task.archive_digest is not None
+    if not source_build_admitted(task.state, trusted_runtime):
+        raise JobSubmissionRefused(
+            "hosted team source build requires an admitted version"
+        )
+    try:
+        return await team_bundle_images(storage, task.archive_digest, team, selected)
+    except ImageSourceError as exc:
+        raise JobSubmissionRefused(f"hosted team source image approval: {exc}") from exc
+
+
 def source_build_environment(
     environment: str, environment_kwargs: dict[str, Any] | None
 ) -> dict[str, Any] | None:
@@ -4905,6 +4955,71 @@ def stored_sandbox_kwargs(
         **sandbox_columns(environment_kwargs),
     )
     return row.environment_kwargs
+
+
+def launch_judge_env(
+    env: dict[str, str] | None, *, judge_credential_id: UUID | None, gateway_on: bool
+) -> dict[str, str] | None:
+    """A launch's env with its judge's default effort and saved-key route, refused when
+    that route needs a gateway this deployment does not run."""
+    env = _judge_key_through_gateway(
+        with_default_judge_effort(env),
+        judge_credential_id=judge_credential_id,
+        gateway_on=gateway_on,
+    )
+    # Only the switch: `freeze_judge_route` refuses an own-key judge at launch when
+    # there is no gateway.
+    if own_key_judge_row((env or {}).get("REWARDKIT_JUDGE", "")) and not gateway_on:
+        raise JobSubmissionRefused(OWN_KEY_JUDGE_REFUSAL)
+    return env
+
+
+def require_judge_key(
+    subject: Task | DraftRunSubject,
+    submitted_by: str,
+    judge_selector: str | None,
+    judge_key: UserCredential | None,
+) -> None:
+    """Refuse a judge key this subject may not expose or that cannot serve its judge."""
+    if judge_key is not None and (
+        refusal := raw_judge_credential_refusal(
+            judge_key,
+            judge_selector,
+            admitted=_subject_admits_raw_judge(subject, submitted_by),
+        )
+    ):
+        raise JobSubmissionRefused(refusal)
+    if own_key_judge_row(judge_selector or ""):
+        # Refused here, so a wrong key does not wait for the launch to fail.
+        refusal = (
+            f"REWARDKIT_JUDGE={judge_selector} needs a judge credential"
+            if judge_key is None
+            else _judge_credential_refusal(judge_selector, judge_key)
+        )
+        if refusal is not None:
+            raise JobSubmissionRefused(refusal)
+
+
+def submission_hold(
+    environment: str, *, image_publish_workflow_id: str | None, preflight_pending: bool
+) -> dict[str, str | None]:
+    """The wait a new job starts under, and the message shown while it holds."""
+    return {
+        "wait_reason": (
+            "image_publish"
+            if image_publish_workflow_id is not None
+            else "sandbox_preflight"
+            if preflight_pending
+            else "runner_image"
+            if environment in RUNNER_IMAGE_LANES
+            else None
+        ),
+        "last_error": (
+            f"waiting for image publish {image_publish_workflow_id}"
+            if image_publish_workflow_id is not None
+            else None
+        ),
+    }
 
 
 async def _named_judge_credential(
@@ -5009,17 +5124,13 @@ async def submit_task_job(
     # keeps its row and level selector, and the stored row is checked after it. Regrades
     # and added judges get the default in `regrade_env`, and a run group's env snapshot
     # is read from these child jobs.
-    env = _judge_key_through_gateway(
-        with_default_judge_effort(env),
+    env = launch_judge_env(
+        env,
         judge_credential_id=judge_credential_id,
         gateway_on=cheaperinference_byok_enabled,
     )
     judge_selector = (env or {}).get("REWARDKIT_JUDGE")
     task_default_judge = names_no_judge_selector(env)
-    # Only the switch: `platform_gateway` is the agent's route and may be None, and
-    # `freeze_judge_route` refuses an own-key judge at launch when there is no gateway.
-    if own_key_judge_row(judge_selector or "") and not cheaperinference_byok_enabled:
-        raise JobSubmissionRefused(OWN_KEY_JUDGE_REFUSAL)
     named_aliases = {
         value
         for value in (
@@ -5345,24 +5456,9 @@ async def submit_task_job(
                 task_default_judge=task_default_judge,
             )
         bindings = {role: c.credential_id for role, c in selected.items()}
-        if (judge_cred := selected.get(CredentialRole.JUDGE)) is not None and (
-            refusal := raw_judge_credential_refusal(
-                judge_cred,
-                judge_selector,
-                admitted=_subject_admits_raw_judge(task, submitted_by),
-            )
-        ):
-            raise JobSubmissionRefused(refusal)
-        if own_key_judge_row(judge_selector or ""):
-            # Refused here, so a wrong key does not wait for the launch to fail.
-            judge_key = selected.get(CredentialRole.JUDGE)
-            refusal = (
-                f"REWARDKIT_JUDGE={judge_selector} needs a judge credential"
-                if judge_key is None
-                else _judge_credential_refusal(judge_selector, judge_key)
-            )
-            if refusal is not None:
-                raise JobSubmissionRefused(refusal)
+        require_judge_key(
+            task, submitted_by, judge_selector, selected.get(CredentialRole.JUDGE)
+        )
         if credential_preflight is not None:
             # Probe what selection picked, not only what the caller named (166).
             await credential_preflight(
@@ -5705,6 +5801,12 @@ async def submit_task_job(
         else:
             config["environment"] = source
     if active is not None:
+        active_team_lineup = None
+        if runs_team(active.harbor_job_config):
+            # Lazy: that module imports this one. A team job is never this launch's.
+            from ge_api.services.team_submission import _active_lineup
+
+            active_team_lineup = await _active_lineup(session, active.job_id, {})
         incompatible = _incompatible_active_fields(
             active,
             config=config,
@@ -5730,6 +5832,7 @@ async def submit_task_job(
                 else None
             ),
             environment_kwargs=environment_kwargs,
+            active_team_lineup=active_team_lineup,
         )
         if prepared_route is not None:
             # Release the transaction-scoped advisory lock before adapter cleanup;
@@ -5788,19 +5891,10 @@ async def submit_task_job(
         judge_estimated_usd=additional_estimated_usd,
         litellm_key=litellm_key,
         max_attempts=max_attempts,
-        wait_reason=(
-            "image_publish"
-            if image_publish_workflow_id is not None
-            else "sandbox_preflight"
-            if sandbox_preflight_pending
-            else "runner_image"
-            if environment in RUNNER_IMAGE_LANES
-            else None
-        ),
-        last_error=(
-            f"waiting for image publish {image_publish_workflow_id}"
-            if image_publish_workflow_id is not None
-            else None
+        **submission_hold(
+            environment,
+            image_publish_workflow_id=image_publish_workflow_id,
+            preflight_pending=sandbox_preflight_pending,
         ),
     )
     session.add(job)

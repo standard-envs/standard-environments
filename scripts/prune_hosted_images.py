@@ -238,7 +238,7 @@ def payload_holds(paths: Sequence[Path], registry: str) -> dict[str, set[str]]:
             name = image.repository
             field = name.replace("-", "_")
             ref = payload.get(field)
-            if ref in (None, "") and name in ("plugin-run", "zero"):
+            if ref in (None, "") and name in ("plugin-run", "zero", "runtime"):
                 continue
             prefix = f"{registry}/{name}@"
             if not isinstance(ref, str) or not ref.startswith(prefix):

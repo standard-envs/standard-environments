@@ -39,6 +39,8 @@ sources:
   - resource: "services/worker/src/ge_worker/service.py"
   - resource: "services/api/src/ge_api/services/analyses.py"
   - resource: "services/api/src/ge_api/routers/analyses.py"
+  - resource: "packages/ge-core/src/ge_core/harbor/team_evidence.py"
+  - resource: "services/api/src/ge_api/services/trial_projection.py"
 verified:
   - by: "codex/benchmark-step-manifest-review"
     at: "2026-10-12T15:20:00Z"
@@ -300,6 +302,12 @@ file creates no execution, trial evidence, grading event, or outcome projection.
 | graded agent error | Harbor recorded an agent error whose reward its error policy table counts (the rows of `ERROR_POLICIES` whose `has_valid_reward` is true, `reward_valid` before Harbor 0.28: an exhausted budget such as `AgentTimeoutError` or a context or output limit, or a refusal such as `AgentSafetyRefusalError`; read as `GRADED_AGENT_ERROR_TYPES`), the trial finished, and grading produced finite rewards without reward errors; every exception recorded on the trial, its agent record and each step must be such an error, so a `NonZeroAgentExitCodeError` never counts | earned rewards remain `scored`; effective `exception_type` is null; raw Harbor exception evidence is retained |
 | ungraded agent error | a finished attempt where every recorded exception is an exhausted budget (`error_policy.exhausted_budget`: its row counts the reward and grades; Harbor's `AGENT_EXHAUSTED_BUDGET` cause before 0.28), the verifier started at the root or a step, and there is no reward at either level and no reward error | ingestion scores `reward` 0 (`scored`) and marks a timeout-only zero with `_ge_timeout_zero` or another budget zero with `_ge_budget_zero` |
 | void | Harbor raised an exception other than a successfully graded agent error, or a reward dimension is `errored`, and the attempt is not a failed attempt; decided by the trial-outcome query in `run_groups.py`, not by `attempt_outcome.py` | `exception_type` set or an `errored` reward row |
+
+The Analyze board splits failed attempts into `agent`, `grader` and `system`
+(`board_inputs.class_of_failure`) from, in this order, the job's failure reason, the regrade
+link and recorded phase, the recorded image code, and whether the agent started and what
+output it recorded. Only `agent` raises its agent failure rate; [Analyze board](analyze-board.md)
+lists the rule.
 
 The SFT and DPO export on both benchmark pages excludes failed attempts, no answers, refusals and errored rewards. A graded zero can serve as a rejected completion if the agent answered and the verifier scored it. The export leaves the original classification unchanged.
 
@@ -1679,7 +1687,9 @@ when one is recorded, and its provenance block reads `licence: not recorded`
 when the stored value is `UNKNOWN`; the benchmark-library card still shows a
 licence chip only for a recorded one. This is publication metadata
 (`okf/architectures/dataset-loading-pipeline.md`): completed-grade selection
-and run projections are unchanged.
+and run projections are unchanged. Since STA-1293 (2026-12-22) a long unbroken value in that
+block wraps and the task table scrolls sideways in its own frame, so neither widens the page on a
+phone.
 
 The benchmark page's **Leaderboard** tab (`benchmark-leaderboard.tsx`, moved off the library card
 2026-12-02, STA-290) renders only the strict community leaderboard, which admits complete-publication rounds with a
@@ -1702,13 +1712,22 @@ and model picks (keyed by benchmark and user). Since 2026-11-11 a reload in the 
 browser tab reopens those picks too (`web/src/lib/launch-draft.ts`).
 Since 2026-11-30 (STA-300) each expanded task reads its own task family from the
 replica through Zero's `runs.byFamily`, whether opened individually or through
-Show all, one query per expanded family. The family's whole unpurged history
+Show all, one query per expanded family. Since 2026-12-21 (STA-1128) bulk
+expansions opened through **Show all graded runs** defer mounting their
+subscription, REST fallback and table in `web/src/components/task-graded-runs.tsx`
+until their expansion shell enters within 200px of the viewport
+(`IntersectionObserver`) or receives keyboard focus (carrying focus across
+delayed loading onto the scroll region without stealing it back if moved), while
+individually toggled tasks and browsers without `IntersectionObserver` load
+immediately. The family's whole unpurged history
 syncs (at most 64 runs on production that day), so an expansion pages nothing,
 has no Next/Previous controls and no loaded-rows label, and the browser folds
 every row's eligible outcome parts into the per-configuration totals and grade
 counts the batch route computed, pass@k from Harbor's ladder included
 (`web/src/data/run-family-totals.ts`). An expanded visible task stays open if
-its graded count drops to zero: the read no longer depends on that count. Where
+its graded count drops to zero: the read no longer depends on that count.
+Since 2026-12-22 (STA-1077) a task opens when it has a graded trial or a listed run
+(`opensGradedRuns`), so an owner's ungraded import can be reached. Where
 no replica will answer (signed out, or absent or silent past its deadline), the
 expansion falls back to `POST /runs/by-tasks` for that task and keeps the
 route's shape there: the same visibility and completed-grade
@@ -1775,6 +1794,8 @@ request, serially across tables sharing the query cache. Queued reads batch only
 within one viewer; cancelling one caller leaves other subscribers active.
 Within each table, best-trial IDs precede expansion-only IDs.
 The endpoint applies job visibility and authoritative-trial visibility on every lane.
+Each summary also carries `imported`, the facts its run row carries for an import; it is null
+for a hosted trial.
 Loaded details remain visible during later chunks or errors; collapsing cancels
 pending expanded-only requests while retaining the best-trial request; reopening
 reuses details cached for that viewer.
@@ -1805,11 +1826,13 @@ exists. Rows without trial IDs retain their job usage. Token totals sum input pl
 output once, preserve partial coverage, and do not add cached or reasoning tokens again.
 Standard and custom benchmark task memberships add `graded_trial_count` beside
 the unchanged job `run_count`; task toggles label that explicit count as graded
-trials. Both counts use completed-grade eligibility and job visibility; the trial
-count additionally excludes superseded and caller-invisible trial evidence.
+trials. The run count takes the runs a graded read admits (the table under "Imported
+attempts") and the trial count their counted trials, leaving out superseded and
+caller-invisible trial evidence.
 
-`completed_graded_run()` in `trial_policy.py` is shared by dataset
-`scored_run_count`, membership `run_count`, and opt-in `/runs?graded_only=true`.
+`completed_graded_run()` in `trial_policy.py` decides dataset `scored_run_count`.
+Membership `run_count` and opt-in `/runs?graded_only=true` also admit the viewer's own
+imports ("Imported attempts", below).
 All three, and the `POST /runs/by-tasks` list, also leave out a run that a later
 succeeded run replaced and any regrade of it, on every lane (`agent_receipts.replaced_by_retry`).
 That rule lives in `replaces_its_ancestors`, and `family_round_rows` reads it too, so a
@@ -1822,7 +1845,7 @@ database with 23,763 runs and 8,913 superseded, the filter took 18.7 s that way 
 hashed. `test_replaced_by_retry_plan.py` (deleted in STA-107) fails if that scan repeats.
 The generated OpenAPI contract exposes this optional filter with a default of
 `false`, preserving the all-status Runs API for existing callers.
-It requires a succeeded Harbor job holding at least one counted authoritative
+For a hosted run it requires a succeeded Harbor job holding at least one counted authoritative
 trial (`counted_trial`); a sibling that failed, such as an environment that did not
 build, voids only itself, and the leaderboard, membership trial count and public-score
 check each test `counted_trial` per trial (2026-10-25). The count of all persisted
@@ -2254,10 +2277,17 @@ private to its originating Task QA conversation owner. Report reads reauthorize
 its frozen source scope; other admins do not gain access. A report produced using
 a private skill override has the same owner-only source checks even on a public
 target, and launch marks its inputs private.
-A run-group or jobs
-analysis is readable, listable and publishable only by the run group's or every job's
-submitter or an admin. Anyone else gets the same 404 an unknown target gives, including
-for one job of a selection that is not theirs, and nothing is recorded. `GET
+Publishing requires the group or job submitter, or an admin where the inputs
+are not owner-only. History
+also accepts a shared group or jobs reached through benchmark sharing. Both
+jobs history routes check every requested Harbor run with `job_owned` or
+`shared_job` in one ID query (STA-1242). The requested IDs bound the start
+of the retry walk, not its ancestors. The first missing or inaccessible job
+gives the same 404 in request order. Passing that check alone grants no report.
+The list still checks each report's full inputs, private evidence and sources
+through `analysis_facts`, including for comparisons. For report sharing, the
+retry walk starts at jobs in `analysis_jobs`, including any outside the
+requested set. Ancestors need no report link. `GET
 /analyses?group_id=` or `?job_id=` lists them newest first; a job lists every jobs analysis
 that read it. The web lists a jobs target through `POST /analyses/by-jobs` instead, the same
 list with the same authorization, because a model row names more jobs than a URL can carry
@@ -2901,3 +2931,132 @@ Comparison readers keep their existing focus rules through the ordinary query cl
 Leaderboard pages that a save invalidates are re-read by their query keys; comparison
 settings stay in memory and are not persisted. The browser no longer records a
 `benchmark-cache-restore` measure or keeps cache diagnostics.
+
+## Imported attempts
+
+Private imports retain earned and available points on the submission. The
+history reader verifies an explicit weighted total against the criteria.
+For a flat verifier with a matching unit score for every dimension it adds
+the normalized sum as the primary reward. Matching dimension scores allow
+floating-point roundoff. Legacy criterion lists without a dimension score
+remain evidence and supply no reconstructed total. Missing or conflicting totals
+stay out of comparisons, as do controls, incomplete records and trials whose
+executed task digest has no match in the owner's family. The importer records
+the regrade parent before ingest so the grader inherits source failures.
+Incomplete regrades and contradictory reward files retain their evidence
+without superseding the previous grade. Regrades omit copied agent usage
+from both the trial and its individual steps.
+History groups authoritative scored outcomes by their recorded configuration
+without inferring credentials. Uploaded grades never enter community
+rankings, even if the task becomes public. Hosted jobs keep their existing
+eligibility rules.
+
+The common REST and Zero run reader takes the execution version from
+`imported.version` when present. A missing match displays the start of the execution
+digest, or Version unknown when the import recorded none.
+The task used to store the evidence cannot supply its execution version.
+
+Since 2026-12-22 (STA-1077) an owner's graded lists and counts include their imports.
+`listed_graded_run()` in `trial_policy.py` is `completed_graded_run()` or a stored
+`imported_history`. It grants no access: an import is owner-only, and the reader column is
+what keeps it from everyone but its submitter. This table is the one statement of what each
+graded read applies.
+
+| Read | Graded rule | Reader | Purged runs | `replaced_by_retry` |
+|---|---|---|---|---|
+| Runs list, live, with `graded_only` (`run_conditions`) | `listed_graded_run()` | `job_visible_to` | left out unless `include_purged` | left out |
+| By-tasks list, live (`graded_run_conditions`) | `listed_graded_run()` | `job_visible_to` | left out | left out |
+| Stored `graded` flag (`_facts` in `run_list_rows.py`) | `listed_graded_run()` | none, the flag is per run | none, stored beside it as `purged` | makes the flag false |
+| Stored lists and counts (`_conditions` in `run_list_reads.py`) | the stored flag | the reader's stored keys and live shares | left out unless `include_purged` | through the flag |
+| Live viewer, `public` and `evidence` counts (`_graded_counts_select`) | one arm per rule of `listed_graded_rules()` | `job_visible_to`, or the audience's clause | left out | left out |
+| Live `signed_in` count (the same function with `shared_jobs`) | the `completed_graded_run()` arms alone | `job_evidence_allowed(None)`, which no import passes | left out | left out |
+
+The counts read one arm per rule instead of one OR. On synthetic data (28,280 runs, 280 of
+them imports, warm local Postgres 18) one owner's counts over 362 families took a median
+435 ms before, 590 ms with the OR and 445 ms with the arms.
+
+An import that is not purged and that no retry replaced is one listed run, whatever its
+status or label. A graded trial is still a `counted_trial` that is authoritative, so a
+control counts, and an unfinished or incompletely graded import does not. A regraded import
+and its regrade are two listed runs with at most one graded trial between them.
+
+`services/imported_runs.py` states the label (control, partial, regrade, ungraded, in that
+order), the models and the comparison key for `RunRead.imported`, `RunTrialSummaryRead.imported`,
+`TrialDetail.imported` and `task_run_totals`. On a run row `comparison` is set whenever the import is
+comparable and has a configuration, including a superseded original for row display. A superseded
+original keeps its row but is excluded from `pass@k` and totals: `task_run_totals` counts only the
+viewer's unpurged imports that pass `scored_import` (`authoritative`, `outcome_class == "scored"`,
+`score_reward` not null, `status == SUCCEEDED`, and `solved` not null), and sends no statement for
+them when the page holds no comparable import.
+
+In the web app a run row's own `imported` record decides how an import shows
+([private job history](../datasets/custom-benchmarks.md#private-job-history)). The task table groups by
+task version and `comparison`, and only attempts that pass the `scored_import` rule join a
+group. `familyTotals` folds the same totals from the owner's Zero rows. `outcome_class` is not
+published, and the web app needs none: a comparable import that succeeded with a reward is always
+`scored`. `runDestination` opens a superseded original through `imported.trial_id`, since its
+`trial_ids` are empty.
+
+## Hosted team-harness evidence, rubric revisions, and withheld grades
+
+`packages/ge-core/src/ge_core/harbor/team_evidence.py` (`parse_team_evidence`,
+`merge_team_member_evidence`, `result_team_seats`) parses confined, non-symlink
+`agent/hub/{lifecycle,usage,messages}.json`, `agent/<seat>/trajectory.json` (`SEAT_PATH`,
+`MAX_INGEST_JSON_BYTES`, skipping unfetched manifest files), and `result.json`
+`agent_result.metadata.team.seats`. With hub/trace evidence observed, silent seats classify as
+`"unassigned"` (`assigned = false`, `assignment_count = 0`; else `"unknown"`), distinct from
+`"startup_failed"`, `"errored"`, `"timed_out"`, and `"completed"`. Per-seat usage prefers `usage.json`
+(Harbor input sum, failing closed to `null` if any present component is invalid; `cost_usd = null` when
+all requests are unpriced on 64-bit counts and `usd` is 0/null; 32-bit bounds for `sa.Integer` fields),
+falling back per token metric to ATIF trajectories. `retained_agent_metadata._team_seat_directories` reads `result.json` bounded to
+`MAX_INGEST_JSON_BYTES` (`_team_result_seats`), keeping expected seats declaring `trajectory` in
+`result.json` plus present/symlinked `agent/<seat>` traces so missing or linked traces never present
+partial coverage as complete, and `retained_job_metrics.harbor_inventory_matches` counts declared
+traced seats (or `1` on trace-less runs).
+
+`trial_policy.complete_grade` and `trial_policy.outcome_class` both guard `Trial.grade_status`
+against `"withheld"`, `"incomplete"`, and `"errored"` (`IS DISTINCT FROM`, NULL-safe).
+`score_projection.compute_family` projects withheld, errored, and incomplete `grade_status` trials
+as unscored (`score_reward = null`, `display_reward = null`, `solved = null`, `counted = false`),
+preserves `"withheld"`, `"errored"`, and `"incomplete"` in `_grade_status`, copies
+`grader_task_digest` and `rubric_revision` into `TrialGrade`, and emits no empty-reward grade rows
+for non-withheld trials lacking rewards and a retry parent, while genuine `reward = 0.0` stays
+`score_reward = 0.0`, `solved = false`, `TrialGrade.status = "scored"`.
+
+`TrialDetail` exposes `grader_task_digest`, `rubric_revision`, `grade_status`, and `team_members`
+(`trial_projection.load_trial_detail` queries `TrialTeamMember` only for `team-harness` and masks
+`startup_error` when `detail.redacted` is true). `trial_policy.grade_status_unscored` and
+`trial_projection.apply_trial_grade_summary` suppress reward and solved values for `"withheld"`,
+`"errored"`, and `"incomplete"` grades consistently across `/trials/{id}` detail, `/trials` list
+(`routers/trials.list_trials`), and shared `runs.trial_grade_summaries`.
+`evaluation_config.evaluate_configuration` handles `team-harness` before `model_info`, validates
+config via `_safe_options`/`_safe_environment(allow_team=True)`, requires explicit frozen
+`team_seats` (failing closed with `NO_MODEL_INFO` when omitted, never falling back to artifact
+`result.json` seats), normalizes seats (allowing omitted `model`, rejecting colliding stripped seat
+names), hashes `lineup_digest = team_digest(...)`, runs the shared judge check, and returns the
+configuration document keyed by `round_identity_digest` without altering other harnesses.
+
+`evaluation_config_lineage.load_job_team_seat_rows` and `team_seat_config_map` load frozen
+`JobTeamSeat` rows for both `results.py` ingest (`ingest_job_result` / `ingest_trial_result`) and
+`evaluation_config_backfill.backfill_evaluation_configs` (resolving regrade agent lineage via
+`source_agent_job_id` and emitting no `job_team_seats` queries on non-`team-harness` trials).
+In `results.py`, `_read_lock_metadata` reads lock-first `task.digest`, `grader_task_digest`, and
+explicit `rubric_revision` from `lock.json`; `_resolve_rubric_metadata` prefers lock metadata over
+`verifier_result` metadata (used when `_sidecars_allowed` holds) and leaves `rubric_revision` `null`
+without an explicit revision. `_grade_status_and_authority` shares `_ingest_rewards`'s authority
+contract (`absent`, `reward_valid is False` on trial/verifier/step, explicit reward map,
+`reward_errors`, `attempt_failure`, or fatal egress): non-authoritative replays exclude
+`grade_status`, `grader_task_digest`, and `rubric_revision` from `Trial` `on_conflict_do_update` so
+stored grade and rubric columns stay intact. Withheld grades (`reward_valid is False`) set
+`Trial.grade_status = "withheld"`, clear scored `TrialReward` and `TrialCriterionResult` rows, keep
+`reward_errors`, and suppress `error_zero`/`scored_error`, while genuine `reward = 0.0` persists as
+`grade_status = "complete"`. For `team-harness` trials, `TeamEvidence.has_artifact_evidence`
+distinguishes hub/trajectory artifact parses (`lifecycle.json` seats, `usage.json` agents,
+`messages.json`, or parsed seat traces) from metadata-only replays; `_ingest_team_members` scrubs
+every non-enum string field, fails closed on colliding scrubbed `seat_name` before delete/insert,
+clears stale rows on authoritative empty evidence, and preserves stored `TrialTeamMember` rows on
+metadata-only replays when rows already exist.
+Trial-wide `agent/hub/usage.json` totals (`evidence.team_usage`) fill `n_input`/`n_cache`/`n_output`
+as one coherent set only when all three are `None` and adopt `cost_usd` after `placeholder_zero` and
+`harness_estimate_total` cleanup, surviving the `if retained is not None:` incomplete-trajectory
+coverage check.

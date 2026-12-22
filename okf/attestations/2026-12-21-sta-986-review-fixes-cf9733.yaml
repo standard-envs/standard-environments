@@ -1,0 +1,7 @@
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "agent9/sta-986"
+  at: "2026-12-21T19:51:25.732386Z"
+  kind: reread
+  status: pass
+  method: "Scoped check: read edited paragraph (two-vm-gcp-batch.md lines 345-382) against runner.py (_active_direct_ar_roles lines 275-320, _task_direct_ar_targets lines 450-485, _source_build_pull_plan lines 780-990) in this worktree. The rest of the note was not re-read."
+  details: "STA-986 PR 4230 review fixes: removed undeclared steps/* glob fallback in _task_direct_ar_targets, reconciled later ingested/confirmed/malformed claims against already-proven digests in _source_build_pull_plan while preserving no-ingest reuse rows, and added PR 4230 review note in _active_direct_ar_roles."

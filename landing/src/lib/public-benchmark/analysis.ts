@@ -61,8 +61,8 @@ export interface MoreView {
 /** The `bytask` parts received, by the measure each was asked for; a part is null when the listing has none, and absent until it arrives. */
 export type ByTasks = Readonly<Record<string, PublicByTaskPart | null>>;
 /** The term picked in the tile, which See more's figures narrow to: the `org/name` of each task it counts, and the tile's
- *  mean on them, `means[i]` belonging to the tile's `models[i]`; null while All is pressed. */
-export interface MoreTerm { tasks: readonly string[]; means: (AnalysisMean | null)[]; }
+ *  mean on them, `means[i]` belonging to the tile's `models[i]`, or why a thin term has no figures; null while All is pressed. */
+export interface MoreTerm { tasks: readonly string[]; means: (AnalysisMean | null)[]; few?: string; }
 /** What `analysis-more.ts` exports. */
 export interface MoreModule {
   /** Build See more's tiles in *host* of *doc*, drawing with *charts*; By task calls *ask* with the measure it shows. */
@@ -425,15 +425,19 @@ export function barOption(rows: BarRow[], t: Tokens, size: { bar: number; left: 
   };
 }
 
-/** What the picked chip draws: the bars' table name, the tasks a score is out of, and each scored group, best first, with its
- *  mean, its scored tasks and its tile colour slot. */
-interface Shown { label: string; tasks: number; thin?: boolean; rows: { model: string; harness: string; reasoning: string; mean: number; scored: number; slot: number }[] }
+/** What the picked chip draws: the bars' table name, the tasks a score is out of, why it has no scores when its term is thin, and
+ *  each scored group, best first, with its mean, its scored tasks and its tile colour slot. */
+interface Shown { label: string; tasks: number; few?: string; rows: { model: string; harness: string; reasoning: string; mean: number; scored: number; slot: number }[] }
 
-/** The groups with a mean on *sector* of *axis*, best first, each in its tile colour. */
+/** Why *sector* of *axis* draws no scores, when the build marked it thin. */
+const fewTasks = (analysis: PublicAnalysis, axis: Axis, sector: AnalysisSector) =>
+  (sector.thin ? `${labelOf(analysis, axis, sector.key)} has ${tasksText(sector.tasks)}, too few to compare models on.` : undefined);
+
+/** The groups with a mean on *sector* of *axis*, best first, each in its tile colour; none on a thin one. */
 function sectorShown(analysis: PublicAnalysis, axis: Axis, sector: AnalysisSector): Shown {
   const slots = rowSlots(analysis.models);
-  return { label: `Mean score by model on ${labelOf(analysis, axis, sector.key)}`, tasks: sector.tasks, thin: sector.thin,
-    rows: scores(analysis, sector).map(/** *row* with its tile colour slot. */ row => ({ ...row, slot: slots.get(row.index)! })) };
+  return { label: `Mean score by model on ${labelOf(analysis, axis, sector.key)}`, tasks: sector.tasks, few: fewTasks(analysis, axis, sector),
+    rows: sector.thin ? [] : scores(analysis, sector).map(/** *row* with its tile colour slot. */ row => ({ ...row, slot: slots.get(row.index)! })) };
 }
 
 /** The All chip: each leaderboard row with a mean score, the one the leaderboard prints, best first, in the colour its tile
@@ -457,12 +461,21 @@ function meanOption(shown: Shown, t: Tokens, { size, animate }: { size: Layout; 
   // A 0 to 1 score keeps its axis from 0 to 1 with a gridline every 0.25. Any other score leaves both ends to the
   // chart, whose axis still holds 0, so a negative bar stays on the plot.
   const bounded = rows.every(/** Whether *row*'s mean lies from 0 to 1. */ row => row.value >= 0 && row.value <= 1);
-  const option = barOption(rows, t, size, {
+  return barOption(rows, t, size, {
     animate, print: /** *value* to two places. */ value => value.toFixed(2), axis: bounded ? { min: 0, max: 1, interval: 0.25 } : {},
   });
-  // A thin term's values print muted, as the app greys a thin sector's row.
-  if (shown.thin) option.series[0].label.color = t.muted;
-  return option;
+}
+
+/** *bar* as a figure, where a chart would hold it alone: *value* in large type, its model beside its bar's colour, and *facts*.
+ *  The chart's table reads the same to a screen reader, so the figure is hidden from one. */
+export function oneFigure(doc: Document, t: Tokens, bar: Omit<BarRow, "value" | "figures">, value: string, facts: string): HTMLDivElement {
+  const swatch = el(doc, "i", ""), fill = barFill(bar.slot, t);
+  swatch.style.background = fill.color;
+  if (fill.borderColor) swatch.style.border = `${fill.borderWidth}px solid ${fill.borderColor}`;
+  const node = el(doc, "div", "oneFigure", el(doc, "strong", "", value), el(doc, "p", "", swatch, bar.model), el(doc, "p", "figureFacts", `${bar.harness} · ${bar.reasoning}`),
+    ...(facts ? [el(doc, "p", "figureFacts", facts)] : []));
+  node.setAttribute("aria-hidden", "true");
+  return node;
 }
 
 
@@ -619,7 +632,7 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader, loadMore: 
    *  is told the term and its means when either changes, and takes All's figures for a part that names no tasks. */
   function tell(): void {
     const sector = data && picked !== null ? sectorsOf(data, axis).find(/** Whether *each* is the pick. */ each => each.key === picked) : undefined;
-    const moreTerm: MoreTerm | null = sector?.task_keys ? { tasks: sector.task_keys, means: sector.means ?? [] } : null;
+    const moreTerm: MoreTerm | null = sector?.task_keys ? { tasks: sector.task_keys, means: sector.means ?? [], few: fewTasks(data!, axis, sector) } : null;
     const termText = JSON.stringify(moreTerm);
     if (termText !== shownTerm) {
       shownTerm = termText;
@@ -682,11 +695,15 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader, loadMore: 
       chip.addEventListener("blur", () => charts?.pie.dispatchAction({ type: "hideTip" }));
       return chip;
     }));
-    const empty = shown && !scored ? "No model has a score yet." : null;
-    noPairs.replaceChildren(...(empty ? [el(doc, "p", "noPairs", empty)] : []));
+    const empty = shown && !scored ? shown.few ?? "No model has a score yet." : null;
+    // Review finding (PR 4345, count a figure's coverage out of the group's own scored tasks) does not hold: that prints "4 of 4",
+    // where "4 of 5 tasks scored" is the group's scored tasks out of the term's, as the bars' hover and the scores table say.
+    const lone = shown?.rows.length === 1 && !failed ? shown.rows[0] : null;
+    noPairs.replaceChildren(...(empty ? [el(doc, "p", "noPairs", empty)] : []),
+      ...(lone ? [oneFigure(doc, tokens(section), lone, lone.mean.toFixed(2), `Mean score · ${lone.scored} of ${tasksText(shown!.tasks)} scored`)] : []));
     // Charts that cannot load or start leave the domains and scores as visible tables and the empty ring hidden.
     pieFrame.hidden = failed;
-    barBox.hidden = !scored || failed;
+    barBox.hidden = !shown || shown.rows.length < 2 || failed;
     barFrame.hidden = barBox.hidden;
     domainTable.className = failed ? "domainTableWrap" : "srOnly";
     scoreTable.className = failed ? "scoreTable" : "srOnly";
@@ -701,13 +718,13 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader, loadMore: 
     const t = tokens(section);
     charts.pie.resize();
     charts.pie.setOption(pieOption(analysis, axis, t, sector?.key ?? null, layout.ring, !stillMotion(doc)));
-    if (shown?.rows.length) drawBar(shown, t, layout);
+    if (shown && shown.rows.length > 1) drawBar(shown, t, layout);
   }
 
-  /** Lay the row out for *shown*'s bars, or the notice in their place: the bars frame's column, the ring's size and offset,
+  /** Lay the row out for *shown*'s bars, or the notice or one figure in their place: the bars frame's column, the ring's size and offset,
    *  and the bar box a slot per bar wide and as tall as `analysisLayout` makes the column. */
   function place(shown: Shown | null) {
-    const rows = shown?.rows ?? [];
+    const rows = shown && shown.rows.length > 1 ? shown.rows : [];
     const longest = rows.length ? longestName(rows, tokens(section).font, pen) : 0;
     const layout = analysisLayout(row.clientWidth || ROW_UNMEASURED, rows.length, { notice: noPairs.childElementCount > 0, longest });
     // Failed charts leave only the tables, which take the row's whole width.

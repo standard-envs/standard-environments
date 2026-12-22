@@ -1,0 +1,14 @@
+- note: "okf/architectures/benchmark-builder.md"
+  by: "agent9/sta-1132-a-scoped-evidence-api"
+  at: "2026-12-22T02:22:01.239802Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched benchmark-builder.md and task-qa-comparisons.md with rg for evidence-choices, evidence_choices, evidence-groups and ReadBudget (0 matches); neither note was re-read in full because only Stage 1 GET /evidence-groups and its catalog helpers were added."
+  details: "STA-1132-A PR 1 adds Stage 1 GET /evidence-groups alongside legacy GET /evidence-choices; dependent notes unaffected."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "agent9/sta-1132-a-scoped-evidence-api"
+  at: "2026-12-22T02:22:01.239802Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched benchmark-builder.md and task-qa-comparisons.md with rg for evidence-choices, evidence_choices, evidence-groups and ReadBudget (0 matches); neither note was re-read in full because only Stage 1 GET /evidence-groups and its catalog helpers were added."
+  details: "STA-1132-A PR 1 adds Stage 1 GET /evidence-groups alongside legacy GET /evidence-choices; dependent notes unaffected."

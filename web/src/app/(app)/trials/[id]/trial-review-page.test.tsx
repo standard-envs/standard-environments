@@ -21,6 +21,31 @@ const push = vi.hoisted(() => vi.fn());
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push }) }));
 
 const TRIAL = "47601005-1236-4425-9c77-c713e1f56d09";
+const SOURCE = "96dc37c7-3887-40ce-af12-b36b12301553";
+
+/** An import's record as `fetchApiTrial` returns it. */
+function imported(overrides: Record<string, unknown> = {}) {
+  return {
+    sourceTrialId: SOURCE,
+    label: "regrade" as const,
+    earned: 3,
+    available: 5,
+    revision: "cafebabe",
+    seats: { lead: { role: "lead", cli: "codex", model: "gpt-6", effort: "high", version: "0.1.0" } },
+    ...overrides,
+  };
+}
+
+/** Answer the traces read with *names*, everything else stays absent. */
+function stubTraces(names: string[]) {
+  vi.stubGlobal("fetch", vi.fn((url: string) => Promise.resolve(
+    String(url).endsWith("/artifacts")
+      ? Response.json(names.map((name) => ({
+          name, kind: "agent-trajectory", media_type: "application/json", size_bytes: 4,
+        })))
+      : new Response("{}", { status: 404 }),
+  )));
+}
 const RUN_JOB = "7db115b0-5575-4d8a-a6f1-dd2481988ceb";
 
 afterEach(() => {
@@ -29,7 +54,7 @@ afterEach(() => {
 });
 
 /** Render the whole trial page for *trialId* with no transcript yet and a finished run. */
-function renderPage(trialId: string, transcript?: Transcript, detail: Record<string, unknown> = {}, refusal: "off" | null = null) {
+function renderPage(trialId: string, transcript?: Transcript, detail: Record<string, unknown> = {}, refusal: "off" | null = null, traces?: string[] | "fail") {
   /** Keep the detail observer the real workspace mounts while stubbing panel data. */
   function useObservedWorkspace(_taskId: string | undefined, selectedTrialId: string | undefined, _intents: unknown, userId?: string) {
     useQuery({
@@ -60,8 +85,15 @@ function renderPage(trialId: string, transcript?: Transcript, detail: Record<str
     refusal,
   });
   vi.spyOn(analysesApi, "fetchAnalyses").mockResolvedValue([]);
-  // The page's other reads (verifier, traces, grading retry) are not this test's subject.
-  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("{}", { status: 404 })));
+  // The page's other reads (verifier, grading retry) are not this test's subject.
+  if (traces === "fail") {
+    vi.stubGlobal("fetch", vi.fn((url: string) => Promise.resolve(
+      String(url).endsWith("/artifacts")
+        ? new Response("{}", { status: 500 })
+        : new Response("{}", { status: 404 }),
+    )));
+  } else if (traces) stubTraces(traces);
+  else vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response("{}", { status: 404 })));
   const queries = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 0 } } });
   const page = render(
     <QueryClientProvider client={queries}>
@@ -352,6 +384,7 @@ it("shows collapsed thinking rows and thinking tokens on TrialReview from the pr
   renderPage(TRIAL, projected);
 
   expect(await screen.findByText("43 thinking")).toBeInTheDocument();
+  expect(screen.queryByText("original trial")).not.toBeInTheDocument();
   expect(screen.getByText(/500↓ 90↑ 43 thinking/)).toBeInTheDocument();
   const toggle = screen.getByRole("button", { name: /thinking/i });
   expect(toggle).toHaveAttribute("aria-expanded", "false");
@@ -360,4 +393,56 @@ it("shows collapsed thinking rows and thinking tokens on TrialReview from the pr
   fireEvent.click(toggle);
   expect(toggle).toHaveAttribute("aria-expanded", "true");
   expect(screen.getByText("Double-check the spreadsheet formula.")).toBeInTheDocument();
+});
+
+it("shows an import's points and label, and links an ungraded regrade to its original", async () => {
+  renderPage(TRIAL, undefined, {
+    imported: imported({ earned: null, available: null }),
+  });
+
+  expect(await screen.findByText("regrade")).toBeInTheDocument();
+  expect(screen.queryByText(/\/ /)).not.toBeInTheDocument();
+  const link = screen.getByRole("link", { name: "original trial" });
+  expect(link).toHaveAttribute("href", `/trials/${SOURCE}`);
+});
+
+it("shows an ordinary scored import's points with no label chip and no original link", async () => {
+  renderPage(TRIAL, undefined, { imported: imported({ sourceTrialId: null, label: null }) });
+
+  expect(await screen.findByText("3 / 5")).toBeInTheDocument();
+  expect(screen.queryByText(/^(control|partial|regrade|ungraded|null)$/)).not.toBeInTheDocument();
+  expect(screen.queryByRole("link", { name: "original trial" })).not.toBeInTheDocument();
+});
+
+it("names every recorded seat missing when the trial's files are gone", async () => {
+  const { lead } = imported().seats;
+  renderPage(TRIAL, undefined, { imported: imported({ seats: { lead, reviewer: { ...lead, role: "reviewer" } } }) });
+
+  expect(await screen.findAllByText("trace missing")).toHaveLength(2);
+  expect(screen.getByText("agent/lead/trajectory.json")).toBeInTheDocument();
+  expect(screen.getByText("agent/reviewer/trajectory.json")).toBeInTheDocument();
+});
+
+it("names a recorded seat whose trajectory file is absent, and lists traces when no roster was recorded", async () => {
+  const { unmount } = renderPage(TRIAL, undefined, { imported: imported() }, null, [
+    "agent/trajectory.json",
+  ]);
+  expect(await screen.findByText("3 / 5")).toBeInTheDocument();
+  expect(screen.getByText("regrade")).toBeInTheDocument();
+  expect(screen.getByText("trace missing")).toBeInTheDocument();
+  expect(screen.getByText("agent/lead/trajectory.json")).toBeInTheDocument();
+  unmount();
+
+  renderPage(TRIAL, undefined, { imported: imported({ seats: {} }) }, null, [
+    "agent/lead/trajectory.json",
+  ]);
+  expect(await screen.findByText("agent/lead/trajectory.json")).toBeInTheDocument();
+  expect(screen.queryByText("trace missing")).not.toBeInTheDocument();
+});
+
+it("names no missing trace when the traces read fails", async () => {
+  const page = renderPage(TRIAL, undefined, { imported: imported() }, null, "fail");
+  expect(await screen.findByText("3 / 5")).toBeInTheDocument();
+  await waitFor(() => expect(page.queries.getQueryState(["trial", TRIAL, "traces", "dev-contributor"])?.status).toBe("error"));
+  expect(screen.queryByText("trace missing")).not.toBeInTheDocument();
 });

@@ -1,15 +1,15 @@
 import type { CustomSeriesRenderItemAPI, CustomSeriesRenderItemParams } from "echarts";
 import type { BoardJudge, ReferenceAgreement } from "@/data/analyze-board";
 import { displayModelName } from "@/lib/self-hosted";
-import { allEqual, bad, failedBy, fmt, fp, gapN, meta, pIs, rawP, say, setName, signed, whatWhy } from "./board-model";
+import { allEqual, bad, failedBy, fmt, fp, gapN, isMatched, meta, pIs, rawP, say, setName, signed, whatWhy } from "./board-model";
 import { alpha, PALETTE } from "./board-theme";
 import {
-  base, empty, esc, fitted, hot, tooltip, uprightBarOption, uprightLabels,
+  base, drawnText, empty, esc, fitted, hot, measurePen, richSpan, tooltip, uprightBarOption, uprightLabels,
   type Built, type Fit, type KeyItem, type Option, type Params, type View,
 } from "./chart-primitives";
 
 type Item = { value: number[]; cfg?: string; task?: string; n?: number; name?: string };
-type Row = { config: string; value: number | null | undefined; low?: number | null; high?: number | null; extra?: [string, string][]; note?: string };
+type Row = { config: string; value: number | null | undefined; low?: number | null; high?: number | null; extra?: [string, string][]; note?: string; thin?: string };
 
 const DARK_LABEL = "#10202c";
 /** The data item ECharts hands a formatter, as the chart built it. */
@@ -55,7 +55,7 @@ const CHAR_PX = 6.5;
 function nameMarkup(v: View, id: string | undefined): string {
   if (!id) return "";
   const k = PALETTE.indexOf(v.colorOf(id) ?? ""), swatch = k < 0 ? "{g|}" : `{s${k}|}`, style = hot(v, id) ? "b" : "n";
-  return `${swatch}{${style}|${v.m.label[id]}}`;
+  return `${swatch}${richSpan(style, v.m.label[id])}`;
 }
 
 /** The what/why note under a tooltip. */
@@ -64,12 +64,16 @@ export function tipNote(v: View, key: string | undefined): string {
   const w = whatWhy(v.m, key);
   return `<div style="margin-top:8px;padding-top:6px;border-top:1px solid ${v.T.rule};color:${v.T.muted};font-size:11.5px;line-height:1.45;white-space:normal">${w.what ? `<b style="color:${v.T.ink}">What:</b> ${esc(w.what)}<br>` : ""}${w.why ? `<b style="color:${v.T.ink}">Why:</b> ${esc(w.why)}` : ""}</div>`;
 }
+/** Run group *id*'s harness and version, with its tasks when it ran only some. */
+const harnessOf = (v: View, id: string) => `${v.m.cfg[id].harness} ${v.m.cfg[id].harness_version ?? ""}${coverage(v, id)}`;
 /** Tooltip HTML for one run group: name, harness, the given lines, and the measure's note. */
 function tip(v: View, id: string, lines: [string, string][], key?: string): string {
-  const c = v.m.cfg[id];
-  return `<div style="font-weight:600;margin-bottom:2px">${esc(v.m.label[id])}</div><div style="color:${v.T.muted};font-size:11.5px;margin-bottom:6px">${esc(`${c.harness} ${c.harness_version ?? ""}${coverage(v, id)}`)}</div>`
+  return `<div style="font-weight:600;margin-bottom:2px">${esc(v.m.label[id])}</div><div style="color:${v.T.muted};font-size:11.5px;margin-bottom:6px">${esc(harnessOf(v, id))}</div>`
     + lines.map(([k, x]) => `<div style="display:flex;justify-content:space-between;gap:18px"><span style="color:${v.T.muted}">${esc(k)}</span><span style="font-family:${v.T.mono}">${esc(x)}</span></div>`).join("") + tipNote(v, key);
 }
+/** Run group *id*'s figure, which stands in for a chart of one bar or dot: the first *large* of its hover *lines* in large type. */
+const figure = (v: View, id: string, lines: [string, string][], large = 1): Built => ({ h: 0, opt: {},
+  figure: { config: id, name: v.m.label[id], under: harnessOf(v, id).trim(), color: v.colorOf(id), values: lines.slice(0, large), lines: lines.slice(large) } });
 /** An axis of run group names: each cut at `NAME_WIDTH`, and named in full with its agent and coverage on hover. */
 const groupNames = (v: View) => ({
   axisLabel: { width: NAME_WIDTH, overflow: "truncate" },
@@ -99,6 +103,28 @@ function valueAxis(v: View, unit: string, x: AxisOpts = {}): Option {
     nameTextStyle: { color: v.T.muted, fontSize: 11.5, align: x.nameEnd ? "left" : "center" },
   };
 }
+/** 1, 2 and 5 of each power of ten from the one at or under *lo* to the one at or over *hi*. */
+function decades(lo: number, hi: number): number[] {
+  const from = Math.floor(Math.log10(lo)), to = Math.ceil(Math.log10(hi));
+  return Array.from({ length: to - from + 1 }, (_, i) => [1, 2, 5].map((n) => n * 10 ** (from + i))).flat();
+}
+/** The ticks a log axis in *unit* may print from *lo* to *hi*: `decades`, but in time 1, 2, 5, 10 and 30 of each second and
+    minute between `decades` of a second below 1 s and of an hour from 1 h. */
+function logTicks(unit: string, lo: number, hi: number): number[] {
+  if (unit !== "seconds") return decades(lo, hi);
+  return [...decades(Math.min(lo, 1), 1).filter((t) => t < 1), ...[1, 60].flatMap((u) => [1, 2, 5, 10, 30].map((n) => n * u)),
+    ...decades(1, Math.max(hi / 3600, 1)).map((h) => h * 3600)];
+}
+/** A log axis over *values* with 15% to spare at each end, or out to the nearest ticks when fewer than two fall inside. */
+function fittedLogAxis(v: View, unit: string, name: string, values: number[]): Option {
+  const lo = Math.min(...values) / 1.15, hi = Math.max(...values) * 1.15, ticks = logTicks(unit, lo, hi);
+  const holds = ticks.filter((t) => t >= lo && t <= hi).length > 1;
+  const axis = valueAxis(v, unit, { log: true, name, nameGap: 30, min: holds ? lo : ticks.findLast((t) => t <= lo) ?? lo, max: holds ? hi : ticks.find((t) => t >= hi) ?? hi });
+  // The grid lines follow the axis ticks, so the ticks take the same values though none is drawn.
+  // Review finding (PR 4290, ECharts 6 ignores `customValues` here) does not hold: 6.1.0 reads it for labels and ticks
+  // (`axisTickLabelBuilder.js`), and the tick tests in `scatter-names.test.ts` fail without it.
+  return { ...axis, axisLabel: { ...(axis.axisLabel as Option), customValues: ticks }, axisTick: { show: false, customValues: ticks } };
+}
 /** A category axis of run groups, top to bottom, with coloured names. */
 const configAxis = (v: View, ids: string[]): Option => ({
   type: "category", inverse: true, data: ids.map((id) => v.m.label[id]), triggerEvent: true, ...groupNames(v),
@@ -122,8 +148,14 @@ export function logScale(v: View, key: string, values: (number | null | undefine
   return unit === "count" && xs.length > 1 && xs.every((x) => x > 0) && Math.max(...xs) >= 10 * Math.min(...xs);
 }
 
+/** What a chart says when no run group in scope has a figure to draw, *thin* naming those recorded on too little to draw. */
+const nothing = (thin: Record<string, string>) => (Object.keys(thin).length ? "Recorded on under half of what these run groups were scored on" : "No values recorded for these run groups");
+/** The row of a run group recorded on too little for a bar, holding its count: *n* of the *of* tasks (or *what*) it was scored on.
+    There is no row when nothing was recorded or scored. */
+export const thinRow = (id: string, n: number | undefined, of: number, what = "tasks"): Row[] => (n && of ? [{ config: id, value: null, thin: `${n} of ${of} ${what}` }] : []);
+
 /** A fraction's interval end held to 0 to 1, as the board shows it; a missing end stays missing. */
-const held = (n: number | null | undefined) => (bad(n) ? n : Math.min(1, Math.max(0, n)));
+export const held = (n: number | null | undefined) => (bad(n) ? n : Math.min(1, Math.max(0, n)));
 
 /** One value per run group: linear bars (upright when *upright* is given) or dots with intervals. *upright* stands the
     bars up at the fit it gives for their count, best first, each whole name hanging under its bar; dots stay as they are. */
@@ -132,7 +164,8 @@ export function ranked(v: View, input: Row[], key: string, o: { unit?: string; d
   const rows = sortBest(input.filter((r) => !bad(r.value)), o.dir ?? meta(v.m, key).direction, (r) => r.value!);
   const ids = rows.map((r) => r.config);
   const missing = v.lineup.filter((id) => !ids.includes(id));
-  if (!rows.length) return { ...empty(v, "No values recorded for these run groups"), missing };
+  const thin = Object.fromEntries(input.flatMap((r) => (r.thin ? [[r.config, r.thin]] : [])));
+  if (!rows.length) return { ...empty(v, nothing(thin)), missing, thin };
   /** A value in the ranking's unit. */
   const fv = (n: number | null | undefined) => fmt(unit, n);
   // A mean of 0-1 values stays in 0-1: a fraction or reward measure (unit "reward" covers counts)
@@ -143,15 +176,18 @@ export function ranked(v: View, input: Row[], key: string, o: { unit?: string; d
     && rows.every((r) => r.value! >= 0 && r.value! <= 1);
   /** An interval end as shown: a bounded measure's whisker, printed interval and tooltip stop at 0 and 1. */
   const end = (n: number | null | undefined) => (bounded ? held(n) : n);
-  /** A row's tooltip: its value, its interval when drawn, any upright note, and extra lines. */
-  const tipFor = (r: Row) => tip(v, r.config, [[o.label ?? whatWhy(v.m, key).label, fv(r.value)],
+  /** A row's hover lines: its value, its interval when drawn, its note where none is printed beside it, and extra lines. */
+  const linesOf = (r: Row): [string, string][] => [[o.label ?? whatWhy(v.m, key).label, fv(r.value)],
     ...(o.ci && !bad(r.low) ? [["95% interval", `${fv(end(r.low))} to ${fv(end(r.high))}`] as [string, string]] : []),
-    ...(o.upright && r.note && !r.extra?.some(([k]) => k === "Tasks with a retry") ? [["Coverage", r.note] as [string, string]] : []),
-    ...(r.extra ?? [])], key);
+    ...((o.upright || rows.length === 1) && r.note ? [["Coverage", r.note] as [string, string]] : []),
+    ...(r.extra ?? [])];
+  if (rows.length === 1) return { ...figure(v, ids[0], linesOf(rows[0])), missing, thin };
+  /** A row's tooltip. */
+  const tipFor = (r: Row) => tip(v, r.config, linesOf(r), key);
   if (o.upright && !o.ci) {
-    return uprightBarOption(v, rows.map((r) => ({ config: r.config, value: r.value! })), {
+    return { ...uprightBarOption(v, rows.map((r) => ({ config: r.config, value: r.value! })), {
       unit, bounded, fit: o.upright, missing, xAxisTooltip: groupNames(v).tooltip, tip: (i) => tipFor(rows[i]),
-    });
+    }), thin };
   }
   const series: Option[] = [];
   if (o.ci) series.push({
@@ -179,7 +215,7 @@ export function ranked(v: View, input: Row[], key: string, o: { unit?: string; d
   const right = o.ci ? rightValues(v, rows.map((r) => fv(r.value) + (!bad(r.low) ? `   ${fv(end(r.low))}–${fv(end(r.high))}` : "") + (r.note ? ` · ${r.note}` : ""))) : null;
   // A fraction starts at zero unless a value or interval drawn falls below it (an ICC can).
   const below = rows.some((r) => r.value! < 0 || (o.ci && (end(r.low) ?? 0) < 0));
-  return { h: rowsHeight(ids.length), missing, opt: { ...base(v),
+  return { h: rowsHeight(ids.length), missing, thin, opt: { ...base(v),
     // A bar's label sits past its end, outside what containLabel measures: 11 px mono is about 6.7 px a character.
     grid: { left: 18, right: right ? 8 : Math.max(40, Math.ceil(Math.max(0, ...rows.map((r) => (fv(r.value) + (r.note ? ` · ${r.note}` : "")).length)) * 6.7) + 8), top: 8, bottom: 28, containLabel: true },
     xAxis: valueAxis(v, unit, { unit, min: below ? undefined : ["fraction", "percent"].includes(unit) ? 0 : undefined, max: o.max }),
@@ -194,14 +230,17 @@ const shortOf = (v: View, id: string, n: number) => {
   const { tasks } = v.m.cfg[id];
   return n < tasks ? `recorded on ${n} of ${tasks} tasks` : undefined;
 };
-/** A stored metric's value per run group (by the registry's aggregate), with the t interval of a mean at five
-    or more tasks; a value measured on fewer than every task prints how many beside it. */
+/** A stored metric's value per run group (by the registry's aggregate), with the t interval of a mean at five or more tasks; a value
+    measured on fewer than every task prints how many beside it, and one on under half of them has its count alone. */
 export const metricRows = (v: View, key: string, scope: string): Row[] => scopeIds(v, scope).flatMap((id) => {
   const r = v.m.row(key, id);
   return r ? [{ config: id, value: r.value, low: r.n >= 5 ? r.ci_low : null, high: r.n >= 5 ? r.ci_high : null,
     note: shortOf(v, id, r.n),
-    extra: [["Tasks", String(r.n)], ["Trials", String(r.attempts)]] as [string, string][] }] : [];
+    extra: [["Tasks", String(r.n)], ["Trials", String(r.attempts)]] as [string, string][] }] : thinRow(id, v.m.stored(key, id)?.n, v.m.cfg[id].tasks);
 });
+/** Run group *id*'s row for a usage total summed on too few of its tasks to draw, or none when it has no total. */
+const thinRound = (v: View, key: string, id: string) =>
+  thinRow(id, v.m.d.usage?.rounds.find((r) => r.config === id && r.key === key)?.tasks, v.m.cfg[id].tasks);
 
 /** What a usage card shows on a board stored before its current usage totals, until its rebuild adds them. */
 const REBUILDING = "This board was stored before its current usage totals; it is being rebuilt with them.";
@@ -211,26 +250,32 @@ export function roundTotals(v: View, key: string, scope: string, fit: Fit): Buil
   const usage = v.m.d.usage;
   if (!usage) return empty(v, REBUILDING);
   const rows = scopeIds(v, scope).flatMap((id) => {
-    const r = usage.rounds.find((x) => x.config === id && x.key === key), of = v.m.cfg[id].task_count;
-    return r ? [{ config: id, value: r.total, extra: [["Tasks summed", `${r.tasks} of ${of}`]] as [string, string][] }] : [];
+    const r = v.m.round(key, id), of = v.m.cfg[id].task_count;
+    return r ? [{ config: id, value: r.total, extra: [["Tasks summed", `${r.tasks} of ${of}`]] as [string, string][] }] : thinRound(v, key, id);
   });
-  return ranked(v, rows, key, { upright: fit, unit: key === "cost_usd" ? "usd" : "tokens", dir: v.m.reg[key]?.direction ?? "lower", label: `${whatWhy(v.m, key).label}, one round` });
+  return ranked(v, rows, key, { upright: fit, unit: key === "cost_usd" ? "usd" : "tokens", label: `${whatWhy(v.m, key).label}, one round` });
 }
 
-/** Each run group's retried attempts' usage for one round, which Per round leaves out, as upright linear-from-0 bars. */
+/** What the attempts a retry replaced used in one round, which Per round leaves out: a bar per run group that retried, a recorded
+    $0 included, and the number that did not. */
 export function retriedTotals(v: View, key: string, scope: string, fit: Fit): Built {
   const usage = v.m.d.usage;
   if (!usage) return empty(v, REBUILDING);
   const unit = key === "cost_usd" ? "usd" : "tokens";
-  const rows = scopeIds(v, scope).flatMap((id) => {
-    const r = usage.rounds.find((x) => x.config === id && x.key === key);
-    if (!r) return [];
+  const none = scopeIds(v, scope).filter((id) => v.m.round(key, id)?.retried_tasks === 0);
+  const rows = scopeIds(v, scope).filter((id) => !none.includes(id)).flatMap((id): Row[] => {
+    const r = v.m.round(key, id);
+    if (!r) return thinRound(v, key, id);
+    // Review finding (PR 4345, a round with no `retried_tasks` reads as no retries) does not hold: the board's schema drops every
+    // usage total when a round lacks `retried`, and a build writes both or neither (`data/analyze-board.ts`).
     const lost = r.retried ?? 0, n = r.retried_tasks ?? 0;
-    return [{ config: id, value: lost, note: n ? `${n} task${n === 1 ? "" : "s"}` : undefined,
+    return [{ config: id, value: lost,
       extra: [["Tasks with a retry", `${n} of ${r.tasks}`], ["Per round, without them", fmt(unit, r.total)],
         ["Added to it", r.total > 0 ? `${((100 * lost) / r.total).toFixed(1)}%` : "-"]] as [string, string][] }];
   });
-  return ranked(v, rows, key, { upright: fit, unit, dir: "lower", label: `${whatWhy(v.m, key).label}, retried attempts, one round` });
+  if (none.length && !rows.length) return empty(v, "None of these run groups retried a task");
+  const built = ranked(v, rows, key, { upright: fit, unit, dir: "lower", label: `${whatWhy(v.m, key).label}, retried attempts, one round` });
+  return { ...built, missing: built.missing?.filter((id) => !none.includes(id)), note: none.length ? `${none.length} run group${none.length === 1 ? "" : "s"} did not retry.` : undefined };
 }
 
 /** A task is eligible when at least one displayed group has a measured mean, including zero. */
@@ -259,6 +304,20 @@ export function taskGaps(v: View, key: string, ids: readonly string[]) {
   }) };
 }
 
+/** How far *x* is from its group's own median *mid*, as a share of their sizes: 0 when equal, 1 when one of them is 0. */
+const apart = (x: number, mid: number) => (x === mid ? 0 : Math.abs(x - mid) / (Math.abs(x) + Math.abs(mid)));
+
+/** The task By task opens on: of the tasks the most of run groups *ids* have a value of *key* on, the one where those values lie
+    closest to each group's own median across tasks, relative to size (`apart`); none when no task has a value. */
+// By plain differences, RandomBench's costliest group alone picked the cost task on 7 of 26 public terms, and on 4 this way: the
+// groups' own median costs run from $0.005 to $0.72 (2026-12-22).
+export function typicalTask(v: View, key: string, ids: readonly string[]): string | undefined {
+  const middle = ids.map((id) => v.m.stored(key, id)?.median);
+  const near = taskGaps(v, key, ids).gaps.map(({ task, values }) => ({ task, got: values.filter((x) => !bad(x)).length,
+    off: values.reduce<number>((sum, x, i) => { const mid = middle[i]; return bad(x) || bad(mid) ? sum : sum + apart(x, mid); }, 0) }));
+  return near.sort((a, b) => b.got - a.got || a.off - b.off)[0]?.task;
+}
+
 // Review finding (#3104 follow-up's local review, a log axis where a task's values span tenfold or more) does not hold: STA-109
 // draws By task as the public page's By task tile does, bars from 0 on a linear axis, with each bar's value printed above it.
 /** Each lineup run group's mean on *task* as upright bars sized by *fit*, linear from 0 as on the public page's By task;
@@ -278,36 +337,60 @@ export function spread(v: View, key: string, scope: string, fit: Fit): Built {
   const unit = unitOf(v, key);
   const rows = scopeIds(v, scope).flatMap((id) => {
     const r = v.m.row(key, id);
-    if (!r || bad(r.median)) return [];
+    if (!r) return thinRow(id, v.m.stored(key, id)?.n, v.m.cfg[id].tasks);
+    if (bad(r.median)) return [];
     return [{ config: id, value: r.median,
       extra: [["Highest task", fmt(unit, r.hi)], ["Upper quartile", fmt(unit, r.q3)], ["Lower quartile", fmt(unit, r.q1)], ["Lowest task", fmt(unit, r.lo)]] as [string, string][] }];
   });
   return ranked(v, rows, key, { upright: fit, label: "Median" });
 }
 
-/** One segment of a stacked bar: a stored metric, or values a caller supplies. */
+/** The first legend row's height with its gap to the bars, and what each further row adds, in pixels. */
+const LEGEND_TOP = 34, LEGEND_ROW = 20;
+/** ECharts width rules that start the bars under every row a legend naming *labels* wraps to on a narrow card. */
+function belowLegend(labels: string[]): Option[] {
+  // A mark, its gap to the name and the gap to the next entry take 23 px beside the name.
+  const widths = labels.map((l) => l.length * CHAR_PX + 23);
+  /** How many rows the entries wrap to in *width* pixels. */
+  const rows = (width: number) => widths.reduce(([n, x], w) => (x && x + w > width ? [n + 1, w] : [n, x + w]), [1, 0])[0];
+  const widest = new Map<number, number>();
+  for (let w = Math.ceil(widths.reduce((a, b) => a + b, 0)); w >= Math.max(...widths); w -= 1) if (rows(w) > 1 && !widest.has(rows(w))) widest.set(rows(w), w);
+  return [{ option: { grid: { top: LEGEND_TOP } } }, ...[...widest].map(([n, maxWidth]) => ({ query: { maxWidth }, option: { grid: { top: LEGEND_TOP + (n - 1) * LEGEND_ROW } } }))];
+}
+
+/** One segment of a stacked bar: a stored metric's mean, or values a caller supplies. */
 export interface Part { key: string; label: string; color: string; get?: (id: string) => number | null }
 /** Parts of a whole per run group; `share` draws each part as its share of the row's total, which prints at the bar's end. `after` is a span that follows the whole, outside it: named at the bar's end and in its tooltip, never in the shares. */
 export function stacked(v: View, parts: Part[], o: { scope: string; sortKey?: string; unit: string; infoKey?: string; share?: boolean; after?: Part }): Built {
-  /** A part's value for run group *id*: its own getter's, else the stored metric's. */
-  const val = (p: Part, id: string) => (p.get ? p.get(id) : v.m.row(p.key, id)?.value ?? null);
+  /** A part's value for run group *id*: its own getter's, else the stored metric's mean, since medians do not add up. */
+  const val = (p: Part, id: string) => (p.get ? p.get(id) : v.m.row(p.key, id)?.mean ?? null);
   /** Run group *id*'s total over the parts it has a value for. */
   const total = (id: string) => parts.reduce((s, p) => s + (val(p, id) ?? 0), 0);
   const ids = scopeIds(v, o.scope).filter((id) => parts.some((p) => !bad(val(p, id))) && (!o.share || total(id) > 0));
-  if (o.sortKey) ids.sort((a, b) => (v.m.row(o.sortKey!, b)?.value ?? -1) - (v.m.row(o.sortKey!, a)?.value ?? -1));
+  if (o.sortKey) ids.sort((a, b) => (v.m.row(o.sortKey!, b)?.mean ?? -1) - (v.m.row(o.sortKey!, a)?.mean ?? -1));
   const missing = v.lineup.filter((id) => !ids.includes(id));
-  if (!ids.length) return { ...empty(v, "No values recorded for these run groups"), missing };
+  /** How many of its tasks recorded part *p* for run group *id*, when that is too few to draw. */
+  const few = (p: Part, id: string) => (p.get || v.m.row(p.key, id) ? undefined : thinRow(id, v.m.stored(p.key, id)?.n, v.m.cfg[id].tasks)[0]?.thin);
+  const thin = Object.fromEntries(scopeIds(v, o.scope).flatMap((id) => {
+    const count = ids.includes(id) ? undefined : parts.map((p) => few(p, id)).find(Boolean);
+    return count ? [[id, count]] : [];
+  }));
+  if (!ids.length) return { ...empty(v, nothing(thin)), missing, thin };
   /** The last part run group *id* has a value for, whose end carries the total in share mode. */
   const last = (id: string) => parts.reduce((k, p, j) => (bad(val(p, id)) ? k : j), -1);
   /** Run group *id*'s span after the whole, as printed, or empty. */
   const later = (id: string) => (o.after && !bad(val(o.after, id)) ? fmt(o.unit, val(o.after, id)) : "");
   /** A share as a whole percent. */
   const pct = (x: number) => `${Math.round(x * 100)}%`;
-  // A part a run group did not record is unknown, not zero, and one measured on fewer tasks is another sample; both are named.
-  const gaps = new Map<string, string[]>(), short = new Map<string, string[]>();
+  // A part a run group did not record is unknown, not zero, one recorded on under half of its tasks is not drawn, and one measured on
+  // fewer tasks than the rest is another sample; all three are named.
+  // Review finding (PR 4292, Tool mix drops a thin share unnamed) does not hold: each share is a trace's calls of one class over all
+  // its calls (`_share` in metric_registry.py), so a run group has all five on the same tasks or none, and then `thin` names it.
+  const gaps = new Map<string, string[]>(), light = new Map<string, string[]>(), short = new Map<string, string[]>();
   for (const id of o.share ? ids : []) {
-    const lacks = parts.filter((p) => bad(val(p, id))).map((p) => p.label).join(" and ");
+    const lacks = parts.filter((p) => bad(val(p, id)) && !few(p, id)).map((p) => p.label).join(" and ");
     if (lacks) gaps.set(lacks, [...(gaps.get(lacks) ?? []), v.m.label[id]]);
+    for (const p of parts) if (few(p, id)) light.set(p.label, [...(light.get(p.label) ?? []), `${v.m.label[id]} (${few(p, id)})`]);
     const tasks = parts.flatMap((p) => { const n = p.get || bad(val(p, id)) ? undefined : v.m.row(p.key, id)?.n; return n === undefined ? [] : [[p.label, n] as const]; });
     const most = Math.max(0, ...tasks.map(([, n]) => n));
     for (const [part, n] of tasks) if (n < most) short.set(part, [...(short.get(part) ?? []), `${v.m.label[id]} (${n} of ${most} tasks)`]);
@@ -315,13 +398,15 @@ export function stacked(v: View, parts: Part[], o: { scope: string; sortKey?: st
   /** Each part and the run groups it applies to, as a note lists them. */
   const listed = (by: Map<string, string[]>) => [...by].map(([part, names]) => `${part} for ${names.join(", ")}`).join("; ");
   const note = [gaps.size ? `Not recorded, so these bars share out the other parts: ${listed(gaps)}.` : "",
+    light.size ? `Recorded on under half of the tasks, so these bars share out the other parts: ${listed(light)}.` : "",
     short.size ? `Measured on fewer tasks than the other parts, so its share mixes samples: ${listed(short)}.` : ""].filter(Boolean).join(" ");
   /** The label after a share bar: its total, then the grading that followed the run. */
   const endLabel = (id: string) => fmt(o.unit, total(id)) + (later(id) ? `  then ${later(id)} grading` : "");
   // The margin holds the longest end label: a fixed 150 px cut "10.6 min  then 75 s grading" (2026-11-03).
   const right = o.share ? Math.max(0, ...ids.map((id) => endLabel(id).length)) * CHAR_PX + 16 : 30;
-  return { h: rowsHeight(ids.length) + 20, missing, note: note || undefined, opt: { ...base(v),
-    grid: { left: 18, right, top: 34, bottom: 28, containLabel: true },
+  return { h: rowsHeight(ids.length) + 20, missing, thin, note: note || undefined, opt: { ...base(v),
+    grid: { left: 18, right, top: LEGEND_TOP, bottom: 28, containLabel: true },
+    media: belowLegend(parts.map((p) => p.label)),
     legend: { top: 0, left: 0, itemWidth: 10, itemHeight: 10, icon: "roundRect", textStyle: { color: v.T.ink, fontSize: 12 } },
     // Quarter steps end on 100%; four automatic splits put 90% against it.
     xAxis: o.share ? { ...valueAxis(v, "fraction", { min: 0, max: 1, fmt: pct }), interval: 0.25 } : valueAxis(v, o.unit, { min: 0, max: o.unit === "fraction" ? 1 : undefined, splitNumber: 4 }),
@@ -330,10 +415,10 @@ export function stacked(v: View, parts: Part[], o: { scope: string; sortKey?: st
       formatter: (ps: Params[]) => {
         const id = v.m.byLabel[ps[0].axisValue!];
         if (!o.share) return tip(v, id, ps.map((p) => [p.seriesName!, fmt(o.unit, p.value as number)]), o.infoKey);
-        // Review finding (local review, restore the "Sum of medians" label) does not hold: only token measures
-        // aggregate by median, and no stacked card takes a token part since the token split went (STA-110).
-        return tip(v, id, [...ps.map((p): [string, string] => [p.seriesName!, bad(p.value as number) ? "not recorded"
-          : `${fmt(o.unit, val(parts.find((x) => x.label === p.seriesName)!, id))} · ${pct(p.value as number)}`]), ["Total", fmt(o.unit, total(id))], ...(later(id) ? [[`${o.after!.label} (after the run)`, later(id)] as [string, string]] : [])], o.infoKey);
+        return tip(v, id, [...ps.map((p): [string, string] => {
+          const part = parts.find((x) => x.label === p.seriesName)!;
+          return [p.seriesName!, bad(p.value as number) ? few(part, id) ?? "not recorded" : `${fmt(o.unit, val(part, id))} · ${pct(p.value as number)}`];
+        }), ["Mean total", fmt(o.unit, total(id))], ...(later(id) ? [[`${o.after!.label} (after the run)`, later(id)] as [string, string]] : [])], o.infoKey);
       } }),
     series: parts.map((p, j) => ({
       type: "bar", stack: "s", name: p.label, barWidth: "62%", itemStyle: { color: p.color }, emphasis: { focus: "series" },
@@ -344,50 +429,98 @@ export function stacked(v: View, parts: Part[], o: { scope: string; sortKey?: st
     })) } };
 }
 
+/** The scatters' name column in pixels: a name's line, its swatch with the gap after it, and the space its guide line crosses. */
+const NAME_LINE = 15, NAME_SWATCH = 15, NAME_LEAD = 22;
+/** How wide each of *ids*' names prints in a scatter's column, in pixels, before any cut. */
+function nameWidths(v: View, ids: string[]): number[] {
+  const pen = measurePen();
+  if (pen) pen.font = `600 12px ${v.T.font}`;
+  // Review finding (PR 4290, the estimate can undercount wide glyphs) does not apply to the page: it draws with ECharts'
+  // canvas renderer (`echart.tsx`), so where there is no canvas to measure on, no chart is drawn either.
+  return ids.map((id) => drawnText(v.m.label[id])).map((name) => (pen ? pen.measureText(name).width : name.length * CHAR_PX));
+}
+
+/** The point a frontier card draws for run group *id*, null when it is left out; a board stored before points gives its own means. */
+function frontierPoint(v: View, id: string, field: "cost" | "wall") {
+  const r = v.m.frontier(id), q = v.m.row("reward", id);
+  if (r?.points) return r.points[field];
+  return !r || bad(r[field]) || bad(r.reward) ? null : { value: r[field], reward: r.reward, ci_low: q?.ci_low ?? null, ci_high: q?.ci_high ?? null, tasks: q?.n ?? 0, shared: undefined };
+}
+/** The hover line saying how many tasks a frontier point rests on; none on a board stored before points. */
+function restsOn(v: View, id: string, p: ReturnType<typeof frontierPoint>): [string, string][] {
+  // Review finding (PR 4309, count own tasks out of the group's scored ones) does not hold: every dot counts out of the board's
+  // tasks. A hollow dot's "100 of 362" matches its "covered 100/362 tasks" line; "100 of 100" would read as complete.
+  return p?.shared === undefined ? [] : [[p.shared ? "Shared tasks" : "Own tasks", `${p.tasks} of ${v.m.cfg[id].task_count}`]];
+}
+
+/** How many of run group *id*'s scored tasks have a card's measure, and how many it has: the count it is left out on. */
+function scoredWith(v: View, id: string, field: "cost" | "wall"): [n: number, of: number] {
+  const has = new Set(v.m.cells(field === "cost" ? "cost_usd" : "wall_seconds", id).map((c) => c.task)), scored = v.m.cells("reward", id);
+  return [scored.filter((c) => has.has(c.task)).length, scored.length];
+}
+
+/** Run group *id*'s Cost per 0.1 reward, or the count it is left out on; a board stored before points gives no count. */
+export function tenthRow(v: View, id: string): Row[] {
+  const r = v.m.frontier(id), p = frontierPoint(v, id, "cost");
+  return p ? [{ config: id, value: r?.cost_per_tenth, extra: restsOn(v, id, p) }] : r?.points ? thinRow(id, ...scoredWith(v, id, "cost")) : [];
+}
+
 /** Reward against a cost on a log axis, with the frontier of run groups nothing beats. */
 export function frontierScatter(v: View, field: "cost" | "wall", flag: "cost_frontier" | "time_frontier", o: { scope: string; unit: string; xName: string }): Built {
-  const all = scopeIds(v, o.scope).flatMap((id) => v.m.frontier(id) ?? []);
-  const rows = all.filter((r) => (r[field] ?? 0) > 0 && !bad(r.reward));
+  const all = scopeIds(v, o.scope).flatMap((id) => { const r = v.m.frontier(id); return r ? [{ config: id, own: r[field], on: r[flag], p: frontierPoint(v, id, field) }] : []; });
+  const rows = all.flatMap((r) => (r.p && r.p.value > 0 ? [{ config: r.config, on: r.on, p: r.p }] : []));
   // Review finding (PR 1175, a zero wall time labelled "$0, self-hosted") does not apply: no stored
   // frontier row has a zero wall time (2026-10-26), so a zero here is a $0 cost.
-  const skipped = all.filter((r) => !((r[field] ?? 0) > 0)).map((r) => ({ config: r.config, value: r[field],
-    why: bad(r[field]) ? "no value" : "$0, self-hosted" }));
+  const skipped = all.filter((r) => !((r.p?.value ?? 0) > 0)).map((r) => ({ config: r.config, value: r.own,
+    why: r.p ? "$0, self-hosted" : bad(r.own) ? "no value" : `${scoredWith(v, r.config, field).join(" of ")} tasks` }));
   const missing = v.lineup.filter((id) => !rows.some((r) => r.config === id) && !skipped.some((s) => s.config === id));
   // A ranked group a log axis cannot place (a self-hosted $0 cost) is in the list above this note, so the note points there.
-  const offAxis = all.some((r) => r[flag] && !rows.includes(r)) ? "A run group on the frontier is listed above as not on the log axis, which needs a value above zero." : undefined;
-  if (!rows.length) return { ...empty(v, all.length ? "No run group here has a value above zero, which a log axis needs"
-    : o.scope === "lineup" ? "Add a run group to compare it" : "No values recorded for these run groups"), skipped, missing, note: offAxis };
-  const front = rows.filter((r) => r[flag]).sort((a, b) => a[field]! - b[field]!);
-  // The key under the chart names the dashed step and a hollow dot, which the legend does not (principal, 2026-11-06).
+  const offAxis = all.some((r) => r.on && !rows.some((d) => d.config === r.config)) ? "A run group on the frontier is listed above as not drawn, since a log axis needs a value above zero." : undefined;
   const [both, step] = field === "cost" ? ["cost", "costs more"] : ["waiting time", "waits longer"];
+  if (!rows.length) return { ...empty(v, all.some((r) => !r.p && !bad(r.own)) ? `No run group here has a ${both} above zero on at least half of its scored tasks`
+    : all.length ? "No run group here has a value above zero, which a log axis needs"
+    : o.scope === "lineup" ? "Add a run group to compare it" : "No values recorded for these run groups"), skipped, missing, note: offAxis };
+  /** Row *r*'s hover lines, its two plotted values first. */
+  // Review finding (PR 4345, count coverage out of the board's tasks) does not hold: the board lists only tasks with a trial, so a
+  // task no group ran would leave the total, while `task_count` is the benchmark's size, as the lineup row prints it.
+  const linesOf = ({ config, on, p }: (typeof rows)[number]): [string, string][] => {
+    const { complete, tasks, task_count } = v.m.cfg[config];
+    return [["Mean reward", fmt("fraction", p.reward)], [o.xName, fmt(o.unit, p.value)],
+      ["95% interval", p.tasks >= 5 ? `${fmt("fraction", held(p.ci_low))} to ${fmt("fraction", held(p.ci_high))}` : "too few tasks"],
+      ...restsOn(v, config, p), ["On the frontier", on ? "yes" : complete ? "no" : `no, covered ${tasks}/${task_count} tasks`]];
+  };
+  const front = rows.filter((r) => r.on).sort((a, b) => a.p.value - b.p.value);
+  // The key under the chart names the dashed step and a hollow dot, which the legend does not (principal, 2026-11-06).
   const key: KeyItem[] = [
     // One frontier point draws no line (`symbol: "none"`), so the dashed entry waits for a step.
     ...(front.length > 1 ? [{ mark: "dashed" as const, text: `Frontier: the complete run groups nothing beats on both ${both} and reward; each step right ${step} and scores higher.` }] : []),
     ...(rows.some((r) => !v.m.cfg[r.config].complete) ? [{ mark: "hollow" as const, text: "Hollow: covered fewer tasks, so not ranked on the frontier." }] : [])];
-  // Only complete run groups are ranked (2026-11-06): with none in scope there is no step, and the chart says why.
-  const note = offAxis ?? (front.length || all.some((r) => v.m.cfg[r.config].complete) ? undefined
-    : o.scope === "lineup" ? "No frontier: no complete run group in the lineup to rank." : "No frontier yet: no complete run group to rank.");
-  /** Run group *id*'s stored reward row. */
-  const rw = (id: string) => v.m.row("reward", id);
-  const series: Option[] = rows.map((r) => ({
-    // A label layout is a series option; on the chart option ECharts ignores it, and names overlapped.
-    // Every point is named; only a name outside the lineup and off the frontier gives way where names collide.
-    labelLayout: { hideOverlap: !(hot(v, r.config) || r[flag]), moveOverlap: "shiftY", dy: -11 },
+  // Only complete run groups are ranked (2026-11-06), on the tasks they share (STA-1223): with none in scope, or too few shared
+  // tasks to rank any on, there is no step, and the chart says why.
+  const complete = all.filter((r) => v.m.cfg[r.config].complete);
+  const note = offAxis ?? (front.length ? undefined
+    : !complete.length ? (o.scope === "lineup" ? "No frontier: no complete run group in the lineup to rank." : "No frontier yet: no complete run group to rank.")
+    : complete.some((r) => r.p?.shared === false) ? `No frontier: the run groups share a ${both} on under half of the tasks.` : undefined);
+  if (rows.length === 1) return { ...figure(v, rows[0].config, linesOf(rows[0]).map(([k, x]) => [k.replace(" (log)", ""), x]), 2), skipped, missing, note };
+  const widths = nameWidths(v, rows.map((r) => r.config)), room = Math.ceil(Math.min(NAME_WIDTH, Math.max(...widths))) + NAME_SWATCH;
+  const series: Option[] = rows.map((r, i) => ({
+    // A label layout is a series option; on the chart option ECharts ignores it. It moves names apart only when it also sets
+    // their x or y, so every name stands in one column at the right, by reward, with a line to its dot.
+    labelLayout: { x: "100%", dx: -room, align: "left", verticalAlign: "middle", moveOverlap: "shiftY" },
+    // Review finding (PR 4290, scatter series draw no `labelLine`) does not hold: ECharts 6.1.0 draws it for any series' data
+    // labels (`LabelManager.js`), and the test that ties each name to its dot fails without it.
+    labelLine: { show: true, length2: 8, lineStyle: { color: v.colorOf(r.config) ?? v.T.grey, width: 1, opacity: 0.7 } },
     type: "scatter", id: r.config, name: v.m.label[r.config], z: 3, symbol: v.m.cfg[r.config].complete ? "circle" : "emptyCircle", symbolSize: hot(v, r.config) ? 13 : 9,
     itemStyle: { color: v.colorOf(r.config) ?? v.T.dot, borderColor: v.T.panel, borderWidth: 1.4 }, emphasis: { scale: 1.4, itemStyle: { borderColor: v.T.ink } },
-    // The layout's `dy` lifts a name above its point's frontier step, overriding a label's own offset; a
-    // panel-coloured backing keeps the dashed line out of the text.
-    label: { show: true, position: "right", distance: 6, fontSize: hot(v, r.config) ? 11.5 : 10.5, fontWeight: hot(v, r.config) ? 600 : 400,
-      color: hot(v, r.config) ? v.T.ink : v.T.muted, backgroundColor: v.T.panel, padding: [1, 3], borderRadius: 2,
-      // ECharts judges overlap on a fixed width's box, so a short name given one hid its neighbour.
-      ...(v.m.label[r.config].length * CHAR_PX > NAME_WIDTH ? { width: NAME_WIDTH, overflow: "truncate" } : {}), formatter: () => v.m.label[r.config] },
-    data: [{ value: [r[field], r.reward], name: v.m.label[r.config], cfg: r.config }],
+    label: { show: true, position: "right", lineHeight: NAME_LINE, formatter: () => nameMarkup(v, r.config), rich: richNames(v),
+      ...(widths[i] > NAME_WIDTH ? { width: NAME_WIDTH + NAME_SWATCH, overflow: "truncate" } : {}) },
+    data: [{ value: [r.p.value, r.p.reward], name: v.m.label[r.config], cfg: r.config }],
   }));
   series.unshift({
     type: "custom", silent: true, z: 1, encode: { x: 0, y: [1, 2] },
     // Review finding (PR 1175, clamped frontier interval) stands: rewards run from 0 to 1, so the
     // whisker and the tooltip's interval stop where a mean can go.
-    data: rows.map((r) => { const q = rw(r.config); return [r[field], q && q.n >= 5 ? held(q.ci_low) ?? null : null, q && q.n >= 5 ? held(q.ci_high) ?? null : null]; }),
+    data: rows.map(({ p }) => [p.value, p.tasks >= 5 ? held(p.ci_low) ?? null : null, p.tasks >= 5 ? held(p.ci_high) ?? null : null]),
     renderItem: (p: CustomSeriesRenderItemParams, api: CustomSeriesRenderItemAPI) => {
       if (bad(api.value(1) as number)) return null;
       const id = rows[p.dataIndex].config, col = v.colorOf(id) ?? v.T.grey;
@@ -396,17 +529,15 @@ export function frontierScatter(v: View, field: "cost" | "wall", flag: "cost_fro
         { ...capH(a[0], a[1], 3), style: { stroke: col, lineWidth: 1.2 } }, { ...capH(b[0], b[1], 3), style: { stroke: col, lineWidth: 1.2 } }] };
     },
   });
-  series.push({ type: "line", name: "Frontier", silent: true, z: 2, step: "end", symbol: "none", lineStyle: { color: v.T.ink, width: 1.6, type: [6, 4] }, data: front.map((r) => [r[field], r.reward]) });
-  return { h: 440, skipped, missing, key, note, opt: { ...base(v),
-    grid: { left: 20, right: 40, top: 34, bottom: 36, containLabel: true },
+  series.push({ type: "line", name: "Frontier", silent: true, z: 2, step: "end", symbol: "none", lineStyle: { color: v.T.ink, width: 1.6, type: [6, 4] }, data: front.map((r) => [r.p.value, r.p.reward]) });
+  return { h: Math.max(440, (rows.length + 1) * NAME_LINE), skipped, missing, key, note, opt: { ...base(v),
+    grid: { left: 20, right: room + NAME_LEAD, top: 34, bottom: 36, containLabel: true },
     // The reward axis fits the points, a tenth past each, so five groups between 0.62 and 0.73 do not share one band.
-    xAxis: valueAxis(v, o.unit, { log: true, name: o.xName, nameGap: 30 }), yAxis: valueAxis(v, "fraction", { min: (e) => Math.max(0, Math.floor(e.min * 10) / 10 - 0.1),
+    xAxis: fittedLogAxis(v, o.unit, o.xName, rows.map((r) => r.p.value)), yAxis: valueAxis(v, "fraction", { min: (e) => Math.max(0, Math.floor(e.min * 10) / 10 - 0.1),
       max: (e) => Math.min(1, Math.ceil(e.max * 10) / 10 + 0.1), name: "Mean reward", nameEnd: true }),
     tooltip: tooltip(v, { formatter: (p: Params) => {
       const cfg = item(p)?.cfg; if (!cfg) return "";
-      const r = v.m.frontier(cfg)!, q = rw(cfg);
-      return tip(v, cfg, [["Mean reward", fmt("fraction", r.reward)], ["95% interval", q && q.n >= 5 ? `${fmt("fraction", held(q.ci_low))} to ${fmt("fraction", held(q.ci_high))}` : "too few tasks"],
-        [o.xName, fmt(o.unit, r[field])], ["On the frontier", r[flag] ? "yes" : v.m.cfg[cfg].complete ? "no" : `no, covered ${v.m.cfg[cfg].tasks}/${v.m.cfg[cfg].task_count} tasks`]], field === "cost" ? "cost_frontier" : "time_frontier");
+      return tip(v, cfg, linesOf(rows.find((r) => r.config === cfg)!), field === "cost" ? "cost_frontier" : "time_frontier");
     } }),
     series } };
 }
@@ -437,9 +568,14 @@ export function passBars(v: View, tau: string, k: string, hat: boolean, fit: Fit
 
 /** Paired gaps: one run group against each other as a forest, several as a matrix. */
 export function headToHead(v: View): Built {
+  if (v.m.ids.length < 2) return empty(v, "Needs two or more run groups", 200);
   if (!v.lineup.length) return empty(v, "Add a run group to compare it", 200);
   /** A Holm-adjusted p, or undefined when the pair is outside the Holm family. */
   const pHolm = (p: number | undefined | null) => (p === undefined || p === null ? undefined : p);
+  /** A pair's interval as printed; equal differences on a rebuilt board have none. */
+  const interval = (r: { ci_low: number | null; ci_high: number | null }) => (bad(r.ci_low) ? "none" : `${signed(r.ci_low)} to ${signed(r.ci_high)}`);
+  /** What a pair's interval is called: only a Holm family pair's is widened, and equal differences have none to widen. */
+  const kind = (r: { ci_low: number | null; p_holm?: number | null }) => (bad(r.ci_low) ? "Paired t" : isMatched(v.m) && pHolm(r.p_holm) !== undefined ? "Adjusted paired t" : "95% paired t");
   if (one(v)) {
     const s = v.lineup[0], col = v.colorOf(s)!;
     const rows = v.m.ids.filter((id) => id !== s).flatMap((id) => v.m.statPair(s, id) ?? []).sort((a, b) => b.delta - a.delta);
@@ -453,7 +589,7 @@ export function headToHead(v: View): Built {
       yAxis: [configAxis(v, ids), rightValues(v, rows.map((r) => `${gapN(r)}  ${pHolm(r.p_holm) !== undefined ? `${pIs(r.p_holm)} Holm` : `${rawP(r)} raw`}  W${wtl(r)?.a_wins ?? "–"} L${wtl(r)?.b_wins ?? "–"}`))],
       tooltip: tooltip(v, { formatter: (p: Params) => {
         const r = rows[Array.isArray(item(p)?.value) ? item(p).value[1] : p.dataIndex], w = wtl(r);
-        return tip(v, r.b, [["Gap", gapN(r)], ["95% paired t interval", `${signed(r.ci_low)} to ${signed(r.ci_high)}`], ["Paired t p", rawP(r, fp)],
+        return tip(v, r.b, [["Gap", gapN(r)], [`${kind(r)} interval`, interval(r)], ["Paired t p", rawP(r, fp)],
           ["Holm-adjusted p", pHolm(r.p_holm) !== undefined ? fp(r.p_holm) : "not in the family"], ["Smallest detectable gap", fmt("p", r.mde)],
           ["Shared tasks", String(r.n)], ["Won · tied · lost", w ? `${w.a_wins} · ${w.ties} · ${w.b_wins}` : "–"]], "gap");
       } }),
@@ -465,6 +601,7 @@ export function headToHead(v: View): Built {
           } },
         { type: "custom", silent: true, z: 1, encode: { x: [0, 1], y: 2 }, data: rows.map((r, i) => [r.ci_low, r.ci_high, i]),
           renderItem: (_p: CustomSeriesRenderItemParams, api: CustomSeriesRenderItemAPI) => {
+            if (bad(api.value(0) as number)) return null;
             const a = api.coord([api.value(0), api.value(2)]), b = api.coord([api.value(1), api.value(2)]), st = { stroke: col, lineWidth: 2 };
             return { type: "group", children: [{ type: "line", shape: { x1: a[0], y1: a[1], x2: b[0], y2: b[1] }, style: st }, { ...cap(a[0], a[1], 4), style: st }, { ...cap(b[0], b[1], 4), style: st }] };
           } },
@@ -490,7 +627,7 @@ export function headToHead(v: View): Built {
     visualMap: { min: -span || -0.1, max: span || 0.1, dimension: 2, orient: "horizontal", left: "center", bottom: 0, itemWidth: 12, itemHeight: 160, text: ["row ahead", "row behind"],
       textStyle: { color: v.T.muted, fontSize: 11 }, inRange: { color: ["#ef9a5f", "#fbe3d2", "#ffffff", "#cfe8f4", "#3fa7d6"] } },
     tooltip: tooltip(v, { formatter: (p: Params) => { const r = (p.data as Cell).r;
-      return `<b>${esc(v.m.label[r.a])}</b> minus <b>${esc(v.m.label[r.b])}</b><br>Gap ${gapN(r)} (paired t ${signed(r.ci_low)} to ${signed(r.ci_high)})<br>Holm ${pIs(r.p_holm)} · raw ${rawP(r)}<br>Smallest detectable gap ${fmt("p", r.mde)}` + tipNote(v, "gap"); } }),
+      return `<b>${esc(v.m.label[r.a])}</b> minus <b>${esc(v.m.label[r.b])}</b><br>Gap ${gapN(r)} (${kind(r)} interval ${interval(r)})<br>Holm ${pIs(r.p_holm)} · raw ${rawP(r)}<br>Smallest detectable gap ${fmt("p", r.mde)}` + tipNote(v, "gap"); } }),
     series: [{ type: "heatmap", data: cells, itemStyle: { borderColor: v.T.panel, borderWidth: 2, borderRadius: 4 },
       label: { show: true, color: DARK_LABEL, fontFamily: v.T.mono, fontSize: 11, lineHeight: 15,
         formatter: (p: Params) => { const r = (p.data as Cell).r; return `${gapN(r)}\n${r.p_holm !== undefined ? pIs(r.p_holm) : `${allEqual(r) ? "all equal" : pIs(r.p_t)}*`}`; } } }] } };
@@ -580,6 +717,7 @@ export function outcomes(v: View, scope: string): Built {
     { label: "Scored, no answer", color: "#d6a53a", test: (o) => o.outcome_class === "scored" && o.no_answer },
     { label: "Scored, refusal", color: "#c96b6b", test: (o) => o.outcome_class === "scored" && o.refusal },
     { label: "Failed (agent)", color: "#f68079", test: (o) => failedBy(o) === "agent" },
+    { label: "Failed (grading)", color: "#7b61c4", test: (o) => failedBy(o) === "grader" },
     { label: "Failed (system)", color: "#9aa4b0", test: (o) => failedBy(o) === "system" },
     { label: "Unscored", color: "#b9a7d6", test: (o) => o.outcome_class === "unscored" },
     { label: "Void", color: "#d7dce2", test: (o) => o.outcome_class === "void" },
@@ -665,21 +803,23 @@ export function referenceJudgeBars(v: View, entry: ReferenceAgreement, metric: R
   const colorIndex = new Map(entry.candidates.map((c, i) => [c.judge, i]));
   /** Format a nullable agreement figure to two decimals, or a dash. */
   const f = (x: number | null) => (bad(x) ? "–" : fmt("fraction", x));
-  /** Tooltip HTML for one candidate judge bar against the named reference judge. */
+  /** One candidate judge's hover lines against the named reference judge. */
+  const linesOf = (r: (typeof rows)[number]): [string, string][] => [
+    ["Reference judge", refName],
+    ["Threshold", entry.threshold.toFixed(2)],
+    ["Pairs", String(r.runs)],
+    [`Reference ≥ ${entry.threshold.toFixed(2)}`, String(r.reference_positive)],
+    [`Reference < ${entry.threshold.toFixed(2)}`, String(r.reference_negative)],
+    ["ROC-AUC", f(r.roc_auc)],
+    ["Precision", f(r.precision)],
+    ["Recall", f(r.recall)],
+  ];
+  if (rows.length === 1) return { h: 0, opt: {}, figure: { name: names[0], color: PALETTE[colorIndex.get(rows[0].judge)! % PALETTE.length],
+    values: [[label, f(rows[0][metric])]], lines: linesOf(rows[0]).filter(([k]) => k !== label) } };
+  /** Tooltip HTML for one candidate judge bar. */
   const tipFor = (idx: number) => {
-    const r = rows[idx];
-    const lines: [string, string][] = [
-      ["Reference judge", refName],
-      ["Threshold", entry.threshold.toFixed(2)],
-      ["Pairs", String(r.runs)],
-      [`Reference ≥ ${entry.threshold.toFixed(2)}`, String(r.reference_positive)],
-      [`Reference < ${entry.threshold.toFixed(2)}`, String(r.reference_negative)],
-      ["ROC-AUC", f(r.roc_auc)],
-      ["Precision", f(r.precision)],
-      ["Recall", f(r.recall)],
-    ];
     return `<div style="font-weight:600;margin-bottom:4px">${esc(names[idx])}</div>`
-      + lines.map(([k, x]) => `<div style="display:flex;justify-content:space-between;gap:18px"><span style="color:${v.T.muted}">${esc(k)}</span><span style="font-family:${v.T.mono}">${esc(x)}</span></div>`).join("")
+      + linesOf(rows[idx]).map(([k, x]) => `<div style="display:flex;justify-content:space-between;gap:18px"><span style="color:${v.T.muted}">${esc(k)}</span><span style="font-family:${v.T.mono}">${esc(x)}</span></div>`).join("")
       + tipNote(v, "judge_reference_agreement");
   };
   const h = Math.max(320, Math.ceil(26 + 180 + Math.max(...names.map((n) => n.length)) * 6.5));

@@ -40,7 +40,9 @@ selections block handoff, and public dataset Analyze keeps its existing workflow
 SE Analyze hands off the ready reports actually displayed for selected runs,
 including fallback reports when a URL pick belongs to another run. Metrics carries
 no saved reports. Under Standard, Task QA resolves the current default partition
-through the leaderboard reader; under Model groups it checks only the ticked groups
+through the leaderboard reader. When the viewer leaves Metrics before trial
+evidence arrives, Task QA also uses that reader for an explicit partition.
+Under Model groups it checks only the ticked groups
 in `model_lineup`. A group, partition or row mismatch blocks the preview until
 Analyze resolves the selection again.
 
@@ -174,6 +176,17 @@ paired t test is undefined, so the pair's p is the exact sign test's, 2 / 2**n (
 six give 0.031. Before 2026-11-03 such a pair stored p = 0 and was decided from two tasks; for a
 few days on the card-fixes branch it raised `TypeError` and failed the comparison's whole build.
 
+A stored row keeps the plain 95% interval and detectable gap of one test. Since STA-1236 (2026-12-22)
+`_read` in `comparison_verdict_reads.py` restates both for every reader with the board's `match_holm`: it takes the
+standard error back from the stored detectable gap (`gap_error`) and the raw p from that (`paired_p`),
+then widens by `p_holm` over the raw p. Where either p underflowed to 0 there is no ratio to widen by, and the
+plain 95% interval stays. An interval that is shown then excludes zero exactly when the verdict is
+`improved` or `regressed`, rows stored before the change included, and nothing is written. A comparison
+with one sibling keeps its plain interval, and a pair whose tasks all moved by the same non-zero amount
+shows no interval and no detectable gap, even when the sign test calls it. Verdicts and issue states are decided at write time from
+the stored numbers, so neither moves. On 2026-12-22 production held 36 rows, 18 with numbers, and none
+had an interval that contradicted its verdict.
+
 `follow_comparisons` runs in `drain` after `follow_queued_jobs`, each comparison in its own savepoint; a verdict that moves its issue locks the issue row last (the `issues` stage of the lock order), and a `LockOrderError` there is re-raised, never logged as a failed comparison. A repoint runs it after its campaign locks, as `drain` does.
 When a lookup or a measure fails, the score still commits and the same commit writes one `comparison_asks`
 row naming the jobs or the comparison; the worker's `comparison_asks` consumer measures it by id, as
@@ -292,6 +305,14 @@ the skill through Finish. A comparison has no check, since it publishes no sugge
 Report controls, in-page results and standalone reports share analysis histories
 and details per user and target. Opening a report can reuse history for five seconds
 and detail for thirty seconds; a queued detail stays immediately refreshable.
+For jobs histories opened together, `analysesQuery` shares one read across
+rows in the same query client and viewer (STA-1242). Each row receives
+reports overlapping its jobs in the original order. Selecting a report
+still requires matching the full job and trial set.
+A jobs history first checks the requested runs, starting the lineage walk
+at the requested job IDs. The list and report access checks then evaluate
+report sharing from jobs named in `analysis_jobs`, including jobs outside
+the request. Both walks can follow parents that no report names.
 Queued histories re-read when the queued analysis changes (an `analysis:` live event,
 `okf/architectures/live-events.md`) and stop listening when it finishes. Refresh, relaunch and reopening SE Analyze recheck histories before report
 selection. An older ready report remains visible while a newer analysis is queued.
@@ -493,12 +514,16 @@ of that run; a collapsed "All analyses of this run" list (date, plugin version, 
 input tokens, status) picks one into the URL, opens it, or deletes it through the
 existing delete menu. Comparison syntheses are not analyses of the run and are left
 out of that list. Beside the selectors on both published datasets and custom benchmarks,
-a collapsed "All analyses of this benchmark" list (`GET /analyses?dataset_id=` or
+the "All analyses of this benchmark" disclosure starts closed. Opening it enables
+the viewer's history read under ADR-0049. Closing it pauses new reads while
+the live subscription still marks changes for the next opening. Changing
+viewer or benchmark closes it. Refresh retries a failed read while open.
+The list (`GET /analyses?dataset_id=` or
 `custom_benchmark_id=`, 25 per page with a `cursor` keyset cursor and a Load more button,
 no total count) lists every readable round, run-group and jobs analysis of that benchmark
 newest first—including pooled runs, non-completed groups and drifted trial-scoped jobs
 reports—with button-styled `Open` links and the delete menu, updating live through
-`user:<user_id>` and each queued entry's `analysis:<id>` without a timer (comparisons stay
+`user:<user_id>`, `benchmark_analyses:<id>` and each queued entry's `analysis:<id>` without a timer (comparisons stay
 in Saved comparisons and refinement reports stay in Settings → Plugins). On the report
 page (`analysis-view.tsx`), `targetOf()` preserves `trialIds` for trial-scoped `jobs`
 reports so `Other analyses:` links exact `(jobIds, trialIds)` siblings instead of matching
@@ -1058,11 +1083,16 @@ raw retained artifacts that do not override the projected outcome.
 Every benchmark's Metrics workspace has an Export CSV action in the board's lineup bar
 (public datasets since 2026-10-27). It exports the lineup's run groups as one store-only zip (`web/src/data/zip.ts`, no dependency) holding
 `executions.csv`, `steps.csv`, `criteria.csv`, the four summary files below and
-`manifest.json` (export time, run group ids, picker filter, `column_version` 1, the
-`statistics` pass line and method text, and each file's columns and row count). The
-filter is empty, since the board applies none. Each run group's rows are the trials the
-stored board lists for it (`trial_ids`), under the run and job a custom board's `trial_runs`
-names. A public export names no run, since the community pool has none.
+`manifest.json` (export time, run group ids, picker filter, `column_version`, the
+`statistics` pass line and method text, and each file's columns and row count).
+`column_version` is 2 since STA-1228 (2026-12-22), when `failure_class`, `agent_failures`
+and `system_failures` moved from the billing class to the boards' failure rule, 3 since
+STA-1284 (2026-12-22), when the summary files began to count a regrade by its own outcome, and 4
+since STA-1299 (2026-12-22), when the means and differences began to cover every scored task and the
+figures over rounds moved to `_round_` columns. The filter is empty, since the board applies
+none. Each run group's rows are the trials the stored board lists for it (`trial_ids`), under the
+run and job a custom board's `trial_runs` names. A public export names no run, since the community
+pool has none.
 A run an older Metrics picker saved (`row:<id>/run:<group>`) exports as its whole model
 row, as the board's lineup shows it, and the next lineup change saves that row in its place.
 A restored or shared selection of more than twenty rows exports its first twenty, the
@@ -1127,12 +1157,12 @@ is the trial's own, because Harbor keeps root dimensions verbatim. Rules that hi
 - A trial with no recorded steps is one `steps.csv` row with an empty `step_name`, carrying
   its top-level reward dimensions; its `step_count` is 1. If the trial failed, that row is
   `errored` with the trial's recorded error as its `exception_type`.
-- `import_commit` and `http_403/429/5xx` have no recorded source and are left out of
-  column version 1; `gateway_requests` and `gateway_failed_requests` come from
+- `import_commit` and `http_403/429/5xx` have no recorded source and no
+  column; `gateway_requests` and `gateway_failed_requests` come from
   `harbor_payload._ge_gateway_usage`. Ingest writes a job's whole usage into each trial
   (`scope: "job"`), so the counts are empty on trials of a job that ran more than one.
 
-### Evaluation statistics in the export and Compare runs
+### Evaluation statistics in the export
 
 `web/src/data/analysis-stats.ts` computes the statistics from the exported executions,
 grouped by `configurationKey`, with no dependency; it computes Student's t quantiles
@@ -1140,11 +1170,13 @@ itself. The export writes four summary files:
 
 - `summary_tasks.csv`, one row per configuration and task: runs, passes, mean and SD
   reward, pass@k, pass^k, failures by class and per-key reward means.
-- `summary_configurations.csv`, one row per configuration: mean pass rate and reward with
-  SD, SE and a 95% t interval over rounds, pass@1, pass@k, pass^k, `retry_gain` and
-  `consistency_gap`.
-- `comparisons.csv`, one row per pair of configurations that share a task: Welch delta,
-  SE, degrees of freedom, 95% interval and whether it excludes 0, for pass rate and reward.
+- `summary_configurations.csv`, one row per configuration: `pass_rate_mean` and `reward_mean`
+  over its `scored_tasks`; `pass_rate_round_*` and `reward_round_*`, the mean, SD, SE and 95% t
+  interval over `rounds` on its `round_tasks`; pass@1 (always equal to `pass_rate_mean`), pass@k,
+  pass^k, `retry_gain` and `consistency_gap`.
+- `comparisons.csv`, one row per pair of configurations that share a scored task: `pass_rate_delta`
+  and `reward_delta` over their `shared_tasks`; `pass_rate_round_*` and `reward_round_*`, Welch's
+  delta, SE, degrees of freedom, 95% interval and whether it excludes 0, on the pair's `round_tasks`.
 - `judge_consistency.csv`, one row per configuration: over agent outputs judged two or more
   times (a trial and its regrades, grouped by `graded_trial_of`), verdict flip rate, mean
   pairwise disagreement and mean pairwise delta for the reward, and flip rate and
@@ -1175,38 +1207,85 @@ Until 2026-10-27 the per-run Metrics view's Compare runs showed a "By judge" pan
 `judgeMeans` table and a self-preference table (`selfPreference`). Both panels went with that
 view; `judgeMeans` still feeds Export's `judge_means.csv`, and `selfPreference` was deleted.
 
-The Compare runs view shows the same numbers in a "Reliability across rounds" panel, and
-each paired-change panel adds the Welch line for its two configurations. The export form
-and that panel each take a pass line, default 1 (full marks, matching Measurements). At the
+No page draws these numbers since the per-run Metrics view and its Compare runs went on
+2026-10-27. The export form takes a pass line, default 1 (full marks, matching Measurements). At the
 default line a run passes on its task's pass verdict (`solved`, carried on each snapshot trial
 from the reward map), as the leaderboard counts it; a moved line thresholds the mean `reward`.
 
 `executions.csv` gains `failure_kind`, `failure_class`, `grading_kind` and
-`graded_trial_of`, all read from the snapshot's job projection (`_project_jobs`).
-`failure_kind` (ge-core `retry_policy`) and `failure_class` (ge-core `metering.payer`)
-classify the job's own `failure_reason`. `graded_trial_of` is a regrade's root trial
-(`regrade_root_trial`). Rules that hide or relabel results in these statistics (all lanes):
+`graded_trial_of`. `failure_kind` (ge-core `retry_policy`) classifies the job's own
+`failure_reason`, and `graded_trial_of` is a regrade's root trial (`regrade_root_trial`);
+both come from the snapshot's job projection (`_project_jobs`). `failure_class` is the
+trial's own: `_project_trial` calls `board_inputs.class_of_failure`, the function the boards
+store a failed trial's class from, whose rules [Analyze board](../architectures/analyze-board.md)
+lists (STA-1228). A failed job with no trial takes the job projection's class, which
+reads the job's reason alone by the payer rule (`metering.payer`) and is `system` or `agent`.
+The summary files count each row by the first of these rules it matches (`roleOf`), on every
+lane. Only rules 5 and 6 enter a rate or a mean.
 
-- A failure whose kind is a system kind, or a platform reason in the payer rule, is
-  `failure_class=system`, counted in `system_failures` and left out of every rate and mean.
-- Any other failed attempt, one with no recorded reason included, is the agent's and
-  counts as reward 0.
-- Ungraded attempts and regrades (`grading_kind=regrade`) are counted and left out of rates.
-  A grading replacement that rewrote its original trial row in place is the slot's only
-  record, so `graded_trial_of` stays empty for it and it counts.
-- An attempt a later retry replaced (its run-group lineage row is no longer current) is
-  counted in `retried` and left out of rates, so a retried slot counts once, by its current attempt.
+1. `retried`: an attempt a later retry replaced (the board names it in `replaced`, or its
+   run-group lineage row is no longer current), so a retried slot counts once, by its current
+   attempt.
+2. `ungraded`: a row that reads `failed` in `status` with an empty `failure_class`, which is a
+   trial with no recorded attempt failure that raised, has an errored reward (void), or is
+   unscored in a failed job. The boards count it in no rate either.
+3. `system_failures`: `failure_class=system`.
+4. `grading_failures`: `failure_class=grader`, an attempt that failed while being graded or a
+   failed regrade. Each such regrade the board lists adds one, as in its Trial outcomes.
+5. `runs` and `agent_failures`: `failure_class=agent`, as reward 0. The page leaves failed attempts
+   out and the export counts an agent failure as 0, so the two mean rewards can differ;
+   `agent_failures` gives the count. RandomBench's Fable 5.2 high read 0.688 on the page and 0.681 by the
+   export's rule on 2026-12-22, with 12 agent failures.
+6. `runs`: a scored row, by its reward.
+7. `ungraded`: any other row, which has no grade.
+
+A regrade (`grading_kind=regrade`) is counted by the same rules, by its own outcome, and
+`regrades` counts it as well (STA-1284). The export adds no check for two scored grades of one
+run. Rule 1 leaves out the attempts a retry replaced, which `trial_ids` also names since
+STA-1226. The rest of the list is authoritative: `authoritative_trial` (`trial_policy.py`)
+leaves out each grade a complete regrade replaced when the board picks its trials. A grading
+replacement that rewrote its original trial row in place is the slot's only record, so
+`graded_trial_of` stays empty for it and `regrades` does not count it.
+
+Other rules that hide or relabel results in these statistics (all lanes):
+
 - A round is one run group's repeat ordinal, so exported run groups of one configuration
-  are separate rounds; an attempt with no recorded ordinal takes its order among the task's
-  attempts, where a regrade or a replaced attempt takes no place (its slot belongs to the row
-  that replaced it) and a left-out system failure or ungraded attempt keeps its place. Each round is one observation, so an interval needs two rounds and is empty below that
-  (the dashboard says "needs 2+ rounds"). Intervals are not clamped to [0, 1].
-- Per-round pass rates and mean rewards, and so the intervals and comparisons, use only the
-  tasks counted in every round; a task missing from one round (a system failure or an
-  ungraded attempt) is left out of them, and stays in the task rows and pass@k.
-- pass@k and pass^k use one k per configuration: its fewest counted runs on any task.
-- A comparison uses only the tasks counted in every round on both sides, the same set for
-  each, so it cannot set one side's easy task against the other's hard one.
+  are separate rounds; an attempt with no recorded ordinal, as in every board's Export, takes
+  its order among the task's attempts, where a replaced attempt takes no place, a run and its
+  regrades take one place together, and a left-out system failure, grading failure or ungraded
+  attempt keeps its place. That order is the board's: `sample_order` in the trial-set read lists
+  the ids by the key stored in `trial_outcomes` (`stored_sample_order`), so a regrade and a retry
+  keep the place of the run they stand for, and a trial with no stored key goes by its own
+  finish. A custom benchmark's board numbers rounds inside each run group, while the export keeps
+  one sequence per task across a board row's run groups. Two rows of an untouched benchmark's
+  "Group 1", which gives every settings digest a row, share a configuration when they differ only
+  in a setting it leaves out, such as an agent option: the rounds of one row then follow the
+  other's, in the order of the rows' ids. With no `sample_order` (an older API) a row's attempts go
+  by their own start. Each round is one observation, so an interval needs two rounds
+  and is empty below that (the dashboard says "needs 2+ rounds"). Intervals are not clamped to
+  [0, 1].
+- `pass_rate_mean` and `reward_mean` cover every task with a counted run (`scored_tasks`): each
+  task's own mean, then the mean over tasks, as the board averages (STA-1299). Until then they covered
+  only the tasks counted in every round: on 2026-12-22 RandomBench's Fable 5.2 high had 1 such task of
+  364, so the file gave it a mean reward of 0.111.
+- The `_round_` columns use only the tasks counted in every round (`round_tasks`); a task missing from
+  one round (a system or grading failure or an ungraded attempt) is left out of them, and stays in the
+  means, the task rows and pass@k. They carry their own mean or delta, the one their interval sits
+  around, so no interval stands beside a mean of other tasks. A single repeated task adds a round that
+  every other task lacks: on 2026-12-22 RandomBench's Fable had 1 of 364 tasks in every round and its
+  Argon 0 of 362, so neither has an interval.
+- The `_round_` columns follow the half rule of [Analyze board](../architectures/analyze-board.md): they
+  are empty when `round_tasks` is under half of `scored_tasks`, or of `shared_tasks` for a pair. `rounds`
+  and `round_tasks` are still written; both are 0 when no task was counted in every round.
+- When every task ran once in every round, as in a run group with several complete rounds and no failed
+  attempt on a custom or a dataset board, the round mean equals the mean over tasks.
+- pass@k and pass^k use one k per configuration: its fewest counted runs on any task, so one task run
+  once makes k 1, which makes both equal pass@1 and leaves `retry_gain` and `consistency_gap` at 0.
+- A comparison's `pass_rate_delta` and `reward_delta` average the difference on each task both sides
+  have a counted run on. They have no half rule, as the board's pairwise figures have none, and
+  `shared_tasks` beside them tells how many tasks they rest on. The round figures use only the tasks
+  counted in every round on both sides, the same set for each. Neither can set one side's easy task
+  against the other's hard one.
 
 `configurationKey` keys an indexed execution on its requested target
 (`requestedTarget`, `run-observability.ts`): the launch target's harness, version,
@@ -1250,7 +1329,8 @@ private, no-store responses with principal variation headers. Metrics no longer 
 A custom benchmark's model rows (2026-10-17) use `POST /observability/trials` with the
 row's leaderboard evidence trial ids for Task QA, and Export sends the trial ids the stored board lists for each lineup run group (2026-10-27), read through the round path: any invisible id
 refuses the whole set with 404, and a list over the snapshot's entry limit (repeated
-ids counted) is refused with 413 before any query. Executions carry the row's `comparison` identity, which keys
+ids counted) is refused with 413 before any query. Only this read answers with `sample_order`: the asked
+ids in the boards' order of a task's repeats, without other judges' gradings. Executions carry the row's `comparison` identity, which keys
 their configuration ahead of `requested`, so pooled harness versions stay one series.
 A row's snapshot is cached in the browser until its trial list changes (an Export snapshot also until the board's `computed_at` changes).
 Standard follows Zero's stored row. Analyze reads the active Model rows over REST on a matching definition notice

@@ -8,7 +8,7 @@ import { ZERO_PENDING } from "@/lib/zero-connection";
 import { emitChange, installFakeEventSource, LiveQueryProvider, markReady, streamSubjects } from "@/lib/live-events.test-support";
 import { useZeroRunsByFamily } from "@/lib/zero-reads";
 import type { ZeroRunRow } from "@/lib/zero-run-types";
-import { TaskRunExpansion } from "./task-graded-runs";
+import { TaskRunExpansion, useGradedRunExpansion } from "./task-graded-runs";
 
 vi.mock("@/lib/zero-reads", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/zero-reads")>()),
@@ -114,6 +114,7 @@ function setup(props: Partial<ComponentProps<typeof TaskRunExpansion>> = {}) {
 }
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.mocked(useZeroRunsByFamily).mockReset();
 });
@@ -421,4 +422,267 @@ it.each([
   vi.spyOn(api, "fetchTaskRunBatch").mockResolvedValue(new Map([["task", { ...page(0, 1, 1), ...state }]]));
   setup();
   expect(await screen.findByText(label)).toHaveAttribute("role", "status");
+});
+
+/** Controllable IntersectionObserver stub that reports visibility only when driven by a test. */
+function installControlledObserver() {
+  const entries: { target: Element; callback: IntersectionObserverCallback; options?: IntersectionObserverInit; disconnected: boolean }[] = [];
+  vi.stubGlobal("IntersectionObserver", class {
+    private readonly callback: IntersectionObserverCallback;
+    private readonly options?: IntersectionObserverInit;
+    private readonly owned: typeof entries = [];
+    /** Capture callback and options without firing automatically. */
+    constructor(callback: IntersectionObserverCallback, options?: IntersectionObserverInit) {
+      this.callback = callback;
+      this.options = options;
+    }
+    /** Record each observed element so tests can trigger it by task or index. */
+    observe(target: Element) {
+      const record = { target, callback: this.callback, options: this.options, disconnected: false };
+      this.owned.push(record);
+      entries.push(record);
+    }
+    /** Mark every target owned by this observer as disconnected. */
+    disconnect() {
+      for (const record of this.owned) record.disconnected = true;
+    }
+  });
+  return {
+    entries,
+    /** Deliver an intersection event for the observed element at *index*. */
+    intersect(index: number) {
+      const record = entries[index];
+      if (!record) throw new Error(`No observed target at index ${index}`);
+      act(() => {
+        record.callback(
+          [{ isIntersecting: true, target: record.target } as IntersectionObserverEntry],
+          {} as IntersectionObserver,
+        );
+      });
+    },
+  };
+}
+
+/** Harness exercising `useGradedRunExpansion` across multiple tasks for demand-loading tests. */
+function BulkHarness({ active = true }: { active?: boolean }) {
+  const tasks = [
+    { id: "task-1", family: "apex-agents/task-1" },
+    { id: "task-2", family: "apex-agents/task-2" },
+    { id: "task-3", family: "apex-agents/task-3" },
+  ];
+  const ids = tasks.map((item) => item.id);
+  const graded = useGradedRunExpansion("viewer", ids, ids, active);
+  return (
+    <div>
+      <button type="button" onClick={graded.toggleAll}>
+        {graded.allExpanded ? "Hide all graded runs" : "Show all graded runs"}
+      </button>
+      <button type="button">Outside target</button>
+      {tasks.map((item) => (
+        <div key={item.id} data-testid={`row-${item.id}`}>
+          <button type="button" onClick={() => graded.toggleTask(item.id)}>
+            Toggle {item.id}
+          </button>
+          {graded.renderExpansion(item.id, item.family)}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+it("demand-loads bulk expansions only when intersecting, including late rows", async () => {
+  const observer = installControlledObserver();
+  const read = vi.spyOn(api, "fetchTaskRunBatch");
+  vi.mocked(useZeroRunsByFamily).mockImplementation((family) =>
+    family ? [zeroRow(1, { outcomes: { [TRIALS[0]]: outcome(true) } })] : undefined);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><BulkHarness /></QueryClientProvider>);
+
+  fireEvent.click(screen.getByRole("button", { name: "Show all graded runs" }));
+  expect(screen.getByRole("button", { name: "Hide all graded runs" })).toBeInTheDocument();
+  // Nothing has intersected yet: zero subscriptions and zero REST calls.
+  expect(useZeroRunsByFamily).not.toHaveBeenCalled();
+  expect(read).not.toHaveBeenCalled();
+  expect(observer.entries).toHaveLength(3);
+
+  // First visible row intersects -> only task-1 subscribes and renders.
+  observer.intersect(0);
+  expect(await within(screen.getByTestId("row-task-1")).findByRole("table", { name: "Graded runs" })).toBeInTheDocument();
+  expect(useZeroRunsByFamily).toHaveBeenCalledWith("apex-agents/task-1", true);
+  expect(useZeroRunsByFamily).not.toHaveBeenCalledWith("apex-agents/task-2", expect.anything());
+  expect(useZeroRunsByFamily).not.toHaveBeenCalledWith("apex-agents/task-3", expect.anything());
+
+  // Late row (task-3) intersects while middle row (task-2) was scrolled past -> only task-3 loads.
+  observer.intersect(2);
+  expect(await within(screen.getByTestId("row-task-3")).findByRole("table", { name: "Graded runs" })).toBeInTheDocument();
+  expect(useZeroRunsByFamily).toHaveBeenCalledWith("apex-agents/task-3", true);
+  expect(useZeroRunsByFamily).not.toHaveBeenCalledWith("apex-agents/task-2", expect.anything());
+  expect(read).not.toHaveBeenCalled();
+});
+
+it("keeps manual single-task expansion eager even when an observer never intersects", async () => {
+  installControlledObserver();
+  vi.mocked(useZeroRunsByFamily).mockReturnValue([zeroRow(1, { outcomes: { [TRIALS[0]]: outcome(true) } })]);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><BulkHarness /></QueryClientProvider>);
+
+  fireEvent.click(screen.getByRole("button", { name: "Toggle task-2" }));
+  expect(await within(screen.getByTestId("row-task-2")).findByRole("table", { name: "Graded runs" })).toBeInTheDocument();
+  expect(useZeroRunsByFamily).toHaveBeenCalledWith("apex-agents/task-2", true);
+
+  // Clicking Show all preserves task-2 and defers the newly added tasks until visible.
+  fireEvent.click(screen.getByRole("button", { name: "Show all graded runs" }));
+  expect(useZeroRunsByFamily).not.toHaveBeenCalledWith("apex-agents/task-1", expect.anything());
+  expect(useZeroRunsByFamily).not.toHaveBeenCalledWith("apex-agents/task-3", expect.anything());
+});
+
+it("preserves keyboard focus through actual delayed loading without stealing it back if moved", async () => {
+  installControlledObserver();
+  let resolveFirst!: (value: Map<string, ReturnType<typeof page>>) => void;
+  let resolveSecond!: (value: Map<string, ReturnType<typeof page>>) => void;
+  vi.spyOn(api, "fetchTaskRunBatch")
+    .mockImplementationOnce(() => new Promise((resolve) => { resolveFirst = resolve; }))
+    .mockImplementationOnce(() => new Promise((resolve) => { resolveSecond = resolve; }));
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><BulkHarness /></QueryClientProvider>);
+
+  fireEvent.click(screen.getByRole("button", { name: "Show all graded runs" }));
+
+  // Case 1: focus deferred task-1, stay inside during delayed loading, focus lands on loaded scroll region.
+  const deferred1 = screen.getByRole("region", { name: "Graded runs for task task-1" });
+  act(() => { deferred1.focus(); });
+  expect(await within(screen.getByTestId("row-task-1")).findByText("loading…")).toBeInTheDocument();
+  expect(screen.getByTestId("row-task-1").contains(document.activeElement)).toBe(true);
+  await act(async () => { resolveFirst(new Map([["task-1", page(0, 1, 1)]])); });
+  const loaded1 = await screen.findByRole("region", { name: "Graded runs for task task-1" });
+  await waitFor(() => expect(within(loaded1).getByRole("table", { name: "Graded runs" })).toBeInTheDocument());
+  expect(loaded1).toHaveFocus();
+
+  // Case 2: focus deferred task-2, move focus elsewhere during delayed loading, focus is NOT stolen back.
+  const deferred2 = screen.getByRole("region", { name: "Graded runs for task task-2" });
+  const outside = screen.getByRole("button", { name: "Outside target" });
+  act(() => { deferred2.focus(); });
+  expect(await within(screen.getByTestId("row-task-2")).findByText("loading…")).toBeInTheDocument();
+  act(() => { outside.focus(); });
+  expect(outside).toHaveFocus();
+  await act(async () => { resolveSecond(new Map([["task-2", page(0, 1, 1)]])); });
+  const loaded2 = await screen.findByRole("region", { name: "Graded runs for task task-2" });
+  await waitFor(() => expect(within(loaded2).getByRole("table", { name: "Graded runs" })).toBeInTheDocument());
+  expect(outside).toHaveFocus();
+});
+
+it("handles Zero revocation denial on demand-loaded bulk expansions with zero REST reads", async () => {
+  const observer = installControlledObserver();
+  const read = vi.spyOn(api, "fetchTaskRunBatch");
+  vi.mocked(useZeroRunsByFamily).mockReturnValue({ zeroReadRevokedAt: Date.now() });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><BulkHarness /></QueryClientProvider>);
+
+  fireEvent.click(screen.getByRole("button", { name: "Show all graded runs" }));
+  expect(useZeroRunsByFamily).not.toHaveBeenCalled();
+  observer.intersect(0);
+  expect(await within(screen.getByTestId("row-task-1")).findByText("Graded runs unavailable.")).toBeInTheDocument();
+  expect(read).not.toHaveBeenCalled();
+});
+
+it("loads bulk expansions immediately when IntersectionObserver is unavailable", async () => {
+  vi.stubGlobal("IntersectionObserver", undefined);
+  vi.mocked(useZeroRunsByFamily).mockReturnValue([zeroRow(1, { outcomes: { [TRIALS[0]]: outcome(true) } })]);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><BulkHarness /></QueryClientProvider>);
+
+  fireEvent.click(screen.getByRole("button", { name: "Show all graded runs" }));
+  await waitFor(() => expect(screen.getAllByRole("table", { name: "Graded runs" })).toHaveLength(3));
+  expect(useZeroRunsByFamily).toHaveBeenCalledWith("apex-agents/task-1", true);
+  expect(useZeroRunsByFamily).toHaveBeenCalledWith("apex-agents/task-2", true);
+  expect(useZeroRunsByFamily).toHaveBeenCalledWith("apex-agents/task-3", true);
+});
+
+it("pauses deferred observers while the Tasks tab is hidden and resumes on return", async () => {
+  const observer = installControlledObserver();
+  vi.mocked(useZeroRunsByFamily).mockReturnValue([zeroRow(1, { outcomes: { [TRIALS[0]]: outcome(true) } })]);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const view = render(<QueryClientProvider client={client}><BulkHarness active /></QueryClientProvider>);
+
+  fireEvent.click(screen.getByRole("button", { name: "Show all graded runs" }));
+  expect(observer.entries).toHaveLength(3);
+  view.rerender(<QueryClientProvider client={client}><BulkHarness active={false} /></QueryClientProvider>);
+  expect(observer.entries.every((record) => record.disconnected)).toBe(true);
+
+  view.rerender(<QueryClientProvider client={client}><BulkHarness active /></QueryClientProvider>);
+  expect(observer.entries).toHaveLength(6);
+  observer.intersect(3);
+  expect(await within(screen.getByTestId("row-task-1")).findByRole("table", { name: "Graded runs" })).toBeInTheDocument();
+});
+
+it("keeps focus restoration when intersection fires in the same batch after onFocus", async () => {
+  const observer = installControlledObserver();
+  let resolveBatch!: (value: Map<string, ReturnType<typeof page>>) => void;
+  vi.spyOn(api, "fetchTaskRunBatch").mockImplementationOnce(
+    () => new Promise((resolve) => { resolveBatch = resolve; }),
+  );
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><BulkHarness /></QueryClientProvider>);
+
+  fireEvent.click(screen.getByRole("button", { name: "Show all graded runs" }));
+  const deferred1 = screen.getByRole("region", { name: "Graded runs for task task-1" });
+  act(() => {
+    deferred1.focus();
+    observer.entries[0]!.callback(
+      [{ isIntersecting: true, target: observer.entries[0]!.target } as IntersectionObserverEntry],
+      {} as IntersectionObserver,
+    );
+  });
+  expect(await within(screen.getByTestId("row-task-1")).findByText("loading…")).toBeInTheDocument();
+  await act(async () => { resolveBatch(new Map([["task-1", page(0, 1, 1)]])); });
+  const loaded1 = await screen.findByRole("region", { name: "Graded runs for task task-1" });
+  await waitFor(() => expect(within(loaded1).getByRole("table", { name: "Graded runs" })).toBeInTheDocument());
+  expect(loaded1).toHaveFocus();
+});
+
+it("keeps manual eager loading free of deferred placeholder height and focus wrappers", async () => {
+  vi.mocked(useZeroRunsByFamily).mockReturnValue(ZERO_PENDING);
+  setup();
+  const loading = await screen.findByText("loading…");
+  expect(loading.closest(".min-h-48")).toBeNull();
+  expect(loading.closest("[tabindex='-1']")).toBeNull();
+});
+
+it("reads no offscreen runs on bulk Show all while keeping manual, intersection and focus eager", async () => {
+  const observer = installControlledObserver();
+  let resolveFocusRuns!: (value: Map<string, ReturnType<typeof page>>) => void;
+  const load = vi.spyOn(api, "fetchTaskRunBatch").mockImplementation(async (taskIds) => {
+    if (taskIds.includes("task-3")) {
+      return new Promise((resolve) => { resolveFocusRuns = resolve; });
+    }
+    return new Map(taskIds.map((id) => [id, page(0, 1, 1)]));
+  });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><BulkHarness /></QueryClientProvider>);
+
+  // Manual toggle loads its runs immediately even when observer has not intersected.
+  fireEvent.click(screen.getByRole("button", { name: "Toggle task-2" }));
+  await waitFor(() => expect(load).toHaveBeenCalledWith(["task-2"], 20, expect.anything(), 0));
+  expect(load).toHaveBeenCalledTimes(1);
+
+  // Bulk Show all reads nothing for offscreen task-1 and task-3.
+  fireEvent.click(screen.getByRole("button", { name: "Show all graded runs" }));
+  expect(observer.entries).toHaveLength(2);
+  expect(load).not.toHaveBeenCalledWith(["task-1"], 20, expect.anything(), 0);
+  expect(load).not.toHaveBeenCalledWith(["task-3"], 20, expect.anything(), 0);
+
+  // Intersecting task-1 reads only task-1; task-3 stays unread.
+  observer.intersect(0);
+  await waitFor(() => expect(load).toHaveBeenCalledWith(["task-1"], 20, expect.anything(), 0));
+  expect(load).not.toHaveBeenCalledWith(["task-3"], 20, expect.anything(), 0);
+
+  // Keyboard focus on deferred task-3 reads its runs and preserves focus through delayed load.
+  const deferred3 = screen.getByRole("region", { name: "Graded runs for task task-3" });
+  act(() => { deferred3.focus(); });
+  await waitFor(() => expect(load).toHaveBeenCalledWith(["task-3"], 20, expect.anything(), 0));
+  expect(await within(screen.getByTestId("row-task-3")).findByText("loading…")).toBeInTheDocument();
+  await act(async () => { resolveFocusRuns(new Map([["task-3", page(0, 1, 1)]])); });
+  const loaded3 = await screen.findByRole("region", { name: "Graded runs for task task-3" });
+  await waitFor(() => expect(within(loaded3).getByRole("table", { name: "Graded runs" })).toBeInTheDocument());
+  expect(loaded3).toHaveFocus();
 });

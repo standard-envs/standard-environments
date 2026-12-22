@@ -1,19 +1,21 @@
 "use client";
 
-import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { hashKey, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { analyzeBoardKey, boardFromParts, boardSourceKey, documentParts, fetchAnalyzeBoard, fetchAnalyzeBoardStatus, isBuilt, isHeldForRun, isMarked, viewerStats, type BoardConfiguration, type BoardJudge, type BoardSource } from "@/data/analyze-board";
 import { CustomBenchmarkRequestError } from "@/data/custom-benchmarks-client";
 import { DatasetRequestError } from "@/data/dataset-client";
 import { BarsRow } from "./board-bars";
-import { CARDS, SECTORS, type Card } from "./board-cards";
-import { boardRowId, buildModel, distinguish, EFFORTS, fmt, isFullRounds, meta, modelShort, say, whatWhy, type Model } from "./board-model";
+import { CARDS, flatValue, SECTORS, type Card } from "./board-cards";
+import { boardRowId, buildModel, distinguish, EFFORTS, fmt, isFullRounds, modelShort, say, whatWhy, type Model } from "./board-model";
 import { PALETTE, readTheme, type Theme } from "./board-theme";
-import { ChartKey, chip, OutsideLineup } from "./board-ui";
+import { ChartKey, chip, Figure, NoValue, OutsideLineup } from "./board-ui";
 import { scopedChart, widened, type Built, type Fit, type View } from "./chart-primitives";
 import { EChart, type ChartHub } from "./echart";
 import { ChoiceCard, HeldChoices, useCardChoice, useHeldBoard } from "./card-choices";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
+import { useLeaderboardRestEnabled } from "@/lib/zero-leaderboard-page";
 import { useZeroBoardParts, useZeroReadClient } from "@/lib/zero-reads";
 import { isQueryAccessRefused, isQueryScopeAccessRefused, scopeRefusal, useObserveQueryRefusals, useQueryScopeAccessRefused } from "@/lib/zero-revocation-gate";
 
@@ -30,9 +32,22 @@ function useTheme(): Theme | null {
   return theme;
 }
 
-/** Read only this viewer's preference, defaulting to expanded when storage is unavailable. */
+/** Below the desktop width the cards stack, and an open lineup pinned over them covers most of a phone. */
+const BELOW_DESKTOP = "(max-width: 1279px)";
+
+/** Follow the window across the desktop width. */
+function watchDesktopWidth(changed: () => void) {
+  const media = window.matchMedia?.(BELOW_DESKTOP);
+  media?.addEventListener("change", changed);
+  return /** Stop following the window. */ () => media?.removeEventListener("change", changed);
+}
+
+/** Whether the window is below the desktop width now. */
+function belowDesktop() { return window.matchMedia?.(BELOW_DESKTOP).matches ?? false; }
+
+/** Read only this viewer's saved choice; with none, or no storage, the window's width decides. */
 function readCollapsedLineup(userId: string) {
-  try { return localStorage.getItem(`analyze-lineup-collapsed:${userId}`) === "true"; } catch { return false; }
+  try { const saved = localStorage.getItem(`analyze-lineup-collapsed:${userId}`); return saved === null ? null : saved === "true"; } catch { return null; }
 }
 
 /** This viewer's lineup preference, shared by every Analyze board without changing its selection. */
@@ -40,24 +55,29 @@ function useCollapsedLineup(userId: string) {
   // Review finding (37e915d7d, storage state mismatches hydration) does not hold: useTheme starts
   // null on the server and first client render, so neither draws lineup markup; the cached-board
   // renderToString/hydrateRoot regression restores collapsed storage without recoverable errors.
+  const narrow = useSyncExternalStore(watchDesktopWidth, belowDesktop, /** The server draws no lineup. */ () => false);
   const [saved, setSaved] = useState(() => ({ userId, collapsed: readCollapsedLineup(userId) }));
   if (saved.userId !== userId) setSaved({ userId, collapsed: readCollapsedLineup(userId) });
-  const collapsed = saved.userId === userId && saved.collapsed;
+  const [jumped, setJumped] = useState(false);
+  const collapsed = (jumped && narrow) || ((saved.userId === userId ? saved.collapsed : null) ?? narrow);
   /** Toggle locally even when the browser cannot retain the preference. */
   const toggle = () => {
+    setJumped(false);
     setSaved({ userId, collapsed: !collapsed });
     try { localStorage.setItem(`analyze-lineup-collapsed:${userId}`, String(!collapsed)); } catch { /* The in-memory preference still applies. */ }
   };
-  return [collapsed, toggle] as const;
+  /** Close for a sector jump below the desktop width; nothing is saved, so the viewer's choice stands. */
+  const closeForJump = () => setJumped(true);
+  return [collapsed, toggle, narrow, closeForJump] as const;
 }
 
 /** A small (i) that shows what a chart's metric is and why it matters; none when there is no text. */
 function Info({ m, infoKey, detail }: { m: Model; infoKey: string; detail?: string }) {
   const w = whatWhy(m, infoKey), tip = useId(), note = detail ? say(m, detail) : "";
   if (!w.what && !w.why && !note) return null;
-  return <span className="group relative ml-1.5 inline-block align-middle">
+  return <span className="group relative ml-1.5 inline-block align-middle max-sm:static">
     <button type="button" aria-label={`About ${w.label}`} aria-describedby={tip} className="h-4 w-4 rounded-full border border-border text-[10px] leading-none text-muted">i</button>
-    <span id={tip} role="tooltip" className="invisible absolute left-0 top-6 z-20 w-80 rounded border border-border-soft bg-panel p-3 text-xs font-normal text-text shadow-lg group-focus-within:visible group-hover:visible">
+    <span id={tip} role="tooltip" className="invisible absolute left-0 top-6 z-20 w-80 rounded border border-border-soft bg-panel p-3 text-xs font-normal text-text shadow-lg group-focus-within:visible group-hover:visible max-sm:inset-x-0 max-sm:top-full max-sm:w-auto">
       {w.what ? <><b className="block">What it is</b><span className="mb-2 block text-muted">{w.what}</span></> : null}
       {w.why ? <><b className="block">Why it matters</b><span className={note ? "mb-2 block text-muted" : "block text-muted"}>{w.why}</span></> : null}
       {note ? <span className="block text-muted">{note}</span> : null}
@@ -100,15 +120,19 @@ function CardBody({ card, v: board, judge, hub, toggle, tau, setTau, alone = fal
   const tabled = !!card.table && (!card.views || view === "table");
   const list = card.list?.(v, judge) ?? [];
   const flat = card.flat?.(v) ?? [];
+  const thin = card.thin?.(v) ?? [];
   // Review finding (PR 4034, clear a kept measure the card stops offering) does not hold: ADR-0052 keeps it while away, so a
   // same-board refresh that offers it again shows it again; the fallback writes nothing, and only a measure chip replaces it.
   const metric = chosen && list.includes(chosen) ? chosen : list[0] ?? card.info ?? "";
   const showMetrics = list.length > 1 || (card.showSingleMetric && list.length === 1);
   const state = useMemo(() => ({ scope, metric, tau }), [scope, metric, tau]);
   const detail = card.detail?.(v, metric, tau);
-  /** The note naming measures left out for holding one value wherever they were measured. */
-  const flatNote = flat.length ? <Listed summary={`${flat.length} measure${flat.length === 1 ? "" : "s"} not offered: the same value wherever measured`}
-    items={flat.map((k) => `${whatWhy(v.m, k).label} (${fmt(meta(v.m, k).unit, v.m.peak(k))})`)} /> : null;
+  /** The note naming measures left out because every run group with a value has or rounds to one, with that value. */
+  const flatNote = flat.length ? <Listed summary={say(v.m, `${flat.length} measure${flat.length === 1 ? "" : "s"} not offered: the same rounded value for every run group with a value`)}
+    items={flat.map((k) => `${whatWhy(v.m, k).label} (${flatValue(v, k)})`)} /> : null;
+  /** The note naming measures no run group covers half of its scored tasks with, each with its best count. */
+  const thinNote = thin.length ? <Listed summary={`${thin.length} measure${thin.length === 1 ? "" : "s"} not offered: recorded on under half of the tasks`}
+    items={thin.map(([k, count]) => `${whatWhy(v.m, k).label} (${count})`)} /> : null;
   const built = useMemo(() => {
     if (tabled || !card.build || (card.list && !list.length)) return;
     return scopedChart(v, card.build(v, state, judge), () => card.build!(card.widens ? widened(board) : board, { ...state, scope: "all" }, judge));
@@ -116,19 +140,22 @@ function CardBody({ card, v: board, judge, hub, toggle, tau, setTau, alone = fal
   /** Fit the selected rows, checking the same measure under All if they have no bars. */
   const buildUpright = useCallback((fit: Fit) => scopedChart(v, card.upright!(v, state, fit),
     () => card.upright!(board, { ...state, scope: "all" }, fit)), [card, board, v, state]);
-  // Every measure the card lists holds one value, so it keeps its title and says so instead of drawing.
-  if (card.list && !list.length) return <article className="min-w-0 space-y-2 rounded border border-border-soft bg-panel p-4"><h3 className="font-medium">{say(v.m, card.title)}</h3>{flatNote}</article>;
+  /** The card's classes: a wide card, or one with no neighbour, spans the row whether or not it draws a chart. */
+  const frame = `min-w-0 space-y-2 rounded border border-border-soft bg-panel p-4 ${card.wide || alone ? "xl:col-span-2" : ""}`;
+  // The card can offer none of its measures and at least one holds one value everywhere, so it keeps its title and says why instead of drawing.
+  if (card.list && !list.length) return <article className={frame}><h3 className="font-medium">{say(v.m, card.title)}</h3>{flatNote}{thinNote}</article>;
   // Review finding (`draw` is a new closure each render) does not hold: EChart gets the props it got inline, lambdas included.
-  /** A built chart with its key and notes under it. Chart cards draw theirs through it, and `table` cards are handed it. */
+  /** A built chart, or the figure in its place, with its key and notes under it. Chart cards draw theirs through it, and `table` cards are handed it. */
   const draw = (b: Built) => b.outside && !v.lineup.length ? <OutsideLineup v={v} /> : <>
-    <div className={b.fit ? "mx-auto max-w-full" : undefined} style={b.fit ? { width: b.fit.bars } : undefined}>
-      <EChart built={b} hub={hub} label={say(v.m, card.title)} onPick={toggle} labelOf={(key) => v.m.label[key]}
-        configOf={(name, seriesId, cfg) => (cfg && v.m.cfg[cfg] ? cfg : name ? v.m.byLabel[name] ?? null : seriesId && v.m.cfg[seriesId] ? seriesId : null)} />
-    </div>
+    {b.figure ? <Figure v={v} of={b.figure} label={say(v.m, card.title)} onPick={toggle} />
+      : <div className={b.fit ? "mx-auto max-w-full" : undefined} style={b.fit ? { width: b.fit.bars } : undefined}>
+        <EChart built={b} hub={hub} label={say(v.m, card.title)} onPick={toggle} labelOf={(key) => v.m.label[key]}
+          configOf={(name, seriesId, cfg) => (cfg && v.m.cfg[cfg] ? cfg : name ? v.m.byLabel[name] ?? null : seriesId && v.m.cfg[seriesId] ? seriesId : null)} />
+      </div>}
     {b.outside ? <OutsideLineup v={v} /> : null}
     {b.key?.length ? <ChartKey items={b.key.map((k) => ({ ...k, text: say(v.m, k.text) }))} /> : null}
-    {b.skipped?.length ? <p className="text-xs text-muted">Not on the log axis: {b.skipped.map((r) => `${v.m.label[r.config]} (${r.why})`).join(", ")}.</p> : null}
-    {b.missing?.length ? <p className="text-xs text-muted">No value here for: {b.missing.map((id) => v.m.label[id]).join(", ")}.</p> : null}
+    {b.skipped?.length ? <p className="text-xs text-muted">Not drawn: {b.skipped.map((r) => `${v.m.label[r.config]} (${r.why})`).join(", ")}.</p> : null}
+    <NoValue v={v} ids={b.missing ?? []} thin={b.thin} />
     {b.note ? <p className="text-xs text-muted">{say(v.m, b.note)}</p> : null}
     {b.listed ? <Listed summary={say(v.m, b.listed.summary)} items={b.listed.items} /> : null}
   </>;
@@ -140,8 +167,9 @@ function CardBody({ card, v: board, judge, hub, toggle, tau, setTau, alone = fal
     return built ? draw(built) : null;
   };
   /** A toggle chip's classes, pressed or not. */
-  return <article className={`min-w-0 space-y-2 rounded border border-border-soft bg-panel p-4 ${card.wide || alone ? "xl:col-span-2" : ""}`}>
-    <div className="flex flex-wrap items-start justify-between gap-2">
+  return <article className={frame}>
+    {/* On a phone the (i) box spans this header, since a box hung from the (i) ends off the screen. */}
+    <div className="flex flex-wrap items-start justify-between gap-2 max-sm:relative">
       {/* A card's own (i) explains the chart; one with none explains the measure it shows. */}
       <div className="min-w-0"><h3 className="font-medium">{say(v.m, card.title)}<Info m={v.m} infoKey={card.info ?? metric} detail={detail} /></h3></div>
       <div className="flex gap-2">
@@ -158,6 +186,7 @@ function CardBody({ card, v: board, judge, hub, toggle, tau, setTau, alone = fal
     </div> : null}
     {body()}
     {flatNote}
+    {thinNote}
   </article>;
 }
 
@@ -223,13 +252,17 @@ const boardStatusKey = (board: readonly unknown[], revision?: number, scores?: {
   [...board, revision ?? null, "status", scores?.scores_updating ?? null, scores?.scores_stale ?? null] as const;
 
 /** One board's status read; Analyze reads it before drawing a model setup's board, under the board's own key. */
-export function useAnalyzeBoardStatus(source: BoardSource, userId: string, revision?: number, scores?: { scores_updating?: boolean; scores_stale?: boolean }, enabled = true) {
+export function useAnalyzeBoardStatus(source: BoardSource, userId: string, revision?: number, scores?: { scores_updating?: boolean; scores_stale?: boolean }, enabled = true, splitPage = false) {
   const queryClient = useQueryClient();
   useObserveQueryRefusals();
   const board = boardKey(userId, source);
   const key = boardStatusKey(board, revision, scores);
   // A report filed, projected or deleted moves no part, yet the viewer's invented-claim rate reads it.
-  useLiveSubjects([liveSubject.benchmarkAnalyses(source.id)], key);
+  const subject = liveSubject.benchmarkAnalyses(source.id);
+  useLiveSubjects([subject], key);
+  // A split page can arrive before the first ready frame, which would ask for status twice.
+  const readStatus = useLeaderboardRestEnabled({ key: hashKey(key), subject, scope: hashKey(board),
+    enabled, eligible: splitPage, hasRow: false });
   // The status is read again when the replica shows a part or the mark change, never on a timer; the
   // board itself comes from the replica, or from REST again when its calculation time moves.
   // Review finding (a viewer Zero does not serve never sees a rebuild land) is the no-polling design
@@ -239,7 +272,7 @@ export function useAnalyzeBoardStatus(source: BoardSource, userId: string, revis
     queryFn: ({ signal }) => fetchAnalyzeBoardStatus(source, signal),
     placeholderData: keepSameBoard(queryClient, board, true),
     retry: boardRetry,
-    enabled,
+    enabled: readStatus,
   }), enabled);
 }
 
@@ -248,8 +281,8 @@ export const boardNotFound = (error: unknown) => failedStatus(error) === 404;
 
 /** The Analyze board for a custom leaderboard group, a public dataset or a saved model setup: its statistics are stored when scores change,
     or once at a run's end, so the page only sorts and draws its lineup, the `actions` controls and the shown page's `scores` flags. */
-export function AnalyzeBoard({ source, revision, scores, userId, selected, select, limit, rowIdOf = boardRowId, actions, attention }: {
-  source: BoardSource; revision?: number; scores?: { scores_updating?: boolean; scores_stale?: boolean }; userId: string;
+export function AnalyzeBoard({ source, revision, scores, splitPage, userId, selected, select, limit, rowIdOf = boardRowId, actions, attention }: {
+  source: BoardSource; revision?: number; scores?: { scores_updating?: boolean; scores_stale?: boolean }; splitPage?: boolean; userId: string;
   selected: readonly string[]; select: (ids: string[]) => void; limit: number;
   /** The selection id a row carries in the page's URL; the board's own unless the page names rows another way. */
   rowIdOf?: (c: BoardConfiguration) => string;
@@ -261,7 +294,7 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
   const board = boardKey(userId, source);
   const statusKey = boardStatusKey(board, revision, scores);
   const sameBoard = keepSameBoard(queryClient, board, false);
-  const status = useAnalyzeBoardStatus(source, userId, revision, scores);
+  const status = useAnalyzeBoardStatus(source, userId, revision, scores, true, splitPage);
   const ids = status.data;
   const replica = useZeroReadClient();
   const parts = useZeroBoardParts(ids?.board_id, true);
@@ -326,7 +359,7 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
   const [picking, setPicking] = useState(false);
   const [detailed, setDetailed] = useState(false);
   const detailsRef = useRef<HTMLDetailsElement>(null);
-  const [collapsed, toggleCollapsed] = useCollapsedLineup(userId);
+  const [collapsed, toggleCollapsed, narrow, closeForJump] = useCollapsedLineup(userId);
   const lineupControls = useId();
   const lineupElement = useRef<HTMLElement>(null);
   const [offsets, setOffsets] = useState({ header: 0, lineup: 0 });
@@ -341,8 +374,12 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
     m, lineup, T: theme, tau, colorOf: (id) => { const i = m.ids.indexOf(id); return i < 0 ? null : PALETTE[i % PALETTE.length]; },
   } : null), [m, lineup, theme, tau]);
 
+  // A rebuilt board lists only rows with a complete round, so one with none draws no lineup, card or host block.
+  // Review finding (STA-1233, this can leave a blank page) does not hold: emptyComplete draws "No complete
+  // round yet." unless the board is held, recalculating, stale or failed to refresh, and each draws a line.
+  const noRunGroup = !!m && isFullRounds(m) && !m.ids.length;
   const showingBoard = !(ids?.building && !shown && !status.error) && !read.isPending
-    && !(read.error && (!read.data || refusal(read.error))) && !!v && !!read.data;
+    && !(read.error && (!read.data || refusal(read.error))) && !!v && !!read.data && !noRunGroup;
   // Review finding (PR #1463, detached observed nodes) does not hold: the shown Lineup section is
   // unkeyed and stable, and both detail pages keep WorkspaceHeader mounted; a keyed detail change
   // remounts this component and observer, while leaving the board disconnects through showingBoard.
@@ -421,10 +458,19 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
   const foldedSectorIds = new Set(detailedSectors.map(({ sector }) => sector.id));
   const foldedCards = CARDS.filter((c) => !foldedSectorIds.has(c.sector) && c.detailed && hasCard(c));
   const guidance = <p className="min-w-0 text-xs text-muted">{say(m, "Click a run group's mark or name in a chart to add it to the lineup or take it out. Hover the (i) on a chart for what it measures and why it matters.")}</p>;
+  /** Below the desktop width a sector link shows only in the open lineup: close and re-measure before the jump. */
+  const clearForJump = () => {
+    if (!narrow) return;
+    flushSync(closeForJump);
+    flushSync(() => setOffsets((was) => ({ ...was, lineup: lineupElement.current!.getBoundingClientRect().height })));
+  };
+  // Below the desktop width a closed lineup is one line, saying only how many rows it holds.
+  const oneLine = collapsed && narrow;
+  const held = say(m, !lineup.length ? "No run group chosen" : `${lineup.length} run group${lineup.length === 1 ? "" : "s"}`);
   return <HeldChoices place={choices}><div className="space-y-5">
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted">
-      <span><b className="font-mono text-text">{m.tasks.length}</b> tasks</span>
-      <span><b className="font-mono text-text">{m.ids.length}</b> {say(m, "run groups")}, <b className="font-mono text-text">{m.complete.length}</b> complete</span>
+      <span><b className="font-mono text-text">{m.tasks.length}</b> {m.tasks.length === 1 ? "task" : "tasks"}</span>
+      <span><b className="font-mono text-text">{m.ids.length}</b> {say(m, m.ids.length === 1 ? "run group" : "run groups")}, <b className="font-mono text-text">{m.complete.length}</b> complete</span>
       <span>Calculated {new Date(read.data.computed_at).toLocaleString()}</span>
     </div>
     {heldForRun && <p role="status" className="text-sm text-warn">A run is in progress. These statistics are calculated once, when the run finishes{replica && ids?.replicated ? "." : "; reload when it finishes to see them."}</p>}
@@ -432,11 +478,12 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
     {read.isRefetchError ? <p role="status" className="text-sm text-warn">Could not refresh ({read.error?.message}); showing the statistics last read.</p> : null}
     {read.data.scores_stale ? <p role="status" className="text-sm text-warn">Some scores are out of date and queued for recalculation.</p> : null}
     {emptyComplete ? <p role="status" className="text-sm text-warn">No complete round yet.</p> : null}
-    {attention?.(m, read.data.computed_at)}
+    {noRunGroup ? null : attention?.(m, read.data.computed_at)}
 
+    {noRunGroup ? null : <>
     <section ref={lineupElement} aria-label="Lineup" style={{ top: offsets.header }} className="sticky z-10 space-y-2 rounded border border-border-soft bg-panel p-3">
-      <div className="flex items-start justify-between gap-2">
-        {collapsed ? guidance : <span className="text-xs font-medium uppercase tracking-wide text-muted">Lineup</span>}
+      <div className={`flex justify-between gap-2 ${oneLine ? "items-center" : "items-start"}`}>
+        {oneLine ? <span className="min-w-0 text-sm text-text">{held}</span> : collapsed ? guidance : <span className="text-xs font-medium uppercase tracking-wide text-muted">Lineup</span>}
         <button type="button" aria-expanded={!collapsed} aria-controls={lineupControls} onClick={toggleCollapsed}
           className="ml-auto flex shrink-0 items-center gap-1 rounded px-2 py-1 text-xs text-muted hover:text-text focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">
           {collapsed ? "Expand lineup" : "Collapse lineup"}
@@ -472,14 +519,14 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
       </div> : null}
       </div>
       {collapsed ? null : guidance}
-      <nav aria-label="Sectors" className="flex flex-wrap gap-3 text-sm">{SECTORS.filter((s) => cards(s.id).length).map((s) => <a key={s.id} href={`#analyze-${s.id}`} className="text-accent"
-        onClick={() => { if (foldedSectorIds.has(s.id)) { if (detailsRef.current) detailsRef.current.open = true; setDetailed(true); } }}>{s.name}</a>)}</nav>
+      {oneLine ? null : <nav aria-label="Sectors" className="flex flex-wrap gap-3 text-sm">{SECTORS.filter((s) => cards(s.id).length).map((s) => <a key={s.id} href={`#analyze-${s.id}`} className="text-accent"
+        onClick={() => { clearForJump(); if (foldedSectorIds.has(s.id)) { if (detailsRef.current) detailsRef.current.open = true; setDetailed(true); } }}>{s.name}</a>)}</nav>}
     </section>
 
-    {/* Review findings do not hold. The docs anchor is not missing on a gated-out board: the gate card and
-        the stored-before-sectors notice are cards of this section, so it renders (analyze-board.test.tsx). The anchor sits on
-        the whole section, as the harness library and credential vault targets do, because the guide's Sectors section
-        covers every card in it. */}
+    {/* Review findings do not hold. A gated-out board keeps the docs anchor: the gate card and the stored-before-sectors
+        notice are cards of this section (analyze-board.test.tsx); a board with no run group draws no card at all.
+        The anchor sits on the whole section, as the harness library and credential vault targets do, because the
+        guide's Sectors section covers every card in it. */}
     {SECTORS.filter((s) => !s.detailed).map((s) => { const list = mainCards(s.id); return list.length ? <section key={s.id} id={`analyze-${s.id}`} aria-labelledby={`analyze-${s.id}-h`} data-docs-target={s.docsTarget} tabIndex={-1} style={{ scrollMarginTop: offsets.header + offsets.lineup + 12 }} className="space-y-3">
       <div><h2 id={`analyze-${s.id}-h`} className="text-lg font-semibold">{s.name}</h2><p className="text-sm text-muted">{say(m, s.blurb)}</p></div>
       <div className="grid gap-4 xl:grid-cols-2">{list.map((c, i) => <BoardCard key={c.id} card={c} v={v} judge={judge} hub={hub} toggle={toggle} tau={tau} setTau={setTau} alone={alone(list, i)} />)}</div>
@@ -500,5 +547,6 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
         <div className="grid gap-4 xl:grid-cols-2">{list.map((c, i) => <BoardCard key={c.id} card={c} v={v} judge={judge} hub={hub} toggle={toggle} tau={tau} setTau={setTau} alone={alone(list, i)} />)}</div>
       </section>)}
     </details> : null}
+    </>}
   </div></HeldChoices>;
 }

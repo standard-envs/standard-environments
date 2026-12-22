@@ -98,6 +98,7 @@ from ge_core.gcp_batch.shape import (
     raw_host_kernel_min,
 )
 from ge_core.harbor.image_sources import ImageReferenceBudgetError, ImageSourceError
+from ge_core.harbor.source_approval import approved_team_images
 from ge_core.harbor.task_compose import validate_task_compose
 from ge_core.layer_manifest import (
     CONTENT_TYPE,
@@ -108,6 +109,7 @@ from ge_core.layer_manifest import (
 )
 from ge_core.models.task import TaskProvenance
 from ge_core.ports.identity import Principal
+from ge_core.ports.runner import TeamExecutionDescriptor
 from ge_core.ports.storage import ObjectStorage, StoredObject
 from ge_core.task_tree import ManifestPath, ManifestTree, TaskPath
 
@@ -739,6 +741,22 @@ async def prepare_bundle(
         stored=stored,
         catalog_dataset_id=dataset_id,
     )
+
+
+async def team_bundle_images(
+    storage: ObjectStorage,
+    archive_digest: str,
+    team: TeamExecutionDescriptor,
+    selected: dict[str, str],
+) -> dict[str, str]:
+    """Read the stored Batch admission files and retain the team's selected pins."""
+    from ge_api.services.sandbox import GCPBATCH, _admission
+
+    async with _admission(storage, archive_digest, GCPBATCH) as root:
+        approved = await asyncio.to_thread(
+            approved_team_images, root, archive_digest, team, selected
+        )
+    return {**approved.task_images, **approved.verifier_images}
 
 
 def version_plugins(task: bytes, entries: Sequence[LayerEntry]) -> bytes:

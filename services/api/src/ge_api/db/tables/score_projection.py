@@ -9,7 +9,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
-from ge_api.db.base import Base, created_at
+from ge_api.db.base import Base, created_at, digest_check
 
 
 class TrialOutcome(Base):
@@ -22,7 +22,9 @@ class TrialOutcome(Base):
             "outcome_class IN ('failed','void','scored','unscored')",
             name="outcome_class",
         ),
-        sa.CheckConstraint("failure_class IN ('system','agent')", name="failure_class"),
+        sa.CheckConstraint(
+            "failure_class IN ('system','agent','grader')", name="failure_class"
+        ),
         sa.Index("ix_trial_outcomes_family", "task_org", "task_name"),
         sa.Index("ix_trial_outcomes_job", "job_id"),
         sa.Index("ix_trial_outcomes_root_trial_id", "root_trial_id"),
@@ -47,7 +49,7 @@ class TrialOutcome(Base):
     authoritative: Mapped[bool] = mapped_column(sa.Boolean)
     eligible: Mapped[bool] = mapped_column(sa.Boolean)
     outcome_class: Mapped[str] = mapped_column(sa.Text)
-    #: Of a failed trial only: `system` when the job's failure reason is the platform's.
+    #: Of a failed trial only: whose failure it was, by `board_inputs.class_of_failure`.
     failure_class: Mapped[str | None] = mapped_column(sa.Text)
     no_answer: Mapped[bool] = mapped_column(sa.Boolean)
     refusal: Mapped[bool] = mapped_column(
@@ -127,7 +129,10 @@ class TrialGrade(Base):
     ones included; `counted` marks the grade the run is scored by."""
 
     __tablename__ = "trial_grades"
-    __table_args__ = (sa.Index("ix_trial_grades_run", "run_trial_id"),)
+    __table_args__ = (
+        sa.Index("ix_trial_grades_run", "run_trial_id"),
+        digest_check("grader_task_digest"),
+    )
     grade_trial_id: Mapped[UUID] = mapped_column(
         sa.ForeignKey("trials.trial_id", ondelete="CASCADE"), primary_key=True
     )
@@ -137,6 +142,9 @@ class TrialGrade(Base):
     status: Mapped[str] = mapped_column(sa.Text)
     submitted_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
     counted: Mapped[bool] = mapped_column(sa.Boolean)
+    #: Grader rubric digest and revision so regrades keep both revisions distinct.
+    grader_task_digest: Mapped[str | None] = mapped_column(sa.Text)
+    rubric_revision: Mapped[str | None] = mapped_column(sa.Text)
 
 
 class JobOutcome(Base):

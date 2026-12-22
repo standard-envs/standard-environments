@@ -43,11 +43,16 @@ import { useMarkContent } from "@/lib/page-reads";
 import { AnalysisDeleteMenu } from "./analysis-delete";
 import { displayModelName } from "@/lib/self-hosted";
 import { replaceUrl } from "@/lib/url-view";
-import { rememberQaAnalyzeSelection } from "@/data/task-qa-analyze";
+import { deferQaAnalyzeSelection, rememberQaAnalyzeSelection } from "@/data/task-qa-analyze";
 import { analysesQuery, analysisQuery, launchOptionsQuery } from "@/data/analysis-queries";
 import { useAnalyzeRunOwnership } from "@/data/analyze-run-ownership";
 import { ANALYZE_NAME, SITE_SHORT_NAME } from "@/lib/site";
 import { effortLabel, PROVIDER_DEFAULT } from "@/lib/effort-label";
+
+/** Standard comparison reads run when grouping applies and Model groups is neither deciding nor shown. */
+export function standardComparisonEnabled(followsGrouping: boolean, modelDeciding: boolean, modelRows: boolean) {
+  return followsGrouping && !modelDeciding && !modelRows;
+}
 
 // Metrics is the stored Analyze board on both kinds, which compares up to this many run groups.
 const BOARD_LINEUP = 20;
@@ -345,20 +350,48 @@ function statusTone(status: Analysis["status"]): string {
 }
 
 /** All round, run-group and jobs analyses of this benchmark, newest first, with button-styled links and no count. */
-function BenchmarkAnalysesList({ analyses, error, hasMore, loadingMore, onLoadMore, onDeleted }: {
-  analyses: readonly Analysis[];
-  error: Error | null;
-  hasMore: boolean;
-  loadingMore: boolean;
-  onLoadMore: () => void;
+function BenchmarkAnalysesList({ source, userId, onDeleted }: {
+  source: BenchmarkSource;
+  userId: string | undefined;
   onDeleted: (ids: readonly string[]) => void;
 }) {
-  if (!analyses.length) {
-    return error ? <p role="alert" className="text-sm text-err">{error.message}</p> : null;
-  }
-  return <details className="rounded-lg border border-border-soft p-3">
+  const [open, setOpen] = useState(false);
+  const client = useQueryClient();
+  const queryKey = benchmarkAnalysesKey(userId, source);
+  const key = hashKey(queryKey);
+  const subjects = useMemo(/** Follow reports by this viewer and other benchmark authors. */ () =>
+    [liveSubject.user(userId), liveSubject.benchmarkAnalyses(source.id)].filter((s): s is string => !!s), [userId, source.id]);
+  const enabled = useLeaderboardRestEnabled({ key, scope: key, subject: subjects, enabled: open, eligible: true, hasRow: false });
+  const query = useInfiniteQuery({
+    queryKey,
+    initialPageParam: undefined as string | undefined,
+    queryFn: /** Fetch one extra report to detect another page. */ ({ pageParam, signal }) => fetchBenchmarkAnalyses(source, { limit: BENCHMARK_ANALYSES_PAGE + 1, cursor: pageParam }, signal),
+    getNextPageParam: /** Resume after the last displayed report. */ (lastPage) => lastPage.length > BENCHMARK_ANALYSES_PAGE ? analysisCursor(lastPage[BENCHMARK_ANALYSES_PAGE - 1]) : undefined,
+    enabled,
+  });
+  const history = maskRefusedQueryResult(client, queryKey, query);
+  const analyses = useMemo(/** Keep the first occurrence across page boundaries. */ () => {
+    const seen = new Set<string>();
+    const items: Analysis[] = [];
+    for (const page of history.data?.pages ?? []) {
+      for (const entry of page.slice(0, BENCHMARK_ANALYSES_PAGE)) {
+        if (seen.has(entry.analysisId)) continue;
+        seen.add(entry.analysisId);
+        items.push(entry);
+      }
+    }
+    return items;
+  }, [history.data]);
+  useLiveSubjects([
+    ...subjects,
+    ...analyses.filter((entry) => entry.status === "queued").map((entry) => liveSubject.analysis(entry.analysisId)),
+  ], queryKey);
+  return <details className="rounded-lg border border-border-soft p-3" onToggle={/** Read history only while expanded. */ (event) => setOpen(event.currentTarget.open)}>
     <summary className={`cursor-pointer list-none ${buttonVariants({ size: "sm" })}`}>All analyses of this benchmark</summary>
-    <div className="mt-2 overflow-x-auto"><table className="w-full text-left text-sm">
+    {history.error ? <p role="alert" className="mt-2 text-sm text-err">{history.error.message}</p> : null}
+    {open && history.isPending ? <p role="status" className="mt-2 text-accent">Loading analyses…</p> : null}
+    {open && history.isSuccess && history.data && !analyses.length ? <p className="mt-2 text-warn">No analyses yet.</p> : null}
+    {open && analyses.length > 0 ? <div className="mt-2 overflow-x-auto"><table className="w-full text-left text-sm">
       <thead><tr className="text-xs text-muted"><th className="pr-3">Started</th><th className="pr-3">Target</th><th className="pr-3">Plugin</th><th className="pr-3">Model</th><th className="pr-3">Status</th><th /></tr></thead>
       <tbody>{analyses.map((a) => <tr key={a.analysisId} className="border-t border-border-soft">
         <td className="whitespace-nowrap py-2 pr-3"><time dateTime={a.createdAt}>{new Date(a.createdAt).toLocaleString()}</time></td>
@@ -368,9 +401,8 @@ function BenchmarkAnalysesList({ analyses, error, hasMore, loadingMore, onLoadMo
         <td className={`pr-3 ${statusTone(a.status)}`}>{a.status}</td>
         <td className="whitespace-nowrap py-1"><span className="inline-flex items-center gap-2"><Link className={buttonVariants({ size: "sm" })} href={`/benchmarks/analyses/${a.analysisId}`}>Open</Link><AnalysisDeleteMenu analysis={a} onDeleted={onDeleted} /></span></td>
       </tr>)}</tbody>
-    </table></div>
-    {error ? <p role="alert" className="mt-2 text-sm text-err">{error.message}</p> : null}
-    {hasMore ? <div className="mt-2"><Button size="sm" disabled={loadingMore} onClick={onLoadMore}>{loadingMore ? "Loading…" : "Load more"}</Button></div> : null}
+    </table></div> : null}
+    {open && history.data && history.hasNextPage ? <div className="mt-2"><Button size="sm" disabled={history.isFetchingNextPage} onClick={/** Append the next page of reports. */ () => void history.fetchNextPage()}>{history.isFetchingNextPage ? "Loading…" : "Load more"}</Button></div> : null}
   </details>;
 }
 
@@ -444,10 +476,10 @@ function modelFallbackReason(settings: { error: Error | null; data?: { groups: u
   return statusError && boardNotFound(statusError) ? unavailable(statusError.message) : null;
 }
 
-/** A board run group's counted trials as Export reads them, compared under its model row, each
-    trial under its run and job on a custom board; *computedAt* re-reads them after a recalculation. */
+/** A board run group's counted trials as Export reads them, under its model row, with a custom board's run
+    and job and a mark on each a retry replaced; *computedAt* re-reads them after a recalculation. */
 function boardTrials(userId: string | null, c: BoardConfiguration, computedAt: string) {
-  const id = boardRowId(c), trialIds = [...(c.trial_ids ?? [])].sort();
+  const id = boardRowId(c), trialIds = [...(c.trial_ids ?? [])].sort(), replaced = new Set(c.replaced);
   // Two groups of one model share every other field, so a model group's name keeps them apart.
   const comparison = { model: c.model, model_provider: c.provider, reasoning_effort: c.effort, harness: c.harness, harness_version: c.harness_version, ...(c.name ? { model_group: c.name } : {}) };
   // Review (2026-10-27), no board kind in the key: a custom and a public row alias only with one
@@ -457,8 +489,11 @@ function boardTrials(userId: string | null, c: BoardConfiguration, computedAt: s
     queryFn: async ({ signal }: { signal: AbortSignal }): Promise<MetricsReport> => {
       const metrics = await fetchTrialSetObservability(id, trialIds, signal);
       return { ...metrics, executions: metrics.executions.map((entry) => {
-        const run = entry.trial_id ? c.trial_runs?.[entry.trial_id] : undefined;
-        return { ...entry, comparison, ...(run ? { lineage: { ...entry.lineage, run_group_id: run[0], job_id: run[1] } } : {}) };
+        const run = entry.trial_id ? c.trial_runs?.[entry.trial_id] : undefined, retried = !!entry.trial_id && replaced.has(entry.trial_id);
+        // A public board names no run, so its replaced attempt carries the mark under empty ids. Review
+        // finding (this drops the entry's own ids) does not hold: a trial-set read sets no lineage.
+        const [run_group_id, job_id] = run ?? ["", ""];
+        return { ...entry, comparison, ...(run || retried ? { lineage: { ...entry.lineage, run_group_id, job_id, ...(retried ? { is_current: false } : {}) } } : {}) };
       }) };
     } };
 }
@@ -590,14 +625,12 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   const custom = source.kind === "custom";
   // Metrics shares the viewer's grouping choice with Leaderboard.
   const ownerKind = custom ? "custom" : "dataset";
-  const grouping = useGroupingChoice({ benchmarkId: source.id, devUserId: identity.userId ?? "", ownerKind });
+  const grouping = useGroupingChoice({ benchmarkId: source.id, devUserId: identity.userId ?? "", ownerKind, isAdmin: capabilities.isAdmin });
   // Both custom benchmark tabs follow the grouping. Dataset SE Analyze lists runs.
   const followsGrouping = custom || workspace === "metrics";
   const modelView = followsGrouping && grouping.models === true;
   // A signed-in dataset reader can edit personal groups. Public groups still require admin access.
   const canEditGroups = !custom || canEdit;
-  const group = useLeaderboardComparison({ benchmarkId: source.id, ownerKind, isAdmin: capabilities.isAdmin, devUserId: identity.userId,
-    canEdit: canEditGroups, showEditing: !modelView, enabled: followsGrouping, completeEvidence: custom, keepComparisonFocus });
   const modelMetrics = workspace === "metrics" && modelView;
   const modelSubjects = modelView && !grouping.waiting;
   const modelSummary = useModelGroupSummary(ownerKind, source.id, identity.userId ?? "", grouping.audience, modelSubjects, keepComparisonFocus);
@@ -608,6 +641,9 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   const modelFallback = !modelView || modelSummary.isPending ? null : modelFallbackReason(modelSummary, modelMetrics ? modelStatus.error : null, custom ? "benchmark" : "dataset");
   const modelDeciding = followsGrouping && (grouping.waiting || (modelView && modelSummary.isPending));
   const modelRows = modelView && !!settingsId && !modelFallback && !modelDeciding;
+  // Standard reads start once Model groups is neither deciding nor on screen.
+  const group = useLeaderboardComparison({ benchmarkId: source.id, ownerKind, isAdmin: capabilities.isAdmin, devUserId: identity.userId,
+    canEdit: canEditGroups, showEditing: !modelView, enabled: standardComparisonEnabled(followsGrouping, modelDeciding, modelRows), completeEvidence: custom, keepComparisonFocus, onCreateModelGroup: grouping.createModelGroup });
   const modelBoardShown = modelMetrics && modelRows;
   // The saved model groups' rows, read once from the page every other Model groups surface reads.
   const modelPageKey = [...modelGroupKey(ownerKind, identity.userId ?? "", source.id, grouping.audience), "analyze-rows"];
@@ -638,6 +674,10 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   const modelRowId = useCallback(/** The id a board row carries in the URL: its saved group's, else the board's own. */ (c: BoardConfiguration) => { const id = c.group_id ?? (c.name ? groupIds.get(c.name) : undefined); return id ? GROUPING_ROWS.models.rowId(id) : boardRowId(c); }, [groupIds]);
   const rowsRead = modelRows ? modelPage : group.query;
   const rowsPage = rowsRead.data;
+  // Split rows can name the Metrics lineup. Reports, trial selection and paging still need rowsPage.
+  const split = workspace === "metrics" && !modelRows && !modelDeciding ? group.metricsPage : undefined;
+  const standardPage = split ?? group.query.data;
+  const standardGroup = split?.group_id ?? group.effectiveGroupId;
   const datasetAnalyze = !custom && workspace === "analysis";
   const runListKey = ["analyze-candidates", identity.userId, source, capabilities.isAdmin] as const;
   const runList = useQuery({ queryKey: runListKey, queryFn: ({ signal }) => runGroupCandidates(source, signal, identity.userId, capabilities.isAdmin), enabled: datasetAnalyze });
@@ -660,7 +700,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
     : group.query.data && rowCandidates({ grouping: "standard", page: group.query.data }), [modelRows, modelPage.data, group.query.data]);
   const list = custom ? { data: groupRows, isPending: rowsRead.isPending, error: rowsRead.error, refetch: rowsRead.refetch }
     : { data: datasetRows, isPending: runList.isPending || roundsPending, error: runList.error ?? roundsError, refetch: /** Refresh run groups and, during REST fallback, the dataset snapshot. */ () => Promise.all([runList.refetch(), datasetRounds.refetch()]) };
-  useMarkContent(!modelDeciding && (rowsPage !== undefined || list.data !== undefined));
+  useMarkContent(!modelDeciding && (split !== undefined || rowsPage !== undefined || list.data !== undefined));
   const shown = useMemo(() => (list.data ?? []).flatMap((c) => [c, ...(c.children ?? [])]), [list.data]);
   // Rows from pages already read stay selectable after paging away; each fetch replaces its own page,
   // and a source change, edited group or Refresh starts over so dropped rows are not kept.
@@ -698,15 +738,23 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   const showsList = custom || !boardWorkspace;
   // The hidden Standard group's loading, empty and error lines describe rows a model board does not show.
   const standardShown = !modelBoardShown && !modelDeciding, standardList = showsList && standardShown, listError = standardShown ? list.error : null;
-  // Each grouping keeps its ticked rows in its own field; both default to the first row, shown ticked.
+  // Each grouping keeps its ticked rows in its own field; Task QA and launches default to the first row.
   const rowField = GROUPING_ROWS[modelRows ? "models" : "standard"].field;
   const savedRows = params.getAll(rowField).filter(Boolean);
   const askedRows = modelRows && groupRows ? savedRows.map((id) => savedGroupRowId(id, groupRows)) : savedRows;
+  const splitRows = split && [...split.items, ...split.incomplete].map((row) => GROUPING_ROWS.standard.rowId(row.configuration_id));
   // A saved group not run yet has no attempts to hand over, so the default skips it.
-  const asked = params.has(rowField) ? askedRows : datasetCandidatesPending ? [] : ((modelRows ? groupRows?.filter((c) => c.trialIds?.length) : list.data) ?? []).slice(0, 1).map((c) => c.id);
+  const candidates = modelRows ? groupRows?.filter((c) => c.trialIds?.length) : list.data;
+  let asked: string[];
+  if (params.has(rowField)) asked = askedRows;
+  else if (splitRows) asked = splitRows.slice(0, 1);
+  else if (datasetCandidatesPending) asked = [];
+  else asked = (candidates ?? []).slice(0, 1).map((c) => c.id);
   // The board compares whole rows, so a run an older Metrics picker saved counts as its row there,
   // and a longer restored or shared selection keeps its first twenty, as the board's lineup does.
   const selected = customBoard ? [...new Set(asked.map((id) => id.replace(/\/run:.*$/, "")))].slice(0, BOARD_LINEUP) : asked;
+  // With nothing chosen the board opens on every row the group holds (STA-1233); `selected` stays for the rest.
+  const boardLineup = params.has(rowField) ? selected : splitRows ?? (groupRows ?? []).map((c) => c.id);
   const runId = (c: Candidate) => c.target?.kind === "run_group" ? c.target.groupId : undefined;
   /** The run ids a run candidate names, or every run a model row pools. */
   const runsOf = (c: Candidate) => c.children ? c.children.flatMap((run) => runId(run) ?? []) : runId(c) ? [runId(c)!] : [];
@@ -796,51 +844,41 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
     && liveSubject.analysis(result.data.newest.analysisId)), ["analyze-metrics", identity.userId]);
   const handoffReports = analyzeRows ? selectionReports : reports;
   const ticked = { candidate_ids: available.map((c) => c.id), analysis_ids: handoffReports.flatMap((result) => result.data?.ready ? [result.data.ready.analysisId] : []) };
-  const handoffRows = custom && !unresolvedSelection && !modelDeciding && rowsPage ? modelRows
+  // Metrics keeps an older run pick in the URL for SE Analyze while handing over the whole row.
+  const urlRows = customBoard && !modelRows && asked.some(id => id.includes("/run:")) ? asked : undefined;
+  const handoffRows = custom && !unresolvedSelection && !modelDeciding && rowsPage && (modelRows || !rowsBuilding) ? modelRows
     ? { grouping: "models", group_id: null, partition_id: null, revision: rowsPage.revision, ...ticked }
-    : group.effectiveGroupId ? { grouping: "standard", group_id: group.effectiveGroupId, partition_id: rowsPage.partition_id ?? null, revision: rowsPage.revision, ...ticked } : null : null;
+    : group.effectiveGroupId ? { grouping: "standard", group_id: group.effectiveGroupId, partition_id: rowsPage.partition_id ?? null, revision: rowsPage.revision, urlRows, ...ticked } : null : null;
   const handoff = handoffRows ? JSON.stringify(handoffRows) : null;
   const handoffTrials = JSON.stringify([...new Set(available.flatMap((c) => c.trialIds ?? []))].sort());
   const preference = grouping.models ? "models" : "standard";
-  useEffect(() => {
+  // Paging can leave a first-page pick selected. Only ranked rows move between cuts.
+  const metricsOffset = split?.offset && split.items.some(row => selected.includes(GROUPING_ROWS.standard.rowId(row.configuration_id)))
+    ? split.offset : undefined;
+  const draft = split ? JSON.stringify({ grouping: "standard", group_id: standardGroup,
+    partition_id: split.partition_id ?? null, revision: split.revision, candidate_ids: selected, analysis_ids: [], urlRows, metricsPage: group.live.row?.pageId, metricsOffset }) : null;
+  const reserved = useRef<{key: string; value?: string} | null>(null);
+  useEffect(/** Reserve early picks for Task QA, then publish attempts only if this selection still owns the handoff. */ () => {
+    if (draft) {
+      const rows = JSON.parse(draft);
+      if (rows.candidate_ids.length) {
+        reserved.current = {key: storageKey, value: deferQaAnalyzeSelection(identity.userId, source.id, rows, preference)};
+      } else {
+        reserved.current = {key: storageKey, value: ""};
+        void rememberQaAnalyzeSelection(identity.userId, source.id, rows, [], preference);
+      }
+      return;
+    }
     if (handoff === null) return;
-    void rememberQaAnalyzeSelection(identity.userId, source.id, JSON.parse(handoff), JSON.parse(handoffTrials), preference);
-  }, [handoff, handoffTrials, identity.userId, source.id, preference]);
+    const expected = reserved.current?.key === storageKey ? reserved.current.value : undefined;
+    reserved.current = null;
+    void rememberQaAnalyzeSelection(identity.userId, source.id, JSON.parse(handoff), JSON.parse(handoffTrials), preference, expected);
+  }, [draft, handoff, handoffTrials, identity.userId, source.id, preference, storageKey]);
   const histories = useQueries({ queries: chosen.map((c) => ({
     queryKey: ["comparison-history", identity.userId, c.target ?? c.id],
     queryFn: ({ signal }: { signal: AbortSignal }) => fetchAnalyses(c.target!, signal, true),
     enabled: workspace === "analysis" && c.target !== undefined,
   })) });
-  const benchmarkHistoryKey = benchmarkAnalysesKey(identity.userId, source);
-  const benchmarkHistory = useInfiniteQuery({
-    queryKey: benchmarkHistoryKey,
-    initialPageParam: undefined as string | undefined,
-    queryFn: ({ pageParam, signal }) => fetchBenchmarkAnalyses(source, { limit: BENCHMARK_ANALYSES_PAGE + 1, cursor: pageParam }, signal),
-    getNextPageParam: (lastPage) => lastPage.length > BENCHMARK_ANALYSES_PAGE ? analysisCursor(lastPage[BENCHMARK_ANALYSES_PAGE - 1]) : undefined,
-    enabled: workspace === "analysis",
-  });
-  const benchmarkAnalyses = useMemo(() => {
-    const seen = new Set<string>();
-    const items: Analysis[] = [];
-    for (const page of benchmarkHistory.data?.pages ?? []) {
-      for (const entry of page.slice(0, BENCHMARK_ANALYSES_PAGE)) {
-        if (seen.has(entry.analysisId)) continue;
-        seen.add(entry.analysisId);
-        items.push(entry);
-      }
-    }
-    return items;
-  }, [benchmarkHistory.data]);
-  useLiveSubjects(
-    workspace === "analysis"
-      ? [
-          liveSubject.user(identity.userId),
-          liveSubject.benchmarkAnalyses(source.id),
-          ...benchmarkAnalyses.filter((entry) => entry.status === "queued").map((entry) => liveSubject.analysis(entry.analysisId)),
-        ]
-      : [],
-    benchmarkHistoryKey,
-  );
   const savedComparisons = [...new Map(histories.flatMap((h) => (h.data ?? []).filter((a) => a.targetKind === "comparison").map((a) => [a.analysisId, a] as const))).values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const launchable = chosen.filter((candidate): candidate is Candidate & { target: AnalysisTarget } => candidate.launchable && candidate.target !== undefined);
   const launch = useMutation({
@@ -946,10 +984,10 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   // A public board's lineup; an old public selection names runs or rounds in `compare`, not run groups.
   const lineup = params.getAll("lineup").filter(Boolean);
   // The board Metrics draws: the group the bar shows, once its page names the partition; none before a group is saved.
-  const boardSource: BoardSource | null = group.effectiveGroupId && group.query.data ? { kind: custom ? "custom" : "dataset", id: source.id, groupId: group.effectiveGroupId, partitionId: group.query.data.partition_id ?? group.partitionId } : null;
+  const boardSource: BoardSource | null = standardGroup && standardPage ? { kind: custom ? "custom" : "dataset", id: source.id, groupId: standardGroup, partitionId: standardPage.partition_id ?? group.partitionId } : null;
   // The cards' controls outlive a board that unmounts and returns for this viewer, access and comparison only.
   const choiceScope = JSON.stringify([identity.userId, identity.role, listChange ?? null, revokedAt ?? null, source.kind, source.id, workspace,
-    modelBoardShown ? ["models", grouping.audience, settingsId] : ["groups", group.effectiveGroupId, group.partitionId]]);
+    modelBoardShown ? ["models", grouping.audience, settingsId] : ["groups", standardGroup, group.partitionId]]);
   // Only the drawn board's reads refuse its cards' choices: the model setup's, or the Standard group's.
   // A model setup's rows settled on 409 refuse them too: its saved tasks are unavailable (ADR-0052).
   const unavailableRows = modelPage.error instanceof CustomBenchmarkRequestError && modelPage.error.status === 409;
@@ -970,8 +1008,9 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
       audience={grouping.audience} canEdit={canEditGroups} isAdmin={capabilities.isAdmin} keepComparisonFocus={keepComparisonFocus}
       summary={refusal(modelSummary.error) ? undefined : modelSummary.data} refetchSummary={modelSummary.refetch}
       scopeUnavailable={!!modelSummary.data?.unavailable || modelRefused}
-      pageScope={hashKey(modelPageKey)} page={modelRows ? modelPage.data : undefined} />}
-    <p className="text-sm text-muted">{boardWorkspace ? `Every statistic below was calculated and stored when this ${modelBoardShown ? "setup's" : "group's"} scores last changed. Choose ${modelBoardShown ? "model groups" : "run groups"} in the lineup to compare them.` : `Run ${ANALYZE_NAME} to examine retained execution evidence, analyze each task, and produce capability reports, a master summary and recommendations.`}</p>
+      pageScope={hashKey(modelPageKey)} page={modelRows ? modelPage.data : undefined}
+      createRequest={grouping.createRequest} onCreateTaken={grouping.takeCreateRequest} />}
+    <p className="text-sm text-muted">{boardWorkspace ? `Every statistic below was calculated and stored when this ${modelBoardShown ? "setup's" : "group's"} scores last changed.` : `Run ${ANALYZE_NAME} to examine retained execution evidence, analyze each task, and produce capability reports, a master summary and recommendations.`}</p>
     {workspace === "analysis" && !custom && launchable.length < chosen.length ? <p className="text-sm text-muted">Analysis can be launched for {launchable.length} of {chosen.length} selected runs; shared reports remain available.</p> : null}
     <div className="flex flex-wrap items-center gap-3">
       {boardWorkspace ? null : <input aria-label="Filter runs by task, version, model, harness or date" placeholder="Filter task, version, model or date…" className="rounded border border-border-soft bg-panel px-3 py-2 text-sm" value={filter} onChange={(e) => setFilter(e.target.value)} />}
@@ -984,6 +1023,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
         else if (pageFailed) {
           if (group.query.isEnabled) void group.retry({ cancelRefetch: false });
         } else if (!retryingPage) void list.refetch();
+        if (showsStandardComparison && !group.summaryRefused) void group.refreshList();
         void ownership.refresh?.();
         void client.invalidateQueries({ queryKey: ["indexed-observability", identity.userId] });
         if (group.live.row || modelBoardShown) void client.invalidateQueries({ queryKey: analyzeBoardKey(identity.userId ?? "", source.id) });
@@ -1000,20 +1040,20 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
       <p className="text-xs text-muted">This saved comparison keeps its original source reports and baseline. Selection changes above do not alter it.</p>
     </div> : null}
     {workspace === "analysis" ? <ComparisonVerdicts groupIds={chosen.flatMap((c) => c.target?.kind === "run_group" ? [c.target.groupId] : [])} /> : null}
-    {workspace === "analysis" ? <BenchmarkAnalysesList analyses={benchmarkAnalyses} error={benchmarkHistory.error} hasMore={Boolean(benchmarkHistory.hasNextPage)} loadingMore={benchmarkHistory.isFetchingNextPage} onLoadMore={() => void benchmarkHistory.fetchNextPage()} onDeleted={dismissDeletedAnalyses} /> : null}
+    {workspace === "analysis" ? <BenchmarkAnalysesList key={hashKey(benchmarkAnalysesKey(identity.userId, source))} source={source} userId={identity.userId} onDeleted={dismissDeletedAnalyses} /> : null}
     {workspace === "analysis" && savedComparisons.length ? <details><summary>Saved comparisons ({savedComparisons.length})</summary><ul>{savedComparisons.map((a) => <li key={a.analysisId} className="flex flex-wrap items-center gap-2"><Link className="text-accent underline" href={`/benchmarks/analyses/${a.analysisId}`}>{new Date(a.createdAt).toLocaleString()} · {a.status} · {a.analysisId.slice(0, 8)}</Link><AnalysisDeleteMenu analysis={a} onDeleted={dismissDeletedComparison} /></li>)}</ul></details> : null}
     {options.data?.refusal === "not_picked" ? <p className="text-sm text-muted"><PickYourOwnLink label="analysis" plugin={options.data.plugin} />. Existing reports remain readable.</p> : options.data?.refusal ? <p className="text-sm text-muted">Analysis launch: {options.data.refusal.replaceAll("_", " ")}. Existing reports remain readable.</p> : null}
     {modelFallback ? <p role="status" className="text-sm text-muted">{modelFallback}</p> : null}
     {modelDeciding ? <p role="status">Loading stored statistics…</p> : null}
     {showsStandardComparison ? group.settings : null}
     {pageFailed ? <p role="alert" className="text-sm text-err">Could not load this comparison.{group.query.isEnabled ? " Select Refresh to try again." : null}</p> : null}
-    {showsStandardComparison && group.query.data ? <ComparisonScope data={group.query.data} partitionId={group.partitionId} effectiveGroupId={group.effectiveGroupId} chooseComparison={group.chooseComparison} /> : null}
-    {standardList && list.isPending ? <p>{custom ? "Loading model rows…" : "Loading runs…"}</p> : null}
+    {showsStandardComparison && standardPage ? <ComparisonScope data={standardPage} partitionId={group.partitionId} effectiveGroupId={standardGroup} chooseComparison={group.chooseComparison} /> : null}
+    {standardList && list.isPending && !split ? <p>{custom ? "Loading model rows…" : "Loading runs…"}</p> : null}
     {listError || launch.error || synthesize.error ? <p role="alert">{listError?.message ?? launch.error?.message ?? synthesize.error?.message}</p> : null}
     {ownership.error ? <p role="alert">Could not check run ownership. {ownership.error.message}</p> : null}
     {standardList && list.data?.length === 0 ? rowsBuilding ? <p role="status">{BUILDING_PAGE}</p>
       : <p>{custom ? "No graded attempts in this group yet." : "No fully completed, graded runs available to compare yet."}</p> : null}
-    {unresolvedSelection ? <p role="status">Load the remaining pages to resolve selected rows before updating the Task QA selection.</p> : null}
+    {unresolvedSelection && !split ? <p role="status">Load the remaining pages to resolve selected rows before updating the Task QA selection.</p> : null}
 
     {custom && !boardWorkspace ? <ModelRowSelector groups={modelRows} viewing={viewedId}
       onView={/** Open this row's report in the current setup. */ (id) => setViewed({ id, key: viewKey })}
@@ -1031,12 +1071,12 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
     {/* Review finding (PR 1175, export omits a selected row on an unread page) does not apply: that needs a
         group over one 50-row page, and production's largest holds 20 run groups (2026-10-26). */}
     <CardChoices scope={choiceScope} refused={choicesRefused}>{modelBoard ? <AnalyzeBoard source={modelSource} userId={identity.userId ?? ""}
-      rowIdOf={modelRowId} selected={selected} select={(ids) => selectLineup(ids, GROUPING_ROWS.models.field)} limit={BOARD_LINEUP}
+      rowIdOf={modelRowId} selected={boardLineup} select={(ids) => selectLineup(ids, GROUPING_ROWS.models.field)} limit={BOARD_LINEUP}
       actions={(runGroups, computedAt) => <ExportControl lineup={runGroups} userId={identity.userId} computedAt={computedAt} />}
       attention={(model, computedAt) => <WorthAnalyzing model={model} board={modelSource} source={source} computedAt={computedAt} userId={identity.userId ?? ""} />} />
     : modelBoardShown ? modelPage.error ? <p role="alert">{modelPage.error.message}</p> : <p role="status">Loading stored statistics…</p>
-    : boardWorkspace && !modelDeciding && boardSource ? <AnalyzeBoard source={boardSource} revision={custom ? group.changedAt : undefined} scores={custom ? group.query.data : undefined} userId={identity.userId ?? ""}
-      selected={custom ? selected : lineup} select={custom ? select : selectLineup} limit={BOARD_LINEUP}
+    : boardWorkspace && !modelDeciding && boardSource ? <AnalyzeBoard source={boardSource} splitPage={!!split} revision={custom ? group.changedAt : undefined} scores={custom ? standardPage : undefined} userId={identity.userId ?? ""}
+      selected={custom ? boardLineup : lineup} select={custom ? select : selectLineup} limit={BOARD_LINEUP}
       actions={(runGroups, computedAt) => <ExportControl lineup={runGroups} userId={identity.userId} computedAt={computedAt} />}
       attention={(model, computedAt) => <WorthAnalyzing model={model} board={boardSource} source={source} computedAt={computedAt} userId={identity.userId ?? ""} />} /> : null}</CardChoices>
     {workspace === "analysis" ? <AnalyzeIssues source={source} canRefine={canRefine} reports={reports.map((found) => ({ analysisId: found.data?.newest?.analysisId, status: found.data?.newest?.status }))} /> : null}

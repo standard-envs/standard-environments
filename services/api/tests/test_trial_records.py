@@ -65,7 +65,7 @@ from ge_api.services.trial_records import (
     write_batch,
 )
 from ge_cli_core import file_scrub
-from ge_core.native_projection_registry import HARNESS_LIVE_PROFILES
+from ge_cli_core.native_projection_registry import HARNESS_LIVE_PROFILES
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.secrets import SecretStore
 

@@ -1,0 +1,91 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1233"
+  at: "2026-12-22T04:13:06.780394Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited lineup-default and empty-board passages against asked, selected, boardLineup, the report reads and launch in benchmark-analyze.tsx, and lineup and noRunGroup in analyze-board.tsx. Other sections were not rechecked."
+  details: "The board opens on every row; other readers keep one; a full_rounds board with no row draws no lineup or card."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-1233"
+  at: "2026-12-22T04:13:06.780394Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited lineup-default and empty-board passages against asked, selected, boardLineup, the report reads and launch in benchmark-analyze.tsx, and lineup and noRunGroup in analyze-board.tsx. Other sections were not rechecked."
+  details: "The board opens on every row; other readers keep one; a full_rounds board with no row draws no lineup or card."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1233"
+  at: "2026-12-22T04:13:10.819502Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentence against the two Analyze guide changes. Other sections of docs-authoring were not rechecked."
+  details: "Recorded the lineup paragraph and empty-board sentence of the Analyze guide."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1233"
+  at: "2026-12-22T04:13:14.102483Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched campaigns.md for lineup, top row, No complete round, empty board, benchmark-analyze, analyze-board.tsx, Export CSV and full_rounds, no matches. The note was not otherwise read."
+  details: "Named because it depends on analyze-board.md; round conversion is unchanged."
+- note: "okf/adrs/adr-0063-analyze-model-groups.md"
+  by: "claude/STA-1233"
+  at: "2026-12-22T04:46:35.356131Z"
+  kind: reread
+  status: pass
+  method: "Printed the added sentence and read it against ModelGroupControls in web/src/components/leaderboard-model-groups.tsx (writable, outdated, the refetch effect, the take)"
+  details: "A summary read before the click that is not writable is refetched once with cancelRefetch false; the request is dropped or taken on the answer read since the click."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/STA-1233"
+  at: "2026-12-22T05:21:57.010432Z"
+  kind: reread
+  status: pass
+  method: "Printed the collapse passage and read it against BELOW_DESKTOP, useCollapsedLineup and the Lineup section in web/src/components/analyze-board/analyze-board.tsx; the rest of the note was not re-read for this change"
+  details: "Below 1280 px a closed lineup is one line (count and button) and is the default with no saved choice; at 1280 px and wider it starts open and a closed one keeps guidance and sector links."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/STA-1233"
+  at: "2026-12-22T05:29:28.193711Z"
+  kind: reread
+  status: pass
+  method: "Printed the collapse passage and read it against clearForJump and the sector links in web/src/components/analyze-board/analyze-board.tsx; the rest of the note was not re-read for this change"
+  details: "Below 1280 px a sector link closes the open lineup and re-measures it before the browser follows the link."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/STA-1233"
+  at: "2026-12-22T06:17:45.247806Z"
+  kind: reread
+  status: pass
+  method: "Printed the edited collapse passage and read it against readCollapsedLineup, useCollapsedLineup, clearForJump and the sector links in web/src/components/analyze-board/analyze-board.tsx; the rest of the note was not re-read for this change"
+  details: "A sector link below 1280 px closes the open lineup in memory only; the stored choice is written by the button's toggle alone."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/STA-1233"
+  at: "2026-12-22T06:18:04.628990Z"
+  kind: reread
+  status: pass
+  method: "Printed the storage sentence in the lineup-address passage and read it against useCollapsedLineup (its one localStorage.setItem is in toggle) in web/src/components/analyze-board/analyze-board.tsx; the rest of the note was not re-read for this change"
+  details: "Browser storage holds the button's choice; a sector jump's close is not stored."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/STA-1233"
+  at: "2026-12-22T10:04:43.003245Z"
+  kind: reread
+  status: pass
+  method: "After rebasing onto main at 639804aa2, printed the Before-the-viewer-chooses and closed-lineup passages beside benchmark-analyze.tsx (asked, selected, boardLineup, lineup) and analyze-board.tsx (noRunGroup, clearForJump, oneLine); the rest of the note was not re-read for this change."
+  details: "Lineup before a viewer chooses, the closed lineup below 1280 px and the empty board."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/STA-1233"
+  at: "2026-12-22T10:04:45.801954Z"
+  kind: reread
+  status: pass
+  method: "Printed the pointer sentence and checked that analyze-board.md's Reading a board states what the lineup and selected hold; the rest of the note was not re-read."
+  details: "Points at analyze-board.md instead of restating the lineup default."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/STA-1233"
+  at: "2026-12-22T10:04:48.920060Z"
+  kind: reread
+  status: pass
+  method: "Printed the STA-1233 sentence after resolving the rebase conflict and the guide sentences it names in analyze.json; the rest of the note was not re-read."
+  details: "Names the two Analyze guide paragraphs and points at analyze-board.md."
+- note: "okf/adrs/adr-0063-analyze-model-groups.md"
+  by: "claude/STA-1233"
+  at: "2026-12-22T10:04:51.686938Z"
+  kind: reread
+  status: pass
+  method: "Printed the added sentence beside forgetChoices, startModelGroup and openDraft in web/src/components/leaderboard-model-groups.tsx on the rebased head; the rest of the ADR was not re-read."
+  details: "Replaces the earlier re-read-once rule: the click resets the summary and choices, opening a first draft resets choices."

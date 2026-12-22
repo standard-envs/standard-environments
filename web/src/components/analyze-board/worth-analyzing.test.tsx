@@ -89,9 +89,9 @@ it("counts each run group's failed trials by who failed", () => {
   /** One stored outcome row of this run group. */
   const outcome = (fclass: string | null, trials: number, outcome_class = "failed") =>
     ({ config: id, outcome_class, fclass, no_answer: false, refusal: false, trials, tasks: 1 });
-  const shaped = model({ outcomes: [outcome("agent", 2), outcome(null, 1), outcome("system", 4), outcome(null, 9, "scored")] });
+  const shaped = model({ outcomes: [outcome("agent", 2), outcome(null, 1), outcome("system", 4), outcome("grader", 5), outcome(null, 9, "scored")] });
   const [row] = worthRows(shaped, new Set(["trial-0a"]), []);
-  expect([row.agent, row.system]).toEqual([3, 4]);
+  expect([row.agent, row.grader, row.system]).toEqual([3, 5, 4]);
 });
 
 it("shows nothing when every trial has been analyzed", async () => {
@@ -103,11 +103,16 @@ it("shows nothing when every trial has been analyzed", async () => {
 });
 
 it("says how much is new and offers to launch exactly the trials the reader may send", async () => {
-  mount(model(), (url) => url.includes("new-trials")
+  const retried = model();
+  // An attempt a retry replaced is on the board but never offered, so the total leaves it out.
+  const first = retried.cfg[retried.ids[0]];
+  first.trial_ids = [...(first.trial_ids ?? []), "trial-0-replaced"];
+  first.replaced = ["trial-0-replaced"];
+  mount(retried, (url) => url.includes("new-trials")
     ? { trial_ids: ["trial-0a", "trial-1a"], launch_job_ids: ["job-1"], launch_trial_ids: ["trial-1a"] }
     : url.includes("launch-options") ? OPTIONS : []);
   const card = await screen.findByRole("region", { name: "Worth analyzing" });
-  expect(card.textContent).toContain("2 of the 4 trials this board counts, attempts a retry replaced included, have no analysis yet");
+  expect(card.textContent).toContain("2 of the 4 trials this board counts have no analysis yet");
   expect(await within(card).findByRole("button", { name: "Analyze what is new (1 trial)" })).toBeTruthy();
 });
 

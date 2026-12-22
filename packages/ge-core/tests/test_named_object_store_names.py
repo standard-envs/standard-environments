@@ -2,12 +2,26 @@
 
 from __future__ import annotations
 
+import asyncio
+import errno
 import io
+import os
+import threading
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 
 import pytest
+from google.api_core.exceptions import PreconditionFailed
 
-from ge_core.gcp_batch.objects import LocalNamedObjectStore, NamedObjectStore
+from ge_core.gcp_batch.objects import (
+    GcsNamedObjectStore,
+    LocalNamedObjectStore,
+    NamedObjectStore,
+)
+
+#: How long a test waits for another thread; only a failing or a starved one takes it.
+WAIT_SECONDS = 5
 
 
 async def test_local_store_lists_names_under_a_prefix_sorted(tmp_path: Path) -> None:
@@ -240,3 +254,135 @@ async def test_gcs_store_streams_a_kept_file_and_names_a_missing_one() -> None:
     with pytest.raises(NamedObjectMissing):
         store.open_read("plugin-runs/a/traces/none.jsonl")
     assert client.opened == ["rb"]
+
+
+async def test_local_write_new_lets_one_of_two_racing_writers_win(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Both have written their bytes before either publishes them, so a check for the
+    name made before the write would let both through."""
+    both = threading.Barrier(2, timeout=WAIT_SECONDS)
+    write_bytes = Path.write_bytes
+
+    def together(path: Path, data: bytes) -> int:
+        """Write, then wait for the other writer to have written too."""
+        size = write_bytes(path, data)
+        both.wait()
+        return size
+
+    monkeypatch.setattr(Path, "write_bytes", together)
+    store = LocalNamedObjectStore(tmp_path)
+    bodies = (b"one", b"another")
+    wrote = await asyncio.gather(*(store.write_new("users/u/a", b) for b in bodies))
+
+    assert sorted(wrote) == [False, True]
+    assert (tmp_path / "users/u/a").read_bytes() == bodies[wrote.index(True)]
+    assert [file.name for file in (tmp_path / "users/u").iterdir()] == ["a"]
+
+
+async def test_local_write_new_keeps_the_first_bytes(tmp_path: Path) -> None:
+    """The second writer is told so, and leaves neither its bytes nor a temp file."""
+    store = LocalNamedObjectStore(tmp_path)
+
+    first = await store.write_new("users/u/a.jsonl", b"first")
+    second = await store.write_new("users/u/a.jsonl", b"second")
+
+    assert (first, second) == (True, False)
+    assert await store.read("users/u/a.jsonl") == b"first"
+    assert [name async for name in store.names("users/")] == ["users/u/a.jsonl"]
+
+
+@pytest.mark.parametrize("written", [b"par", None])
+async def test_local_write_new_cleans_up_after_a_failed_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, written: bytes | None
+) -> None:
+    """A full disk leaves no temp file, and its own error reaches the caller whether
+    or not the file was made; the name stays free for the retry."""
+    store = LocalNamedObjectStore(tmp_path)
+    write_bytes = Path.write_bytes
+
+    def full(path: Path, data: bytes) -> int:
+        """Write at most a part of the data, then run out of space."""
+        if written is not None:
+            write_bytes(path, written)
+        raise OSError(errno.ENOSPC, "no space left on device")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "write_bytes", full)
+        with pytest.raises(OSError) as raised:
+            await store.write_new("users/u/a.jsonl", b"partial")
+
+    assert raised.value.errno == errno.ENOSPC
+    assert [file for file in tmp_path.rglob("*") if file.is_file()] == []
+    assert await store.write_new("users/u/a.jsonl", b"again") is True
+
+
+@pytest.mark.parametrize(
+    ("owner", "call"), [(Path, "mkdir"), (Path, "write_bytes"), (os, "link")]
+)
+async def test_local_write_new_leaves_the_event_loop_free(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, owner: object, call: str
+) -> None:
+    """While any one disk call hangs, the loop still runs the code that frees it."""
+    store = LocalNamedObjectStore(tmp_path)
+    hanging, freed = threading.Event(), threading.Event()
+    real = getattr(owner, call)
+
+    def slow(*args: Any, **kwargs: Any) -> Any:
+        """Hang until the event loop frees the call."""
+        hanging.set()
+        assert freed.wait(WAIT_SECONDS), f"{call} held up the event loop"
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(owner, call, slow)
+    writing = asyncio.create_task(store.write_new("users/u/a", b"1"))
+    assert await asyncio.to_thread(hanging.wait, WAIT_SECONDS)
+    freed.set()
+
+    assert await writing is True
+
+
+async def test_gcs_write_new_asks_the_bucket_to_refuse_a_taken_name() -> None:
+    """Only a zero generation match makes the bucket itself settle two writers."""
+    held: dict[str, bytes] = {}
+
+    class Blob:
+        """One object of a bucket that honours `if_generation_match`."""
+
+        def __init__(self, name: str) -> None:
+            """Keep the object's name."""
+            self.name = name
+
+        def upload_from_string(
+            self, data: bytes, *, content_type: str, if_generation_match: int | None
+        ) -> None:
+            """Refuse a taken name when asked for generation zero."""
+            if if_generation_match == 0 and self.name in held:
+                raise PreconditionFailed("taken")
+            held[self.name] = data
+
+    client = SimpleNamespace(bucket=lambda _name: SimpleNamespace(blob=Blob))
+    store = GcsNamedObjectStore("bucket", project="p", client=client)
+
+    assert await store.write_new("a", b"first") is True
+    assert await store.write_new("a", b"second") is False
+    assert held == {"a": b"first"}
+
+
+async def test_gcs_write_new_leaves_the_event_loop_free() -> None:
+    """While an upload hangs, the loop still runs the code that frees it."""
+    hanging, freed = threading.Event(), threading.Event()
+
+    def upload(_data: bytes, **_options: Any) -> None:
+        """Hang until the event loop frees the upload."""
+        hanging.set()
+        assert freed.wait(WAIT_SECONDS), "the upload held up the event loop"
+
+    blob = SimpleNamespace(upload_from_string=upload)
+    client = SimpleNamespace(bucket=lambda _: SimpleNamespace(blob=lambda _: blob))
+    store = GcsNamedObjectStore("bucket", project="p", client=client)
+    writing = asyncio.create_task(store.write_new("a", b"1"))
+    assert await asyncio.to_thread(hanging.wait, WAIT_SECONDS)
+    freed.set()
+
+    assert await writing is True

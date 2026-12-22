@@ -1,0 +1,70 @@
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "claude/se-0-2-0"
+  at: "2026-12-22T10:58:19.728029Z"
+  kind: reread
+  status: pass
+  method: "Read in full at this head before the one-paragraph edit (344 lines); the edited paragraph is re-read in this command. Checked the claims that name the changed manifests: ge-cli-core pins at lines 213-214 against packages/ge-cli-core/pyproject.toml lines 18-22; ge-cli pins ge-cli-core at lines 216 and 264-265 against cli/pyproject.toml line 24 and both versions at 0.2.0; the tag rule at lines 281-283 against .github/workflows/pypi-publish.yml lines 26-40; line 303 against the cli pin at 0.2.0; the 0.1.0 install commands at line 273 against README.md line 26, landing cli.astro lines 20-22 and docs_seed cli.json lines 10-12, which still show 0.1.0. Not checked: design claims this diff does not touch."
+  details: "Added one paragraph under the 2026-12-15 release update: both distributions are at 0.2.0 in source, and the install commands still show 0.1.0 until 0.2.0 is on PyPI."
+- note: "okf/runbooks/cli-pypi-release.md"
+  by: "claude/se-0-2-0"
+  at: "2026-12-22T10:58:22.435559Z"
+  kind: reread
+  status: pass
+  method: "Read in full at this head (114 lines). Checked lines 61-62 against both pyproject versions (both 0.2.0; the cli pins core 0.2.0): they still say what the step asks. Line 67 TAG=cli-v0.1.0 is an example that no longer matches the source version; the workflow tag check at .github/workflows/pypi-publish.yml lines 26-40 refuses a mismatched tag. Left as written per the Stop 1 ruling. Lines 99-106 describe updating the guides after the release; the guides still show 0.1.0, which is right until 0.2.0 is on PyPI. Not checked: process steps this diff does not touch."
+  details: "No text changed. Named because cli/pyproject.toml and packages/ge-cli-core/pyproject.toml are its sources."
+- note: "okf/architectures/harbor-fork-pin-history.md"
+  by: "claude/se-0-2-0"
+  at: "2026-12-22T10:58:25.084448Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because uv.lock changed: its two version lines for standardenvs and standardenvs-core (lock lines 4888 and 4913). The note's own claims are about third-party pins, which this diff does not change. Searched each note for standardenvs, 0.1.0 and cli-pypi with the grep above: no mention of the CLI packages; local-workos-setup.md matches only the domain dev.standardenvs.com. Not read in full."
+  details: "uv.lock: the version lines of standardenvs and standardenvs-core only."
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "claude/se-0-2-0"
+  at: "2026-12-22T10:58:25.084448Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because uv.lock changed: its two version lines for standardenvs and standardenvs-core (lock lines 4888 and 4913). The note's own claims are about third-party pins, which this diff does not change. Searched each note for standardenvs, 0.1.0 and cli-pypi with the grep above: no mention of the CLI packages; local-workos-setup.md matches only the domain dev.standardenvs.com. Not read in full."
+  details: "uv.lock: the version lines of standardenvs and standardenvs-core only."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "claude/se-0-2-0"
+  at: "2026-12-22T10:58:25.084448Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because uv.lock changed: its two version lines for standardenvs and standardenvs-core (lock lines 4888 and 4913). The note's own claims are about third-party pins, which this diff does not change. Searched each note for standardenvs, 0.1.0 and cli-pypi with the grep above: no mention of the CLI packages; local-workos-setup.md matches only the domain dev.standardenvs.com. Not read in full."
+  details: "uv.lock: the version lines of standardenvs and standardenvs-core only."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "claude/se-0-2-0"
+  at: "2026-12-22T10:58:25.084448Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because uv.lock changed: its two version lines for standardenvs and standardenvs-core (lock lines 4888 and 4913). The note's own claims are about third-party pins, which this diff does not change. Searched each note for standardenvs, 0.1.0 and cli-pypi with the grep above: no mention of the CLI packages; local-workos-setup.md matches only the domain dev.standardenvs.com. Not read in full."
+  details: "uv.lock: the version lines of standardenvs and standardenvs-core only."
+- note: "okf/research/aikido-grpcio-2026-12-06.md"
+  by: "claude/se-0-2-0"
+  at: "2026-12-22T10:58:25.084448Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because uv.lock changed: its two version lines for standardenvs and standardenvs-core (lock lines 4888 and 4913). The note's own claims are about third-party pins, which this diff does not change. Searched each note for standardenvs, 0.1.0 and cli-pypi with the grep above: no mention of the CLI packages; local-workos-setup.md matches only the domain dev.standardenvs.com. Not read in full."
+  details: "uv.lock: the version lines of standardenvs and standardenvs-core only."
+- note: "okf/research/pydantic-2142-cves-2026-12-06.md"
+  by: "claude/se-0-2-0"
+  at: "2026-12-22T10:58:25.084448Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because uv.lock changed: its two version lines for standardenvs and standardenvs-core (lock lines 4888 and 4913). The note's own claims are about third-party pins, which this diff does not change. Searched each note for standardenvs, 0.1.0 and cli-pypi with the grep above: no mention of the CLI packages; local-workos-setup.md matches only the domain dev.standardenvs.com. Not read in full."
+  details: "uv.lock: the version lines of standardenvs and standardenvs-core only."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/se-0-2-0"
+  at: "2026-12-22T10:58:25.084448Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because uv.lock changed: its two version lines for standardenvs and standardenvs-core (lock lines 4888 and 4913). The note's own claims are about third-party pins, which this diff does not change. Searched each note for standardenvs, 0.1.0 and cli-pypi with the grep above: no mention of the CLI packages; local-workos-setup.md matches only the domain dev.standardenvs.com. Not read in full."
+  details: "uv.lock: the version lines of standardenvs and standardenvs-core only."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "claude/se-0-2-0"
+  at: "2026-12-22T10:58:25.084448Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because uv.lock changed: its two version lines for standardenvs and standardenvs-core (lock lines 4888 and 4913). The note's own claims are about third-party pins, which this diff does not change. Searched each note for standardenvs, 0.1.0 and cli-pypi with the grep above: no mention of the CLI packages; local-workos-setup.md matches only the domain dev.standardenvs.com. Not read in full."
+  details: "uv.lock: the version lines of standardenvs and standardenvs-core only."

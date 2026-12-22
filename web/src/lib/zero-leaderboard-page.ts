@@ -9,7 +9,7 @@ import { storedPageSchema, type BenchmarkLeaderboardPage } from "@/data/custom-b
 import { storedModelGroupPageSchema, type ModelGroupPage } from "@/data/leaderboard-model-groups";
 import { isPurged } from "@/lib/benchmark-query";
 import { useIdentity } from "@/lib/identity";
-import { afterCurrentQueryReads, useLiveEvents } from "@/lib/live-events";
+import { afterCurrentQueryReads, liveSubject, useLiveEvents, useLiveSubjects } from "@/lib/live-events";
 import { useZeroReadClient, zeroReadQueries } from "@/lib/zero-reads";
 import { markFirstRows, useReportFallback, ViewShown, type FallbackReason } from "@/lib/page-reads";
 import { isQueryAccessRefused } from "@/lib/zero-revocation-gate";
@@ -244,10 +244,9 @@ const LEADERBOARD_READY_DEADLINE_MS = 1_000;
 
 type FirstPageRead = { scope: string; key: string; selection: string | null; waiting: boolean };
 
-/** Keep a cold query (a leaderboard page, or a summary or model-rows read with no stored row) disabled
- *  until its normal live subscription can cover the first read. */
+/** Hold a cold read until its subscription settles or the opening deadline expires (ADR-0049). */
 export function useLeaderboardRestEnabled({ key, subject, scope, selection = null, enabled, eligible, hasRow }: {
-  key: string; subject: string | null; scope: string; selection?: string | null;
+  key: string; subject: string | readonly string[] | null; scope: string; selection?: string | null;
   enabled: boolean; eligible: boolean; hasRow: boolean;
 }): boolean {
   const client = useQueryClient();
@@ -281,7 +280,7 @@ export function useLeaderboardRestEnabled({ key, subject, scope, selection = nul
       const latest = cache.get(key);
       if (!latest || latest.isActive() || latest.isFetched() || latest.state.data !== undefined
         || latest.state.fetchStatus !== "idle" || live.hasStartedRead(key)) release();
-      else stopLive = live.whenSubjectSettles(subject, release);
+      else stopLive = live.whenSubjectsSettle(typeof subject === "string" ? [subject] : subject, release);
     });
     return /** Remove the one-shot deadline and listeners when the page moves on. */ () => {
       active = false;
@@ -292,6 +291,19 @@ export function useLeaderboardRestEnabled({ key, subject, scope, selection = nul
   }, [waiting, current, live, cache, key, subject]);
 
   return enabled && !waiting;
+}
+
+/** Open Run scores after subscribing to the viewer's runs and stored scores. */
+export function useScoreReadEnabled(queryKey: QueryKey, viewer: string): boolean {
+  const key = hashKey(queryKey);
+  const subjects = useMemo(/** Run scores follow score commits even when no board is marked. */ () => {
+    const runs = liveSubject.userRuns(viewer);
+    return runs ? [liveSubject.scores, runs] : [liveSubject.scores];
+  }, [viewer]);
+  useLiveSubjects(subjects, queryKey);
+  return useLeaderboardRestEnabled({
+    key, scope: key, subject: subjects, enabled: true, eligible: true, hasRow: false,
+  });
 }
 
 /** Re-read a REST page each time the stored row it stands in for changes: a page Zero cannot cut

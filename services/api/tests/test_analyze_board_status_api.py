@@ -119,10 +119,18 @@ def saved_setup(
         deletion_started_at=None,
     )
     monkeypatch.setattr(
+        custom_benchmarks, "load_owned", AsyncMock(return_value=benchmark)
+    )
+    monkeypatch.setattr(
         custom_benchmarks,
         "owned_detail",
         AsyncMock(return_value=SimpleNamespace(benchmark=benchmark)),
     )
+    # A private benchmark has no shared answer, so both reads take the checked path.
+    monkeypatch.setattr(
+        analyze_stats, "_public_status", AsyncMock(return_value=(None, False))
+    )
+    monkeypatch.setattr(analyze_stats, "_public_document", AsyncMock(return_value=None))
     invisible = AsyncMock(return_value=True)
     monkeypatch.setattr(observability, "_any_inaccessible", invisible)
     read_status = AsyncMock(
@@ -325,9 +333,7 @@ async def test_custom_benchmark_analyze_status_serializes_invented_claims(
     benchmark_id, group_id = uuid4(), uuid4()
     payload = _status_payload(replicated=replicated)
     monkeypatch.setattr(
-        custom_benchmarks,
-        "owned_detail",
-        AsyncMock(return_value=SimpleNamespace(benchmark=SimpleNamespace())),
+        custom_benchmarks, "load_owned", AsyncMock(return_value=SimpleNamespace())
     )
     monkeypatch.setattr(
         custom_benchmarks,

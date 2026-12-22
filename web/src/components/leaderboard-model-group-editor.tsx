@@ -11,7 +11,7 @@ const BUTTON = "inline-flex min-h-8 items-center justify-center whitespace-nowra
 export const PRIMARY = `${BUTTON} border-accent bg-accent text-accent-fg enabled:hover:brightness-110`;
 export const SECONDARY = `${BUTTON} border-border bg-panel text-text enabled:hover:border-accent`;
 const GHOST = `${BUTTON} border-transparent text-muted enabled:hover:text-text`;
-const DANGER = `${BUTTON} border-err/50 bg-err-dim text-text enabled:hover:border-err`;
+export const DANGER = `${BUTTON} border-err/50 bg-err-dim text-text enabled:hover:border-err`;
 const INPUT = "input w-full text-sm font-normal text-text";
 const FIELD = "flex min-w-0 flex-col gap-1 text-xs font-medium text-muted";
 const SECTION = "text-xs font-semibold uppercase tracking-wide text-faint";
@@ -62,6 +62,8 @@ export function ModelGroupEditor({ settings: liveSettings, accessGeneration, evi
     mounted.current = true;
     return /** Prevent a retired editor from closing its replacement. */ () => { mounted.current = false; };
   }, []);
+  const section = useRef<HTMLElement>(null);
+  useEffect(/** Bring a newly opened form into view once; its scroll margin keeps the fixed bar from covering it. */ () => { section.current?.scrollIntoView?.({ block: "start" }); }, []);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const canSave = canEdit && liveSettings.editable && !liveSettings.archived && liveSettings.tasks.length > 0;
   const existing = settings.groups.some(/** Identify whether this draft replaces a saved group. */ (item) => item.group_id === group?.group_id);
@@ -116,7 +118,7 @@ export function ModelGroupEditor({ settings: liveSettings, accessGeneration, evi
   const harnessEntries = Object.entries({ ...settings.harness_versions, ...Object.fromEntries(Object.entries(group?.harness_versions ?? {}).map(/** Keep previously allowed versions editable after a catalog change. */ ([name, versions]) => [name, [...new Set([...(settings.harness_versions[name] ?? []), ...versions])]])) });
 
   if (removed) return <p role="alert" className="flex flex-wrap items-center gap-3 rounded-lg border border-err/40 bg-err-dim px-3 py-2 text-sm text-text">This group was removed. Choose another group from the refreshed list. <button type="button" className={SECONDARY} onClick={onClose}>Close editor</button></p>;
-  return <section aria-label={group ? "Model group editor" : "Model group tasks"} className="space-y-5 rounded-lg border border-accent/40 bg-elev p-4">
+  return <section ref={section} aria-label={group ? "Model group editor" : "Model group tasks"} className="scroll-mt-24 space-y-5 rounded-lg border border-accent/40 bg-elev p-4">
     <header className="flex flex-wrap items-start justify-between gap-3">
       <div className="max-w-prose space-y-1">
         <h3 className="text-sm font-semibold text-text">{group ? existing ? "Edit model group" : "Create model group" : "Shared tasks"}</h3>

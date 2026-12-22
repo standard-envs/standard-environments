@@ -941,3 +941,99 @@ async def test_a_history_recorded_before_the_heartbeat_timeout_replays() -> None
     )
 
     await Replayer(workflows=[DatasetPublishWorkflow]).replay_workflow(history)
+
+
+async def test_deferred_publish_releases_parent_and_fires_one_timer(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A worker starts exactly one delayed resume after local retries."""
+    from ge_orchestrator.dataset_workflow import DatasetRetryWorkflow
+
+    class Interrupted(SuccessfulActivities):
+        """Report deferral once after the transfer passes finish."""
+
+        @activity.defn(name="dataset_publish")
+        async def publish(self, request: DatasetWorkflowInput) -> PublishResult:
+            """Keep a transport failure distinct from a rejected publication."""
+            self.calls.append("publish")
+            raise ApplicationError("pending", type="dataset_upload_deferred")
+
+        @activity.defn(name="dataset_resume_upload")
+        async def resume(self, run_id: str) -> None:
+            """Only the application run id crosses the timer boundary."""
+            self.calls.append("resume:" + run_id)
+
+    temporal_bin = shutil.which("temporal")
+    if temporal_bin is None:
+        pytest.skip("the temporal CLI (mise.toml) is not installed")
+    # The time-skipping server can leave an abandoned child's clock locked.
+    monkeypatch.setattr("ge_orchestrator.dataset_workflow._retry_delay", lambda _: 0.5)
+    a = Interrupted()
+    request = _workflow_input()
+    async with (
+        asyncio.timeout(30),
+        await WorkflowEnvironment.start_local(
+            dev_server_existing_path=temporal_bin, ui=False
+        ) as env,
+    ):
+        queue = f"defer-{uuid4()}"
+        async with Worker(
+            env.client,
+            task_queue=queue,
+            workflows=[DatasetPublishWorkflow, DatasetRetryWorkflow],
+            activities=[*a.all(), a.resume],
+            workflow_runner=UnsandboxedWorkflowRunner(),
+        ):
+            with pytest.raises(WorkflowFailureError):
+                await env.client.execute_workflow(
+                    DatasetPublishWorkflow.run,
+                    request,
+                    id=str(uuid4()),
+                    task_queue=queue,
+                )
+            handle = env.client.get_workflow_handle("dataset-retry-" + request.run_id)
+            await handle.result()
+            history = await handle.fetch_history()
+            assert (
+                sum(
+                    e.event_type == EventType.EVENT_TYPE_TIMER_STARTED
+                    for e in history.events
+                )
+                == 1
+            )
+    assert a.calls == [
+        "prepare",
+        "convert",
+        "curate",
+        "classify",
+        "publish",
+        "mark_failed:dataset_upload_deferred",
+        "resume:" + request.run_id,
+    ]
+
+
+async def test_retained_upload_skips_finished_stages_and_calls_replay() -> None:
+    """A retained run resumes at publish without paying to classify again."""
+    from dataclasses import replace
+
+    a = SuccessfulActivities()
+    request = replace(
+        _workflow_input(),
+        resume={"manifest_digest": "sha256:" + "a" * 64, "task_total": 4, "attempt": 1},
+    )
+    async with (
+        asyncio.timeout(30),
+        await WorkflowEnvironment.start_time_skipping() as env,
+    ):
+        queue = f"resume-{uuid4()}"
+        async with Worker(
+            env.client,
+            task_queue=queue,
+            workflows=[DatasetPublishWorkflow],
+            activities=a.all(),
+        ):
+            result = await env.client.execute_workflow(
+                DatasetPublishWorkflow.run, request, id=str(uuid4()), task_queue=queue
+            )
+    assert result.task_total == 4
+    assert a.calls == ["publish", "verify", "replay", "cleanup"]

@@ -65,6 +65,7 @@ def _fake_job(
         retry_of_job_id=None,
         retry_of_trial_id=None,
         estimated_usd=None,
+        imported_history=None,
         env=[],
     )
 

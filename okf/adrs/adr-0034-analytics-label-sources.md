@@ -78,6 +78,10 @@ derived, follow the existing `ra_judge_metrics.calculate` contract (unique
 binary scored criteria, matched bugs, submitted findings), preserving its
 undefined cases and its distinction between weighted and unweighted recall.
 Show coverage of each measure. Do not require labels from a second judge.
+The board's half rule decides which dimensions are offered and which run groups
+get a bar ("Rules that hide" in `okf/architectures/analyze-board.md`;
+[STA-1218](https://linear.app/standard-environments/issue/STA-1218), 2026-12-22):
+RandomBench drew 0.67 for all 16 model groups from 3 of 362 tasks.
 
 ### Judge metrics: option B
 
@@ -96,8 +100,13 @@ candidate with that reference on the same agent output. Use the run root
 task version and scoring contract. Retained-output references must agree with each
 other, as must local evidence digests; the two namespaces are not compared to each
 other. Distinct agent attempts, unrelated revisions and grades of unknown judge identity are not pairs. The board's `no judge` label does not identify a reference judge.
-Do not pair a judge with itself. Missing, errored or non-finite rewards do not
-supply labels. A grade that counts toward the leaderboard is not necessarily
+Do not pair a judge with itself. A judge configuration is its model and recorded
+effort, whatever route reached it (principal, 2026-11-28; STA-1230).
+`judge_model_identity` reads the provider registry to name a frozen selector's model
+as `<provider>/<slug>` without its route, so a CLI and an API-key route of one model
+at one recorded effort are not paired with each other. Antigravity, OpenRouter,
+CheaperInference and Gradiated judges keep their own prefix, so they stay apart from a direct
+route. Missing, errored or non-finite rewards do not supply labels. A grade that counts toward the leaderboard is not necessarily
 the reference grade.
 
 As in the current judging summary, average repeated usable grades of the same
@@ -159,7 +168,8 @@ publication-time ties). Do not count multiple reports of one attempt as
 multiple attempts; a null assessment supplies no label. The rate is
 `true / (true + false)`; show that denominator and the count of scoped
 attempts without a usable assessment. When the denominator is zero the rate
-is unavailable. Label this model-judged hallucination (invented-claim) rate on
+is unavailable. The half rule decides which run groups get a bar, over their
+scored attempts, and hides the card while none passes (STA-1218). Label this model-judged hallucination (invented-claim) rate on
 analyzed attempts only, not a rate over all agent trials. The 88 ready reports
 in the inventory do not determine its denominator. Analyzed runs may be
 selected for failures and are not a representative sample of the benchmark.

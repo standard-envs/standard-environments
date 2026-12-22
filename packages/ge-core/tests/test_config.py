@@ -13,6 +13,7 @@ from ge_core.config import (
     MeterSettings,
     RetiredLiteLlmGatewaySettings,
     Settings,
+    StorageSettings,
     TemporalSettings,
 )
 from ge_core.gateway_urls import GatewayUrlUserinfoError
@@ -346,3 +347,14 @@ def test_a_prefix_starting_with_the_jwt_marker_is_rejected() -> None:
     with pytest.raises(ValueError, match="api_key_prefix"):
         IdentitySettings(api_key_prefix="eyJ-")
     assert IdentitySettings(api_key_prefix="ge-sk-").api_key_prefix == "ge-sk-"
+
+
+def test_live_workflow_batches_have_a_bucket_of_their_own() -> None:
+    """It follows the project and never the CAS bucket; local files have none."""
+    cloud = {"bucket": "cas", "project": "p", "signing_service_account": "signer"}
+
+    assert (
+        StorageSettings(backend="gcs", **cloud).workflow_traces_bucket
+        == "p-workflow-traces"
+    )
+    assert StorageSettings(backend="local", **cloud).workflow_traces_bucket is None

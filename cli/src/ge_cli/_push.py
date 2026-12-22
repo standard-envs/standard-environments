@@ -17,7 +17,7 @@ from collections import Counter
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass
-from itertools import batched
+from itertools import batched, groupby
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -26,6 +26,8 @@ import httpx
 
 from ge_cli import COMMAND, COMMAND_NAMES
 from ge_cli_core.harbor.publishable_files import collect_publishable_files
+from ge_cli_core.harbor.safe_read import MAX_INGEST_JSON_BYTES, read_confined_bytes
+from ge_cli_core.job_history import history_member, job_trials
 from ge_cli_core.repo_manifest import (
     MANIFEST_NAMES,
     MAX_MANIFEST_BYTES,
@@ -58,6 +60,7 @@ from ge_cli_core.task_layout import (
     SKILL_FILE,
     is_skill_folder,
 )
+from ge_cli_core.task_path import FileTooLarge
 from ge_cli_core.team import linked_path, plugin_sources
 
 #: Where `se auth` keeps the URL and key; `SE_CONFIG_HOME`, or the older
@@ -201,7 +204,9 @@ def _collection_path(path: Path, relative: str, field: str) -> Path:
     return candidate
 
 
-def _collection(path: Path) -> tuple[RepoManifest | None, str]:
+def _collection(
+    path: Path, selected: Path | None = None
+) -> tuple[RepoManifest | None, str]:
     """Select a committed collection when the author declares one."""
     for name in MANIFEST_NAMES:
         manifest = _collection_path(path, name, name)
@@ -214,8 +219,14 @@ def _collection(path: Path) -> tuple[RepoManifest | None, str]:
         except WorkflowManifest:
             continue
         except ManifestInvalid as exc:
+            if selected is not None:
+                continue
             raise PushRefused(f"{name}: {exc}") from exc
         if collection.tasks and collection.tasks.kind == "team-package":
+            if selected is not None and not selected.is_relative_to(
+                path / collection.tasks.root
+            ):
+                continue
             revision = (
                 subprocess.run(
                     ["git", "rev-parse", "--verify", "HEAD"],
@@ -352,6 +363,23 @@ def push_targets(paths: list[Path]) -> dict[Path, Package | None]:
     found: dict[Path, Package | None] = {}
     for path in paths:
         path = path.resolve()
+        repo = next((p for p in (path, *path.parents) if (p / ".git").exists()), None)
+        if repo and repo != path:
+            mapping, revision = _collection(repo, path)
+            if mapping and mapping.tasks and revision:
+                root = _collection_path(repo, mapping.tasks.root, "tasks.root")
+                packages = _packages(repo, root, mapping, revision)
+                if path == root:
+                    found.update(packages)
+                    continue
+                package = (
+                    path.parent
+                    if path.name == "task" and path.parent in packages
+                    else path
+                )
+                if package in packages:
+                    found[package] = packages[package]
+                    continue
         if (path / "task.toml").is_file():
             found[path] = None
             continue
@@ -476,7 +504,11 @@ def publishable_files(root: Path) -> list[Path]:
             )
         if linked_path(root, name):
             raise PushRefused(f"team plugin cannot follow a link: {name}")
-    files = collect_publishable_files(root, extra_dirs=plugins)
+    files = [
+        p
+        for p in collect_publishable_files(root, extra_dirs=plugins)
+        if not p.is_relative_to(root / "jobs")
+    ]
     for path in files:
         if (
             plugins
@@ -716,6 +748,101 @@ def upload(
         # A list the bridge would refuse goes as one packed upload instead.
         return _upload_packed(login, client, task_dir, allow, bundle)
     return upload_files(login, client, task_dir, files, metadata)
+
+
+def history_files(root: Path) -> list[dict[str, Any]]:
+    """List raw Harbor jobs on disk separately from the committed task."""
+    jobs = root / "jobs"
+    if jobs.is_symlink() or not jobs.is_dir():
+        return []
+    files = {
+        path.relative_to(root).as_posix(): path
+        for path in jobs.rglob("*")
+        if not path.is_symlink() and path.is_file()
+    }
+    selected = job_trials(files)
+    grades = set()
+    for job, trials in selected.items():
+        for trial in trials:
+            lock = files.get(f"jobs/{job}/{trial}/lock.json")
+            if lock:
+                try:
+                    doc = json.loads(
+                        read_confined_bytes(
+                            lock, root=root, max_bytes=MAX_INGEST_JSON_BYTES
+                        )
+                    )
+                except (FileTooLarge, ValueError, RecursionError):
+                    continue
+                source = doc.get("source_trial") if isinstance(doc, dict) else None
+                if isinstance(source, dict) and source.get("action") == "regrade":
+                    grades.add(job)
+                    break
+    listed = []
+    for name, path in sorted(files.items()):
+        if not history_member(name, selected):
+            continue
+        with path.open("rb") as stream:
+            digest = hashlib.file_digest(stream, "sha256")
+            stat = os.fstat(stream.fileno())
+        listed.append(
+            {
+                "path": name,
+                "digest": "sha256:" + digest.hexdigest(),
+                "size": stat.st_size,
+                "executable": bool(stat.st_mode & 0o111),
+            }
+        )
+    # Finalize execution jobs before regrades even when sessions split them.
+    return sorted(listed, key=lambda f: f["path"].split("/")[1] in grades)
+
+
+def history_batches(
+    files: list[dict[str, Any]], metadata: dict[str, Any]
+) -> Iterator[list[dict[str, Any]]]:
+    """Split the execution-first inventory between whole jobs."""
+    empty = len(json.dumps({**metadata, "files": []}).encode())
+    batch: list[dict[str, Any]] = []
+    listed = empty
+    entries = 1  # Only jobs/ is shared between distinct jobs.
+    size = 0
+    for job, members in groupby(files, key=lambda file: file["path"].split("/")[1]):
+        group = list(members)
+        # Drop the array brackets. json.dumps separates adjacent items with ", ".
+        length = len(json.dumps(group).encode()) - 2
+        content = sum(f["size"] for f in group)
+        folders = {
+            parent
+            for f in group
+            for parent in Path(f["path"]).parents
+            if len(parent.parts) > 1
+        }
+        count = len(group) + len(folders)
+        if (
+            empty + length > _LIST_BYTES
+            or content > MAX_BUNDLE_DECOMPRESSED_BYTES
+            or count + 1 > MAX_BUNDLE_ENTRIES
+        ):
+            raise PushRefused(
+                f"jobs/{job} exceeds one session ({length + empty} listing bytes, "
+                f"{content} file bytes, {count + 1} entries). Reduce and retry."
+            )
+        if batch and (
+            listed + 2 + length > _LIST_BYTES
+            or size + content > MAX_BUNDLE_DECOMPRESSED_BYTES
+            or entries + count > MAX_BUNDLE_ENTRIES
+        ):
+            yield batch
+            batch = []
+            size = 0
+            listed = empty
+            entries = 1
+        entries += count
+        listed += length + (2 if batch else 0)
+        size += content
+        batch.extend(group)
+    if batch:
+        yield batch
 
 
 def upload_files(

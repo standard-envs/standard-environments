@@ -201,6 +201,6 @@ re-chained onto `main`'s post-PR-4085 head `2af575335cb5` above
 - No backfill DML runs inside the migration, so upgrade holds only brief metadata locks under
   `env.py`'s `bound_lock_waits` (2 s `lock_timeout`).
 - Pre-existing historical drift in `campaign_viewers` remains until Slice B repair runs in
-  production and replicates to Zero, so `campaign-board.tsx` keeps its empty-viewer REST fallback
-  until Slice C.
+  production and replicates to Zero. Slice C trusts a complete empty viewer list, so it must not
+  merge until the production repair and a zero-difference audit are complete.
 - No timers, caps, polling, or Zero publication changes are added.

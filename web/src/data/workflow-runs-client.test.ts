@@ -1,0 +1,203 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import { DatasetRequestError } from "@/data/dataset-client";
+import { liveSubject } from "@/lib/live-events";
+
+import { apiUrl } from "./test-support";
+import {
+  fetchWorkflowRun,
+  safeSourceUrl,
+  streamWorkflowSession,
+  WorkflowStreamError,
+  type WorkflowSessionStreamEvent,
+} from "./workflow-runs-client";
+import {
+  LEAD_SESSION_ID,
+  makeRun,
+  makeSession,
+  makeStep,
+  openableSse,
+  RUN_ID,
+  sseFrame,
+  WORKFLOW_ID,
+} from "./workflow-runs.test-support";
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe("workflow run client", () => {
+  it("parses a contract-shaped run response and builds the trace_run subject", async () => {
+    const run = makeRun({
+      sessions: [
+        makeSession({
+          parent_session_id: null,
+          parent_cli_session_id: "cli-missing-parent",
+        }),
+      ],
+    });
+    const fetchMock = vi.fn(async () => Response.json(run, { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    const parsed = await fetchWorkflowRun(WORKFLOW_ID, RUN_ID);
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      apiUrl(`/workflows/${WORKFLOW_ID}/runs/${RUN_ID}`),
+      { method: "GET", signal: undefined },
+    );
+    expect(parsed).toEqual(run);
+    expect(liveSubject.traceRun(RUN_ID)).toBe(`trace_run:${RUN_ID}`);
+    expect(liveSubject.traceRun(null)).toBeNull();
+  });
+
+  it("throws DatasetRequestError(404) when a run is missing or unauthorized", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => Response.json({ detail: "Not found" }, { status: 404 })),
+    );
+
+    await expect(fetchWorkflowRun(WORKFLOW_ID, RUN_ID)).rejects.toEqual(
+      expect.objectContaining({
+        name: "DatasetRequestError",
+        status: 404,
+      }),
+    );
+    await expect(fetchWorkflowRun(WORKFLOW_ID, RUN_ID)).rejects.toBeInstanceOf(
+      DatasetRequestError,
+    );
+  });
+
+  it("rejects malformed run payloads", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => Response.json({ run_id: RUN_ID }, { status: 200 })),
+    );
+
+    await expect(fetchWorkflowRun(WORKFLOW_ID, RUN_ID)).rejects.toThrow();
+  });
+
+  it("allows only http and https source URLs", () => {
+    expect(safeSourceUrl("https://example.com/run")).toBe("https://example.com/run");
+    expect(safeSourceUrl("http://localhost:3000/run")).toBe("http://localhost:3000/run");
+    expect(safeSourceUrl("javascript:alert(1)")).toBeNull();
+    expect(safeSourceUrl("data:text/html,hi")).toBeNull();
+    expect(safeSourceUrl("not-a-url")).toBeNull();
+    expect(safeSourceUrl(null)).toBeNull();
+  });
+});
+
+describe("streamWorkflowSession", () => {
+  it("sends Last-Event-ID, emits state/step, ignores reset, and stays open after end", async () => {
+    const sse = openableSse();
+    const fetchMock = vi.fn(async () => sse.response);
+    vi.stubGlobal("fetch", fetchMock);
+
+    const events: WorkflowSessionStreamEvent[] = [];
+    const streaming = streamWorkflowSession(
+      WORKFLOW_ID,
+      LEAD_SESSION_ID,
+      (event) => {
+        events.push(event);
+      },
+      undefined,
+      1,
+    );
+
+    const endedSession = makeSession({ ended_at: "2026-12-22T00:05:00Z", step_count: 3 });
+    sse.push(sseFrame("state", endedSession));
+    sse.push(sseFrame("reset", {}));
+    sse.push(sseFrame("restarted", {}));
+    sse.push(sseFrame("step", makeStep(2, "late step after end"), 2));
+
+    await vi.waitFor(() => expect(events).toHaveLength(2));
+    expect(fetchMock).toHaveBeenCalledWith(
+      apiUrl(`/workflows/${WORKFLOW_ID}/sessions/${LEAD_SESSION_ID}/stream`),
+      {
+        method: "GET",
+        headers: { Accept: "text/event-stream", "Last-Event-ID": "1" },
+        signal: undefined,
+      },
+    );
+    expect(events[0]).toEqual({ type: "state", data: endedSession });
+    expect(events[1]).toEqual({
+      type: "step",
+      id: 2,
+      data: makeStep(2, "late step after end"),
+    });
+
+    // Closing without error is treated as a retryable disconnect.
+    sse.close();
+    await expect(streaming).rejects.toMatchObject({
+      name: "WorkflowStreamError",
+      retryable: true,
+    });
+  });
+
+  it("classifies 503 as retryable and 404/403 as non-retryable", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 503 })));
+    await expect(
+      streamWorkflowSession(WORKFLOW_ID, LEAD_SESSION_ID, () => undefined),
+    ).rejects.toMatchObject({
+      status: 503,
+      retryable: true,
+    });
+
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 404 })));
+    await expect(
+      streamWorkflowSession(WORKFLOW_ID, LEAD_SESSION_ID, () => undefined),
+    ).rejects.toBeInstanceOf(WorkflowStreamError);
+    await expect(
+      streamWorkflowSession(WORKFLOW_ID, LEAD_SESSION_ID, () => undefined),
+    ).rejects.toMatchObject({
+      status: 404,
+      retryable: false,
+    });
+
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 403 })));
+    await expect(
+      streamWorkflowSession(WORKFLOW_ID, LEAD_SESSION_ID, () => undefined),
+    ).rejects.toMatchObject({
+      status: 403,
+      retryable: false,
+    });
+  });
+
+  it("rejects out-of-order step ids as a non-retryable protocol error", async () => {
+    const sse = openableSse();
+    vi.stubGlobal("fetch", vi.fn(async () => sse.response));
+    const streaming = streamWorkflowSession(
+      WORKFLOW_ID,
+      LEAD_SESSION_ID,
+      () => undefined,
+      undefined,
+      3,
+    );
+    sse.push(sseFrame("step", makeStep(2, "stale"), 2));
+
+    await expect(streaming).rejects.toMatchObject({
+      name: "WorkflowStreamError",
+      retryable: false,
+    });
+  });
+
+  it("propagates consumer callback errors instead of masking them as protocol errors", async () => {
+    const sse = openableSse();
+    const boom = new TypeError("consumer failed");
+    vi.stubGlobal("fetch", vi.fn(async () => sse.response));
+
+    const streaming = streamWorkflowSession(WORKFLOW_ID, LEAD_SESSION_ID, () => {
+      throw boom;
+    });
+    sse.push(sseFrame("state", makeSession()));
+
+    await expect(streaming).rejects.toBe(boom);
+  });
+
+  it("produces strictly increasing timestamps across multi-digit step ids in makeStep", () => {
+    const t9 = Date.parse(makeStep(9, "nine").timestamp!);
+    const t10 = Date.parse(makeStep(10, "ten").timestamp!);
+    const t11 = Date.parse(makeStep(11, "eleven").timestamp!);
+    expect(t9).toBeLessThan(t10);
+    expect(t10).toBeLessThan(t11);
+  });
+});

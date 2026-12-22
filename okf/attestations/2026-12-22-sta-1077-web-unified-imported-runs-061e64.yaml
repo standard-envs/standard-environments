@@ -1,0 +1,168 @@
+- note: "okf/adrs/adr-0049-leaderboard-first-read.md"
+  by: "claude/sta-1077-web-unified-imported-runs"
+  at: "2026-12-22T06:14:38.106084Z"
+  kind: reread
+  status: pass
+  method: "Read the whole ADR. Checked Run scores and Imported task history against useScoreReadEnabled, its one caller in custom-benchmarks-hooks.ts and task-graded-runs.tsx. Not re-verified: the leaderboard, summary and Analyze sections against their code."
+  details: "The task expansion no longer reads imported history separately, so it no longer uses this wait."
+- note: "okf/architectures/live-events.md"
+  by: "claude/sta-1077-web-unified-imported-runs"
+  at: "2026-12-22T06:14:40.613340Z"
+  kind: reread
+  status: pass
+  method: "Read only the Run scores wait paragraph and the one before it, against useScoreReadEnabled and task-graded-runs.tsx. Not read: the rest of the note."
+  details: "Drops the imported history read from the wait."
+- note: "okf/architectures/rest-inventory.md"
+  by: "claude/sta-1077-web-unified-imported-runs"
+  at: "2026-12-22T06:14:43.141950Z"
+  kind: reread
+  status: pass
+  method: "Read lines 60-110 and the kind rules at line 32, against the regenerated web/rest-inventory.json row for GET /runs/imported/{task_id}. Not read: the rest of the note."
+  details: "The route has no web caller and is an api-read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1077-web-unified-imported-runs"
+  at: "2026-12-22T06:14:45.802426Z"
+  kind: reread
+  status: pass
+  method: "Read only the Tasks view and inline history paragraphs, the graded_trial_count paragraphs and Imported attempts, against task-graded-runs.tsx, completed-runs-table.tsx, run-family-totals.ts, runs-client.ts, run-link.ts, imported_runs.py and run_totals.py. Not read: the rest of the note."
+  details: "Says when a task opens, how import rows group and total in the web app, and that the web app no longer calls the history route."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-1077-web-unified-imported-runs"
+  at: "2026-12-22T06:14:48.365378Z"
+  kind: reread
+  status: pass
+  method: "Read only the member Runs cell bullet and Private job history, against custom-benchmark-detail.tsx, benchmark-detail.tsx, completed-runs-table.tsx, runs-table.tsx, imported-run.tsx, run-family-totals.ts and runs-client.ts. Not read: the rest of the note."
+  details: "Imports are ordinary rows of both tables; describes version, grade, chip, cost, grouping and the REST-only limit."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-1077-web-unified-imported-runs"
+  at: "2026-12-22T06:14:50.891574Z"
+  kind: reread
+  status: pass
+  method: "Read only the paragraph on expanding results inside a benchmark, against benchmark-detail.tsx and opensGradedRuns. Not read: the rest of the note."
+  details: "A task with a listed run opens even with no graded trial."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-1077-web-unified-imported-runs"
+  at: "2026-12-22T06:14:53.530649Z"
+  kind: reread
+  status: pass
+  method: "Read only the Imported runs paragraph, against runFromZeroRow and familyTotals. Also searched the note for useScoreReadEnabled and imported history: no match. Not read: the rest of the note."
+  details: "No text change; the web app now reads the imported object this paragraph describes."
+- note: "okf/adrs/adr-0052-analyze-card-choices.md"
+  by: "claude/sta-1077-web-unified-imported-runs"
+  at: "2026-12-22T06:14:56.133210Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for imported history, imported attempt, imported run, import-history, runs/imported, graded_trial_count, useScoreReadEnabled, graded runs, runs-row-updates and History button. No match. Not read: the note."
+  details: "Named because a file or note it depends on changed."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/sta-1077-web-unified-imported-runs"
+  at: "2026-12-22T06:14:56.133210Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for imported history, imported attempt, imported run, import-history, runs/imported, graded_trial_count, useScoreReadEnabled, graded runs, runs-row-updates and History button. No match. Not read: the note."
+  details: "Named because a file or note it depends on changed."
+- note: "okf/adrs/adr-0033-hand-written-llms-txt.md"
+  by: "claude/sta-1077-web-unified-imported-runs"
+  at: "2026-12-22T06:14:56.133210Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for imported history, imported attempt, imported run, import-history, runs/imported, graded_trial_count, useScoreReadEnabled, graded runs, runs-row-updates and History button. No match. Not read: the note."
+  details: "Named because a file or note it depends on changed."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-1077-web-unified-imported-runs"
+  at: "2026-12-22T06:14:56.133210Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for imported history, imported attempt, imported run, import-history, runs/imported, graded_trial_count, useScoreReadEnabled, graded runs, runs-row-updates and History button. No match. Not read: the note."
+  details: "Named because a file or note it depends on changed."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/sta-1077-web-unified-imported-runs"
+  at: "2026-12-22T06:14:56.133210Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for imported history, imported attempt, imported run, import-history, runs/imported, graded_trial_count, useScoreReadEnabled, graded runs, runs-row-updates and History button. No match. Not read: the note."
+  details: "Named because a file or note it depends on changed."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1077-web-unified-imported-runs"
+  at: "2026-12-22T06:14:56.133210Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for imported history, imported attempt, imported run, import-history, runs/imported, graded_trial_count, useScoreReadEnabled, graded runs, runs-row-updates and History button. No match. Not read: the note."
+  details: "Named because a file or note it depends on changed."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/sta-1077-web-unified-imported-runs"
+  at: "2026-12-22T06:14:56.133210Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for imported history, imported attempt, imported run, import-history, runs/imported, graded_trial_count, useScoreReadEnabled, graded runs, runs-row-updates and History button. No match. Not read: the note."
+  details: "Named because a file or note it depends on changed."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "claude/sta-1077-web-unified-imported-runs"
+  at: "2026-12-22T06:14:56.133210Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for imported history, imported attempt, imported run, import-history, runs/imported, graded_trial_count, useScoreReadEnabled, graded runs, runs-row-updates and History button. No match. Not read: the note."
+  details: "Named because a file or note it depends on changed."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-1077-web-unified-imported-runs"
+  at: "2026-12-22T06:23:43.416461Z"
+  kind: reread
+  status: pass
+  method: "Reread only Private job history after the review fix, its Grade line against the reward cells in completed-runs-table.tsx and runs-table.tsx and the page in a browser. Not read: the rest of the note."
+  details: "Both tables show error for a failed import."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1077-web-unified-imported-runs"
+  at: "2026-12-22T07:10:51.070448Z"
+  kind: reread
+  status: pass
+  method: "Read only the last paragraph of Imported attempts, against importedComparison in runs-client.ts, scored_import in imported_runs.py, outcome_class and void_trial in trial_policy.py, _status in cli_run_import.py, comparable in task_history.py, and the effective exception type and _ingest_rewards in results.py. Not read: the rest of the note."
+  details: "Says why the web app needs no outcome_class to tell which imports count."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1077-web-unified-imported-runs"
+  at: "2026-12-22T07:16:00.685853Z"
+  kind: reread
+  status: pass
+  method: "After rebasing on STA-1070, read only the common reader paragraph and the last paragraph of Imported attempts, against runFromWire in runs-client.ts and the version cell in completed-runs-table.tsx. Not read: the rest of the note."
+  details: "A missing version shows the execution digest, or Version unknown when none was recorded."
+- note: "okf/adrs/adr-0049-leaderboard-first-read.md"
+  by: "claude/sta-1077-web-unified-imported-runs"
+  at: "2026-12-22T07:16:03.271619Z"
+  kind: reread
+  status: pass
+  method: "Read only Imported task history, against opensGradedRuns and GradedRunsToggle in task-graded-runs.tsx. Not read: the rest of the note."
+  details: "Joins STA-1070's rule for zero and unknown counts with the removal of the history read."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-1077-web-unified-imported-runs"
+  at: "2026-12-22T07:16:05.850285Z"
+  kind: reread
+  status: pass
+  method: "Read only the member Runs cell bullet and Private job history, against opensGradedRuns and GradedRunsToggle, pageGradedTaskIds in benchmark-detail.tsx, bulk opening in custom-benchmark-detail.tsx and the version cell in completed-runs-table.tsx. The selected-tasks condition is kept from STA-1070 and was not traced. Not read: the rest of the note."
+  details: "Unknown counts with runs open, and an import with no digest shows Version unknown."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1077-web-unified-imported-runs"
+  at: "2026-12-22T07:16:08.431141Z"
+  kind: reread
+  status: pass
+  method: "Read only the sentence on imported grades in the Custom benchmarks and repository guides, against those two guide paragraphs. Not read: the rest of the note."
+  details: "The guides now say an owner's imports sit in the task's graded runs and the Runs list."
+- note: "okf/adrs/adr-0076-private-job-history.md"
+  by: "agent1/sta-1077-web-unified-imported-runs"
+  at: "2026-12-22T07:57:32.228591Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note. Checked only the RunRead.imported paragraph and its new trial summary sentence, against imported_run_read in imported_runs.py, read_trial_summaries in runs.py and RunTrialSummaryRead in schemas.py. The other claims were not checked against code."
+  details: "A trial summary carries the import's record too."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent1/sta-1077-web-unified-imported-runs"
+  at: "2026-12-22T07:57:34.836565Z"
+  kind: reread
+  status: pass
+  method: "Read only the trial-summaries paragraph (lines 1776-1791), its new imported sentence against read_trial_summaries in runs.py. The batching and cancelling claims were not checked. Not read: the rest of the note."
+  details: "Trial summaries carry imported."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "agent1/sta-1077-web-unified-imported-runs"
+  at: "2026-12-22T07:57:37.455336Z"
+  kind: reread
+  status: pass
+  method: "Read only Private job history (lines 2636-2662), its last paragraph against the group row in completed-runs-table.tsx, importedFromWire in runs-client.ts and read_trial_summaries in runs.py. Not read: the rest of the note."
+  details: "The REST-only limit is gone: a group's best attempt shows its points and spend from its trial summary."

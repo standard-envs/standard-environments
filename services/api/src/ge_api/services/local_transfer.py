@@ -94,10 +94,11 @@ async def record_upload(
     *,
     upload_id: UUID | None = None,
     organization_id: UUID | None | _Unset = _UNSET,
-) -> None:
-    """Record accepted ingress at zero cost in the upload transaction."""
+) -> bool:
+    """Record accepted ingress at zero cost in the upload transaction; False when
+    there was nothing to record or the database failed, which is logged, not raised."""
     if not n_bytes:
-        return
+        return False
     feature, subject_kind = transfer.value
     await session.flush()
     try:
@@ -126,3 +127,5 @@ async def record_upload(
         logger.warning(
             "Transfer metering failed for %s %s", feature, subject_id, exc_info=True
         )
+        return False
+    return True

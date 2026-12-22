@@ -1,0 +1,105 @@
+- note: "okf/architectures/campaigns.md"
+  by: "agent9/sta-1138-workflow-api-key"
+  at: "2026-12-22T02:31:09.275490Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these notes for api_keys, apiKeys, workflow_id, settings-api-keys and api-keys-hooks and read matching lines; rest of each note not read."
+  details: "STA-1138 added optional workflow_id on api_keys, ApiKeyCreate, ApiKeyRead, Zero api_keys publication, and one sentence in settings-api-keys.json (no new routes); none of these notes describes api_keys workflow mapping."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "agent9/sta-1138-workflow-api-key"
+  at: "2026-12-22T02:31:09.275490Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these notes for api_keys, apiKeys, workflow_id, settings-api-keys and api-keys-hooks and read matching lines; rest of each note not read."
+  details: "STA-1138 added optional workflow_id on api_keys, ApiKeyCreate, ApiKeyRead, Zero api_keys publication, and one sentence in settings-api-keys.json (no new routes); none of these notes describes api_keys workflow mapping."
+- note: "okf/architectures/rest-inventory.md"
+  by: "agent9/sta-1138-workflow-api-key"
+  at: "2026-12-22T02:31:09.275490Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these notes for api_keys, apiKeys, workflow_id, settings-api-keys and api-keys-hooks and read matching lines; rest of each note not read."
+  details: "STA-1138 added optional workflow_id on api_keys, ApiKeyCreate, ApiKeyRead, Zero api_keys publication, and one sentence in settings-api-keys.json (no new routes); none of these notes describes api_keys workflow mapping."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent9/sta-1138-workflow-api-key"
+  at: "2026-12-22T02:31:09.275490Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these notes for api_keys, apiKeys, workflow_id, settings-api-keys and api-keys-hooks and read matching lines; rest of each note not read."
+  details: "STA-1138 added optional workflow_id on api_keys, ApiKeyCreate, ApiKeyRead, Zero api_keys publication, and one sentence in settings-api-keys.json (no new routes); none of these notes describes api_keys workflow mapping."
+- note: "okf/architectures/run-submission.md"
+  by: "agent9/sta-1138-workflow-api-key"
+  at: "2026-12-22T02:31:09.275490Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these notes for api_keys, apiKeys, workflow_id, settings-api-keys and api-keys-hooks and read matching lines; rest of each note not read."
+  details: "STA-1138 added optional workflow_id on api_keys, ApiKeyCreate, ApiKeyRead, Zero api_keys publication, and one sentence in settings-api-keys.json (no new routes); none of these notes describes api_keys workflow mapping."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "agent9/sta-1138-workflow-api-key"
+  at: "2026-12-22T02:31:09.275490Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these notes for api_keys, apiKeys, workflow_id, settings-api-keys and api-keys-hooks and read matching lines; rest of each note not read."
+  details: "STA-1138 added optional workflow_id on api_keys, ApiKeyCreate, ApiKeyRead, Zero api_keys publication, and one sentence in settings-api-keys.json (no new routes); none of these notes describes api_keys workflow mapping."
+- note: "okf/schemas/agent-roster.md"
+  by: "agent9/sta-1138-workflow-api-key"
+  at: "2026-12-22T02:31:09.275490Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these notes for api_keys, apiKeys, workflow_id, settings-api-keys and api-keys-hooks and read matching lines; rest of each note not read."
+  details: "STA-1138 added optional workflow_id on api_keys, ApiKeyCreate, ApiKeyRead, Zero api_keys publication, and one sentence in settings-api-keys.json (no new routes); none of these notes describes api_keys workflow mapping."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent9/sta-1138-workflow-api-key"
+  at: "2026-12-22T02:31:09.275490Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these notes for api_keys, apiKeys, workflow_id, settings-api-keys and api-keys-hooks and read matching lines; rest of each note not read."
+  details: "STA-1138 added optional workflow_id on api_keys, ApiKeyCreate, ApiKeyRead, Zero api_keys publication, and one sentence in settings-api-keys.json (no new routes); none of these notes describes api_keys workflow mapping."
+- note: "okf/adrs/adr-0032-gateway-call-record-deletion-status.md"
+  by: "agent9/sta-1138-workflow-api-key"
+  at: "2026-12-22T02:31:09.275490Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched these notes for api_keys, apiKeys, workflow_id, settings-api-keys and api-keys-hooks and read matching lines; rest of each note not read."
+  details: "STA-1138 added optional workflow_id on api_keys, ApiKeyCreate, ApiKeyRead, Zero api_keys publication, and one sentence in settings-api-keys.json (no new routes); none of these notes describes api_keys workflow mapping."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "agent9/sta-1138-workflow-api-key"
+  at: "2026-12-22T02:31:11.737843Z"
+  kind: reread
+  status: pass
+  method: "Read decision 8 (lines 123-131) of adr-0013-self-service-api-keys.md against services/api/src/ge_api/services/api_keys.py, routers/settings.py, schemas.py, services/zero/src/schema.ts, and test_api_key_workflows.py; earlier decisions 1-7 not re-read."
+  details: "Added decision 8 for optional workflow_id on POST /settings/api-keys, ON DELETE SET NULL, ApiKeyRead.workflow_id, and Zero api_keys publication."
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "agent9/sta-1138-workflow-api-key"
+  at: "2026-12-22T02:31:14.204779Z"
+  kind: reread
+  status: pass
+  method: "Read adr-0079-live-agent-tracing.md in full (lines 1-192) against plans/issues/PLAN.md, plans/contract.md (sections 1-13), and STA-1138 implementation (identity.py, api_keys.py, settings.py, schemas.py, zero/src/schema.ts, migration 20261222_api_key_workflow_id.py)."
+  details: "New ADR-0079 recording the decided live agent tracing architecture and the STA-1138 workflow_id key mapping implemented in this PR."
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "agent6/sta-1138-workflow-api-key"
+  at: "2026-12-22T03:26:43.095636Z"
+  kind: reread
+  status: pass
+  method: "Read the listing paragraph in ADR-0079 and decision 8 in ADR-0013 against Zero api_keys schema/query and the API live-key predicate/list route; other ADR sections were not reread."
+  details: "Clarified that Zero publishes owner rows including revoked and expired keys, while GET /settings/api-keys returns the live subset."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "agent6/sta-1138-workflow-api-key"
+  at: "2026-12-22T03:26:43.095636Z"
+  kind: reread
+  status: pass
+  method: "Read the listing paragraph in ADR-0079 and decision 8 in ADR-0013 against Zero api_keys schema/query and the API live-key predicate/list route; other ADR sections were not reread."
+  details: "Clarified that Zero publishes owner rows including revoked and expired keys, while GET /settings/api-keys returns the live subset."
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "agent6/sta-1138-workflow-api-key"
+  at: "2026-12-22T03:29:27.049765Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0079 lines 180-190 and ADR-0013 decision 8 lines 123-137 against services/zero/src/queries.ts:809-812, schema.ts:90-95, and services/api/src/ge_api/services/api_keys.py:93-98, 240-255; other ADR sections were not reread."
+  details: "Clarified Zero owner-row publication and the exact live-key predicate used by GET /settings/api-keys."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "agent6/sta-1138-workflow-api-key"
+  at: "2026-12-22T03:29:27.049765Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0079 lines 180-190 and ADR-0013 decision 8 lines 123-137 against services/zero/src/queries.ts:809-812, schema.ts:90-95, and services/api/src/ge_api/services/api_keys.py:93-98, 240-255; other ADR sections were not reread."
+  details: "Clarified Zero owner-row publication and the exact live-key predicate used by GET /settings/api-keys."

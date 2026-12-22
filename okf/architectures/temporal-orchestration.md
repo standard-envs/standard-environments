@@ -280,6 +280,21 @@ on the existing `ge-dev-temporal` VM, with short-lived controller impersonation
 from the VM's metadata identity. Macs serve local development only; production
 services, credentials and release automation must work with every Mac offline.
 Dataset publish and replay use the predecessor decision stored on the run row. The `GE_API_DATASET_REUSE_PREDECESSOR` setting (default off; beast's worker env template sets it on) lets the worker skip local reads and snapshots for carried objects. The publisher checks the complete CAS inventory and verifies carried SHA-256 before committing, issuing a replay receipt or updating only license fields. Cold GCS generations and local objects are streamed outside publication locks. A live GCS generation with a verified proof needs only metadata at this gate.
+
+A registered GCS publisher checks live generations for the same manifest
+independently of predecessor selection. App-bearing manifests repeat full
+tree validation and can skip verified transfers. After exhausting local
+transport retries or encountering a busy lease, the activity raises
+`dataset_upload_deferred`. Patched workflows end this attempt and start
+`DatasetRetryWorkflow` with parent close policy ABANDON. Its timer calls
+`dataset_resume_upload` under [ADR-0078](../adrs/adr-0078-dataset-recovery.md).
+Older histories retain the original activity retry policy. Missing objects at final verification use the
+same deferral. After a lost acknowledgement, a publish retry checks admission,
+taxonomy and administrator access and returns the committed run link with
+a matching receipt. Mandatory replay still runs independently.
+See [ADR-0077](../adrs/adr-0077-dataset-publication-commit.md).
+See [ADR-0076](../adrs/adr-0076-independent-dataset-transfers.md).
+
 The catalog worker refuses private signing configuration.
 `CatalogSyncWorkflow`, `McpCatalogSyncWorkflow` and `ImageLivenessWorkflow` run
 the catalogue and submit-time registry work where beast's disk is mounted, so the API never
@@ -295,7 +310,7 @@ The activity has three attempts and a 45-minute overall ceiling. Each attempt ha
 Its generation-fenced build slot remains global across controllers. Daily cost
 ceilings are opt-in through [builder configuration](../../infra/beast/runner-publications.md#build-admission-and-aggregate-limits); retry attempts are not a daily quota.
 
-Local jobs and dataset workflows remain on the local Temporal server. When
+In local development, jobs and dataset workflows stay on the local Temporal server. When
 `GE_RUNNER_PUBLICATION__TEMPORAL` is set, runner preparation requests, exact build
 results and retained receipt queries use that separate production connection.
 No Mac signer is needed. Without the override, production uses its existing
@@ -477,6 +492,14 @@ producer and connection lifecycle are described in [Live events](live-events.md)
 | `ge-finish.<deployment>` | `job_terminalize` for `shared` lanes, and no workflow | the `finish-worker` container on the main VM, or any process serving `finish` |
 | `ge-dataset-publish` | dataset workflows, image publication, MCP catalogue sync and retained signed receipt storage | catalog worker, without a private signing key |
 | `ge-runner-images` | runner-image workflow and signing build activity | dedicated trusted runner-build worker |
+
+In production, Beast serves `ge-dataset-publish` on hosted Temporal.
+When a registered upload defers, `DatasetRetryWorkflow` waits on a durable
+timer under `dataset-retry-{run_id}`. The parent can close and the worker
+can take a release during that wait. The timer calls `dataset_resume_upload`.
+Manual resume and the timer share the [same successor](../adrs/adr-0078-dataset-recovery.md).
+The [operator checklist](../runbooks/main-vm.md#follow-a-dataset-publication)
+explains when to wait, resume or cancel.
 
 An application can append activities to each served scope through
 `WorkerRegistration.queues`. Each `QueueRegistration` can also add workflow classes

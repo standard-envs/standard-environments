@@ -8,7 +8,7 @@ from enum import StrEnum
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
-from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ge_api.db.base import Base, StrEnumText, created_at, digest_check
@@ -56,6 +56,12 @@ class UploadSession(Base):
     )
     #: The `org/name` the client says it pushes; it only narrows the skipped files.
     task_name: Mapped[str | None] = mapped_column(sa.Text)
+    #: Existing private task receiving a separate history upload.
+    history_task_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
+    #: Trial counts returned by repeat finalization.
+    history_summary: Mapped[dict[str, int] | None] = mapped_column(
+        JSONB(none_as_null=True)
+    )
     #: Target trace folder name for `kind='trace_group'` (owner get-or-create).
     folder_name: Mapped[str | None] = mapped_column(sa.Text)
     #: Existing owned trace folder id for `kind='trace_group'` (owner-only).

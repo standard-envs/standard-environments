@@ -35,6 +35,7 @@ from ge_cli_core.models.platform_gateway_providers import (
     gateway_provider_for_model,
     is_platform_gateway_model,
 )
+from ge_cli_core.team import TEAM_HARNESS, team_digest
 from ge_core.bundle import materialised_skill_parts
 from ge_core.harbor.compaction import CompactionSetting
 from ge_core.harbor.continuation import (
@@ -161,6 +162,10 @@ _SOURCE_BUILD_IMPORT = "ge_core.harbor.source_environment:SourceDockerEnvironmen
 _PINNED_IMPORT = "ge_core.harbor.pinned_environment:PinnedDockerEnvironment"
 _GUARDED_IMPORT = "ge_core.harbor.guarded_environment:GuardedDockerEnvironment"
 _DOCKER_IMPORTS = frozenset({_SOURCE_BUILD_IMPORT, _PINNED_IMPORT, _GUARDED_IMPORT})
+# Review (PR 4320): ADR-0063 team-harness uses team_harness.harbor with no kwargs;
+# legacy Bespoke team-agent (GeTeamEnvironment/multi_agent_harness) stays separate.
+_TEAM_AGENT_IMPORT = "team_harness.harbor:TeamAgent"
+_TEAM_ENVIRONMENT_IMPORT = "team_harness.harbor:TeamEnvironment"
 #: The runner's Docker SSH request: `stream` in Harbor 0.25, `enable_ssh` in 0.28.
 _DOCKER_STREAM_KWARGS = (
     {"stream": False, "requested_docker_stream": False},
@@ -363,7 +368,7 @@ def judge_identity(env: Mapping[str, str]) -> dict[str, str]:
     }
 
 
-def _judge_model(backend: object, model: object) -> object:
+def judge_model_identity(backend: object, model: object) -> object:
     """A judge's model as `<provider>/<slug>`: a CLI's model, or what a routed or
     saved-key selector names after its route prefix; else its backend and model."""
     provider = (
@@ -400,7 +405,7 @@ def _judge_key(judge: Mapping[str, object]) -> tuple[object, object]:
         # Runs before 2026-11-10 named no judge level; every launch since fills one.
         named = {"REWARDKIT_JUDGE": str(backend), "REWARDKIT_MODEL": model}
         effort = (with_default_judge_effort(named) or {}).get(selector, effort)
-    return _judge_model(backend, model), effort
+    return judge_model_identity(backend, model), effort
 
 
 def same_judge(env: Mapping[str, str], recorded: object) -> bool:
@@ -651,14 +656,30 @@ def _pinned_kwargs(kwargs: object) -> bool:
     return True
 
 
-def _safe_environment(value: object) -> dict[str, object] | None:
-    """Project default or runner-owned Docker environment controls."""
+def _safe_environment(
+    value: object, *, allow_team: bool = False
+) -> dict[str, object] | None:
+    """Project default or runner-owned Docker/Team environment controls."""
     if not isinstance(value, Mapping):
         return None
     environment = value
     if any(not isinstance(name, str) for name in environment):
         return None
     import_path = environment.get("import_path")
+    if allow_team and import_path == _TEAM_ENVIRONMENT_IMPORT:
+        skip = {"type", "import_path", "kwargs"}
+        env_def = {
+            n: d for n, d in _ENVIRONMENT_CONTROL_DEFAULTS.items() if n not in skip
+        }
+        env_ctl = {n: v for n, v in environment.items() if n not in skip}
+        if (
+            environment.get("type") not in (None, "docker", "team")
+            or not _uses_only_defaults(env_ctl, env_def)
+            or type(environment.get("kwargs", {})) is not dict
+            or bool(environment.get("kwargs"))
+        ):
+            return None
+        return {"type": "team", "source_build": False}
     source_build = import_path == _SOURCE_BUILD_IMPORT
     pinned = import_path == _PINNED_IMPORT
     if import_path is not None and (
@@ -932,7 +953,9 @@ def _safe_options(
         ):
             return None
     config = _without_runner_hosts(harness, config, routed=agent_routed)
-    environment_identity = _safe_environment(config.get("environment", {}))
+    environment_identity = _safe_environment(
+        config.get("environment", {}), allow_team=(harness == TEAM_HARNESS)
+    )
     if environment_identity is None:
         return None
     agent_channel: GatewayChannel | None = None
@@ -1011,9 +1034,15 @@ def _safe_options(
     ):
         return None
     for name, default in _AGENT_CONTROL_DEFAULTS.items():
-        # `_skill_overlay` turns skills into identity, so they skip this check.
+        # `_skill_overlay` turns skills into identity; team-harness permits TeamAgent.
         if name in agent and name != "skills":
             value = agent[name]
+            if (
+                harness == TEAM_HARNESS
+                and name == "import_path"
+                and value == _TEAM_AGENT_IMPORT
+            ):
+                continue
             if type(value) is not type(default) or value != default:
                 return None
     compaction = _expected_compaction(
@@ -1041,6 +1070,10 @@ def _safe_options(
         own_env=compaction_env,
     ):
         return None
+    if harness == TEAM_HARNESS:
+        if requested_model is not None or type(kwargs) is not dict or bool(kwargs):
+            return None
+        return {}, environment_identity, False
     if "kwargs" not in agent and not compaction_kwargs:
         return {}, environment_identity, compacted
     try:
@@ -1332,6 +1365,75 @@ def _record_only[**P](
     return record
 
 
+def _safe_team_text(value: object, *, max_len: int = 256) -> str | None:
+    """Return stripped, bounded non-empty text free of redaction markers."""
+    cleaned = value.strip() if isinstance(value, str) else ""
+    if not cleaned or len(cleaned) > max_len or _REDACTED_VALUE.search(cleaned):
+        return None
+    return cleaned
+
+
+def _normalize_team_seats(raw: object) -> dict[str, dict[str, object]] | None:
+    """Normalize a trusted team seat map into deterministic public-safe records."""
+    if not isinstance(raw, Mapping) or not raw:
+        return None
+    seats: dict[str, dict[str, object]] = {}
+    for raw_name in sorted(raw):
+        seat_name = _safe_team_text(raw_name, max_len=128)
+        entry = raw[raw_name]
+        if seat_name is None or seat_name in seats or not isinstance(entry, Mapping):
+            return None
+        cli = _safe_team_text(entry.get("cli"), max_len=128)
+        if cli is None:
+            return None
+        scripted = entry.get("is_scripted") is True or cli == "script"
+        raw_m, raw_v = entry.get("model"), entry.get("harness_version")
+        raw_r = next(
+            (
+                entry[k]
+                for k in ("reasoning", "effort", "reasoning_effort")
+                if entry.get(k) is not None
+            ),
+            None,
+        )
+        model = _safe_team_text(raw_m) if raw_m is not None else None
+        reasoning = _safe_team_text(raw_r, max_len=128) if raw_r is not None else None
+        ver = _safe_team_text(raw_v, max_len=64) if raw_v is not None else None
+        if (
+            (raw_m is not None and model is None)
+            or (raw_r is not None and reasoning is None)
+            or (raw_v is not None and ver is None)
+        ):
+            return None
+        raw_opts = entry.get("options")
+        opts: dict[str, object] = {}
+        if raw_opts is not None:
+            if not isinstance(raw_opts, Mapping):
+                return None
+            for k, v in sorted(raw_opts.items()):
+                if not isinstance(k, str) or not k.strip() or len(k) > 128:
+                    return None
+                val: object | None = (
+                    _safe_team_text(v)
+                    if isinstance(v, str)
+                    else v
+                    if isinstance(v, bool | int | float)
+                    else None
+                )
+                if val is None:
+                    return None
+                opts[k] = val
+        seats[seat_name] = {
+            "cli": cli,
+            **({"model": model} if model is not None else {}),
+            **({"reasoning": reasoning} if reasoning is not None else {}),
+            **({"harness_version": ver} if ver is not None else {}),
+            **({"is_scripted": True} if scripted else {}),
+            **({"options": opts} if opts else {}),
+        }
+    return seats
+
+
 def evaluate_configuration(
     trial_payload: Mapping[str, Any],
     *,
@@ -1353,6 +1455,7 @@ def evaluate_configuration(
     agent_proxy: bool = False,
     judge_proxy: bool = False,
     judge_isolation_unproven: bool = False,
+    team_seats: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> tuple[dict[str, object], str] | UnrecordedReason:
     """Return comparable configuration identity, else the check that stopped it. A
     routed run passes what its job froze; a regrade names its agent job's route."""
@@ -1365,9 +1468,6 @@ def evaluate_configuration(
     agent_info = trial_payload.get("agent_info")
     if not isinstance(agent_info, Mapping):
         return UnrecordedReason.NO_MODEL_INFO
-    model_info = agent_info.get("model_info")
-    if not isinstance(model_info, Mapping):
-        return UnrecordedReason.NO_MODEL_INFO
     harness = _text(agent_info.get("name"))
     harness_version = _text(agent_info.get("version"))
     # Review finding shown invalid: re-ingesting a trial stored with captured text moves
@@ -1375,6 +1475,10 @@ def evaluate_configuration(
     # replay refuses the old round, so nothing launches into a split one.
     if harness_version is not None:
         harness_version = bare_version(harness_version)
+    is_team = harness == TEAM_HARNESS
+    model_info = agent_info.get("model_info")
+    if not is_team and not isinstance(model_info, Mapping):
+        return UnrecordedReason.NO_MODEL_INFO
     if harness is None or harness_version is None or harness_version == UNKNOWN_VERSION:
         return UnrecordedReason.CLI_VERSION_MISSING
 
@@ -1384,19 +1488,36 @@ def evaluate_configuration(
     if not any(name in JUDGE_ENV_NAMES for name in judge_env or {}):
         # Runs before the job kept its judge rows name the judge in the grader's env.
         judge_env = {**(judge_env or {}), **recorded_judge}
-    agent_routed = agent_proxy or (
-        uses_gateway_route
-        if agent_uses_gateway_route is None
-        else agent_uses_gateway_route
+    agent_routed = (
+        False
+        if is_team
+        else agent_proxy
+        or (
+            uses_gateway_route
+            if agent_uses_gateway_route is None
+            else agent_uses_gateway_route
+        )
     )
-    identity = _model_identity(
-        harness,
-        config,
-        model_info,
-        resolved_model_name,
-        self_hosted_model,
-        routed=agent_routed,
-    )
+    team_seat_doc: dict[str, dict[str, object]] | None = None
+    if is_team:
+        if not isinstance(team_seats, Mapping) or not team_seats:
+            return UnrecordedReason.NO_MODEL_INFO
+        team_seat_doc = _normalize_team_seats(team_seats)
+        identity = (
+            (TEAM_HARNESS, team_digest(team_seat_doc))
+            if team_seat_doc is not None
+            else None
+        )
+    else:
+        assert isinstance(model_info, Mapping)
+        identity = _model_identity(
+            harness,
+            config,
+            model_info,
+            resolved_model_name,
+            self_hosted_model,
+            routed=agent_routed,
+        )
     if identity is None:
         return UnrecordedReason.MODEL_IDENTITY_UNPROVEN
     model_provider, model_name = identity
@@ -1416,8 +1537,8 @@ def evaluate_configuration(
         harness_version,
         agent_credential_provider,
         # `compact_at` is on a route's parameters only when it applied compaction.
-        _compaction_context_length(model_parameters),
-        compaction_settings,
+        None if is_team else _compaction_context_length(model_parameters),
+        None if is_team else compaction_settings,
         agent_routed=agent_routed,
         judge_env=_grader_judge_env(config, judge_env or {}),
         judge_proxy=judge_proxy,
@@ -1431,6 +1552,10 @@ def evaluate_configuration(
         return UnrecordedReason.AGENT_OPTION_NOT_ACCEPTED
     if overlay:
         options = {**options, SKILL_OVERLAY_OPTION: overlay}
+    if is_team and team_seat_doc is not None:
+        options = {**options, "lineup_digest": model_name, "seats": team_seat_doc}
+        model_quantization = None
+        model_parameters = None
     provider = provider_row_for_harness(harness)
     effort_key = (
         provider.effort_agent_kwarg if provider is not None else None

@@ -1333,28 +1333,51 @@ describe("BenchmarkDetail", () => {
     await waitFor(() => expect(within(screen.getAllByRole("table", { name: "Graded runs" })[0]).getAllByRole("row")).toHaveLength(3));
   });
 
-  it("batches visible counted-page trial counts independently of job counts", async () => {
+  it("opens every counted-page task with a run, graded trial or not", async () => {
     const tasks = [task(1), task(2), task(3)];
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
       items: tasks.map((item, index) => ({ ...item, memberCounts: {
-        runCount: index === 0 ? 0 : 7, gradedTrialCount: index === 0 ? 5 : 0,
+        runCount: index === 1 ? 7 : 0, gradedTrialCount: index === 0 ? 5 : 0,
       } })), total: 3, limit: 50, offset: 0,
     });
     const names = vi.spyOn(datasetApi, "fetchBenchmarkTaskNames");
     const batch = vi.spyOn(runsApi, "fetchTaskRunBatch").mockResolvedValue(new Map([[tasks[0].id, {
       items: [run({ taskId: tasks[0].id })], ...NO_RUN_TOTALS, hasMore: false, limit: 20, offset: 0,
+    }], [tasks[1].id, {
+      items: [run({ taskId: tasks[1].id, jobId: "3990fc52-2a51-4a02-9a8a-000000000002", reward: null, imported: { trialId: "55555555-5555-4555-8555-000000000002", sourceTrialId: null, label: "partial", executed: null,
+        earned: null, available: null, usageUsd: null, unpriced: null, comparison: null } })],
+      ...NO_RUN_TOTALS, hasMore: false, limit: 20, offset: 0,
     }]]));
     const user = userEvent.setup();
     renderDetail(APEX_AGENTS_ID);
     expect(await screen.findByRole("button", { name: "5 graded trials" })).toBeInTheDocument();
+    // Task 2 holds runs and no graded trial, as an unfinished import does; task 3 holds nothing.
     expect(screen.getAllByLabelText("0 graded trials")).toHaveLength(2);
+    expect(screen.getAllByRole("button", { name: "0 graded trials" })).toHaveLength(1);
     await user.click(screen.getByRole("button", { name: "Show all graded runs" }));
     await waitFor(() => expect(batch).toHaveBeenCalledTimes(1));
-    expect(batch).toHaveBeenCalledWith([tasks[0].id], 20, expect.anything(), 0);
-    expect(screen.getAllByRole("table", { name: "Graded runs" })).toHaveLength(1);
+    expect(batch).toHaveBeenCalledWith([tasks[0].id, tasks[1].id], 20, expect.anything(), 0);
+    expect(await screen.findAllByRole("table", { name: "Graded runs" })).toHaveLength(2);
+    expect(within(screen.getByRole("region", { name: `Graded runs for task ${tasks[1].id}` })).getByText("partial")).toBeInTheDocument();
     expect(screen.getByRole("columnheader", { name: "Graded trials" })).toBeInTheDocument();
     expect(names).not.toHaveBeenCalled();
+  });
+
+  it("shows an ungraded import from the ordinary batch when its zero is opened", async () => {
+    const item = task(1);
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [{ ...item, memberCounts: { runCount: 1, gradedTrialCount: 0 } }], total: 1, limit: 50, offset: 0,
+    });
+    const attempt = run({ taskId: item.id, imported: { trialId: "55555555-5555-4555-8555-000000000002", sourceTrialId: null, label: "ungraded", executed: null, earned: null, available: null, usageUsd: null, unpriced: null, comparison: null }, reward: null, costUsd: null });
+    vi.spyOn(runsApi, "fetchTaskRunBatch").mockResolvedValue(new Map([[item.id, {
+      items: [attempt], ...NO_RUN_TOTALS, hasMore: false, limit: 20, offset: 0,
+    }]]));
+    renderDetail(APEX_AGENTS_ID);
+    await userEvent.setup().click(await screen.findByRole("button", { name: "0 graded trials" }));
+    const table = await screen.findByRole("table", { name: "Graded runs" });
+    expect(within(table).getByText("Version unknown")).toBeVisible();
   });
 
   it("reads graded counts on a late canonical page without a membership walk", async () => {
@@ -1434,6 +1457,54 @@ describe("BenchmarkDetail", () => {
 
     expect(await screen.findByText("Graded runs unavailable.")).toBeInTheDocument();
     expect(individual).not.toHaveBeenCalled();
+  });
+
+  it("demand-loads Show all graded runs on dataset pages and preserves search filtering", async () => {
+    const observed: { target: Element; callback: IntersectionObserverCallback }[] = [];
+    vi.stubGlobal("IntersectionObserver", class {
+      private readonly callback: IntersectionObserverCallback;
+      /** Capture the observer callback without firing automatically. */
+      constructor(callback: IntersectionObserverCallback) { this.callback = callback; }
+      /** Track each deferred expansion element for manual intersection. */
+      observe(target: Element) { observed.push({ target, callback: this.callback }); }
+      /** No native observer survives this mock. */
+      disconnect() {}
+    });
+    const first = task(1);
+    const second = task(2);
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockImplementation(async (params) => {
+      const items = params?.q === "Task 2"
+        ? [{ ...second, memberCounts: { runCount: 1, gradedTrialCount: 1 } }]
+        : [
+            { ...first, memberCounts: { runCount: 1, gradedTrialCount: 1 } },
+            { ...second, memberCounts: { runCount: 1, gradedTrialCount: 1 } },
+          ];
+      return { items, total: items.length, limit: 50, offset: 0 };
+    });
+    const batch = vi.spyOn(runsApi, "fetchTaskRunBatch").mockImplementation(async (taskIds) =>
+      new Map(taskIds.map((id) => [id, { items: [run({ taskId: id })], ...NO_RUN_TOTALS, hasMore: false, limit: 20, offset: 0 }])));
+    const user = userEvent.setup();
+
+    renderDetail(APEX_AGENTS_ID);
+    await user.click(await screen.findByRole("button", { name: "Show all graded runs" }));
+    expect(observed).toHaveLength(2);
+    expect(batch).not.toHaveBeenCalled();
+
+    // Filter with Search so only Task 2 stays on screen, then intersect it.
+    await user.type(screen.getByLabelText("Search"), "Task 2");
+    await waitFor(() => expect(screen.queryByText("Task 1")).not.toBeInTheDocument());
+    const target = observed.find((entry) => entry.target.isConnected);
+    expect(target).toBeDefined();
+    act(() => {
+      target!.callback(
+        [{ isIntersecting: true, target: target!.target } as IntersectionObserverEntry],
+        {} as IntersectionObserver,
+      );
+    });
+    expect(await screen.findByRole("table", { name: "Graded runs" })).toBeInTheDocument();
+    expect(batch).toHaveBeenCalledTimes(1);
+    expect(batch).toHaveBeenCalledWith([second.id], 20, expect.anything(), 0);
   });
 
   it("shows configured metadata when strict comparability is unresolved", async () => {

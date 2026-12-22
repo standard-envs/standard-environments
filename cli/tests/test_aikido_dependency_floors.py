@@ -875,7 +875,7 @@ APT_CA_REFRESH = "install --no-install-recommends -y ca-certificates"
             '/bin/sh /opt/ge-apt.sh install "$GE_APT_PLAN_SHA256" $GE_APT_PACKAGES',
         ),
         (
-            "images/control-plane/Dockerfile",
+            "images/runtime/Dockerfile",
             "GE_APT_PLAN_SHA256",
             '/bin/sh /opt/ge-apt.sh install "$GE_APT_PLAN_SHA256" $GE_APT_PACKAGES',
         ),

@@ -114,8 +114,13 @@ def _writes(session: AsyncMock) -> list[str]:
 
 
 def _assert_folder_visibility(statement: sa.Select, principal: Principal) -> None:
-    """Pin both grant arms, including the share's correlation to this folder."""
+    """Operators must match the owner. For other readers verify the correlated grant."""
     sql = _sql(statement)
+    if principal.role in (Role.ADMIN, Role.DEV):
+        assert "trace_folder_shares" not in sql
+        assert f"trace_folders.owner_id = '{principal.user_id}'" in sql
+        assert " OR " not in sql
+        return
     assert f"trace_folders.owner_id = '{principal.user_id}' OR (EXISTS (" in sql
     assert "FROM trace_folder_shares WHERE" in sql
     assert "trace_folder_shares.folder_id = trace_folders.folder_id" in sql
@@ -126,18 +131,37 @@ def _assert_folder_visibility(statement: sa.Select, principal: Principal) -> Non
 async def test_operator_cannot_read_a_trace_group_even_with_a_share(role: Role) -> None:
     """A share cannot override the operator refusal or cause a lane lookup."""
     session = AsyncMock(spec=AsyncSession)
-    session.scalar.return_value = _group()
+    session.scalar.side_effect = [_group(), None]
     session.scalars.return_value = [_lane()]
-    principal = Principal(user_id="sharee", role=role)
-
+    await traces.get_trace_group(SHAREE, session, GROUP_ID)
+    _assert_folder_visibility(session.scalar.await_args.args[0], SHAREE)
+    principal = Principal(user_id=SHAREE.user_id, role=role)
     with pytest.raises(HTTPException) as refused:
-        await traces.get_trace_group(
-            principal=principal, session=session, group_id=GROUP_ID
-        )
+        await traces.get_trace_group(principal, session, GROUP_ID)
 
     assert refused.value.status_code == 404
-    session.scalar.assert_not_awaited()
-    session.scalars.assert_not_awaited()
+    _assert_folder_visibility(session.scalar.await_args.args[0], principal)
+    session.scalars.assert_awaited_once()
+
+
+@pytest.mark.parametrize("role", [Role.ADMIN, Role.DEV])
+async def test_operator_lists_own_folders_and_cannot_open_another(role: Role) -> None:
+    """An operator can start empty and can list their own folders only."""
+    session = AsyncMock(spec=AsyncSession)
+    principal = Principal(user_id=OWNER.user_id, role=role)
+    session.scalars.side_effect = [[], [_folder()]]
+    assert await traces.list_trace_folders(principal, session) == []
+    (folder,) = await traces.list_trace_folders(principal, session)
+    assert folder.folder_id == FOLDER_ID
+    assert session.scalars.await_args.args[0].whereclause.compare(
+        TraceFolder.owner_id == OWNER.user_id
+    )
+    session.scalar.return_value = None
+    with pytest.raises(HTTPException) as refused:
+        await traces.get_trace_folder(principal, session, UUID(int=42))
+    assert refused.value.status_code == 404
+    _assert_folder_visibility(session.scalar.await_args.args[0], principal)
+    assert session.scalars.await_count == 2
 
 
 async def test_folder_list_is_scoped_to_owner_or_share() -> None:
@@ -297,11 +321,13 @@ def test_trace_folder_name_validation_preserves_the_request_schema() -> None:
     assert schema["additionalProperties"] is False
 
 
-async def test_create_folder_sets_owner_and_name_before_flushing() -> None:
+@pytest.mark.parametrize("role", list(Role))
+async def test_create_folder_sets_owner_and_name_before_flushing(role: Role) -> None:
     """A successful create persists the caller's private folder through flush."""
     session = AsyncMock(spec=AsyncSession)
 
-    folder = await trace_service.create_trace_folder(session, SHAREE, "New folder")
+    principal = Principal(user_id=SHAREE.user_id, role=role)
+    folder = await trace_service.create_trace_folder(session, principal, "New folder")
 
     session.add.assert_called_once_with(folder)
     assert (folder.owner_id, folder.name) == (SHAREE.user_id, "New folder")
@@ -475,12 +501,13 @@ async def test_share_checks_folder_ownership_before_the_recipient(user_id: str) 
     session.flush.assert_not_awaited()
 
 
-async def test_stranger_cannot_open_lane_storage() -> None:
+@pytest.mark.parametrize("role", list(Role))
+async def test_stranger_cannot_open_lane_storage(role: Role) -> None:
     """A lane UUID alone grants no access to the content store."""
     session = AsyncMock(spec=AsyncSession)
     session.scalar.return_value = None
     storage = AsyncMock(spec=ObjectStorage)
-    stranger = Principal(user_id="stranger", role=Role.CONTRIBUTOR)
+    stranger = Principal(user_id="stranger", role=role)
 
     with pytest.raises(trace_service.TraceNotFound):
         await trace_service.read_trace_lane_display(session, stranger, storage, LEAD_ID)
@@ -490,7 +517,8 @@ async def test_stranger_cannot_open_lane_storage() -> None:
     storage.get_prefix.assert_not_awaited()
 
 
-async def test_display_downloads_and_masks_only_the_verified_atif() -> None:
+@pytest.mark.parametrize("role", list(Role))
+async def test_display_downloads_and_masks_only_the_verified_atif(role: Role) -> None:
     """Playback checks the ATIF hash and masks credential shapes before chunking."""
     secret = "sk-proj-" + "A7b8C9d0E1f2G3h4" * 4
     content = json.dumps({"steps": [{"message": f"ready {secret}"}]}).encode()
@@ -501,7 +529,9 @@ async def test_display_downloads_and_masks_only_the_verified_atif() -> None:
     storage.stat.return_value = len(content)
     storage.get_prefix.return_value = content
 
-    display = await traces.get_trace_lane_display(OWNER, session, storage, LEAD_ID)
+    principal = Principal(user_id=OWNER.user_id, role=role)
+    display = await traces.get_trace_lane_display(principal, session, storage, LEAD_ID)
+    _assert_folder_visibility(session.scalar.await_args.args[0], principal)
 
     storage.stat.assert_awaited_once_with(digest)
     storage.get_prefix.assert_awaited_once_with(digest, len(content) + 1)
@@ -646,17 +676,20 @@ async def test_folder_notices_reach_only_its_readers(
 
 
 @pytest.mark.parametrize("role", [Role.ADMIN, Role.DEV])
-async def test_operators_hear_no_trace_folder_even_with_a_share(role: Role) -> None:
-    """The operator refusal holds for live notices before any folder lookup."""
+async def test_operator_hears_own_folder_but_not_an_old_share(role: Role) -> None:
+    """A prior grant cannot expand an operator's live subjects."""
     session = AsyncMock(spec=AsyncSession)
     session.scalars.return_value = [FOLDER_ID]
-
+    principal = Principal(user_id=OWNER.user_id, role=role)
+    other = UUID(int=42)
     heard = await readable_subjects(
-        session, Principal(user_id="sharee", role=role), [f"trace_folder:{FOLDER_ID}"]
+        session, principal, [f"trace_folder:{FOLDER_ID}", f"trace_folder:{other}"]
     )
 
-    assert heard == frozenset()
-    session.scalars.assert_not_awaited()
+    assert heard == {f"trace_folder:{FOLDER_ID}"}
+    lookup = session.scalars.await_args.args[0]
+    _assert_folder_visibility(lookup, principal)
+    assert str(other) in _sql(lookup)
 
 
 async def _create(session: AsyncMock) -> None:

@@ -351,6 +351,13 @@ class ApiKey(Base):
     `key_hash` is sha256(salt + secret) and the secret never reaches this table."""
 
     __tablename__ = "api_keys"
+    __table_args__ = (
+        sa.Index(
+            "ix_api_keys_workflow_id",
+            "workflow_id",
+            postgresql_where=sa.text("workflow_id IS NOT NULL"),
+        ),
+    )
 
     prefix: Mapped[str] = mapped_column(sa.Text, primary_key=True)
     user_id: Mapped[str] = mapped_column(
@@ -358,6 +365,11 @@ class ApiKey(Base):
         sa.ForeignKey("users.user_id", ondelete="CASCADE"),
         nullable=False,
         index=True,
+    )
+    workflow_id: Mapped[UUID | None] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("trace_folders.folder_id", ondelete="SET NULL"),
+        nullable=True,
     )
     salt: Mapped[str] = mapped_column(sa.Text, nullable=False)
     key_hash: Mapped[str] = mapped_column(sa.Text, nullable=False)

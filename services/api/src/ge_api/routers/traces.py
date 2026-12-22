@@ -207,10 +207,7 @@ async def list_trace_folders(
     principal: CurrentUser, session: DbSession
 ) -> list[TraceFolderRead]:
     """List folders visible to the caller."""
-    try:
-        folders = await trace_service.list_trace_folders(session, principal)
-    except trace_service.TraceNotFound as exc:
-        raise _trace_http_error(exc) from exc
+    folders = await trace_service.list_trace_folders(session, principal)
     return [TraceFolderRead.model_validate(folder) for folder in folders]
 
 
@@ -282,8 +279,6 @@ async def create_trace_folder(
     """Create a private trace folder for the caller."""
     try:
         folder = await trace_service.create_trace_folder(session, principal, body.name)
-    except trace_service.TraceNotFound as exc:
-        raise _trace_http_error(exc) from exc
     except trace_service.TraceConflict as exc:
         raise _trace_http_error(exc) from exc
     return TraceFolderRead.model_validate(folder)

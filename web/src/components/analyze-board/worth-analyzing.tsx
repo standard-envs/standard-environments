@@ -22,6 +22,7 @@ export interface WorthRow {
   /** The tasks furthest under the field median, worst first: their score, the median and their open issues. */
   tasks: { task: string; mean: number; median: number; issues: number }[];
   agent: number;
+  grader: number;
   system: number;
 }
 
@@ -39,13 +40,14 @@ export function worthRows(m: Model, fresh: ReadonlySet<string>, issues: readonly
         : [];
     });
     /** How many of this run group's trials failed by *who*. */
-    const count = (who: "agent" | "system") => m.d.outcomes
+    const count = (who: "agent" | "grader" | "system") => m.d.outcomes
       .filter((row) => row.config === id && failedBy(row) === who)
       .reduce((sum, row) => sum + row.trials, 0);
     return [{
       id, fresh: held,
       tasks: under.sort((a, b) => a.mean - a.median - (b.mean - b.median)).slice(0, SHOWN_TASKS),
       agent: count("agent"),
+      grader: count("grader"),
       system: count("system"),
     }];
   }).sort((a, b) => b.fresh - a.fresh);
@@ -60,7 +62,7 @@ function apart(mean: number, median: number): [string, string] {
 
 /** One run group's line: its new trials, its worst tasks and its failures. */
 function WorthLine({ m, row }: { m: Model; row: WorthRow }) {
-  const failures = [row.agent ? `${row.agent} agent` : "", row.system ? `${row.system} system` : ""].filter(Boolean).join(", ");
+  const failures = [row.agent ? `${row.agent} agent` : "", row.grader ? `${row.grader} grading` : "", row.system ? `${row.system} system` : ""].filter(Boolean).join(", ");
   return <li>
     <span className="font-medium">{m.label[row.id]}</span>
     <span className="text-muted"> · {row.fresh} new{failures ? ` · failed: ${failures}` : ""}</span>
@@ -104,12 +106,16 @@ export function WorthAnalyzing({ model, board, source, computedAt, userId }: {
   const issues = maskRefusedQueryResult(queryClient, issuesOptions.queryKey, useQuery({ ...issuesOptions, enabled: trials.length > 0 }));
   if (read.isError) return <p className="text-sm text-muted">Could not read what is new.</p>;
   if (!read.data || !trials.length) return null;
-  const covered = new Set(model.ids.flatMap((id) => model.cfg[id].trial_ids ?? []));
+  // An attempt a retry replaced is never offered here, so the total leaves it out too.
+  // Review (#4328): a board stored before `replaced` never held those attempts in `trial_ids`,
+  // so its total is right as well.
+  const replaced = new Set(model.ids.flatMap((id) => model.cfg[id].replaced ?? []));
+  const covered = new Set(model.ids.flatMap((id) => model.cfg[id].trial_ids ?? []).filter((id) => !replaced.has(id)));
   const rows = worthRows(model, new Set(trials), issues.data ?? []);
   return <section aria-label="Worth analyzing" className="space-y-2 rounded border border-border-soft bg-panel p-3">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <p className="text-sm"><span className="font-medium">Worth analyzing</span>
-        <span className="text-muted"> · {trials.length} of the {covered.size} trials this board counts, attempts a retry replaced included, have no analysis yet</span></p>
+        <span className="text-muted"> · {trials.length} of the {covered.size} trials this board counts have no analysis yet</span></p>
       {read.data.launch_trial_ids.length
         ? <LaunchNew key={read.dataUpdatedAt} jobIds={read.data.launch_job_ids} trialIds={read.data.launch_trial_ids} />
         : null}

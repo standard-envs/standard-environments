@@ -1,0 +1,468 @@
+"""Hosted team phase data and recovery, without a provider or a running trial."""
+
+import hashlib
+import json
+from pathlib import Path
+from typing import Any
+from unittest.mock import AsyncMock
+from uuid import UUID
+
+import pytest
+from pydantic import ValidationError
+
+from ge_cli_core.team import Experiment
+from ge_core.adapters.gcp_batch_runner import GcpBatchRefused
+from ge_core.gcp_batch.handle import GcpBatchHandle, PhaseRecord
+from ge_core.gcp_batch.manifest import (
+    SECRET_ENV_NAME,
+    BatchPhase,
+    PhaseManifest,
+    SecretPayload,
+    manifest_object,
+)
+from ge_core.gcp_batch.runner import (
+    PhaseSetupError,
+    _build_spec,
+    _load_secret_from_env,
+    run_phase,
+)
+from ge_core.gcp_batch.testing import DIGEST, PROJECT, REGION, Harness
+from ge_core.harbor.team_contract import team_execution_contracts
+from ge_core.ports.runner import JobSpec, RuntimeState, TeamExecutionDescriptor
+
+JOB = UUID(int=7)
+
+
+def _descriptor() -> TeamExecutionDescriptor:
+    """Freeze two seats, including one whose model may start later."""
+    (contract,) = team_execution_contracts(
+        {
+            "members": [
+                {"name": "lead", "cli": "codex"},
+                {"name": "worker", "cli": "codex", "start": "on_message"},
+            ]
+        },
+        Experiment(),
+        contract_id=UUID(int=4),
+        task_digest=DIGEST,
+        package_fingerprint="b" * 64,
+    )
+    return contract.descriptor()
+
+
+@pytest.mark.parametrize("stored", [True, False], ids=["row", "external-ref"])
+async def test_recovery_preserves_team_descriptor(tmp_path: Path, stored: bool) -> None:
+    """A recovered preparation claim must keep the contract and its reader version."""
+    h = Harness(tmp_path)
+    descriptor = _descriptor().model_dump(mode="json")
+    data = GcpBatchHandle(
+        job_id=JOB,
+        project=PROJECT,
+        region=REGION,
+        bucket="proj-batch",
+        agent=PhaseRecord(runner_preparation_held_at=h.now),
+        graded_in_place=True,
+    ).model_dump(mode="json")
+    raw = json.dumps(data | {"schema_version": 10, "team_execution": descriptor})
+    if stored:
+        h.handles.rows[JOB] = raw
+    state = await h.runner.runtime_state(JOB, external_ref=None if stored else raw)
+    assert state is RuntimeState.ACTIVE
+    if stored:
+        handle = await h.runner.read_handle(JOB)
+        assert handle and handle.external_ref
+        raw = handle.external_ref
+    claimed = json.loads(h.runner.claim_preparation_slot(raw, h.now))
+    assert claimed["schema_version"] == 10
+    assert claimed["team_execution"] == descriptor
+    assert claimed["agent"]["runner_preparation_slot_acquired_at"] is not None
+
+
+@pytest.mark.parametrize(
+    "kind,expected",
+    [
+        (
+            "ordinary",
+            "a49a114fcfc08bc4d59d46d526675ca4a75895939a0b2ce432eea2182881b200",
+        ),
+        ("steps", "e96419d0d17c2c2991274c43add52665413e4c8aac377cd853073ef2ff36b971"),
+        (
+            "team-agent",
+            "abd56571f461e522df6053a769a0755a917c7eb8b37bb61cd9d3fdeb89daa2b4",
+        ),
+    ],
+)
+async def test_legacy_bytes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str, expected: str
+) -> None:
+    """Pin a50539bab's bytes for the spec, both handle forms, secret and manifests."""
+    monkeypatch.setattr(
+        "ge_core.adapters.gcp_batch_runner.read_bundle_files",
+        AsyncMock(
+            return_value={"task.toml": b"[environment]\ncpus = 2\nmemory_mb = 4096\n"}
+        ),
+    )
+    h = Harness(tmp_path)
+    h.bundle_root = Path("/bundles")
+    spec = h.spec(JOB)
+    if kind == "steps":
+        spec.environment_kwargs["graded_in_place"] = True
+    if kind == "team-agent":
+        spec.harbor_job_config["agents"] = [
+            {"name": "team-agent", "kwargs": {"harness": "codex"}}
+        ]
+    result = await h.runner.submit(spec)
+    chunks = [
+        spec.model_dump_json().encode(),
+        (result.external_ref or "").encode(),
+        h.handles.rows[JOB].encode(),
+        *h.secrets.payloads.values(),
+    ]
+    for phase in BatchPhase if kind == "ordinary" else [BatchPhase.AGENT]:
+        chunks.append(await h.named.read(manifest_object(JOB, phase)))
+    assert hashlib.sha256(b"\n".join(chunks)).hexdigest() == expected
+
+
+def _config() -> dict[str, Any]:
+    """A single task already rewritten to its CAS reference."""
+    return {
+        "tasks": [{"path": f"cas:{DIGEST}"}],
+        "agents": [{"name": "team-harness"}],
+        "n_attempts": 1,
+    }
+
+
+def _manifest_data() -> dict[str, Any]:
+    """A versioned public phase bound to one task and attempt."""
+    return {
+        "schema_version": 2,
+        "job_id": str(JOB),
+        "phase": "agent",
+        "harbor_job_config": _config(),
+        "task_archive_digests": [DIGEST],
+        "task_cas": {"bucket": "proj-cas", "project": PROJECT},
+        "tree_cas": {"bucket": "proj-cas", "project": PROJECT},
+        "team_execution": _descriptor().model_dump(mode="json"),
+        "n_concurrent_trials": 1,
+    }
+
+
+def _secret_data() -> dict[str, Any]:
+    """A dedicated judge and two separately addressed model grants."""
+    return {
+        "judge_credential": {"env": {"KEY": "marker-judge"}},
+        "team_roles": {
+            "schema_version": 1,
+            "job_id": str(JOB),
+            "contract_digest": _descriptor().contract_digest,
+            "seats": {
+                "lead": {"credential": {"env": {"KEY": "marker-lead"}}},
+                "worker": {
+                    "gateway_runtime": {
+                        "key": "marker-worker",
+                        "base_url": "https://example.org",
+                    }
+                },
+            },
+        },
+    }
+
+
+@pytest.mark.parametrize(
+    "codec,fixture",
+    [(PhaseManifest, _manifest_data), (SecretPayload, _secret_data)],
+)
+def test_team_wire_reader(codec: Any, fixture: Any) -> None:
+    """Reject readers that discard a team descriptor or a seat binding."""
+    data = fixture()
+    try:
+        decoded = codec.model_validate_json(json.dumps(data))
+    except ValidationError:
+        pytest.fail("reader rejected the supported team wire format")
+    wire = json.loads(decoded.model_dump_json())
+    if codec is PhaseManifest:
+        assert wire["team_execution"] == data["team_execution"]
+    else:
+        assert (
+            wire["team_roles"]["seats"]["worker"]["gateway_runtime"]["key"]
+            == "marker-worker"
+        )
+        assert wire["judge_credential"]["env"]["KEY"] == "marker-judge"
+    assert "marker-" not in repr(decoded)
+
+
+def _spec() -> JobSpec:
+    """Construct the trusted port input independently of the wire codecs."""
+    return JobSpec.model_validate(
+        dict(
+            job_id=JOB,
+            harbor_job_config=_config(),
+            team_execution=_descriptor(),
+            **_secret_data(),
+        )
+    )
+
+
+def test_team_projection_and_vm_reconstruction(tmp_path: Path) -> None:
+    """Recover both private grants without publishing either seat's authority."""
+    spec = _spec()
+    runner = Harness(tmp_path).runner
+    manifest = runner._phase_manifest(spec, BatchPhase.AGENT, _config(), [DIGEST], {})
+    public = manifest.model_dump_json()
+    assert json.loads(public)["schema_version"] == 2
+    assert "marker-" not in public
+    assert "team_roles" not in public
+    assert "marker-lead" not in spec.model_dump_json()
+    payload = SecretPayload.for_phase(spec, BatchPhase.AGENT)
+    decoded = _load_secret_from_env({SECRET_ENV_NAME: payload.model_dump_json()})
+    recovered = _build_spec(
+        PhaseManifest.model_validate_json(public), _config(), decoded
+    )
+    assert recovered.team_execution == _descriptor()
+    assert recovered.extra_env == {}
+    assert recovered.credential is None and recovered.gateway_runtime is None
+    assert recovered.judge_credential and recovered.judge_credential.env == {
+        "KEY": "marker-judge"
+    }
+    roles = recovered.team_roles
+    assert roles is not None
+    lead, worker = roles.seats["lead"], roles.seats["worker"]
+    assert lead.credential and lead.credential.env == {"KEY": "marker-lead"}
+    assert worker.gateway_runtime and worker.gateway_runtime.key == "marker-worker"
+    for obj in (spec, recovered, roles, lead, worker, decoded):
+        assert "marker-" not in repr(obj) + str(obj)
+    assert (
+        SecretPayload.for_phase(recovered, BatchPhase.AGENT).model_dump_json()
+        == payload.model_dump_json()
+    )
+
+
+def test_grader_receives_only_judge(tmp_path: Path) -> None:
+    """Neither a regrade manifest nor the secret delivered to its VM carries seats."""
+    spec = _spec()
+    spec.litellm_key = "marker-shared"
+    runner = Harness(tmp_path).runner
+    config = runner._grader_config(spec.harbor_job_config)
+    manifest = runner._phase_manifest(spec, BatchPhase.GRADER, config, [DIGEST], {})
+    payload = SecretPayload.for_phase(spec, BatchPhase.GRADER)
+    assert "team_execution" not in manifest.model_dump()
+    assert "agents" not in manifest.harbor_job_config
+    assert "team_roles" not in payload.model_dump()
+    assert payload.model_dump_json().count("marker-") == 1
+    grader = _build_spec(manifest, config, payload)
+    assert grader.team_execution is None and grader.team_roles is None
+    assert grader.judge_credential and grader.judge_credential.env == {
+        "KEY": "marker-judge"
+    }
+    with pytest.raises(PhaseSetupError, match="credentials"):
+        _build_spec(manifest, config, SecretPayload.model_validate(_secret_data()))
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"schema_version": 1},
+        {"schema_version": 3},
+        {"schema_version": 2.0},
+        {"phase": "grader"},
+        {"team_execution": None},
+        {"task_archive_digests": ["sha256:" + "f" * 64]},
+        {"source_job_id": str(UUID(int=9))},
+        {"n_concurrent_trials": 2},
+    ],
+)
+def test_reject_incompatible_team_manifest(change: dict[str, Any]) -> None:
+    """A team phase cannot degrade to a legacy or grader phase."""
+    with pytest.raises(ValidationError):
+        PhaseManifest.model_validate_json(json.dumps(_manifest_data() | change))
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"schema_version": 2},
+        {"schema_version": True},
+        {"contract_digest": "marker-corrupt"},
+        {"seats": {"lead": {}}},
+        {"seats": {"lead": {"credential": {}}}},
+        {"seats": {"lead": {"gateway_runtime": {"key": "marker-orphan"}}}},
+        {"seats": {"": {"credential": {"env": {"KEY": "marker-empty-name"}}}}},
+        {
+            "seats": {
+                "lead": {
+                    "credential": {"env": {"KEY": "marker-conflict"}},
+                    "gateway_runtime": {
+                        "key": "marker-duplicate",
+                        "base_url": "https://example.org",
+                    },
+                }
+            }
+        },
+    ],
+)
+def test_bad_grants_fail_without_logging_input(
+    change: dict[str, Any], caplog: pytest.LogCaptureFixture
+) -> None:
+    """Fail before Harbor can see partial credentials or log validation input."""
+    data = _secret_data()
+    data["team_roles"].update(change)
+    for raw in (json.dumps(data), '{"team_roles":"marker-truncated"'):
+        env = {SECRET_ENV_NAME: raw}
+        with pytest.raises(PhaseSetupError) as caught:
+            _load_secret_from_env(env)
+        assert not env
+        assert "marker-" not in repr(caught.value) + caplog.text
+
+
+@pytest.mark.parametrize(
+    "broken", ["missing", "orphan", "job", "digest", "extra", "shared"]
+)
+def test_crossed_phase_inputs_fail_in_both_directions(broken: str) -> None:
+    """A private payload from another attempt must never override the public target."""
+    data = _secret_data()
+    roles = data["team_roles"]
+    manifest_data = _manifest_data()
+    if broken == "missing":
+        del data["team_roles"]
+    elif broken == "orphan":
+        del manifest_data["team_execution"]
+        manifest_data["schema_version"] = 1
+    elif broken == "job":
+        roles["job_id"] = str(UUID(int=8))
+    elif broken == "digest":
+        roles["contract_digest"] = "sha256:" + "e" * 64
+    elif broken == "extra":
+        roles["seats"]["third"] = roles["seats"]["lead"]
+    elif broken == "shared":
+        data["litellm_key"] = "marker-shared"
+    manifest = PhaseManifest.model_validate(manifest_data)
+    secret = SecretPayload.model_validate(data)
+    with pytest.raises(PhaseSetupError, match="credentials"):
+        _build_spec(manifest, _config(), secret)
+    spec = JobSpec.model_validate(
+        dict(
+            job_id=JOB,
+            harbor_job_config=_config(),
+            team_execution=manifest.team_execution,
+            **data,
+        )
+    )
+    with pytest.raises(ValueError, match="credentials"):
+        SecretPayload.for_phase(spec, BatchPhase.AGENT)
+
+
+def _handle() -> GcpBatchHandle:
+    """A Deciding handle with no Batch job yet."""
+    return GcpBatchHandle(
+        schema_version=10,
+        job_id=JOB,
+        team_execution=_descriptor(),
+        project=PROJECT,
+        region=REGION,
+        bucket="proj-batch",
+        agent=PhaseRecord(),
+        graded_in_place=True,
+    )
+
+
+async def test_fresh_and_recovered_team_cannot_launch(tmp_path: Path) -> None:
+    """Even a valid recovered descriptor cannot enter ordinary VM placement."""
+    h = Harness(tmp_path)
+    spec = _spec()
+    spec.environment_kwargs = h.spec().environment_kwargs
+    with pytest.raises(GcpBatchRefused, match="not enabled"):
+        await h.runner.submit(spec)
+    assert not h.handles.rows and not h.secrets.ensure_calls
+    await h.runner._write_handle(_handle())
+    adopted = await h.runner.submit(spec)
+    assert adopted.external_ref
+    assert "marker-" not in adopted.external_ref + h.handles.rows[JOB]
+    with pytest.raises(GcpBatchRefused, match="not enabled"):
+        await h.runner.status(adopted)
+    assert not h.batch.requests
+    await h.named.write(
+        manifest_object(JOB, BatchPhase.AGENT), json.dumps(_manifest_data()).encode()
+    )
+    with pytest.raises(PhaseSetupError, match="not enabled"):
+        await run_phase(
+            job_id=JOB,
+            phase=BatchPhase.AGENT,
+            named=h.named,
+            task_cas_for=lambda _: pytest.fail("accessed task storage"),
+            work=tmp_path,
+            secret=SecretPayload.model_validate(_secret_data()),
+        )
+
+
+@pytest.mark.parametrize(
+    "broken",
+    [
+        "json",
+        "future",
+        "missing",
+        "old",
+        "grader",
+        "in-place",
+        "contract",
+        "seat-count",
+    ],
+)
+async def test_invalid_team_handle_stays_unmodified(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, broken: str
+) -> None:
+    """An unreadable row must not become an absent handle or leak parser inputs."""
+    h = Harness(tmp_path)
+    data = _handle().model_dump(mode="json")
+    if broken == "future":
+        data["schema_version"] = 11
+    elif broken == "missing":
+        del data["team_execution"]
+    elif broken == "old":
+        data["schema_version"] = 9
+    elif broken == "grader":
+        data["phase"] = "grader"
+    elif broken == "in-place":
+        data["graded_in_place"] = False
+    elif broken == "contract":
+        data["team_execution"]["schema_version"] = "marker-unknown"
+    elif broken == "seat-count":
+        del data["team_execution"]["seat_count"]
+    raw = json.dumps(data) if broken != "json" else '{"marker-invalid"'
+    h.handles.rows[JOB] = raw
+    with pytest.raises(GcpBatchRefused) as caught:
+        await h.runner.read_handle(JOB)
+    assert await h.runner.runtime_state(JOB) is RuntimeState.UNKNOWN
+    assert h.handles.rows == {JOB: raw}
+    h.handles.rows.clear()
+    assert await h.runner.runtime_state(JOB, external_ref=raw) is RuntimeState.UNKNOWN
+    assert "marker-" not in caplog.text + repr(caught.value)
+
+
+@pytest.mark.parametrize(
+    "model", [JobSpec, GcpBatchHandle, PhaseManifest, SecretPayload]
+)
+def test_corrupt_wire_input_does_not_echo_values(model: Any) -> None:
+    """Even a direct validation error must withhold untrusted input values."""
+    if model is GcpBatchHandle:
+        data = _handle().model_dump(mode="json")
+    elif model is PhaseManifest:
+        data = _manifest_data()
+    else:
+        data = _secret_data()
+        if model is JobSpec:
+            data.update(job_id=str(JOB), harbor_job_config=_config())
+    if "team_execution" in data:
+        data["team_execution"]["contract_digest"] = "marker-failed"
+    else:
+        data["team_roles"]["contract_digest"] = "marker-failed"
+    with pytest.raises(ValidationError) as caught:
+        model.model_validate_json(json.dumps(data))
+    assert "marker-" not in repr(caught.value) + str(caught.value)
+
+
+def test_unexpected_role_metadata_cannot_leak_in_vm_errors() -> None:
+    """Do not copy unknown role or seat identifiers into the VM log."""
+    raw = json.dumps(_secret_data() | {"marker-private": "marker-value"})
+    with pytest.raises(PhaseSetupError) as caught:
+        _load_secret_from_env({SECRET_ENV_NAME: raw})
+    assert "marker-" not in str(caught.value)

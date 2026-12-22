@@ -36,6 +36,7 @@ from ge_api.db.session import (
     dispose_engine,
     get_sessionmaker,
 )
+from ge_api.deps import build_workflow_trace_store
 from ge_api.openapi_ids import operation_id
 from ge_api.performance import TimedFastAPI, time_loop_steps
 from ge_api.routers import (
@@ -98,6 +99,7 @@ from ge_api.routers import (
     traces,
     trials,
     uploads,
+    workflows,
     workos_webhook,
 )
 from ge_api.routers import (
@@ -118,6 +120,7 @@ from ge_api.routers import (
 from ge_api.routers import (
     studio_control as studio_control_router,
 )
+from ge_api.services import dataset_upload_alerts
 from ge_api.services.analyze_rebuild import ask_owed_beside, set_rebuild_starter
 from ge_api.services.api_keys import ApiKeyRepository
 from ge_api.services.authoring import (
@@ -316,6 +319,7 @@ async def _ports_lifespan(
             core_settings, api_settings, artifact_storage
         )
         app.state.original_artifact_storage = original_artifact_storage
+        app.state.workflow_trace_store = build_workflow_trace_store(core_settings)
         configure_runner_publications(app.state.services)
         app.state.model_catalogs = build_model_catalog_service(
             app.state.services.model_gateway,
@@ -337,6 +341,14 @@ async def _ports_lifespan(
             ).start_catalog_search_build,
         )
         set_catalog_search(catalog_search)
+
+        def resync_upload_alerts() -> None:
+            """Restore in-flight stalls after a listener outage."""
+            run_beside(
+                lambda: dataset_upload_alerts.resync(app.state.sessionmaker),
+                "dataset upload alerts",
+            )
+
         listener = TaskShareAuthorizationListener(
             api_settings.required_database_url(),
             cloud_sql_instance=api_settings.cloud_sql_instance,
@@ -345,6 +357,7 @@ async def _ports_lifespan(
                 TASK_QA_EVENT_CHANNEL: task_qa_wakes.receive,
                 COMMAND_CHANNEL: command_wakes.receive,
                 SITE_COUNTS_CHANNEL: site_counts.receive,
+                dataset_upload_alerts.CHANNEL: dataset_upload_alerts.receive,
                 CATALOG_SEARCH_CHANGED_CHANNEL: catalog_search.receive_changed,
                 CATALOG_SEARCH_READY_CHANNEL: catalog_search.receive_ready,
                 LIVE_CHANNEL: _receive_live_change,
@@ -356,6 +369,7 @@ async def _ports_lifespan(
                 worker_wakes.resync,
                 catalog_search.resync,
                 site_counts.resync,
+                resync_upload_alerts,
             ),
             on_disconnect=(
                 live_wakes.disconnect,
@@ -366,6 +380,7 @@ async def _ports_lifespan(
         app.state.trial_stream_authorization_listener = listener
         await listener.start()
         if listener.connected:
+            resync_upload_alerts()
             live_wakes.resync()
             worker_wakes.resync()
         else:
@@ -441,6 +456,7 @@ async def _ports_lifespan(
                     app.state.services.storage,
                     # The KMS vault holds a bucket client and an HTTP session.
                     app.state.services.secrets,
+                    getattr(app.state, "workflow_trace_store", None),
                 )
                 closed: set[int] = set()
                 for storage in storages:
@@ -839,6 +855,7 @@ def create_app(
     app.include_router(diagnostics.router)
     app.include_router(trials.router)
     app.include_router(traces.router)
+    app.include_router(workflows.router)
     app.include_router(observability.router)
     app.include_router(jobs.router)
     app.include_router(judges.router)

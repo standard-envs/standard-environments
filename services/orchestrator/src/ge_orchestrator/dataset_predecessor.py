@@ -16,6 +16,7 @@ from temporalio import activity
 from temporalio.exceptions import ApplicationError
 
 from ge_api.db.tables import CanonicalDatasetPublication, Dataset, DatasetPipelineRun
+from ge_api.services.dataset_upload_inventory import UploadInventory
 from ge_api.services.harbor_dataset_import import (
     DatasetPublisher,
     DatasetReusePlan,
@@ -26,7 +27,7 @@ from ge_api.services.harbor_dataset_import import (
     verify_stored_manifest,
 )
 from ge_api.services.harbor_dataset_publish import SessionScope
-from ge_core.ports.storage import ObjectStorage
+from ge_core.ports.storage import InventoryStorage, ObjectStorage
 from ge_core.storage_stream import CorruptObject, TooLarge, read_exactly
 
 _RELEASE = re.compile(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)")
@@ -317,10 +318,38 @@ class PredecessorCheckingPublisher:
         target_digest: str,
         *,
         taxonomy_required: bool = False,
+        use_predecessor: bool = True,
     ) -> DatasetReusePlan:
         """Resolve after header authentication and before object validation."""
-        base = await self._resolve(target, target_digest)
-        return DatasetReusePlan(base, self.storage, self.publisher, taxonomy_required)
+        if target_digest != self.run.manifest_digest:
+            raise _invalid("pipeline_manifest_changed")
+        # Replay must authenticate the same pin. Skipping it here could commit
+        # a publication whose mandatory replay already fails, even on a full hit.
+        base = await self._resolve(target, target_digest) if use_predecessor else None
+        publisher = self.publisher if use_predecessor else self
+        stream = False
+        if not self.replay and isinstance(self.storage, InventoryStorage):
+            stream = True
+            try:
+                recovered = await UploadInventory(
+                    self.storage, self.sessions, target_digest
+                ).recover(target)
+            except CorruptObject as exc:
+                raise _invalid("publication_conflict") from exc
+            if recovered is not None:
+                # The live listing supersedes any matches from the older release.
+                # A deleted object must be staged again even if the base listed it.
+                return DatasetReusePlan(
+                    None,
+                    self.storage,
+                    publisher,
+                    taxonomy_required,
+                    recovered,
+                    stream=True,
+                )
+        return DatasetReusePlan(
+            base, self.storage, publisher, taxonomy_required, stream=stream
+        )
 
     async def publish(self, validated: ValidatedDatasetImport) -> ImportReport:
         """Observe the durable decision on the full import path."""

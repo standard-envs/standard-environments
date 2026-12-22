@@ -53,6 +53,7 @@ from ge_api.services.run_visibility import (
     HARBOR_RUN_KIND,
     audience_graded_counts,
     batch_task_graded_counts,
+    run_family,
 )
 from ge_api.services.startup_reconcile import run_startup_reconcile_pass
 from ge_core.ports.identity import ADMIN_ROLES, Principal
@@ -1131,6 +1132,18 @@ async def invalidate_viewer_overrides(
         )
     )
     return int(getattr(result, "rowcount", 0) or 0)
+
+
+async def queue_imported_member_counts(session: AsyncSession) -> int:
+    """Refresh imported families and returned forks after a run-list rebuild."""
+    family = run_family("imported_family")
+    families = (
+        sa.select(family.c.org, family.c.name)
+        .join_from(family, JobSubmission, JobSubmission.task_id == family.c.task_id)
+        .where(JobSubmission.imported_history.is_not(None))
+        .distinct()
+    )
+    return await _queue_families(session, families.subquery())
 
 
 async def queue_benchmark_families(session: AsyncSession, benchmark_id: UUID) -> int:

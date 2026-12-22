@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
@@ -16,6 +16,7 @@ from ge_api.db.tables import (
     JobCredential,
     JobGatewayRoute,
     JobSubmission,
+    JobTeamSeat,
     Trial,
     UserCredential,
 )
@@ -193,3 +194,37 @@ async def source_agent_quantization(
         parameters=_parameters(row[3], bool(row[4]), tuple(row[5:])),
         compaction=frozen_settings(row[2]),
     )
+
+
+async def load_job_team_seat_rows(
+    session: AsyncSession, job_ids: Collection[UUID]
+) -> dict[UUID, tuple[JobTeamSeat, ...]]:
+    """Load frozen `JobTeamSeat` rows keyed by job id, ordered by seat name."""
+    if not job_ids:
+        return {}
+    rows = await session.scalars(
+        sa.select(JobTeamSeat)
+        .where(JobTeamSeat.job_id.in_(job_ids))
+        .order_by(JobTeamSeat.job_id, JobTeamSeat.seat_name)
+    )
+    grouped: dict[UUID, list[JobTeamSeat]] = {}
+    for row in rows:
+        grouped.setdefault(row.job_id, []).append(row)
+    return {job_id: tuple(items) for job_id, items in grouped.items()}
+
+
+def team_seat_config_map(
+    rows: Sequence[JobTeamSeat],
+) -> dict[str, dict[str, Any]]:
+    """Convert frozen `JobTeamSeat` rows into `evaluate_configuration` seat dicts."""
+    return {
+        row.seat_name: {
+            "cli": row.cli,
+            "model": row.model,
+            "reasoning": row.reasoning,
+            "harness_version": row.harness_version,
+            "is_scripted": row.is_scripted,
+            "options": dict(row.options or {}),
+        }
+        for row in rows
+    }

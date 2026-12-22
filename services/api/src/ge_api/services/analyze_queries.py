@@ -5,7 +5,8 @@ from ge_api.services.agent_receipts import EARLIER_RECEIPT_TEXT
 from ge_api.services.metric_registry import REWARD_PREFIX, STORED_METRICS
 
 #: Counted trials' (config, task `org/name`, key, value) rows, then per-task cells:
-#: values from scored trials, `agent_failure` from agent failures too, void from none.
+#: values from scored trials, `agent_failure` from agent failures too; void, grading and
+#: platform failures from none. One a retry replaced (not `eligible`) is no measure.
 RAW = """
 WITH {MEMBERS},
 o AS (
@@ -13,12 +14,13 @@ o AS (
     JOIN trial_outcomes t ON t.trial_id = m.trial_id),
 counted AS (
   SELECT * FROM o WHERE o.outcome_class <> 'void'
-    AND (o.outcome_class <> 'failed' OR o.fclass IS DISTINCT FROM 'system')),
+    AND (o.outcome_class <> 'failed' OR COALESCE(o.fclass, 'agent') = 'agent')),
 raw AS (
   SELECT o.config, o.task_org || '/' || o.task_name AS task, 'reward' AS key,
          o.score_reward AS value,
          o.trial_id
-    FROM o WHERE o.outcome_class = 'scored' AND o.score_reward IS NOT NULL{ONLY_REWARD}
+    FROM o WHERE o.outcome_class = 'scored' AND o.eligible
+     AND o.score_reward IS NOT NULL{ONLY_REWARD}
   UNION ALL
   SELECT c.config, c.task_org || '/' || c.task_name, 'agent_failure',
          CASE WHEN c.outcome_class = 'failed' THEN 1 ELSE 0 END, c.trial_id
@@ -34,7 +36,10 @@ raw AS (
      -- inputs, nor a key the registry dropped whose rows are still stored (STA-110).
      AND (x.metric_key IN ({MEASURES})
           OR starts_with(x.metric_key, '{REWARD_PREFIX}')){ONLY_METRIC}
-   WHERE c.outcome_class = 'scored')
+     -- Review, PR 4328. No `score_reward` test here or in `TASKS`: a run scored without
+     -- one still has its cost, tokens and time, which that test would drop, and no
+     -- eligible scored outcome on production lacks one (2026-12-22).
+   WHERE c.outcome_class = 'scored' AND c.eligible)
 """
 
 #: The counted trials as three bound arrays, the page's own selection.
@@ -116,7 +121,7 @@ WITH {MEMBERS_FROM_ARRAYS}
 SELECT m.config, o.task_org || '/' || o.task_name AS task, 'reward' AS key,
        avg(o.score_reward) AS mean
   FROM m JOIN trial_outcomes o ON o.trial_id = m.trial_id
- WHERE o.outcome_class = 'scored' AND o.score_reward IS NOT NULL
+ WHERE o.outcome_class = 'scored' AND o.eligible AND o.score_reward IS NOT NULL
  GROUP BY 1, 2
 """
 
@@ -230,46 +235,6 @@ SELECT task, key, count(*) AS n, avg(mean) AS mean, stddev_samp(mean) AS sd,
 """
 )
 
-#: Reward, cost and median time per configuration over its own tasks; the frontier
-#: marks rank complete ones on those; one missing a cost or time on a task is on none.
-FRONTIER = (
-    BASE
-    + """
-, p AS (
-  SELECT config,
-         avg(mean) FILTER (WHERE key = 'reward') AS reward,
-         avg(mean) FILTER (WHERE key = 'cost_usd') AS cost,
-         percentile_cont(0.5) WITHIN GROUP (ORDER BY mean)
-           FILTER (WHERE key = 'wall_seconds') AS wall
-    FROM cells GROUP BY config),
-cov AS (
-  SELECT r.config, bool_and(c.task IS NOT NULL) AS cost_full,
-         bool_and(w.task IS NOT NULL) AS wall_full
-    FROM cells r
-    LEFT JOIN cells c ON c.config = r.config AND c.task = r.task AND c.key = 'cost_usd'
-    LEFT JOIN cells w
-      ON w.config = r.config AND w.task = r.task AND w.key = 'wall_seconds'
-   WHERE r.key = 'reward' GROUP BY r.config),
--- A partial group's means cover fewer tasks than a complete one's: drawn, never ranked.
-q AS (
-  SELECT p.*, cov.cost_full, cov.wall_full FROM p JOIN cov USING (config)
-   WHERE p.config = ANY(CAST(:finished AS text[])))
-SELECT p.*, p.config = ANY(CAST(:finished AS text[])) AS complete,
-       p.cost / nullif(p.reward / 0.1, 0) AS cost_per_tenth,
-       coalesce(q.cost_full AND q.cost IS NOT NULL AND q.reward IS NOT NULL
-         AND NOT EXISTS (
-         SELECT 1 FROM q o WHERE o.config <> q.config AND o.cost_full
-            AND o.cost <= q.cost AND o.reward >= q.reward
-            AND (o.cost < q.cost OR o.reward > q.reward)), false) AS cost_frontier,
-       coalesce(q.wall_full AND q.wall IS NOT NULL AND q.reward IS NOT NULL
-         AND NOT EXISTS (
-         SELECT 1 FROM q o WHERE o.config <> q.config AND o.wall_full
-            AND o.wall <= q.wall AND o.reward >= q.reward
-            AND (o.wall < q.wall OR o.reward > q.reward)), false) AS time_frontier
-  FROM p LEFT JOIN q USING (config) ORDER BY p.reward DESC NULLS LAST
-"""
-)
-
 #: Metric across the compared configurations' values on their shared tasks and each
 #: measure's `RECORDED` tasks: quartiles and range.
 METRIC_FIELD = (
@@ -310,7 +275,7 @@ SELECT o.task_org || '/' || o.task_name AS task, o.task_org, o.task_name,
        CASE WHEN count(DISTINCT t.case_key) FILTER (WHERE o.scored) = 1
              AND bool_and(t.case_key IS NOT NULL) FILTER (WHERE o.scored)
             THEN min(t.case_key) FILTER (WHERE o.scored) END AS case_key
-  FROM (SELECT *, outcome_class = 'scored' AS scored FROM trial_outcomes
+  FROM (SELECT *, outcome_class = 'scored' AND eligible AS scored FROM trial_outcomes
          WHERE trial_id = ANY(CAST(:trials AS uuid[]))) o
   JOIN tasks t ON t.task_id = o.task_id
  GROUP BY 1, 2, 3 ORDER BY 1
@@ -332,7 +297,7 @@ p AS (
     -- run's exact tool counts.
     JOIN trials tr ON tr.trial_id = m.trial_id
     JOIN trial_metric_projections x ON x.trial_id = m.trial_id
-   WHERE o.outcome_class = 'scored'
+   WHERE o.outcome_class = 'scored' AND o.eligible
      AND x.document->>'trace_status' = 'available'),
 traced AS (SELECT config, count(*) AS traced FROM p GROUP BY config),
 k AS (
@@ -364,7 +329,7 @@ RETRIED = (
     FROM counted c JOIN trial_outcomes r ON r.trial_id = c.root_trial_id
    CROSS JOIN LATERAL jsonb_array_elements(
          COALESCE(r.usage->'usage_receipts', '[]')) e
-   WHERE c.outcome_class = 'scored'
+   WHERE c.outcome_class = 'scored' AND c.eligible
      AND {EARLIER})
 SELECT e.config, e.task, x.metric_key AS key, sum(x.value) AS spent
   FROM earlier e LEFT JOIN trial_metric_values x
@@ -381,6 +346,5 @@ DESCRIPTIVE = (
     ("pairs", PAIRS),
     ("outcomes", OUTCOMES),
     ("task_field", TASK_FIELD),
-    ("frontier", FRONTIER),
     ("metric_field", METRIC_FIELD),
 )

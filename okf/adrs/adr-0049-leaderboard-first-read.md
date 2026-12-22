@@ -1,23 +1,32 @@
 ---
 type: adr
 title: "ADR-0049: Subscribe before the first cold leaderboard fallback"
-description: "A visible cold leaderboard with an explicit missing Zero page, and a cold comparison summary or Analyze model-rows read, can wait up to one second for its live subject before its first REST read."
+description: "Visible cold reads can wait up to one second for live subscriptions. This covers leaderboard pages missing from Zero, comparison summaries, Analyze model rows and Run scores."
 resource: "web/src/lib/zero-leaderboard-page.ts"
 tags: [adr, leaderboard, zero, live-events]
 status: stable
-timestamp: "2026-12-17"
+timestamp: "2026-12-22"
 sources:
   - "web/src/lib/zero-leaderboard-page.ts"
   - "web/src/lib/live-events.tsx"
   - "web/src/components/leaderboard-group-bar.tsx"
   - "web/src/components/leaderboard-model-groups.tsx"
   - "web/src/components/benchmark-analyze.tsx"
+  - "web/src/components/analyze-board/analyze-board.tsx"
+  - "web/src/data/custom-benchmarks-hooks.ts"
+  - "web/src/components/task-graded-runs.tsx"
 related:
   - "okf/architectures/live-events.md"
   - "okf/architectures/zero-display-sync.md"
+  - "okf/adrs/adr-0081-benchmark-group-notice-readers.md"
 links:
   - "https://linear.app/standard-environments/issue/STA-901"
   - "https://linear.app/standard-environments/issue/STA-860"
+  - "https://linear.app/standard-environments/issue/STA-1131"
+  - "https://linear.app/standard-environments/issue/STA-1213"
+  - "https://linear.app/standard-environments/issue/STA-970"
+  - "https://linear.app/standard-environments/issue/STA-1229"
+  - "https://linear.app/standard-environments/issue/STA-1288"
 ---
 
 # ADR-0049: Subscribe before the first cold leaderboard fallback
@@ -37,8 +46,12 @@ Definitions and editor choices retain their own reads and subscriptions.
 ## Summaries and Analyze model rows (2026-12-17)
 
 Three more cold first reads now wait the same way: the Standard group summary,
-the Model group summary and Analyze's model rows. The summaries wait on the
-viewer's comparison definition subject and the rows on the leaderboard subject.
+the Model group summary and Analyze's model rows. On a custom benchmark the
+summaries wait on `benchmark_groups:<benchmark id>`
+([ADR-0081](adr-0081-benchmark-group-notice-readers.md), 2026-12-22), on a dataset
+on its comparison definition subject, and the rows wait on the leaderboard subject.
+A reader whose benchmark page already has a stream open waits for the one that
+adds this subject, within the same one-second deadline.
 Before this, each read started before the server listened, and the ready that
 followed read it again. On an Analyze cold load in production that meant the
 3.4 MB model-groups read twice.
@@ -56,6 +69,31 @@ The summaries wait whether or not Zero holds a stored page, since they are REST
 reads either way. On a warm board the table paints from Zero and the group
 selector fills after the ready.
 
+The Standard summary's read and definition subscription begin after comparison
+navigation is restored, alongside the named page's startup. They do not wait for
+Zero's page answer. Analyze starts them only once Model groups is neither
+deciding nor on screen (`standardComparisonEnabled`), so a delayed opening
+choice reads no Standard summary or page.
+
+## Standard Metrics on a custom benchmark (2026-12-22)
+
+When Zero delivers a page with separate trial evidence, the comparison reader
+can give Metrics the group, partition, lineup and score flags while the full
+page loads. Zero checks the viewer's key for that page version. Access to an
+Analyze board alone grants no access to the leaderboard page.
+
+With no group in the selection, Zero reads position zero. With no partition,
+it reads the group's default. The stored page must match those choices or the
+explicit choices, and a conflicting group summary displaces it. A refusal of
+the summary or the named page also hides the early result. The evidence GET
+still needs a group ID. Until the summary supplies it, Refresh asks for the
+summary. An unnamed GET would score the legacy comparison.
+
+On a visible cold open from this split page, the first board status read
+waits up to one second for `benchmark_analyses` on the current stream.
+Otherwise the first ready frame can repeat the read. The subscription
+still catches up after a late ready and follows later report changes.
+
 ## The stored row's first delivery (2026-12-17)
 
 The Standard summary refreshes when the shown page changes. The stored row's
@@ -65,3 +103,30 @@ delivery is not re-read until the next change: the summary carries no stamp,
 and comparing the server stamp with the browser receipt time proves nothing
 (`zero-leaderboard-page.ts`). A later stamp, or the first group changing at the
 same stamp, still asks for one fresh read.
+
+## Run scores (2026-12-21)
+
+On a visible cold open, Run scores subscribes to `scores` and the viewer's
+`user_runs` before fetching rounds. Both share the one-second deadline. A stream
+already listening for one subject may still need to open a replacement for the
+other. Waiting for that stream lets the first read cover changes committed
+before it started listening. Starting the read earlier meant that `ready`
+queued a second read even when nothing changed.
+
+## Imported task history (2026-12-22)
+
+The task expansion's separate read of imported history took this wait for part of a day
+(STA-1213). [STA-1077](https://linear.app/standard-environments/issue/STA-1077) removed that
+read: an owner's imports arrive with the task's other runs, which start as soon as the task
+opens or a bulk expansion comes into view or gets focus. No read in a task expansion uses this
+wait now. A member with visible runs opens from its graded count even at zero or when a dash
+stands for an unknown count, and a member without runs starts no read.
+
+## Benchmark analysis history (2026-12-22)
+
+SE Analyze subscribes to the viewer and benchmark while the workspace is open.
+The benchmark history query runs when the reader expands the list. A visible
+cold read waits for those two subjects under the same one-second deadline.
+Previously the tab requested the list even when closed, and the first ready
+frame could queue a second request behind it. Closing disables new reads.
+Queued reports keep their own live subjects, and row reports load independently.

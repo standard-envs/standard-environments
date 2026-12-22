@@ -23,6 +23,7 @@ from ge_cli._gate import LocalGate, RungResult
 from ge_cli._harness import app as harness_app
 from ge_cli._mcp import app as mcp_app
 from ge_cli._profile import Finding
+from ge_cli._workflow import app as workflow_app
 from ge_cli_core.harbor.pin import (
     HARBOR_PINNED_VERSION,
     PinNotDeclared,
@@ -87,6 +88,7 @@ trace_app = typer.Typer(
     no_args_is_help=True,
 )
 app.add_typer(trace_app, name="trace")
+app.add_typer(workflow_app, name="workflow")
 
 criteria_app = typer.Typer(
     help="Inspect the criteria available to a rubric.", no_args_is_help=True
@@ -728,6 +730,7 @@ def push(
         typer.secho(f"error: {exc}", fg=typer.colors.RED, err=True)
         raise typer.Exit(code=2) from exc
     refused = 0
+    history_failed = 0
     uploaded: list[dict[str, Any]] = []
     with _push.client() as http:
         try:
@@ -755,6 +758,32 @@ def push(
             except (_push.PushRefused, httpx.HTTPError, ValueError, OSError) as exc:
                 refused += 1
                 typer.secho(f"  refused: {exc}", fg=typer.colors.RED, err=True)
+                continue
+            try:
+                if history := _push.history_files(task_dir):
+                    typer.echo(f"  Uploading private history from {task_dir / 'jobs'}")
+                    metadata = {
+                        "history_task_id": body["task"]["task_id"],
+                        "allow": allow or [],
+                    }
+                    counts: dict[str, int] = {}
+                    for batch in _push.history_batches(history, metadata):
+                        summary = _push.upload_files(
+                            login, http, task_dir, batch, metadata
+                        )["history_summary"]
+                        for key, count in summary.items():
+                            counts[key] = counts.get(key, 0) + count
+                    typer.echo(
+                        "  History "
+                        + ", ".join(f"{count} {key}" for key, count in counts.items())
+                    )
+            except (_push.PushRefused, httpx.HTTPError, ValueError, OSError) as exc:
+                history_failed += 1
+                typer.secho(
+                    f"  Task saved in My Tasks. Retry to finish history: {exc}",
+                    fg=typer.colors.RED,
+                    err=True,
+                )
         # Nothing to refresh until a task has uploaded.
         if full_name is not None and uploaded:
             _say_connected(login, http, full_name)
@@ -790,6 +819,7 @@ def push(
             typer.echo(f"Benchmark {benchmark}: {link}")
     if refused:
         typer.secho(f"{refused} of {len(tasks)} refused", fg=typer.colors.RED, err=True)
+    if refused or history_failed:
         raise typer.Exit(code=1)
 
 

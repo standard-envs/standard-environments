@@ -218,6 +218,9 @@ class RepoImportTask(Base):
     task_id: Mapped[UUID | None] = mapped_column(
         sa.Uuid, sa.ForeignKey("tasks.task_id")
     )
+    history_summary: Mapped[dict[str, int] | None] = mapped_column(
+        JSONB(none_as_null=True)
+    )
     review_snapshot: Mapped[dict[str, Any] | None] = mapped_column(
         JSONB(none_as_null=True)
     )

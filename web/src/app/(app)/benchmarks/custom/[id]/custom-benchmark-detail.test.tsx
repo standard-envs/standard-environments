@@ -165,12 +165,18 @@ afterEach(() => {
 /** The id `runGroupWith` gives a group when none is named. */
 const GROUP = "11111111-0000-4000-8000-0000000000aa";
 
-/** Mark the tab's stream ready once it asks for the viewer's comparison definitions, which the first group read waits on. */
-async function readyDefinitions(userId = identityStore.PRESETS.contributor.userId) {
-  await waitFor(() => expect(streamSubjects()).toContain(`comparison_definition:${BENCHMARK_ID}:${userId}`));
+/** Mark the tab's stream ready once it asks for the benchmark's group changes, which the first group read waits on:
+ *  for a viewer who is neither owner nor admin that is the page's second stream. */
+async function readyDefinitions() {
+  await waitFor(() => expect(streamSubjects()).toContain(`benchmark_groups:${BENCHMARK_ID}`));
   await act(async () => { markReady(); });
 }
 
+/** Confirm the stream covers both Run scores subjects before answering the first read. */
+async function readyScores() {
+  expect(streamSubjects()).toEqual(expect.arrayContaining(["scores", `user_runs:${identityStore.PRESETS.contributor.userId}`]));
+  await act(/** Admit the requested subjects together. */ async () => { markReady(); });
+}
 
 it("heads a Multiple benchmark with every domain and every capability, joined", async () => {
   serve([member(1)]);
@@ -1052,6 +1058,7 @@ it.each(Object.keys(SHOWN_BY_VIEW))("shows its %s view while access is being re-
   const appeared = watchForText("Checking access");
   await withdrawStoredRow(opened);
   await opened.user.click(screen.getByRole("tab", { name: new RegExp(`^${tab}`) }));
+  if (tab === "Run scores") await readyScores();
   await waitFor(SHOWN_BY_VIEW[tab]);
   expect(appeared()).toBe(false);
 });
@@ -1880,6 +1887,8 @@ it("expands a member's graded runs into the completed runs table", async () => {
 
   renderDetail();
   expect(await screen.findByLabelText("0 graded trials")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "0 graded trials" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "History" })).toBeNull();
   await user.click(await screen.findByRole("button", { name: "2 graded trials" }));
 
   const table = await screen.findByRole("table", { name: "Graded runs" });
@@ -1948,22 +1957,42 @@ it("keeps asking for every version on later pages", async () => {
   );
 });
 
-/** Custom batch expansion uses trial counts without substituting job counts. */
-it("batches custom trial counts independently of zero or unknown job counts", async () => {
+/** An unknown count is no zero, and its runs still open. */
+it("opens a visible run from an unknown graded count without reporting zero", async () => {
+  const item = { ...member(1), runCount: 1, gradedTrialCount: undefined };
+  serve([item]);
+  vi.spyOn(runsApi, "fetchTaskRunBatch").mockResolvedValue(
+    new Map([[item.task.id, { items: [gradedRun(item.task.id)], ...NO_RUN_TOTALS, hasMore: false, limit: 20, offset: 0 }]]),
+  );
+  renderDetail();
+  const toggle = await screen.findByRole("button", { name: "Runs, graded trial count unknown" });
+  expect(toggle).toHaveTextContent(/^—$/);
+  await userEvent.setup().click(toggle);
+  expect(await screen.findByRole("table", { name: "Graded runs" })).toBeVisible();
+});
+
+/** A run opens its task even with no graded trial or an unknown count; no run at all does not. */
+it("opens every custom task with a run, graded trial or not", async () => {
   const first = { ...member(1), runCount: 0, gradedTrialCount: 5 };
-  serve([first, { ...member(2), runCount: 7, gradedTrialCount: 0 }, { ...member(3), runCount: 7, gradedTrialCount: undefined }]);
+  serve([first, { ...member(2), runCount: 7, gradedTrialCount: 0 }, { ...member(3), runCount: 7, gradedTrialCount: undefined }, { ...member(4), runCount: 0, gradedTrialCount: 0 }]);
+  const unfinished: Run = { ...gradedRun(member(2).task.id), jobId: "3990fc52-2a51-4a02-9a8a-000000000002", reward: null, imported: { trialId: "55555555-5555-4555-8555-000000000002", sourceTrialId: null, label: "partial", executed: null,
+        earned: null, available: null, usageUsd: null, unpriced: null, comparison: null } };
+  const page = (item: Run) => ({ items: [item], ...NO_RUN_TOTALS, hasMore: false, limit: 20, offset: 0 });
   const batch = vi.spyOn(runsApi, "fetchTaskRunBatch").mockResolvedValue(
-    new Map([[first.task.id, { items: [gradedRun(first.task.id)], ...NO_RUN_TOTALS, hasMore: false, limit: 20, offset: 0 }]]),
+    new Map([[first.task.id, page(gradedRun(first.task.id))], [member(2).task.id, page(unfinished)]]),
   );
   const user = userEvent.setup();
   renderDetail();
   expect(await screen.findByRole("button", { name: "5 graded trials" })).toBeInTheDocument();
-  expect(screen.getByLabelText("0 graded trials")).toBeInTheDocument();
+  expect(screen.getAllByLabelText("0 graded trials")).toHaveLength(2);
+  expect(screen.getAllByRole("button", { name: "0 graded trials" })).toHaveLength(1);
+  expect(screen.queryByRole("button", { name: "History" })).not.toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Show all graded runs" }));
-  await waitFor(() => expect(batch).toHaveBeenCalledWith([first.task.id], 20, expect.anything(), 0));
-  expect(screen.getAllByRole("table", { name: "Graded runs" })).toHaveLength(1);
+  await waitFor(() => expect(batch).toHaveBeenCalledWith([first.task.id, member(2).task.id, member(3).task.id], 20, expect.anything(), 0));
+  expect(await screen.findAllByRole("table", { name: "Graded runs" })).toHaveLength(2);
+  expect(within(screen.getByRole("region", { name: `Graded runs for task ${member(2).task.id}` })).getByText("partial")).toBeInTheDocument();
   expect(screen.getAllByRole("columnheader", { name: "Graded trials" })).toHaveLength(1);
-  expect(screen.getAllByRole("columnheader", { name: "Trials" })).toHaveLength(1);
+  expect(screen.getAllByRole("columnheader", { name: "Trials" })).toHaveLength(2);
 });
 
 it("shows every graded task's runs from one read", async () => {
@@ -1981,6 +2010,45 @@ it("shows every graded task's runs from one read", async () => {
   expect(batch).toHaveBeenCalledWith([first.task.id], 20, expect.anything(), 0);
 });
 
+it("demand-loads Show all graded runs on custom pages while manual expansion stays eager", async () => {
+  const observed: { target: Element; callback: IntersectionObserverCallback }[] = [];
+  vi.stubGlobal("IntersectionObserver", class {
+    private readonly callback: IntersectionObserverCallback;
+    /** Capture the observer callback without firing automatically. */
+    constructor(callback: IntersectionObserverCallback) { this.callback = callback; }
+    /** Track each deferred expansion element for manual intersection. */
+    observe(target: Element) { observed.push({ target, callback: this.callback }); }
+    /** No native observer survives this mock. */
+    disconnect() {}
+  });
+  const first = { ...member(1), runCount: 2, gradedTrialCount: 2 };
+  const second = { ...member(2), runCount: 3, gradedTrialCount: 3 };
+  serve([first, second]);
+  const batch = vi.spyOn(runsApi, "fetchTaskRunBatch").mockImplementation(async (taskIds) =>
+    new Map(taskIds.map((id) => [id, { items: [gradedRun(id)], ...NO_RUN_TOTALS, hasMore: false, limit: 20, offset: 0 }])));
+  const user = userEvent.setup();
+
+  renderDetail();
+  // Manual click on member 1 loads immediately without waiting for intersection.
+  await user.click(await screen.findByRole("button", { name: "2 graded trials" }));
+  expect(await screen.findByRole("table", { name: "Graded runs" })).toBeInTheDocument();
+  expect(batch).toHaveBeenCalledWith([first.task.id], 20, expect.anything(), 0);
+
+  // Show all defers member 2 until its expansion intersects the viewport.
+  await user.click(screen.getByRole("button", { name: "Show all graded runs" }));
+  expect(observed).toHaveLength(1);
+  expect(batch).toHaveBeenCalledTimes(1);
+
+  act(() => {
+    observed[0]!.callback(
+      [{ isIntersecting: true, target: observed[0]!.target } as IntersectionObserverEntry],
+      {} as IntersectionObserver,
+    );
+  });
+  await waitFor(() => expect(screen.getAllByRole("table", { name: "Graded runs" })).toHaveLength(2));
+  expect(batch).toHaveBeenLastCalledWith([second.task.id], 20, expect.anything(), 0);
+});
+
 it("shows a Run scores tab that reads the rounds and mirrors ?view=scores", async () => {
   serve([member(1)]);
   vi.spyOn(roundsApi, "fetchCustomBenchmarkRounds").mockResolvedValue({
@@ -1994,6 +2062,7 @@ it("shows a Run scores tab that reads the rounds and mirrors ?view=scores", asyn
   renderDetail();
 
   await user.click(await screen.findByRole("tab", { name: "Run scores" }));
+  await readyScores();
 
   expect(await screen.findByText(/No scored runs yet/)).toBeVisible();
   expect(window.location.search).toBe("?view=scores");
@@ -2015,6 +2084,8 @@ it("opens on the Run scores tab when the URL asks for it", async () => {
   });
 
   renderDetail("scores");
+  await screen.findByRole("tab", { name: "Run scores" });
+  await readyScores();
 
   expect(await screen.findByText(/No scored runs yet/)).toBeVisible();
   expect(screen.getByRole("tab", { name: "Run scores" })).toHaveAttribute(
@@ -2062,6 +2133,7 @@ it("leaves the tab that replaces a kept-mounted Prompts workspace to time itself
   await user.click(await screen.findByRole("tab", { name: "Prompts" }));
   await waitFor(() => expect(loads().map((load) => load.view)).toEqual(["tasks", "prompts"]));
   await user.click(screen.getByRole("tab", { name: "Run scores" }));
+  await readyScores();
   await act(async () => { await Promise.resolve(); });
   expect(loads().map((load) => load.view)).toEqual(["tasks", "prompts"]);
 
@@ -2278,7 +2350,7 @@ it("loads Leaderboard lazily right after Tasks and mirrors its tab in the URL", 
   expect(tabs[1]).toBe("Leaderboard");
   expect(fetchLeaderboard).not.toHaveBeenCalled();
   await userEvent.setup().click(tab);
-  await readyDefinitions(identityStore.PRESETS.admin.userId);
+  await readyDefinitions();
   expect(await screen.findByText(/No configuration has completed/)).toBeVisible();
   expect(window.location.search).toBe("?view=leaderboard");
   expect(routerReplace).not.toHaveBeenCalled();

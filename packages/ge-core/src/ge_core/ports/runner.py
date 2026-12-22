@@ -23,11 +23,29 @@ from collections.abc import Awaitable, Callable
 from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, NamedTuple, Protocol, runtime_checkable
+from typing import (
+    TYPE_CHECKING,
+    Annotated,
+    Any,
+    Literal,
+    NamedTuple,
+    Protocol,
+    Self,
+    runtime_checkable,
+)
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StrictBool,
+    field_validator,
+    model_validator,
+)
 
+from ge_cli_core.team import TEAM_HARNESS
+from ge_core.models.common import Digest
 from ge_core.models.credential import CredentialMaterial
 from ge_core.models.market import CredentialSource
 from ge_core.ports.gateway_route import GatewayRuntime
@@ -93,6 +111,105 @@ class RunHandle(BaseModel):
     launch_nonce: str | None = None
 
 
+_Amount = Annotated[int, Field(strict=True, ge=0)]
+
+
+class TeamResourceRequest(BaseModel):
+    """One operator service or retained dataset, per replica in a concurrent set."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
+
+    cpus: _Amount = 0
+    memory_mib: _Amount = 0
+    storage_mib: _Amount = 0
+    replicas: int = Field(default=1, strict=True, gt=0)
+
+
+class TeamResources(BaseModel):
+    """Additional operator requests live in each phase of one hosted attempt."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
+
+    setup: tuple[TeamResourceRequest, ...] = ()
+    play: tuple[TeamResourceRequest, ...] = ()
+    seal: tuple[TeamResourceRequest, ...] = ()
+    verification: tuple[TeamResourceRequest, ...] = ()
+    cleanup: tuple[TeamResourceRequest, ...] = ()
+    verifier_overlap: StrictBool = False
+    setup_sec: _Amount = 0
+    seal_sec: _Amount = 0
+
+
+class TeamExecutionIdentity(BaseModel):
+    """Public references to one approved operator revision and frozen target."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
+
+    schema_version: Literal[1]
+    harness: str
+    contract_id: UUID
+    task_digest: Digest
+    package_fingerprint: str = Field(pattern=r"^[a-f0-9]{64}$")
+    lineup_digest: Digest
+    resources: TeamResources | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
+
+    @field_validator("schema_version", mode="before")
+    @classmethod
+    def _integer_version(cls, value: object) -> int:
+        """Keep booleans and floats from matching an integer literal."""
+        if type(value) is not int:
+            raise ValueError("expected an integer schema version")
+        return value
+
+    @field_validator("harness")
+    @classmethod
+    def _team_harness(cls, value: str) -> str:
+        """Reserve this contract for the registered team harness."""
+        if value != TEAM_HARNESS:
+            raise ValueError("expected the team harness")
+        return value
+
+
+class TeamExecutionDescriptor(TeamExecutionIdentity):
+    """A runner can identify the target without carrying commands or credentials."""
+
+    contract_digest: Digest
+    seat_count: int = Field(strict=True, gt=0)
+
+
+class TeamSeatPayload(BaseModel):
+    """One private model grant for a single participant."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)
+
+    credential: CredentialMaterial | None = Field(default=None, repr=False)
+    gateway_runtime: GatewayRuntime | None = Field(default=None, repr=False)
+
+    @model_validator(mode="after")
+    def _one_grant(self) -> Self:
+        """A scripted member has no entry, and a model seat has one grant."""
+        if (self.credential is None) == (self.gateway_runtime is None):
+            raise ValueError("expected one seat grant")
+        if self.credential is not None and not self.credential.env:
+            raise ValueError("empty seat credential")
+        return self
+
+
+class TeamRolePayload(BaseModel):
+    """Bind seat grants to one attempt independently of the judge channels."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, hide_input_in_errors=True)
+
+    schema_version: int = Field(strict=True, ge=1, le=1)
+    job_id: UUID
+    contract_digest: Digest
+    seats: dict[Annotated[str, Field(min_length=1)], TeamSeatPayload] = Field(
+        repr=False
+    )
+
+
 class JobSpec(BaseModel):
     """What we hand Harbor.
 
@@ -100,6 +217,8 @@ class JobSpec(BaseModel):
     through untouched rather than modelling it ourselves, so Harbor releases
     that add fields do not require changes here (SPEC 7.1 category A).
     """
+
+    model_config = ConfigDict(hide_input_in_errors=True)
 
     job_id: UUID
     harbor_job_config: dict[str, Any]
@@ -110,7 +229,7 @@ class JobSpec(BaseModel):
     submitted_by: str | None = None
     #: Billing organization UUID (`BatchJobRequest.organization_id`), or None.
     organization_id: str | None = None
-    litellm_key: str | None = None  # per-run virtual key for attribution (D10)
+    litellm_key: str | None = Field(default=None, repr=False)
     #: Ephemeral, route-manager-produced provider channels. Never persisted in
     #: Postgres; remote runners carry it only in their private secret payload.
     gateway_runtime: GatewayRuntime | None = Field(default=None, repr=False)
@@ -147,6 +266,12 @@ class JobSpec(BaseModel):
     #: Saved task secrets by host variable (`TASK_SECRETS`), resolved at launch for
     #: the variables this job's tasks declare; delivered only into declaring sections.
     task_secrets: dict[str, str] = Field(default_factory=dict, repr=False)
+
+    #: Seat credentials cross the wire only through the private Batch payload.
+    team_roles: TeamRolePayload | None = Field(default=None, repr=False, exclude=True)
+    team_execution: TeamExecutionDescriptor | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
     @property
     def credential_source(self) -> CredentialSource:

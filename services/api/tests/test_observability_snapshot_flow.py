@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
@@ -708,6 +708,71 @@ async def test_a_purged_jobs_trial_keeps_no_chart_steps(
 
     payload = snapshot["trials"][str(world["trial"].trial_id)]["harbor_payload"] or {}
     assert ("step_results" in payload) is kept
+
+
+def _placed(trial: Trial, finished: datetime | None, root: UUID) -> tuple[Any, ...]:
+    """A stored outcome's order key: the run it stands for finished at this time."""
+    return (trial.trial_id, finished, uuid4() if finished else None, finished, root)
+
+
+async def test_a_regrade_and_a_retry_take_the_place_of_the_run_they_stand_for() -> None:
+    """Both finished after the second attempts, and both are still listed first."""
+    second, regrade, retry = (
+        _trial(finished_at=FINISHED + timedelta(hours=hours)) for hours in (1, 5, 6)
+    )
+    session = _session()
+    session.execute.return_value = [
+        _placed(second, second.finished_at, second.trial_id),
+        _placed(regrade, FINISHED, uuid4()),
+        _placed(retry, FINISHED + timedelta(minutes=1), retry.trial_id),
+    ]
+
+    order = await observability._sample_order(session, [second, regrade, retry])
+
+    assert order == [str(t.trial_id) for t in (regrade, retry, second)]
+
+
+async def test_a_trial_the_boards_never_ranked_is_placed_by_its_own_finish() -> None:
+    """No stored row, or a stored row with no key: neither leaves the list."""
+    ranked = _trial(finished_at=FINISHED + timedelta(hours=1))
+    unstored = _trial(finished_at=FINISHED)
+    failed = _trial(finished_at=FINISHED + timedelta(hours=2))
+    unfinished = [_trial(finished_at=None) for _ in range(2)]
+    session = _session()
+    session.execute.return_value = [
+        _placed(ranked, ranked.finished_at, ranked.trial_id),
+        _placed(failed, None, failed.trial_id),
+    ]
+
+    order = await observability._sample_order(
+        session, [*unfinished, failed, ranked, unstored]
+    )
+
+    last = sorted(unfinished, key=lambda trial: trial.trial_id)
+    assert order == [str(t.trial_id) for t in (unstored, ranked, failed, *last)]
+
+
+async def test_a_trial_sets_order_names_only_readable_trials_that_were_asked_for(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An id the reader may not see, and another judge's grading, are both left out."""
+    seen: list[tuple[str, str]] = []
+    session, world = await _snapshot_world(monkeypatch, seen)
+    trial, grading, unreadable = world["trial"], _trial(), uuid4()
+    monkeypatch.setattr(
+        observability,
+        "_resolve_target",
+        AsyncMock(return_value=(None, [], [trial, grading])),
+    )
+
+    snapshot = await observability.indexed_snapshot(
+        session, OWNER, "trials", frozenset({trial.trial_id, unreadable})
+    )
+
+    assert snapshot["sample_order"] == [str(trial.trial_id)]
+    [read] = [sql for table, sql in seen if table == "trial_outcomes"]
+    assert f"'{trial.trial_id}'" in read
+    assert str(unreadable) not in read and str(grading.trial_id) not in read
 
 
 async def test_a_snapshot_refused_at_admission_resolves_no_target(

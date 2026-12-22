@@ -1,0 +1,273 @@
+"""Detached se workflow hook worker driven by the per-CLI registry."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import sys
+import time
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+from uuid import uuid4
+
+if TYPE_CHECKING:
+    from ge_cli._workflow_batches import Destination, Session
+    from ge_cli._workflow_cli import WorkflowCli
+
+
+def _digest(*names: str) -> str:
+    """Keep user-provided names out of the private state paths."""
+    return hashlib.sha256(json.dumps(names).encode()).hexdigest()
+
+
+def _session(
+    cli: str,
+    root: Path,
+    file: Path,
+    project: Path,
+    workflow: str,
+    run: dict[str, str],
+    name: str,
+) -> Session:
+    """Load the checkpoint for this workflow, lane, run, CLI and session."""
+    from ge_cli import _workflow_state as state
+    from ge_cli._workflow_batches import Session
+
+    identity = _digest(workflow, run.get("lane", "default"), run["run"], cli, name)
+    path = state.home() / "sessions" / f"{identity}.json"
+    try:
+        row = json.loads(path.read_text())
+    except FileNotFoundError:
+        row = dict(
+            project=str(project),
+            workflow_id=workflow,
+            **run,
+            cli=cli,
+            session=name,
+            seat=os.environ.get("SE_WORKFLOW_SEAT") or None,
+            last_batch=0,
+            last_step_id=0,
+            offset=0,
+            base_step=0,
+            base_tokens=0,
+        )
+    return Session(path, file, root, row)
+
+
+def _flush(lead: Session, target: Destination) -> None:
+    """Flush every file before ending the lead's session or implicit run."""
+    from ge_cli import _workflow_state as state
+    from ge_cli._workflow_batches import UploadFailed
+
+    row = lead.row
+    force = row.get("ending", False)
+    named = bool(state.run_name())
+
+    def load_session(root: Path, file: Path, name: str) -> Session:
+        """Load a sibling session under this workflow, run and CLI."""
+        return _session(
+            target.cli.name,
+            root,
+            file,
+            target.project,
+            row["workflow_id"],
+            target.run,
+            name,
+        )
+
+    group = target.cli.read_group(lead, target, load_session)
+    stopped = dict(row["stopped"])
+    # Snapshot after the wait. Later hooks can complete this turn or start another.
+    for active, data in group:
+        name = active.row["session"]
+        if name in stopped and stopped[name] is None:
+            stopped[name] = active.row["offset"] + len(data)
+    if stopped != row["stopped"]:
+        lead.save(stopped=stopped.copy())
+    try:
+        for active, data in group:
+            name = active.row["session"]
+            boundary = stopped.get(name)
+            finished = False
+            with active.record_refusal():
+                active.send(target, data, final_at=boundary, force=force)
+                finished = boundary is not None and active.row["offset"] >= boundary
+            if (
+                active is not lead
+                and active.started
+                and (finished or (force and named))
+            ):
+                with active.record_refusal():
+                    active.end(target)
+            if finished:
+                stopped.pop(name)
+        if force and (lead.started or (not named and any(s.started for s, _ in group))):
+            with lead.record_refusal():
+                lead.end(target, whole_run=not named)
+                lead.save(ended=True, ending=False)
+    except UploadFailed:
+        return
+    if force or stopped != row["stopped"]:
+        lead.save(ending=False, stopped=stopped)
+
+
+def _take_wakes(folder: Path, lead: Session) -> bool:
+    """Coalesce the burst and save lifecycle changes before removing its wakes."""
+    wakes = sorted(folder.glob("*.wake"))
+    if not wakes:
+        return False
+    # Review #4333: `next` is already released here, so a hook during this wait
+    # queues behind this sender (later hooks leave wakes for it) and reads its
+    # own wake after us with a full second for records flushed after Stop.
+    time.sleep(1)
+    stopped = lead.row.get("stopped", {}).copy()
+    send = False
+    for wake in wakes:
+        event = json.loads(wake.read_text())
+        send = send or not event.get("local", False)
+        kind = event["kind"]
+        if (kind == "SessionStart" and event["resume"]) or (
+            kind == "UserPromptSubmit" and lead.row.get("ended")
+        ):
+            lead.row.update(reopen=True, ending=False, ended=False)
+        elif kind == "SessionEnd":
+            lead.row["ending"] = True
+        elif kind == "Stop":
+            stopped[lead.row["session"]] = None
+        elif kind == "SubagentStop" and isinstance(event["agent"], str):
+            stopped[event["agent"]] = None
+    lead.save(stopped=stopped)
+    for wake in wakes:
+        wake.unlink()
+    return send
+
+
+def _enqueue(
+    adapter: WorkflowCli,
+    lead: Session,
+    wake_payload: dict[str, Any],
+    run: dict[str, str],
+    *,
+    local: bool,
+) -> None:
+    """Leave a wake before electing one sender and at most one waiter per lead."""
+    import fcntl
+
+    from ge_cli import _push
+    from ge_cli import _workflow_state as state
+    from ge_cli._traces import credential_materials
+    from ge_cli._workflow_batches import Destination, UploadFailed
+    from ge_cli_core.harbor.safe_read import read_confined_text
+    from ge_cli_core.scrubber import Scrubber, has_credential_shape
+
+    folder = lead.path.with_suffix("")
+    wake = folder / f"{time.time_ns()}-{uuid4()}.wake"
+    state.write_state(wake, {**wake_payload, "local": local})
+    with (folder / "send").open("a") as sender:
+        with (folder / "next").open("a") as waiter:
+            try:
+                fcntl.flock(waiter, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                return
+            fcntl.flock(sender, fcntl.LOCK_EX)
+        # Reload after acquiring the lock: another holder may have just sent a batch.
+        project = Path.cwd()
+        resolved, workflow = state.connection(project)
+        if workflow != lead.row["workflow_id"]:
+            return
+        lead = _session(
+            adapter.name,
+            lead.root,
+            lead.file,
+            resolved,
+            workflow,
+            run,
+            lead.row["session"],
+        )
+        if not _take_wakes(folder, lead):
+            return
+        key = read_confined_text(state.key_path(workflow), root=state.home()).strip()
+        periods = state.off_periods(resolved)
+        if not key or periods.off:
+            return
+        try:
+            login = _push.load_login()
+        except _push.PushRefused:
+            lead.error(UploadFailed("not signed in: run se auth"))
+            return
+        try:
+            url = state.workflow_url(login.url, workflow)
+        except _push.PushRefused as exc:
+            lead.error(UploadFailed(str(exc)))
+            return
+        materials = credential_materials(login.key, key)
+        with _push.client() as client:
+            target = Destination(
+                client,
+                url,
+                key,
+                Scrubber(value for value in materials if has_credential_shape(value)),
+                resolved,
+                run,
+                periods,
+                adapter,
+            )
+            _flush(lead, target)
+
+
+def upload(event: dict[str, Any], *, cli: str | None = None) -> None:
+    """Accept a hook payload for a registered CLI and connected project."""
+    from ge_cli import _workflow_cli as registry
+    from ge_cli import _workflow_state as state
+
+    adapter = registry.WORKFLOW_CLIS.get(registry.DEFAULT_CLI if cli is None else cli)
+    if adapter is None:
+        return
+    project, workflow = state.connection(Path.cwd())
+    # Review #4333: ADR-0079 lets a clone name a workflow whose key the user saved.
+    # Binding that key to one project would require reconnecting each checkout.
+    # Code rule 14 reserves that new refusal for the principal.
+    if not state.key_path(workflow).is_file():
+        return
+    accepted = adapter.accept_hook(event)
+    if accepted is None:
+        return
+    off = state.off_periods(project).off
+    kind = accepted.wake["kind"]
+    if (
+        off
+        and kind != "SessionEnd"
+        and not (kind == "SessionStart" and accepted.wake.get("resume"))
+    ):
+        return
+    run = {"run": state.run_name() or accepted.session_id}
+    if lane := state.lane_name():
+        run["lane"] = lane
+    lead = _session(
+        adapter.name,
+        accepted.root,
+        accepted.file,
+        project,
+        workflow,
+        run,
+        accepted.session_id,
+    )
+    if off and kind == "SessionStart" and not lead.started:
+        return
+    _enqueue(adapter, lead, accepted.wake, run, local=off)
+
+
+def main() -> None:
+    """Drain the inherited stdin before loading the CLI and ignore unusable hooks."""
+    try:
+        event = json.load(sys.stdin)
+        if not isinstance(event, dict):
+            return
+        upload(event)
+    except (OSError, ValueError, TypeError, KeyError):
+        return
+
+
+if __name__ == "__main__":
+    main()

@@ -467,3 +467,39 @@ def test_a_plain_key_gets_no_base64_form() -> None:
     for key in (shaped, opaque):
         forms = scrubber._encoded_secret_forms(key, max_length=1 << 12)
         assert forms == (key,)
+
+
+def _runtime_se_api_key() -> str:
+    """Build a synthetic default-prefix SE API key at run time."""
+    return "".join(("ge", "-", "sk", "-", "0123456789ab", ".", "aB3_-" * 8, "xyz"))
+
+
+def test_se_api_key_is_masked_in_all_placements_while_safe_prefixes_stay() -> None:
+    """Default-prefix SE keys mask across placements; id-only and route names stay."""
+    key = _runtime_se_api_key()
+    placements = {
+        "bare": (key, "[redacted:se-api-key]"),
+        "sentence": (f"found {key} in notes", "found [redacted:se-api-key] in notes"),
+        "env": (f"SE_API_KEY={key}", "SE_API_KEY=[redacted:se-api-key]"),
+        "numbered_read": (f"     1\u2192{key}", "     1\u2192[redacted:se-api-key]"),
+        "after_dash": (f"label-{key} rest", "label-[redacted:se-api-key] rest"),
+    }
+    for name, (raw, expected) in placements.items():
+        masked = scrub(raw)
+        is_masked = key not in masked and masked == expected
+        assert is_masked, f"{name} masked={is_masked}"
+
+    label = scrubber.shape_label(key)
+    assert label == "se-api-key", f"shape_label={label}"
+    detected = scrubber.credential_shape_in(f"prefix {key} suffix")
+    assert detected == "se-api-key", f"credential_shape_in={detected}"
+
+    safe_values = (
+        "ge-sk-0123456789ab",
+        "ge-sk-anthropic",
+        "ge-sk-cred-1",
+        "ge-sk-cred-0123456789ab",
+    )
+    for safe in safe_values:
+        assert scrub(safe) == safe
+        assert scrubber.credential_shape_in(safe) is None

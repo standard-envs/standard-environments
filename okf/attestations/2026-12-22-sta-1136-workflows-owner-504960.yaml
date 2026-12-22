@@ -1,0 +1,18 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/sta-1136-workflows-owner"
+  at: "2026-12-22T01:01:10.010280Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for trace_folder, trace-to-skill, Agent traces, Workflows, launch-options, useChatAccess and the live-events and task-qa note references. These notes do not describe the trace folder gate. Did not read their remaining sections."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/sta-1136-workflows-owner"
+  at: "2026-12-22T01:01:10.010280Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for trace_folder, trace-to-skill, Agent traces, Workflows, launch-options, useChatAccess and the live-events and task-qa note references. These notes do not describe the trace folder gate. Did not read their remaining sections."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "codex/sta-1136-workflows-owner"
+  at: "2026-12-22T01:01:10.010280Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for trace_folder, trace-to-skill, Agent traces, Workflows, launch-options, useChatAccess and the live-events and task-qa note references. These notes do not describe the trace folder gate. Did not read their remaining sections."

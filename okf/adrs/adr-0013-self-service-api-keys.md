@@ -1,7 +1,7 @@
 ---
 type: adr
 title: "ADR-0013: Self-Service CLI Keys Expire, Need OIDC and a Push-Capable Role"
-description: "Users make their own `ge` CLI keys in Settings: browser session only, OIDC deployments only, push-capable roles only, every key expiring within a year (90 days unless chosen); the API caps each user at two uploads at once on routes that take deps.upload_slot (not a harness or MCP push), per process, which is the whole service while it runs as one process."
+description: "Users make their own `ge` CLI keys in Settings: browser session only, OIDC deployments only, push-capable roles only, every key expiring within a year (90 days unless chosen); the API caps each user at two uploads at once on routes that take deps.upload_slot (not a harness or MCP push, nor a live workflow batch), per process, which is the whole service while it runs as one process."
 resource: "services/api/src/ge_api/services/api_keys.py"
 tags:
   - adr
@@ -51,6 +51,7 @@ related:
   - "okf/architectures/security-threat-model.md"
   - "okf/adrs/adr-0010-invite-only-hosted-dev.md"
   - "okf/adrs/adr-0011-main-vm-hosting.md"
+  - "okf/adrs/adr-0079-live-agent-tracing.md"
 depends_on:
   - "okf/runbooks/workos-auth-foundation.md"
 ---
@@ -106,7 +107,8 @@ available for CLI identity lookup. This applies to existing keys as well as new 
    every streaming upload route (bundles, skill overlays and analyses; Skill2Env sources
    until that route was removed on 2026-11-21),
    whatever key or session the user presents. The harness and MCP catalogue pushes are the
-   exception: they take no slot since STA-489 (2026-12-12, no recorded incident). The web
+   exception: they take no slot since STA-489 (2026-12-12, no recorded incident). Live
+   workflow batches (STA-1139) take none either, since one user's sessions send at once. The web
    bridge does not add a concurrency count or a body-duration deadline in front of the slot
    (STA-499, 2026-12-12). The count lives in the API process, so it is service-wide only
    while the API runs as one process.
@@ -118,6 +120,22 @@ available for CLI identity lookup. This applies to existing keys as well as new 
    "How to use a key" button opens the guide (2026-11-14, #1795). How to call a model with a key is
    written once, in the guide's Call models section. Key creation omits the gateway
    address when the configured URL has an invalid explicit port.
+
+8. **Optional workflow mapping (2026-12-22, STA-1138, ADR-0079).** `POST /settings/api-keys`
+   accepts an optional `workflow_id` referencing a `trace_folders.folder_id` owned by the
+   caller (verified under `FOR KEY SHARE`; unowned or missing ids return 404). A key maps
+   to at most one workflow, set only at creation, while a workflow may have multiple keys.
+   Deleting the workflow clears `api_keys.workflow_id` via `ON DELETE SET NULL` and leaves
+   the key active as an ordinary SE key. Of the live
+   write routes (STA-1139), `POST /workflows/{workflow_id}/batches` accepts only a key
+   mapped to that workflow (`key_opens_workflow`), and `POST /workflows/{workflow_id}/end`
+   also accepts the owner's browser session.
+   `GET /settings/api-keys` returns rows selected by
+   `_live_key_at` (`services/api/src/ge_api/services/api_keys.py:93-98, 253-270`):
+   `revoked_at IS NULL` and (`expires_at IS NULL` or `expires_at > now`). Zero's
+   `apiKeys.own` query (`services/zero/src/queries.ts:809-812`, `schema.ts:90-95`)
+   includes owner rows with `workflow_id`, including revoked and expired rows, so workflow
+   views filter by `workflow_id` without a separate folder key route.
 
 ## Alternatives considered
 

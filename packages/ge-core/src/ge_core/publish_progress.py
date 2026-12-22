@@ -4,7 +4,7 @@ Mid-pass, only finished work logs, so quiet alone does not prove a hang."""
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
 from contextvars import ContextVar
 from threading import Lock
@@ -29,7 +29,12 @@ class _Pass:
     """The counts of one running pass."""
 
     def __init__(
-        self, dataset: str, stage: str, files: int | None, tasks: int | None
+        self,
+        dataset: str,
+        stage: str,
+        files: int | None,
+        tasks: int | None,
+        on_files: Callable[[int], None] | None,
     ) -> None:
         """Start counting and log the first line; a total of None is left off."""
         run = _run.get()
@@ -37,6 +42,7 @@ class _Pass:
         self.head = f"{label}dataset={dataset} stage={stage}"
         self.stage, self.pass_times = stage, _pass_times.get()
         self.files_total, self.tasks_total = files, tasks
+        self.on_files = on_files
         self.files = self.tasks = 0
         self.ended = False
         #: Guards the counts and is released before logging. So a `running` line
@@ -60,6 +66,8 @@ class _Pass:
             if self.ended:
                 return
             self.files += files
+            if files and self.on_files is not None:
+                self.on_files(self.files)
             self.tasks += tasks
             now = monotonic()
             if now - self.logged < LINE_SECONDS:
@@ -113,13 +121,18 @@ def record_run(run_id: str) -> Iterator[dict[str, float]]:
 
 # `stage` stays a `str` because the pass tests assert the name each call site logs.
 def start_pass(
-    stage: str, dataset: str, *, files: int | None = None, tasks: int | None = None
+    stage: str,
+    dataset: str,
+    *,
+    files: int | None = None,
+    tasks: int | None = None,
+    on_files: Callable[[int], None] | None = None,
 ) -> None:
     """Begin the pass `stage` over these totals, ending the one before it."""
     end_pass()
     # All four hooks drop an `Exception`: a log handler cannot fail a publish.
     with suppress(Exception):
-        _running.set(_Pass(dataset, stage, files, tasks))
+        _running.set(_Pass(dataset, stage, files, tasks, on_files))
 
 
 def end_pass(state: str = "done") -> None:

@@ -98,6 +98,12 @@ No Git source, object or OCI image reference models exist in these modules.
 
 ## Physical CAS keys (source checked 2026-09-05)
 
+`se traces push` publishes files and a manifest to the shared CAS. The Batch
+runner can list and read them while retained. Terraform reserves a
+[separate bucket](gcp-control-plane.md#live-workflow-traces) for the live batch
+writer in #4293 because digest keys and application folder permissions cannot
+restrict a bucket-wide reader.
+
 The configured GCS storage adapter uses one key shape for digest-addressed objects:
 `sha256/<first two hex>/<next two hex>/<full hex digest>`. Blob, manifest, and
 evidence roles do not imply separate `blobs/`, `manifests/`, or `evidence/` prefixes
@@ -127,15 +133,29 @@ for how these sessions prepare Google credentials. The named store's other calls
 still use asyncio's default executor. Local disk work (hashing, staging, materialisation) stays on asyncio's default executor.
 `GE_STORAGE__HTTP_POOL_SIZE` changes the connection pool and the adapter's call
 bound for control-plane clients; it must be positive. SDK retries, the 2-at-once
-directory materialisation bound and `upload_concurrency` are unchanged.
-Dataset publication calls `all_exist` once for all declared digests. GCS checks exact object names in metadata batches of up to 100 requests. Local CAS stats the paths off the event loop. Sparse publication also supplies every declared size. GCS requests `size` in the same batches and local CAS compares the same stat results. Absence or a size mismatch returns false. Incomplete results, malformed required metadata and provider failures surface as errors.
+directory materialisation bound and the default upload limit are unchanged.
+
+`GE_STORAGE__UPLOAD_CONCURRENCY` (default 32) limits concurrent GCS file and
+byte writes on each adapter. Standalone files, layered files and manifests
+share the slots. Callers writing the same digest with the same retry policy share one
+transfer and one slot through the presence probe, retries and receipt check.
+A single-attempt writer and an ordinary writer use separate conditional
+writes under the same slot limit. Neither can change the other's retries. A separate
+semaphore of the same size limits temporary layer copies across tree walks.
+The HTTP pool still limits provider calls independently.
+Each pair of transient upload failures within ten seconds halves the current
+limit, with a floor of one. In-flight transfers drain normally. Eight clean writes and at least
+one second without a failure allow one more slot up to the configured limit.
+Legacy full dataset publication calls `all_exist` once for all declared digests. GCS checks exact object names in metadata batches of up to 100 requests. Local CAS stats the paths off the event loop. Sparse publication also supplies every declared size. GCS requests `size` in the same batches and local CAS compares the same stat results. Absence or a size mismatch returns false. Incomplete results, malformed required metadata and provider failures surface as errors.
 The shared API plugin-file provider forwards the configured capacity. Plugin
 workers use that capacity with their explicit worker credentials.
 Regression checks verify a capacity of 1000 on the actual HTTPS adapters of
 application storage, KMS vault objects and the Batch-bucket sweep client.
 
-Every GCS call has a 30 s timeout and up to four attempts with 50/100/200 ms
-backoff. Provider 5xx and 429 answers, and transport failures (a requests
+Every GCS call has a 30 s timeout and up to four attempts, each backing off with
+full jitter over a 50/100/200 ms ceiling (`_backoff_delay`) so concurrent
+per-object retries do not realign and re-trip an upstream burst filter in
+lockstep. Provider 5xx and 429 answers, and transport failures (a requests
 timeout, a dropped or reset connection, a truncated chunked body, and a token
 refresh that loses the network, google-auth's `TransportError`, or the `RefreshError` that
 compute-engine credentials wrap it in on a VM), are retried; anything else surfaces at once,
@@ -249,6 +269,15 @@ read checks `if_generation_match` on each raw range and verifies the object's
 SHA-256. A failed precondition refuses publication. A recorded proof lets later
 checks compare the live generation and size without a body read. See the
 [dataset loading pipeline](dataset-loading-pipeline.md).
+
+Only GCS implements `InventoryStorage`. Its `upload_receipts` hook reports
+successful byte, file and layer writes in the caller's context, with full
+sizes even on reuse. Registered streaming transfers check the returned
+receipt directly. They select `single_attempt` to schedule the adapter's
+four attempts across passes. Other callers keep the adapter's retry loop.
+For recovery, `available_generations` keeps matches
+beside a 404. Wrong sizes, incomplete batches and provider errors still fail.
+The final `object_generations` check requires every key.
 
 The port reads a whole object as a verified stream: `open_reader(digest, *,
 expected_size)` returns a blocking `storage_stream.VerifyingReader` that fetches ranges

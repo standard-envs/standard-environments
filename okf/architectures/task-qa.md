@@ -307,7 +307,10 @@ task scope and permits creation while benchmark member discovery is pending or
 failed. Oversized selections and task-only starts wait for member discovery;
 failures expose Retry benchmark tasks. Creation refreshes run evidence; a failed
 refresh or newly empty group cannot use its older evidence. An empty benchmark
-can discuss selected Prompts files.
+can discuss selected Prompts files. When `blocked` is `pick` (missing pick) or
+`closed` (launch switch off or limited to admins) for a normal start without a
+staged precreate, the workspace skips the start-evidence read; saved
+conversations remain available, and the pick notice keeps its setup link.
 Repository proposal permissions use the caller's saved Prompts selection, including
 an explicit empty selection. Without a saved view, enabled skill roots' `SKILL.md`
 entrypoints start selected,
@@ -524,9 +527,14 @@ its `parts` are the saved groups, each listing the executions the group's rule a
 effort it names, and an execution can sit in two parts. The picker lists the parts as its
 Models choices, a ticked part's id goes into the frozen `model_keys` filter (stored filters
 holding model-key digests keep working on Standard groups), and the picker opens on it
-when the page's grouping is Model groups: the viewer's remembered choice, else the saved
-setup's opening view, as Analyze resolves it. Choosing a group in the picker sets that
-grouping. A benchmark with no saved model group skips the model-group read. A new chat
+when that group is available and the [Leaderboard grouping rule](../datasets/custom-benchmarks.md)
+selects Model groups. The workspace and picker each call `useGroupingChoice`, so mounting the
+picker can request the opening setup again. A saved choice applies when the opening audience
+and setup ID match. A switch during the read takes effect immediately. If the read fails,
+the picker uses the remembered choice or, without one, Standard.
+Choosing Model groups switches to that grouping. Choosing a Standard group switches back
+when Model groups is available. Choosing All leaves the grouping unchanged. The picker reads
+evidence choices directly. A new chat
 with no Analyze handoff starts from the same grouping: under Model groups, the saved
 model groups' executions. The Start conversation and New buttons wait until that grouping is known. Saving a model group reads the choices again, as a Standard save does.
 Apply is required to change a retained chat.
@@ -566,6 +574,29 @@ Analyze evidence before locking the session, then reread its revision under lock
 and reject intervening edits or turns before saving. Pending off-page selections block
 handoff until every selected row is resolved; clearing the active group resolves its
 canonical default before preview or creation. Public dataset Analyze has no handoff.
+
+When a custom Standard Metrics split page leaves no rows selected, the
+browser clears the previous handoff, even if the page has no default row.
+It keeps rows awaiting trial evidence separate from the last confirmed
+handoff. While those rows are pending, Task QA
+withholds the old preview. If Analyze closes first, Task QA reads one page
+of the named group for the selected partition, including an explicit partition.
+Metrics saves the current offset when a ranked row on a later page is selected.
+Otherwise Task QA reads the first page, including for older drafts without an
+offset. Task QA keys the page read by offset, stored page version when present
+and the draft's UUID. Even a repeat pick needs a fresh read because a new
+grade can arrive without a revision change. When Task QA confirms the draft,
+it keeps that UUID in the browser so the default partition can use the same
+answer. A failed read leaves the draft pending for retry.
+The offset, group, partition and revision must match. A page still Building,
+a missing row or incomplete trial evidence leaves the selection unresolved.
+The checksum includes attempts from incomplete rounds. Before publishing it,
+the browser checks that another selection or a discard has not superseded it.
+A hidden Task QA panel waits until it is shown to start these reads. If the URL
+still names a run picked before Metrics switched to whole rows, the browser
+compares that original pick and sends the row. The preview request omits the
+grouping preference, URL pick, offset, page version and draft UUID.
+
 A used handoff leaves its rows in the URL (`compare`, or `model_lineup` under Models) for Analyze, so the browser records them
 with that field. The other grouping's rows the URL keeps are no request either, and New starts a plain conversation until
 Analyze publishes a selection again. A changed Model groups lineup asks the user to resolve the selected model groups.
@@ -628,6 +659,44 @@ An empty or over-budget group preview retains the current task and prompt choice
 so Clear followed by Apply cannot erase them while recovering from rejected staging.
 
 The evidence-choices response publishes typed group and execution schemas in OpenAPI.
+Alongside the legacy `GET /task-qa/benchmarks/{benchmark_id}/evidence-choices` endpoint
+(which keeps its `ReadBudget` limits unchanged for rolling-deploy compatibility),
+`GET /task-qa/benchmarks/{benchmark_id}/evidence-groups` (`QaEvidenceGroups`) reads
+Stage 1 comparison group metadata inside a `REPEATABLE READ READ ONLY` transaction
+snapshot started before `chat_allowed` and `load_owned` (`_read_only_task_qa_user` in
+`routers/task_qa_sessions.py`). It returns `max_selected_runs` and metadata for `all`, saved
+Standard and Legacy groups (checking `visible_run_scope` only for pinned
+`run_group_ids` and loading `read_settings` only when a legacy group exists, without
+running `benchmark_group_evidence` or `_load_executions`), and `models`
+(`default_audience` before `model_group_context` and `setup_families`). It does not
+materialize an execution inventory; for non-admin callers on private benchmarks,
+`visible_run_scope` and `read_settings` (`source_group_access`) still evaluate their
+shared group-visibility predicates (`benchmark_evaluation_access` -> `organization_group`
+-> `open_group`), which include correlated existence checks against `run_group_jobs`,
+`run_group_attempt_executions`, `job_submissions` and `trials`.
+`POST /task-qa/benchmarks/{benchmark_id}/evidence-selection` (`QaEvidenceSelectionRequest`
+-> `QaEvidenceSelection`) runs under the same `ReadOnlyTaskQaUser` snapshot and
+`load_owned` gate and evaluates only the requested `filter.comparison_id` (`all`, `models`,
+one saved Standard group, or Legacy), reusing Stage 1's `_load_standard_catalog` and
+`_load_model_catalog` and skipping unused catalogs (`all` skips both; `models` skips
+Standard; Standard/Legacy skips Model groups). It streams authorized runs
+(`RunGroup.custom_benchmark_id`, `RunGroup.submitted_by`, `run_group_evidence_allowed`,
+plus pinned `run_group_ids` when set) via lossless keyset-paged `_iter_run_batches`
+(`_EXECUTION_PAGE_ROWS = 2_500`, `_RUN_BATCH_MAX_RUNS = 25`,
+`_RUN_BATCH_TARGET_TRIALS = 2_500`) and lossless keyset-paged `_EXECUTION_PAGE_ROWS = 2_500`
+`MATERIALIZED` CTE reads over `group_job_membership`, `JobSubmission.status.in_(TERMINAL_JOBS)`,
+`job_evidence_allowed`, batch-scoped `MATERIALIZED visible_trials` membership
+(`trial_visible_to(principal, candidate_job_ids=page_jobs)`), and narrowed JSONB
+projection (`harbor_job_config['agents']` and five `evaluation_config` keys). Trailing
+`(run_id, job_id)` rows are carried across keyset page boundaries (`_iter_batch_records`)
+so multi-trial jobs never split hidden-trial fallback suppression. Stage 2 adds no new row,
+cell, or input-array limits (`enforce_budget=False`); it returns complete cascading facets
+(`models` or `parts`, `tasks`, `harnesses`, `versions`, lossless 50-run
+`EVIDENCE_RUN_PAGE_SIZE` offset-paged `runs` plus off-page `selected_run`), exact counts,
+canonical `selection_digest`, and frozen `selection` only when `include_selection` is true
+and `0 < run_count <= MAX_SELECTED_RUNS` (100). The existing `MAX_RESPONSE_BYTES` (8 MiB)
+limit returns 413 (`capacity_error`) when exceeded, and callers can retry with
+`include_selection=false` to recover facets, counts and `selection_digest`.
 Apply is disabled for an empty group selection; Clear run evidence restores task-only selection.
 Apply freezes the selected jobs per run and trial IDs in the conversation JSON.
 Models and tasks support independent checkbox subsets within the selected group;
@@ -741,8 +810,7 @@ reads benchmarks they own, tasks visible to them, their own runs and trials visi
 
 The web asks `GET /analyses/launch-options?plugin=<name>` through `useChatAccess`
 (`web/src/data/chat-access.ts`) at every entry point: the Task QA tab, the chat component,
-Build with agent and its page, Refine on an Analyze issue, and My tasks' Agent traces section and
-trace group page, which ask for `trace-to-skill` (2026-12-04, STA-284; `trace-data.md`). The switch and the pick gate
+Build with agent and its page, and Refine on an Analyze issue. The switch and the pick gate
 starting, never reading: a caller with no pick keeps their conversations, and the start panel
 shows Set up where Start conversation would be. A caller the switch keeps out is asked once
 whether they have conversations in that workspace (`GET /task-qa/sessions`); with any, the
@@ -751,10 +819,8 @@ none it is hidden. Chat reads opt in to `empty_if_absent`, which answers 204 whe
 is unknown; older servers answer 404. Both hide every entry point without an error, while
 other failed reads set `failed` and the entry point says the check failed. Without the flag,
 the launch-options API keeps its 404 for an unknown plugin.
-The two trace views do not follow the saved-conversation rules. They read the switch's own
-answer (`ChatAccess.keptOut` through `traceAccess`, `trace-data.md`), so saved conversations
-never open them. A caller the switch keeps out gets no section and the group page's
-"not open" line, even when the saved-conversation read fails.
+Workflows and trace group pages use the folder permissions in `trace-data.md`
+independently of chat launch access (STA-1136).
 None of this reads the lane, so every harness with a conversation adapter
 behaves the same on every lane.
 

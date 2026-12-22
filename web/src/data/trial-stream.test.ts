@@ -471,6 +471,23 @@ describe("streamTrial", () => {
     expect(events.map((event) => event.type)).toEqual(["complete"]);
     expect(elapsed).toBeLessThan(2_000);
   });
+
+  it("propagates a consumer callback error unchanged without masking it as a protocol error", async () => {
+    const boom = new TypeError("trial callback failed");
+    const fetch = vi.fn().mockResolvedValue(
+      streamedResponse([
+        'event: state\ndata: {"stream_ref":"7db115b0-5575-4d8a-a6f1-dd2481988ceb:codex-0","trial_name":"codex-0","agent_name":"codex","model_name":"gpt-5.2","state":"running","last_step_id":0,"estimated_cost_usd":0.25,"total_tokens":10,"trial_id":null,"detail":null}\n\n',
+      ]),
+    );
+    vi.stubGlobal("fetch", fetch);
+
+    await expect(
+      streamTrial("trial-ref", () => {
+        throw boom;
+      }),
+    ).rejects.toBe(boom);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe("terminal frames without a trajectory (Codex P1, PR 415)", () => {

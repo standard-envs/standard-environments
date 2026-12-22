@@ -5,7 +5,7 @@ description: "The selected grouping determines which editor Analyze shows, even 
 resource: "web/src/components/leaderboard-model-groups.tsx"
 tags: [adr, analyze, leaderboard]
 status: stable
-timestamp: "2026-12-17"
+timestamp: "2026-12-22"
 sources:
   - "web/src/components/benchmark-analyze.tsx"
   - "web/src/components/leaderboard-model-groups.tsx"
@@ -28,3 +28,14 @@ determine which results appear. Metrics and custom SE Analyze pass their existin
 summary and rows to Leaderboard's model group controls. This keeps the model picker,
 permissions and save behavior consistent without loading another table. A dataset's
 SE Analyze workspace continues to list runs.
+
+A Standard group bar also offers `Create model group` (2026-12-22). The bar offers it with
+Edit access on a setup that is not archived (only a custom benchmark can be), and not to a
+non-admin on a dataset whose Model groups would open on Public or until that is known. One
+click switches the grouping and requests a draft. The draft opens only once the setup summary
+reads editable, not archived and holding at least one visible task family; otherwise none opens.
+The bar reads neither the setup summary nor the editor's choices, so it can offer the button
+where no draft opens.
+
+The click resets the setup's cached summary and saved choices, and opening a draft with none open
+resets the choices, so the panel decides on reads asked for after the click (STA-1233).

@@ -731,9 +731,7 @@ def test_codex_mcp_calls_inside_code_mode_name_their_servers():
     }
     values = _values(agent_name="codex", trace=codex)
     assert values["mcp_servers_used"] == (4.0, True)
-    # Each count is a call site, and one inside `.map` runs once per item, so the call
-    # count stays unknown.
-    assert "mcp_calls" not in values
+    assert values["mcp_calls"] == (6.0, True)
 
 
 def test_codex_mcp_measures_stay_unknown_outside_code_mode():
@@ -749,9 +747,9 @@ def test_codex_mcp_measures_stay_unknown_outside_code_mode():
     assert "mcp_servers_used" not in values and "mcp_calls" not in values
 
 
-def test_codex_code_mode_mcp_calls_in_a_loop_leave_calls_unknown():
-    """A script that maps one MCP call over its files runs it once per file, so the one
-    call site it names is not a call count; the server it names is still known."""
+def test_a_call_a_script_writes_in_a_loop_counts_once():
+    """A script that maps one MCP call over its files runs it once per file; the call
+    it writes counts once, in Tool calls and MCP calls as in Tools called."""
     looped = _steps_trace(
         "codex",
         _call(
@@ -767,7 +765,63 @@ def test_codex_code_mode_mcp_calls_in_a_loop_leave_calls_unknown():
     assert looped["mcp_servers"] == {"pdf_server": 1}
     values = _values(agent_name="codex", trace=looped)
     assert values["mcp_servers_used"] == (1.0, True)
-    assert "mcp_calls" not in values
+    assert values["mcp_calls"] == values["tool_calls"] == (1.0, True)
+
+
+def test_tool_calls_count_the_calls_tool_mix_and_tools_called_count():
+    """A script naming three calls beside one direct call is four calls, in Tool calls
+    as in the shares and in the map Tools called lists; the script is not one more."""
+    scripted = _steps_trace(
+        "codex",
+        _call(
+            "exec",
+            {
+                "input": 'await tools.exec_command({cmd:"ls"});'
+                ' await tools.exec_command({cmd:"make"});'
+                ' await tools.mcp__pdf_server__pdf({request:{action:"read"}});'
+            },
+        ),
+        _call("apply_patch", {"input": "*** Begin Patch"}),
+    )
+    assert scripted["metrics"]["tool_calls"]["value"] == 2
+    values = _values(agent_name="codex", trace=scripted)
+    assert values["tool_calls"] == (4.0, True)
+    assert values["mcp_calls"] == (1.0, True)
+    assert sum(scripted["inner_tools"].values()) == 4
+    assert values["share_edit"] == (0.25, True)
+
+
+def test_a_direct_harness_keeps_its_count_and_a_trace_without_calls_counts_zero():
+    """Unpacking moves no harness that calls its tools directly; a read trace with no
+    call is a recorded 0, one read in part records nothing."""
+    direct = _steps_trace(
+        "claude-code",
+        _call("Bash", {"command": "ls"}),
+        _call("mcp__sheets_server__sheets", {"action": "read"}),
+    )
+    values = _values(agent_name="claude-code", trace=direct)
+    assert values["tool_calls"] == (2.0, True)
+    assert values["mcp_calls"] == (1.0, True)
+    silent = _values(agent_name="claude-code", trace=_steps_trace("claude-code"))
+    assert silent["tool_calls"] == silent["mcp_calls"] == (0.0, True)
+    partial = compact_trajectory(
+        {
+            "schema_version": "ATIF-v1.6",
+            "agent": {"name": "claude-code"},
+            "steps": [{"step_id": 1, "source": "agent", **_call("Bash", {})}],
+            "extra": {
+                "_ge_retained_metrics": {
+                    "total_trajectories": 2,
+                    "observed_trajectories": 1,
+                }
+            },
+        }
+    )
+    assert partial["trace_status"] == "unavailable"
+    assert "tool_calls" not in _values(agent_name="claude-code", trace=partial)
+    # A harness with no tool classes still has a count.
+    unclassed = _steps_trace("openhands", _call("lookup", {}))
+    assert _values(agent_name="openhands", trace=unclassed)["tool_calls"] == (1.0, True)
 
 
 def test_tool_errors_come_from_each_harnesss_result_flag():

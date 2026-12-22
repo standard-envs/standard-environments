@@ -127,7 +127,7 @@ class StorageSettings(BaseModel):
     signing_service_account: str | None = None
     #: HTTPS connections per GCS host and the adapter's concurrent-call bound.
     http_pool_size: int = Field(default=DEFAULT_HTTP_POOL_SIZE, gt=0)
-    #: How many objects a layered upload or a publish's presence check has in flight.
+    #: Concurrency for standalone files, layered files and presence checks.
     #:
     #: Measured on the 480-member APEX publication: the uploader put one object
     #: at a time and moved 11.3 GB in 28 minutes, which is ~7 MB/s on a
@@ -157,6 +157,18 @@ class StorageSettings(BaseModel):
         if not (self.signing_service_account or "").strip():
             raise ValueError("GCS storage requires signing_service_account")
         return self
+
+    @property
+    def workflow_traces_bucket(self) -> str | None:
+        """The private GCS bucket of live workflow batches, None for local files; the
+        Batch runner account can list and read the CAS bucket."""
+        if self.backend is not StorageBackend.GCS:
+            return None
+        # Review (PR 4293), shown invalid: PR 4305 made this bucket in our project with
+        # its own access policy, so no one else can hold the name. We trim no id here:
+        # every GCS client and the CAS take `project` and `bucket` as they are, so an
+        # id with spaces fails for all of storage, not only for this name.
+        return f"{self.project}-workflow-traces"
 
 
 class IdentitySettings(BaseModel):

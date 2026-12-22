@@ -14,6 +14,7 @@ import { appears } from "@/test/events";
 import { AnalyzeBoard } from "./analyze-board";
 import { SECTORS } from "./board-cards";
 import { labelFor } from "./board-model";
+import { moved } from "./fixtures/frontier-rows";
 import stored from "./fixtures/stored-board.json";
 import { rewardMetricBoard } from "./fixtures/reward-metric-board";
 
@@ -94,11 +95,28 @@ it("reads the group's stored board and draws every sector for the lineup it is g
 
 it("keys the frontier's dashed line under the chart itself", async () => {
   // c1 cheaper than c0, so the two complete groups form a step the key can name.
-  serve({ board: { ...stored, frontier: stored.frontier.map((r) => (r.config === "c1" ? { ...r, cost: 0.1, cost_frontier: true } : r)) } });
+  serve({ board: { ...stored, frontier: stored.frontier.map((r) => (r.config === "c1" ? moved(r, { cost: 0.1, cost_frontier: true }) : r)) } });
   mount([row(A), row(B)]);
   const chart = await screen.findByRole("img", { name: "Reward against cost" });
   const key = within(chart.closest("article")!).getByRole("list", { name: "Chart key" });
   expect(key.textContent).toContain("nothing beats on both cost and reward; each step right costs more and scores higher");
+});
+
+it("names a run group left out of the cost card under it as not drawn, with the tasks its cost covers", async () => {
+  serve({ board: { ...stored, cells: stored.cells.filter((c, i) => c.config !== "c1" || c.key !== "cost_usd" || i === stored.cells.findIndex((x) => x.config === "c1" && x.key === "cost_usd")),
+    frontier: stored.frontier.map((r) => (r.config === "c1" ? { ...r, cost_per_tenth: null, points: { ...r.points, cost: null } } : r)) } });
+  mount([row(A), row(B)]);
+  const card = (await screen.findByRole("heading", { name: /^Reward against cost/ })).closest("article")!;
+  expect(within(card).getByText(/tasks\)/).textContent).toBe(`Not drawn: ${labelFor(B)} (1 of 3 tasks).`);
+});
+
+it("prints each run group's own figures in the lineup picker, not its frontier points", async () => {
+  // They match the leaderboard's; the cards' shared-task figures sit beside "Shared tasks" in a hover.
+  serve({ board: { ...stored, frontier: stored.frontier.map((r) => moved(r, {}, { value: 9, reward: 0.99 })) } });
+  mount([row(A)]);
+  fireEvent.click(await screen.findByRole("button", { name: /Add run group/ }));
+  const cells = within(screen.getByRole("checkbox", { name: labelFor(A) }).closest("tr")!).getAllByRole("cell").map((c) => c.textContent);
+  expect(cells.slice(-3)).toEqual(["0.60", "$0.25", "60 s"]);
 });
 
 it("gives a card with nothing to explain no (i) button", async () => {
@@ -107,6 +125,19 @@ it("gives a card with nothing to explain no (i) button", async () => {
   // The sector gate card names no info key and lists no measure, so it has no help text.
   const heading = await screen.findByRole("heading", { name: /^Sectors/ });
   expect(within(heading).queryByRole("button")).toBeNull();
+});
+
+it("spans a phone card's header with its help box, so the box never ends off the screen", async () => {
+  serve();
+  mount([row(A)]);
+  const button = (await screen.findAllByRole("button", { name: /^About / }))[0];
+  const box = document.getElementById(button.getAttribute("aria-describedby")!)!;
+  /** An element's classes, one by one. */
+  const classes = (el: Element) => el.className.split(" ");
+  // All three together place the box against the header: the (i)'s own wrapper stops being its containing block.
+  expect(classes(box)).toEqual(expect.arrayContaining(["max-sm:inset-x-0", "max-sm:top-full", "max-sm:w-auto"]));
+  expect(classes(button.parentElement!)).toContain("max-sm:static");
+  expect(classes(button.closest("h3")!.parentElement!.parentElement!)).toContain("max-sm:relative");
 });
 
 it("reads a public dataset group's stored board from the dataset's own route", async () => {
@@ -161,7 +192,7 @@ it("hands its actions only the first run groups of a longer selection, up to the
   render(<QueryClientProvider client={client}><AnalyzeBoard source={SOURCE} userId="owner" selected={[row(B), row(A)]} select={vi.fn()} limit={1} actions={actions} /></QueryClientProvider>);
   await screen.findByRole("region", { name: "Lineup" });
   expect(actions).toHaveBeenLastCalledWith([expect.objectContaining({ id: B.id })], expect.any(String));
-  expect(screen.getAllByRole("img", { name: "Rasch ability" })).toHaveLength(1);
+  expect(screen.getAllByRole("group", { name: "Rasch ability" })).toHaveLength(1);
   // No judge pairing stored, so its pairing charts stay hidden; opening detailed statistics reveals the group's own judge checks.
   expect(screen.queryByRole("img", { name: "Two graders, side by side" })).toBeNull();
   fireEvent.click(screen.getByText("Show detailed statistics"));
@@ -196,17 +227,24 @@ it("colours every run group whether or not a lineup is chosen, and never repaint
   expect([swatch(A), swatch(B)]).toEqual([a, b]);
 });
 
+/** The chart named *title*, or the figure that stands in for one bar, on the page or in *place*. */
+const chartOf = (title: string, place: Pick<typeof screen, "queryByRole" | "getByRole"> = screen) => place.queryByRole("img", { name: title }) ?? place.getByRole("group", { name: title });
+/** How many run groups the chart or figure named *title* shows, on the page or in *place*. */
+const rowsOf = (title: string, place?: Parameters<typeof chartOf>[1]) => { const chart = chartOf(title, place); return Number(chart.dataset.rows ?? within(chart).getAllByRole("button").length); };
+/** The large value of the figure named *title*, on the page or in *place*. */
+const figureOf = (title: string, place: Pick<typeof screen, "getByRole"> = screen) => place.getByRole("group", { name: title }).querySelector("dd")!.textContent;
+
 /** The run groups the chart named *title* draws, and which of its All/Lineup chips is pressed. */
 function drawn(title: string) {
-  const card = screen.getByRole("img", { name: title }).closest("article")!;
+  const card = chartOf(title).closest("article")!;
   const pressed = within(card).getAllByRole("button").find((b) => ["All", "Lineup"].includes(b.textContent ?? "") && b.getAttribute("aria-pressed") === "true");
-  return { rows: Number(within(card).getByRole("img", { name: title }).dataset.rows), pressed: pressed?.textContent };
+  return { rows: rowsOf(title), pressed: pressed?.textContent };
 }
 
 it("draws only the lineup on every chart while it is smaller than the board, and every run group otherwise", async () => {
   serve();
   mount([row(A)]);
-  await screen.findByRole("img", { name: "Rasch ability" });
+  await screen.findByRole("group", { name: "Rasch ability" });
   expect(drawn("Rasch ability")).toEqual({ rows: 1, pressed: "Lineup" });
   expect(drawn("Pass rate at the line")).toEqual({ rows: 1, pressed: "Lineup" });
   cleanup();
@@ -228,8 +266,7 @@ it("draws Coverage and By task's chart through their own pickers, the lineup's b
   serve({ board: { ...stored, configs: [...stored.configs, ...stored.configs.filter((r) => r.key === "wall_seconds").map((r) => ({ ...r, key: "turns" }))],
     cells: [...cells, ...cells.filter((c) => c.key === "wall_seconds").map((c) => ({ ...c, key: "turns" }))] } });
   mount([row(A)]);
-  await screen.findByRole("img", { name: "Coverage (Cover@τ)" });
-  const cover = screen.getByRole("img", { name: "Coverage (Cover@τ)" }).closest("article")!;
+  const cover = (await screen.findByRole("group", { name: "Coverage (Cover@τ)" })).closest("article")!;
   expect(within(cover).getByRole("combobox", { name: "Line τ" })).toBeTruthy();
   expect(drawn("Coverage (Cover@τ)")).toEqual({ rows: 1, pressed: "Lineup" });
   fireEvent.click(within(cover).getByRole("button", { name: "All" }));
@@ -237,7 +274,7 @@ it("draws Coverage and By task's chart through their own pickers, the lineup's b
   for (const sector of ["Time and speed", "Behaviour"]) {
     const byTask = within(screen.getByRole("region", { name: sector })).getByRole("heading", { name: /^By task/ }).closest("article")!;
     expect(within(byTask).getByRole("combobox", { name: "Task" })).toBeTruthy();
-    expect(Number(within(byTask).getByRole("img", { name: "By task" }).dataset.rows)).toBe(1);
+    expect(rowsOf("By task", within(byTask))).toBe(1);
     fireEvent.click(within(byTask).getByRole("button", { name: "All" }));
     expect(Number(within(byTask).getByRole("img", { name: "By task" }).dataset.rows), sector).toBe(2);
   }
@@ -267,11 +304,11 @@ it("keeps the rate and attempts pick when widening an empty Lineup", async () =>
   mount([row(A)]);
   const card = within((await screen.findByRole("heading", { name: /^pass@k and pass/ })).closest("article")!);
   fireEvent.click(card.getByRole("button", { name: "Show all" }));
-  expect(card.getByRole("img")).toHaveAttribute("data-values", "0.7");
+  expect(figureOf("pass@k and pass^k", card)).toBe("0.70");
   fireEvent.click(card.getByRole("button", { name: "pass^k" }));
   fireEvent.click(card.getByRole("button", { name: "Lineup" }));
   fireEvent.click(card.getByRole("button", { name: "Show all" }));
-  expect(card.getByRole("img")).toHaveAttribute("data-values", "0.3");
+  expect(figureOf("pass@k and pass^k", card)).toBe("0.30");
 });
 
 it("keeps a chart's own All or Lineup choice when the lineup changes, while the other charts follow it", async () => {
@@ -280,7 +317,7 @@ it("keeps a chart's own All or Lineup choice when the lineup changes, while the 
   /** The board for *selected* rows, re-rendered in place so each card keeps its state. */
   const board = (selected: string[]) => <QueryClientProvider client={client}><AnalyzeBoard source={SOURCE} userId="owner" selected={selected} select={vi.fn()} limit={20} /></QueryClientProvider>;
   const view = render(board([row(A)]));
-  const ranked = (await screen.findByRole("img", { name: "Rasch ability" })).closest("article")!;
+  const ranked = (await screen.findByRole("group", { name: "Rasch ability" })).closest("article")!;
   fireEvent.click(within(ranked).getByRole("button", { name: "All" }));
   expect(drawn("Rasch ability")).toEqual({ rows: 2, pressed: "All" });
   expect(drawn("Pass rate at the line")).toEqual({ rows: 1, pressed: "Lineup" });
@@ -295,7 +332,7 @@ it("says a chart set to Lineup is the exception once the lineup is cleared, sinc
   /** The board for *selected* rows, re-rendered in place so each card keeps its state. */
   const board = (selected: string[]) => <QueryClientProvider client={client}><AnalyzeBoard source={SOURCE} userId="owner" selected={selected} select={vi.fn()} limit={20} /></QueryClientProvider>;
   const view = render(board([row(A)]));
-  const ranked = (await screen.findByRole("img", { name: "Rasch ability" })).closest("article")!;
+  const ranked = (await screen.findByRole("group", { name: "Rasch ability" })).closest("article")!;
   fireEvent.click(within(ranked).getByRole("button", { name: "Lineup" }));
   view.rerender(board([]));
   expect(screen.getByText(/No run group chosen: every chart shows every run group, except one set to Lineup\./)).toBeTruthy();
@@ -571,16 +608,18 @@ const tokenMetric = (p: number) => ({
   method: `The ${p}th percentile of the trial's first-token delays.`, config_aggregate: "median",
 });
 
-/** The second group recorded a first token delay on one task, optionally alongside the first group. */
-function timedBoard(second = 1470, first?: number) {
+/** The second group recorded a first token delay on each of its first tasks, optionally alongside the first group; by default on one of three. */
+function timedBoard(second = [1470], first: number[] = []) {
   const metric = tokenMetric(50), key = metric.key;
-  const samples = [{ config: B.key, value: second }];
-  if (first !== undefined) samples.push({ config: A.key, value: first });
+  /** A run group's median delay; an even count here holds one value, so its lower middle is the median. */
+  const middle = (delays: number[]) => [...delays].sort((a, b) => a - b)[(delays.length - 1) >> 1];
+  const samples = [{ config: B.key, delays: second }, { config: A.key, delays: first }].filter(({ delays }) => delays.length);
   return { ...stored, configurations: [{ ...A, model: "Astra" }, { ...B, model: "Solar" }],
     metrics: [...stored.metrics, metric],
-    configs: [...stored.configs, ...samples.map(({ config, value }) => ({ key, config, value, mean: value, median: value, n: 1, attempts: 1,
-      lo: value, hi: value, q1: value, q3: value, sd: null, ci_low: null, ci_high: null }))],
-    cells: [...stored.cells, ...samples.map(({ config, value }) => ({ key, config, task: stored.tasks[0].task, mean: value, lo: value, hi: value, n: 1, sd: null }))] };
+    configs: [...stored.configs, ...samples.map(({ config, delays }) => ({ key, config, value: middle(delays), median: middle(delays),
+      mean: delays.reduce((s, x) => s + x, 0) / delays.length, n: delays.length, attempts: delays.length,
+      lo: Math.min(...delays), hi: Math.max(...delays), q1: middle(delays), q3: middle(delays), sd: null, ci_low: null, ci_high: null }))],
+    cells: [...stored.cells, ...samples.flatMap(({ config, delays }) => delays.map((x, i) => ({ key, config, task: stored.tasks[i].task, mean: x, lo: x, hi: x, n: 1, sd: null })))] };
 }
 
 /** The middle task is 400 ms at p50 and 1400 ms at p90. The means across tasks are 500 and 1500 ms. */
@@ -598,6 +637,7 @@ function firstTokenBoard() {
   };
 }
 
+const CONFIGURATION = "Time to first token by configuration";
 /** Find the configuration card without matching the task view's percentile controls. */
 const configurationCard = () => within(screen.getByRole("heading", { name: /^Time to first token by configuration/ }).closest("article")!);
 
@@ -611,16 +651,16 @@ it("shows first-token configuration medians independently of the filtered task, 
   const config = configurationCard();
   expect(config.getByText(/outside (?:the|your) lineup/i)).toBeVisible();
   fireEvent.click(config.getByRole("button", { name: "Show all" }));
-  expect(config.getByRole("img")).toHaveAttribute("data-values", "400");
+  expect(figureOf(CONFIGURATION, config)).toBe("400 ms");
   fireEvent.click(config.getByRole("button", { name: "Time to first token, p90" }));
-  expect(config.getByRole("img")).toHaveAttribute("data-values", "1400");
+  expect(figureOf(CONFIGURATION, config)).toBe("1.40 s");
   expect(task.getByRole("button", { name: "Lineup" })).toHaveAttribute("aria-pressed", "true");
   expect(task.getByRole("searchbox")).toHaveValue("9b9285");
   fireEvent.click(task.getByRole("button", { name: "Show all" }));
-  expect(task.getByRole("img")).toHaveAttribute("data-values", "100");
+  expect(figureOf("By task", task)).toBe("100 ms");
   fireEvent.click(config.getByRole("button", { name: "Lineup" }));
   expect(config.getByRole("button", { name: "Show all" })).toBeVisible();
-  expect(task.getByRole("img")).toHaveAttribute("data-values", "100");
+  expect(figureOf("By task", task)).toBe("100 ms");
   expect(select).not.toHaveBeenCalled();
   expect(urls(requests)).toEqual([apiUrl(`/custom-benchmarks/${BENCHMARK}/analyze/status?group_id=${GROUP}`), apiUrl(`/custom-benchmarks/${BENCHMARK}/analyze?group_id=${GROUP}`)]);
 });
@@ -628,7 +668,7 @@ it("shows first-token configuration medians independently of the filtered task, 
 it.each([
   ["custom", true], ["dataset", true], ["dataset", false],
 ] as const)("keeps a single first-token configuration with a measured zero on %s (model groups %s)", async (kind, model) => {
-  const board = timedBoard(0);
+  const board = timedBoard([0, 0, 5]);
   serve({ board: model ? { ...board, group: MODEL_BOARD.group, configurations: MODEL_BOARD.configurations }
     : { ...board, group: { ...board.group, kind: "public" } } });
   const source = { kind, id: BENCHMARK, ...(model ? { settingsId: "setup" } : { groupId: GROUP, partitionId: null }) };
@@ -637,28 +677,28 @@ it.each([
   await screen.findByRole("region", { name: "Time and speed" });
   const card = configurationCard();
   expect(card.getByRole("button", { name: "Time to first token, p50" })).toHaveAttribute("aria-pressed", "true");
-  expect(card.getByRole("img")).toHaveAttribute("data-values", "0");
+  expect(figureOf(CONFIGURATION, card)).toBe("0 ms");
   fireEvent.click(card.getByRole("button", { name: "Lineup" }));
-  expect(card.queryByRole("img")).toBeNull();
+  expect(card.queryByRole("group", { name: CONFIGURATION })).toBeNull();
   fireEvent.click(card.getByRole("button", { name: "Show all" }));
-  expect(card.getByRole("img")).toHaveAttribute("data-values", "0");
+  expect(figureOf(CONFIGURATION, card)).toBe("0 ms");
 });
 
 it("ranks first-token configurations fastest first, including zero", async () => {
-  serve({ board: timedBoard(0, 875) });
+  serve({ board: timedBoard([0, 0, 5], [875, 875]) });
   mount([]);
   await screen.findByRole("region", { name: "Time and speed" });
   expect(configurationCard().getByRole("img")).toHaveAttribute("data-values", "0,875");
 });
 
 it("lists the flat first-token configuration value with its unit instead of ranking identical cells", async () => {
-  serve({ board: timedBoard(875, 875) });
+  serve({ board: timedBoard([875, 875], [875, 875]) });
   mount([]);
   await screen.findByRole("region", { name: "Time and speed" });
   const card = configurationCard();
   expect(card.queryByRole("img")).toBeNull();
   expect(card.queryByRole("button")).toBeNull();
-  fireEvent.click(card.getByText(/same value wherever measured/));
+  fireEvent.click(card.getByText(/same rounded value for every run group/));
   expect(card.getByText(/Time to first token, p50 \(875 ms\)/)).toBeVisible();
 });
 
@@ -673,7 +713,20 @@ it("keeps a single selectable first-token configuration measure beside a flat pe
   const card = configurationCard();
   expect(card.queryByRole("button", { name: "Time to first token, p50" })).toBeNull();
   expect(card.getByRole("button", { name: "Time to first token, p90" })).toHaveAttribute("aria-pressed", "true");
-  expect(card.getByRole("img")).toHaveAttribute("data-values", "1400");
+  expect(figureOf(CONFIGURATION, card)).toBe("1.40 s");
+});
+
+it("offers no first-token percentile recorded on under half of a run group's scored tasks, and lists it with its count", async () => {
+  const board = firstTokenBoard(), one = board.cells.find((c) => c.key === "ttft_p50_ms");
+  serve({ board: { ...board, cells: board.cells.filter((c) => c.key !== "ttft_p50_ms" || c === one),
+    configs: board.configs.map((r) => r.key === "ttft_p50_ms" ? { ...r, n: 1, attempts: 1 } : r) } });
+  mount([]);
+  await screen.findByRole("region", { name: "Time and speed" });
+  const card = configurationCard();
+  expect(card.queryByRole("button", { name: "Time to first token, p50" })).toBeNull();
+  expect(figureOf(CONFIGURATION, card)).toBe("1.40 s");
+  fireEvent.click(card.getByText(/recorded on under half of the tasks/));
+  expect(card.getByText(/Time to first token, p50 \(1 of 3 tasks\)/)).toBeVisible();
 });
 
 it("omits the first-token configuration card when only the registry names the measures", async () => {
@@ -698,7 +751,7 @@ it("offers measured groups outside the lineup in Chart and Table without changin
   const before = urls(requests);
   expect(card.getByText(/outside (?:the|your) lineup/i)).toBeVisible();
   fireEvent.click(card.getByRole("button", { name: "Show all" }));
-  expect(card.getByRole("img")).toHaveAttribute("data-values", "1470");
+  expect(figureOf("By task", card)).toBe("1.47 s");
   expect(card.getByRole("button", { name: "All" })).toHaveAttribute("aria-pressed", "true");
   expect(card.queryByRole("button", { name: "Show all" })).toBeNull();
   fireEvent.click(card.getByRole("button", { name: "Lineup" }));
@@ -717,11 +770,12 @@ it("keeps an explicitly empty Lineup empty in both task views on a dataset", asy
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(<QueryClientProvider client={client}><AnalyzeBoard source={{ kind: "dataset", id: BENCHMARK, groupId: "group", partitionId: null }} userId="owner" selected={[]} select={vi.fn()} limit={20} /></QueryClientProvider>);
   const card = await firstToken();
-  expect(card.getByRole("img")).toHaveAttribute("data-values", "1470");
+  expect(figureOf("By task", card)).toBe("1.47 s");
   fireEvent.click(card.getByRole("button", { name: "Lineup" }));
   for (const view of ["Chart", "Table"]) {
     fireEvent.click(card.getByRole("button", { name: view }));
     expect(card.queryByRole("img")).toBeNull();
+    expect(card.queryByRole("group", { name: "By task" })).toBeNull();
     expect(card.queryByRole("table")).toBeNull();
     expect.soft(card.queryByText(/Add a run group/), view).toBeNull();
     expect.soft(card.queryByText(/Your lineup is empty/), view).toBeVisible();
@@ -732,7 +786,7 @@ it("keeps an explicitly empty Lineup empty in both task views on a dataset", asy
 });
 
 it("keeps an explicitly empty Lineup empty in Tools called and checks the chosen kind", async () => {
-  serve({ board: { ...stored, tool_names: [{ config: B.key, kind: "tool", name: "read_file", class: "read", calls: 1, traced: 1, trials: 1, per_trial: 1 }] } });
+  serve({ board: { ...stored, tool_names: [{ config: B.key, kind: "tool", name: "read_file", class: "read", calls: 1, traced: 3, trials: 1, per_trial: 1 }] } });
   mount([]);
   fireEvent.click(await screen.findByText("Show detailed statistics"));
   const card = within(screen.getByRole("heading", { name: /^Tools called/ }).closest("article")!);
@@ -755,24 +809,48 @@ it("offers measured groups for an assessed zero rate outside the model lineup", 
   mount([`group:${A.key}`]);
   const card = within((await screen.findByRole("heading", { name: /^Model-judged/ })).closest("article")!);
   fireEvent.click(card.getByRole("button", { name: "Show all" }));
-  expect(card.getByRole("img")).toHaveAttribute("data-values", "0");
+  expect(figureOf("Model-judged hallucination (invented-claim) rate", card)).toBe("0%");
   expect(card.queryByRole("button", { name: "Show all" })).toBeNull();
+});
+
+/** The stored board as RandomBench stored it on 2026-12-22: both groups scored on 362 tasks, with *rows* measured on too few. */
+const thinBoard = (rows: { key: string; config: string; n: number }[]) => ({ ...stored,
+  configurations: stored.configurations.map((c) => ({ ...c, tasks: 362, task_count: 362 })),
+  configs: [...stored.configs.map((r) => ({ ...r, n: 362, attempts: 362 })), ...rows.map(({ key, config, n }, i) => ({ key, config, n, attempts: n,
+    value: i + 1, mean: i + 1, median: i + 1, lo: 0, hi: 9, q1: 1, q3: 8, sd: 1, ci_low: null, ci_high: null }))] });
+
+it("hides the precision card when each of its dimensions was measured on 3 of 362 scored tasks", async () => {
+  serve({ board: thinBoard([{ key: "reward:precision", config: A.key, n: 3 }, { key: "reward:recall", config: B.key, n: 3 }]) });
+  mount([]);
+  await screen.findByRole("region", { name: "Outcome and quality" });
+  expect(screen.queryByRole("heading", { name: /^Agent precision, recall and F1/ })).toBeNull();
+});
+
+it("names on Ranked a measure left out as too thin with its best count, and a lineup group with no bar with its own", async () => {
+  serve({ board: thinBoard([{ key: "turns", config: A.key, n: 362 }, { key: "turns", config: B.key, n: 57 },
+    { key: "read_edit_ratio", config: A.key, n: 10 }, { key: "read_edit_ratio", config: B.key, n: 4 }]) });
+  mount([row(A), row(B)]);
+  const card = within((await screen.findByRole("heading", { name: /^Ranked/ })).closest("article")!);
+  expect(figureOf("Ranked", card)).toBe("1.0");
+  expect(card.getByText(/^No value here for:.*\(57 of 362 tasks\)\.$/)).toBeVisible();
+  expect(card.queryByRole("button", { name: "Read:edit ratio" })).toBeNull();
+  fireEvent.click(card.getByText("1 measure not offered: recorded on under half of the tasks"));
+  expect(card.getByText("Read:edit ratio (10 of 362 tasks).")).toBeVisible();
 });
 
 it("shows native agent measures by selected metric, not a missing or derived quantity", async () => {
   serve({ board: rewardMetricBoard() });
   mount([row(A)]);
-  const chart = await screen.findByRole("img", { name: "Agent precision, recall and F1" });
-  const card = within(chart.closest("article")!);
+  const card = within((await screen.findByRole("heading", { name: /^Agent precision, recall and F1/ })).closest("article")!);
   expect(card.queryByRole("button", { name: "findings" })).toBeNull();
   expect(card.queryByRole("button", { name: "validator/recall" })).toBeNull();
   expect(card.getByRole("button", { name: "Show all" })).toBeVisible();
   fireEvent.click(card.getByRole("button", { name: "All" }));
-  expect(card.getByRole("img", { name: "Agent precision, recall and F1" }).dataset.values).toBe("0.8");
+  expect(figureOf("Agent precision, recall and F1", card)).toBe("0.80");
   fireEvent.click(card.getByRole("button", { name: "recall" }));
   expect(card.getByRole("img", { name: "Agent precision, recall and F1" }).dataset.values).toBe("0.75,0");
   fireEvent.click(card.getByRole("button", { name: "Lineup" }));
-  expect(card.getByRole("img", { name: "Agent precision, recall and F1" }).dataset.values).toBe("0");
+  expect(figureOf("Agent precision, recall and F1", card)).toBe("0.00");
   expect(card.queryByRole("button", { name: "Show all" })).toBeNull();
   fireEvent.click(card.getByRole("button", { name: "All" }));
   fireEvent.click(card.getByRole("button", { name: "f1" }));
@@ -800,14 +878,16 @@ it("omits the agent metrics card when the board has no qualifying native measure
 const CLAIMS = { configs: [{ config: A.key, invented: 1, assessed: 4, unknown: 2, rate: 0.25 }, { config: B.key, invented: 0, assessed: 0, unknown: 3, rate: null }],
   total: { invented: 1, assessed: 4, unknown: 5, rate: 0.25 } };
 
-it("keeps a single bar fitted without narrowing its missing-value caption", async () => {
+it("keeps two bars fitted without narrowing their missing-value caption", async () => {
   vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(800);
-  serve({ invented_claims: CLAIMS });
-  mount([row(A), row(B)]);
+  const C = { ...B, key: "c2", id: "c2", model: "third/model" };
+  serve({ board: { ...stored, configurations: [...stored.configurations, C] },
+    invented_claims: { ...CLAIMS, configs: [CLAIMS.configs[0], { ...CLAIMS.configs[0], config: B.key }, { ...CLAIMS.configs[1], config: C.key }] } });
+  mount([row(A), row(B), row(C)]);
   const chart = await screen.findByRole("img", { name: "Model-judged hallucination (invented-claim) rate" });
   const caption = within(chart.closest("article")!).getByText(/^No value here for:/);
   const frame = chart.parentElement!;
-  expect(frame.style.width).toBe("80px");
+  expect(frame.style.width).toBe("144px");
   expect(frame).not.toContainElement(caption);
   expect(caption.parentElement).toHaveAttribute("data-bars-row");
 });
@@ -816,9 +896,8 @@ it("draws each run group's invented-claim rate from the viewer's status, its tot
   // Only the status carries the counts: the stored board's stats hold none, as for every viewer-only stat.
   serve({ invented_claims: CLAIMS });
   mount([row(A), row(B)]);
-  const chart = await screen.findByRole("img", { name: "Model-judged hallucination (invented-claim) rate" });
-  const card = within(chart.closest("article")!);
-  expect(chart.dataset.values).toBe("0.25");
+  const card = within((await screen.findByRole("heading", { name: /^Model-judged hallucination/ })).closest("article")!);
+  expect(figureOf("Model-judged hallucination (invented-claim) rate", card)).toBe("25%");
   expect(card.getByText(/^No value here for:/)).toBeTruthy();
   const about = card.getByRole("button", { name: "About Model-judged hallucination (invented-claim) rate" });
   const tip = document.getElementById(about.getAttribute("aria-describedby") ?? "")?.textContent;
@@ -842,9 +921,23 @@ it("keeps a card whose every measure holds one value, naming them instead of dro
   const section = await screen.findByRole("region", { name: "Consistency and reruns" });
   expect(within(section).getByText("Failure signals")).toBeTruthy();
   // A long list (110 grader dimensions on Writing Output Bench) opens from its count.
-  const count = within(section).getByText("1 measure not offered: the same value wherever measured");
+  const count = within(section).getByText("1 measure not offered: the same rounded value for every run group with a value");
   expect(count.tagName).toBe("SUMMARY");
-  expect(count.closest("details")!.textContent).toContain("Agent failure rate (0.00)");
+  expect(count.closest("details")!.textContent).toContain("Agent failure rate (0%)");
+});
+
+it("spans the row with a wide card whose every measure holds one value, as when it draws a chart", async () => {
+  const flat = { key: "flat_count", label: "Flat count", unit: "count", direction: "neutral" as const, group: "Behaviour", method: "One value everywhere.", config_aggregate: "mean" as const };
+  const like = stored.configs.find((r) => r.key === "cost_usd")!;
+  serve({ board: { ...stored, metrics: [...stored.metrics.filter((r) => r.group !== "Behaviour"), flat],
+    configs: [...stored.configs, ...stored.configurations.map((c) => ({ ...like, config: c.key, key: flat.key, value: 3, mean: 3 }))],
+    cells: [...stored.cells, ...stored.configurations.flatMap((c) => stored.tasks.map((t) => ({ config: c.key, task: t.task, key: flat.key, mean: 3, n: 1, lo: 3, hi: 3, sd: null })))] } });
+  mount([row(A)]);
+  const behaviour = await screen.findByRole("region", { name: "Behaviour" });
+  /** The Behaviour card titled *name*, which draws no chart here. */
+  const card = (name: RegExp) => { const el = within(behaviour).getByRole("heading", { name }).closest("article")!; expect(within(el).queryByRole("img")).toBeNull(); return el; };
+  expect(card(/^By task/)).toHaveClass("xl:col-span-2");
+  expect(card(/^Ranked/)).not.toHaveClass("xl:col-span-2");
 });
 
 it("explains a grader-pair card in its (i), since the pair it shows has no description of its own", async () => {
@@ -954,21 +1047,29 @@ it("shows 'No complete round yet.' only for known new empty statistics and never
   };
   serve({ board: emptyStats });
   const view = render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-    <AnalyzeBoard source={SOURCE} userId="u1" limit={8} selected={[]} select={vi.fn()} rowIdOf={row} />
+    <AnalyzeBoard source={SOURCE} userId="u1" limit={8} selected={[]} select={vi.fn()} rowIdOf={row} attention={() => <p>Worth analyzing</p>} />
   </QueryClientProvider>);
   const emptyNotice = await screen.findByText("No complete round yet.");
+  // The host's block counts the board's rows, and there are none.
+  expect(screen.queryByText("Worth analyzing")).toBeNull();
   expect(emptyNotice).toBeInTheDocument();
   expect(emptyNotice.className).toContain("text-warn");
   expect(emptyNotice.className).not.toContain("text-muted");
-  expect(view.container.querySelector("section#analyze-sectors[data-docs-target='analyze-sectors']")).toBeTruthy();
+  // A board with no run group draws that one sentence, with no lineup and no card (STA-1233).
+  expect(screen.queryByRole("region", { name: "Lineup" })).toBeNull();
+  expect(view.container.querySelector("section[data-docs-target], article")).toBeNull();
   cleanup();
 
   // Legacy board without full_rounds marker (empty or partial) must not show the empty-complete notice.
   const legacyEmpty = { ...emptyStats, full_rounds: undefined };
   serve({ board: legacyEmpty });
-  mount([]);
+  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <AnalyzeBoard source={SOURCE} userId="u1" limit={8} selected={[]} select={vi.fn()} rowIdOf={row} attention={() => <p>Worth analyzing</p>} />
+  </QueryClientProvider>);
   await screen.findByRole("region", { name: "Lineup" });
   expect(screen.queryByText("No complete round yet.")).toBeNull();
+  // A board that keeps its lineup keeps the host's block.
+  expect(screen.getByText("Worth analyzing")).toBeInTheDocument();
   cleanup();
 
   const legacyPartial = {
@@ -993,6 +1094,9 @@ it("shows 'No complete round yet.' only for known new empty statistics and never
   mount([]);
   await screen.findByText(/A run is in progress/);
   expect(screen.queryByText("No complete round yet.")).toBeNull();
+  // The notice says why, so this empty board draws no lineup or card either.
+  expect(screen.queryByRole("region", { name: "Lineup" })).toBeNull();
+  expect(document.querySelector("section[data-docs-target], article")).toBeNull();
   cleanup();
 
   // Marked replica board alone (scores_updating=false, scores_stale=false) hides it.
@@ -1136,7 +1240,7 @@ it("collapses the lineup without losing its picker, actions, selection or chart 
   const checkbox = screen.getByRole("checkbox", { name: labelFor(A) });
   const name = screen.getByRole("textbox", { name: "Export name" }) as HTMLInputElement;
   fireEvent.change(name, { target: { value: "Keep this export" } });
-  const ranked = screen.getByRole("img", { name: "Rasch ability" }).closest("article")!;
+  const ranked = screen.getByRole("group", { name: "Rasch ability" }).closest("article")!;
   fireEvent.click(within(ranked).getByRole("button", { name: "All" }));
   const requests = urls(fetchMock);
   collapse.focus();
@@ -1195,6 +1299,100 @@ it("keeps collapse usable when browser storage is unavailable", async () => {
   fireEvent.click(await screen.findByRole("button", { name: "Collapse lineup" }));
   fireEvent.click(screen.getByRole("button", { name: "Expand lineup" }));
   expect(screen.getByRole("button", { name: "+ Add run group" })).toBeTruthy();
+});
+
+/** Stand in for a window below the board's desktop width, or at it, that can be resized. */
+function atWidth(narrow: boolean) {
+  const listeners = new Set<() => void>();
+  let below = narrow;
+  vi.stubGlobal("matchMedia", (query: string) => ({ get matches() { return below && query === "(max-width: 1279px)"; },
+    addEventListener: (_: string, heard: () => void) => listeners.add(heard), removeEventListener: (_: string, heard: () => void) => listeners.delete(heard) }));
+  return (next: boolean) => act(() => { below = next; listeners.forEach((heard) => heard()); });
+}
+
+it("starts the lineup as one line below the desktop width and opens it in full, as it is then left", async () => {
+  atWidth(true);
+  serve();
+  mount([row(A), row(B)]);
+  const expand = await screen.findByRole("button", { name: "Expand lineup" });
+  const lineup = screen.getByRole("region", { name: "Lineup" });
+  expect(expand.parentElement?.textContent).toBe("2 run groupsExpand lineup");
+  expect(within(lineup).queryByRole("navigation", { name: "Sectors" })).toBeNull();
+  expect(within(lineup).queryByText(/mark or name/)).toBeNull();
+  expect(within(lineup).queryByRole("button", { name: "+ Add run group" })).toBeNull();
+  fireEvent.click(expand);
+  expect(within(lineup).getByRole("button", { name: "+ Add run group" })).toBeTruthy();
+  expect(within(lineup).getByRole("navigation", { name: "Sectors" })).toBeTruthy();
+  expect(within(lineup).getByText(/mark or name/)).toBeTruthy();
+  cleanup();
+  serve();
+  mount([row(A)]);
+  expect(await screen.findByRole("button", { name: "Collapse lineup" })).toBeTruthy();
+});
+
+it("closes the lineup for a sector jump without saving that as the viewer's choice", async () => {
+  const resize = atWidth(true);
+  serve();
+  mount([row(A)]);
+  fireEvent.click(await screen.findByRole("button", { name: "Expand lineup" }));
+  fireEvent.click(within(screen.getByRole("navigation", { name: "Sectors" })).getByRole("link", { name: "Time and speed" }));
+  expect(localStorage.getItem("analyze-lineup-collapsed:owner")).toBe("false");
+  resize(false);
+  expect(screen.getByRole("button", { name: "Collapse lineup" })).toBeTruthy();
+  // Back below the width, the button still opens what the jump closed.
+  resize(true);
+  fireEvent.click(screen.getByRole("button", { name: "Expand lineup" }));
+  expect(screen.getByRole("button", { name: "Collapse lineup" })).toBeTruthy();
+});
+
+it.each([
+  ["closes the open lineup below the desktop width before the jump", true, "Expand lineup", "122px"],
+  ["leaves the lineup open at the desktop width", false, "Collapse lineup", "692px"],
+])("on a sector link, %s", async (_, narrow, button, margin) => {
+  atWidth(narrow);
+  // The open lineup is 638 px and the closed one 68, under a 42 px header.
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    const closed = !!this.querySelector(":scope > div[hidden]");
+    return { height: this.matches("header") ? 42 : closed ? 68 : 638 } as DOMRect;
+  });
+  serve();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><section><header className="workspace-header sticky">Heading</header>
+    <AnalyzeBoard source={SOURCE} userId="owner" selected={[row(A)]} select={vi.fn()} limit={20} /></section></QueryClientProvider>);
+  if (narrow) fireEvent.click(await screen.findByRole("button", { name: "Expand lineup" }));
+  const link = within(await screen.findByRole("navigation", { name: "Sectors" })).getByRole("link", { name: "Time and speed" });
+  // Heard on the window, after React's own handler and before the browser follows the link.
+  let landing = "";
+  const heard = vi.fn(() => { landing = document.getElementById("analyze-time")!.style.scrollMarginTop; });
+  window.addEventListener("click", heard, { once: true });
+  fireEvent.click(link);
+  expect(landing).toBe(margin);
+  expect(screen.getByRole("button", { name: button })).toBeTruthy();
+});
+
+it.each([
+  ["one row", [row(A)], {}, "1 run group"],
+  ["no row", [], {}, "No run group chosen"],
+  ["a model board", [`group:${A.key}`], { board: MODEL_BOARD }, "1 model group"],
+])("counts %s on the narrow lineup's one line", async (_, selected, board, line) => {
+  atWidth(true);
+  serve(board);
+  if ("board" in board) {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}><AnalyzeBoard source={{ kind: "custom", id: BENCHMARK, settingsId: "model-setup" }} userId="owner" selected={selected} select={vi.fn()} limit={20} /></QueryClientProvider>);
+  } else mount(selected);
+  expect((await screen.findByRole("button", { name: "Expand lineup" })).parentElement?.textContent).toBe(`${line}Expand lineup`);
+});
+
+it("follows the window across the desktop width while no choice is saved", async () => {
+  const resize = atWidth(false);
+  serve();
+  mount([row(A)]);
+  expect(await screen.findByRole("button", { name: "Collapse lineup" })).toBeTruthy();
+  resize(true);
+  expect(screen.getByRole("button", { name: "Expand lineup" })).toBeTruthy();
+  resize(false);
+  expect(screen.getByRole("button", { name: "Collapse lineup" })).toBeTruthy();
 });
 
 it("measures the nearest workspace header and resized lineup for sticky and sector offsets", async () => {
@@ -1313,7 +1511,7 @@ it("draws the term bars inside the composition card through the board's own char
   // All opens on every run group's overall reward; the largest term holds one run group's cell.
   expect(within(card).getByRole("img", { name: "What the benchmark is made of" }).getAttribute("data-rows")).toBe("2");
   fireEvent.click(within(card).getByRole("button", { name: "S1, 20 tasks" }));
-  expect(within(card).getByRole("img", { name: "What the benchmark is made of" }).getAttribute("data-rows")).toBe("1");
+  expect(figureOf("What the benchmark is made of", within(card))).toBe("0.90");
   fireEvent.click(within(card).getByRole("button", { name: "S2, 10 tasks" }));
   expect(within(card).getByRole("img", { name: "What the benchmark is made of" }).getAttribute("data-rows")).toBe("2");
   fireEvent.click(within(card).getByRole("button", { name: "Lineup" }));
@@ -1536,4 +1734,19 @@ it("renders Agreement with a reference judge in Grader agreement when comparable
   expect(within(emptySection).queryByRole("heading", { level: 3, name: /Agreement with a reference judge/ })).toBeNull();
   const emptyMissing = within(emptySection).getByRole("heading", { level: 3, name: /^Not measurable yet/ }).closest("article")!;
   expect(within(emptyMissing).getByText(/Agreement with a reference judge/)).toBeTruthy();
+});
+
+it("shows a one-group board as figures a click and a keyboard reach, under a header in the singular", async () => {
+  serve({ board: { ...stored, configurations: [A], configs: stored.configs.filter((r) => r.config === "c0"), cells: stored.cells.filter((c) => c.config === "c0") } });
+  const select = mount([]);
+  const card = (await screen.findByRole("heading", { name: /^Median wall time per trial/ })).closest("article")!;
+  expect(document.body.textContent).toContain("1 run group,");
+  const figure = within(card).getByRole("group", { name: "Median wall time per trial" });
+  expect(within(card).queryByRole("img")).toBeNull();
+  expect([...figure.querySelectorAll("dd")].map((d) => d.textContent)).toContain("60 s");
+  const name = within(figure).getByRole("button", { name: labelFor(A) });
+  name.focus();
+  expect(name).toHaveFocus();
+  await userEvent.keyboard("{Enter}");
+  expect(select).toHaveBeenCalledWith([row(A)]);
 });

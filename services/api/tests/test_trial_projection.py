@@ -545,6 +545,7 @@ def _detail_session(
     counted: bool = False,
     rewards: tuple[TrialReward, ...] = (),
     criteria: tuple[TrialCriterionResult, ...] = (),
+    team_members: tuple[Any, ...] = (),
     solved: bool | None = None,
     judge_env: tuple[tuple[UUID | None, str, str], ...] = (),
     reasoning: Any = None,
@@ -557,9 +558,16 @@ def _detail_session(
         if trial.job_id is not None
         else ()
     )
+    scalars_seq: list[list[Any]] = [
+        list(rewards),
+        [trial.trial_id] if counted else [],
+        list(criteria),
+    ]
+    if trial.agent_name == "team-harness":
+        scalars_seq.append(list(team_members))
     return _session(
         scalar=(trial, solved),
-        scalars=(list(rewards), [trial.trial_id] if counted else [], list(criteria)),
+        scalars=tuple(scalars_seq),
         execute=execute,
         get=(job,) if trial.job_id is not None else (),
     )
@@ -662,6 +670,85 @@ async def test_the_owners_detail_has_scores_criteria_judge_payload_analysis() ->
     assert detail.harbor_payload == trial.harbor_payload
     assert detail.leaderboard_unrecorded is not None
     assert detail.leaderboard_unrecorded.reason == "no_model_info"
+
+
+def _imported_job(trial: Trial, **history: Any) -> JobSubmission:
+    """An imported job of *trial*, stored owner-only as the importer writes it."""
+    source = history.pop("source", None)
+    return JobSubmission(
+        job_id=trial.job_id,
+        status="succeeded",
+        submitted_by=trial.submitted_by,
+        retry_of_trial_id=source,
+        harbor_job_config={"owner_only": True},
+        imported_history={
+            "control": False,
+            "partial": False,
+            "earned": 3.0,
+            "available": 5.0,
+            "version": 2,
+            "executed": "sha256:" + "a" * 64,
+            "grader": "sha256:" + "b" * 64,
+            "roster": {},
+            "usage": {},
+            "comparable": True,
+            "revision": "cafebabe",
+            **history,
+        },
+    )
+
+
+async def test_the_owner_of_an_import_reads_its_points_revision_and_seats() -> None:
+    """The submitter's detail carries the import's own points, revision and seats."""
+    trial = _trial(owner_only=True, evaluation_config_digest=DIGEST)
+    source = uuid4()
+    job = _imported_job(
+        trial,
+        source=source,
+        roster={
+            "lead": {
+                "role": "lead",
+                "cli": "codex",
+                "model": "gpt-6",
+                "effort": "high",
+                "reasoning_effort": "xhigh",
+                "version": "0.1.0",
+            }
+        },
+    )
+    detail = await _detail(_detail_session(trial, job=job), trial, OWNER)
+    imported = detail.imported
+    assert imported is not None
+    assert (imported.earned, imported.available, imported.label) == (
+        3.0,
+        5.0,
+        "regrade",
+    )
+    assert (imported.revision, imported.source_trial_id) == ("cafebabe", source)
+    assert imported.seats["lead"].model == "gpt-6"
+    assert imported.seats["lead"].reasoning_effort == "xhigh"
+
+
+async def test_a_non_owner_and_a_non_submitter_admin_read_no_import() -> None:
+    """Import facts stay with the submitter: a stranger and another admin get none."""
+    trial = _trial(owner_only=True)
+    job = _imported_job(trial)
+    for viewer in (STRANGER, ADMIN):
+        detail = await _detail(_detail_session(trial, job=job), trial, viewer)
+        assert detail.imported is None
+
+
+async def test_a_hosted_trial_has_no_import() -> None:
+    """A trial the platform ran carries no import, and its detail otherwise stays."""
+    trial = _trial()
+    job = JobSubmission(job_id=trial.job_id, output_dir="gs://out/job", purged_at=None)
+    detail = await _detail(
+        _detail_session(trial, job=job, rewards=(_reward(trial, "reward", 0.9),)),
+        trial,
+        OWNER,
+    )
+    assert detail.imported is None
+    assert detail.reward == 0.9
 
 
 async def test_a_strangers_detail_is_redacted_with_no_payload_and_no_analysis() -> None:

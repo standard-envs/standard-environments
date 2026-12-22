@@ -29,8 +29,13 @@ from ge_api.db.tables import (
     TrialOutcome,
 )
 from ge_api.schemas import JudgeSelectorsRead
+from ge_api.services.agent_receipts import held_by_a_round
 from ge_api.services.analyze_cells import config_keys
-from ge_api.services.evaluation_config import TASK_DEFAULT, judge_model_unnamed
+from ge_api.services.evaluation_config import (
+    TASK_DEFAULT,
+    judge_model_identity,
+    judge_model_unnamed,
+)
 from ge_api.services.jobs import judge_selectors_for_jobs
 from ge_api.services.reward_rules import reward_rows
 from ge_api.services.run_visibility import job_visible_to
@@ -73,6 +78,18 @@ def judge_label(selectors: JudgeSelectorsRead | None) -> str:
     return " ".join(p for p in parts if p)
 
 
+def counted_judge_label(selectors: JudgeSelectorsRead | None) -> str:
+    """The judge Analyze counts a grade under: its model and recorded effort, whatever
+    route reached it; a judge the registry cannot resolve keeps its `judge_label`."""
+    # Review (STA-1230): the ticket keeps no recorded effort apart from `medium`,
+    # though campaigns' `_judge_key` fills the default level.
+    if selectors is not None:
+        model = judge_model_identity(selectors.backend, selectors.model)
+        if isinstance(model, str):
+            return " ".join(p for p in (model, selectors.effort) if p)
+    return judge_label(selectors)
+
+
 def named_judge_label(selectors: JudgeSelectorsRead | None) -> str | None:
     """A named judge configuration, or None for deterministic or unnamed judges."""
     if selectors is None:
@@ -84,7 +101,7 @@ def named_judge_label(selectors: JudgeSelectorsRead | None) -> str | None:
     env = {"REWARDKIT_JUDGE": backend, **({"REWARDKIT_MODEL": model} if model else {})}
     if judge_model_unnamed(env):
         return None
-    label = judge_label(selectors).strip()
+    label = counted_judge_label(selectors).strip()
     return None if not label or label == NO_JUDGE else label
 
 
@@ -137,13 +154,18 @@ def _evidence_parts(grade: ComparableGrade) -> tuple[str | None, str | None] | N
     return tree_ref, local_digest
 
 
+def _score(grade: Any) -> float | None:
+    """The score a grade row gave: its reward when its status is scored, else None."""
+    return grade.reward if grade.status == RewardStatus.SCORED.value else None
+
+
 def _comparable_key(grade: ComparableGrade) -> _ComparableKey | None:
     """The comparable run identity for *grade*, or None when unusable or unproven."""
     task_digest = (grade.task_digest or "").strip() or None
+    score = _score(grade)
     if (
-        grade.status != RewardStatus.SCORED.value
-        or grade.reward is None
-        or not math.isfinite(grade.reward)
+        score is None
+        or not math.isfinite(score)
         or not grade.judge
         or not grade.judge.strip()
         or grade.judge == NO_JUDGE
@@ -368,15 +390,18 @@ async def _legacy_root_source_jobs(
 async def visible_grades(
     session: AsyncSession, principal: Principal, trial_ids: Sequence[UUID]
 ) -> Sequence[Any]:
-    """Every grade of the trials' runs *principal* may read, null rewards included, in
-    submission order, in one statement: roots, grades and access share a snapshot."""
+    """Every grade of the trials' runs *principal* may read, null rewards included, but
+    of no run a retry replaced, in one statement: roots, grades and access agree."""
     if not trial_ids:
         return []
     # Join distinct roots instead of `= ANY(array(roots))`, which PG estimated at
     # 10 rows and nested-looped against every visible trial (STA-949).
     roots_query = (
         sa.select(TrialOutcome.root_trial_id)
-        .where(TrialOutcome.trial_id == sa.any_(uuid_array(list(trial_ids))))
+        .where(
+            TrialOutcome.trial_id == sa.any_(uuid_array(list(trial_ids))),
+            held_by_a_round(),
+        )
         .distinct()
     )
     if principal.is_admin:
@@ -456,12 +481,17 @@ async def visible_grades(
     ).all()
 
 
+def scored_grades(grades: Sequence[Any]) -> list[Any]:
+    """The `visible_grades` rows that gave a score, which both grader cards count."""
+    return [g for g in grades if _score(g) is not None]
+
+
 async def board_judging(
     session: AsyncSession, board_id: UUID, grades: Sequence[Any]
 ) -> dict[str, Any]:
-    """The judging summary of a board's runs over `visible_grades`' rows that carry a
-    reward, so a null reward names no judge, source or contract."""
-    rows = [g for g in grades if g.reward is not None]
+    """The judging summary of a board's runs over `visible_grades`' rows that gave a
+    score, so any other grade names no judge, source or contract."""
+    rows = scored_grades(grades)
     selectors = await judge_selectors_for_jobs(
         session, {r.grading_job_id for r in rows}
     )
@@ -537,7 +567,11 @@ async def board_judging(
     ]
     return summarize(
         [
-            (r.run_trial_id, judge_label(selectors.get(r.grading_job_id)), r.reward)
+            (
+                r.run_trial_id,
+                counted_judge_label(selectors.get(r.grading_job_id)),
+                r.reward,
+            )
             for r in rows
         ],
         await run_configs(session, board_id),

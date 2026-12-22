@@ -53,6 +53,7 @@ from ge_api.services.trial_policy import (
     authoritative_trial,
     completed_graded_run,
     counted_trial,
+    listed_graded_rules,
 )
 from ge_api.services.visibility import (
     job_evidence_allowed,
@@ -627,42 +628,52 @@ def _graded_counts_select(
             job_evidence_allowed(None),
             sa.or_(job_visibility, shared_jobs.c.job_id.is_not(None)),
         )
-    graded = (
-        JobSubmission.kind == HARBOR_RUN_KIND,
-        completed_graded_run(),
-        JobSubmission.purged_at.is_(None),
-        visibility,
-        ~replaced_by_retry(),
+    # A shared read asks evidence of every job, which no import has. One arm per rule,
+    # not one OR, which was 36% slower over 362 synthetic families (2026-12-22).
+    rules = (
+        (completed_graded_run(),) if shared_jobs is not None else listed_graded_rules()
     )
-    version_jobs = (
-        sa.select(version.org, version.name, JobSubmission.job_id)
-        .join_from(version, JobSubmission, JobSubmission.task_id == version.task_id)
-        .where(in_arrays((version.org, version.name), orgs, names), *graded)
-    )
-    fork_jobs = (
-        sa.select(
-            TaskRunReturn.parent_org, TaskRunReturn.parent_name, JobSubmission.job_id
+    arms: list[sa.Select[Any]] = []
+    for rule in rules:
+        graded = (
+            JobSubmission.kind == HARBOR_RUN_KIND,
+            rule,
+            JobSubmission.purged_at.is_(None),
+            visibility,
+            ~replaced_by_retry(),
         )
-        .join_from(
-            TaskRunReturn,
-            JobSubmission,
-            JobSubmission.task_id == TaskRunReturn.fork_task_id,
+        version_jobs = (
+            sa.select(version.org, version.name, JobSubmission.job_id)
+            .join_from(version, JobSubmission, JobSubmission.task_id == version.task_id)
+            .where(in_arrays((version.org, version.name), orgs, names), *graded)
         )
-        .where(
-            in_arrays(
-                (TaskRunReturn.parent_org, TaskRunReturn.parent_name), orgs, names
-            ),
-            *graded,
+        fork_jobs = (
+            sa.select(
+                TaskRunReturn.parent_org,
+                TaskRunReturn.parent_name,
+                JobSubmission.job_id,
+            )
+            .join_from(
+                TaskRunReturn,
+                JobSubmission,
+                JobSubmission.task_id == TaskRunReturn.fork_task_id,
+            )
+            .where(
+                in_arrays(
+                    (TaskRunReturn.parent_org, TaskRunReturn.parent_name), orgs, names
+                ),
+                *graded,
+            )
         )
-    )
-    if shared_jobs is not None:
-        version_jobs = version_jobs.outerjoin(
-            shared_jobs, shared_jobs.c.job_id == JobSubmission.job_id
-        )
-        fork_jobs = fork_jobs.outerjoin(
-            shared_jobs, shared_jobs.c.job_id == JobSubmission.job_id
-        )
-    jobs = sa.union_all(version_jobs, fork_jobs).cte(f"{cte_prefix}graded_jobs")
+        if shared_jobs is not None:
+            version_jobs = version_jobs.outerjoin(
+                shared_jobs, shared_jobs.c.job_id == JobSubmission.job_id
+            )
+            fork_jobs = fork_jobs.outerjoin(
+                shared_jobs, shared_jobs.c.job_id == JobSubmission.job_id
+            )
+        arms += [version_jobs, fork_jobs]
+    jobs = sa.union_all(*arms).cte(f"{cte_prefix}graded_jobs")
     if shared_jobs is not None:
         trial_visibility = sa.and_(
             trial_evidence_allowed(None),
@@ -780,7 +791,7 @@ class _TaskFamily(Protocol):
 async def task_graded_counts(
     session: AsyncSession, principal: Principal | None, tasks: Iterable[_TaskFamily]
 ) -> dict[tuple[str, str], tuple[int, int]]:
-    """Visible completed graded runs and their authoritative trials per `org/name`, on
+    """Visible graded or imported runs and their counted trials per `org/name`, on
     any version or returned fork, in one statement; a family with no run is absent."""
     families = sorted({(task.org, task.name) for task in tasks})
     return await _graded_counts_for_clauses(

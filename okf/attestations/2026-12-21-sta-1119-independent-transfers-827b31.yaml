@@ -1,0 +1,72 @@
+- note: "okf/adrs/adr-0002-content-addressed-task-store.md"
+  by: "codex/sta-1119"
+  at: "2026-12-21T22:47:27.151053Z"
+  kind: reread
+  status: pass
+  method: "Read Decision on immutable objects and relational separation. Compared the conditional GCS creates and distinct retry contexts with content addressing. Did not recheck evidence retention or garbage collection."
+- note: "okf/adrs/adr-0054-deferred-settlement-lock-order.md"
+  by: "codex/sta-1119"
+  at: "2026-12-21T22:47:28.486334Z"
+  kind: reread
+  status: pass
+  method: "Read the publication and lock-order portions of Decision. Confirmed the transfer pass ends before the canonical transaction in harbor_dataset_publish.py. Did not repeat database trigger validation or reread analysis deletion."
+- note: "okf/adrs/adr-0074-dataset-upload-stalls.md"
+  by: "codex/sta-1119"
+  at: "2026-12-21T22:47:29.804054Z"
+  kind: reread
+  status: pass
+  method: "Read the upload deadline decision and consequences. Checked receipt counting and cancellation against the watch_upload context. Did not test live alert delivery."
+- note: "okf/adrs/adr-0075-dataset-upload-inventory.md"
+  by: "codex/sta-1119"
+  at: "2026-12-21T22:47:31.105675Z"
+  kind: reread
+  status: pass
+  method: "Read the recovery decision and revised the app-bearing exception. Verified generation reconciliation with mock sessions and fake GCS. Did not perform a live migration."
+- note: "okf/adrs/adr-0076-independent-dataset-transfers.md"
+  by: "codex/sta-1119"
+  at: "2026-12-21T22:47:32.403871Z"
+  kind: reread
+  status: pass
+  method: "Read the decision and consequences against claim, transfer, cleanup and retry code. Exercised 2,000 fake GCS objects plus late claim and settlement errors. No live workflow."
+- note: "okf/architectures/content-addressed-storage.md"
+  by: "codex/sta-1119"
+  at: "2026-12-21T22:47:33.720047Z"
+  kind: reread
+  status: pass
+  method: "Read the concurrency and generation-aware storage sections. Traced both writer entry points and verified both shared writer orders and single-attempt scopes in 181 GCS tests. Did not recheck unrelated retention or live buckets."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "codex/sta-1119"
+  at: "2026-12-21T22:47:35.024205Z"
+  kind: reread
+  status: pass
+  method: "Checked upload concurrency, recovery, predecessor and stall sections against the worker and publisher. Tested bounded staging, retries and cancellation. Did not reread unrelated curation, operator and evidence guidance."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/sta-1119"
+  at: "2026-12-21T22:47:36.345035Z"
+  kind: reread
+  status: pass
+  method: "Read the dataset publish and replay paragraphs and checked the two-minute retry override in the activity test. Did not reread unrelated workflows or execute a deployed workflow."
+- note: "okf/schemas/harbor-dataset-manifest-v1.md"
+  by: "codex/sta-1119"
+  at: "2026-12-21T22:47:37.667992Z"
+  kind: reread
+  status: pass
+  method: "Checked V1 object and sparse recovery paragraphs against current layer validation, full component tests and per-digest transfer. Did not reverify unrelated manifest fields."
+- note: "okf/architectures/capacity-model.md"
+  by: "codex/sta-1119"
+  at: "2026-12-21T22:47:38.973387Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched upload_concurrency, single_attempt, dataset_upload_deferred, generation proof and predecessor. No changes to the general ObjectStorage contract, sizing settings or bundle downloads. Did not reread the submission, capacity or download notes in full."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1119"
+  at: "2026-12-21T22:47:38.973387Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched upload_concurrency, single_attempt, dataset_upload_deferred, generation proof and predecessor. No changes to the general ObjectStorage contract, sizing settings or bundle downloads. Did not reread the submission, capacity or download notes in full."
+- note: "okf/architectures/task-bundle-downloads.md"
+  by: "codex/sta-1119"
+  at: "2026-12-21T22:47:38.973387Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched upload_concurrency, single_attempt, dataset_upload_deferred, generation proof and predecessor. No changes to the general ObjectStorage contract, sizing settings or bundle downloads. Did not reread the submission, capacity or download notes in full."

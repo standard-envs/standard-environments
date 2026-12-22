@@ -1,0 +1,142 @@
+- note: "okf/adrs/adr-0080-hosted-team-harness-execution.md"
+  by: "codex/sta-1072d"
+  at: "2026-12-22T09:51:50.861832Z"
+  kind: reread
+  status: pass
+  method: "Checked the hosted image sections against approved_team_images, inspect_team_sources, TaskImageBuilder, hosted_team_image, run_phase and the stored API checks. Scope excludes the rest of the Batch note and live execution."
+  details: "Bound both roles to the stored package and documented the local image ID and teardown."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/sta-1072d"
+  at: "2026-12-22T09:51:50.861832Z"
+  kind: reread
+  status: pass
+  method: "Checked the hosted image sections against approved_team_images, inspect_team_sources, TaskImageBuilder, hosted_team_image, run_phase and the stored API checks. Scope excludes the rest of the Batch note and live execution."
+  details: "Bound both roles to the stored package and documented the local image ID and teardown."
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "codex/sta-1072d"
+  at: "2026-12-22T09:51:53.619695Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for approved_team_images, hosted_team_image, inspect_team_sources, team_bundle_images and ApprovedTeamImages. No matches. Did not verify the rest of this note."
+- note: "okf/adrs/adr-0034-analytics-label-sources.md"
+  by: "codex/sta-1072d"
+  at: "2026-12-22T09:51:53.619695Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for approved_team_images, hosted_team_image, inspect_team_sources, team_bundle_images and ApprovedTeamImages. No matches. Did not verify the rest of this note."
+- note: "okf/adrs/adr-0040-cli-api-proxy.md"
+  by: "codex/sta-1072d"
+  at: "2026-12-22T09:51:53.619695Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for approved_team_images, hosted_team_image, inspect_team_sources, team_bundle_images and ApprovedTeamImages. No matches. Did not verify the rest of this note."
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "codex/sta-1072d"
+  at: "2026-12-22T09:51:53.619695Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for approved_team_images, hosted_team_image, inspect_team_sources, team_bundle_images and ApprovedTeamImages. No matches. Did not verify the rest of this note."
+- note: "okf/adrs/adr-0066-grader-credential-boundary.md"
+  by: "codex/sta-1072d"
+  at: "2026-12-22T09:51:53.619695Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for approved_team_images, hosted_team_image, inspect_team_sources, team_bundle_images and ApprovedTeamImages. No matches. Did not verify the rest of this note."
+- note: "okf/adrs/adr-0068-reasoning-effort-on-every-gateway-route.md"
+  by: "codex/sta-1072d"
+  at: "2026-12-22T09:51:53.619695Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for approved_team_images, hosted_team_image, inspect_team_sources, team_bundle_images and ApprovedTeamImages. No matches. Did not verify the rest of this note."
+- note: "okf/adrs/adr-0070-compaction-and-window-outside-scoring.md"
+  by: "codex/sta-1072d"
+  at: "2026-12-22T09:51:53.619695Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for approved_team_images, hosted_team_image, inspect_team_sources, team_bundle_images and ApprovedTeamImages. No matches. Did not verify the rest of this note."
+- note: "okf/adrs/adr-0071-offline-task-builds-on-dockers-builder.md"
+  by: "codex/sta-1072d"
+  at: "2026-12-22T09:51:53.619695Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for approved_team_images, hosted_team_image, inspect_team_sources, team_bundle_images and ApprovedTeamImages. No matches. Did not verify the rest of this note."
+- note: "okf/adrs/adr-0073-committed-team-packages.md"
+  by: "codex/sta-1072d"
+  at: "2026-12-22T09:51:53.619695Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for approved_team_images, hosted_team_image, inspect_team_sources, team_bundle_images and ApprovedTeamImages. No matches. Did not verify the rest of this note."
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-1072d"
+  at: "2026-12-22T09:51:53.619695Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for approved_team_images, hosted_team_image, inspect_team_sources, team_bundle_images and ApprovedTeamImages. No matches. Did not verify the rest of this note."
+- note: "okf/architectures/muse-code-harness.md"
+  by: "codex/sta-1072d"
+  at: "2026-12-22T09:51:53.619695Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for approved_team_images, hosted_team_image, inspect_team_sources, team_bundle_images and ApprovedTeamImages. No matches. Did not verify the rest of this note."
+- note: "okf/architectures/per-task-image-builds.md"
+  by: "codex/sta-1072d"
+  at: "2026-12-22T09:51:53.619695Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for approved_team_images, hosted_team_image, inspect_team_sources, team_bundle_images and ApprovedTeamImages. No matches. Did not verify the rest of this note."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1072d"
+  at: "2026-12-22T09:51:53.619695Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for approved_team_images, hosted_team_image, inspect_team_sources, team_bundle_images and ApprovedTeamImages. No matches. Did not verify the rest of this note."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/sta-1072d"
+  at: "2026-12-22T09:51:53.619695Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for approved_team_images, hosted_team_image, inspect_team_sources, team_bundle_images and ApprovedTeamImages. No matches. Did not verify the rest of this note."
+- note: "okf/architectures/source-build-network.md"
+  by: "codex/sta-1072d"
+  at: "2026-12-22T09:51:53.619695Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for approved_team_images, hosted_team_image, inspect_team_sources, team_bundle_images and ApprovedTeamImages. No matches. Did not verify the rest of this note."
+- note: "okf/architectures/source-image-approval.md"
+  by: "codex/sta-1072d"
+  at: "2026-12-22T09:51:53.619695Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for approved_team_images, hosted_team_image, inspect_team_sources, team_bundle_images and ApprovedTeamImages. No matches. Did not verify the rest of this note."
+- note: "okf/architectures/task-orgs.md"
+  by: "codex/sta-1072d"
+  at: "2026-12-22T09:51:53.619695Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for approved_team_images, hosted_team_image, inspect_team_sources, team_bundle_images and ApprovedTeamImages. No matches. Did not verify the rest of this note."
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "codex/sta-1072d"
+  at: "2026-12-22T09:51:53.619695Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for approved_team_images, hosted_team_image, inspect_team_sources, team_bundle_images and ApprovedTeamImages. No matches. Did not verify the rest of this note."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-1072d"
+  at: "2026-12-22T09:51:53.619695Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for approved_team_images, hosted_team_image, inspect_team_sources, team_bundle_images and ApprovedTeamImages. No matches. Did not verify the rest of this note."
+- note: "okf/adrs/adr-0080-hosted-team-harness-execution.md"
+  by: "codex/sta-1072d"
+  at: "2026-12-22T11:06:11.404872Z"
+  kind: reread
+  status: pass
+  method: "Checked the hosted image sections against approved_team_images, inspect_team_sources, TaskImageBuilder, hosted_team_image, run_phase and the stored API checks. Scope excludes the rest of the Batch note and live execution."
+  details: "Checked the selected FROM chain and the exclusion of separate step verifiers for hosted teams."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/sta-1072d"
+  at: "2026-12-22T11:06:11.404872Z"
+  kind: reread
+  status: pass
+  method: "Checked the hosted image sections against approved_team_images, inspect_team_sources, TaskImageBuilder, hosted_team_image, run_phase and the stored API checks. Scope excludes the rest of the Batch note and live execution."
+  details: "Checked the selected FROM chain and the exclusion of separate step verifiers for hosted teams."

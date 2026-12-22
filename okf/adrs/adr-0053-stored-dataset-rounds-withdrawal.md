@@ -28,6 +28,7 @@ links:
   - "https://linear.app/standard-environments/issue/STA-869"
   - "https://linear.app/standard-environments/issue/STA-1018"
   - "https://linear.app/standard-environments/issue/STA-1019"
+  - "https://linear.app/standard-environments/issue/STA-1287"
 ---
 
 # ADR-0053: Withdraw stored dataset rounds in the write transaction and fence concurrent rebuilds
@@ -103,9 +104,9 @@ revocation—including a trial's first inclusion.
      `stored_page_mark_flag_delete` -> `zz_sdr_flag_board_mark_delete`.
 3. **Rebuild fencing, unmarked recovery, and post-settlement flag parity.**
    `_rebuild_rounds_header` reads `withdrawal_seq` before calling `dataset_rounds_for_store` and
-   checks it inside `Computed.fresh` after locking the dataset and header (`_lock_dataset` ->
-   `_lock_header`). If `withdrawal_seq` moved, the rebuild skips storing and returns
-   `RebuildPass(again=True)`. `_replace_rows` writes `scores_updating = updating or bool(marks)`
+   checks it inside `Computed.fresh` after locking the dataset, the board's mark row and the
+   header (`_lock_rounds` -> `_lock_header`). If `withdrawal_seq` moved, the rebuild skips storing
+   and returns `RebuildPass(again=True)`. `_replace_rows` writes `scores_updating = updating or bool(marks)`
    without predicting mark clearance; if `clear_mark` subsequently deletes the mark,
    `zz_sdr_flag_board_mark_delete` clears `scores_updating` in the same commit, whereas if
    `clear_mark` converts a `DATA`/`DEFINITION` mark with nonempty `changes` into a `SCORE` mark
@@ -168,9 +169,16 @@ revocation—including a trial's first inclusion.
 
 - Zero post-commit exposure window across concurrent rebuilds, failed projections, and raw SQL
   writes, with no timers, polling, caps, or cross-request in-memory state.
-- Deadlock-free with `score_projection` and rebuilds because `settle_stored_dataset_rounds()`
+- A score commit and a rounds rebuild both take the header board's mark row before the header, so
+  they do not deadlock on those two rows. The rebuild takes the mark in `_lock_rounds`. The score
+  marks the board, then reaches the header at commit, in `settle_stored_dataset_rounds()`, which
   locks only `stored_dataset_rounds` in `ORDER BY dataset_id FOR UPDATE` and never locks or writes
-  `analyze_board_parts`.
+  `analyze_board_parts`. The score also holds the publication row, `FOR NO KEY UPDATE`, which the
+  rebuild's foreign-key check (`FOR KEY SHARE`) passes.
+- This ADR first said the settle function alone made the two deadlock-free. It did not. Until
+  [STA-1287](https://linear.app/standard-environments/issue/STA-1287) (2026-12-22) the rebuild took
+  the header before the mark and the score held the publication `FOR UPDATE`, and six rebuild steps
+  failed on that in production on 2026-12-22 before they were retried.
 - The migration ships in its own release (part A of `STA-869`) before signed-in Zero publishes the
   new columns (part B, `STA-1019`) and before the web reads them (part C).
 - **No build-time parity gap on Zero (STA-1019 rulings 5 and 6).** The two values REST reads live

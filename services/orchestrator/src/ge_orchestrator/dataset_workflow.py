@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass, field
+from contextlib import suppress
+from dataclasses import dataclass, field, replace
 from datetime import timedelta
 from typing import Any, Literal
 
 from temporalio import workflow
-from temporalio.common import RetryPolicy
+from temporalio.common import RetryPolicy, WorkflowIDReusePolicy
 from temporalio.exceptions import (
     ActivityError,
     ApplicationError,
@@ -54,6 +55,7 @@ class DatasetWorkflowInput:
     # Off by default: the auto image build runs a dataset's build.sh on the
     # build host, so it stays explicit until isolated workers land (ticket 175).
     auto_publish_images: bool = False
+    resume: dict[str, str | int] | None = None
 
 
 @dataclass(frozen=True)
@@ -67,6 +69,7 @@ class DatasetFailureInput:
     definition_id: str
     error_code: str
     error_detail: str | None = None
+    retry_at: float | None = None
 
 
 @dataclass(frozen=True)
@@ -99,12 +102,18 @@ class DatasetWorkflowResult:
 
 
 async def _activity(name: str, request: object, result_type: type):
+    """Let a separate timer own a deferred upload after local attempts drain."""
+    policy = _RETRY_POLICY
+    if name == "dataset_publish" and workflow.patched("dataset-defer-upload-v1"):
+        policy = replace(
+            _RETRY_POLICY, non_retryable_error_types=["dataset_upload_deferred"]
+        )
     return await workflow.execute_activity(
         name,
         request,
         start_to_close_timeout=_ACTIVITY_TIMEOUT,
         heartbeat_timeout=_HEARTBEAT_TIMEOUT if name in PULSED_ACTIVITIES else None,
-        retry_policy=_RETRY_POLICY,
+        retry_policy=policy,
         result_type=result_type,
     )
 
@@ -203,6 +212,42 @@ class McpCatalogSyncWorkflow:
                 return tally
 
 
+@dataclass(frozen=True)
+class DatasetRetry:
+    """A one-shot timer bound to one failed run."""
+
+    run_id: str
+    retry_at: float
+
+
+def _retry_delay(attempt: int) -> float:
+    """Wait at least two minutes and spread later retries over up to an hour."""
+    ceiling = min(3600, 120 * 2 ** min(5, attempt))
+    return 120 + workflow.random().uniform(0, ceiling)
+
+
+@workflow.defn
+class DatasetRetryWorkflow:
+    """Wait outside the deploy-protected publishing workflow and its worker."""
+
+    @workflow.run
+    async def run(self, request: DatasetRetry) -> None:
+        """Temporal persists both the timer and the activity delivery."""
+        delay = request.retry_at - workflow.now().timestamp()
+        if delay > 0:
+            await workflow.sleep(delay)
+        await workflow.execute_activity(
+            "dataset_resume_upload",
+            request.run_id,
+            start_to_close_timeout=timedelta(minutes=2),
+            retry_policy=RetryPolicy(
+                initial_interval=timedelta(seconds=5),
+                maximum_interval=timedelta(minutes=5),
+            ),
+            result_type=type(None),
+        )
+
+
 @workflow.defn
 class DatasetPublishWorkflow:
     @workflow.run
@@ -221,47 +266,54 @@ class DatasetPublishWorkflow:
                 # The CancelledError is temporalio's; the asyncio handler skips it.
                 await _finalize_cancel(request)
                 raise CancelledError("cancel_requested")
-            inventory_total = await _activity("dataset_prepare", request, int)
-            converted_total = await _activity("dataset_convert", request, int)
-            curated = await _activity("dataset_curate", request, CurationResult)
-            if (
-                curated.failure_total != 0
-                or curated.task_total != inventory_total
-                or converted_total != inventory_total
-            ):
-                await _activity(
-                    "dataset_mark_failed",
-                    DatasetFailureInput(
-                        run_id=request.run_id,
-                        definition_id=request.definition_id,
-                        error_code="curation_incomplete",
-                    ),
-                    type(None),
+            if request.resume is not None:
+                curated = CurationResult(
+                    manifest_digest=str(request.resume["manifest_digest"]),
+                    task_total=int(request.resume["task_total"]),
+                    failure_total=0,
                 )
-                raise ApplicationError(
-                    "curation_incomplete",
-                    non_retryable=True,
-                    type="curation_incomplete",
-                )
-            if workflow.patched("dataset-controlled-taxonomy-v1"):
-                classified = await _activity(
-                    "dataset_classify", request, ClassificationResult
-                )
-                if classified.task_total != curated.task_total:
+            else:
+                inventory_total = await _activity("dataset_prepare", request, int)
+                converted_total = await _activity("dataset_convert", request, int)
+                curated = await _activity("dataset_curate", request, CurationResult)
+                if (
+                    curated.failure_total != 0
+                    or curated.task_total != inventory_total
+                    or converted_total != inventory_total
+                ):
                     await _activity(
                         "dataset_mark_failed",
                         DatasetFailureInput(
                             run_id=request.run_id,
                             definition_id=request.definition_id,
-                            error_code="taxonomy_classification_incomplete",
+                            error_code="curation_incomplete",
                         ),
                         type(None),
                     )
                     raise ApplicationError(
-                        "taxonomy_classification_incomplete",
+                        "curation_incomplete",
                         non_retryable=True,
-                        type="taxonomy_classification_incomplete",
+                        type="curation_incomplete",
                     )
+                if workflow.patched("dataset-controlled-taxonomy-v1"):
+                    classified = await _activity(
+                        "dataset_classify", request, ClassificationResult
+                    )
+                    if classified.task_total != curated.task_total:
+                        await _activity(
+                            "dataset_mark_failed",
+                            DatasetFailureInput(
+                                run_id=request.run_id,
+                                definition_id=request.definition_id,
+                                error_code="taxonomy_classification_incomplete",
+                            ),
+                            type(None),
+                        )
+                        raise ApplicationError(
+                            "taxonomy_classification_incomplete",
+                            non_retryable=True,
+                            type="taxonomy_classification_incomplete",
+                        )
             published = await _activity("dataset_publish", request, PublishResult)
             await _activity("dataset_verify", request, type(None))
             await _start_image_publish(request, published.dataset_id)
@@ -292,6 +344,13 @@ class DatasetPublishWorkflow:
                 if isinstance(cause, ApplicationError) and cause.message != error_code
                 else None
             )
+            retry_at = None
+            if error_code == "dataset_upload_deferred" and workflow.patched(
+                "dataset-defer-upload-v1"
+            ):
+                attempt = int((request.resume or {}).get("attempt", 0))
+                # TestPrism 2026-12-21 exhausted retries during a multi-hour outage.
+                retry_at = workflow.now().timestamp() + _retry_delay(attempt)
             await _activity(
                 "dataset_mark_failed",
                 DatasetFailureInput(
@@ -299,9 +358,19 @@ class DatasetPublishWorkflow:
                     definition_id=request.definition_id,
                     error_code=error_code,
                     error_detail=detail,
+                    retry_at=retry_at,
                 ),
                 type(None),
             )
+            if retry_at is not None:
+                with suppress(WorkflowAlreadyStartedError):
+                    await workflow.start_child_workflow(
+                        DatasetRetryWorkflow.run,
+                        DatasetRetry(request.run_id, retry_at),
+                        id=f"dataset-retry-{request.run_id}",
+                        parent_close_policy=ParentClosePolicy.ABANDON,
+                        id_reuse_policy=WorkflowIDReusePolicy.REJECT_DUPLICATE,
+                    )
             raise
 
 

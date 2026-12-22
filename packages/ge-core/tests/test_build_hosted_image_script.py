@@ -28,7 +28,13 @@ from hosted_image_test_support import (
 def test_every_image_row_names_a_dockerfile_in_the_repo() -> None:
     """Every image the builder knows, plugin-run's included, has its Dockerfile."""
     mod = _load()
-    assert sorted(mod.IMAGES) == ["control-plane", "plugin-run", "web", "zero"]
+    assert sorted(mod.IMAGES) == [
+        "control-plane",
+        "plugin-run",
+        "runtime",
+        "web",
+        "zero",
+    ]
     for image in mod.IMAGES.values():
         assert image.dockerfile.is_file(), image.dockerfile
 
@@ -50,10 +56,10 @@ def test_every_image_row_retries_its_downloads_with_doubling_backoff() -> None:
         assert "--retry-delay" not in command, command
 
 
-def test_the_plugin_run_image_builds_on_the_same_versions_control_plane(
+def test_the_plugin_run_and_control_plane_build_on_the_same_runtime(
     tmp_path: Path,
 ) -> None:
-    """The job's image is this release's control plane as root, never another one's."""
+    """plugin-run and control-plane inherit the shared runtime, never each other."""
     mod = _load()
     tag = "r.example/p/ge/plugin-run:sha-abc"
 
@@ -61,11 +67,231 @@ def test_the_plugin_run_image_builds_on_the_same_versions_control_plane(
         mod.IMAGES["plugin-run"], tag, "abc", tmp_path, push=True
     )
 
-    assert "BASE=r.example/p/ge/control-plane:sha-abc" in command
+    assert "BASE=r.example/p/ge/runtime:sha-abc" in command
+    control = mod.build_command(
+        mod.IMAGES["control-plane"],
+        "r.example/p/ge/control-plane:sha-abc",
+        "abc",
+        tmp_path,
+        push=True,
+    )
+    assert "BASE=r.example/p/ge/runtime:sha-abc" in control
+    assert not any(
+        "control-plane:" in arg for arg in command if arg.startswith("BASE=")
+    )
     web = mod.build_command(mod.IMAGES["web"], tag, "abc", tmp_path, push=True)
     assert not any(arg.startswith("BASE=") for arg in web)
     dockerfile = mod.IMAGES["plugin-run"].dockerfile.read_text()
     assert "FROM ${BASE}" in dockerfile and "USER 0:0" in dockerfile
+
+
+def test_the_plugin_run_image_inherits_only_the_shared_runtime_base(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """plugin-run and control-plane build on runtime, which stages execution code."""
+    from ge_core import runner_code
+
+    mod = _load()
+    runtime = mod.IMAGES["runtime"]
+    assert runtime.base is None
+    assert mod.IMAGES["plugin-run"].base == "runtime"
+    assert mod.IMAGES["control-plane"].base == "runtime"
+    plugin = mod.build_command(
+        mod.IMAGES["plugin-run"],
+        "r.example/p/ge/plugin-run:sha-abc",
+        "abc",
+        tmp_path,
+        push=True,
+    )
+    assert "BASE=r.example/p/ge/runtime:sha-abc" in plugin
+    control = mod.build_command(
+        mod.IMAGES["control-plane"],
+        "r.example/p/ge/control-plane:sha-abc",
+        "abc",
+        tmp_path,
+        push=True,
+    )
+    assert "BASE=r.example/p/ge/runtime:sha-abc" in control
+    control_dockerfile = mod.IMAGES["control-plane"].dockerfile.read_text()
+    assert control_dockerfile.index("ARG BASE") < control_dockerfile.index(
+        "FROM ${BASE}"
+    )
+
+    harbor: list[Path] = []
+
+    def fake_harbor(_pin, out: Path) -> None:
+        harbor.append(out)
+        (out / "harbor-0.24.0-py3-none-any.whl").write_bytes(b"harbor")
+        (out / "harbor-wheels.json").write_text('{"wheels": []}\n')
+
+    monkeypatch.setattr(mod, "harbor_fork_pin", lambda: None)
+    monkeypatch.setattr(mod, "stage_harbor_wheels", fake_harbor)
+    monkeypatch.setattr(
+        mod,
+        "export_requirements",
+        lambda _root, **_kwargs: "pydantic==1.0 --hash=sha256:" + "a" * 64 + "\n",
+    )
+    monkeypatch.setattr(mod, "runner_contract_digest", lambda: "c" * 64)
+
+    def fake_build(root: Path, out_dir: Path) -> tuple[runner_code.CodeWheel, ...]:
+        assert root == mod.REPO_ROOT
+        body = b"ge-core wheel"
+        path = out_dir / "ge_core-0.1.0-py3-none-any.whl"
+        path.write_bytes(body)
+        digest = "sha256:" + hashlib.sha256(body).hexdigest()
+        return (runner_code.CodeWheel(path.name, digest, path),)
+
+    monkeypatch.setattr(mod, "build_wheels", fake_build)
+    mod._stage_runtime(tmp_path)
+
+    assert harbor == [tmp_path / "stage"]
+    assert sorted(
+        path.relative_to(tmp_path).as_posix()
+        for path in tmp_path.rglob("*")
+        if path.is_file()
+    ) == [
+        "runner-code/ge_core-0.1.0-py3-none-any.whl",
+        "runner-code/manifest.json",
+        "runner-code/runner-contract.json",
+        "stage/harbor-0.24.0-py3-none-any.whl",
+        "stage/harbor-wheels.json",
+        "stage/requirements.txt",
+    ]
+    staged = runner_code.read_manifest(tmp_path / "runner-code")
+    assert [w.filename for w in staged] == ["ge_core-0.1.0-py3-none-any.whl"]
+    assert (tmp_path / "runner-code" / "runner-contract.json").is_file()
+
+
+def test_the_runtime_image_carries_no_application_or_private_layers() -> None:
+    """runtime and plugin-run Dockerfiles name no app, migration or private path."""
+    runtime = (SCRIPTS.parent / "images" / "runtime" / "Dockerfile").read_text()
+    plugin = (SCRIPTS.parent / "images" / "plugin-run" / "Dockerfile").read_text()
+    control = (SCRIPTS.parent / "images" / "control-plane" / "Dockerfile").read_text()
+
+    assert "COPY app" not in runtime
+    assert "COPY clis" not in runtime
+    assert "ge_hosted" not in runtime
+    assert "services/api" not in runtime
+    assert "COPY app" not in plugin
+    assert "COPY clis" not in plugin
+    assert "ge_hosted" not in plugin
+    assert "services/api" not in plugin
+    assert "COPY app /app" in control
+    assert "COPY clis/" in control
+
+
+def test_the_plugin_run_image_ships_plugin_tree_for_install_and_runtime(
+    tmp_path: Path,
+) -> None:
+    """plugin-run carries the plugin tree its build install and entrypoint read."""
+    mod = _load()
+    mod._stage_plugin_run(tmp_path)
+    plugins = tmp_path / "packages" / "plugins"
+    assert (plugins / "run-analysis" / "plugin.toml").is_file()
+    assert (plugins / "run-analysis" / "src").is_dir()
+    assert (plugins / "shared" / "failure-analysis" / "METHOD.md").is_file()
+    assert (plugins / "code-review" / "plugin.toml").is_file()
+    assert not (plugins / "code-review" / "src").exists()
+    assert not (plugins / "run-analysis" / "tests").exists()
+    dockerfile = (SCRIPTS.parent / "images" / "plugin-run" / "Dockerfile").read_text()
+    copy = "COPY packages/plugins /app/packages/plugins"
+    env = "ENV GE_PLUGINS_ROOT=/app/packages/plugins"
+    install = "RUN python -m ge_core.claude_plugins install"
+    assert copy in dockerfile and env in dockerfile
+    assert dockerfile.index(copy) < dockerfile.index(install)
+    assert dockerfile.index(env) < dockerfile.index(install)
+    assert "WORKDIR /app" in dockerfile
+
+
+def test_plugin_run_content_key_hashes_plugin_definitions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Changing a staged plugin manifest changes the plugin-run content key."""
+    mod = _load()
+    original = mod.REPO_ROOT
+    image = mod.IMAGES["plugin-run"]
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    for name in (*image.inputs, str(image.dockerfile.relative_to(original))):
+        path = repo / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes((original / name).read_bytes())
+    _commit(
+        repo,
+        "web/package.json",
+        json.dumps({"packageManager": "pnpm@10.32.1+sha512." + "a" * 128}),
+    )
+    _commit(repo, "packages/plugins/demo/plugin.toml", 'name = "demo"\n')
+    _commit(repo, "packages/plugins/demo/src/app.py", "X = 1\n")
+    image = replace(image, dockerfile=repo / image.dockerfile.relative_to(original))
+    monkeypatch.setattr(mod, "REPO_ROOT", repo)
+    monkeypatch.setattr(
+        mod,
+        "plugin_paths",
+        lambda: ("packages/plugins/demo/plugin.toml", "packages/plugins/demo/src"),
+    )
+    first = mod.content_version(image, {})
+    _commit(repo, "packages/plugins/demo/plugin.toml", 'name = "demo2"\n')
+    assert mod.content_version(image, {}) != first
+    context = tmp_path / "context"
+    context.mkdir()
+    image.stage(context)
+    assert (context / "packages/plugins/demo/plugin.toml").is_file()
+
+
+def _api_ge_core_extras(root: Path) -> tuple[str, ...]:
+    """Parse the ge-core extras services/api names, independently of the script."""
+    import tomllib
+
+    from packaging.requirements import Requirement
+
+    project = tomllib.loads((root / "services" / "api" / "pyproject.toml").read_text())
+    extras: set[str] = set()
+    for raw in project["project"]["dependencies"]:
+        requirement = Requirement(raw)
+        if requirement.name == "ge-core":
+            extras.update(requirement.extras)
+    return tuple(sorted(extras))
+
+
+def test_the_runtime_requirements_include_plugin_core_extras(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Runtime exports the ge-core extras services/api's dependency names."""
+    script = _load()
+    captured: list[tuple[Path, dict[str, object]]] = []
+    monkeypatch.setattr(script, "harbor_fork_pin", lambda: None)
+    monkeypatch.setattr(script, "stage_harbor_wheels", lambda _pin, _out: None)
+
+    def fake_export(root: Path, **kwargs: object) -> str:
+        """Record the export inputs and return a marker requirements file."""
+        captured.append((root, kwargs))
+        return "deepagents==0.7.30 --hash=sha256:" + "a" * 64 + "\n"
+
+    monkeypatch.setattr(script, "export_requirements", fake_export)
+    monkeypatch.setattr(script, "_stage_runner_code", lambda _context: None)
+    script._stage_runtime(tmp_path)
+    assert (tmp_path / "stage" / "requirements.txt").read_text() == (
+        "deepagents==0.7.30 --hash=sha256:" + "a" * 64 + "\n"
+    )
+    expected = _api_ge_core_extras(script.REPO_ROOT)
+    assert expected == ("anthropic-usage", "langgraph-runner")
+    assert captured == [(script.REPO_ROOT, {"extras": expected})]
+
+
+def test_runtime_ge_core_extras_follow_the_api_pyproject(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Adding an extra in services/api reaches the runtime export with no code edit."""
+    script = _load()
+    api = tmp_path / "services" / "api"
+    api.mkdir(parents=True)
+    (api / "pyproject.toml").write_text(
+        '[project]\ndependencies = ["ge-core[zeta, alpha]"]\n'
+    )
+    monkeypatch.setattr(script, "REPO_ROOT", tmp_path)
+    assert script._runtime_ge_core_extras() == ("alpha", "zeta")
 
 
 def test_plugin_run_only_hashes_the_shared_pnpm_locator(
@@ -73,6 +299,7 @@ def test_plugin_run_only_hashes_the_shared_pnpm_locator(
 ) -> None:
     """Web dependency edits leave the plugin key alone, and locator edits change it."""
     mod = _load()
+    monkeypatch.setattr(mod, "plugin_paths", lambda: ())
     original = mod.REPO_ROOT
     image = mod.IMAGES["plugin-run"]
     repo = tmp_path / "repo"
@@ -110,6 +337,7 @@ def test_plugin_run_stages_and_hashes_python_version_pin(
 ) -> None:
     """Moving `.python-version` changes the plugin-run key and stages the new pin."""
     mod = _load()
+    monkeypatch.setattr(mod, "plugin_paths", lambda: ())
     original = mod.REPO_ROOT
     image = mod.IMAGES["plugin-run"]
     assert ".python-version" in image.inputs
@@ -141,6 +369,7 @@ def test_plugin_run_stages_and_hashes_bun_pin_and_assets(
 ) -> None:
     """Changing `.bun-version`, `bun-releases.json` or `fetch_bun.py` moves the key."""
     mod = _load()
+    monkeypatch.setattr(mod, "plugin_paths", lambda: ())
     original = mod.REPO_ROOT
     image = mod.IMAGES["plugin-run"]
     bun_inputs = (
@@ -387,14 +616,15 @@ def test_runner_code_is_staged_with_a_manifest_the_worker_reads(
         runner_contract._lock_export_digest.cache_clear()
 
 
-def test_the_control_plane_image_points_the_worker_at_its_runner_code() -> None:
-    dockerfile = (
-        SCRIPTS.parent / "images" / "control-plane" / "Dockerfile"
-    ).read_text()
+def test_the_runtime_image_points_the_worker_at_its_runner_code() -> None:
+    runtime = (SCRIPTS.parent / "images" / "runtime" / "Dockerfile").read_text()
+    control = (SCRIPTS.parent / "images" / "control-plane" / "Dockerfile").read_text()
 
-    assert "COPY runner-code /opt/ge/runner-code" in dockerfile
-    assert "GE_RUNNER__CODE_WHEELS_DIR=/opt/ge/runner-code" in dockerfile
-    assert "GE_RUNNER_METADATA=/opt/ge/runner-code/runner-contract.json" in dockerfile
+    assert "COPY runner-code /opt/ge/runner-code" in runtime
+    assert "GE_RUNNER__CODE_WHEELS_DIR=/opt/ge/runner-code" in runtime
+    assert "GE_RUNNER_METADATA=/opt/ge/runner-code/runner-contract.json" in runtime
+    assert "FROM ${BASE}" in control
+    assert "COPY runner-code" not in control
 
 
 def test_hosted_build_refuses_an_unknown_runner_contract(
@@ -713,10 +943,10 @@ def test_the_build_resolves_baked_rows_from_the_registries(tmp_path: Path) -> No
     }
 
 
-def test_the_control_plane_image_keeps_the_harbor_wheel_manifest(
+def test_the_runtime_image_keeps_the_harbor_wheel_manifest(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Staging writes the manifest into `/stage`; the image keeps it before cleanup."""
+    """Staging writes the manifest into `/stage`; runtime keeps it before cleanup."""
     from ge_cli_core.harbor import pin
 
     script = _load()
@@ -725,34 +955,105 @@ def test_the_control_plane_image_keeps_the_harbor_wheel_manifest(
     monkeypatch.setattr(
         script, "stage_harbor_wheels", lambda _pin, out: staged.append(out)
     )
-    monkeypatch.setattr(script, "workspace_members", lambda _export: [])
-    monkeypatch.setattr(script, "control_plane_export", lambda *_extra: "")
+    monkeypatch.setattr(script, "export_requirements", lambda _root, **_kwargs: "")
     monkeypatch.setattr(script, "_stage_runner_code", lambda _context: None)
-    # The CLI rows resolve from npm and GitHub; their own tests cover that call
-    monkeypatch.setattr(script, "_stage_clis", lambda _context: None)
 
-    script._stage_control_plane(tmp_path)
+    script._stage_runtime(tmp_path)
 
     assert staged == [tmp_path / "stage"]
-    dockerfile = (
-        SCRIPTS.parent / "images" / "control-plane" / "Dockerfile"
-    ).read_text()
+    dockerfile = (SCRIPTS.parent / "images" / "runtime" / "Dockerfile").read_text()
     keep = "install -D -m 0644 /stage/harbor-wheels.json /opt/ge/harbor-wheels.json"
     assert keep in dockerfile
     assert dockerfile.index(keep) < dockerfile.index("rm -rf /stage")
     assert str(pin.WHEEL_MANIFEST_PATH) == "/opt/ge/harbor-wheels.json"
 
 
-def test_the_control_plane_user_has_a_passwd_entry_and_home() -> None:
+def test_control_plane_stages_only_application_wheels(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The control-plane stage leaves runtime execution wheels to the shared base."""
+    script = _load()
+    built: list[Path] = []
+    monkeypatch.setattr(
+        script,
+        "workspace_members",
+        lambda _export: [
+            "packages/ge-core",
+            "packages/ge-cli-core",
+            "packages/ge-cloud-run-identity",
+            "packages/ge-api",
+            "packages/ge-worker",
+            "packages/ge-orchestrator",
+        ],
+    )
+    monkeypatch.setattr(
+        script,
+        "execution_members",
+        lambda _root: (
+            "packages/ge-core",
+            "packages/ge-cli-core",
+            "packages/ge-cloud-run-identity",
+        ),
+    )
+    monkeypatch.setattr(script, "control_plane_export", lambda *_extra: "")
+    monkeypatch.setattr(script, "_stage_app", lambda _context: None)
+    monkeypatch.setattr(script, "_stage_clis", lambda _context: None)
+    monkeypatch.setattr(script, "_stage_runner_contract", lambda _context: None)
+
+    def run(command, **kwargs):
+        """Record each uv build working directory."""
+        built.append(kwargs["cwd"])
+
+        class Done:
+            stdout = ""
+
+        return Done()
+
+    monkeypatch.setattr(script.subprocess, "run", run)
+    script._stage_control_plane(tmp_path)
+
+    assert [path.relative_to(script.REPO_ROOT).as_posix() for path in built] == [
+        "packages/ge-api",
+        "packages/ge-worker",
+        "packages/ge-orchestrator",
+    ]
+    assert not list((tmp_path / "stage").glob("*.whl"))
+    assert (tmp_path / "stage" / "requirements.txt").is_file()
+
+
+def test_control_plane_runner_contract_is_metadata_without_wheels(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Control-plane records the runner contract without staging execution wheels."""
+    script = _load()
+    monkeypatch.setattr(script, "runner_contract_digest", lambda: "c" * 64)
+
+    class Done:
+        stdout = "a" * 40 + "\n"
+
+    monkeypatch.setattr(script.subprocess, "run", lambda *a, **k: Done())
+    script._stage_runner_contract(tmp_path)
+
+    assert sorted(
+        path.relative_to(tmp_path).as_posix()
+        for path in tmp_path.rglob("*")
+        if path.is_file()
+    ) == ["runner-code/runner-contract.json"]
+    assert json.loads(
+        (tmp_path / "runner-code" / "runner-contract.json").read_text()
+    ) == {"contract": "c" * 64, "source_commit": "a" * 40}
+
+
+def test_the_runtime_user_has_a_passwd_entry_and_home() -> None:
     """Harbor expands `~` on import, so the runtime uid needs a passwd entry and
     /home/ge (job dac7b07c failed without them, 2026-10-03)."""
-    dockerfile = (
-        SCRIPTS.parent / "images" / "control-plane" / "Dockerfile"
-    ).read_text()
+    dockerfile = (SCRIPTS.parent / "images" / "runtime" / "Dockerfile").read_text()
     created = dockerfile.find("useradd --uid 65532")
     switched = dockerfile.rfind("USER 65532:65532")
 
     assert created != -1 and created < switched
+    control = (SCRIPTS.parent / "images" / "control-plane" / "Dockerfile").read_text()
+    assert "USER 0:0" in control and control.rstrip().endswith("USER 65532:65532")
     assert "--home-dir /home/ge" in dockerfile and "--create-home" in dockerfile
 
 

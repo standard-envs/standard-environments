@@ -199,6 +199,12 @@ async def _due_waker(env: WorkflowEnvironment, handle: Any, row: FakeRow) -> Non
         await handle.signal("wake")
 
 
+async def _await_result(env: WorkflowEnvironment, handle: Any) -> Any:
+    """Wait for *handle* with time skipping off, so only the waker moves time."""
+    with env.auto_time_skipping_disabled():
+        return await asyncio.wait_for(handle.result(), timeout=60)
+
+
 async def _chain(client: Any, workflow_id: str) -> list[str]:
     """Each run's history as JSON, oldest first, following continue-as-new back."""
     histories: list[str] = []
@@ -239,8 +245,7 @@ async def _run(row: FakeRow, request: JobInput | None = None) -> tuple[str, list
             try:
                 # Skipping on its own would jump a timerless wait to the execution
                 # timeout, ahead of the waker; a wake that is really lost fails here.
-                with env.auto_time_skipping_disabled():
-                    result = await asyncio.wait_for(handle.result(), timeout=60)
+                result = await _await_result(env, handle)
             finally:
                 waker.cancel()
             return result, await _chain(env.client, handle.id)
@@ -476,14 +481,14 @@ async def test_another_writers_wake_rearms_a_wait_rows_backoff() -> None:
                 id=f"job-{uuid4()}",
                 task_queue=queue,
             )
-            await row.armed.wait()
+            await asyncio.wait_for(row.armed.wait(), timeout=60)
             row.armed.clear()
             await env.sleep(timedelta(seconds=30))
             await handle.signal("wake")
-            await row.armed.wait()
+            await asyncio.wait_for(row.armed.wait(), timeout=60)
             waker = asyncio.create_task(_due_waker(env, handle, row))
             try:
-                assert await handle.result() == "done"
+                assert await _await_result(env, handle) == "done"
             finally:
                 waker.cancel()
     assert row.calls[:4] == ["bind", "look_later", "bind", "look_later"]

@@ -5,9 +5,11 @@ import { darkest, inkOn, isDark, SECTOR_HUES, SECTOR_SECOND_STEPS, SECTOR_STEP_O
 export type Option = Record<string, unknown>;
 /** One entry of the key under a chart: a mark its legend does not name, and what that mark means. */
 export interface KeyItem { mark: "dashed" | "hollow"; text: string }
-/** A drawn chart; `missing` lists lineup run groups it has no value for, which the card names, and
-    `listed` a long list the card opens from a one-line count, and `w` the least width it needs, which a narrower card scrolls. */
-export interface Built { h: number; w?: number; fit?: RowFit; opt: Option; skipped?: { config: string; value: number | null; why: string }[]; missing?: string[]; note?: string; empty?: string; outside?: boolean; listed?: { summary: string; items: string[] }; key?: KeyItem[] }
+/** A drawn chart; `missing` lists lineup run groups it draws nothing for, which the card names with `thin`'s count for one recorded on too few
+    tasks, `listed` a long list the card opens from a one-line count, and `w` the least width it needs, which a narrower card scrolls. */
+export interface Built { h: number; w?: number; fit?: RowFit; opt: Option; skipped?: { config: string; value: number | null; why: string }[]; missing?: string[]; thin?: Record<string, string>; note?: string; empty?: string; outside?: boolean; listed?: { summary: string; items: string[] }; key?: KeyItem[]; figure?: FigureOf }
+/** What a card shows in place of a chart with one bar or dot: whose it is, the values in large type, and the hover card's other lines. */
+export interface FigureOf { config?: string; name: string; under?: string; color: string | null; values: [string, string][]; lines: [string, string][] }
 /** What every chart reads: the indexed board, the lineup, the theme and the pass line. */
 export interface View { m: Model; lineup: string[]; colorOf: (id: string) => string | null; T: Theme; tau: string; showAll?: () => void }
 
@@ -43,14 +45,13 @@ export function base(v: View): Option {
 }
 /** The shared tooltip frame with a chart's own settings on top. */
 export const tooltip = (v: View, extra: Option) => ({ ...(base(v).tooltip as Option), ...extra });
-/** A chart that only says why it has nothing to draw. */
-export const empty = (v: View, text: string, h = 160): Built => {
-  const said = say(v.m, text);
-  return { h, empty: said, opt: { ...base(v), graphic: { type: "text", left: "center", top: "middle", style: { text: said, fill: v.T.muted, fontSize: 13, fontFamily: v.T.font, width: 520, overflow: "break", align: "center" } } } };
-};
+/** A chart that only says why it has nothing to draw, in words `EChart` prints as page text. */
+export const empty = (v: View, text: string, h = 160): Built => ({ h, empty: say(v.m, text), opt: {} });
 
-/** *text* as an ECharts rich-text span in *style*, escaping braces and line breaks. */
-const richSpan = (style: string, text: string) => `{${style}|${text.replaceAll("{", "\uFF5B").replaceAll("}", "\uFF5D").replaceAll("\n", " ")}}`;
+/** *text* as a rich-text label draws it, and so as it is measured: braces, which would end its span, full width, and line breaks as spaces. */
+export const drawnText = (text: string) => text.replaceAll("{", "\uFF5B").replaceAll("}", "\uFF5D").replaceAll("\n", " ");
+/** *text* as an ECharts rich-text span in *style*. */
+export const richSpan = (style: string, text: string) => `{${style}|${drawnText(text)}}`;
 /** Rich-text styles for two-line upright labels: model name above muted harness and reasoning. */
 function uprightRich(v: View): Option {
   return {
@@ -72,8 +73,8 @@ const FIGURES = [3, 2, 1].map((digits) => ({
   count: new Intl.NumberFormat("en-US", { notation: "compact", maximumSignificantDigits: digits }),
 }));
 let cachedPen: { fn: unknown; ctx: CanvasRenderingContext2D | null } | undefined;
-/** A shared 2D canvas context for measuring upright bar text, or null when canvas is unavailable. */
-function measurePen(): CanvasRenderingContext2D | null {
+/** A shared 2D canvas context for measuring chart text, or null when canvas is unavailable. */
+export function measurePen(): CanvasRenderingContext2D | null {
   if (typeof document === "undefined" || typeof HTMLCanvasElement === "undefined") return null;
   const fn = HTMLCanvasElement.prototype.getContext;
   if (cachedPen?.fn === fn) return cachedPen.ctx;
@@ -87,10 +88,10 @@ function uprightWidthPx(line1: string, line2: string, font: string): number {
   const pen = measurePen();
   if (!pen) return Math.max(line1.length, Math.ceil(line2.length * 0.88)) * NAME_CHAR;
   pen.font = `600 12px ${font}`;
-  const w1 = pen.measureText(line1).width;
+  const w1 = pen.measureText(drawnText(line1)).width;
   if (!line2) return w1;
   pen.font = `400 10.5px ${font}`;
-  return Math.max(w1, pen.measureText(line2).width);
+  return Math.max(w1, pen.measureText(drawnText(line2)).width);
 }
 /** The first of *labels* fitting within *room* px in 600 12px *font*, else the most compact candidate. */
 export function fitted(labels: string[], room: number, font: string): string {
@@ -98,6 +99,109 @@ export function fitted(labels: string[], room: number, font: string): string {
   if (pen) pen.font = `600 12px ${font}`;
   return labels.find((label) => (pen ? pen.measureText(label).width : label.length * NAME_CHAR) <= room) ?? labels.at(-1)!;
 }
+/** A chart narrower than this, in px, is laid out for a phone: a layout choice that limits no data. */
+const NARROW = 480;
+/** A narrow chart's row under a one-line name, a line of its text, and a line of its legend, in pixels. */
+const ROW = 34, ROW_LINE = 14, LEGEND_LINE = 22;
+/** The room beside a gap cell's widest line, and the matrix's name column on a narrow card, in pixels. */
+const CELL_PAD = 12, MATRIX_NAMES = 100;
+
+/** The fields of an axis and of a series that `narrowed` reads; an option holds more, which it keeps. */
+interface Axis {
+  type?: string; inverse?: boolean; position?: string; name?: string; data?: string[];
+  axisLabel?: Option & { formatter?: (name: string) => string; rich?: Option }; tooltip?: Option & { formatter?: unknown };
+}
+/** A series as `narrowed` reads it: its type, its data and the label that prints a row's figures. */
+interface Series { type?: string; name?: string; yAxisIndex?: number; data?: unknown[];
+  label?: { show?: boolean; position?: string; color?: string; fontFamily?: string; fontSize?: number; formatter?: (p: Option) => string } }
+/** An option's one-or-many field as a list. */
+const list = <X,>(x: unknown): X[] => (x === undefined ? [] : ([] as X[]).concat(x as X));
+
+/** How wide *text* prints in *size* px *family*, estimated where there is no canvas. */
+function wide(text: string, size: number, family = "sans-serif"): number {
+  const pen = measurePen();
+  if (pen) pen.font = `${size}px ${family}`;
+  return pen ? pen.measureText(text).width : text.length * NAME_CHAR;
+}
+
+/** *text* broken at its spaces into lines that each fit *room* px, a longer word keeping a line to itself. */
+function wrapped(text: string, room: number, size: number, family: string): string[] {
+  return text.split(" ").reduce<string[]>((lines, word) => {
+    const joined = lines.length ? `${lines.at(-1)} ${word}` : word;
+    return lines.length && wide(joined, size, family) <= room ? [...lines.slice(0, -1), joined] : [...lines, word];
+  }, []);
+}
+
+/** A row chart redrawn with each name above its row, the figures desktop prints beside it under the name, and a full-width plot. */
+function narrowRows(built: Built, width: number, [names, right]: Axis[], x: Axis, series: Series[]): Built {
+  const labels = names.data!;
+  // A row's figures are found by its name, so where two rows share one they stay at their bars' ends.
+  const unique = new Set(labels).size === labels.length;
+  if (right && !unique) return built;
+  const ends = unique ? series.filter((s) => s.label?.show && s.label.position === "right" && s.label.formatter) : [];
+  const figures = labels.map((name, i) => right?.data![i] ?? ends.flatMap((s) => {
+    const d = s.data![i], value = d && typeof d === "object" ? (d as { value?: unknown }).value : d;
+    return value === null || value === undefined ? [] : s.label!.formatter!({ dataIndex: i, value, name }) || [];
+  }).join("  "));
+  const font = (built.opt.textStyle as { fontFamily: string }).fontFamily;
+  const { color, fontFamily, fontSize } = (right?.axisLabel ?? ends[0]?.label ?? {}) as { color?: string; fontFamily?: string; fontSize?: number };
+  // A figure wider than the card breaks at its gaps, since a label cuts what does not fit and a count must not be cut.
+  const at = new Map(labels.map((name, i) => [name, figures[i] ? figures[i].split(wide(figures[i], fontSize ?? 11, fontFamily) > width - 24 ? / {2,}/ : "\n") : []]));
+  const lines = 1 + Math.max(0, ...[...at.values()].map((under) => under.length)), row = ROW + (lines - 1) * ROW_LINE;
+  // A legend that wraps takes a line from the top margin for each extra line.
+  const legend = built.opt.legend as { data?: string[] } | undefined;
+  let used = 0, wraps = 0;
+  for (const name of legend ? legend.data ?? series.flatMap((s) => s.name ?? []) : []) {
+    const item = 25 + wide(name, 12, font);
+    if (used && used + item > width - 10) { wraps += 1; used = 0; }
+    used += item;
+  }
+  const grid = built.opt.grid as { top: number; bottom: number; right: number };
+  const zoom = list<{ startValue: number; endValue: number }>(built.opt.dataZoom)[0];
+  // ECharts never wraps an axis title and runs a long one off the canvas, so its lines are broken here.
+  const title = x.name ? wrapped(x.name, width - 24, 11.5, font) : [];
+  // The top margin grows by the part of the first name that the first row's upper half cannot hold.
+  const top = grid.top + Math.max(0, lines * ROW_LINE + 8 - row / 2) + wraps * LEGEND_LINE, bottom = grid.bottom + Math.max(0, title.length - 1) * ROW_LINE;
+  const own = names.axisLabel?.formatter ?? drawnText;
+  // A names axis with no hover formatter shows the drawn label, markup and all, so it is given the name alone.
+  const hover = names.tooltip && !names.tooltip.formatter ? { tooltip: { ...names.tooltip, formatter: (p: { value: string }) => esc(p.value) } } : {};
+  return { ...built, h: top + bottom + 18 + (zoom ? Math.min(labels.length, zoom.endValue - zoom.startValue + 1) : labels.length) * row, opt: { ...built.opt,
+    // This layout owns the top margin, which a builder's width rules would reset.
+    media: undefined,
+    grid: { ...grid, left: 8, right: zoom ? 28 : unique ? 12 : grid.right, top, bottom },
+    xAxis: x.name ? { ...x, name: title.join("\n") } : x,
+    // Names sit inside the plot's left edge, not on the zero line a gap chart crosses.
+    yAxis: { ...names, ...hover, axisLine: { show: false, onZero: false }, axisLabel: { ...names.axisLabel, inside: true, margin: 2, interval: 0, align: "left",
+      verticalAlign: "bottom", padding: [0, 0, 8, 0], lineHeight: ROW_LINE, width: width - 24, overflow: "truncate",
+      rich: { ...names.axisLabel?.rich, figure: { color, fontFamily, fontSize, align: "left" } },
+      formatter: (name: string) => [own(name), ...(unique ? at.get(name)!.map((line) => richSpan("figure", line)) : [])].join("\n") } },
+    series: series.map((s) => ({ ...s, ...(s.type === "bar" ? { barWidth: 12 } : {}), ...(ends.includes(s) ? { label: { ...s.label, show: false } } : {}) })) } };
+}
+
+/** The gap matrix with each cell as wide as the longest cell line, names wrapped and never cut; its card scrolls what does not fit. */
+function narrowMatrix(built: Built, width: number, x: Axis, y: Axis, { data, label }: Series): Built {
+  const lines = data!.flatMap((d) => label!.formatter!({ data: d }).split("\n"));
+  const cell = Math.ceil(Math.max(...lines.map((line) => wide(line, label!.fontSize!, label!.fontFamily)))) + CELL_PAD;
+  const w = MATRIX_NAMES + y.data!.length * cell + 24, wrap = { overflow: "break", interval: 0 };
+  return { ...built, h: built.h + 40, w: w > width ? w : undefined, opt: { ...built.opt,
+    grid: { ...(built.opt.grid as Option), left: 8, right: 8 },
+    xAxis: { ...x, axisLabel: { ...x.axisLabel, ...wrap, rotate: 0, width: cell - 6 } },
+    yAxis: { ...y, axisLabel: { ...y.axisLabel, ...wrap, width: MATRIX_NAMES } },
+    visualMap: { ...(built.opt.visualMap as Option), left: 8 } } };
+}
+
+/** *built* as a chart *width* px wide draws it: itself at desktop widths, unmeasured, or of a shape not named here. */
+export function narrowed(built: Built, width: number): Built {
+  if (!width || width >= NARROW) return built;
+  const [x, ...moreX] = list<Axis>(built.opt.xAxis), y = list<Axis>(built.opt.yAxis), series = list<Series>(built.opt.series);
+  const [names, right] = y;
+  if (!x || moreX.length || names?.type !== "category" || !names.inverse) return built;
+  if (x.type === "category") return y.length === 1 && series.length === 1 && series[0].type === "heatmap" ? narrowMatrix(built, width, x, names, series[0]) : built;
+  const rows = x.type === "value" && y.length <= 2 && (!right || (right.type === "category" && right.position === "right"))
+    && series.every((s) => ["bar", "scatter", "custom"].includes(s.type!) && !s.yAxisIndex);
+  return rows ? narrowRows(built, width, y, x, series) : built;
+}
+
 /** Candidate upright bar labels for *value* in *unit*, ordered from most precise to most compact. */
 export function uprightLabels(unit: string, value: number): string[] {
   const compact = () => FIGURES.map((f) => f.count.format(value));
@@ -120,9 +224,9 @@ export function uprightLabels(unit: string, value: number): string[] {
   return [fmt(unit, value), ...compact()];
 }
 
-/** The composition card's row height, its bars' chart and its ring's largest size: a layout size that limits no data,
-    keeping the card on one 1440x900 screen with the lineup collapsed. */
-const UPRIGHT_HEIGHT = 472;
+/** The ring's largest size: a layout size that limits no data, keeping the composition card on one 1440x900 screen with the
+    lineup collapsed. */
+const RING_MAX = 472;
 /** The ring's least size beside the bars: a layout size that limits no data. */
 const RING_MIN = 320;
 /** The ring's share of the row beside the bars at any run group count, as the public page's `RING_SHARE`. Measured live
@@ -138,20 +242,23 @@ export const ROW_GAP = 40;
 const SLOT_MIN = 40, SLOT_MAX = 64;
 /** The upright plot's left and right sides together, in pixels. */
 const BARS_PAD = 16;
-/** The upright plot's least height under the means, in pixels: a layout size that limits no data, since a longer name
-    makes the chart taller instead. */
-const PLOT_MIN = 200;
-/** How far each upright name leans off vertical, in degrees: it reads up and a little to the right, ending at its swatch. */
+/** Every upright plot's height under the means, in pixels, as the public page's `PLOT_MIN`: a layout size that limits no data,
+    since a longer name makes the chart taller. The ring beside it is drawn at about 282 px or more. */
+const PLOT_HEIGHT = 240;
+/** How far each upright name leans off vertical, in degrees: it reads up and a little to the right, ending under its bar. */
 const NAME_LEAN = 20;
-/** About the px one character of a 12 px upright name takes, the px its gap and swatch add, and its line's px across. */
-const NAME_CHAR = 7, NAME_PAD = 6 + 9, NAME_LINE = 14;
-/** The px between the axis and the row of swatches. */
+/** About the px one character of a 12 px upright name takes. */
+const NAME_CHAR = 7;
+/** The px across each of an upright name's two printed lines. */
+const NAME_ROW = 13;
+/** The px between the axis and the names. */
 const NAME_MARGIN = 10;
-/** How far a leaning name of *chars* characters reaches left of its tick and down from its swatch, in pixels. */
-function nameReach(chars: number) {
-  const lean = (NAME_LEAN * Math.PI) / 180, len = chars * NAME_CHAR + NAME_PAD;
-  return { left: Math.sin(lean) * len + Math.cos(lean) * NAME_LINE / 2, down: Math.cos(lean) * len + Math.sin(lean) * NAME_LINE / 2 };
-}
+/** `NAME_LEAN` in radians. */
+const LEAN = (NAME_LEAN * Math.PI) / 180;
+/** How far a leaning two-line name of *chars* characters reaches left of its tick, which sits between its lines, in pixels. */
+const nameReach = (chars: number) => Math.sin(LEAN) * chars * NAME_CHAR + Math.cos(LEAN) * NAME_ROW;
+/** How far a leaning two-line name of *chars* characters drops under its row's top, in pixels. */
+const nameDrop = (chars: number) => Math.cos(LEAN) * chars * NAME_CHAR + Math.sin(LEAN) * 2 * NAME_ROW;
 
 /** How the composition card's row is laid out: ring beside the bars or over them, each slot's bar and gap, the px the names
     lean past the bars' left side, the bars' chart and frame widths, the ring's size, and whether the bars scroll. */
@@ -166,10 +273,10 @@ export function rowFit(n: number, width: number, { ringed = true, chars = [], no
   // Review finding (the 320 px ring floor wants a dated incident under Code rule 12) does not hold: main's ring beside the
   // bars had the same floor, since its bars got the row less `RING_MIN` and the gap, and only a long name's lean took the
   // ring under it, to 280 px. It is a layout size that limits no data: the ring draws every slice at any size.
-  const sized = Math.min(UPRIGHT_HEIGHT, Math.max(RING_MIN, Math.round(width * RING_SHARE)));
+  const sized = Math.min(RING_MAX, Math.max(RING_MIN, Math.round(width * RING_SHARE)));
   const room = beside ? width - sized - ROW_GAP : width;
   /** How far the first names, a *slot* px slot apart, lean past the plot's left side. */
-  const reach = (slot: number) => Math.max(0, Math.ceil(Math.max(0, ...chars.map((c, i) => nameReach(c).left - slot * (i + 0.5))) - BARS_PAD / 2));
+  const reach = (slot: number) => Math.max(0, Math.ceil(Math.max(0, ...chars.map((c, i) => nameReach(c) - slot * (i + 0.5))) - BARS_PAD / 2));
   /** The bars' width in *slot* px slots, the names' lean included, which comes out of the bars' room in every layout. */
   const chartOf = (slot: number) => n * slot + BARS_PAD + reach(slot);
   // The widest slot whose bars fit the room, never under 40 px. A slot 1 px wider adds *n* px and saves at most *n* px of
@@ -178,7 +285,7 @@ export function rowFit(n: number, width: number, { ringed = true, chars = [], no
   while (n && slot > SLOT_MIN && chartOf(slot) > room) slot--;
   const lean = reach(slot);
   const bar = Math.round(slot * 0.75), chart = n ? n * slot + BARS_PAD + lean : 0, bars = Math.min(chart, room);
-  const ring = !ringed ? 0 : beside ? sized : Math.min(UPRIGHT_HEIGHT, width);
+  const ring = !ringed ? 0 : beside ? sized : Math.min(RING_MAX, width);
   return { beside, slot, bar, gap: slot - bar, lean, chart, bars, ring, scrolls: chart > bars };
 }
 
@@ -204,16 +311,16 @@ export function uprightBarOption(
   };
   const chars = ids.map((id) => { const [a, b] = v.m.uprightLabel[id]; return uprightWidthPx(a, b, v.T.font) / NAME_CHAR; });
   const fit = o.fit(ids.length, chars);
-  // The row's height, or taller when the longest two-line name would leave the plot under its least height.
-  const names = NAME_MARGIN + nameReach(Math.max(0, ...chars)).down + 13;
+  // The names take what the longest needs under the plot, whose height never changes.
+  const names = NAME_MARGIN + nameDrop(Math.max(0, ...chars));
   const nonNegative = rows.every((r) => r.value >= 0);
-  return { h: Math.max(UPRIGHT_HEIGHT, Math.ceil(26 + PLOT_MIN + names)), w: fit.chart, fit, missing: o.missing, opt: { ...base(v),
+  return { h: Math.ceil(26 + PLOT_HEIGHT + names), w: fit.chart, fit, missing: o.missing, opt: { ...base(v),
     // The plot starts past the names' lean, and the names stay inside the canvas: the bottom gives way to them.
     grid: { left: BARS_PAD / 2 + fit.lean, right: BARS_PAD / 2, top: 26, bottom: 0, outerBoundsMode: "auto" },
     // Leaning to read up, each label prints model name above muted harness and reasoning.
     xAxis: { type: "category", data: ids.map((id) => v.m.label[id]), triggerEvent: true, tooltip: o.xAxisTooltip, axisTick: { show: false },
       axisLine: { onZero: false, lineStyle: { color: v.T.rule } },
-      axisLabel: { interval: 0, rotate: 90 - NAME_LEAN, lineHeight: 13, margin: NAME_MARGIN, overflow: "none", formatter: (name: string) => uprightMarkup(v, v.m.byLabel[name]), rich: uprightRich(v) } },
+      axisLabel: { interval: 0, rotate: 90 - NAME_LEAN, lineHeight: NAME_ROW, margin: NAME_MARGIN, overflow: "none", formatter: (name: string) => uprightMarkup(v, v.m.byLabel[name]), rich: uprightRich(v) } },
     // A 0 to 1 measure keeps its axis at 0 to 1 with a line every 0.25; any other non-negative measure starts linearly at 0.
     yAxis: { type: "value", min: o.bounded || nonNegative ? 0 : undefined, max: o.bounded ? 1 : undefined, interval: o.bounded ? 0.25 : undefined,
       axisLabel: { show: false }, axisLine: { show: false }, axisTick: { show: false }, splitLine: { lineStyle: { color: v.T.rule, type: "dotted" } } },

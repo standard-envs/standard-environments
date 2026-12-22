@@ -177,7 +177,8 @@ date for priced egress and NAT, independent of the compute policy.
 
 STA-958 records local upload and download traffic in that book. The owner transfer
 reconciliation includes zero-cost ingress for accepted task, harness, skill overlay and
-trace uploads. `LocalTransfer` assigns the stored feature and subject pair before the
+trace uploads, and for each live workflow session when it first ends (STA-1139), under
+the same `TRACE_PUSH` member as a trace upload. `LocalTransfer` assigns the stored feature and subject pair before the
 recorder writes each event. User-visible Charges includes the paid download features.
 
 `TRANSFER_SKU` classifies the documented Cloud Storage within-zone and cross-zone
@@ -305,6 +306,20 @@ a launch the platform pays, matches only NULL). A pooled peak let one account's 
 runs raise another account's metered disk by 20 GB per full-disk run up to the cap, so
 since 2026-12-03 (STA-170) each account's first run of a task is sized from its declaration.
 
+When a Batch phase supplies them, `record_close` stores `cas_read_bytes`,
+`registry_pull_bytes`, `net_rx_bytes`, and `net_tx_bytes` on `compute_usage_measurements`
+once per attempt (`ON CONFLICT DO NOTHING`) as untrusted observations through the
+existing `_record_measurement` path (STA-987). `PhaseUsage` normalizes malformed,
+negative, conflicting, or out-of-range transfer byte integers above signed 64-bit
+`BIGINT` (`2**63 - 1`) to `None` before storage so an out-of-range transfer byte
+observation cannot roll back a compute close; missing stays `NULL` distinct from
+measured `0`, and a map-only `registry_pull_bytes_by_region` does not populate
+`registry_pull_bytes`. No `transfer_usage_events`, transfer ledger watermarks, ledger
+debits, or Stripe usage deliveries are emitted from VM-reported totals because the
+shared Batch VM identity can overwrite `jobs/` objects and a privileged VM controls its
+own usage file (ADR-0036, TM-27, [STA-987](https://linear.app/standard-environments/issue/STA-987)). Phase collection of these counters is
+tracked separately in STA-988, and VM transfer billing waits on an authenticated source.
+
 A lane that keeps a phase report but names no phase for an attempt means that attempt
 never started. A lane with no report falls back to launch-to-terminal time, marked
 `launch_to_terminal`. If the report cannot be read at the ack, the attempt is left
@@ -365,8 +380,9 @@ none, so both are unchanged. `is_transfer_bill_line` keeps its own control-plane
 egress stays out of owner transfer billed cents. Lines imported before each rule keep their class,
 so a key restated after a release can have lines in both classes. `failure_class` applies the same
 reasons to evaluation
-statistics: a system error kind or platform reason is `system` and stays out of a
-model's rates (GE Analyze's export and Compare runs), anything else is `agent`;
+statistics: a system error kind or platform reason is `system`, anything else is `agent`. It is
+only the first of the rules that decide who caused a failed trial for the Analyze board and its
+CSV export (`board_inputs.class_of_failure`, listed in [Analyze board](analyze-board.md)).
 `USER_PAID_REASONS` changes only the payer, so `artifact_collection_failed` stays `system`.
 
 ## The bill

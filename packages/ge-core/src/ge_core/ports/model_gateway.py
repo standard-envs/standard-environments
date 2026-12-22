@@ -9,6 +9,7 @@ from enum import StrEnum
 from typing import Literal, Protocol, cast, runtime_checkable
 from uuid import UUID
 
+from ge_cli_core.models.model_providers import RETIRED_MODELS
 from ge_cli_core.models.model_shapes import gateway_selection_id
 from ge_core.models.credential import (
     CredentialHealth,
@@ -239,6 +240,21 @@ class ModelCatalog:
     reason: CatalogUnavailableReason | None = None
     #: The CLI release a stored per-release list was taken at (`user_cli_models`).
     listed_release: str | None = None
+
+    def __post_init__(self) -> None:
+        """Apply provider retirements to fresh listings and saved catalog snapshots."""
+        retired = RETIRED_MODELS.get(self.provider)
+        if not retired:
+            return
+        offered = tuple(
+            model for model in self.models if model.provider_model_id not in retired
+        )
+        removed = len(self.models) - len(offered)
+        if removed:
+            object.__setattr__(self, "models", offered)
+            object.__setattr__(
+                self, "provider_total", max(0, self.provider_total - removed)
+            )
 
 
 class GatewayKind(StrEnum):

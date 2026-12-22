@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
-from ge_core.codex_projection import (
+from ge_cli_core.codex_projection import (
     LIVE_PAUSED,
     CostEstimator,
     IncrementalCodexProjector,
@@ -21,6 +21,13 @@ from ge_core.codex_projection import (
     ProjectionState,
     TailLimitError,
 )
+from ge_cli_core.native_projection_registry import (
+    SAME_FILE_PROJECTED_AGENTS,
+    IncrementalProjector,
+    agent_log_name,
+    incremental_projector_for,
+)
+from ge_cli_core.universal_projection import UniversalProjector
 from ge_core.live_trajectory import (
     MAX_LIVE_STREAM_BYTES,
     LiveStepBatch,
@@ -28,13 +35,6 @@ from ge_core.live_trajectory import (
     read_latest_step_batch,
     read_tail_cursor,
 )
-from ge_core.native_projection_registry import (
-    SAME_FILE_PROJECTED_AGENTS,
-    IncrementalProjector,
-    agent_log_name,
-    incremental_projector_for,
-)
-from ge_core.universal_projection import UniversalProjector
 
 # A source past the live stream budget pauses the view (measured in live_trajectory).
 MAX_SOURCE_BYTES = MAX_LIVE_STREAM_BYTES

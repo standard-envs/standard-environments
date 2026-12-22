@@ -33,6 +33,14 @@ from ge_core.ports.runner import RunStatus
 #: A replacement in these statuses blocks another regrade.
 GRADING_REPLACEMENT_ACTIVE = (RunStatus.PENDING, RunStatus.RUNNING)
 
+#: `Trial.grade_status` values that never project or display a scored reward.
+UNSCORED_GRADE_STATUSES = frozenset({"withheld", "incomplete", "errored"})
+
+
+def grade_status_unscored(grade_status: str | None) -> bool:
+    """Whether *grade_status* suppresses scored reward and solved projection/display."""
+    return grade_status in UNSCORED_GRADE_STATUSES
+
 
 def authoritative_trial(trial: type[Trial]) -> sa.ColumnElement[bool]:
     """Exclude a trial once a successful, completely graded retry replaced it, and a
@@ -108,7 +116,15 @@ def outcome_class(
     return sa.case(
         (failed_attempt(trial), "failed"),
         (void_trial(trial, errored=errored), "void"),
-        (scored, "scored"),
+        (
+            sa.and_(
+                scored,
+                trial.grade_status.is_distinct_from("withheld"),
+                trial.grade_status.is_distinct_from("incomplete"),
+                trial.grade_status.is_distinct_from("errored"),
+            ),
+            "scored",
+        ),
         else_="unscored",
     )
 
@@ -177,7 +193,8 @@ def timeout_grade_evidence(authority: object) -> bool:
 
 
 def complete_grade(trial: type[Trial] = Trial) -> sa.ColumnElement[bool]:
-    """A trial whose primary `reward` scored and none of whose dimensions errored."""
+    """A trial whose primary `reward` scored, no dimension errored, and grade is not
+    withheld, incomplete, or errored."""
     primary_score = (
         sa.exists()
         .where(
@@ -195,7 +212,12 @@ def complete_grade(trial: type[Trial] = Trial) -> sa.ColumnElement[bool]:
         )
         .correlate(trial)
     )
-    return sa.and_(primary_score, ~errored_grade)
+    not_withheld_or_incomplete = sa.and_(
+        trial.grade_status.is_distinct_from("withheld"),
+        trial.grade_status.is_distinct_from("incomplete"),
+        trial.grade_status.is_distinct_from("errored"),
+    )
+    return sa.and_(primary_score, ~errored_grade, not_withheld_or_incomplete)
 
 
 #: Output a trial's or step's agent reported; one unmeasured step leaves the total NULL.
@@ -301,7 +323,29 @@ def completed_graded_run(
     retained = (Trial.job_id == JobSubmission.job_id, authoritative_trial(Trial))
     status_matches = JobSubmission.status == status if status is not None else sa.true()
     counted = sa.exists().where(*retained, complete).correlate(JobSubmission)
-    return sa.and_(status_matches, full_inventory, counted)
+    # Review: this predicate feeds public rankings, deletion protection and the
+    # platform grade count. Uploads have no platform attestation. Their owners
+    # see every result via listed_graded_run, including ungraded and control attempts.
+    return sa.and_(
+        status_matches,
+        full_inventory,
+        counted,
+        JobSubmission.imported_history.is_(None),
+    )
+
+
+def listed_graded_rules() -> tuple[sa.ColumnElement[bool], ...]:
+    """The rules a viewer's graded lists and counts admit a run by, no run meeting two:
+    a completed graded run, or any import. Neither says who may read the run."""
+    # Review (cubic, PR 4303): an import on a public task reaches no one else. It is
+    # `owner_only`, and each read's own clause or stored keys drop it for other readers.
+    return completed_graded_run(), JobSubmission.imported_history.is_not(None)
+
+
+def listed_graded_run() -> sa.ColumnElement[bool]:
+    """Whether a viewer's graded lists admit a run; rankings, deletion protection and
+    public visibility keep `completed_graded_run`."""
+    return sa.or_(*listed_graded_rules())
 
 
 def _errored_reward(trial: type[Trial]) -> sa.ColumnElement[bool]:

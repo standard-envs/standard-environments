@@ -124,12 +124,26 @@ async def check_upload_secrets(
 ) -> list[str]:
     """Refuse *streamed* when a finding matches no *allow* glob; returns the findings
     the globs allowed. Without *archives*, an archive the upload holds is no finding."""
+    return await check_entry_secrets(
+        storage, streamed.entries, streamed.flagged, allow, archives=archives
+    )
+
+
+async def check_entry_secrets(
+    storage: ObjectStorage,
+    entries: Sequence[LayerEntry],
+    flagged: AbstractSet[str],
+    allow: Sequence[str],
+    *,
+    archives: bool,
+) -> list[str]:
+    """Apply the same findings policy to bundles and separate history trees."""
     patterns = list(allow)
     if refusal := allow_limits_refusal(patterns):
         raise UploadRefused(refusal)
     try:
         reasons = await asyncio.to_thread(
-            _reasons, storage, streamed.entries, streamed.flagged, patterns, archives
+            _reasons, storage, entries, flagged, patterns, archives
         )
     except AllowWorkSpent as exc:
         raise UploadRefused(str(exc)) from exc

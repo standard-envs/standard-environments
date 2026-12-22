@@ -2574,6 +2574,12 @@ export interface TranscriptContext {
   readonly terminalError?: string | null;
   /** False for partial previews or paged displays whose step sum is incomplete. */
   readonly sourceComplete?: boolean;
+  /** True when steps come from a structured projector, skipping the raw fallback. */
+  readonly structured?: boolean;
+  /** Source label for `estimatedCost`; defaults to `"harbor_context"` for trials. */
+  readonly costMeasurementSource?: Transcript["costMeasurementSource"];
+  /** True for live runs that omit missing cost rather than saying "cost not retained". */
+  readonly hideMissingCost?: boolean;
 }
 
 export function transcriptFromAtif(
@@ -2588,7 +2594,7 @@ export function transcriptFromAtif(
     trajectory,
     status,
     estimatedCost,
-    false,
+    context?.structured ?? false,
     context,
   );
 }
@@ -2863,7 +2869,7 @@ function transcriptFromAtifView(
       atifCost !== null
         ? "atif_final_metrics"
         : estimatedCost != null
-          ? "harbor_context"
+          ? (context?.costMeasurementSource ?? "harbor_context")
           : null,
     tokens: {
       input: trajectory.final_metrics?.total_prompt_tokens ?? null,
@@ -2882,6 +2888,7 @@ function transcriptFromAtifView(
     ...(context?.phase !== undefined ? { phase: context.phase } : {}),
     ...(context?.liveTier !== undefined ? { liveTier: raw ? "raw" : context.liveTier } : {}),
     ...(context?.terminalError !== undefined ? { terminalError: context.terminalError } : {}),
+    ...(context?.hideMissingCost !== undefined ? { hideMissingCost: context.hideMissingCost } : {}),
     // Only for a finished, structured run: a running trial's last message is
     // its latest word, not its final one, and the raw floor has no answer to
     // promote — the inline output already is the whole output.

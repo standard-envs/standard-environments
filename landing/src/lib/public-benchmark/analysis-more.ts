@@ -2,12 +2,12 @@
 // model group, each tile with a switch when it has more than one measure. Every value goes in as text or escaped markup.
 import { watchFrame } from "../data-table.ts";
 import {
-  analysisLayout, barOption, fadeFrame, longestName, markFrame, modelTable, NAME_CHAR, namePen, ROW_UNMEASURED, rowKey, slotsBeside, stillMotion, tokens,
+  analysisLayout, barOption, fadeFrame, longestName, markFrame, modelTable, NAME_CHAR, namePen, oneFigure, ROW_UNMEASURED, rowKey, slotsBeside, stillMotion, tokens,
   type BarRow, type ByTasks, type ChartModule, type MoreTerm, type MoreView, type PublicAnalysis, type Tokens,
 } from "./analysis.ts";
 import { aboutInfo } from "./about.ts";
 import { button, el, redraw } from "./dom.ts";
-import { costText, formatDuration, sharedNames, taskLabel, wholeTokens, type LeaderboardRow, type PublicMeasureRow } from "./leaderboard.ts";
+import { costText, formatDuration, sharedNames, taskLabel, wholeTokens, type LeaderboardRow, type PublicByTaskPart, type PublicMeasureRow } from "./leaderboard.ts";
 
 // Measured at 390px on 2026-11-15: "$229.25" (47px at 600 12px) outran the tile's 40px least slot into its neighbour's value.
 /** Compact costs and counts in three, two and one figures, most first; a bar prints the first that fits its slot. */
@@ -50,15 +50,45 @@ interface Sources { board: LeaderboardRow[]; measured: PublicMeasureRow[]; byTas
 /** A model group as the tile colours it, with its figure for one measure, absent when none was recorded. */
 type Figure = readonly [{ model: string; harness: string; reasoning: string }, number | null | undefined];
 
-/** Each leaderboard row's figure in *field*. */
-const board = (field: "cost_per_round" | "tokens_per_round" | "input_tokens_per_round" | "cached_tokens_per_round" | "output_tokens_per_round") =>
-  /** The leaderboard rows' figures. */ (sources: Sources): Figure[] => sources.board.map(/** *row* with its figure. */ row => [row, row[field]]);
-/** Each measures row's one-round total of usage key *key*. */
+/** For each of *rows*, the one of *others* with its identity, undefined for none; rows of one identity take theirs in order. */
+function beside<Other extends Figure[0]>(rows: Figure[0][], others: Other[]): (Other | undefined)[] {
+  // Only `measures` carries a group key, so groups of one identity, as two providers of one model have, pair in order, as `slotsBeside` colours them.
+  const left = new Map<string, Other[]>();
+  for (const other of others) left.set(rowKey(other), [...(left.get(rowKey(other)) ?? []), other]);
+  return rows.map(/** *row*'s match. */ row => left.get(rowKey(row))?.shift());
+}
+/** `beside` for a count, undefined too where either list repeats the identity: a run holds the `measures` and `analysis` parts while the
+ *  leaderboard is rebuilt (`held` in public_benchmarks.py), so two such groups can swap places and take each other's count. */
+function countsBeside<Other extends Figure[0]>(rows: Figure[0][], others: Other[]): (Other | undefined)[] {
+  const repeated = new Set([rows, others].flatMap(/** The identities *list* repeats. */ list =>
+    list.map(rowKey).filter(/** Whether *key* came earlier. */ (key, index, keys) => keys.indexOf(key) < index)));
+  return beside(rows, others).map(/** *match*, unless its identity repeats. */ (match, index) => (repeated.has(rowKey(rows[index])) ? undefined : match));
+}
+/** Whether *n* is at least half of the *of* tasks a group was scored on, none of 0, as the app's `coversHalf` asks; any *n* does while *of* is
+ *  unknown. On 2026-12-22 (STA-1218) RandomBench drew five groups' reasoning tokens from 57 to 62 of their 362 tasks. */
+const coversHalf = (n: number, of: number | undefined): boolean => (of === undefined ? n > 0 : of > 0 && 2 * n >= of);
+/** Each leaderboard row's figure in *field*, none where its measures row counts usage key *key* on too few of the group's scored tasks; a row
+ *  with no sure count keeps its figure. */
+const board = (field: "cost_per_round" | "tokens_per_round" | "input_tokens_per_round" | "cached_tokens_per_round" | "output_tokens_per_round", key: string) =>
+  /** The leaderboard rows' figures. */ (sources: Sources): Figure[] => {
+    const counted = countsBeside(sources.board, sources.measured);
+    return sources.board.map(/** *row* with its figure. */ (row, index) => {
+      const stored = counted[index]?.rounds.find(/** Whether *each* is *key*. */ each => each.key === key);
+      return [row, !stored || coversHalf(stored.tasks, counted[index]!.scored) ? row[field] : null];
+    });
+  };
+/** Each measures row's one-round total of usage key *key*, none where it sums too few of the group's scored tasks. */
 const round = (key: string) => /** The measures rows' round totals. */ (sources: Sources): Figure[] =>
-  sources.measured.map(/** *row* with its round total. */ row => [row, row.rounds.find(/** Whether *each* is *key*. */ each => each.key === key)?.total]);
-/** Each measures row's median over its task means of measure *key*. */
+  sources.measured.map(/** *row* with its round total. */ row => {
+    const stored = row.rounds.find(/** Whether *each* is *key*. */ each => each.key === key);
+    return [row, stored && coversHalf(stored.tasks, row.scored) ? stored.total : null];
+  });
+/** Each measures row's median over its task means of measure *key*, none where too few of the group's scored tasks recorded it. */
 const median = (key: string) => /** The measures rows' medians. */ (sources: Sources): Figure[] =>
-  sources.measured.map(/** *row* with its median. */ row => [row, row.measures.find(/** Whether *each* is *key*. */ each => each.key === key)?.median]);
+  sources.measured.map(/** *row* with its median. */ row => {
+    const stored = row.measures.find(/** Whether *each* is *key*. */ each => each.key === key);
+    return [row, stored && coversHalf(stored.tasks, row.scored) ? stored.median : null];
+  });
 
 /** One button of a tile's switch: its key, button, words, how it prints, its hover card's addition, how each group's figure
  *  is read (null while a part is pending), the `bytask` measures a term reads, and whether the most comes first. */
@@ -91,22 +121,36 @@ function termMeans(sources: Sources, key: string): Map<string, Map<string, numbe
   return means;
 }
 
-/** How a term folds one group's task means, one map per measure read, into a figure; null when it has no task to fold. */
-type Fold = (means: Map<string, number>[]) => number | null;
+/** Each measures row's mean on the picked term and the tasks it was scored on there, from the tile: no mean for a group with none, and
+ *  an undefined count for one the tile does not hold or lists twice. */
+function termScores(sources: Sources): { mean: number | undefined; scored: number | undefined }[] {
+  const tile = sources.groups.map(/** *group* with its mean and count. */ (group, index) => ({ ...group, score: sources.term!.means[index] }));
+  const counts = countsBeside(sources.measured, tile);
+  return beside(sources.measured, tile).map(/** *match*'s mean beside its count. */ (match, index) => {
+    const counted = counts[index];
+    return { mean: match?.score?.mean, scored: counted && (counted.score?.scored ?? 0) };
+  });
+}
+
+/** The middle of *numbers*, or its two middle ones averaged; NaN for none. */
+function middle(numbers: Iterable<number>): number {
+  const sorted = [...numbers].sort(/** Least first. */ (a, b) => a - b);
+  const half = sorted.length >> 1;
+  return sorted.length % 2 ? sorted[half] : (sorted[half - 1] + sorted[half]) / 2;
+}
+
+/** How a term folds one group's task means, one map per measure read, into a figure; null when they cover too few of its *scored* tasks there. */
+type Fold = (means: Map<string, number>[], scored: number | undefined) => number | null;
 /** The three folds the worker's All figures take over every task: a round's usage sums its task means, a per-trial figure is
  *  their median (`percentile_cont(0.5)`), and total tokens add input and output on each task that has both. */
 const FOLDS: Record<"sum" | "median" | "total", Fold> = {
-  sum: /** The task means added. */ ([means]) => (means.size ? [...means.values()].reduce(/** Add *mean*. */ (sum, mean) => sum + mean, 0) : null),
-  median: /** The middle task mean, or the two middle ones averaged. */ ([means]) => {
-    const sorted = [...means.values()].sort(/** Least first. */ (a, b) => a - b);
-    const middle = sorted.length >> 1;
-    return sorted.length ? (sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2) : null;
-  },
+  sum: /** The task means added. */ ([means], scored) => (coversHalf(means.size, scored) ? [...means.values()].reduce(/** Add *mean*. */ (sum, mean) => sum + mean, 0) : null),
+  median: /** The middle task mean, or the two middle ones averaged. */ ([means], scored) => (coversHalf(means.size, scored) ? middle(means.values()) : null),
   // Review finding (PR 3412, a task with one of input and output understates the total) does not hold: All's `usage_totals` adds only
   // the tasks with both, as this does, and no production trial records one without the other (analyze_stats.py, 2026-11-02).
-  total: /** Input plus output on the tasks with both. */ ([given, made]) => {
+  total: /** Input plus output on the tasks with both. */ ([given, made], scored) => {
     const both = [...given].filter(/** Whether *task* has an output mean too. */ ([task]) => made.has(task));
-    return both.length ? both.reduce(/** Add *task*'s input and output. */ (sum, [task, mean]) => sum + mean + made.get(task)!, 0) : null;
+    return coversHalf(both.length, scored) ? both.reduce(/** Add *task*'s input and output. */ (sum, [task, mean]) => sum + mean + made.get(task)!, 0) : null;
   },
 };
 
@@ -118,19 +162,20 @@ const reading = (stored: (sources: Sources) => Figure[], parts: string[], fold: 
     if (!sources.term) return stored(sources);
     const means = parts.map(/** *part*'s task means on the term. */ part => termMeans(sources, part));
     if (means.some(/** Whether *each* has not arrived. */ each => each === null)) return null;
-    return sources.measured.map(/** *row* with its folded figure. */ (row): Figure =>
-      [row, fold(means.map(/** *each*'s task means for *row*. */ each => each!.get(row.group) ?? new Map()))]);
+    const scores = termScores(sources);
+    return sources.measured.map(/** *row* with its folded figure. */ (row, index): Figure =>
+      [row, fold(means.map(/** *each*'s task means for *row*. */ each => each!.get(row.group) ?? new Map()), scores[index].scored)]);
   },
 });
 
 /** Per round's measures, Cost first: the leaderboard's cost and token splits, then the measures part's reasoning tokens. */
 const PER_ROUND: Measure[] = [
-  { key: "cost_per_round", button: "Cost", words: "Cost per round", unit: UNITS.cost, per: " per round", ...reading(board("cost_per_round"), ["cost_usd"], FOLDS.sum) },
+  { key: "cost_per_round", button: "Cost", words: "Cost per round", unit: UNITS.cost, per: " per round", ...reading(board("cost_per_round", "cost_usd"), ["cost_usd"], FOLDS.sum) },
   ...([
-    ["tokens_per_round", "Total tokens", ["input_tokens", "output_tokens"], FOLDS.total], ["input_tokens_per_round", "Input tokens", ["input_tokens"], FOLDS.sum],
-    ["cached_tokens_per_round", "Cached tokens", ["cached_tokens"], FOLDS.sum], ["output_tokens_per_round", "Output tokens", ["output_tokens"], FOLDS.sum],
-  ] as const).map(/** The token measure read from *field*, its button reading *name*, its term figure *fold*ing *parts*. */ ([field, name, parts, fold]): Measure => ({
-    key: field, button: name, words: `${name} per round`, unit: UNITS.tokens, per: " per round", ...reading(board(field), [...parts], fold),
+    ["tokens_per_round", "Total tokens", "total_tokens", ["input_tokens", "output_tokens"], FOLDS.total], ["input_tokens_per_round", "Input tokens", "input_tokens", ["input_tokens"], FOLDS.sum],
+    ["cached_tokens_per_round", "Cached tokens", "cached_tokens", ["cached_tokens"], FOLDS.sum], ["output_tokens_per_round", "Output tokens", "output_tokens", ["output_tokens"], FOLDS.sum],
+  ] as const).map(/** The token measure read from *field* and counted under *counted*, its button reading *name*, its term figure *fold*ing *parts*. */ ([field, name, counted, parts, fold]): Measure => ({
+    key: field, button: name, words: `${name} per round`, unit: UNITS.tokens, per: " per round", ...reading(board(field, counted), [...parts], fold),
   })),
   { key: "reasoning_tokens", button: "Reasoning tokens", words: "Reasoning tokens per round", unit: UNITS.tokens, per: " per round",
     ...reading(round("reasoning_tokens"), ["reasoning_tokens"], FOLDS.sum) },
@@ -146,9 +191,9 @@ const RANKED: Measure[] = [
   { key: "cost_usd", button: "Cost", words: "Cost per trial", unit: UNITS.cost, per: " per trial", ...reading(median("cost_usd"), ["cost_usd"], FOLDS.median) },
 ];
 
-/** Wall time per trial: the median of a group's task means in seconds. */
+/** Median wall time per trial: the median of a group's task means in seconds. */
 const WALL: Measure[] = [{
-  key: "wall_seconds", button: "Wall time", words: "Wall time per trial", unit: UNITS.time, per: " per trial", ...reading(median("wall_seconds"), ["wall_seconds"], FOLDS.median),
+  key: "wall_seconds", button: "Wall time", words: "Median wall time per trial", unit: UNITS.time, per: " per trial", ...reading(median("wall_seconds"), ["wall_seconds"], FOLDS.median),
 }];
 
 /** Score per $100: a group's mean score over its cost per round, per $100 so RandomBench's groups read 0.085 to 4.3, not
@@ -157,29 +202,46 @@ const SCORE: Measure[] = [{
   key: "score_per_100", button: "Score per $100", words: "Score per $100", unit: UNITS.score, per: " per $100", most: true, parts: ["cost_usd"],
   read: /** Each row's mean score per $100 of a round: the stored figures, or the picked term's mean over its cost. */ sources => {
     if (!sources.term) {
-      return sources.board.map(/** *row* with its score per $100. */ (row): Figure =>
-        [row, row.mean_score !== null && row.cost_per_round ? (row.mean_score / row.cost_per_round) * 100 : null]);
+      const spent = board("cost_per_round", "cost_usd")(sources);
+      return sources.board.map(/** *row* with its score per $100. */ (row, index): Figure => {
+        const cost = spent[index][1];
+        return [row, row.mean_score !== null && cost ? (row.mean_score / cost) * 100 : null];
+      });
     }
     const costs = termMeans(sources, "cost_usd");
     if (!costs) return null;
-    // A group is told from its tile mean by its identity, two groups of one identity taking the tile's means in order.
-    // Review finding (a join by position) does not hold: both parts are written from one `items` order, and `slotsBeside`
-    // colours the same groups the same way; the analysis models carry no group key to join on.
-    const places = new Map<string, number[]>();
-    sources.groups.forEach(/** Note the place *group* takes in the tile. */ (group, index) => places.set(rowKey(group), [...(places.get(rowKey(group)) ?? []), index]));
-    return sources.measured.map(/** *row* with the term's mean score per $100 of its cost. */ (row): Figure => {
-      const place = places.get(rowKey(row))?.shift();
-      const mean = place === undefined ? undefined : sources.term!.means[place]?.mean;
+    const scores = termScores(sources);
+    return sources.measured.map(/** *row* with the term's mean score per $100 of its cost. */ (row, index): Figure => {
+      const { mean, scored } = scores[index];
       // Review finding (a score and a cost over different tasks) does not hold: All divides `mean_score` by `cost_per_round` the same way,
       // so a term that scored or costed a different set of tasks would stop matching All when it covers every task.
-      const spent = FOLDS.sum([costs.get(row.group) ?? new Map()]);
+      const spent = FOLDS.sum([costs.get(row.group) ?? new Map()], scored);
       return [row, mean !== undefined && spent ? (mean / spent) * 100 : null];
     });
   },
 }];
 
-/** By task's picker: a search box narrowing a select of the shown measure's tasks, the widest spread between groups first,
- *  opening on the first; `sync` asks for that measure's part through *ask* until it arrives. */
+// Review finding (groups with no measures row still count here) does not hold: `public_benchmarks.py` writes a `bytask` part's groups
+// from the same list as the `measures` rows, and a public page has no lineup to narrow them.
+/** How far *mean* is from its group's own median *own*, as a share of their sizes: 0 when equal, 1 when one of them is 0. */
+const apart = (mean: number, own: number) => (mean === own ? 0 : Math.abs(mean - own) / (Math.abs(mean) + Math.abs(own)));
+
+/** The key of the task By task opens on, as the app's: of *tasks* the most groups have a mean on, the one where those means lie
+ *  closest to each group's own median over *tasks*, relative to size (`apart`). */
+function typicalTask(tasks: PublicByTaskPart["tasks"]): string | undefined {
+  /** Group *index*'s mean on *task*, null with no trial there. */
+  const at = (task: PublicByTaskPart["tasks"][number], index: number) => (task.n[index] > 0 ? task.means[index] : null);
+  const middles = (tasks[0]?.means ?? []).map(/** Group *index*'s median. */ (_, index) =>
+    middle(tasks.map(/** Its mean on *task*. */ task => at(task, index)).filter(/** Whether it has one. */ (mean): mean is number => mean !== null)));
+  const near = tasks.map(/** *task* with its groups and their distance from their medians. */ task => {
+    const gaps = middles.flatMap(/** Group *index*'s distance, or none with no mean. */ (own, index) => { const mean = at(task, index); return mean === null ? [] : [apart(mean, own)]; });
+    return { key: taskKey(task), groups: gaps.length, off: gaps.reduce(/** Add *gap*. */ (sum, gap) => sum + gap, 0) };
+  });
+  return near.sort(/** Most groups first, then the nearest, then the part's order. */ (a, b) => b.groups - a.groups || a.off - b.off)[0]?.key;
+}
+
+/** By task's picker: a search box narrowing a select of the shown measure's tasks, the widest spread between groups first, opening
+ *  on the typical one or a search's first match; `sync` asks for that measure's part through *ask* until it arrives. */
 function taskPicker(doc: Document, ask: (measure: string) => void) {
   let picked: string | null = null;
   // Once a measure's part has arrived the tile stays, so a switch to a measure no group has cannot strand its buttons.
@@ -201,7 +263,7 @@ function taskPicker(doc: Document, ask: (measure: string) => void) {
     /** The picked task and the search, which a redraw compares. */
     scene: () => `${picked}|${search.value}`,
     /** List the tasks of *measure*'s part in *sources*, asking for the part while it has not arrived, and keep the pick when
-     *  it is listed, else take the first; *redraw* runs when the visitor picks or searches. */
+     *  it is listed, else take a search's first match or the typical task; *redraw* runs when the visitor picks or searches. */
     sync(measure: string, sources: Sources, redraw: () => void): void {
       again = redraw;
       const part = sources.byTasks[measure];
@@ -219,7 +281,7 @@ function taskPicker(doc: Document, ask: (measure: string) => void) {
         return means.length && label.toLowerCase().includes(query) ? [{ key: taskKey(task), label, spread: Math.max(...means) - Math.min(...means) }] : [];
       }).sort(/** The widest spread first, then the part's org-and-name order. */ (a, b) => b.spread - a.spread);
       // A search that lists nothing picks nothing, so no bars stay from a task it hides.
-      if (!listed.some(/** Whether *task* is the pick. */ task => task.key === picked)) picked = listed[0]?.key ?? null;
+      if (!listed.some(/** Whether *task* is the pick. */ task => task.key === picked)) picked = (listed.length && !query ? typicalTask(tasks) : listed[0]?.key) ?? null;
       select.replaceChildren(...listed.map(/** *task* as an option. */ task => {
         const option = el(doc, "option", "", task.label);
         option.value = task.key;
@@ -304,9 +366,12 @@ function barTile(doc: Document, title: string, measures: Measure[], pen: CanvasR
     stop() { chart?.dispose(); },
     /** The picked measure's key and By task's pick, which a redraw compares. */
     scene: () => `${measure.key}|${picker?.scene() ?? ""}`,
-    /** Draw the switch, table and bars from *sources* in tokens *t*, calling *redraw* when a button picks; a tile none of
-     *  whose measures has a figure hides, and one whose chart cannot draw shows its table instead. Returns whether it drew. */
-    draw(t: Tokens, sources: Sources, again: () => void): boolean {
+    /** Draw the switch, table and bars, or one group's figure, from *held* in tokens *t*, calling *again* when a button picks; a tile none
+     *  of whose measures has a figure hides, and one whose chart cannot draw shows its table instead. Returns whether it drew. */
+    draw(t: Tokens, held: Sources, again: () => void): boolean {
+      // A thin term has no figures of its own, so All's decide which tiles show, and each says why it draws none.
+      const few = picker ? undefined : held.term?.few;
+      const sources = few ? { ...held, term: null } : held;
       picker?.sync(measure.key, sources, again);
       /** Whether *each* has arrived with no figure. */
       const bare = (each: Measure): boolean => each.read(sources) !== null && !barRows(each, sources).length;
@@ -329,19 +394,20 @@ function barTile(doc: Document, title: string, measures: Measure[], pen: CanvasR
         return chip;
       }));
       if (waiting.length && shown === measure) return true;
-      const bars = barRows(measure, sources);
+      const bars = few ? [] : barRows(measure, sources);
       // A measure no group has yet says so in one line, as the tile does for a pair no model has a score on.
       const arrived = measure.read(sources) !== null;
-      noBars.replaceChildren(...(bars.length || !arrived ? [] : [el(doc, "p", "noPairs", `No model has a ${measure.words.toLowerCase()} yet.`)]));
+      noBars.replaceChildren(...(bars.length === 1 ? [oneFigure(doc, t, bars[0], measure.unit.exact(bars[0].value), measure.per.trim())]
+        : bars.length || !(few || arrived) ? [] : [el(doc, "p", "noPairs", few ?? `No model has a ${measure.words.toLowerCase()} yet.`)]));
       barTable.replaceChildren(modelTable(doc, `${measure.words} by model`, ["Model", measure.words],
         bars.map(/** *bar* with its exact value as its cell. */ bar => ({ ...bar, cells: [measure.unit.exact(bar.value)] }))));
       // The chart shows before `paint` measures it, since a hidden box has no size to take.
-      barFrame.hidden = !bars.length;
+      barFrame.hidden = bars.length < 2;
       // Set before `paint`, so a chart that fails leaves `shown` on the measure whose table now stands in its place.
       shown = bars.length ? measure : null;
       let failed = false;
       try {
-        if (bars.length) paint(t, bars);
+        if (bars.length > 1) paint(t, bars);
       } catch (error) {
         console.error("The Analysis section cannot draw its further charts", error);
         failed = true;
@@ -354,7 +420,7 @@ function barTile(doc: Document, title: string, measures: Measure[], pen: CanvasR
   };
 }
 
-/** Draw See more's tiles into *host* with charts from *charts*: Per round, Ranked, Wall time per trial, Score per $100 and
+/** Draw See more's tiles into *host* with charts from *charts*: Per round, Ranked, Median wall time per trial, Score per $100 and
  *  By task, each redrawn in place by `set` and `redraw`; By task asks for its measure's part through *ask*. */
 export function mountMore(doc: Document, host: HTMLElement, charts: ChartModule, ask: (measure: string) => void = () => {}): MoreView {
   let sources: Sources = { board: [], measured: [], byTasks: {}, groups: [], term: null };
@@ -365,7 +431,7 @@ export function mountMore(doc: Document, host: HTMLElement, charts: ChartModule,
   const byTask = RANKED.map(/** *each*, read from its `bytask` part. */ each => ({ ...each, read: picker.read(each.key) }));
   const tiles = [
     barTile(doc, "Per round", PER_ROUND, pen, { about: "round_total", ask }), barTile(doc, "Ranked", RANKED, pen, { ask }),
-    barTile(doc, "Wall time per trial", WALL, pen, { ask }), barTile(doc, "Score per $100", SCORE, pen, { ask }),
+    barTile(doc, "Median wall time per trial", WALL, pen, { ask }), barTile(doc, "Score per $100", SCORE, pen, { ask }),
     barTile(doc, "By task", byTask, pen, { picker }),
   ];
   host.replaceChildren(...tiles.map(/** *tile*'s node. */ tile => tile.node));

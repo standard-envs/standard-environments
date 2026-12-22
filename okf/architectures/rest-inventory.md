@@ -46,13 +46,17 @@ A literal ending in a glued `${...}` (`/settings${path}`) reaches every operatio
 
 `GET /settings/endpoints/{endpoint_id}` includes `web/src/data/client.ts` because saving a Studio model can look up its owner endpoint after the load returns. A page with a ready Zero feed makes no endpoint GET on open.
 
-`POST /analyses/by-jobs` is a read (`routes` mark, STA-759): the web lists a jobs target's analyses with the job ids in the body, because a model row names more than a URL can carry. `web/src/data/analyses-client.ts` calls it.
+`POST /analyses/by-jobs` is a read (`routes` mark, STA-759): the web lists a jobs target's analyses with the job ids in the body, because a model row names more than a URL can carry. `web/src/data/analyses-client.ts` calls it. The browser batches concurrent job histories by viewer and query client in `analysis-history-loader.ts` (STA-1242).
 
 `POST /agents/reprobe` includes `web/src/data/client.ts` for the roster's stale-endpoint refresh.
 
 `POST /agents/harness-releases/{harness}/refresh` is a write from `web/src/data/client.ts` for an admin's release refresh.
 
 STA-280 adds ten operations tagged `traces`. Since STA-284 (2026-12-04) `web/src/data/traces-client.ts` reads the four GET operations, so they are `page-read`; the six mutations stay `write`. The scan matches path literals regardless of method, so it also lists that file under the mutations that share a read's path, which the client never sends. Since STA-284-DROP (2026-12-05) `web/src/data/traces-client.ts` also drives the five `/uploads` session routes (`POST /uploads`, `GET /uploads/{session_id}/targets`, `PUT /uploads/{session_id}/files/{ordinal}`, `POST /uploads/{session_id}/finalize`, `DELETE /uploads/{session_id}`), moving `GET /uploads/{session_id}/targets` from `api-read` to `page-read`. [Trace data model](trace-data.md)
+
+STA-1243 (2026-12-22) adds `GET /workflows/{workflow_id}` (`api-read`) so `se workflow connect` can check the workflow key before saving the connection.
+
+STA-1139 (2026-12-22) adds two `write` operations tagged `workflows`, `POST /workflows/{workflow_id}/batches` and `POST /workflows/{workflow_id}/end`. STA-1209 (2026-12-22) adds three read operations tagged `workflows`: `GET /workflows/{workflow_id}/runs` (`api-read`), `GET /workflows/{workflow_id}/runs/{run_id}` (`page-read`), and `GET /workflows/{workflow_id}/sessions/{session_id}/stream` (`file-or-stream`). STA-1214 (2026-12-22) calls `GET /workflows/{workflow_id}/runs/{run_id}` and `GET /workflows/{workflow_id}/sessions/{session_id}/stream` from `web/src/data/workflow-runs-client.ts`. STA-1143 (2026-12-22) calls `GET /workflows/{workflow_id}/runs` and `POST /workflows/{workflow_id}/end` from the same file, for the runs list and End run, moving `GET /workflows/{workflow_id}/runs` from `api-read` to `page-read`. [Trace data model](trace-data.md)
 
 STA-473 (2026-12-05) adds seven operations tagged `mcp-catalog`; since STA-475 (2026-12-07) `web/src/data/mcp-catalog-client.ts` calls the six read routes, so the list, detail and tree reads are `page-read`, the file and archive reads stay `file-or-stream` with `files` listed, and the admin push `POST /mcp-catalog/servers` stays `write` with empty `files`. [MCP server catalogue](mcp-catalog.md)
 
@@ -98,6 +102,22 @@ early-mint script (`web/src/lib/early-mint.ts`), are outside `web/src/data`. [AD
 STA-1070 marks `POST /tasks/team-plans` as a read. It takes versions, lineup
 choices and an optional judge in the request body. The caller in `web/src/data/team-plans-client.ts`
 makes it a page read.
+
+STA-1070 added `GET /runs/imported/{task_id}`, the owner’s imported attempts across
+versions. STA-1077 moved them onto run rows and retired the route in STA-1077D
+(2026-12-22), so it is no longer in `services/api/openapi.json` or `web/rest-inventory.json`.
+
+STA-1132-A adds `GET /task-qa/benchmarks/{benchmark_id}/evidence-groups` for
+Stage 1 comparison group metadata. The inventory classifies it as `page-read`
+attributed to `web/src/data/task-qa-client.ts` because `qaRequest` uses the glued
+literal `/task-qa${path}`, which matches every operation under `/task-qa` even
+before the web picker calls this route directly.
+
+STA-1132-A2 adds `POST /task-qa/benchmarks/{benchmark_id}/evidence-selection`
+and marks it `read` in `web/scripts/rest-inventory.marks.json` (matching
+`analyze-context`), because `QaEvidenceFilter` carries task and model arrays in
+the body. Like `evidence-groups`, the inventory classifies it as `page-read`
+attributed to `web/src/data/task-qa-client.ts` via `qaRequest`'s glued literal.
 
 ## Drift
 

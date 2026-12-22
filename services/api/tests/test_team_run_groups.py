@@ -1,0 +1,1073 @@
+"""A team run group freezes one lineup per target and runs one job per slot."""
+
+from __future__ import annotations
+
+import json
+from collections import Counter
+from collections.abc import Sequence
+from datetime import UTC, datetime
+from decimal import Decimal
+from types import SimpleNamespace
+from typing import Any
+from unittest.mock import AsyncMock, MagicMock
+from uuid import UUID, uuid4
+
+import pytest
+from fastapi import HTTPException
+from pydantic import ValidationError
+from test_run_group_skill_overlay_visibility import _patch_calc_helpers, _Result
+
+from ge_api.db.tables import (
+    JobCredential,
+    JobEnv,
+    JobSeatCredential,
+    JobSubmission,
+    JobTeamLineup,
+    JobTeamSeat,
+)
+from ge_api.db.tables.run_groups import (
+    RunGroup,
+    RunGroupAttemptInitialJob,
+    RunGroupAttemptSlot,
+    RunGroupTarget,
+    RunGroupTeamTargetSeat,
+)
+from ge_api.routers import run_groups as router
+from ge_api.schemas import (
+    RunGroupComparisonSubmitRequest,
+    RunGroupLaunchRequest,
+    RunGroupSubmitRequest,
+)
+from ge_api.services import jobs as jobs_service
+from ge_api.services import run_group_retries as retries
+from ge_api.services import run_groups, team_submission
+from ge_api.services.credentials import CredentialNotFound, CredentialUnusable
+from ge_api.services.owner_key_spend import group_spends_owner_keys
+from ge_api.services.run_group_lanes import EXECUTION_LANES, team_lane_refusal
+from ge_api.services.run_groups import (
+    PreparedRunGroup,
+    RunGroupRefused,
+    execution_snapshot,
+    finalize_run_group,
+    request_intent_digest,
+)
+from ge_core.models.credential import CredentialRole
+from ge_core.ports.identity import Principal, Role
+from ge_core.ports.runner import RunStatus
+from ge_worker.run_group_concurrency import run_group_concurrency_for_tick
+
+ALICE = Principal(user_id="alice", role=Role.CONTRIBUTOR)
+TASK_ID = UUID(int=4)
+#: Two leads and three workers, with the two workers linked to one choice.
+TEAM = b"""
+[metadata.team]
+name = "pair"
+
+[[metadata.team.members]]
+name = "lead"
+cli = "claude"
+model = "opus"
+command = "claude --model {model}"
+
+[[metadata.team.members]]
+name = "worker-1"
+cli = "codex"
+model = "sol"
+command = "codex -m {model}"
+
+[[metadata.team.members]]
+name = "worker-2"
+cli = "codex"
+model = "sol"
+command = "codex -m {model}"
+"""
+GRID: dict[str, Any] = {
+    "profiles": {
+        "sonnet": {"source": "lead", "model": "sonnet"},
+        "luna": {"source": "worker-1", "model": "luna"},
+        "terra": {"source": "worker-1", "model": "terra"},
+    },
+    "axes": [
+        {"seats": ["lead"], "choices": ["lead", "sonnet"]},
+        {
+            "seats": ["worker-1", "worker-2"],
+            "choices": ["worker-1", "luna", "terra"],
+        },
+    ],
+}
+
+
+class Recorder:
+    """A session that keeps every added row and reads nothing back."""
+
+    def __init__(self) -> None:
+        """Start with no rows and no stored credentials or images."""
+        self.rows: list[Any] = []
+        self.flush = AsyncMock()
+        self.scalars = AsyncMock(return_value=[])
+        empty = MagicMock()
+        empty.tuples.return_value.all.return_value = []
+        self.execute = AsyncMock(return_value=empty)
+
+    def add(self, row: Any) -> None:
+        """Keep one row."""
+        self.rows.append(row)
+
+    def add_all(self, rows: Any) -> None:
+        """Keep several rows."""
+        self.rows.extend(rows)
+
+    def of(self, kind: type) -> list[Any]:
+        """The added rows of one table."""
+        return [row for row in self.rows if type(row) is kind]
+
+
+def _body(lineup: dict[str, Any], **run: Any) -> RunGroupSubmitRequest:
+    """A team launch of one task."""
+    return RunGroupSubmitRequest.model_validate(
+        {
+            "dataset_id": str(UUID(int=9)),
+            "selection": {"mode": "all"},
+            "idempotency_key": "key",
+            "run": {
+                "team_lineup": lineup,
+                "sandbox": {"provider": "gcpbatch"},
+                **run,
+            },
+        }
+    )
+
+
+def _prepared() -> PreparedRunGroup:
+    """One selected task whose stored bundle is `TEAM`."""
+    digest = "sha256:" + "a" * 64
+    task = SimpleNamespace(
+        task_id=TASK_ID, digest=digest, archive_digest=digest, org="o", name="n"
+    )
+    selected: Any = SimpleNamespace(
+        ordinal=0,
+        task=task,
+        ran=task,
+        draft=None,
+        review_snapshot=None,
+        machine_result_role=None,
+    )
+    return PreparedRunGroup(uuid4(), (selected,), digest, digest, False, 1)
+
+
+LEAD_KEY, WORKER_KEY, JUDGE_KEY = UUID(int=21), UUID(int=22), UUID(int=23)
+KEYS = {"lead": str(LEAD_KEY), "sonnet": str(LEAD_KEY), "luna": str(WORKER_KEY)}
+
+
+async def _launch(
+    session: Recorder, body: RunGroupSubmitRequest
+) -> tuple[RunGroup, list[JobSubmission]]:
+    """Plan `TEAM`, write its jobs and freeze the group, as a launch does."""
+    prepared = _prepared()
+    targets, teams = team_submission.plan_lineups(TEAM, body.run, {})
+    jobs = await team_submission.add_team_jobs(
+        session,
+        prepared,
+        team_submission.TeamPlan(targets, {TASK_ID: teams}),
+        n_attempts=body.run.n_attempts,
+        build=lambda selected, target: JobSubmission(
+            job_id=uuid4(),
+            kind="harbor_run",
+            submitted_by="alice",
+            task_id=selected.task.task_id,
+            status=RunStatus.PENDING,
+            environment="gcpbatch",
+            harbor_job_config=team_submission.team_job_config(selected.ran),
+            estimated_usd=0.5,
+            max_attempts=3,
+            env=[JobEnv(name="REWARDKIT_JUDGE", value="anthropic/judge")],
+            credentials=[
+                JobCredential(role=CredentialRole.JUDGE, credential_id=JUDGE_KEY)
+            ],
+        ),
+    )
+    session.execute.return_value.tuples.return_value.all.return_value = [
+        (key, SimpleNamespace(value="anthropic"))
+        for key in (LEAD_KEY, WORKER_KEY, JUDGE_KEY)
+    ]
+    group = await finalize_run_group(
+        session, ALICE, body, prepared, jobs, team_targets=targets
+    )
+    return group, jobs
+
+
+@pytest.fixture
+async def grid() -> tuple[Recorder, RunGroup, list[JobSubmission]]:
+    """The 2 by 3 linked grid at three rounds, capped at three running trials."""
+    session = Recorder()
+    body = _body(GRID, n_attempts=3, max_concurrency=3, profile_credentials=KEYS)
+    group, jobs = await _launch(session, body)
+    return session, group, jobs
+
+
+def _plan(lineup: dict[str, Any], raw: bytes = TEAM, **run: Any) -> tuple[Any, ...]:
+    """The targets one lineup selection gives `TEAM`."""
+    return team_submission.plan_lineups(raw, _body(lineup, **run).run, {})[0]
+
+
+def _models(target: team_submission.TeamTarget) -> tuple[str | None, ...]:
+    """Each seat's model, in roster order."""
+    return tuple(seat.model for seat in target.seats)
+
+
+async def test_a_linked_grid_makes_one_job_per_slot(grid: Any) -> None:
+    """Two leads by three linked workers by three rounds freeze 6 targets and 18
+    slots, each on its own job, and each job carries its slot's lineup."""
+    session, group, jobs = grid
+    assert (group.target_count, group.n_attempts, group.max_concurrency) == (6, 3, 3)
+    assert group.planned_trial_count == len(jobs) == 18
+    frozen = {row.ordinal: row.lineup_digest for row in session.of(RunGroupTarget)}
+    assert sorted(frozen) == list(range(6))
+    assert len(set(frozen.values())) == 6
+    slots = {row.slot_id: row for row in session.of(RunGroupAttemptSlot)}
+    assert Counter(slot.target_ordinal for slot in slots.values()) == dict.fromkeys(
+        range(6), 3
+    )
+    links = session.of(RunGroupAttemptInitialJob)
+    assert len(links) == len({link.job_id for link in links}) == 18
+    lineups = {row.job_id: row.lineup_digest for row in session.of(JobTeamLineup)}
+    for link in links:
+        assert lineups[link.job_id] == frozen[slots[link.slot_id].target_ordinal]
+
+
+@pytest.mark.parametrize(
+    "lineup, expected",
+    [
+        ({"authored": True}, [("opus", "sol", "sol")]),
+        ({"uniform": ["luna"]}, [("luna", "luna", "luna")]),
+        ({"mixed": [{"worker-2": "luna"}]}, [("opus", "sol", "luna")]),
+        (
+            {
+                "axes": [
+                    {"seats": ["worker-1", "worker-2"], "choices": ["same", "luna"]}
+                ]
+            },
+            [("opus", "sol", "sol"), ("opus", "luna", "luna")],
+        ),
+        (
+            # The authored team, a copy of it and the grid's first row are one lineup.
+            {
+                "authored": True,
+                "mixed": [{"worker-1": "same"}, {"worker-1": "luna"}],
+                "axes": [{"seats": ["worker-1"], "choices": ["worker-1", "luna"]}],
+            },
+            [("opus", "sol", "sol"), ("opus", "luna", "sol")],
+        ),
+    ],
+    ids=["authored", "uniform", "mixed", "linked grid", "duplicates"],
+)
+def test_every_selection_mode_gives_its_distinct_lineups(
+    lineup: dict[str, Any], expected: list[tuple[str, ...]]
+) -> None:
+    """Each mode yields its own rosters, and the same runtimes twice are one target."""
+    profiles = {
+        "luna": {"source": "worker-1", "model": "luna"},
+        "same": {"source": "worker-1", "model": "sol"},
+    }
+    targets = _plan({"profiles": profiles, **lineup})
+    assert [_models(target) for target in targets] == expected
+    assert len({target.lineup_digest for target in targets}) == len(expected)
+
+
+def test_a_seat_selection_keeps_its_route_and_key() -> None:
+    """A catalog seat stores its harness, frozen release, route, options and key; the
+    seats it leaves alone stay as the task wrote them."""
+    seat = {
+        "harness": "claude-code",
+        "provider_model_id": "anthropic/sonnet",
+        "credential_id": str(LEAD_KEY),
+        "gateway": "litellm",
+        "options": {"reasoning_effort": "high"},
+    }
+    run = _body({"seats": {"lead": seat}}).run
+    [target], _ = team_submission.plan_lineups(TEAM, run, {"claude-code": "2.0.1"})
+    lead, worker, _ = target.seats
+    assert (lead.cli, lead.model, lead.reasoning) == (
+        "claude-code",
+        "anthropic/sonnet",
+        "high",
+    )
+    assert (lead.gateway, lead.harness_version, lead.credential_id) == (
+        "litellm",
+        "2.0.1",
+        LEAD_KEY,
+    )
+    assert (lead.is_override, worker.is_override) == (True, False)
+    assert (worker.cli, worker.credential_id) == ("codex", None)
+
+
+@pytest.mark.parametrize(
+    "seat, same_cohort",
+    [
+        ({"credential_id": str(WORKER_KEY)}, True),
+        ({"compaction": True}, True),
+        ({"provider_model_id": "openai/other"}, False),
+        ({"options": {"reasoning_effort": "low"}}, False),
+    ],
+    ids=["key", "compaction", "model", "option"],
+)
+async def test_a_cohort_ignores_whose_key_and_compaction(
+    seat: dict[str, Any], same_cohort: bool
+) -> None:
+    """One team on another key of the same provider, or compacting, is one cohort
+    (ADR-0070); another model or effort is not. The lineup digest changes for each."""
+    base = {
+        "harness": "codex",
+        "provider_model_id": "openai/sol",
+        "credential_id": str(LEAD_KEY),
+    }
+    first, second = [
+        (await _launch(session, _body({"seats": {"lead": choice}})))[0]
+        for session, choice in ((Recorder(), base), (Recorder(), {**base, **seat}))
+    ]
+    digests = [group.comparison_fingerprint_digest for group in (first, second)]
+    assert (digests[0] == digests[1]) is same_cohort
+    [one], [other] = (
+        _plan({"seats": {"lead": base}}),
+        _plan({"seats": {"lead": {**base, **seat}}}),
+    )
+    assert one.lineup_digest != other.lineup_digest
+
+
+async def test_a_target_names_the_lineup_its_jobs_ran() -> None:
+    """A seat's own key and compaction are in its jobs' lineup digest, so the target
+    row holds that digest and not the cohort's."""
+    seat = {
+        "harness": "codex",
+        "provider_model_id": "openai/sol",
+        "credential_id": str(LEAD_KEY),
+        "compaction": True,
+    }
+    session = Recorder()
+    await _launch(session, _body({"seats": {"lead": seat}}))
+    [target], [job] = session.of(RunGroupTarget), session.of(JobTeamLineup)
+    assert target.lineup_digest == job.lineup_digest
+
+
+async def test_a_key_follows_the_runtime_a_seat_takes(grid: Any) -> None:
+    """The luna profile's key reaches both workers only in the lineups that run luna,
+    and no key moves a lineup's digest."""
+    session, _, _ = grid
+    seats = session.of(RunGroupTeamTargetSeat)
+    assert len(seats) == 18
+    for seat in seats:
+        named = {"opus": LEAD_KEY, "sonnet": LEAD_KEY, "luna": WORKER_KEY}
+        assert seat.credential_id == named.get(seat.model)
+    stored = {(k.job_id, k.seat_name) for k in session.of(JobSeatCredential)}
+    expected = {
+        (seat.job_id, seat.seat_name)
+        for seat in session.of(JobTeamSeat)
+        if seat.model in ("opus", "sonnet", "luna")
+    }
+    assert stored == expected
+    bare = {target.lineup_digest for target in _plan(GRID)}
+    assert {row.lineup_digest for row in session.of(RunGroupTarget)} == bare
+
+
+@pytest.mark.parametrize(
+    "lineup, run, message",
+    [
+        (
+            GRID,
+            {
+                "profile_credentials": {
+                    "worker-1": KEYS["lead"],
+                    "worker-2": KEYS["luna"],
+                }
+            },
+            "different credential",
+        ),
+        (
+            GRID,
+            {"profile_credentials": {"nobody": KEYS["lead"]}},
+            "names no agent seat",
+        ),
+        ({"uniform": ["nobody"]}, {}, "unknown profile"),
+        (
+            {
+                "profiles": {
+                    f"p{i}": {"source": "lead", "model": f"m{i}"} for i in range(33)
+                },
+                "uniform": [f"p{i}" for i in range(33)],
+            },
+            {},
+            "33 lineups are more than the 32",
+        ),
+    ],
+)
+def test_a_selection_a_group_cannot_store_is_refused(
+    lineup: dict[str, Any], run: dict[str, Any], message: str
+) -> None:
+    """Conflicting or unknown names, and more lineups than a group holds."""
+    with pytest.raises(ValueError, match=message):
+        _plan(lineup, **run)
+
+
+@pytest.mark.parametrize("extra", ["agents", "targets", "credential_id", "gateway"])
+def test_a_team_launch_takes_no_single_agent_field(extra: str) -> None:
+    """A team names its runtimes per seat, so a run-wide one is refused."""
+    value: Any = {
+        "agents": ["codex"],
+        "targets": [{"harness": "codex", "provider_model_id": "m"}],
+        "credential_id": str(LEAD_KEY),
+        "gateway": "litellm",
+    }[extra]
+    with pytest.raises(ValidationError, match=f"cannot be combined with {extra}"):
+        _body(GRID, **{extra: value})
+
+
+def test_a_comparison_refuses_team_lineups() -> None:
+    """Compared versions share one selection, so they cannot hold teams."""
+    run = {"team_lineup": GRID, "sandbox": {"provider": "gcpbatch"}}
+    with pytest.raises(ValidationError, match="cannot hold team lineups"):
+        RunGroupComparisonSubmitRequest.model_validate(
+            {
+                "dataset_id": str(UUID(int=9)),
+                "selection": {"mode": "all"},
+                "idempotency_key": "key",
+                "runs": [run, run],
+            }
+        )
+
+
+def _tasks(monkeypatch: pytest.MonkeyPatch, *bundles: bytes) -> PreparedRunGroup:
+    """A selection of one task per stored task.toml."""
+    tasks = tuple(
+        SimpleNamespace(
+            task=SimpleNamespace(task_id=UUID(int=i), org="o", name=f"n{i}"),
+            ran=SimpleNamespace(archive_digest=f"sha256:{i:064x}"),
+        )
+        for i in range(len(bundles))
+    )
+
+    async def read(_storage: Any, digest: str, _names: Any) -> dict[str, bytes]:
+        """The stored task.toml of one bundle."""
+        return {"task.toml": bundles[int(digest[-4:], 16)]}
+
+    monkeypatch.setattr(team_submission, "read_bundle_files", read)
+    return PreparedRunGroup(uuid4(), tasks, "s", "r", False, len(tasks))  # type: ignore[arg-type]
+
+
+async def test_tasks_with_other_teams_are_refused_by_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Equal lineup counts are not enough: a second task whose workers run another
+    model would be stored under the first task's lineup."""
+    other = TEAM.replace(b'model = "sol"', b'model = "luna"')
+    run = _body({"authored": True}).run
+    with pytest.raises(RunGroupRefused, match="task o/n1 has a different team"):
+        await team_submission.plan_group(
+            MagicMock(), _tasks(monkeypatch, TEAM, other), run, {}
+        )
+
+
+async def test_tasks_with_one_roster_keep_their_own_prompts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Prompts are not part of a lineup, so each task keeps its own full team."""
+    prompts = [
+        TEAM.replace(b"[metadata.team]", b"[metadata.team]\ntask = " + t)
+        for t in (b'"first"', b'"second"')
+    ]
+    plan = await team_submission.plan_group(
+        MagicMock(), _tasks(monkeypatch, *prompts), _body({"authored": True}).run, {}
+    )
+    assert [team["task"] for [team] in plan.teams.values()] == ["first", "second"]
+
+
+async def test_a_host_only_field_is_refused_without_its_value(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A seat that sets environment variables cannot run hosted, and the refusal
+    names the field, never what the task put in it."""
+    raw = TEAM + b'env = { TOKEN = "hidden-value" }\n'
+    with pytest.raises(RunGroupRefused, match="members.2.env") as refused:
+        await team_submission.plan_group(
+            MagicMock(), _tasks(monkeypatch, raw), _body({"authored": True}).run, {}
+        )
+    assert "hidden-value" not in str(refused.value)
+
+
+@pytest.mark.parametrize("provider", ["docker", "gcpbatch"])
+async def test_an_unready_lane_refuses_before_anything_is_written(
+    monkeypatch: pytest.MonkeyPatch, provider: str
+) -> None:
+    """No lane runs teams yet: the launch stops before the balance, a credential
+    probe, a sandbox or a row, while its replay is still answered."""
+    body = _body(GRID, sandbox={"provider": provider})
+    prepare = AsyncMock(return_value=_prepared())
+    later = AsyncMock(side_effect=AssertionError("ran after the lane refusal"))
+    monkeypatch.setattr(router, "prepare_run_group", prepare)
+    monkeypatch.setattr(router, "admit_launch", later)
+    session = Recorder()
+    arguments: Any = (ALICE, session, *([MagicMock()] * 4), body, None, None)
+    with pytest.raises(RunGroupRefused, match=f"{provider} lane cannot run team"):
+        await router.submit_group(*arguments, model_admission=MagicMock())
+    assert session.rows == []
+    prepare.return_value = SimpleNamespace(replayed=True, group_id=uuid4())
+    monkeypatch.setattr(router, "read_run_group", AsyncMock(return_value="replay"))
+    assert (
+        await router.submit_group(*arguments, model_admission=MagicMock()) == "replay"
+    )
+    assert not any(lane.supports_team_harness for lane in EXECUTION_LANES)
+    # gke has no lane row, which is no reason to let a team through.
+    assert team_lane_refusal("gke") is not None
+
+
+@pytest.mark.parametrize(
+    "team, replayed, order",
+    [
+        (True, False, []),
+        (True, True, ["refresh", "submit"]),
+        (False, False, ["refresh", "submit"]),
+    ],
+)
+async def test_the_lane_refuses_a_team_before_its_version_picks_refresh(
+    monkeypatch: pytest.MonkeyPatch, team: bool, replayed: bool, order: list[str]
+) -> None:
+    """A refresh may fetch the release feed and commit, so an unready lane refuses
+    first; a team's replay and an ordinary launch still go through."""
+    ran: list[str] = []
+    seats = {"lead": {"harness": "codex", "provider_model_id": "openai/gpt-5"}}
+    body = _body({"seats": seats}, harness_versions={"codex": "9.9.9"})
+    if not team:
+        run = body.run.model_copy(update={"team_lineup": None, "agents": ["codex"]})
+        body = body.model_copy(update={"run": run})
+
+    async def refresh(*_: Any, **__: Any) -> None:
+        """Stand in for the release feed read."""
+        ran.append("refresh")
+
+    async def submit(*_: Any, **__: Any) -> str:
+        """Stand in for the checks and rows after the refresh."""
+        ran.append("submit")
+        return "read"
+
+    monkeypatch.setattr(router, "refresh_missing_picks", refresh)
+    monkeypatch.setattr(router, "submit_group", submit)
+    monkeypatch.setattr(router.ModelAdmission, "prime", AsyncMock())
+    session = MagicMock(scalar=AsyncMock(return_value=replayed))
+    arguments: Any = (ALICE, session, *([MagicMock()] * 4), body, None, None)
+    if order:
+        assert await router.create_run_group(*arguments) == "read"
+    else:
+        with pytest.raises(HTTPException, match="cannot run team lineups") as refused:
+            await router.create_run_group(*arguments)
+        assert refused.value.status_code == 409
+    assert ran == order
+
+
+def _candidates(jobs: Sequence[JobSubmission], group: RunGroup) -> Any:
+    """The admission query's rows for these pending jobs."""
+    return MagicMock(
+        tuples=lambda: [
+            (j.job_id, j.harbor_job_config, group.group_id, 3, None, "alice")
+            for j in jobs
+        ]
+    )
+
+
+def _running(jobs: Sequence[JobSubmission], group: RunGroup) -> Any:
+    """The admission query's rows for these running jobs."""
+    return MagicMock(
+        tuples=lambda: [
+            (j.harbor_job_config, None, "ref", group.group_id, None, "alice")
+            for j in jobs
+        ]
+    )
+
+
+async def test_a_cap_of_three_admits_three_and_the_fourth_when_one_ends(
+    grid: Any,
+) -> None:
+    """Each job is one trial, so the tick admits three of 18 and holds 15; with two
+    left running it admits one more."""
+    _, group, jobs = grid
+    session = MagicMock()
+    session.execute = AsyncMock(
+        side_effect=[_running([], group), _candidates(jobs, group)]
+    )
+    first = await run_group_concurrency_for_tick(session)
+    assert first.reservations == {job.job_id: 1 for job in jobs[:3]}
+    assert first.blocked_job_ids == [job.job_id for job in jobs[3:]]
+    session.execute = AsyncMock(
+        side_effect=[_running(jobs[1:3], group), _candidates(jobs[3:], group)]
+    )
+    second = await run_group_concurrency_for_tick(session)
+    assert second.reservations == {jobs[3].job_id: 1}
+
+
+async def test_cancel_stops_queued_slots_and_leaves_started_ones(
+    monkeypatch: pytest.MonkeyPatch, grid: Any
+) -> None:
+    """Fifteen queued jobs are cancelled; the three that started finish and grade."""
+    _, group, jobs = grid
+    started = {job.job_id for job in jobs[:3]}
+    for job in jobs[:3]:
+        job.status = RunStatus.RUNNING
+    monkeypatch.setattr(run_groups, "_has_started", lambda job: job.job_id in started)
+    monkeypatch.setattr(
+        run_groups, "_lock_for_run_end", AsyncMock(return_value=(tuple(jobs), False))
+    )
+    await run_groups.request_group_cancel(Recorder(), group)  # type: ignore[arg-type]
+    assert group.cancel_requested_at is not None
+    assert [job.cancel_requested_at is not None for job in jobs] == [False] * 3 + [
+        True
+    ] * 15
+
+
+async def test_pause_holds_the_group_and_resume_releases_it(
+    monkeypatch: pytest.MonkeyPatch, grid: Any
+) -> None:
+    """Pausing stamps the one row every slot's claim reads and touches no job."""
+    _, group, jobs = grid
+    monkeypatch.setattr(run_groups, "can_read_run_group", lambda *_: True)
+    monkeypatch.setattr(run_groups, "read_run_group", AsyncMock())
+    monkeypatch.setattr(run_groups, "wake_dispatcher_on_commit", MagicMock())
+    session = MagicMock(scalar=AsyncMock(return_value=group), commit=AsyncMock())
+    await run_groups.pause_run_group(session, group.group_id, ALICE)
+    assert group.paused_at is not None
+    assert {job.status for job in jobs} == {RunStatus.PENDING}
+    await run_groups.resume_run_group(session, group.group_id, ALICE)
+    assert group.paused_at is None
+
+
+class RetrySession(Recorder):
+    """A session that also reads back the launch's own rows for one slot's retry."""
+
+    def __init__(self, launch: Recorder, scalars: list[Any]) -> None:
+        """Answer reads from *launch* and single values from *scalars*, in order."""
+        super().__init__()
+        self.launch = launch
+        self.scalar = AsyncMock(side_effect=scalars)
+        self.scalars = AsyncMock(side_effect=self._select)
+
+    async def get(self, kind: type, key: Any) -> Any:
+        """The launch's row of *kind* under *key*, or none."""
+        name = {RunGroupAttemptSlot: "slot_id", JobTeamLineup: "job_id"}.get(kind)
+        rows = self.launch.of(kind) if name else []
+        return next((row for row in rows if getattr(row, name or "") == key), None)
+
+    async def _select(self, statement: Any) -> list[Any]:
+        """The launch's rows the statement's own WHERE values name."""
+        kind = statement.column_descriptions[0]["entity"]
+        wanted = {
+            clause.left.name: clause.right.value
+            for clause in statement.whereclause.get_children()
+            if hasattr(getattr(clause, "right", None), "value")
+        } or {statement.whereclause.left.name: statement.whereclause.right.value}
+        return [
+            row
+            for row in self.launch.of(kind)
+            if all(getattr(row, name) == value for name, value in wanted.items())
+            and getattr(row, "credential_id", True) is not None
+        ]
+
+
+async def _retry(
+    monkeypatch: pytest.MonkeyPatch,
+    grid: Any,
+    slot: Any,
+    *,
+    operator: bool,
+    **patch: Any,
+) -> RetrySession:
+    """Replace *slot*'s failed first job, automatically or as an operator."""
+    launch, group, jobs = grid
+    [link] = [
+        row
+        for row in launch.of(RunGroupAttemptInitialJob)
+        if row.slot_id == slot.slot_id
+    ]
+    [source] = [job for job in jobs if job.job_id == link.job_id]
+    source.status = RunStatus.FAILED
+    group.retry_max_retries, group.retry_spend_ceiling_usd = 1, Decimal("9")
+    current = SimpleNamespace(
+        slot_id=slot.slot_id, job_id=source.job_id, attempt_number=0
+    )
+    now = datetime.now(UTC)
+    schedule = SimpleNamespace(
+        reason=retries.RetryScheduleReason.SCHEDULED, next_attempt_at=now
+    )
+    classification = SimpleNamespace(reason="infrastructure")
+    for name, value in {
+        "_locked_run_group": AsyncMock(return_value=group),
+        "can_read_run_group": lambda *_: True,
+        "_replaceable_execution": lambda *_, **__: True,
+        "_retained_retry_classification": lambda *_: classification,
+        "_operator_retry_classification": lambda *_: classification,
+        "_retained_group_spend": AsyncMock(return_value=Decimal(0)),
+        "decide_retry_schedule": lambda *_, **__: schedule,
+        "_retry_request_digest": lambda **_: "digest",
+        "_is_grader_regrade": lambda *_: False,
+        "reresolve_for_retry": AsyncMock(
+            side_effect=lambda *_, bindings, **__: list(bindings)
+        ),
+        "replacement_images": AsyncMock(return_value=([], {})),
+        "is_raw_judge_credential": lambda *_: False,
+        "retry_organization": AsyncMock(return_value=None),
+        "_execution_read": lambda *_: None,
+        **patch,
+    }.items():
+        monkeypatch.setattr(retries, name, value)
+        if name == "reresolve_for_retry":
+            # Each seat's key is checked by the code both team retries share.
+            monkeypatch.setattr(team_submission, name, value)
+    session = RetrySession(launch, [current, None, source, None, True])
+    await retries._create_run_group_attempt_replacement(
+        session,  # type: ignore[arg-type]
+        slot.slot_id,
+        ALICE,
+        idempotency_key="again",
+        policy=retries.AttemptRetryPolicy(
+            max_retries=1, spend_ceiling_usd=None if operator else Decimal("9")
+        ),
+        now=now,
+        operator_request_id=uuid4() if operator else None,
+        acquire_idempotency_lock=False,
+    )
+    return session
+
+
+def _columns(row: Any, *left_out: str) -> dict[str, Any]:
+    """A row's stored values without the named columns."""
+    return {
+        column.name: getattr(row, column.name)
+        for column in row.__table__.columns
+        if column.name not in left_out
+    }
+
+
+@pytest.mark.parametrize("operator", [False, True], ids=["automatic", "operator"])
+@pytest.mark.parametrize("ordinal", [0, 1, 5])
+async def test_a_retry_runs_its_slots_exact_team_with_fresh_state(
+    monkeypatch: pytest.MonkeyPatch, grid: Any, ordinal: int, operator: bool
+) -> None:
+    """Any target's retry carries the same lineup, seats, seat keys and judge onto a
+    new pending job with nothing of the failed one's state."""
+    launch, _, jobs = grid
+    slot = next(
+        s for s in launch.of(RunGroupAttemptSlot) if s.target_ordinal == ordinal
+    )
+    session = await _retry(monkeypatch, grid, slot, operator=operator)
+    [new] = session.of(JobSubmission)
+    source = next(j for j in jobs if j.status is RunStatus.FAILED)
+    assert new.job_id != source.job_id
+    assert new.status is RunStatus.PENDING
+    assert (new.external_ref, new.terminal_status, new.last_error) == (None,) * 3
+    assert new.harbor_job_config["agents"] == [{"name": "team-harness"}]
+    assert [(e.name, e.value) for e in new.env] == [
+        ("REWARDKIT_JUDGE", "anthropic/judge")
+    ]
+    assert [(c.role, c.credential_id) for c in new.credentials] == [
+        (CredentialRole.JUDGE, JUDGE_KEY)
+    ]
+    for kind in (JobTeamLineup, JobTeamSeat, JobSeatCredential):
+        before = [
+            _columns(r, "job_id") for r in launch.of(kind) if r.job_id == source.job_id
+        ]
+        after = session.of(kind)
+        assert {row.job_id for row in after} <= {new.job_id}
+        assert sorted(map(repr, before)) == sorted(
+            repr(_columns(row, "job_id")) for row in after
+        )
+    [lineup] = session.of(JobTeamLineup)
+    [target] = [t for t in launch.of(RunGroupTarget) if t.ordinal == ordinal]
+    assert lineup.lineup_digest == target.lineup_digest
+
+
+@pytest.mark.parametrize(
+    "error, message",
+    [
+        (CredentialNotFound("gone"), "seat 'lead': the original credential is unavail"),
+        (CredentialUnusable("agent credential is expired"), "seat 'lead': agent cred"),
+    ],
+)
+async def test_a_retry_names_the_seat_whose_key_is_gone(
+    monkeypatch: pytest.MonkeyPatch, grid: Any, error: Exception, message: str
+) -> None:
+    """A deleted or expired seat key refuses the retry; the seat never runs without
+    the key it launched on."""
+    launch, _, _ = grid
+    slot = launch.of(RunGroupAttemptSlot)[0]
+
+    async def reresolve(*_: Any, bindings: Any, **__: Any) -> Any:
+        """Fail for the lead's key only."""
+        if any(key == LEAD_KEY for _, key in bindings):
+            raise error
+        return list(bindings)
+
+    with pytest.raises(retries.RunGroupCredentialRefused, match=message):
+        await _retry(
+            monkeypatch, grid, slot, operator=False, reresolve_for_retry=reresolve
+        )
+
+
+async def test_only_the_submitter_runs_a_team_with_seat_keys_again(grid: Any) -> None:
+    """Run again reuses the named seat keys, so another reader is refused."""
+    _, group, _ = grid
+    group.judge_credential_id = None
+    bob: Any = SimpleNamespace(user_id="bob")
+    with pytest.raises(run_groups.RunGroupForbidden, match="stored credentials"):
+        retries.stored_launch_runs(group, [group], bob)
+    [run] = retries.stored_launch_runs(group, [group], ALICE)
+    assert run.team_lineup == _body(GRID).run.team_lineup
+    assert set(run.seat_credential_ids) == {LEAD_KEY, WORKER_KEY}
+
+
+async def test_a_void_rerun_finds_a_team_slot_of_any_target(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A one-agent job's trial fills its own slot when that slot's target is not the
+    first, and a job listing every target still matches by position."""
+    monkeypatch.setattr(retries, "rerunnable_trial", lambda _: True)
+    monkeypatch.setattr(retries, "authoritative_trial", lambda _: True)
+    team, matrix = UUID(int=31), UUID(int=32)
+    entries = [{"name": "codex", "model_name": m} for m in ("a", "b")]
+    session = MagicMock()
+    session.execute = AsyncMock(
+        side_effect=[
+            [("team-slot", 0, 3, team), ("b-slot", 0, 1, matrix)],
+            [
+                (team, {"agents": [{"name": "team-harness"}]}),
+                (matrix, {"agents": entries}),
+            ],
+            [
+                ("team-trial", team, {"name": "team-harness"}),
+                ("b-trial", matrix, entries[1]),
+            ],
+        ]
+    )
+    group: Any = SimpleNamespace(group_id=uuid4(), cancel_requested_at=None)
+    assert await retries._void_rerun_pairs(session, group) == {
+        "team-slot": "team-trial",
+        "b-slot": "b-trial",
+    }
+
+
+def test_only_a_team_launch_reads_a_team_job(grid: Any) -> None:
+    """Round completion and campaigns skip a job this refuses, so a team job must
+    stay refused for them."""
+    _, _, jobs = grid
+    with pytest.raises(RunGroupRefused, match="resolved without a model"):
+        execution_snapshot(jobs[0])
+    assert execution_snapshot(jobs[0], team=True).targets == (("team-harness", None),)
+
+
+def test_a_team_changes_only_its_own_intent() -> None:
+    """Two lineups are two intents, and a launch that names no team hashes as one
+    that never had the fields."""
+    assert request_intent_digest(_body(GRID)) != request_intent_digest(
+        _body({"authored": True})
+    )
+    single = _body(GRID)
+    single.run = RunGroupLaunchRequest.model_validate(
+        {"agents": ["nop"], "sandbox": {"provider": "docker"}}
+    )
+    intent = run_groups._canonical_run_intent(single)["run"]
+    assert not {"team_lineup", "profile_credentials"} & set(intent)
+
+
+async def test_no_row_holds_a_key_or_a_prompt_outside_the_team(grid: Any) -> None:
+    """The launch record and job config name lineups and credential ids only."""
+    _, group, jobs = grid
+    text = json.dumps([group.launch_request, jobs[0].harbor_job_config])
+    assert "claude --model" not in text
+    assert str(LEAD_KEY) not in json.dumps(jobs[0].harbor_job_config)
+
+
+def _context(**services: Any) -> team_submission.TeamLaunch:
+    """A launch by Alice, who may not spend the owner's keys."""
+    settings = SimpleNamespace(
+        cheaperinference_byok_enabled=False, is_local_environment=False
+    )
+    admission = AsyncMock(return_value={})
+    admission.select = AsyncMock(return_value={})
+    return team_submission.TeamLaunch(
+        Recorder(),  # type: ignore[arg-type]
+        ALICE,
+        SimpleNamespace(  # type: ignore[arg-type]
+            settings=settings,
+            storage=MagicMock(),
+            gateway_route_lifecycle=None,
+            **services,
+        ),
+        SimpleNamespace(  # type: ignore[arg-type]
+            credential_model_catalogs=[],
+            job_estimated_tokens_per_trial=1_000_000,
+            job_blended_usd_per_million_tokens=2.0,
+        ),
+        MagicMock(provider_for_harness=lambda _name: None),
+        MagicMock(),
+        admission,
+    )
+
+
+async def test_a_kept_command_takes_only_a_key_its_cli_can_use(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Harbor knows codex, so its key must fit it; it does not know claude, so that
+    key must only be Alice's and live. A refusal names the seat."""
+    context = _context()
+    usable = AsyncMock()
+    monkeypatch.setattr(team_submission, "assert_usable_for_run", usable)
+    # What Harbor's roster answers for these two names; loading it takes seconds.
+    monkeypatch.setattr(
+        team_submission,
+        "credential_requirements_for_agents",
+        lambda agents: [None if name == "claude" else MagicMock() for name in agents],
+    )
+    keys = {"lead": str(LEAD_KEY), "worker-1": str(WORKER_KEY)}
+    run = _body({"authored": True}, profile_credentials=keys).run
+    targets, _ = team_submission.plan_lineups(TEAM, run, {})
+    await context.admit(run, targets)
+    assert usable.await_args.kwargs == {"credential_id": LEAD_KEY, "user_id": "alice"}
+    [checked] = context.admission.select.await_args_list  # type: ignore[attr-defined]
+    assert checked.kwargs == {
+        "user_id": "alice",
+        "agents": ["codex"],
+        "agent_credential_id": WORKER_KEY,
+    }
+    context.admission.select.side_effect = CredentialUnusable("cannot run codex")  # type: ignore[attr-defined]
+    with pytest.raises(RunGroupRefused, match="seat 'worker-1': cannot run codex"):
+        await context.admit(run, targets)
+
+
+@pytest.mark.parametrize(
+    "lifecycle, message",
+    [(None, "gateway is not configured"), (MagicMock(), "the owner's own")],
+)
+async def test_a_gateway_seat_never_spends_the_owners_keys(
+    monkeypatch: pytest.MonkeyPatch, lifecycle: Any, message: str
+) -> None:
+    """A platform-gateway seat with no key of its own is the owner's to launch."""
+    context = _context()
+    context.services.gateway_route_lifecycle = lifecycle
+    intent = SimpleNamespace(
+        plan=SimpleNamespace(gateway_model="openrouter/m"), deployment_alias=None
+    )
+    monkeypatch.setattr(
+        team_submission, "_platform_gateway_intent", lambda *_, **__: intent
+    )
+    seat = {"harness": "codex", "provider_model_id": "m", "gateway": "litellm"}
+    run = _body({"seats": {"lead": seat}}).run
+    targets, _ = team_submission.plan_lineups(TEAM, run, {})
+    with pytest.raises(RunGroupRefused, match=f"seat 'lead': .*{message}"):
+        await context.admit(run, targets)
+
+
+async def test_a_launch_writes_each_slots_priced_pending_job(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The whole path from the stored task.toml: every job is one trial of three
+    model-backed seats, held as its lane asks, with the judge it was launched with."""
+    context = _context()
+    scripted = TEAM + b'\n[[metadata.team.members]]\nname = "bot"\ncli = "script"\n'
+    prepared = _tasks(monkeypatch, scripted)
+    ran: Any = prepared.tasks[0].ran
+    ran.digest, ran.task_id = "sha256:" + "b" * 64, UUID(int=0)
+    monkeypatch.setattr(team_submission, "require_judge_key", MagicMock())
+    context.admission.select.return_value = {  # type: ignore[attr-defined]
+        CredentialRole.JUDGE: SimpleNamespace(credential_id=JUDGE_KEY)
+    }
+    launch = _body(GRID, n_attempts=2, judge_credential_id=str(JUDGE_KEY)).run
+    jobs, targets = await team_submission.submit_team_jobs(
+        context,
+        launch,
+        prepared,
+        {},
+        [team_submission.ChildSandbox("gcpbatch", {}, preflight_pending=True)],
+        {ran.archive_digest: None},  # type: ignore[dict-item]
+        None,
+    )
+    assert (len(jobs), len(targets)) == (12, 6)
+    assert {job.estimated_usd for job in jobs} == {6.0}
+    assert {job.wait_reason for job in jobs} == {"sandbox_preflight"}
+    assert {job.harbor_job_config["n_attempts"] for job in jobs} == {1}
+    assert all(job.credentials[0].credential_id == JUDGE_KEY for job in jobs)
+    session: Any = context.session
+    assert {row.n_seats for row in session.of(JobTeamLineup)} == {4}
+    assert len(session.of(JobTeamSeat)) == 48
+
+
+async def test_a_judge_on_the_platform_gateway_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Such a judge rides its run's agent route, which a team job does not have."""
+    selector = "openai/cheaperinference/m"
+    monkeypatch.setattr(
+        team_submission,
+        "launch_judge_env",
+        lambda *_, **__: {"REWARDKIT_JUDGE": selector},
+    )
+    context = _context()
+    with pytest.raises(jobs_service.JobSubmissionRefused, match="gateway"):
+        await team_submission.submit_team_jobs(
+            context,
+            _body({"authored": True}).run,
+            _tasks(monkeypatch, TEAM),
+            {},
+            [team_submission.ChildSandbox("gcpbatch", {})],
+            {},
+            None,
+        )
+    session: Any = context.session
+    assert session.rows == []
+
+
+async def test_a_platform_gateway_seat_counts_as_owner_spend() -> None:
+    """A retry of a team on the platform's keys is the owner's to press, while one on
+    a self-hosted model is not."""
+
+    async def spends(*models: str) -> bool:
+        """Whether a group whose keyless gateway seats run *models* spends them."""
+        session: Any = SimpleNamespace(
+            execute=AsyncMock(return_value=[]), scalars=AsyncMock(return_value=models)
+        )
+        return await group_spends_owner_keys(session, uuid4())
+
+    assert await spends("openrouter/m") is True
+    assert await spends() is False
+
+
+async def test_a_target_read_lists_its_seats_without_keys_or_commands(
+    monkeypatch: pytest.MonkeyPatch, grid: Any
+) -> None:
+    """The read gives each target its digest and seats in order, and nothing of the
+    command, prompt or credential behind them."""
+    launch, group, jobs = grid
+    group.created_at, group.reopened_at = datetime.now(UTC), None
+    rows = [
+        SimpleNamespace(
+            group_id=group.group_id,
+            target_ordinal=row.ordinal,
+            harness=row.harness,
+            model_name=row.model_name,
+            harness_version=None,
+            lineup_digest=row.lineup_digest,
+            job_id=jobs[row.ordinal * 3].job_id,
+            harbor_job_config=jobs[row.ordinal * 3].harbor_job_config,
+            credential_source=None,
+        )
+        for row in launch.of(RunGroupTarget)
+    ]
+    _patch_calc_helpers(monkeypatch)
+    results = [_Result(rows), *(_Result([]) for _ in range(6))]
+    session = AsyncMock(execute=AsyncMock(side_effect=results))
+    session.scalars = AsyncMock(
+        side_effect=[launch.of(RunGroupTeamTargetSeat), *([[]] * 6)]
+    )
+    [read] = await run_groups._calculated_reads(session, (group,), principal=ALICE)
+    assert [t.lineup_digest for t in read.targets] == [r.lineup_digest for r in rows]
+    assert [seat.seat_name for seat in read.targets[3].seat_summary] == [
+        "lead",
+        "worker-1",
+        "worker-2",
+    ]
+    text = read.model_dump_json()
+    assert "claude --model" not in text and str(LEAD_KEY) not in text

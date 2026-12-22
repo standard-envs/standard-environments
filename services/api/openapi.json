@@ -1774,6 +1774,21 @@
         "title": "AnalysisTarget",
         "type": "string"
       },
+      "AnalyzeBoardPendingRead": {
+        "description": "A public selection's shared answer is owed: an ask or a waiting outcome.",
+        "properties": {
+          "kind": {
+            "const": "pending",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "AnalyzeBoardPendingRead",
+        "type": "object"
+      },
       "AnalyzeBoardRead": {
         "description": "A group's or model setup's stored Analyze board and a group's judge pairing; its\ndocuments are keyed by the metric registry, so they stay open mappings.",
         "properties": {
@@ -1999,6 +2014,18 @@
             "minLength": 1,
             "title": "Label",
             "type": "string"
+          },
+          "workflow_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workflow Id"
           }
         },
         "required": [
@@ -2108,6 +2135,18 @@
           "starts_with": {
             "title": "Starts With",
             "type": "string"
+          },
+          "workflow_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workflow Id"
           }
         },
         "required": [
@@ -2900,6 +2939,112 @@
           "offset"
         ],
         "title": "AuthoringTreeRead",
+        "type": "object"
+      },
+      "Axis": {
+        "additionalProperties": false,
+        "description": "One choice shared by all seats on this grid axis.",
+        "properties": {
+          "choices": {
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Choices",
+            "type": "array"
+          },
+          "seats": {
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Seats",
+            "type": "array"
+          }
+        },
+        "required": [
+          "seats",
+          "choices"
+        ],
+        "title": "Axis",
+        "type": "object"
+      },
+      "BatchReceipt": {
+        "description": "What the server holds for the session after a batch.",
+        "properties": {
+          "last_batch": {
+            "title": "Last Batch",
+            "type": "integer"
+          },
+          "last_step_id": {
+            "title": "Last Step Id",
+            "type": "integer"
+          },
+          "run_id": {
+            "format": "uuid",
+            "title": "Run Id",
+            "type": "string"
+          },
+          "session_id": {
+            "format": "uuid",
+            "title": "Session Id",
+            "type": "string"
+          },
+          "stored": {
+            "title": "Stored",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "run_id",
+          "session_id",
+          "stored",
+          "last_batch",
+          "last_step_id"
+        ],
+        "title": "BatchReceipt",
+        "type": "object"
+      },
+      "BatchRefusal": {
+        "description": "Why a batch does not follow, and the counters to resume from.",
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "last_batch": {
+            "title": "Last Batch",
+            "type": "integer"
+          },
+          "last_step_id": {
+            "title": "Last Step Id",
+            "type": "integer"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "last_batch",
+          "last_step_id"
+        ],
+        "title": "BatchRefusal",
+        "type": "object"
+      },
+      "BatchRefusalRead": {
+        "description": "The 409 body of a batch that leaves a gap.",
+        "properties": {
+          "detail": {
+            "$ref": "#/components/schemas/BatchRefusal"
+          }
+        },
+        "required": [
+          "detail"
+        ],
+        "title": "BatchRefusalRead",
         "type": "object"
       },
       "BehindForkPage": {
@@ -6900,6 +7045,45 @@
         "title": "ComputePartRead",
         "type": "object"
       },
+      "ComputePreview": {
+        "description": "One trial's machine and its per-task peak concurrent footprint.",
+        "properties": {
+          "machine_type": {
+            "title": "Machine Type",
+            "type": "string"
+          },
+          "memory_mib": {
+            "title": "Memory Mib",
+            "type": "integer"
+          },
+          "peak_memory_mib": {
+            "title": "Peak Memory Mib",
+            "type": "integer"
+          },
+          "peak_vcpus": {
+            "title": "Peak Vcpus",
+            "type": "integer"
+          },
+          "peak_vms": {
+            "title": "Peak Vms",
+            "type": "integer"
+          },
+          "vcpus": {
+            "title": "Vcpus",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "machine_type",
+          "vcpus",
+          "memory_mib",
+          "peak_vms",
+          "peak_vcpus",
+          "peak_memory_mib"
+        ],
+        "title": "ComputePreview",
+        "type": "object"
+      },
       "ComputeTotalsRead": {
         "description": "Summed numbers for a group of attempts, each beside its price at the markup,\nwith how many attempts lack each number and what accounts are charged for them.",
         "properties": {
@@ -9983,6 +10167,35 @@
             "title": "Requested By",
             "type": "string"
           },
+          "resume_of": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resume Of"
+          },
+          "retry_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retry At"
+          },
+          "retry_attempt": {
+            "default": 0,
+            "title": "Retry Attempt",
+            "type": "integer"
+          },
           "run_id": {
             "format": "uuid",
             "title": "Run Id",
@@ -10040,6 +10253,16 @@
               }
             ],
             "title": "Unique Bytes"
+          },
+          "upload_progress": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UploadProgressRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "upload_seconds": {
             "anyOf": [
@@ -11786,6 +12009,27 @@
           "schema_digest"
         ],
         "title": "DraftWorkspaceRead",
+        "type": "object"
+      },
+      "EndReceipt": {
+        "description": "When the named run or session ended.",
+        "properties": {
+          "ended_at": {
+            "format": "date-time",
+            "title": "Ended At",
+            "type": "string"
+          },
+          "run_id": {
+            "format": "uuid",
+            "title": "Run Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "ended_at"
+        ],
+        "title": "EndReceipt",
         "type": "object"
       },
       "EndpointAccess": {
@@ -15137,6 +15381,28 @@
         "title": "HistoryCollection",
         "type": "object"
       },
+      "HistoryImportRead": {
+        "description": "Trial counts from one private history upload.",
+        "properties": {
+          "created": {
+            "title": "Created",
+            "type": "boolean"
+          },
+          "history_summary": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "History Summary",
+            "type": "object"
+          }
+        },
+        "required": [
+          "history_summary",
+          "created"
+        ],
+        "title": "HistoryImportRead",
+        "type": "object"
+      },
       "HistoryRevision": {
         "description": "An immutable, operator-visible historical snapshot.",
         "properties": {
@@ -15640,6 +15906,220 @@
           "outcome"
         ],
         "title": "HumanReviewSave",
+        "type": "object"
+      },
+      "ImportedRunLabel": {
+        "enum": [
+          "control",
+          "partial",
+          "regrade",
+          "ungraded"
+        ],
+        "type": "string"
+      },
+      "ImportedRunRead": {
+        "description": "What an imported attempt's own record says, beside its run row's facts.",
+        "properties": {
+          "available": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Available"
+          },
+          "comparison": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Comparison"
+          },
+          "earned": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Earned"
+          },
+          "executed": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Executed"
+          },
+          "grader": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grader"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImportedRunLabel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "models": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Models",
+            "type": "array"
+          },
+          "source_trial_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Trial Id"
+          },
+          "trial_id": {
+            "format": "uuid",
+            "title": "Trial Id",
+            "type": "string"
+          },
+          "unpriced": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unpriced"
+          },
+          "usage_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Usage Usd"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "required": [
+          "trial_id"
+        ],
+        "title": "ImportedRunRead",
+        "type": "object"
+      },
+      "ImportedSeatRead": {
+        "description": "One seat of an imported team, as the import recorded it.",
+        "properties": {
+          "cli": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cli"
+          },
+          "effort": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effort"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "reasoning_effort": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reasoning Effort"
+          },
+          "role": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Role"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "title": "ImportedSeatRead",
         "type": "object"
       },
       "ImprovementIssueRead": {
@@ -16738,6 +17218,14 @@
             "title": "N Attempts",
             "type": "integer"
           },
+          "profile_credentials": {
+            "additionalProperties": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Profile Credentials",
+            "type": "object"
+          },
           "sandbox": {
             "anyOf": [
               {
@@ -16791,6 +17279,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/TeamLaunchConfig"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "team_lineup": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LineupChoices"
               },
               {
                 "type": "null"
@@ -18161,6 +18659,70 @@
         "title": "LeaderboardRoundUsage",
         "type": "object"
       },
+      "LineupChoices": {
+        "additionalProperties": false,
+        "description": "The CLI can also compare explicit configurations or linked groups.",
+        "properties": {
+          "authored": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Authored"
+          },
+          "axes": {
+            "items": {
+              "$ref": "#/components/schemas/Axis"
+            },
+            "title": "Axes",
+            "type": "array"
+          },
+          "mixed": {
+            "items": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "title": "Mixed",
+            "type": "array"
+          },
+          "profiles": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/Profile"
+            },
+            "title": "Profiles",
+            "type": "object"
+          },
+          "seats": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/SeatCredential"
+                },
+                {
+                  "$ref": "#/components/schemas/SeatTarget"
+                }
+              ]
+            },
+            "title": "Seats",
+            "type": "object"
+          },
+          "uniform": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Uniform",
+            "type": "array"
+          }
+        },
+        "title": "LineupChoices",
+        "type": "object"
+      },
       "MatchedBenchmarkRead": {
         "description": "The caller's live benchmark holding exactly the asked versions, or none.",
         "properties": {
@@ -18716,6 +19278,21 @@
             },
             "title": "Projections",
             "type": "object"
+          },
+          "sample_order": {
+            "anyOf": [
+              {
+                "items": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sample Order"
           },
           "tasks": {
             "additionalProperties": {
@@ -20754,6 +21331,16 @@
       "PlannedTask": {
         "description": "Use decimal strings because a grid can exceed JavaScript's safe integers.",
         "properties": {
+          "compute": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ComputePreview"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "experiment": {
             "title": "Experiment",
             "type": "string"
@@ -20768,6 +21355,16 @@
             },
             "title": "Members",
             "type": "array"
+          },
+          "pricing": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PricingPreview"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "trials": {
             "title": "Trials",
@@ -21830,6 +22427,102 @@
         "title": "PostReviewOut",
         "type": "object"
       },
+      "PricePreview": {
+        "description": "Observed input and output token rates for one named participant.",
+        "properties": {
+          "input_usd_per_million": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input Usd Per Million"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "observed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observed At"
+          },
+          "output_usd_per_million": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output Usd Per Million"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "PricePreview",
+        "type": "object"
+      },
+      "PricingPreview": {
+        "description": "Seat pricing availability and the separately selected judge.",
+        "properties": {
+          "judge": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PricePreview"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "priced_seats": {
+            "title": "Priced Seats",
+            "type": "integer"
+          },
+          "seats": {
+            "items": {
+              "$ref": "#/components/schemas/PricePreview"
+            },
+            "title": "Seats",
+            "type": "array"
+          },
+          "unpriced_seats": {
+            "title": "Unpriced Seats",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "seats",
+          "priced_seats",
+          "unpriced_seats"
+        ],
+        "title": "PricingPreview",
+        "type": "object"
+      },
       "Principal": {
         "description": "The authenticated caller.\n\nThis is the only identity object application code sees. It carries no\nprovider detail -- a route that branches on how the user authenticated is\na route that will need rewriting when the provider changes.",
         "properties": {
@@ -21923,6 +22616,43 @@
           "expected_revision_id"
         ],
         "title": "PrivateVersionCreate",
+        "type": "object"
+      },
+      "Profile": {
+        "additionalProperties": false,
+        "description": "Reuse a CLI and command with optional model and effort changes.",
+        "properties": {
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "reasoning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reasoning"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source"
+        ],
+        "title": "Profile",
         "type": "object"
       },
       "ProfileRead": {
@@ -23503,6 +24233,58 @@
         "title": "QaEvidenceFilter",
         "type": "object"
       },
+      "QaEvidenceFrozenSelection": {
+        "additionalProperties": false,
+        "description": "Exact frozen run, job, trial and task identities within run capacity.",
+        "properties": {
+          "group_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Group Ids",
+            "type": "array"
+          },
+          "selected_jobs": {
+            "additionalProperties": {
+              "items": {
+                "format": "uuid",
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "propertyNames": {
+              "format": "uuid"
+            },
+            "title": "Selected Jobs",
+            "type": "object"
+          },
+          "task_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Task Ids",
+            "type": "array"
+          },
+          "trial_ids": {
+            "items": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Trial Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "group_ids",
+          "selected_jobs",
+          "trial_ids",
+          "task_ids"
+        ],
+        "title": "QaEvidenceFrozenSelection",
+        "type": "object"
+      },
       "QaEvidenceGroup": {
         "additionalProperties": false,
         "description": "A saved comparison and indices into the shared execution inventory.",
@@ -23550,6 +24332,121 @@
         "title": "QaEvidenceGroup",
         "type": "object"
       },
+      "QaEvidenceGroupMeta": {
+        "additionalProperties": false,
+        "description": "Metadata for one selectable comparison group, without execution inventory.",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "parts": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/QaEvidencePartMeta"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parts"
+          },
+          "unavailable": {
+            "title": "Unavailable",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "unavailable"
+        ],
+        "title": "QaEvidenceGroupMeta",
+        "type": "object"
+      },
+      "QaEvidenceGroups": {
+        "additionalProperties": false,
+        "description": "Stage 1 group catalog for owner/admin benchmark Task QA evidence selection.",
+        "properties": {
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/QaEvidenceGroupMeta"
+            },
+            "title": "Groups",
+            "type": "array"
+          },
+          "max_selected_runs": {
+            "default": 100,
+            "title": "Max Selected Runs",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "groups"
+        ],
+        "title": "QaEvidenceGroups",
+        "type": "object"
+      },
+      "QaEvidenceModelChoice": {
+        "additionalProperties": false,
+        "description": "One distinct model identity observed in the selected comparison group.",
+        "properties": {
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          },
+          "model_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Name"
+          },
+          "model_provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Provider"
+          },
+          "reasoning_effort": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reasoning Effort"
+          }
+        },
+        "required": [
+          "key",
+          "model"
+        ],
+        "title": "QaEvidenceModelChoice",
+        "type": "object"
+      },
       "QaEvidencePart": {
         "additionalProperties": false,
         "description": "One saved model group within the Model groups choice.",
@@ -23576,6 +24473,254 @@
           "choices"
         ],
         "title": "QaEvidencePart",
+        "type": "object"
+      },
+      "QaEvidencePartMeta": {
+        "additionalProperties": false,
+        "description": "One saved model group entry inside the Model groups catalog choice.",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "QaEvidencePartMeta",
+        "type": "object"
+      },
+      "QaEvidenceRunChoice": {
+        "additionalProperties": false,
+        "description": "One matching run in newest-first order with its 1-based display index.",
+        "properties": {
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "index": {
+            "title": "Index",
+            "type": "integer"
+          },
+          "run_id": {
+            "format": "uuid",
+            "title": "Run Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "created_at",
+          "index"
+        ],
+        "title": "QaEvidenceRunChoice",
+        "type": "object"
+      },
+      "QaEvidenceSelection": {
+        "additionalProperties": false,
+        "description": "Stage 2 scoped facets, counts, digest and bounded selection for one group.",
+        "properties": {
+          "harnesses": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Harnesses",
+            "type": "array"
+          },
+          "job_count": {
+            "title": "Job Count",
+            "type": "integer"
+          },
+          "max_selected_runs": {
+            "default": 100,
+            "title": "Max Selected Runs",
+            "type": "integer"
+          },
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/QaEvidenceModelChoice"
+            },
+            "title": "Models",
+            "type": "array"
+          },
+          "oversized": {
+            "title": "Oversized",
+            "type": "boolean"
+          },
+          "parts": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/QaEvidencePartMeta"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parts"
+          },
+          "run_count": {
+            "title": "Run Count",
+            "type": "integer"
+          },
+          "runs": {
+            "items": {
+              "$ref": "#/components/schemas/QaEvidenceRunChoice"
+            },
+            "title": "Runs",
+            "type": "array"
+          },
+          "runs_next_offset": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Runs Next Offset"
+          },
+          "runs_total": {
+            "title": "Runs Total",
+            "type": "integer"
+          },
+          "selected_run": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QaEvidenceRunChoice"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "selection": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/QaEvidenceFrozenSelection"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "selection_digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selection Digest"
+          },
+          "task_count": {
+            "title": "Task Count",
+            "type": "integer"
+          },
+          "tasks": {
+            "items": {
+              "$ref": "#/components/schemas/QaEvidenceTaskChoice"
+            },
+            "title": "Tasks",
+            "type": "array"
+          },
+          "trial_count": {
+            "title": "Trial Count",
+            "type": "integer"
+          },
+          "unavailable": {
+            "title": "Unavailable",
+            "type": "boolean"
+          },
+          "versions": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Versions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "unavailable",
+          "models",
+          "tasks",
+          "harnesses",
+          "versions",
+          "runs",
+          "runs_total",
+          "run_count",
+          "task_count",
+          "job_count",
+          "trial_count",
+          "oversized"
+        ],
+        "title": "QaEvidenceSelection",
+        "type": "object"
+      },
+      "QaEvidenceSelectionRequest": {
+        "additionalProperties": false,
+        "description": "Stage 2 read-only preview request for one comparison group and filter.",
+        "properties": {
+          "filter": {
+            "$ref": "#/components/schemas/QaEvidenceFilter"
+          },
+          "include_selection": {
+            "default": true,
+            "title": "Include Selection",
+            "type": "boolean"
+          },
+          "run_offset": {
+            "default": 0,
+            "minimum": 0.0,
+            "title": "Run Offset",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "filter"
+        ],
+        "title": "QaEvidenceSelectionRequest",
+        "type": "object"
+      },
+      "QaEvidenceTaskChoice": {
+        "additionalProperties": false,
+        "description": "One distinct task observed in the selected comparison group.",
+        "properties": {
+          "task_id": {
+            "format": "uuid",
+            "title": "Task Id",
+            "type": "string"
+          },
+          "task_name": {
+            "title": "Task Name",
+            "type": "string"
+          },
+          "task_org": {
+            "title": "Task Org",
+            "type": "string"
+          },
+          "task_version": {
+            "title": "Task Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "task_id",
+          "task_org",
+          "task_name",
+          "task_version"
+        ],
+        "title": "QaEvidenceTaskChoice",
         "type": "object"
       },
       "QaFeedback": {
@@ -24257,6 +25402,20 @@
       "RepoImportTaskRead": {
         "description": "One task folder of an import and the private version it became.",
         "properties": {
+          "history_summary": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "History Summary"
+          },
           "path": {
             "title": "Path",
             "type": "string"
@@ -25682,7 +26841,7 @@
         "type": "string"
       },
       "RunConfigurationTotalRead": {
-        "description": "One task version's configuration totalled over every run the viewer may see,\nkeyed by the public digest the page's run rows carry.",
+        "description": "One task version's configuration totalled over every run the viewer may see,\nkeyed by the public digest or import `comparison` the page's run rows carry.",
         "properties": {
           "best_reward": {
             "anyOf": [
@@ -25768,6 +26927,48 @@
           }
         },
         "title": "RunContinuationRead",
+        "type": "object"
+      },
+      "RunEnd": {
+        "additionalProperties": false,
+        "description": "The run to end, or with a CLI and session only that session of it.",
+        "properties": {
+          "cli": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cli"
+          },
+          "lane": {
+            "default": "default",
+            "title": "Lane",
+            "type": "string"
+          },
+          "run": {
+            "title": "Run",
+            "type": "string"
+          },
+          "session": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session"
+          }
+        },
+        "required": [
+          "run"
+        ],
+        "title": "RunEnd",
         "type": "object"
       },
       "RunGroupAdditionalGradingRead": {
@@ -26759,6 +27960,11 @@
             "default": false,
             "title": "Sizes Boot Disk",
             "type": "boolean"
+          },
+          "supports_team_harness": {
+            "default": false,
+            "title": "Supports Team Harness",
+            "type": "boolean"
           }
         },
         "required": [
@@ -26948,6 +28154,14 @@
             "title": "N Attempts",
             "type": "integer"
           },
+          "profile_credentials": {
+            "additionalProperties": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Profile Credentials",
+            "type": "object"
+          },
           "sandbox": {
             "$ref": "#/components/schemas/SandboxSelection"
           },
@@ -26988,6 +28202,16 @@
             },
             "title": "Task Drafts",
             "type": "object"
+          },
+          "team_lineup": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LineupChoices"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "use_active_skill": {
             "default": false,
@@ -27162,6 +28386,14 @@
             "title": "N Attempts",
             "type": "integer"
           },
+          "profile_credentials": {
+            "additionalProperties": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Profile Credentials",
+            "type": "object"
+          },
           "sandbox": {
             "$ref": "#/components/schemas/SandboxSelection"
           },
@@ -27202,6 +28434,16 @@
             },
             "title": "Task Drafts",
             "type": "object"
+          },
+          "team_lineup": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LineupChoices"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "use_active_skill": {
             "default": false,
@@ -28117,6 +29359,85 @@
         "title": "RunGroupResultRecoveryRead",
         "type": "object"
       },
+      "RunGroupSeatRead": {
+        "description": "One seat of a team target, without its command, prompt or credential.",
+        "properties": {
+          "cli": {
+            "title": "Cli",
+            "type": "string"
+          },
+          "gateway": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gateway"
+          },
+          "harness_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Harness Version"
+          },
+          "is_scripted": {
+            "default": false,
+            "title": "Is Scripted",
+            "type": "boolean"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "reasoning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reasoning"
+          },
+          "role": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Role"
+          },
+          "seat_name": {
+            "title": "Seat Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "seat_name",
+          "cli"
+        ],
+        "title": "RunGroupSeatRead",
+        "type": "object"
+      },
       "RunGroupStockoutMarkRead": {
         "description": "One zone's mark: the last time a reservation there found no stock.",
         "properties": {
@@ -28360,6 +29681,17 @@
               }
             ]
           },
+          "lineup_digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lineup Digest"
+          },
           "model_name": {
             "anyOf": [
               {
@@ -28392,6 +29724,13 @@
               }
             ],
             "title": "Reasoning Effort"
+          },
+          "seat_summary": {
+            "items": {
+              "$ref": "#/components/schemas/RunGroupSeatRead"
+            },
+            "title": "Seat Summary",
+            "type": "array"
           }
         },
         "required": [
@@ -28887,6 +30226,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/HumanPreferenceRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "imported": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImportedRunRead"
               },
               {
                 "type": "null"
@@ -29532,6 +30881,16 @@
               }
             ],
             "title": "Finished At"
+          },
+          "imported": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImportedRunRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "model": {
             "anyOf": [
@@ -34049,6 +35408,22 @@
             ],
             "title": "Exception Type"
           },
+          "failure_class": {
+            "anyOf": [
+              {
+                "enum": [
+                  "agent",
+                  "grader",
+                  "system"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure Class"
+          },
           "finished_at": {
             "anyOf": [
               {
@@ -34060,6 +35435,34 @@
               }
             ],
             "title": "Finished At"
+          },
+          "grade_status": {
+            "anyOf": [
+              {
+                "enum": [
+                  "complete",
+                  "incomplete",
+                  "withheld",
+                  "errored"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grade Status"
+          },
+          "grader_task_digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grader Task Digest"
           },
           "grading_judge_switchable": {
             "default": true,
@@ -34144,6 +35547,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/HumanPreferenceRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "imported": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TrialImportedRead"
               },
               {
                 "type": "null"
@@ -34364,6 +35777,17 @@
             "title": "Rewards",
             "type": "array"
           },
+          "rubric_revision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rubric Revision"
+          },
           "score_reason": {
             "anyOf": [
               {
@@ -34461,6 +35885,13 @@
               }
             ],
             "title": "Task Version"
+          },
+          "team_members": {
+            "items": {
+              "$ref": "#/components/schemas/TrialTeamMemberRead"
+            },
+            "title": "Team Members",
+            "type": "array"
           },
           "trial_id": {
             "format": "uuid",
@@ -34893,6 +36324,156 @@
           "trial_id"
         ],
         "title": "TrialHumanReviewRead",
+        "type": "object"
+      },
+      "TrialImportedRead": {
+        "description": "An import's run facts plus the revision and roster its trial page shows.",
+        "properties": {
+          "available": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Available"
+          },
+          "comparison": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Comparison"
+          },
+          "earned": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Earned"
+          },
+          "executed": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Executed"
+          },
+          "grader": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Grader"
+          },
+          "label": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImportedRunLabel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "models": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Models",
+            "type": "array"
+          },
+          "revision": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Revision"
+          },
+          "seats": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ImportedSeatRead"
+            },
+            "title": "Seats",
+            "type": "object"
+          },
+          "source_trial_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Trial Id"
+          },
+          "trial_id": {
+            "format": "uuid",
+            "title": "Trial Id",
+            "type": "string"
+          },
+          "unpriced": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unpriced"
+          },
+          "usage_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Usage Usd"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "required": [
+          "trial_id"
+        ],
+        "title": "TrialImportedRead",
         "type": "object"
       },
       "TrialLatestVersionRerunRead": {
@@ -35620,6 +37201,231 @@
         "title": "TrialScoreRead",
         "type": "object"
       },
+      "TrialTeamMemberRead": {
+        "description": "One team seat's lifecycle, assignment evidence, usage, and trace ref.",
+        "properties": {
+          "assigned": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assigned"
+          },
+          "assignment_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Assignment Count"
+          },
+          "cost_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cost Usd"
+          },
+          "lifecycle_status": {
+            "enum": [
+              "completed",
+              "unassigned",
+              "startup_failed",
+              "errored",
+              "timed_out",
+              "unknown"
+            ],
+            "title": "Lifecycle Status",
+            "type": "string"
+          },
+          "n_cache_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "N Cache Tokens"
+          },
+          "n_input_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "N Input Tokens"
+          },
+          "n_output_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "N Output Tokens"
+          },
+          "n_steps": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "N Steps"
+          },
+          "observed_cli": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observed Cli"
+          },
+          "observed_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observed Model"
+          },
+          "observed_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observed Version"
+          },
+          "planned_cli": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Planned Cli"
+          },
+          "planned_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Planned Model"
+          },
+          "planned_reasoning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Planned Reasoning"
+          },
+          "role": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Role"
+          },
+          "seat_name": {
+            "title": "Seat Name",
+            "type": "string"
+          },
+          "startup_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Startup Error"
+          },
+          "trace_digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trace Digest"
+          },
+          "trajectory_path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trajectory Path"
+          },
+          "unpriced_requests": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Unpriced Requests"
+          }
+        },
+        "required": [
+          "seat_name",
+          "lifecycle_status"
+        ],
+        "title": "TrialTeamMemberRead",
+        "type": "object"
+      },
       "TrustCreate": {
         "description": "The local validity gate document (`se task validate --json`) it rests on.",
         "properties": {
@@ -35758,6 +37564,95 @@
         "title": "UploadFileRef",
         "type": "object"
       },
+      "UploadProgressRead": {
+        "description": "Durable counters and one matching failure from the object inventory.",
+        "properties": {
+          "confirmed": {
+            "title": "Confirmed",
+            "type": "integer"
+          },
+          "declared": {
+            "title": "Declared",
+            "type": "integer"
+          },
+          "error_class": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Class"
+          },
+          "failed": {
+            "title": "Failed",
+            "type": "integer"
+          },
+          "failed_digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failed Digest"
+          },
+          "last_progress": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Progress"
+          },
+          "next_retry": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Retry"
+          },
+          "pending": {
+            "title": "Pending",
+            "type": "integer"
+          },
+          "retrying": {
+            "title": "Retrying",
+            "type": "integer"
+          },
+          "verified_bytes": {
+            "title": "Verified Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "declared",
+          "confirmed",
+          "pending",
+          "retrying",
+          "failed",
+          "verified_bytes",
+          "last_progress",
+          "next_retry",
+          "error_class",
+          "failed_digest"
+        ],
+        "title": "UploadProgressRead",
+        "type": "object"
+      },
       "UploadSessionCreate": {
         "additionalProperties": false,
         "description": "Task or trace-group file list sent ahead of bytes; omit `kind` for tasks.\nFor `kind='trace_group'`, pass exactly one of `folder` or `folder_id`.",
@@ -35802,6 +37697,18 @@
               }
             ],
             "title": "Folder Id"
+          },
+          "history_task_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "History Task Id"
           },
           "kind": {
             "default": "task",
@@ -36880,6 +38787,410 @@
           "jobs"
         ],
         "title": "WorkbenchTargets",
+        "type": "object"
+      },
+      "WorkflowConnectionRead": {
+        "description": "The workflow a key belongs to, proved before `se workflow connect` saves.",
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "workflow_id": {
+            "format": "uuid",
+            "title": "Workflow Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workflow_id",
+          "name"
+        ],
+        "title": "WorkflowConnectionRead",
+        "type": "object"
+      },
+      "WorkflowRunDetailRead": {
+        "description": "One workflow run with its sessions ordered oldest start first.",
+        "properties": {
+          "ended_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended At"
+          },
+          "estimated_cost_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Cost Usd"
+          },
+          "folder": {
+            "title": "Folder",
+            "type": "string"
+          },
+          "lane": {
+            "title": "Lane",
+            "type": "string"
+          },
+          "last_event_at": {
+            "format": "date-time",
+            "title": "Last Event At",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "run_id": {
+            "format": "uuid",
+            "title": "Run Id",
+            "type": "string"
+          },
+          "session_count": {
+            "title": "Session Count",
+            "type": "integer"
+          },
+          "sessions": {
+            "items": {
+              "$ref": "#/components/schemas/WorkflowSessionRead"
+            },
+            "title": "Sessions",
+            "type": "array"
+          },
+          "source_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Url"
+          },
+          "started_at": {
+            "format": "date-time",
+            "title": "Started At",
+            "type": "string"
+          },
+          "step_count": {
+            "title": "Step Count",
+            "type": "integer"
+          },
+          "total_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Tokens"
+          },
+          "workflow_id": {
+            "format": "uuid",
+            "title": "Workflow Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "workflow_id",
+          "lane",
+          "name",
+          "folder",
+          "source_url",
+          "started_at",
+          "last_event_at",
+          "ended_at",
+          "session_count",
+          "step_count",
+          "total_tokens",
+          "sessions"
+        ],
+        "title": "WorkflowRunDetailRead",
+        "type": "object"
+      },
+      "WorkflowRunRead": {
+        "description": "One live workflow run and summed counts across its sessions.",
+        "properties": {
+          "ended_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended At"
+          },
+          "estimated_cost_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Cost Usd"
+          },
+          "folder": {
+            "title": "Folder",
+            "type": "string"
+          },
+          "lane": {
+            "title": "Lane",
+            "type": "string"
+          },
+          "last_event_at": {
+            "format": "date-time",
+            "title": "Last Event At",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "run_id": {
+            "format": "uuid",
+            "title": "Run Id",
+            "type": "string"
+          },
+          "session_count": {
+            "title": "Session Count",
+            "type": "integer"
+          },
+          "source_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Url"
+          },
+          "started_at": {
+            "format": "date-time",
+            "title": "Started At",
+            "type": "string"
+          },
+          "step_count": {
+            "title": "Step Count",
+            "type": "integer"
+          },
+          "total_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Tokens"
+          },
+          "workflow_id": {
+            "format": "uuid",
+            "title": "Workflow Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "workflow_id",
+          "lane",
+          "name",
+          "folder",
+          "source_url",
+          "started_at",
+          "last_event_at",
+          "ended_at",
+          "session_count",
+          "step_count",
+          "total_tokens"
+        ],
+        "title": "WorkflowRunRead",
+        "type": "object"
+      },
+      "WorkflowRunsRead": {
+        "description": "One page of a workflow's live runs, newest start first.",
+        "properties": {
+          "runs": {
+            "items": {
+              "$ref": "#/components/schemas/WorkflowRunRead"
+            },
+            "title": "Runs",
+            "type": "array"
+          }
+        },
+        "required": [
+          "runs"
+        ],
+        "title": "WorkflowRunsRead",
+        "type": "object"
+      },
+      "WorkflowSessionRead": {
+        "description": "One live CLI session or subagent in a workflow run, omitting key prefixes.",
+        "properties": {
+          "cli": {
+            "title": "Cli",
+            "type": "string"
+          },
+          "cli_session_id": {
+            "title": "Cli Session Id",
+            "type": "string"
+          },
+          "ended_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ended At"
+          },
+          "estimated_cost_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Cost Usd"
+          },
+          "last_event_at": {
+            "format": "date-time",
+            "title": "Last Event At",
+            "type": "string"
+          },
+          "model_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model Name"
+          },
+          "parent_cli_session_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Cli Session Id"
+          },
+          "parent_session_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Session Id"
+          },
+          "run_id": {
+            "format": "uuid",
+            "title": "Run Id",
+            "type": "string"
+          },
+          "seat": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seat"
+          },
+          "session_id": {
+            "format": "uuid",
+            "title": "Session Id",
+            "type": "string"
+          },
+          "started_at": {
+            "format": "date-time",
+            "title": "Started At",
+            "type": "string"
+          },
+          "step_count": {
+            "title": "Step Count",
+            "type": "integer"
+          },
+          "total_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Total Tokens"
+          },
+          "trace_group_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Trace Group Id"
+          }
+        },
+        "required": [
+          "session_id",
+          "run_id",
+          "cli",
+          "cli_session_id",
+          "seat",
+          "parent_session_id",
+          "parent_cli_session_id",
+          "model_name",
+          "step_count",
+          "total_tokens",
+          "estimated_cost_usd",
+          "trace_group_id",
+          "started_at",
+          "last_event_at",
+          "ended_at"
+        ],
+        "title": "WorkflowSessionRead",
         "type": "object"
       }
     }
@@ -41527,6 +43838,16 @@
               "title": "Include Refusal",
               "type": "boolean"
             }
+          },
+          {
+            "in": "query",
+            "name": "include_pending",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Pending",
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -41540,6 +43861,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/AnalyzeSetupRefusalRead"
+                    },
+                    {
+                      "$ref": "#/components/schemas/AnalyzeBoardPendingRead"
                     }
                   ],
                   "title": "Response Readanalyzeboardstatus"
@@ -44758,6 +47082,50 @@
           }
         },
         "summary": "Cancel Dataset Pipeline Run",
+        "tags": [
+          "dataset-pipelines"
+        ]
+      }
+    },
+    "/dataset-pipelines/runs/{run_id}/resume": {
+      "post": {
+        "description": "Join a retained publication after an interrupted upload.",
+        "operationId": "resumeDatasetPipelineRun",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatasetPipelineRunRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Resume Dataset Pipeline Run",
         "tags": [
           "dataset-pipelines"
         ]
@@ -56418,13 +58786,13 @@
             }
           },
           {
-            "description": "Only successful runs holding at least one counted graded trial",
+            "description": "Only successful runs holding at least one counted graded trial, and the viewer's own imported runs",
             "in": "query",
             "name": "graded_only",
             "required": false,
             "schema": {
               "default": false,
-              "description": "Only successful runs holding at least one counted graded trial",
+              "description": "Only successful runs holding at least one counted graded trial, and the viewer's own imported runs",
               "title": "Graded Only",
               "type": "boolean"
             }
@@ -56935,7 +59303,7 @@
     },
     "/settings/api-keys": {
       "get": {
-        "description": "Prefixes, names and dates only; a secret is shown once, at creation.",
+        "description": "Prefixes, names, dates and workflow link; a secret is shown once, at creation.",
         "operationId": "readApiKeys",
         "responses": {
           "200": {
@@ -59872,6 +62240,104 @@
           }
         },
         "summary": "Benchmark Evidence Choices",
+        "tags": [
+          "task-qa"
+        ]
+      }
+    },
+    "/task-qa/benchmarks/{benchmark_id}/evidence-groups": {
+      "get": {
+        "description": "Read selectable comparison group metadata without execution inventory.",
+        "operationId": "benchmarkEvidenceGroups",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "benchmark_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Benchmark Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QaEvidenceGroups"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Benchmark Evidence Groups",
+        "tags": [
+          "task-qa"
+        ]
+      }
+    },
+    "/task-qa/benchmarks/{benchmark_id}/evidence-selection": {
+      "post": {
+        "description": "Read complete facets and bounded selection for one comparison group.",
+        "operationId": "previewBenchmarkEvidenceSelection",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "benchmark_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Benchmark Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/QaEvidenceSelectionRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QaEvidenceSelection"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Preview Benchmark Evidence Selection",
         "tags": [
           "task-qa"
         ]
@@ -65739,6 +68205,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/TraceGroupRead"
+                    },
+                    {
+                      "$ref": "#/components/schemas/HistoryImportRead"
                     }
                   ],
                   "title": "Response 200 Finalizeupload"
@@ -65757,6 +68226,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/TraceGroupRead"
+                    },
+                    {
+                      "$ref": "#/components/schemas/HistoryImportRead"
                     }
                   ],
                   "title": "Response Finalizeupload"
@@ -65991,6 +68463,504 @@
         "summary": "Where to send the upload's missing files",
         "tags": [
           "bundles"
+        ]
+      }
+    },
+    "/workflows/{workflow_id}": {
+      "get": {
+        "description": "Prove the request's SE key belongs to this workflow and return its name.",
+        "operationId": "checkWorkflowConnection",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workflow_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Workflow Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowConnectionRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "The key belongs to no workflow, or to another one"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Verify a workflow API key and return its workflow's id and name",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
+    "/workflows/{workflow_id}/batches": {
+      "post": {
+        "description": "Store the batch after the last one; the same number twice changes nothing.\n\nTakes an SE key made for this workflow; a first batch makes the run and session.",
+        "operationId": "sendBatch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workflow_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Workflow Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "description": "One numbered batch of a session's finished steps, as the sender names it.",
+                "properties": {
+                  "agent_version": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Agent Version"
+                  },
+                  "batch": {
+                    "maximum": 99999999,
+                    "minimum": 1,
+                    "title": "Batch",
+                    "type": "integer"
+                  },
+                  "cli": {
+                    "title": "Cli",
+                    "type": "string"
+                  },
+                  "estimated_cost_usd": {
+                    "anyOf": [
+                      {
+                        "minimum": 0,
+                        "type": "number"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Estimated Cost Usd"
+                  },
+                  "lane": {
+                    "default": "default",
+                    "title": "Lane",
+                    "type": "string"
+                  },
+                  "model_name": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Model Name"
+                  },
+                  "parent_session": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Parent Session"
+                  },
+                  "reopen": {
+                    "default": false,
+                    "title": "Reopen",
+                    "type": "boolean"
+                  },
+                  "run": {
+                    "title": "Run",
+                    "type": "string"
+                  },
+                  "seat": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Seat"
+                  },
+                  "session": {
+                    "title": "Session",
+                    "type": "string"
+                  },
+                  "steps": {
+                    "items": {
+                      "additionalProperties": true,
+                      "type": "object"
+                    },
+                    "title": "Steps",
+                    "type": "array"
+                  },
+                  "total_tokens": {
+                    "anyOf": [
+                      {
+                        "maximum": 9223372036854775807,
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Total Tokens"
+                  }
+                },
+                "required": [
+                  "run",
+                  "cli",
+                  "session",
+                  "batch",
+                  "steps"
+                ],
+                "title": "SessionBatch",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchReceipt"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "The key belongs to no workflow, or to another one"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchRefusalRead"
+                }
+              }
+            },
+            "description": "The batch leaves a gap"
+          },
+          "413": {
+            "description": "The batch is too large, as sent or once masked"
+          },
+          "422": {
+            "description": "The body is not a batch"
+          },
+          "503": {
+            "description": "The batch cannot be stored now; send it again"
+          }
+        },
+        "summary": "Send one numbered batch of a live session's steps",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
+    "/workflows/{workflow_id}/end": {
+      "post": {
+        "description": "End the run and its open sessions, or the one session named; ending twice\nreturns the first time. Takes the workflow's key, or its owner signed in.",
+        "operationId": "endWorkflowRun",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workflow_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Workflow Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunEnd"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EndReceipt"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "The key belongs to no workflow, or to another one"
+          },
+          "404": {
+            "description": "No such run or session"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "End a live run, or one session of it",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
+    "/workflows/{workflow_id}/runs": {
+      "get": {
+        "description": "Return a page of runs for a workflow the caller owns or has a share on.",
+        "operationId": "listWorkflowRuns",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workflow_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Workflow Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "before",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Before"
+            }
+          },
+          {
+            "in": "query",
+            "name": "lane",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Lane"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowRunsRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Workflow not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List a workflow's live runs, newest start first",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
+    "/workflows/{workflow_id}/runs/{run_id}": {
+      "get": {
+        "description": "Return one run and its sessions oldest start first for an authorized reader.",
+        "operationId": "getWorkflowRun",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workflow_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Workflow Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowRunDetailRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Run not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Read one live workflow run and its sessions",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
+    "/workflows/{workflow_id}/sessions/{session_id}/stream": {
+      "get": {
+        "description": "Stream `step` and `state` SSE frames from stored batches, woken by database\nnotices with no polling; stays open past session end so late batches arrive.",
+        "operationId": "streamWorkflowSession",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workflow_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Workflow Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "session_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Session Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Session not found"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "503": {
+            "description": "Live listener reconnecting"
+          }
+        },
+        "summary": "Stream live ATIF steps and state for one workflow session",
+        "tags": [
+          "workflows"
         ]
       }
     }

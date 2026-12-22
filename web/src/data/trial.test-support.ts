@@ -1,12 +1,11 @@
-import { trialWireSchema, type fetchApiTrial } from "./client";
+import { importedRead, trialWireSchema, type fetchApiTrial } from "./client";
 
 /** Build shared authorized detail; trials allow analysis unless overridden. */
 export function trialDetail(
   trialId: string,
   overrides: Partial<Awaited<ReturnType<typeof fetchApiTrial>>> = {},
 ): Awaited<ReturnType<typeof fetchApiTrial>> {
-  return {
-    ...trialWireSchema.parse({
+  const { imported: wireImported, ...parsed } = trialWireSchema.parse({
       trial_id: trialId,
       task_id: null,
       agent_name: "codex",
@@ -16,8 +15,11 @@ export function trialDetail(
       finished_at: "2026-08-27T10:01:00Z",
       cost_usd: null,
       can_analyze: true,
-    }),
+    });
+  return {
+    ...parsed,
     hasEmbeddedTrajectory: false,
+    imported: importedRead(wireImported),
     ...overrides,
   };
 }

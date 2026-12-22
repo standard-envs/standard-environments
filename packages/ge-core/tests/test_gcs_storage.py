@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import datetime as dt
+import errno
 import hashlib
 import io
 import json
@@ -998,8 +999,9 @@ def test_transient_bucket_reload_does_not_repeat_a_successful_list(
         ServiceUnavailable("reload"),
         {"location": "ASIA", "locationType": "multi-region"},
     ]
-    with patch("time.sleep") as sleep:
-        store = native_gcs_module().GcsStorage(BUCKET, project=PROJECT)
+    module = native_gcs_module()
+    with patch.object(module, "_backoff_delay", return_value=0.0) as backoff:
+        store = module.GcsStorage(BUCKET, project=PROJECT)
     assert store.location == "asia"
     assert store.placement_known is True
     assert [call.kwargs["path"] for call in bucket_requests.call_args_list] == [
@@ -1012,7 +1014,22 @@ def test_transient_bucket_reload_does_not_repeat_a_successful_list(
         call.kwargs["retry"] is None and call.kwargs["timeout"] == 30
         for call in bucket_requests.call_args_list
     )
-    assert [call.args[0] for call in sleep.call_args_list] == [0.05, 0.05]
+    assert [call.args[0] for call in backoff.call_args_list] == [0, 0]
+
+
+def test_backoff_delay_jitters_over_the_exponential_ceiling(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Each sleeping attempt's ceiling doubles from the 50 ms base."""
+    module = native_gcs_module()
+    drawn: list[tuple[float, float]] = []
+    monkeypatch.setattr(
+        module.random, "uniform", lambda lo, hi: (drawn.append((lo, hi)), 0.0)[1]
+    )
+    # Attempts 0..2 sleep; attempt 3 raises before sleeping (_MAX_ATTEMPTS == 4).
+    for attempt in range(3):
+        module._backoff_delay(attempt)
+    assert drawn == [(0, 0.05), (0, 0.1), (0, 0.2)]
 
 
 @pytest.mark.parametrize(
@@ -1024,8 +1041,9 @@ def test_optional_bucket_reload_failure_leaves_placement_unknown(
 ) -> None:
     """A metadata failure after listing leaves the store usable."""
     bucket_requests.side_effect = [{}, *([error] * attempts)]
-    with patch("time.sleep") as sleep:
-        store = native_gcs_module().GcsStorage(BUCKET, project=PROJECT)
+    module = native_gcs_module()
+    with patch.object(module, "_backoff_delay", return_value=0.0) as backoff:
+        store = module.GcsStorage(BUCKET, project=PROJECT)
     assert store.location is None
     assert store.data_locations == frozenset()
     assert store.placement_known is False
@@ -1033,7 +1051,7 @@ def test_optional_bucket_reload_failure_leaves_placement_unknown(
         f"/b/{BUCKET}/o",
         *([f"/b/{BUCKET}"] * attempts),
     ]
-    assert [call.args[0] for call in sleep.call_args_list] == [0.05, 0.1, 0.2][
+    assert [call.args[0] for call in backoff.call_args_list] == [0, 1, 2][
         : attempts - 1
     ]
 
@@ -2551,3 +2569,311 @@ async def test_counted_follower_of_a_full_size_upload_gets_the_creation() -> Non
     assert regular.size_bytes == len(data)
     assert sorted([first.size_bytes, second.size_bytes]) == [0, len(data)]
     assert len(client.bucket(BUCKET).upload_calls) == 1
+
+
+@pytest.mark.parametrize("limit", [1, 4])
+async def test_standalone_and_layered_files_share_upload_slots(
+    tmp_path: Path, limit: int
+) -> None:
+    """A layered tree and standalone files on one adapter share the configured limit."""
+    client = FakeStorageClient(delay_seconds=0.005)
+    storage = native_gcs_module().GcsStorage(
+        BUCKET, project=PROJECT, client=client, upload_concurrency=limit
+    )
+    tree = tmp_path / "tree"
+    tree.mkdir()
+    files = []
+    for index in range(8):
+        (tree / str(index)).write_bytes(bytes([index]))
+        source = tmp_path / str(index)
+        payload = bytes([index + 8])
+        source.write_bytes(payload)
+        files.append((source, digest_of(payload)))
+    async with asyncio.timeout(3):
+        await asyncio.gather(
+            storage.put_dir_layered(tree),
+            storage.put_bytes(b"dataset manifest"),
+            *(storage.put_file(path, expected_digest=digest) for path, digest in files),
+        )
+    assert client.bucket(BUCKET).max_active_operations <= limit
+
+
+async def test_cancelled_layer_leaves_creation_credit_for_the_survivor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only the surviving directory writer counts the shared file."""
+    client = FakeStorageClient()
+    bucket = client.bucket(BUCKET)
+    bucket.block_uploads = True
+    storage = gcs_storage(client, BUCKET)
+    payload = b"shared layered file"
+    (tmp_path / "file").write_bytes(payload)
+    joined = asyncio.Event()
+    create = storage._uploads.create
+
+    async def mark_join(digest, operation, **kwargs):
+        """Signal when the second writer reaches the shared file transfer."""
+        if bucket.block_started.is_set() and digest == digest_of(payload):
+            joined.set()
+        return await create(digest, operation, **kwargs)
+
+    monkeypatch.setattr(storage._uploads, "create", mark_join)
+    async with asyncio.timeout(3):
+        first = asyncio.create_task(storage.put_dir_layered(tmp_path))
+        try:
+            assert await asyncio.to_thread(bucket.block_started.wait, 0.8)
+            second = asyncio.create_task(storage.put_dir_layered(tmp_path))
+            await joined.wait()
+            first.cancel()
+            await asyncio.sleep(0)
+        finally:
+            bucket.block_release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await first
+        receipt = await second
+    assert receipt.size_bytes == len(payload)
+    assert len(bucket.upload_calls) == 2  # One file and one layer manifest.
+
+
+async def test_partial_inventory_distinguishes_absent_from_corrupt() -> None:
+    """A missing key must not hide the healthy members of its batch."""
+    digests = _presence_digests()
+    keys = [key_for(digest) for digest in digests]
+    sizes = dict.fromkeys(keys, "8")
+    transport = PresenceBatchTransport(
+        sizes=sizes,
+        generations=dict.fromkeys(keys, "42"),
+        statuses={keys[0]: [HTTPStatus.NOT_FOUND]},
+    )
+    storage = _presence_store(transport)
+    expected = dict.fromkeys(digests, 8)
+    assert await storage.available_generations(expected) == dict.fromkeys(
+        digests[1:], 42
+    )
+    assert transport.batches == [keys[:100], keys[100:]]
+    sizes[keys[-1]] = "9"
+    with pytest.raises(CorruptObject):
+        await storage.available_generations(expected)
+
+
+async def test_receipts_follow_the_uploading_context_and_layer_workers(
+    tmp_path: Path,
+) -> None:
+    """Deduplicated writers report actual size to their own inventory."""
+    client = FakeStorageClient()
+    client.bucket(BUCKET).precondition_error = _precondition()
+    storage = native_gcs_module().GcsStorage(BUCKET, project=PROJECT, client=client)
+    path = tmp_path / "data"
+    path.write_bytes(b"shared")
+    seen: list[tuple[str, int]] = []
+
+    async def record(digest: str, size: int) -> None:
+        """Capture object acknowledgements from a single publisher."""
+        seen.append((digest, size))
+
+    async def tracked() -> str:
+        """Share a store with a separate, untracked task."""
+        with storage.upload_receipts(record):
+            await storage.put_file(path, expected_digest=digest_of(b"shared"))
+            await storage.put_bytes(b"shared", newly_stored=True)
+            return (await storage.put_dir_layered(tmp_path)).digest
+
+    layer, _ = await asyncio.gather(tracked(), storage.put_bytes(b"other"))
+    await storage.put_bytes(b"after")
+    assert seen[:3] == [(digest_of(b"shared"), 6)] * 3
+    assert len(seen) == 4
+    assert seen[-1][0] == layer
+
+
+async def test_inventory_takes_over_retries_only_inside_upload_context() -> None:
+    """An executor attempt consumes one request even when the SDK can retry."""
+    client = FakeStorageClient()
+    bucket = client.bucket(BUCKET)
+    bucket.failures["upload"] = [_read_timeout(), _read_timeout()]
+    storage = gcs_storage(client, BUCKET)
+    with storage.single_attempt(), pytest.raises(requests.exceptions.ReadTimeout):
+        await storage.put_bytes(b"dataset")
+    assert len(bucket.upload_calls) == 1
+    await storage.put_bytes(b"standalone")
+    assert len(bucket.upload_calls) == 3
+
+
+async def test_cancel_during_file_hash_waits_before_source_cleanup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A cancelled transfer still owns its scratch path until hashing finishes."""
+    storage = gcs_storage(FakeStorageClient(), BUCKET)
+    path = tmp_path / "stage"
+    path.write_bytes(b"x")
+    start = asyncio.Event()
+    release = threading.Event()
+    loop = asyncio.get_running_loop()
+    module = native_gcs_module()
+    real = module._digest_file
+
+    def blocked(source):
+        """Hold the checksum worker after it has picked up the private path."""
+        loop.call_soon_threadsafe(start.set)
+        assert release.wait(1)
+        return real(source)
+
+    monkeypatch.setattr(module, "_digest_file", blocked)
+    task = asyncio.create_task(storage.put_file(path, expected_digest=digest_of(b"x")))
+    try:
+        async with asyncio.timeout(0.8):
+            await start.wait()
+            task.cancel()
+            await asyncio.sleep(0)
+            await asyncio.sleep(0)
+            drained = not task.done()
+    finally:
+        release.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    assert drained
+
+
+@pytest.mark.parametrize("registered_first", [True, False])
+async def test_same_key_writers_keep_distinct_retry_budgets(
+    monkeypatch: pytest.MonkeyPatch,
+    registered_first: bool,
+) -> None:
+    """The first caller cannot impose its retry policy on another context."""
+    client = FakeStorageClient()
+    storage = gcs_storage(client, BUCKET)
+    client.bucket(BUCKET).failures["upload"] = [_read_timeout(), _read_timeout()]
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    upload = storage._upload_bytes
+
+    async def blocked(*args):
+        """Let both callers request the same key before releasing either upload."""
+        entered.set()
+        await release.wait()
+        return await upload(*args)
+
+    monkeypatch.setattr(storage, "_upload_bytes", blocked)
+
+    async def write(registered):
+        """Only the registered caller delegates retries to the executor."""
+        if registered:
+            with storage.single_attempt():
+                return await storage.put_bytes(b"shared")
+        return await storage.put_bytes(b"shared")
+
+    async with asyncio.timeout(0.8):
+        first = asyncio.create_task(write(registered_first))
+        await entered.wait()
+        second = asyncio.create_task(write(not registered_first))
+        await asyncio.sleep(0)
+        release.set()
+        one, two = await asyncio.gather(first, second, return_exceptions=True)
+    registered, ordinary = (one, two) if registered_first else (two, one)
+    assert isinstance(registered, requests.exceptions.ReadTimeout)
+    assert ordinary.digest == digest_of(b"shared")
+
+
+@pytest.mark.parametrize("code", [errno.ENETUNREACH, errno.EHOSTUNREACH])
+def test_route_errors_and_wrappers_are_transient(code: int) -> None:
+    """Replay the two route failures observed on the publishing worker."""
+    from google.api_core.exceptions import RetryError
+
+    storage = gcs_storage(FakeStorageClient())
+    unreachable = OSError(code, "no route")
+    assert storage.is_transient(unreachable)
+    assert storage.is_transient(RetryError("SDK", unreachable))
+    refresh = RefreshError("transport")
+    refresh.__cause__ = unreachable
+    assert storage.is_transient(refresh)
+    assert not storage.is_transient(RetryError("SDK", Forbidden("denied")))
+    assert not storage.is_transient(CorruptObject("wrong size"))
+    assert not storage.is_transient(PermissionError("denied"))
+    assert not storage.is_transient(requests.exceptions.SSLError("invalid certificate"))
+    assert storage.is_transient(
+        requests.exceptions.SSLError("EOF occurred in violation of protocol")
+    )
+
+
+@pytest.mark.parametrize("limit", [1, 4])
+async def test_adapter_shrinks_on_retry_and_recovers_gradually(
+    monkeypatch: pytest.MonkeyPatch, limit: int, tmp_path: Path
+) -> None:
+    """Layered and ordinary writes share one adaptive budget and error history."""
+    module = native_gcs_module()
+    client = FakeStorageClient()
+    bucket = client.bucket(BUCKET)
+    storage = module.GcsStorage(
+        BUCKET, project=PROJECT, client=client, upload_concurrency=limit
+    )
+    now = 0.0
+    monkeypatch.setattr(storage._object_uploads, "_clock", lambda: now)
+    bucket.failures["upload"] = [
+        OSError(errno.ENETUNREACH, "route"),
+        OSError(errno.EHOSTUNREACH, "host"),
+    ]
+    await storage.put_bytes(b"first")
+    assert storage.upload_stats.limit == max(1, limit // 2)
+    assert storage.upload_stats.retries == 2
+    assert storage.upload_stats.transient_errors == 2
+    assert storage.upload_stats.last_error == "OSError"
+    assert storage.upload_concurrency == limit
+    bucket.failures["upload"] = [
+        google_exception("TooManyRequests", "slow down"),
+        ServiceUnavailable("retry"),
+    ]
+    (tmp_path / "file").write_bytes(b"second")
+    await storage.put_dir_layered(tmp_path)
+    assert storage.upload_stats.limit == 1
+    now += 1.0
+    for _ in range(10):
+        await storage.put_bytes(b"first")
+    assert storage.upload_stats.limit == 1
+    for index in range(1, 6):
+        for item in range(8):
+            await storage.put_bytes(f"{index}-{item}".encode())
+        assert storage.upload_stats.limit == min(limit, index + 1)
+        now += 1.0
+    assert storage.upload_stats.bytes_per_second > 0
+    assert storage.upload_stats.in_flight == 0
+
+
+async def test_shrink_drains_outstanding_and_cancellation_releases_slots() -> None:
+    """Hold existing writers through a cut and cancel a queued and active writer."""
+    from ge_core.adapters.gcs_upload_window import UploadWindow
+
+    window = UploadWindow(4)
+    entered = []
+    release = [asyncio.Event() for _ in range(6)]
+
+    async def hold(index: int) -> None:
+        """Keep a slot until the test releases its owner."""
+        async with window.slot():
+            entered.append(index)
+            await release[index].wait()
+
+    async with asyncio.timeout(2):
+        owners = [asyncio.create_task(hold(i)) for i in range(4)]
+        await asyncio.sleep(0)
+        assert len(entered) == 4
+        window.failure(ConnectionError(), retrying=False)
+        window.failure(ConnectionError(), retrying=False)
+        assert window.stats.limit == 2 and window.stats.in_flight == 4
+        queued = [asyncio.create_task(hold(i)) for i in (4, 5)]
+        await asyncio.sleep(0)
+        queued[0].cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await queued[0]
+        for i in (0, 1):
+            release[i].set()
+            await owners[i]
+        await asyncio.sleep(0)
+        assert len(entered) == 4
+        owners[2].cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await owners[2]
+        await asyncio.sleep(0)
+        assert entered[-1] == 5 and window.stats.in_flight == 2
+        release[3].set()
+        release[5].set()
+        await asyncio.gather(owners[3], queued[1])
+        assert window.stats.in_flight == 0

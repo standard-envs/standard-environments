@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { TeamSetup } from "./team-planner";
@@ -32,7 +32,14 @@ const second = { ...task, id: "second", title: "Beta" };
 function setup(tasks = [task]) {
   vault.credentials = [{ id: key, label: "Lab key", usable: true, provider: "openai", kind: "api_key" }];
   const fetch = vi.fn<(path: string, opts: RequestInit) => Promise<Response>>(async () => {
-    const entry = { members, lineups: "1", trials: "1", experiment: "authored = true" };
+    const entry = { members, lineups: "1", trials: "1", experiment: "authored = true",
+      compute: { machine_type: "e2-standard-16", vcpus: 16, memory_mib: 65536, peak_vms: 2, peak_vcpus: 32, peak_memory_mib: 131072 },
+      pricing: { priced_seats: 1, unpriced_seats: 2, seats: [
+        { name: "lead", model: "gpt", input_usd_per_million: "2", output_usd_per_million: "8" },
+        { name: "worker", model: "unknown", input_usd_per_million: null, output_usd_per_million: null },
+        { name: "fixed", model: null, input_usd_per_million: null, output_usd_per_million: null },
+      ], judge: null },
+    };
     return Response.json({ tasks: { first: entry, second: entry }, trials: String(tasks.length) });
   });
   vi.stubGlobal("fetch", fetch);
@@ -103,9 +110,40 @@ it("keeps a task's edited plan when benchmark rows move", async () => {
   expect(screen.getByText("Alpha · v2")).toHaveAttribute("aria-pressed", "true");
 });
 
+it("shows the harness first and clears a command-only credential before switching", async () => {
+  const fetch = setup();
+  fireEvent.click(await screen.findByLabelText("Configure lead"));
+  expect(screen.getByText("Pick alternate")).toBeVisible();
+  expect(screen.queryByLabelText("Credential")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Keep task harness" }));
+  fireEvent.change(screen.getByLabelText("Credential"), { target: { value: key } });
+  fireEvent.click(screen.getByRole("button", { name: "Choose another harness" }));
+  expect(screen.queryByLabelText("Credential")).toBeNull();
+  expect(screen.getByLabelText("Configure lead")).not.toHaveTextContent("Lab key");
+  fireEvent.change(screen.getByLabelText("Rounds"), { target: { value: "2" } });
+  fireEvent.click(screen.getByText("Preview trials"));
+  await screen.findByText("1 trial");
+  expect(JSON.parse(fetch.mock.calls[1][1].body as string).tasks).toEqual({ first: {} });
+});
+
+it("keeps the authored harness open when restoring its default credential", async () => {
+  setup();
+  fireEvent.click(await screen.findByLabelText("Configure lead"));
+  fireEvent.click(screen.getByRole("button", { name: "Keep task harness" }));
+  fireEvent.change(screen.getByLabelText("Credential"), { target: { value: key } });
+  fireEvent.change(screen.getByLabelText("Credential"), { target: { value: "" } });
+  expect(screen.getByLabelText("Credential")).toHaveValue("");
+  expect(screen.getByLabelText("Configure lead")).not.toHaveTextContent("Lab key");
+  fireEvent.click(screen.getByRole("button", { name: "Choose another harness" }));
+  expect(screen.getByText("Pick alternate")).toBeVisible();
+});
+
 it("keeps the authored harness when only the credential changes", async () => {
   const fetch = setup();
   fireEvent.click(await screen.findByLabelText("Configure worker"));
+  expect(screen.queryByRole("combobox", { name: "Credential" })).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Keep task harness" }));
+  expect(screen.queryByText("Pick alternate")).toBeNull();
   const credential = screen.getByRole("combobox", { name: "Credential" });
   expect(credential).toHaveValue("");
   fireEvent.change(credential, { target: { value: key } });
@@ -137,6 +175,7 @@ it("links to credential settings when the vault has no usable key", async () => 
   setup();
   vault.credentials = [];
   fireEvent.click(await screen.findByLabelText("Configure lead"));
+  fireEvent.click(screen.getByRole("button", { name: "Keep task harness" }));
   expect(screen.getByRole("link", { name: "Add a credential" })).toHaveAttribute("href", "/settings");
   expect(screen.getByRole("button", { name: "fixed" })).toBeDisabled();
 });
@@ -145,6 +184,7 @@ it("warns when a selected credential stops being usable", async () => {
   setup();
   const lead = await screen.findByLabelText("Configure lead");
   fireEvent.click(lead);
+  fireEvent.click(screen.getByRole("button", { name: "Keep task harness" }));
   fireEvent.change(screen.getByLabelText("Credential"), { target: { value: key } });
   vault.credentials[0].usable = false;
   fireEvent.click(lead);
@@ -251,4 +291,16 @@ it("keeps one judge across tasks independently from seat changes", async () => {
   });
   fireEvent.change(screen.getByRole("combobox", {name:"judge"}), { target: {value: ""} });
   expect(screen.queryByRole("region", {name:"Trial preview"})).toBeNull();
+});
+
+
+it("shows the team machine, peak footprint, and unpriced seats in trial preview", async () => {
+  setup();
+  await screen.findByText("1 trial");
+  fireEvent.click(screen.getByRole("button", { name: "Preview trials" }));
+  const panel = within(await screen.findByRole("region", { name: "Trial preview" }));
+  expect(panel.getByText(/e2-standard-16.*16 vCPUs.*64 GiB/)).toBeVisible();
+  expect(panel.getByText(/2 VMs.*32 vCPUs.*128 GiB/)).toBeVisible();
+  expect(panel.getByText(/1 priced.*2 unpriced/)).toBeVisible();
+  expect(panel.getByText(/lead.*\$2.*\$8/)).toBeVisible();
 });

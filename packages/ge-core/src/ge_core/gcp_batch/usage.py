@@ -75,7 +75,7 @@ class PhaseUsage(BaseModel):
     @model_validator(mode="before")
     @classmethod
     def _normalize_transfer_bytes(cls, data: Any) -> Any:
-        """Normalize malformed, negative, or conflicting transfer counters to None."""
+        """Normalize malformed, out-of-range, or conflicting byte counts to None."""
         if not isinstance(data, Mapping):
             return data
         out = dict(data)
@@ -105,9 +105,19 @@ class PhaseUsage(BaseModel):
         return out
 
 
+#: Signed 64-bit PostgreSQL BIGINT storage bound (matches `plugin_exec.py:265`
+#: `MAX_TOKEN_COUNT`), not an arbitrary cap; larger counts become unknown.
+_MAX_BYTE_COUNT = 2**63 - 1
+
+
 def _non_negative_byte_count(value: Any) -> int | None:
-    """Return *value* if it is a non-negative `int` (not `bool`), else None."""
-    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+    """Return *value* if it is a non-negative BIGINT `int` (not `bool`), else None."""
+    if (
+        isinstance(value, bool)
+        or not isinstance(value, int)
+        or value < 0
+        or value > _MAX_BYTE_COUNT
+    ):
         return None
     return value
 

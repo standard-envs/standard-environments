@@ -6,10 +6,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Iterable, Iterator
+from collections.abc import AsyncIterator, Iterable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
+from time import monotonic
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -39,6 +40,7 @@ from ge_api.services.job_logs import (
     REMOTE_PHASE_LANES,
     credential_scrubber,
 )
+from ge_api.services.live_changes import HEARTBEAT_SECONDS
 from ge_api.services.results import AGENT_TRIAL_NAME_KEY
 from ge_api.services.run_outputs import (
     LIVE_RELAY_PHASE,
@@ -85,7 +87,7 @@ from ge_core.live_trajectory import (
     safe_trial_directory,
     steps_of,
 )
-from ge_core.ports.identity import Principal
+from ge_core.ports.identity import IdentityUnavailable, Principal
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.secrets import SecretStore
 from ge_core.ports.storage import ObjectStorage
@@ -430,16 +432,15 @@ async def trial_stream_subjects(
 
 @dataclass(slots=True)
 class TrialStreamWakes:
-    """One open trial stream's waits: committed data notices on the worker channels,
-    authorization hints on the command channel, and the shared listener's health. A
-    stream clears `data` and takes its hint before each read, so a notice that lands
-    mid-read survives to the next wait. Nothing here has a timer."""
+    """One open trial stream's data, hint and shutdown waits, plus quiet heartbeats.
+    Callers clear `data` and take hints before each read so mid-read notices survive."""
 
     request: Request
     key: UUID
     data: asyncio.Event
     hint: asyncio.Event
     shutdown: asyncio.Event | None = None
+    last_sent_at: float = field(default_factory=monotonic)
 
     def identify(self, subjects: set[str]) -> None:
         """Scope this stream's hints to *subjects*; until then it hears every hint."""
@@ -459,18 +460,70 @@ class TrialStreamWakes:
         """Whether the API server has started shutting down open streams."""
         return self.shutdown is not None and self.shutdown.is_set()
 
-    async def until_woken(self, *also: asyncio.Future[Any]) -> None:
-        """Return when data, a hint, or shutdown arrives, or when *also* completes."""
+    def _woken(self, also: tuple[asyncio.Future[Any], ...]) -> bool:
+        """Whether any wake event, shutdown, or extra future is already ready."""
+        return (
+            self.data.is_set()
+            or self.hint.is_set()
+            or self.shutting_down()
+            or any(future.done() for future in also)
+        )
+
+    async def until_woken(
+        self, *also: asyncio.Future[Any], timeout: float | None = None
+    ) -> bool:
+        """Wait for data, a hint, shutdown, or *also*; False means *timeout* elapsed."""
         events = (self.data, self.hint) + (
             (self.shutdown,) if self.shutdown is not None else ()
         )
         waits = [asyncio.ensure_future(event.wait()) for event in events]
         try:
-            await asyncio.wait([*waits, *also], return_when=asyncio.FIRST_COMPLETED)
+            # polling-allowed: lease-expiry TrialStreamWakes.until_woken keepalive wait
+            done, _ = await asyncio.wait(
+                [*waits, *also],
+                timeout=timeout,
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+            return bool(done)
         finally:
             for wait in waits:
                 wait.cancel()
             await asyncio.gather(*waits, return_exceptions=True)
+
+    async def keepalive(self, *also: asyncio.Future[Any]) -> AsyncIterator[str]:
+        """Wait until woken, yielding `: heartbeat` every `HEARTBEAT_SECONDS`."""
+        while True:
+            if self.shutting_down() or await self.request.is_disconnected():
+                return
+            remaining = HEARTBEAT_SECONDS - (monotonic() - self.last_sent_at)
+            if remaining <= 0:
+                self.last_sent_at = monotonic()
+                yield ": heartbeat\n\n"
+                continue
+            if self._woken(also):
+                return
+            if await self.until_woken(*also, timeout=remaining):
+                return
+            if self._woken(also) or await self.request.is_disconnected():
+                return
+            self.last_sent_at = monotonic()
+            yield ": heartbeat\n\n"
+
+
+async def reauthenticate_stream(
+    identity: Any, headers: dict[str, str], user_id: str
+) -> Principal | None:
+    """Revalidate saved stream headers for *user_id*; None closes on refusal."""
+    authenticate = (
+        getattr(identity, "authenticate_for_stream", None) or identity.authenticate
+    )
+    try:
+        current = await authenticate(headers)
+    except IdentityUnavailable:
+        return None
+    if current is None or current.user_id != user_id:
+        return None
+    return current
 
 
 @contextmanager
