@@ -250,9 +250,13 @@ def test_tasks_guide_describes_live_workflow_run_page():
     assert "?session=<session_id>" in sessions
     assert "later run updates do not switch your selected lane" in sessions
     assert "once it finishes and is stored, not token by token" in stream
-    assert "+ context" in stream
+    assert "rows. Click + context" in stream
     assert "Stream lost. Reconnecting…" in stream
-    assert "Last-Event-ID" in stream
+    assert (
+        "carries on from the last step it received; nothing is shown twice." in stream
+    )
+    assert "If it cannot reconnect, an alert says why." in stream
+    assert "Last-Event-ID" not in stream
 
 
 def test_prompts_guides_say_edits_reach_the_repository_by_pull_request():

@@ -188,9 +188,10 @@ deletion, and failed-group reasons.
 Its Live workflow runs subsection (`tasks-agent-traces-live-run`, STA-1214) covers opening
 `/tasks/workflows/<workflowId>/runs/<runId>`, header details and load/error states,
 selecting a session or subagent with `?session=` links, completed-step arrival, collapsed
-prompts behind `+ context`, and stream reconnection with `Last-Event-ID`.
+prompts behind `+ context`, and stream reconnection from the last received step.
 
 The Analyze guide's `analyze-se-analyze-ownership` explains how rows load histories together and match reports by job and trial selection (STA-1242).
+
 Getting started defines Round in its Core concepts table and has a Roles section (contributor, dev, admin and
 lab) with a "Who can read a run" table, both written from `ADMIN_ROLES`, `job_visible_to`, `can_read_run_group` and, for a shared organization's members, `organization_run` and `organization_group`;
 a run carrying a private skill's instructions is owner-only even for an admin. Getting started's "Signing in" section distinguishes open sign-up deployments from invite-only deployments, describes signing in or creating an account with Google, GitHub or an email code, and says signing in agrees to the Terms, which the sign-in page links to `TERMS_URL` in `web/src/lib/site.ts`; `site.test.ts` pins that origin to `landing/wrangler.jsonc`. Run setup's Run on row names both
