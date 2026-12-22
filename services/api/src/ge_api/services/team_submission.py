@@ -329,6 +329,8 @@ async def plan_group(
 
 def _seat_versions(launch: RunGroupLaunchRequest | JobSubmitRequest) -> dict[str, str]:
     """The release each catalog seat runs: the launch's pick, else the reviewed one."""
+    # Review finding (the job config may pin a newer release) shown invalid: a team
+    # job's config names no release, so the routes' `frozen_versions` never reach it.
     reviewed = {row.harness: row.version for row in TEAM_CLI_CAPABILITIES}
     return reviewed | dict(launch.harness_versions)
 
@@ -1012,6 +1014,8 @@ async def require_seat_bindings(
             )
         except JobSubmissionRefused as exc:
             raise refusal(f"seat {name!r}: {exc}") from exc
+        # Review finding (a seat stored with no binding can never be retried) shown
+        # invalid: no lane ran a team before the column, so no such row exists.
         if binding != frozen:
             raise refusal(
                 f"seat {name!r}: its credential no longer gives the model and route "

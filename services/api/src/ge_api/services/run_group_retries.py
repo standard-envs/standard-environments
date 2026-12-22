@@ -3523,6 +3523,8 @@ async def _create_run_group_attempt_replacement(
                     judge_cred, source_judge_selector, admitted=admitted
                 ):
                     raise RunGroupCredentialRefused(refusal)
+        # Review finding (a regrade skips the team's judge check) shown invalid:
+        # STA-1073 leaves regrades as they were, on the judge key's health and access.
         if not grader_regrade and runs_team(source.harbor_job_config):
             await _require_team(session, slot, source, judge_cred_id, catalogs)
             copies_team = True
