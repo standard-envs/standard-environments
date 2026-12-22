@@ -14,6 +14,7 @@ import { appears } from "@/test/events";
 import { AnalyzeBoard } from "./analyze-board";
 import { SECTORS } from "./board-cards";
 import { labelFor } from "./board-model";
+import { moved } from "./fixtures/frontier-rows";
 import stored from "./fixtures/stored-board.json";
 import { rewardMetricBoard } from "./fixtures/reward-metric-board";
 
@@ -94,11 +95,28 @@ it("reads the group's stored board and draws every sector for the lineup it is g
 
 it("keys the frontier's dashed line under the chart itself", async () => {
   // c1 cheaper than c0, so the two complete groups form a step the key can name.
-  serve({ board: { ...stored, frontier: stored.frontier.map((r) => (r.config === "c1" ? { ...r, cost: 0.1, cost_frontier: true } : r)) } });
+  serve({ board: { ...stored, frontier: stored.frontier.map((r) => (r.config === "c1" ? moved(r, { cost: 0.1, cost_frontier: true }) : r)) } });
   mount([row(A), row(B)]);
   const chart = await screen.findByRole("img", { name: "Reward against cost" });
   const key = within(chart.closest("article")!).getByRole("list", { name: "Chart key" });
   expect(key.textContent).toContain("nothing beats on both cost and reward; each step right costs more and scores higher");
+});
+
+it("names a run group left out of the cost card under it as not drawn, with the tasks its cost covers", async () => {
+  serve({ board: { ...stored, cells: stored.cells.filter((c, i) => c.config !== "c1" || c.key !== "cost_usd" || i === stored.cells.findIndex((x) => x.config === "c1" && x.key === "cost_usd")),
+    frontier: stored.frontier.map((r) => (r.config === "c1" ? { ...r, cost_per_tenth: null, points: { ...r.points, cost: null } } : r)) } });
+  mount([row(A), row(B)]);
+  const card = (await screen.findByRole("img", { name: "Reward against cost" })).closest("article")!;
+  expect(within(card).getByText(/tasks\)/).textContent).toBe(`Not drawn: ${labelFor(B)} (1 of 3 tasks).`);
+});
+
+it("prints each run group's own figures in the lineup picker, not its frontier points", async () => {
+  // They match the leaderboard's; the cards' shared-task figures sit beside "Shared tasks" in a hover.
+  serve({ board: { ...stored, frontier: stored.frontier.map((r) => moved(r, {}, { value: 9, reward: 0.99 })) } });
+  mount([row(A)]);
+  fireEvent.click(await screen.findByRole("button", { name: /Add run group/ }));
+  const cells = within(screen.getByRole("checkbox", { name: labelFor(A) }).closest("tr")!).getAllByRole("cell").map((c) => c.textContent);
+  expect(cells.slice(-3)).toEqual(["0.60", "$0.25", "60 s"]);
 });
 
 it("gives a card with nothing to explain no (i) button", async () => {

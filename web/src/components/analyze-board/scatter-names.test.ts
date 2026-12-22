@@ -10,6 +10,7 @@ import { CARDS } from "./board-cards";
 import { buildModel } from "./board-model";
 import { PALETTE } from "./board-theme";
 import type { Built, View } from "./chart-primitives";
+import { moved } from "./fixtures/frontier-rows";
 import stored from "./fixtures/stored-board.json";
 
 echarts.use([ScatterChart, CustomChart, LineChart, GridComponent, TooltipComponent, LabelLayout, SVGRenderer]);
@@ -23,8 +24,8 @@ const GROUPS: [string, number, number, number][] = [["fable-5", 1.92, 162, 0.688
 /** The stored board holding *groups* alone, each at its cost, wait and reward, with the first *lineup* of them in the lineup. */
 function view(groups = GROUPS, lineup = 0): View {
   const reward = stored.configs.find((c) => c.key === "reward")!;
-  const m = buildModel(boardSchema.parse({ ...stored, cells: [], configurations: groups.map(([model], i) => ({ ...stored.configurations[0], id: `id-${i}`, key: `g${i}`, rank: i + 1, model })),
-    frontier: groups.map(([, cost, wall, mean], i) => ({ ...stored.frontier[0], config: `g${i}`, cost, wall, reward: mean, cost_frontier: i < 2, time_frontier: i < 2 })),
+  const m = buildModel(boardSchema.parse({ ...stored, cells: [], configurations: groups.map(([model], i) => ({ ...stored.configurations[0], id: `id-${i}`, key: `g${i}`, rank: i + 1, model, tasks: 362, task_count: 362 })),
+    frontier: groups.map(([, cost, wall, mean], i) => moved(stored.frontier[0], { config: `g${i}`, cost, wall, reward: mean, cost_frontier: i < 2, time_frontier: i < 2 }, { reward: mean, ci_low: mean - 0.044, ci_high: mean + 0.044, tasks: 362 })),
     configs: groups.map(([, , , mean], i) => ({ ...reward, config: `g${i}`, n: 362, mean, value: mean, ci_low: mean - 0.044, ci_high: mean + 0.044 })) }));
   return { m, lineup: m.ids.slice(0, lineup), colorOf: (id) => PALETTE[m.ids.indexOf(id) % PALETTE.length], T, tau: "0.5" };
 }

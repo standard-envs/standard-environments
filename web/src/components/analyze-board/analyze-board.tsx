@@ -152,7 +152,7 @@ function CardBody({ card, v: board, judge, hub, toggle, tau, setTau, alone = fal
     </div>
     {b.outside ? <OutsideLineup v={v} /> : null}
     {b.key?.length ? <ChartKey items={b.key.map((k) => ({ ...k, text: say(v.m, k.text) }))} /> : null}
-    {b.skipped?.length ? <p className="text-xs text-muted">Not on the log axis: {b.skipped.map((r) => `${v.m.label[r.config]} (${r.why})`).join(", ")}.</p> : null}
+    {b.skipped?.length ? <p className="text-xs text-muted">Not drawn: {b.skipped.map((r) => `${v.m.label[r.config]} (${r.why})`).join(", ")}.</p> : null}
     <NoValue v={v} ids={b.missing ?? []} thin={b.thin} />
     {b.note ? <p className="text-xs text-muted">{say(v.m, b.note)}</p> : null}
     {b.listed ? <Listed summary={say(v.m, b.listed.summary)} items={b.listed.items} /> : null}

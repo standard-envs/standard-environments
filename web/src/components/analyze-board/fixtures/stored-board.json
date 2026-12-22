@@ -1535,7 +1535,25 @@
       "cost_frontier": true,
       "time_frontier": true,
       "complete": true,
-      "cost_per_tenth": 0.04166666666666667
+      "cost_per_tenth": 0.04166666666666667,
+      "points": {
+        "cost": {
+          "value": 0.25,
+          "reward": 0.6,
+          "ci_low": -0.3936550847001321,
+          "ci_high": 1.593655084700132,
+          "tasks": 3,
+          "shared": true
+        },
+        "wall": {
+          "value": 60.0,
+          "reward": 0.6,
+          "ci_low": -0.3936550847001321,
+          "ci_high": 1.593655084700132,
+          "tasks": 3,
+          "shared": true
+        }
+      }
     },
     {
       "cost": 0.25,
@@ -1545,7 +1563,25 @@
       "cost_frontier": false,
       "time_frontier": false,
       "complete": true,
-      "cost_per_tenth": 0.09375
+      "cost_per_tenth": 0.09375,
+      "points": {
+        "cost": {
+          "value": 0.25,
+          "reward": 0.26666666666666666,
+          "ci_low": -0.307020363966595,
+          "ci_high": 0.8403536972999284,
+          "tasks": 3,
+          "shared": true
+        },
+        "wall": {
+          "value": 60.0,
+          "reward": 0.26666666666666666,
+          "ci_low": -0.307020363966595,
+          "ci_high": 0.8403536972999284,
+          "tasks": 3,
+          "shared": true
+        }
+      }
     }
   ],
   "outcomes": [

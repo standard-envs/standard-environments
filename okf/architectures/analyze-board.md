@@ -1009,7 +1009,9 @@ $525.19 (the leaderboard no longer adds them); the query takes 85 to 334 ms on i
 `retried` the same way (`analyze-board.ts`), as their totals summed retries in. The
 worker's start-up pass (`project_queued`) marks every stored board whose `board` part lacks
 a section `BOARD_SECTIONS` names, holds a usage round without a field
-`USAGE_ROUND_FIELDS` names or a configuration without a field that `CONFIGURATION_FIELDS` names, or is a group board whose stored page lacks `task_keys` (2026-11-27, 23 group
+`USAGE_ROUND_FIELDS` names, a frontier row without one `FRONTIER_FIELDS` names (`complete`,
+and since STA-1223 `points`, so each board stored before it is rebuilt once) or a configuration
+without a field that `CONFIGURATION_FIELDS` names, or is a group board whose stored page lacks `task_keys` (2026-11-27, 23 group
 pages on production, scanned in 1.6 ms), or is a custom or dataset group board whose
 stored page lacks `saved_order` (added 2026-11-27; no earlier build wrote it, so each is
 rebuilt once), and asks its owner's rebuild, in one commit
@@ -3199,8 +3201,10 @@ Each chart gives screen readers its data, or the
 reason it has none, under its card title (ECharts `aria`), and a grader-pair card's (i)
 explains the card, since the pair it shows has no description of its own. A frontier card with nothing to
 plot says why. An empty lineup offers Show all when another group can be plotted and
-asks for a group otherwise. Values all zero or missing say a log axis needs a value above zero. The waiting-time frontier's caption and axis name its x value
-as the stored frontier row holds it: the median across tasks of each task's mean wall time.
+asks for a group otherwise. Values all zero or missing say a log axis needs a value above zero, and a
+card with a group left out for coverage and none to draw says no group has a cost (or waiting time) above zero on at
+least half of its scored tasks. The waiting-time frontier's caption and axis name its x value
+as the stored frontier row's point holds it: the median across the point's tasks of each task's mean wall time.
 Since 2026-12-22 (STA-1220) both frontier scatters are half-width cards, and so is Time to first token by
 configuration, so on a board that draws every Cost and Time card each half card has a neighbour. A half card with
 none spans the row (`alone` in `analyze-board.tsx`), and a wide or lone card keeps that span when it can offer none of its
@@ -3536,8 +3540,8 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   compared set. The cards these
   statistics feed open with "Over N run groups on M shared tasks"; the difficulty card plots each
   task's field mean on that set against its discrimination (2026-11-03; it no longer plots Rasch
-  difficulty). The frontier cards draw each run group at its mean over every task it ran, with its
-  interval, and rank on those same means (below). This applies to every lane alike.
+  difficulty). The frontier cards rank run groups on the tasks they share (below).
+  This applies to every lane alike.
 - **A task shows its name; where two orgs' tasks share one, it shows `org/name`.** The
   board lists every task the stored task list holds, complete configuration or not, and
   the "By task" task select lists every task some group in scope has a value for; the field's
@@ -3553,8 +3557,9 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
     cell's `n_tasks`). An invented-claim rate and a Tools called column: its scored attempts. On the public
     page: the `measures` part's `scored`, or the picked term's own.
   - **Where it lives.** `coversHalf` in `board-model.ts`, applied by `Model.row` and `Model.round`, while
-    `Model.stored` reads a figure whatever it covers; and its copy in
-    `landing/src/lib/public-benchmark/analysis-more.ts`.
+    `Model.stored` reads a figure whatever it covers; its copy in
+    `landing/src/lib/public-benchmark/analysis-more.ts`; and `_covers_half` in `analyze_stats.py`, which the
+    build applies to the frontier cards and Cost per 0.1 reward.
   - **A measure no run group passes on** leaves the picker of the precision card, Time to first token by
     configuration, Failure signals, Ranked, Per round, Retries per round and What the benchmark is made of,
     which list it under "recorded on under half of the tasks" with its best count ("Read:edit ratio (10 of
@@ -3573,7 +3578,6 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
     one model do (`countsBeside`): a run holds `measures` and `analysis` while the `leaderboard` part is
     rebuilt, so two such groups can be in another order. The leaderboard itself prints every total.
   - **Exempt: By task,** which shows one task's own mean, with the measure's other tasks one pick away.
-  - **Exempt until STA-1223: the frontier cards and Cost per 0.1 reward.**
   - The reward, pass, rank and pairwise figures rest on the scored tasks themselves.
   - This applies to every lane, harness and board kind alike.
 - **A measure with one value everywhere is not offered.** Ranked, By task,
@@ -3623,22 +3627,36 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   server names in those scripts and leaves `mcp_calls` unknown. A server named
   only in a branch the script did not take still counts as used. A Codex trace that never ran
   `exec` reports neither measure. This holds in every lane.
-- **Only complete run groups (or model groups) are ranked on the cost and time frontiers**
-  (2026-11-06), on the means the chart draws (`FRONTIER` in `analyze_queries.py` ranks the
-  keys the board passes as `:finished`). A group short of every task keeps its hollow dot and its hover card reads "no,
-  covered N/M tasks"; it is on no frontier and knocks no complete group off one. A chart with no
+- **The cost and time frontier cards rank run groups (or model groups) on the tasks every ranked one has
+  both figures for** (STA-1223, 2026-12-22; `frontier_rows` in `analyze_stats.py`). Each card works on
+  its own measure, cost or wall time, and follows the half rule: a run group with that measure on
+  under half of its scored tasks is left out first. It gets no dot, and the list under the chart gives
+  its count ("Not drawn: … (3 of 362 tasks)", or "(no value)" with none recorded). A group left off
+  the cost card has no Cost per 0.1 reward bar either; when it is in the lineup, the line under that
+  card names it with the same count. The ranked groups are the board's complete ones left, whatever
+  the lineup. Their shared tasks are those where every one of them has a reward and the measure.
+  When the shared tasks are at least half of the tasks the board holds any measure on (one with only
+  agent failures counts), each ranked group's reward, interval and cost (mean) or time (median) come
+  from them, and the dashed step joins the groups none beats there. Otherwise no group is ranked:
+  each dot comes from the group's own tasks with both figures, and a note under the chart says "No
+  frontier: the run groups share a cost on under half of the tasks." ("a waiting time" on the other
+  card). Cost per 0.1 reward divides the cost card's own two figures. A dot's hover, and a Cost per
+  0.1 reward bar's, give "Shared tasks" or "Own tasks" as "348 of 362". A row's own `reward`, `cost`
+  and `wall` stay over all its tasks, which the lineup picker prints beside the leaderboard's, so a
+  dot can differ from them: by up to 0.018 reward and 2.9% cost on RandomBench (2026-12-22). There,
+  12 of 16 complete groups lacked a cost on 1 to 7 of 362 tasks and were on no cost frontier before;
+  the 16 share 348. This holds in every lane, on Standard and Model groups, for custom benchmarks
+  and public datasets.
+- **A group short of a task is drawn and not ranked on those cards** (2026-11-06). It keeps its hollow dot, on its own
+  tasks, and its hover card reads "no, covered N/M tasks"; it takes no task from the shared ones and knocks no
+  complete group off the step (`frontier_rows` ranks the keys the build passes as `finished`). A chart with no
   complete group in scope has no step and says so under it ("No frontier yet: no complete run group
   to rank."; 2 of 15 stored boards on 2026-11-06). A ranked group the log axis cannot place, such as
-  a self-hosted group's $0 cost, is listed under "Not on the log axis" beneath the chart, and a note says the frontier includes it,
-  also when no scoped group is on the axis and the chart shows its empty state. Before 2026-11-06, a model
-  board ranked on the tasks every group with attempts shared, so one partial group (Opus 5.5 high
-  at 91 of RandomBench's 275 tasks) moved the step off the drawn points. A key under each frontier
+  a self-hosted group's $0 cost, is listed under "Not drawn" beneath the chart, and a note says the frontier includes it,
+  also when no scoped group is on the axis and the chart shows its empty state. A key under each frontier
   chart names the dashed step when it joins two or more groups (one point draws no line) and,
   when one is drawn, the hollow dot. The captions say no cheaper (or faster) complete group scores
   higher, since a hollow dot may sit above the step. This holds in every lane.
-- **A configuration whose cost or time is missing on any task with a reward is on no
-  frontier for that measure**, and does not knock a fully measured one off it: an average
-  over fewer tasks is not comparable. Its cost and time still show.
 - **A task family whose scored versions name different cases (or some none) has no
   case**, so the judge pairing leaves it out. A version with only failed or void attempts
   adds no value to pair, so its case is not counted.
