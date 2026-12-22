@@ -463,6 +463,34 @@ def test_benchmarks_guide_says_what_releases_a_held_round():
     ) in analyze
 
 
+def test_analyze_guide_explains_a_published_benchmarks_shared_board():
+    """Metrics says which selections share a board, what it counts and its fallback."""
+    shared = _inline(_block("analyze", "analyze-metrics-shared")["content"])
+    assert (
+        "On a published custom benchmark that is not archived or being deleted"
+        in shared
+    )
+    assert (
+        "a group or saved model setup with a stored shared board shows that one board"
+        " to every signed-in reader, its owner included"
+    ) in shared
+    assert "every run it counts is one any signed-in reader may see" in shared
+    assert "no task on it would show as hidden" in shared
+    assert "an owner's private reports never change them" in shared
+    assert "no shared board reads the board with your own access" in shared
+    assert "only where your own access already lets that board do so" in shared
+    assert "reload to see a recalculated one" in shared
+    assert "the page's next read of the board uses your own access" in shared
+    claims = _inline(_block("analyze", "analyze-outcome-invented-claims")["content"])
+    assert (
+        "reports any signed-in reader may read and are the same for everyone" in claims
+    )
+    assert (
+        "A shared board's card changes only when the shared board is stored again"
+        in claims
+    )
+
+
 def test_analyze_guide_says_where_a_finished_report_opens():
     """SE Analyze describes opening, dismissal and file selection."""
     where = _inline(_block("analyze", "analyze-se-analyze-where")["content"])

@@ -2822,8 +2822,39 @@ or a hidden-task alias) and deletes it when a grant is written or the board
 stops being live. Since revision `1e2ab0933b2e` pass five deletes that row in the
 commit that asks again, so a repeated identical denial is a new row; the
 revision also asked once for every board then stored as denied.
-This writer release leaves the status and document endpoints and the Zero
-publication below unchanged. A stored answer alone opens no parts.
+
+Since STA-1034-P2 both REST reads of a custom benchmark answer a live public selection
+from its stored answer (ADR-0061, Delivery). The rule, in `analyze_stats.py`:
+
+- The selection's shared row is the one under `audience:signed_in` for its model
+  setup, its group's named partition, or else the row with `is_default` set, while the
+  benchmark is public, not archived and not being deleted (`_public_row`;
+  `public_benchmark` in `task_access.py`).
+- With that grant, the status read returns its stored status with the reader's
+  `replicated` flag (`read_group_status`, `_replication`), and the board read returns
+  the stored status spliced with both boards' part texts from one statement
+  (`read_group_stats` through `_public_document`). Neither reads coverage, grades or
+  report visibility.
+- With no grant, a status read that sends `include_pending=true` (the custom status
+  route only, in `custom_benchmarks.py`) returns `{"kind": "pending"}` while the board
+  is owed an answer: the selection has a waiting state, or the model setup's or named
+  partition's board has an ask. One statement reads the grant, the waiting state and
+  that ask (`_public_status`).
+- A default selection with neither a grant nor a state row has no public row naming
+  its board, so a pending read takes the partition `benchmark_partition` picks, as the
+  drain does for a grant's `is_default` (`_is_default_group` in `board_keys.py`), and
+  reads that board's ask (`_public_status`). It picks among the group's built rows, or
+  its marked rows when none is built, the one whose stored document names its group
+  the default, else the first by partition (`benchmark_partition`, `_partition_rows`).
+  When it finds no row the read is not pending. A drain committing between the two
+  statements has removed the ask, so the checked status answers.
+- Otherwise both reads keep the per-viewer rule. A status read without the flag still
+  gets a grant's stored status when one exists, but never a pending answer, so an
+  existing client keeps the response shapes it parses, not necessarily the same values.
+
+The page reads these REST answers as it reads any stored board: where `replicated`
+is true it draws the board's own parts from Zero, otherwise it reads the REST board,
+and the reader reloads for a newer one. This change publishes no new Zero table.
 
 ## Delivery through Zero
 
@@ -3144,6 +3175,10 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   live and sees each score as it lands. This holds on every lane, for custom benchmark and
   dataset groups, their model setups and the public listing.
 
+- **A published benchmark's shared board stops being served when its grant is withdrawn
+  (STA-1034-P2).** An unpublish, an archive, a loss of access or a rebuild's new parts
+  withdraw the grant at commit. The next status or board read then answers under the
+  reader's own access. This holds on every lane.
 - **No judge criterion, criteria count or Rubric row is stored (2026-11-30, STA-110).** Once
   STA-110 removed the Quality cards, no card read the `judge:`, `criteria_passed:`,
   `criteria_scored:` or `criteria_pass:` keys, `criterion_pass_fraction` or `criterion_all_pass`,

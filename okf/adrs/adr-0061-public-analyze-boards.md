@@ -14,6 +14,7 @@ sources:
   - "services/api/migrations/versions/20261217_public_analyze_status.py"
   - "services/api/migrations/versions/20261221_public_analyze_stale_states.py"
   - "services/api/tests/test_public_analyze_boards.py"
+  - "services/api/tests/test_public_analyze_read.py"
 related:
   - "okf/adrs/adr-0054-deferred-settlement-lock-order.md"
   - "okf/architectures/analyze-board.md"
@@ -92,13 +93,27 @@ worker's snapshot or sees its grant and can withdraw it. A second consumer
 cannot republish an acknowledged generation. Neither path takes source row locks
 after the advisory lock.
 
+## Delivery
+
+Since STA-1034-P2 both custom-benchmark REST reads answer a live public selection
+from its grant under `audience:signed_in` before the per-viewer rule: the status read
+returns the stored status, and the board read splices the stored status and both
+boards' part texts. A status read that opts in with `include_pending=true` answers
+`{"kind": "pending"}` when there is no grant and the board is owed an answer. A read
+without the flag still gets a grant's stored status when one exists, but never a
+pending answer, so an existing client keeps the response shapes it parses, not
+necessarily the same values. Each predicate, with the code that checks it, is listed
+once in `okf/architectures/analyze-board.md` (Stored public benchmark status). This
+change publishes no new Zero table.
+
 ## Rollout and costs
 
 Ship the writer migration separately. It seeds requests for existing public main
-boards. Earlier workers leave the new rows alone. This release changes no Zero
-publication or visitor read. The subsequent delivery change must use the same
-grant for selection and parts, including the paired judge, and invalidate
-retained data on withdrawal. Replication takes time and cannot recall bytes.
+boards. Earlier workers leave the new rows alone. The writer release changed no Zero
+publication or visitor read, and STA-1034-P2 serves the grant over REST only (Delivery,
+above). A Zero delivery must use the same grant for selection and parts, including
+the paired judge, and invalidate retained data on withdrawal. Replication takes time
+and cannot recall bytes.
 
 The STA-1039 history rule shipped with no start pass and no seeded asks: a board denied
 before it is granted only when it is next asked. `drain_public_asks` registers a board's
@@ -112,8 +127,8 @@ Revision `1e2ab0933b2e` asks once for each board denied before it: under lock
 `(1034, 1)` it deletes every `waiting=false` row and upserts that board's ask with a
 new generation. `waiting=true` rows stay, because their build asks again when it lands.
 After either delete, until the worker's answer commits, an asked board without a grant
-has no `public_analyze_states` row, waiting or not; what a reader shows in that window
-is left to the delivery change.
+has no `public_analyze_states` row, waiting or not; the delivery change answers such a
+read as pending when it asks for that answer (Delivery, above).
 
 The lock serializes even unrelated changes. An earlier 2026-12-17 local fixture
 with 835 and 52 registered ids plus 12,000 synthetic ids preferred storing one

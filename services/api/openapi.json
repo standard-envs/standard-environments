@@ -1774,6 +1774,21 @@
         "title": "AnalysisTarget",
         "type": "string"
       },
+      "AnalyzeBoardPendingRead": {
+        "description": "A public selection's shared answer is owed: an ask or a waiting outcome.",
+        "properties": {
+          "kind": {
+            "const": "pending",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "title": "AnalyzeBoardPendingRead",
+        "type": "object"
+      },
       "AnalyzeBoardRead": {
         "description": "A group's or model setup's stored Analyze board and a group's judge pairing; its\ndocuments are keyed by the metric registry, so they stay open mappings.",
         "properties": {
@@ -42141,6 +42156,16 @@
               "title": "Include Refusal",
               "type": "boolean"
             }
+          },
+          {
+            "in": "query",
+            "name": "include_pending",
+            "required": false,
+            "schema": {
+              "default": false,
+              "title": "Include Pending",
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -42154,6 +42179,9 @@
                     },
                     {
                       "$ref": "#/components/schemas/AnalyzeSetupRefusalRead"
+                    },
+                    {
+                      "$ref": "#/components/schemas/AnalyzeBoardPendingRead"
                     }
                   ],
                   "title": "Response Readanalyzeboardstatus"

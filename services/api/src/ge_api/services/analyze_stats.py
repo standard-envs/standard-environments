@@ -44,6 +44,9 @@ from ge_api.db.tables import (
     LeaderboardModelGroup,
     LeaderboardModelSettings,
     LeaderboardTotalsAudience,
+    PublicAnalyzeAsk,
+    PublicAnalyzeBoard,
+    PublicAnalyzeState,
     RunGroup,
     RunGroupTask,
     StoredBenchmarkRoundRow,
@@ -90,6 +93,7 @@ from ge_api.services.analyze_parts import (
     assemble_text,
     built_boards,
     clear_mark,
+    document_parts,
     hold_mark,
     holding,
     mark_boards,
@@ -202,8 +206,10 @@ from ge_api.services.task_access import (
     benchmark_member_tasks_query,
     is_live_public,
     normalize_public_task_ids,
+    public_benchmark,
     unapproved_origin,
 )
+from ge_api.services.task_keys import SIGNED_IN_KEY
 from ge_api.services.trace_tool_metrics import tool_class
 from ge_api.services.visibility import (
     superseded_version,
@@ -4251,6 +4257,137 @@ async def zero_readable_boards(
 Checked = tuple[StoredBoard, StoredBoard | None, sa.Select[Any], bool]
 
 
+def _public_row(
+    table: type[PublicAnalyzeBoard] | type[PublicAnalyzeState],
+    benchmark_id: UUID,
+    group_id: UUID | None,
+    partition_id: str | None,
+    settings_id: UUID | None,
+) -> sa.ColumnElement[bool]:
+    """A live public selection's stored row under the signed-in key: a model setup's, or
+    a group's named partition, else its default, as the REST read names a partition."""
+    chosen = (
+        table.settings_id == settings_id
+        if settings_id is not None
+        else sa.and_(
+            table.group_id == group_id,
+            table.partition_id == partition_id if partition_id else table.is_default,
+        )
+    )
+    return sa.and_(
+        table.key == SIGNED_IN_KEY,
+        table.benchmark_id == benchmark_id,
+        chosen,
+        _live_public(benchmark_id),
+    )
+
+
+def _live_public(benchmark_id: UUID) -> sa.ColumnElement[bool]:
+    """Whether the benchmark is published and live, so its shared answer is owed."""
+    return sa.exists().where(
+        CustomBenchmark.benchmark_id == benchmark_id, public_benchmark()
+    )
+
+
+async def _public_status(
+    session: AsyncSession,
+    benchmark: CustomBenchmark,
+    group_id: UUID | None,
+    partition_id: str | None,
+    settings_id: UUID | None,
+    include_pending: bool,
+) -> tuple[dict[str, Any] | None, bool]:
+    """The selection's shared status, and whether its board is owed an answer (an ask
+    or a waiting outcome), the grant and waiting outcome read in one statement."""
+    benchmark_id = benchmark.benchmark_id
+    chosen = (benchmark_id, group_id, partition_id, settings_id)
+    owed: sa.ColumnElement[bool] = sa.exists().where(
+        _public_row(PublicAnalyzeState, *chosen), PublicAnalyzeState.waiting
+    )
+    boards = None
+    if settings_id is not None:
+        boards = sa.select(AnalyzeModelStats.board_id).where(
+            AnalyzeModelStats.benchmark_id == benchmark_id,
+            AnalyzeModelStats.settings_id == settings_id,
+        )
+    elif partition_id:
+        boards = sa.select(AnalyzeGroupStats.board_id).where(
+            AnalyzeGroupStats.benchmark_id == benchmark_id,
+            AnalyzeGroupStats.group_id == group_id,
+            AnalyzeGroupStats.partition_id == partition_id,
+        )
+    if boards is not None:
+        owed = sa.or_(_asked(boards, benchmark_id), owed)
+    grant = sa.select(PublicAnalyzeBoard.status).where(
+        _public_row(PublicAnalyzeBoard, *chosen)
+    )
+    found = await session.execute(sa.select(grant.scalar_subquery(), owed))
+    status, asked = found.one()
+    answered = status is not None or asked or boards is not None
+    if answered or group_id is None or not include_pending:
+        return status, bool(asked)
+    # The grant's default is the partition `benchmark_partition` picks, whatever the
+    # row's stored flag says, so its ask is looked up on that board (board_keys).
+    try:
+        picked, _ = await benchmark_partition(session, benchmark, group_id, None)
+    except AnalyzeStatsUnavailable:
+        return None, False
+    found = await session.execute(sa.select(_asked([picked.board_id], benchmark_id)))
+    return None, bool(found.one()[0])
+
+
+def _asked(boards: Any, benchmark_id: UUID) -> sa.ColumnElement[bool]:
+    """Whether one of *boards* holds an ask while its benchmark is live and public."""
+    return sa.exists().where(
+        PublicAnalyzeAsk.board_id.in_(boards), _live_public(benchmark_id)
+    )
+
+
+async def _public_document(
+    session: AsyncSession,
+    benchmark_id: UUID,
+    group_id: UUID | None,
+    partition_id: str | None,
+    settings_id: UUID | None,
+) -> bytes | None:
+    """The selection's shared board and pairing as JSON, its status and part texts read
+    in one statement; None without a grant or a named document, for the checked read."""
+    row = _public_row(
+        PublicAnalyzeBoard, benchmark_id, group_id, partition_id, settings_id
+    )
+    grant = (
+        sa.select(
+            PublicAnalyzeBoard.board_id,
+            PublicAnalyzeBoard.judge_board_id,
+            PublicAnalyzeBoard.status,
+        )
+        .where(row)
+        .cte("grant")
+    )
+    ids = sa.select(grant.c.board_id).union_all(sa.select(grant.c.judge_board_id))
+    texts = document_parts(ids, (), sa.cast(AnalyzeBoardPart.content, sa.Text))
+    head = sa.select(
+        sa.null().cast(sa.Uuid),
+        sa.null().cast(sa.Text),
+        sa.cast(grant.c.status, sa.Text),
+    )
+    status: dict[str, Any] | None = None
+    parts: dict[UUID, list[tuple[str, str]]] = {}
+    for board_id, name, text in await session.execute(head.union_all(texts)):
+        if board_id is None:
+            status = json.loads(text)
+        else:
+            parts.setdefault(board_id, []).append((name, text))
+    if status is None:
+        return None
+    if status["building"]:
+        raise AnalyzeStatsUnavailable("this board is being built")
+    main, judge = status["board_id"], status["judge_board_id"]
+    if UUID(main) not in parts or (judge and UUID(judge) not in parts):
+        return None
+    return _spliced(status, parts, {}, {})
+
+
 async def read_group_stats(
     session: AsyncSession,
     principal: Principal,
@@ -4259,8 +4396,13 @@ async def read_group_stats(
     partition_id: str | None,
     settings_id: UUID | None = None,
 ) -> bytes:
-    """A group partition's or model setup's stored board and judge pairing as JSON,
-    refused to a viewer who cannot read every trial or run, a hidden task aliased."""
+    """A selection's stored board and judge pairing as JSON: a public grant's shared
+    answer, else refused to a viewer missing a trial or run, hidden tasks aliased."""
+    shared = await _public_document(
+        session, benchmark.benchmark_id, group_id, partition_id, settings_id
+    )
+    if shared is not None:
+        return shared
     return await _served(
         session,
         principal,
@@ -4278,9 +4420,18 @@ async def read_group_status(
     group_id: UUID | None,
     partition_id: str | None,
     settings_id: UUID | None = None,
+    *,
+    include_pending: bool = False,
 ) -> dict[str, Any]:
-    """One group partition's or model setup's board status under the board read's rule:
-    ids, the score flags and this viewer's regrade counts, without the document."""
+    """A selection's board status: a public grant's shared status, `{"kind": "pending"}`
+    when asked while it is owed, else the board read's ids, flags and regrades."""
+    shared, owed = await _public_status(
+        session, benchmark, group_id, partition_id, settings_id, include_pending
+    )
+    if shared is not None:
+        return await _replication(session, principal, shared)
+    if include_pending and owed:
+        return {"kind": "pending"}
     return await _replication(
         session,
         principal,
@@ -4763,11 +4914,24 @@ async def _served(
     # Review finding (hidden tasks' `judge:<criterion>` keys stay unaliased) does not
     # hold: the trial-set read serves the same viewer every trial's `criterion_results`
     # under the same check and hides only the task's org, name and digest, as this does.
+    return _spliced(status, texts, names, cases)
+
+
+def _spliced(
+    status: dict[str, Any],
+    texts: Mapping[UUID, list[tuple[str, str]]],
+    names: dict[str, str],
+    cases: dict[str, str],
+) -> bytes:
+    """The board read's JSON: *status*'s fields, its board and judge pairing spliced
+    from their parts' *texts*, hidden tasks aliased and the viewer's stats added."""
     stats = {k: status[k] for k in _VIEWER_STATS}
     board = assemble_text(
-        texts.get(stored.board_id, []), *_alias_edits(names, cases, stats)
+        texts.get(UUID(str(status["board_id"])), []),
+        *_alias_edits(names, cases, stats),
     )
-    judged = texts.get(judge.board_id) if judge else None
+    judge_id = status["judge_board_id"]
+    judged = texts.get(UUID(str(judge_id))) if judge_id else None
     paired = (
         "null"
         if judged is None
