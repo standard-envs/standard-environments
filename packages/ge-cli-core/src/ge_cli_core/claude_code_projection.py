@@ -52,9 +52,8 @@ class IncrementalClaudeCodeProjector:
         if next_step_id < 1:
             raise ValueError("next_step_id must be positive")
         self.next_step_id = next_step_id
-        # Review finding shown invalid: the factory protocol passes *estimate_cost*, and
-        # the cost shown is the CLI's own; the live estimator reads Codex's cache keys,
-        # so it would leave Claude's cache tokens out.
+        # Taken for the factory protocol, unused: the cost shown is the CLI's own, and
+        # the live estimator reads Codex's cache keys, missing Claude's cache tokens.
         self._estimate_cost = estimate_cost
         self.model_name: str | None = None
         self.agent_version = "unknown"
@@ -92,8 +91,8 @@ class IncrementalClaudeCodeProjector:
         try:
             event = json.loads(line)
         except json.JSONDecodeError:
-            # Review finding shown invalid: claude-code.txt also takes the CLI's stderr,
-            # so plain text is expected and raising for *strict* would end the view.
+            # claude-code.txt also takes the CLI's stderr, so plain text is expected
+            # and raising for *strict* would end the view.
             return steps
         if not isinstance(event, dict):
             return steps
@@ -378,8 +377,8 @@ class ClaudeSessionProjector(IncrementalClaudeCodeProjector):
         self, message: dict[str, Any], steps: list[dict[str, Any]]
     ) -> None:
         """An API error's `<synthetic>` model never names the session's model."""
-        # Review (STA-1137): the step keeps `<synthetic>` on purpose. Harbor's saved
-        # trace and the stream view label it so, and the live view must match them.
+        # The step itself keeps `<synthetic>`: Harbor's saved trace and the stream
+        # view label it so, and the live view must match them.
         named = self.model_name
         super()._consume_assistant(message, steps)
         if message.get("model") == "<synthetic>":

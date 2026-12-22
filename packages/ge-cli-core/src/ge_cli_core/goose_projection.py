@@ -78,9 +78,8 @@ class IncrementalGooseProjector:
         try:
             event = json.loads(line)
         except json.JSONDecodeError:
-            # A non-JSON line is goose's recipe banner or "goose is ready",
-            # not corruption -- it stays visible as its own step (181).
-            # Review finding shown invalid: so *strict* does not raise here.
+            # A non-JSON line is goose's recipe banner or "goose is ready", not
+            # corruption: it stays its own step (181) and *strict* does not raise.
             self._flush_pending(steps)
             self._emit(steps, source="system", timestamp=None, message=line)
             return steps
