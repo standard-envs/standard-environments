@@ -389,6 +389,18 @@ async def test_a_round_keeps_its_first_commit_and_workflow(store, github, call):
     assert (await call("/jobs", later)).json()["commit"] == LATER
 
 
+async def test_no_new_job_joins_a_round_whose_repository_was_disconnected(store, call):
+    """It could never get a token, so it is refused before a machine starts; the job
+    already admitted still gets its answer again."""
+    first = await call("/jobs", _asked())
+    (round_,) = store.of(RefinementRound)
+    round_.source_id = None  # what the foreign key does
+    second = _asked(job_id=str(SECOND), key_sha256=_sha256(OTHER_KEY))
+    assert _code(await call("/jobs", second)) == (409, "disconnected")
+    assert len(store.of(RefinementJob)) == 1
+    assert (await call("/jobs", _asked())).json() == first.json()
+
+
 async def test_two_first_jobs_at_once_share_the_commit_that_was_stored(store, call):
     """The one that loses the race answers with the winner's commit, not its own."""
     store.rivals = [

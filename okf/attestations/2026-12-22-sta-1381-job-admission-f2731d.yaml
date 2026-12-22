@@ -159,3 +159,10 @@
   status: pass
   method: "Re-read decisions 1, 4 and 7 and the consequences against finish_job, _job_for, job_token and _check_running in refinement_jobs.py. What the service will do is from STA-1371's text; that code does not exist yet."
   details: "Says what ends a job whose end nobody reports, and which ticket does it."
+- note: "okf/adrs/adr-0089-refinement-job-admission.md"
+  by: "claude/sta-1381-job-admission"
+  at: "2026-12-22T21:22:23.010421Z"
+  kind: reread
+  status: pass
+  method: "Re-read decision 2 against admit_job, _check_round and _repeated in refinement_jobs.py. The rest was not re-read."
+  details: "Once the repository is disconnected, no new job joins the round."

@@ -55,7 +55,8 @@ another: every job's machine runs as the same Google account.
 2. **The app chooses the repository and commit.** The service never names either. A
    round's first job fixes the linked repository, the folder and the default branch's
    newest commit, and the round's other jobs get the same ones. Linking the workflow
-   elsewhere changes the next round only.
+   elsewhere changes the next round only. Once the repository is disconnected, no new job
+   joins the round.
 3. **Asking again is safe.** The same job with the same details gets the same answer.
    With any other detail it is refused, so a second key cannot take a job over.
 4. **Each job has a key of its own.** The app stores its SHA-256, and a job sends the key

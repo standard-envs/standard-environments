@@ -184,9 +184,14 @@ async def _holds(
 
 
 def _check_round(started: RefinementRound, asked: JobAdmission) -> None:
-    """Refuse a job that names another workflow's or account's round."""
+    """Refuse a job that names another workflow's or account's round, or one whose
+    repository was disconnected, since the job could get no token."""
     if (started.user_id, started.workflow_id) != (asked.user_id, asked.workflow_id):
         raise RefinementRefused("round_taken", "this round belongs to another workflow")
+    if started.source_id is None:
+        raise RefinementRefused(
+            "disconnected", f"{started.full_name} is no longer connected"
+        )
 
 
 def _repeated(known: _Known, asked: JobAdmission) -> AdmittedJob:
