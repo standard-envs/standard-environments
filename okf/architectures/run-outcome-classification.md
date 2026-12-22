@@ -1812,11 +1812,13 @@ exists. Rows without trial IDs retain their job usage. Token totals sum input pl
 output once, preserve partial coverage, and do not add cached or reasoning tokens again.
 Standard and custom benchmark task memberships add `graded_trial_count` beside
 the unchanged job `run_count`; task toggles label that explicit count as graded
-trials. Both counts use completed-grade eligibility and job visibility; the trial
-count additionally excludes superseded and caller-invisible trial evidence.
+trials. The run count takes the runs a graded read admits (the table under "Imported
+attempts") and the trial count their counted trials, leaving out superseded and
+caller-invisible trial evidence.
 
-`completed_graded_run()` in `trial_policy.py` is shared by dataset
-`scored_run_count`, membership `run_count`, and opt-in `/runs?graded_only=true`.
+`completed_graded_run()` in `trial_policy.py` decides dataset `scored_run_count`.
+Membership `run_count` and opt-in `/runs?graded_only=true` also admit the viewer's own
+imports ("Imported attempts", below).
 All three, and the `POST /runs/by-tasks` list, also leave out a run that a later
 succeeded run replaced and any regrade of it, on every lane (`agent_receipts.replaced_by_retry`).
 That rule lives in `replaces_its_ancestors`, and `family_round_rows` reads it too, so a
@@ -1829,7 +1831,7 @@ database with 23,763 runs and 8,913 superseded, the filter took 18.7 s that way 
 hashed. `test_replaced_by_retry_plan.py` (deleted in STA-107) fails if that scan repeats.
 The generated OpenAPI contract exposes this optional filter with a default of
 `false`, preserving the all-status Runs API for existing callers.
-It requires a succeeded Harbor job holding at least one counted authoritative
+For a hosted run it requires a succeeded Harbor job holding at least one counted authoritative
 trial (`counted_trial`); a sibling that failed, such as an environment that did not
 build, voids only itself, and the leaderboard, membership trial count and public-score
 check each test `counted_trial` per trial (2026-10-25). The count of all persisted
@@ -2927,3 +2929,35 @@ History groups authoritative scored outcomes by their recorded configuration
 without inferring credentials. Uploaded grades never enter community
 rankings, even if the task becomes public. Hosted jobs keep their existing
 eligibility rules.
+
+Since 2026-12-22 (STA-1077) an owner's graded lists and counts include their imports.
+`listed_graded_run()` in `trial_policy.py` is `completed_graded_run()` or a stored
+`imported_history`. It grants no access: an import is owner-only, and the reader column is
+what keeps it from everyone but its submitter. This table is the one statement of what each
+graded read applies.
+
+| Read | Graded rule | Reader | Purged runs | `replaced_by_retry` |
+|---|---|---|---|---|
+| Runs list, live, with `graded_only` (`run_conditions`) | `listed_graded_run()` | `job_visible_to` | left out unless `include_purged` | left out |
+| By-tasks list, live (`graded_run_conditions`) | `listed_graded_run()` | `job_visible_to` | left out | left out |
+| Stored `graded` flag (`_facts` in `run_list_rows.py`) | `listed_graded_run()` | none, the flag is per run | none, stored beside it as `purged` | makes the flag false |
+| Stored lists and counts (`_conditions` in `run_list_reads.py`) | the stored flag | the reader's stored keys and live shares | left out unless `include_purged` | through the flag |
+| Live viewer, `public` and `evidence` counts (`_graded_counts_select`) | one arm per rule of `listed_graded_rules()` | `job_visible_to`, or the audience's clause | left out | left out |
+| Live `signed_in` count (the same function with `shared_jobs`) | the `completed_graded_run()` arms alone | `job_evidence_allowed(None)`, which no import passes | left out | left out |
+
+The counts read one arm per rule instead of one OR. On synthetic data (28,280 runs, 280 of
+them imports, warm local Postgres 18) one owner's counts over 362 families took a median
+435 ms before, 590 ms with the OR and 445 ms with the arms.
+
+An import that is not purged and that no retry replaced is one listed run, whatever its
+status or label. A graded trial is still a `counted_trial` that is authoritative, so a
+control counts, and an unfinished or incompletely graded import does not. A regraded import
+and its regrade are two listed runs with at most one graded trial between them.
+
+`services/imported_runs.py` states the label (control, partial, regrade, ungraded, in that
+order), the models and the comparison key for both `RunRead.imported` and
+`GET /runs/imported/{task_id}`. On a run row `comparison` is set whenever the import is
+comparable and has a configuration, a superseded original included. The history route
+sets it only on an attempt that counts (`scored_import`). `task_run_totals` adds a total
+for each task version and comparison on the page over the viewer's unpurged imports that
+count, and sends no statement for it when the page holds no comparable import.

@@ -22,6 +22,12 @@ from ge_api.services.cli_run_import import (
 )
 from ge_api.services.evaluation_config import public_evaluation_configuration_digest
 from ge_api.services.history_score import history_score
+from ge_api.services.imported_runs import (
+    import_comparison,
+    import_label,
+    import_models,
+    scored_import,
+)
 from ge_api.services.leaderboard_scoring import binary_pass_at_k
 from ge_api.services.results import _TrialCandidate, _TrialEvidence, ingest_job_result
 from ge_api.services.runs import HARBOR_RUN_KIND
@@ -464,6 +470,7 @@ async def history_rows(
             Trial.model_name,
             Trial.started_at,
             Trial.cost_usd,
+            Trial.evaluation_config_digest,
             JobSubmission.status,
             JobSubmission.imported_history,
             JobSubmission.retry_of_trial_id,
@@ -471,7 +478,6 @@ async def history_rows(
             TrialOutcome.outcome_class,
             TrialOutcome.score_reward,
             TrialOutcome.solved,
-            TrialOutcome.evaluation_config_digest,
         )
         .select_from(Task)
         .join(Trial, Trial.task_id == Task.task_id)
@@ -491,39 +497,16 @@ async def history_rows(
     samples: dict[str, list[bool]] = {}
     for row in rows:
         meta = row.imported_history
-        roster = meta["roster"]
-        models = sorted({s["model"] for s in roster.values() if s.get("model")})
-        comparison = None
-        config = row.evaluation_config_digest or meta.get("configuration")
-        # Platform eligibility needs credential provenance. Private comparisons
-        # use the recorded lock and the same authoritative scored outcome.
-        if (
-            row.authoritative
-            and row.outcome_class == "scored"
-            and row.score_reward is not None
-            and row.status.value == "succeeded"
-            and meta["comparable"]
-            and config
-            and row.solved is not None
-        ):
-            comparison = public_evaluation_configuration_digest(
-                {
-                    "config": config,
-                    "seats": roster,
-                    "executed": meta["executed"],
-                    "grader": meta["grader"],
-                }
-            )
+        comparison = (
+            import_comparison(meta, row.evaluation_config_digest)
+            if scored_import(row)
+            else None
+        )
+        if comparison:
             samples.setdefault(comparison, []).append(row.solved)
-        status = row.status.value
-        if meta["control"]:
-            status = "control"
-        elif meta["partial"]:
-            status = "partial"
-        elif row.retry_of_trial_id:
-            status = "regrade"
-        elif meta["earned"] is None and status == "succeeded":
-            status = "ungraded"
+        label = import_label(
+            meta, regrade=row.retry_of_trial_id is not None, status=row.status
+        )
         usage = meta["usage"]
         attempts.append(
             ImportedAttemptRead(
@@ -534,9 +517,9 @@ async def history_rows(
                 executed=meta["executed"],
                 grader=meta["grader"],
                 revision=meta["revision"],
-                status=status,
+                status=label or row.status.value,
                 agent=row.agent_name or "unknown",
-                models=models or ([row.model_name] if row.model_name else []),
+                models=import_models(meta, row.model_name),
                 started_at=row.started_at,
                 earned=meta["earned"],
                 available=meta["available"],

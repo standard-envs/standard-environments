@@ -5346,6 +5346,31 @@ class RunTrialSummaryBatchRequest(BaseModel):
     trial_ids: list[UUID] = Field(min_length=1, max_length=100)
 
 
+type ImportedRunLabel = Literal["control", "partial", "regrade", "ungraded"]
+
+
+class ImportedRunRead(BaseModel):
+    """What an imported attempt's own record says, beside its run row's facts."""
+
+    #: The import's one trial, named even when a regrade superseded it.
+    trial_id: UUID
+    #: The imported trial this one regrades.
+    source_trial_id: UUID | None = None
+    label: ImportedRunLabel | None = None
+    #: The task version that ran; null when no version has the `executed` digest.
+    version: int | None = None
+    executed: str | None = None
+    grader: str | None = None
+    earned: float | None = None
+    available: float | None = None
+    models: list[str] = Field(default_factory=list)
+    #: Spend the import recorded, for display only: never part of `cost_usd`.
+    usage_usd: float | None = None
+    unpriced: int | None = None
+    #: The key of the totals this attempt compares under; null when not comparable.
+    comparison: str | None = None
+
+
 class RunRead(BaseModel):
     """One Harbor run: a `job_submissions` row read with its outcome.
 
@@ -5465,6 +5490,8 @@ class RunRead(BaseModel):
     #: The launch's declared result role and saved preference counts across this
     #: run's outputs; null when no run group launched the run.
     human_preference: HumanPreferenceRead | None = None
+    #: Set when the run was imported rather than run here; only its owner reads one.
+    imported: ImportedRunRead | None = None
 
     #: Ingested trials, in start order. Ids only -- whether one of them opens
     #: is `trial_visible_to`'s decision at `/trials/{id}`, not this row's.
@@ -5533,7 +5560,7 @@ class TaskRunBatchRequest(BaseModel):
 
 class RunConfigurationTotalRead(BaseModel):
     """One task version's configuration totalled over every run the viewer may see,
-    keyed by the public digest the page's run rows carry."""
+    keyed by the public digest or import `comparison` the page's run rows carry."""
 
     task_id: UUID
     configuration_digest: str

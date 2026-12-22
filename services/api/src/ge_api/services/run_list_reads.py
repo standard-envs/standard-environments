@@ -553,7 +553,7 @@ async def graded_runs_by_tasks(
     limit: int,
     offset: int = 0,
 ) -> dict[UUID, tuple[list[RunRead], bool]]:
-    """Each task's newest completed graded runs and whether more follow: the stored
+    """Each task's newest graded or imported runs and whether more follow: the stored
     rows once a build finished, else `list_graded_runs_by_tasks` (`_live_reason`)."""
     requested = list(task_ids)
     if not requested:
