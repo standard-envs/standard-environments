@@ -10,6 +10,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 from uuid import uuid4
 
 import pytest
@@ -1318,8 +1319,10 @@ async def test_a_serving_role_never_runs_and_reaches_the_role_it_serves(
     assert first is not None and second is not None
     env = first["env"]
     assert env["GE_SUBAGENT_REVIEWER_MODEL"] == "model-reviewer"
-    assert env["GE_SUBAGENT_REVIEWER_BASE_URL"].startswith(
-        "https://gw-reviewer.example"
+    reviewer_url = urlsplit(env["GE_SUBAGENT_REVIEWER_BASE_URL"])
+    assert (reviewer_url.scheme, reviewer_url.hostname) == (
+        "https",
+        "gw-reviewer.example",
     )
     key_file = Path(env["GE_SUBAGENT_REVIEWER_API_KEY_FILE"])
     assert first["files"][key_file.relative_to(first["home"]).as_posix()] == (

@@ -19,6 +19,7 @@ import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { formatRelative } from "@/lib/utils";
 
 import { TraceDropZone } from "./trace-drop-zone";
+import { WorkflowRepository } from "./workflow-repository";
 import { WorkflowRuns } from "./workflow-runs";
 
 /** One tone per group status, the tones a run's stage uses: waiting grey, working blue, done green, failed red. */
@@ -100,6 +101,14 @@ function TraceFolderRow({ folder, userId }: { folder: TraceFolder; userId: strin
             Retry
           </button>
         </p>
+      ) : null}
+      {detail.data?.refinement ? (
+        <WorkflowRepository
+          workflowId={folder.folder_id}
+          userId={userId}
+          repository={detail.data.refinement.repository}
+          owned={folder.owner_id === userId}
+        />
       ) : null}
       {detail.data?.groups.length === 0 && !runsShown ? (
         <p className="font-mono text-[11px] text-faint">No uploads yet.</p>

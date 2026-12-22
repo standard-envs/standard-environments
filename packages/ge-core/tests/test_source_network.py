@@ -1124,7 +1124,7 @@ async def test_an_offline_build_daemon_gets_no_platform_hosts(tmp_path):
     proxy = json.loads((builder.network.policy_root / "build-proxy.json").read_text())
     [daemon] = proxy["bypasses"]
     assert not set(BUILD_PLATFORM_HOSTS) & set(daemon["matchers"])
-    assert "registry-1.docker.io" in daemon["matchers"]
+    assert {"registry-1.docker.io"} <= set(daemon["matchers"])
 
 
 async def test_a_network_that_is_not_a_task_build_gets_no_platform_hosts(tmp_path):

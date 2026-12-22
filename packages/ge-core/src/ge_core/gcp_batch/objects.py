@@ -59,13 +59,18 @@ class CreateOnlyObjectStore(NamedObjectStore, Protocol):
 
 class LocalNamedObjectStore:
     def __init__(self, root: Path) -> None:
-        self._root = Path(root)
+        # Absolute, as `_path` compares each name's file with it as text; `resolve`
+        # follows a symlink before a `..`, so the folder is the one the disk means.
+        self._root = Path(root).resolve()
         self._root.mkdir(parents=True, exist_ok=True)
 
     def _path(self, name: str) -> Path:
-        if name.startswith("/") or ".." in Path(name).parts:
+        """*name*'s file, refused when the name climbs or lands outside the root."""
+        root = os.path.join(self._root, "")
+        path = os.path.normpath(self._root / name) + os.sep
+        if ".." in Path(name).parts or not path.startswith(root):
             raise ValueError(f"unsafe object name: {name!r}")
-        return self._root / name
+        return Path(path)
 
     async def read(self, name: str) -> bytes:
         path = self._path(name)

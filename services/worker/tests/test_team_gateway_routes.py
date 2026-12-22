@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import json
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
 from uuid import UUID, uuid4, uuid5
@@ -10,19 +12,30 @@ from uuid import UUID, uuid4, uuid5
 import pytest
 from judge_gateway_stubs import KeyMinter, _service
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm.evaluator import _EvaluatorCompiler
 
 from ge_api.db.tables import (
+    JobCredential,
+    JobEnv,
     JobSeatCredential,
     JobSubmission,
+    JobTeamLineup,
+    JobTeamSeat,
     PluginRunGatewayRoute,
     UserCredential,
 )
+from ge_api.services import signed_tokens
+from ge_api.services.api_proxy import proxy_signing_key
 from ge_api.services.credentials import CredentialForbidden, CredentialUnusable
 from ge_api.services.gateway_cleanup import CLEANUP_KEY
 from ge_cli_core.models.model_shapes import login_deployment_alias
-from ge_core.models.credential import CredentialKind, CredentialProvider
-from ge_core.ports.runner import RunStatus
+from ge_cli_core.scrubber import Scrubber, scrub_materials
+from ge_core.gcp_batch.manifest import BatchPhase, SecretPayload
+from ge_core.models.credential import CredentialKind, CredentialProvider, CredentialRole
+from ge_core.models.market import CredentialSource, is_delivery_eligible
+from ge_core.ports.runner import RunStatus, TeamExecutionDescriptor
 from ge_core.run_plugins import DEFAULT_ROLE, JUDGE_ROLE, role_route_id
+from ge_core.runner_images import RunnerPreparationFailed
 from ge_worker import plugin_runs, store
 
 
@@ -392,3 +405,526 @@ async def test_no_gateway_for_proxy_or_legacy_grants(
     }
     assert await attempt.activate() == {}
     attempt.service._services.secrets.get.assert_not_awaited()
+
+
+async def test_pause_allows_fresh_mint_after_old_keys_expire(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A pause resets active seats and leaves a judge and ended route alone."""
+    attempt = Attempt(monkeypatch)
+    await attempt.activate()
+    held = attempt.routes.pop()
+    held.ended_at = datetime.now(UTC)
+    attempt.grants.pop()
+    judge = PluginRunGatewayRoute(
+        run_id=attempt.job.job_id, role=JUDGE_ROLE, token_id="judge-token"
+    )
+    for row in attempt.routes:
+        row.minted_at = datetime.now(UTC) - timedelta(days=20)
+
+    def matching(statement: Any) -> list[PluginRunGatewayRoute]:
+        """Apply the hand-back's actual seat predicate to this attempt's routes."""
+        keep = _EvaluatorCompiler(PluginRunGatewayRoute).process(statement.whereclause)
+        return [row for row in [*attempt.routes, held, judge] if keep(row) is True]
+
+    monkeypatch.setattr(store, "held_by_a_paused_group", AsyncMock(return_value=True))
+    monkeypatch.setattr(store, "defer_unstarted_launch", AsyncMock())
+    attempt.session.scalars.side_effect = matching
+    assert await attempt.service._stopped_before_launch(attempt.session, attempt.job)
+    assert held.token_id and judge.token_id == "judge-token"
+    assert all(row.token_id is None and row.minted_at is None for row in attempt.routes)
+    attempt.session.scalars.side_effect = attempt.rows
+    assert set(await attempt.activate()) == {"a", "b"}
+    assert len(attempt.gateway.prepared) == 5
+
+
+class Launch(Attempt):
+    """Capture a typed team launch at the worker's runner boundary."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Leave credential resolution and activation real and isolate external I/O."""
+        super().__init__(monkeypatch)
+        self.job.kind = "harbor_run"
+        self.job.attempts = 2
+        self.job.status = RunStatus.RUNNING
+        self.job.harbor_job_config["n_attempts"] = 1
+        self.seats = [
+            JobTeamSeat(
+                job_id=self.job.job_id,
+                seat_name=grant.seat_name,
+                cli="pi",
+                model="deepseek-flash",
+                is_scripted=False,
+            )
+            for grant in self.grants
+        ]
+        self.seats.append(
+            JobTeamSeat(
+                job_id=self.job.job_id,
+                seat_name="script",
+                cli="script",
+                is_scripted=True,
+            )
+        )
+        self.lineup = JobTeamLineup(
+            job_id=self.job.job_id,
+            lineup_digest="sha256:" + "b" * 64,
+            source_task_digest="sha256:" + "a" * 64,
+            n_seats=len(self.seats),
+            effective_team={
+                "members": [
+                    {"name": seat.seat_name, "cli": seat.cli, "model": seat.model}
+                    for seat in self.seats
+                ]
+            },
+        )
+        self.runner = SimpleNamespace(
+            submit=AsyncMock(side_effect=store.StaleRun("submitted"))
+        )
+        service = self.service
+        service._services.settings.bundle_root = None
+        service._services.storage = None
+        service._runner_for = lambda _job: self.runner
+        service._placement_observer = lambda _job, _runner: None
+        service._sessionmaker = MagicMock(
+            side_effect=AssertionError("nested transaction")
+        )
+        service._nack = AsyncMock()
+        self.fail = AsyncMock()
+        monkeypatch.setattr(store, "fail_unstarted_launch", self.fail)
+        results: dict[str, Any] = {
+            "_stopped_before_launch": False,
+            "_owner_suspended": False,
+            "_prepare_pledge_quote": None,
+            "_bound_bundle_cache": None,
+            "_capture_log_redaction_context": None,
+            "_task_secret_names": set(),
+            "_task_secrets": ({}, ()),
+            "_prepared_launch_runner": self.runner,
+        }
+        for method, result in results.items():
+            setattr(service, method, AsyncMock(return_value=result))
+        monkeypatch.setattr("ge_worker.service.prepare_task_job", AsyncMock())
+        monkeypatch.setattr("ge_worker.service.prepare_grading_retry", AsyncMock())
+
+    def get(self, kind: type, key: UUID, **kwargs: Any) -> Any:
+        """Read frozen lineup metadata without reaching any live database."""
+        if kind is JobTeamLineup:
+            return self.lineup if key == self.lineup.job_id else None
+        return super().get(kind, key, **kwargs)
+
+    def rows(self, statement: Any) -> list[Any]:
+        """Match the stored roster and login set, delegating route reads."""
+        kind = statement.column_descriptions[0]["entity"]
+        if kind is JobTeamSeat:
+            return self.seats
+        if kind is UserCredential:
+            return self.keys
+        return super().rows(statement)
+
+    def credential(self, statement: Any) -> Any:
+        """Serve the claim read as well as credential lookups."""
+        if statement.column_descriptions[0]["entity"] is JobSubmission:
+            return self.job
+        return super().credential(statement)
+
+    async def launch(self, *, approved: bool = True) -> None:
+        """Run the worker through submission without a live runner."""
+        descriptor = TeamExecutionDescriptor(
+            schema_version=1,
+            harness="team-harness",
+            contract_id=uuid4(),
+            task_digest=self.lineup.source_task_digest,
+            package_fingerprint="c" * 64,
+            lineup_digest=self.lineup.lineup_digest,
+            contract_digest="sha256:" + "d" * 64,
+            seat_count=self.lineup.n_seats,
+        )
+        await self.service.claim_and_launch(
+            self.session,
+            claimed_job=self.job,
+            run_id="owner",
+            team_execution=descriptor if approved else None,
+        )
+
+
+async def test_launch_delivers_minted_seats_without_a_shared_key(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The runner receives one private grant per model seat and none for a script."""
+    attempt = Launch(monkeypatch)
+    sources = []
+
+    def record_source() -> None:
+        """Observe the stored source at the seat activation commit."""
+        if attempt.gateway.prepared:
+            sources.append(attempt.job.credential_source)
+
+    attempt.session.commit.side_effect = record_source
+    with pytest.raises(store.StaleRun, match="submitted"):
+        await attempt.launch()
+    spec = attempt.runner.submit.await_args.args[0]
+    assert spec.team_roles is not None
+    assert spec.team_roles.contract_digest == "sha256:" + "d" * 64
+    assert set(spec.team_roles.seats) == {"a", "b", "c"}
+    for route in attempt.routes:
+        seat = spec.team_roles.seats[route.role.removeprefix("seat/")]
+        assert seat.gateway_runtime.key == f"sk-{route.route_id}"
+    assert spec.extra_env == {}
+    assert spec.gateway_runtime is spec.credential is None
+    assert not attempt.gateway.released
+    assert sources == [CredentialSource.BYO_API_KEY]
+    assert spec.credential_source is CredentialSource.BYO_API_KEY
+    attempt.service._run_redaction_secrets = AsyncMock(return_value=[])
+    source, _, _ = await attempt.service._credential_provenance(
+        attempt.session, attempt.job
+    )
+    assert source is CredentialSource.BYO_API_KEY
+    assert is_delivery_eligible(source)
+
+
+async def test_pre_submit_cancellation_releases_only_new_seats(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Cancellation during the last mint leaves an adopted seat alone."""
+    import asyncio
+
+    attempt = Launch(monkeypatch)
+    adopted = attempt.routes[0]
+    adopted.token_id = f"token-{adopted.route_id}"
+    adopted.minted_at = datetime.now(UTC)
+    runtime = attempt.gateway.runtime
+
+    async def cancel_last(route: Any) -> Any:
+        """Cancel while fetching the newly minted seat key."""
+        if route.job_id == attempt.routes[-1].route_id:
+            raise asyncio.CancelledError()
+        return await runtime(route)
+
+    monkeypatch.setattr(attempt.gateway, "runtime", cancel_last)
+    with pytest.raises(asyncio.CancelledError):
+        await attempt.launch()
+    assert {r.job_id for r in attempt.gateway.released} == {
+        row.route_id for row in attempt.routes[1:]
+    }
+    assert adopted.token_id
+    assert not attempt.runner.submit.called
+
+
+def _add_proxy_judge(
+    attempt: Launch, monkeypatch: pytest.MonkeyPatch
+) -> UserCredential:
+    """Supply a separately selected judge on a saved private proxy."""
+    monkeypatch.setenv("GE_WORKER_TASK_QA_API_URL", "https://api.example.org")
+    judge = UserCredential(
+        credential_id=UUID(int=8),
+        provider=CredentialProvider.OPENAI,
+        kind=CredentialKind.API_PROXY,
+        user_id="alice",
+        label="judge",
+        secret_ref="vault/judge-material-abcdef0123",
+        tailnet_id=uuid4(),
+        proxy_url="https://inference.example.org",
+        proxy_models=["gpt-6-luna"],
+    )
+    attempt.keys.append(judge)
+    attempt.job.credentials = [
+        JobCredential(role=CredentialRole.JUDGE, credential_id=judge.credential_id)
+    ]
+    attempt.job.env = [
+        JobEnv(name="REWARDKIT_JUDGE", value="codex"),
+        JobEnv(name="REWARDKIT_MODEL", value="openai/gpt-6-luna"),
+    ]
+    attempt.service._services.secrets.get.side_effect = lambda ref: f"synthetic-{ref}"
+    return judge
+
+
+def _claims(key: UserCredential, material: Any) -> dict[str, Any]:
+    """Verify the grant using the synthetic proxy key, as the relay does."""
+    signing = proxy_signing_key(key, f"synthetic-{key.secret_ref}")
+    token = material.env[material.proxy_key_env]
+    data = signed_tokens.verified(token, signing, "cli-proxy", ["sub", "jti"])
+    return json.loads(data["sub"])
+
+
+@pytest.mark.parametrize("local", [True, False])
+async def test_team_regrade_delivers_only_the_mediated_judge(
+    monkeypatch: pytest.MonkeyPatch, local: bool
+) -> None:
+    """A Batch regrade drops agents, and a local one can still name team-harness."""
+    attempt = Launch(monkeypatch)
+    judge = _add_proxy_judge(attempt, monkeypatch)
+    attempt.job.source_agent_job_id = attempt.lineup.job_id
+    attempt.job.job_id = uuid4()
+    attempt.job.retry_of_trial_id = uuid4()
+    attempt.job.harbor_job_config["source_jobs"] = [
+        {"action": "regrade", "type": "local" if local else "cas", "path": None}
+    ]
+    if not local:
+        del attempt.job.harbor_job_config["agents"]
+        attempt.job.environment = "gcpbatch"
+    with pytest.raises(store.StaleRun, match="submitted"):
+        await attempt.launch(approved=local)
+    spec = attempt.runner.submit.await_args.args[0]
+    assert spec.team_roles is spec.team_execution is None
+    assert attempt.job.credential_source is CredentialSource.BYO_API_KEY
+    assert spec.credential is spec.gateway_runtime is spec.litellm_key is None
+    assert not attempt.gateway.prepared
+    payload = SecretPayload.for_phase(spec, BatchPhase.GRADER)
+    assert "team_roles" not in payload.model_dump()
+    assert payload.judge_credential is not None
+    assert payload.judge_credential.proxy_key_env is not None
+    claims = _claims(judge, payload.judge_credential)
+    assert claims["kind"] == "team"
+    assert claims["role"] == "judge" and claims["seat"] is None
+    assert claims["subject"] == str(attempt.job.job_id)
+    assert claims["models"] == ["gpt-6-luna"] and claims["protocol"] == "responses"
+    materials = set(scrub_materials(payload))
+    assert (
+        payload.judge_credential.env[payload.judge_credential.proxy_key_env]
+        in materials
+    )
+    assert materials.issubset(payload.judge_credential.env.values())
+    assert "synthetic-" not in str(scrub_materials(payload))
+    assert "judge_credential" not in set(spec.model_dump())
+    assert "team_regrade" not in set(spec.model_dump())
+
+
+async def test_shared_refresh_and_independent_mixed_grants(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Exercise the worker, vault mapping, proxy signer and phase codec together."""
+    attempt = Launch(monkeypatch)
+    judge = _add_proxy_judge(attempt, monkeypatch)
+    refresh = AsyncMock(return_value={})
+    monkeypatch.setattr("ge_worker.service.refresh_due_sign_ins", refresh)
+    for i, name, kind, mode in (
+        (4, "lead", CredentialKind.OAUTH_SUBSCRIPTION, "login"),
+        (4, "delayed", CredentialKind.OAUTH_SUBSCRIPTION, "login"),
+        (5, "native", CredentialKind.API_KEY, "native"),
+        (6, "proxy", CredentialKind.API_PROXY, "proxy"),
+        (7, "google", CredentialKind.API_KEY, "gemini"),
+    ):
+        google = name == "google"
+        provider = CredentialProvider.GOOGLE if google else CredentialProvider.OPENAI
+        key = UserCredential(
+            credential_id=UUID(int=i),
+            provider=provider,
+            kind=kind,
+            user_id="alice",
+            label=name,
+            secret_ref=f"vault/seat-material-{i}-abcdef0123",
+            expires_at=datetime.now(UTC) + timedelta(days=3),
+        )
+        if mode == "proxy":
+            key.proxy_url = "https://proxy.example.org"
+            key.proxy_models = ["gpt-6-luna"]
+        if name != "delayed":
+            attempt.keys.append(key)
+        model = "gemini-3.8-flash" if google else "gpt-6-luna"
+        attempt.seats.append(
+            JobTeamSeat(
+                seat_name=name,
+                job_id=attempt.job.job_id,
+                cli="agy" if google else "codex",
+                model=f"gemini-api://{model}" if google else model,
+                is_scripted=False,
+            )
+        )
+        attempt.grants.append(
+            JobSeatCredential(
+                job_id=attempt.job.job_id,
+                seat_name=name,
+                credential_id=key.credential_id,
+                binding={
+                    "provider": provider.value,
+                    "kind": kind.value,
+                    "route": mode,
+                    "protocol": "gemini" if google else "responses",
+                    "harness": "antigravity-cli" if google else "codex",
+                    "version": "1.4.2" if google else "0.178.0",
+                    "model": model,
+                    "effort": None,
+                },
+            )
+        )
+    attempt.lineup.n_seats = len(attempt.seats)
+    attempt.lineup.effective_team["members"] = [
+        {"name": seat.seat_name, "cli": seat.cli, "model": seat.model}
+        for seat in attempt.seats
+    ]
+    with pytest.raises(store.StaleRun, match="submitted"):
+        await attempt.launch()
+    spec = attempt.runner.submit.await_args.args[0]
+    assert attempt.job.credential_source is CredentialSource.BYO_OAUTH
+    assert spec.credential_source is CredentialSource.BYO_OAUTH
+    assert refresh.await_count == 1
+    assert refresh.await_args is not None
+    assert refresh.await_args.args[2] == {UUID(int=4): "alice"}
+    assert spec.extra_env == {
+        "REWARDKIT_JUDGE": "codex",
+        "REWARDKIT_MODEL": "openai/gpt-6-luna",
+    }
+    payload = SecretPayload.for_phase(spec, BatchPhase.AGENT)
+    assert payload.team_roles is not None
+    seats = payload.team_roles.seats
+    assert set(seats) == {"a", "b", "c", "lead", "delayed", "native", "proxy", "google"}
+    for name, var, i in (
+        ("lead", "CODEX_AUTH_JSON", 4),
+        ("delayed", "CODEX_AUTH_JSON", 4),
+        ("native", "OPENAI_API_KEY", 5),
+        ("google", "GEMINI_API_KEY", 7),
+    ):
+        material = seats[name].credential
+        assert material is not None
+        assert material.env[var] == f"synthetic-vault/seat-material-{i}-abcdef0123"
+    proxy = attempt.get(UserCredential, UUID(int=6))
+    seat_claims = _claims(proxy, seats["proxy"].credential)
+    assert seat_claims["kind"] == "team" and seat_claims["seat"] == "proxy"
+    assert seat_claims["role"] == "agent" and seat_claims["generation"] == "owner"
+    assert _claims(judge, payload.judge_credential)["role"] == "judge"
+    scrub = Scrubber(scrub_materials(payload))
+    assert "synthetic-" not in scrub(payload.model_dump_json())
+    assert "synthetic-" not in spec.model_dump_json()
+
+
+@pytest.mark.parametrize("change", ["missing", "script", "binding", "release"])
+async def test_reject_incomplete_or_changed_seat_before_mint(
+    monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    """Missing or invalid grants cannot fall through to ambient auth."""
+    attempt = Launch(monkeypatch)
+    if change == "missing":
+        attempt.grants.pop()
+    elif change == "script":
+        attempt.grants[0].seat_name = "script"
+    elif change == "binding":
+        attempt.grants[0].binding = None
+    else:
+        binding = attempt.grants[0].binding
+        assert binding is not None
+        binding["version"] = "unknown"
+    await attempt.launch()
+    assert not attempt.runner.submit.called and not attempt.gateway.prepared
+    assert attempt.service._nack.called or attempt.fail.called
+
+
+async def test_no_descriptor_never_activates_a_participant(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The harness name and lineup alone cannot authorize execution."""
+    attempt = Launch(monkeypatch)
+    await attempt.launch(approved=False)
+    assert not attempt.gateway.prepared and not attempt.runner.submit.called
+    assert (
+        attempt.service._nack.await_args.kwargs["failure_reason"]
+        == "credential_configuration"
+    )
+
+
+@pytest.mark.parametrize("revoked", [True, False])
+async def test_registry_check_precedes_seat_row_locks(
+    monkeypatch: pytest.MonkeyPatch, revoked: bool
+) -> None:
+    """Editing takes the registry before a credential row, so launch must too."""
+    attempt = Launch(monkeypatch)
+    del attempt.service._capture_log_redaction_context
+    events: list[str] = []
+    rows = attempt.rows
+    credential = attempt.credential
+
+    def reads(statement: Any) -> list[Any]:
+        """Return IDs visible under the registry lock."""
+        if statement.column_descriptions[0]["name"] == "credential_id":
+            events.append("check")
+            requested = set(statement.whereclause.clauses[0].right.value)
+            assert requested == {UUID(int=1), UUID(int=2)}
+            return [UUID(int=1)] if revoked else list(requested)
+        return rows(statement)
+
+    def locked(statement: Any) -> Any:
+        """Mark the first locked credential read."""
+        if statement.column_descriptions[0]["entity"] is UserCredential:
+            events.append("lock")
+        return credential(statement)
+
+    attempt.session.scalars.side_effect = reads
+    attempt.session.scalar.side_effect = locked
+    if revoked:
+        await attempt.launch()
+        assert events == ["check"]
+        assert not attempt.gateway.prepared and not attempt.runner.submit.called
+    else:
+        with pytest.raises(store.StaleRun, match="submitted"):
+            await attempt.launch()
+        assert events[0] == "check" and "lock" in events
+        assert attempt.job.log_redaction_by_pattern is True
+
+
+async def test_seat_only_preview_and_ingest_use_vault_and_gateway(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Both consumers scrub opaque seat keys without a single agent binding."""
+    attempt = Launch(monkeypatch)
+    nested = "nested-seat-material-7ac214"
+    virtual = "opaque-seat-material-2ac749"
+    monkeypatch.setattr("ge_worker.service.current_secrets", AsyncMock(return_value=[]))
+    monkeypatch.setattr(
+        "ge_worker.service.live_secrets",
+        AsyncMock(return_value=[json.dumps({"access_token": nested})]),
+    )
+    attempt.session.execute.return_value.all.return_value = [
+        (attempt.routes[0].secret_ref,)
+    ]
+    attempt.service._services.secrets.get.return_value = virtual
+    attempt.service._captured_redaction_materials = AsyncMock(return_value=[])
+    preview = await attempt.service._live_preview_scrubber(attempt.session, attempt.job)
+    _, ingest, owner = await attempt.service._credential_provenance(
+        attempt.session, attempt.job
+    )
+    assert owner is None
+    for scrub in (preview, ingest):
+        assert nested not in scrub(nested)
+        assert virtual not in scrub(virtual)
+
+
+@pytest.mark.parametrize("failure", ["vault", "submit", "preparation"])
+async def test_no_team_marker_in_launch_diagnostics(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, failure: str
+) -> None:
+    """Neither nack, preparation failure nor log should retain private values."""
+    attempt = Launch(monkeypatch)
+    _add_proxy_judge(attempt, monkeypatch)
+    marker = "opaque-vault-material-4927ce"
+    if failure == "vault":
+        attempt.service._services.secrets.get.side_effect = OSError(marker)
+    else:
+        marker = f"sk-{attempt.routes[0].route_id}"
+        error = RuntimeError if failure == "submit" else RunnerPreparationFailed
+        attempt.runner.submit.side_effect = error(f"launch failed with {marker}")
+    await attempt.launch()
+    handler = attempt.fail if failure == "preparation" else attempt.service._nack
+    assert handler.await_args is not None
+    assert marker not in handler.await_args.kwargs["error"]
+    assert marker not in caplog.text
+    assert bool(attempt.runner.submit.called) == (failure != "vault")
+
+
+@pytest.mark.parametrize("missing", ["selector", "credential"])
+async def test_team_judge_keeps_the_admitted_pair(
+    monkeypatch: pytest.MonkeyPatch, missing: str
+) -> None:
+    """A missing half of the team judge cannot turn into a rubric default."""
+    attempt = Launch(monkeypatch)
+    _add_proxy_judge(attempt, monkeypatch)
+    lookup = AsyncMock(return_value={})
+    monkeypatch.setattr("ge_worker.service.task_default_judge_for", lookup)
+    if missing == "selector":
+        attempt.job.env = []
+    else:
+        attempt.job.credentials = []
+    attempt.runner.submit.side_effect = RuntimeError("unexpected launch")
+    await attempt.launch()
+    assert not lookup.called
+    assert not attempt.gateway.prepared and not attempt.runner.submit.called
+    assert attempt.service._nack.called or attempt.fail.called

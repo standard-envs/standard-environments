@@ -2498,6 +2498,7 @@ def test_the_facade_pin_test_runs_when_an_input_of_its_image_changes(
     [
         "images/litellm-proxy/Dockerfile",
         "images/litellm-proxy/check_overlay.py",
+        "images/litellm-proxy/orjson_stand_in.py",
         "infra/litellm/uv.lock",
         "infra/litellm/gcp/variables.tf",
         "scripts/build_litellm_proxy_image.py",

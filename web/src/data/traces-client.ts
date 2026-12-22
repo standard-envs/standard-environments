@@ -55,7 +55,19 @@ const laneFieldsSchema = z.object({
   depth: z.number().int().nonnegative(),
   children: z.array(z.unknown()),
 });
-const folderDetailSchema = folderSchema.extend({ groups: z.array(groupSchema) });
+const linkedRepositorySchema = z.object({
+  full_name: z.string(),
+  // Empty for the whole repository.
+  folder: z.string(),
+  linked_at: z.string(),
+  // The owner's own connection; null for anyone the workflow is shared with.
+  source_id: z.string().nullable(),
+});
+const folderDetailSchema = folderSchema.extend({
+  groups: z.array(groupSchema),
+  // Null, or absent from an older API, where refinement is not set up; then nothing shows.
+  refinement: z.object({ repository: linkedRepositorySchema.nullable() }).nullish(),
+});
 const groupDetailWireSchema = groupSchema.extend({ lanes: z.array(z.unknown()) });
 
 /** Validate a lane tree one node at a time from a queue: a recursive schema overflows the stack
@@ -86,6 +98,7 @@ const laneDisplaySchema = z.object({
 
 export type TraceFolder = z.infer<typeof folderSchema>;
 export type TraceGroup = z.infer<typeof groupSchema>;
+export type LinkedRepository = z.infer<typeof linkedRepositorySchema>;
 export type TraceFolderDetail = z.infer<typeof folderDetailSchema>;
 export type TraceGroupDetail = TraceGroup & { lanes: TraceLane[] };
 

@@ -225,6 +225,10 @@ def credential_shape_in(value: str) -> str | None:
     return None
 
 
+#: A value that is already one whole mask, so it is left as it is.
+_MASK = re.compile(r"\A\[redacted:[^\]]+\]\Z")
+
+
 def scrub_keyed_value(key: str, value: str) -> str:
     """Mask an opaque string selected by a credential-bearing object key.
 
@@ -233,11 +237,7 @@ def scrub_keyed_value(key: str, value: str) -> str:
     substring replacement: it replaces the whole leaf, which is why it is safe
     for a value that would be dangerous as a global search term.
     """
-    if (
-        value.strip()
-        and is_sensitive_key(key)
-        and not re.fullmatch(r"\[redacted:[^\]]+\]", value)
-    ):
+    if value.strip() and is_sensitive_key(key) and not _MASK.match(value):
         return "[redacted:keyed-secret]"
     return value
 
@@ -452,11 +452,7 @@ def _scrub_keyed_json_strings(text: str) -> str:
         value_end = value_close - depth
         key = text[key_open + 1 : key_close - depth]
         value = text[value_open + 1 : value_end]
-        if (
-            value.strip()
-            and is_sensitive_key(key)
-            and not re.fullmatch(r"\[redacted:[^\]]+\]", value)
-        ):
+        if value.strip() and is_sensitive_key(key) and not _MASK.match(value):
             out.extend((text[copied : value_open + 1], "[redacted:keyed-secret]"))
             copied = value_end
             cursor = value_close + 1
@@ -861,6 +857,11 @@ def scrub_materials(spec: Any) -> list[str]:
             if isinstance(value, str) and has_credential_shape(value):
                 materials.append(value)
                 materials.extend(nested_secrets(value))
+    roles = getattr(spec, "team_roles", None)
+    if roles is not None:
+        for seat in roles.seats.values():
+            materials.extend(scrub_materials(seat))
+        return list(dict.fromkeys(materials))
     return materials
 
 

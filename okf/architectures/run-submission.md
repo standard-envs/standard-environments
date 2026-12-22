@@ -4,7 +4,7 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-10-12T13:37:16Z"
+timestamp: "2026-12-22"
 status: stable
 verified:
   - by: "codex/harbor-analyze"
@@ -1141,20 +1141,22 @@ is a model provider's 5xx, overload or dropped stream that ended the agent's run
 Harbor's transient API error types (`run-outcome-classification.md`). Rate limits stay out,
 since in production they were mostly quotas that reset hours later.
 
-- **A run that kept a trial is retried automatically only past a failure that clears by
-  itself.** `schedule_automatic_run_group_retries` refuses a source job that kept any
-  trial (`replacement_refused`, "automatic retry requires a source with no retained
-  trials"), because a packed job's kept trial may be another slot's success (388 of 6,422
-  GCP Batch jobs in Oct-Nov 2026 backed more than one slot). A row with `after_trial`
-  lifts that for a job that ever ran for one slot only, whose kept trial is the failed
-  attempt itself; only `provider_unavailable` carries it (principal, 2026-11-11: a failure
-  a rerun would repeat, such as a quota, spent credit or an expired sign-in, stays on the
-  Retry failed button for after it is fixed). xAI's 525 on 2026-11-09 ended four one-slot
-  runs that had each kept a trial, so without this they never retried. The kept trial stays
-  in the slot's lineage, and the replacement spends from the group's retry budget like any
-  automatic retry. This applies to every lane. A single-step Docker run never reaches
-  `provider_unavailable`, because Docker classifies no agent record, but a multi-step Docker run
-  does through its steps (`classify_step_failures`), and then retries like any other.
+- **A saved trial can contain work worth keeping.** A packed job may contain another
+  slot's success (388 of 6,422 GCP Batch jobs in Oct-Nov 2026 backed multiple slots).
+  `schedule_automatic_run_group_retries` keeps the original trial and refuses automatic
+  replacement unless the source backed exactly one execution and a retry rule applies.
+  A replacement preserves the original trial in the slot's history. Retry count, spending
+  limits, cancellation and credential checks apply across lanes.
+  - The `after_trial` rule covers `provider_unavailable`. An xAI 525 on 2026-11-09
+    left four one-slot runs with trials that would otherwise have stopped. A single-step
+    Docker run classifies no agent record. A multi-step Docker run can match this rule
+    through `classify_step_failures`. Quota, credit and sign-in failures stay manual.
+  - The `empty_setup_exception` rule covers an agent-stage `task_image_build_setup_failed`
+    with exactly one withheld `TaskImageBuildSetupError`. Environment setup must have
+    started. Any agent setup, execution, result, step record, verifier work, reward,
+    gateway request, token usage or model cost prevents this exception. It excludes
+    grading replacements. Dockerfile failures retain their separate classification.
+    This changes new retry decisions only. Previously refused attempts stay settled.
 
 - **A decision a lock skipped is reported, never dropped.** A batch over every due source takes
   each source's run group, current-execution rows and own row with `skip_locked`. A source any of
@@ -3760,7 +3762,9 @@ the whole text, and a registered composite secret can straddle any newline. Exce
 fall back to the root log when present, or a capped companion set otherwise,
 with the preview marked truncated.
 Since 2026-09-29 a launch keeps no per-run key copy. A capture without an agent,
-judge, task-secret or gateway credential marks the job without taking the registry lock.
+seat, judge, task-secret or gateway credential marks the job without taking the registry lock.
+Team launches include the seats' saved credential IDs in the revocation check. Even a team
+with no judge or shared agent key uses the vault and role routes for preview and ingest.
 For a credentialed capture the worker still holds that lock while refusing revoked
 credentials. Both set `job_submissions.log_redaction_by_pattern` (revision
 `184c1d2e3f40`), committed before runner submission. A reader of such a run scrubs with the vault's current
@@ -5770,6 +5774,21 @@ An agent retry resolves each seat again from its stored CLI, model, effort, rele
 the result equals the binding. So it never moves a seat to another model, route or way of paying, and a seat
 whose release is no longer the reviewed one needs a new launch. A regrade reads no seat key: `retry_grading_job`
 and the run group's grader retry carry only the judge's, so a dead seat key does not block one.
+
+With an explicit execution descriptor, the worker checks the lineup and roster
+before resolving model seats. It refreshes each shared sign-in once per launch
+batch and gives each proxy seat its own signed grant. It keeps the independent
+judge on its own channel and refuses a partial selector and key pair. For a
+regrade without agents in its config, the worker looks up the source lineup
+without reading its seat grants. Historical log reads still scrub source files
+against the source job's keys.
+
+The worker commits the team's `credential_source` with its seat grants before
+submission. Any sign-in seat gives the job `byo_oauth`. Other model seats
+give it `byo_api_key` when no seat uses a sign-in. Without model seats the
+judge supplies the tier, or it stays `unknown` when there is no judge.
+Ingest uses the recorded tier for the trial. An unknown tier cannot establish
+evaluation configuration or delivery eligibility.
 
 A saved proxy records its family, Anthropic or OpenAI compatible, not whether it serves Responses. A `codex` seat
 on an OpenAI-compatible proxy passes here without that proof.

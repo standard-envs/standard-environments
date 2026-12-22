@@ -7,8 +7,10 @@ import pytest
 from ge_core.ports import TaxonomyClassifier
 from ge_core.task_taxonomy import (
     BENCHMARK_TAXONOMY_REGISTRY,
+    TAXONOMY_CLASSIFIER_VERSION,
     TAXONOMY_CONFIDENCE_BAR,
     TAXONOMY_REGISTRY,
+    TAXONOMY_REPORT_FORMAT,
     AxisDecision,
     ClassificationError,
     ClassifierResponse,
@@ -21,6 +23,10 @@ from ge_core.task_taxonomy import (
     assignments_are_valid,
     best_guess_classification,
     resolve_classification,
+)
+from ge_core.taxonomy_report import (
+    TaxonomyReportInvalid,
+    taxonomy_report_from_document,
 )
 
 EXPECTED_LABELS = {
@@ -37,6 +43,7 @@ EXPECTED_LABELS = {
         "Social Sciences",
         "Humanities & Creative Arts",
         "Cybersecurity",
+        "Robotics & Embodied AI",
     ),
     TaxonomyAxis.CAPABILITY: (
         "Knowledge & Question Answering",
@@ -117,6 +124,20 @@ def test_v1_registry_is_closed_ordered_and_uses_expected_limits() -> None:
     assert len({term.key for term in TAXONOMY_REGISTRY.terms}) == len(
         TAXONOMY_REGISTRY.terms
     )
+
+
+def test_answers_given_before_robotics_was_offered_are_refused() -> None:
+    """A stored v2 report answered a question without robotics, so it is not current."""
+    report = {
+        "format_version": TAXONOMY_REPORT_FORMAT,
+        "taxonomy_version": TAXONOMY_REGISTRY.version,
+        "classifier_version": "openrouter-jev-1.13+structured-fallback-v2",
+        "tasks": [],
+    }
+    with pytest.raises(TaxonomyReportInvalid):
+        taxonomy_report_from_document(report)
+    current = {**report, "classifier_version": TAXONOMY_CLASSIFIER_VERSION}
+    assert taxonomy_report_from_document(current).tasks == ()
 
 
 def test_benchmark_registry_adds_multiple_and_every_capability() -> None:

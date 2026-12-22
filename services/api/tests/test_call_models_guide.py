@@ -7,8 +7,11 @@ import re
 from pathlib import Path
 from uuid import UUID
 
+import httpx
+
 from ge_api.routers.settings import SE_KEY_PLACEHOLDER
 from ge_api.services.docs_seed import load_seed_guides
+from ge_core.adapters.openrouter_taxonomy import OpenRouterJevTaxonomyClassifier
 from ge_core.credentials.live_probe import ANTHROPIC_VERSION
 from ge_core.models.saved_key_routes import (
     SE_KEY_PREFIX,
@@ -17,6 +20,7 @@ from ge_core.models.saved_key_routes import (
     saved_key_route,
 )
 from ge_core.ports.gateway_route import GatewayProtocol
+from ge_core.task_taxonomy import TaxonomyEvidence
 
 # The seed's examples use the production gateway; each installation's Credentials lines
 # show its own address, and the guide says so (see the curl intro test below).
@@ -188,6 +192,35 @@ def test_each_curl_carries_the_headers_and_body_its_protocol_needs() -> None:
         body = re.search(r"-d '(.*)'", code, re.S)
         assert body, protocol
         assert fields <= json.loads(body.group(1)).keys()
+
+
+async def test_the_decisions_curl_is_the_call_our_own_classifier_makes() -> None:
+    """The guide's decisions example keeps the classifier's route and body fields."""
+    sent: list[httpx.Request] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        """Keep the classifier's call; its answer does not matter here."""
+        sent.append(request)
+        return httpx.Response(400)
+
+    named = f"{GATEWAY}/k/saved"
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as http:
+        await OpenRouterJevTaxonomyClassifier(
+            http, api_key="k", gateway_url=named
+        ).classify(TaxonomyEvidence(task_id="t", benchmark_id="b"))
+    route = str(sent[0].url).removeprefix(named)
+    ours = json.loads(sent[0].content)
+
+    code = _code([_block("settings-api-keys-call-models-curl-decisions")])
+    assert code.startswith(f"curl {GATEWAY}/k/{NAME}{route} ")
+    assert code.count(f"Authorization: Bearer {SE_KEY_PLACEHOLDER}") == 1
+    body = re.search(r"-d '(.*)'", code, re.S)
+    assert body
+    shown = json.loads(body.group(1))
+    assert shown.keys() == ours.keys()
+    questions = {q["type"]: q for q in ours["questions"].values()}
+    for question in shown["questions"].values():
+        assert question.keys() == questions[question["type"]].keys()
 
 
 def test_the_guide_says_where_another_installations_address_comes_from() -> None:

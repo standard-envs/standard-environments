@@ -240,6 +240,7 @@ class LiveTrialPublisher:
                 agent_name=agent_name,
                 last_step_id=last_step_id,
                 model_name=safe_configured_model,
+                scrub=scrub,
                 final=final,
             )
             if result.has_unread_input:
@@ -391,6 +392,7 @@ class LiveTrialPublisher:
         agent_name: str,
         last_step_id: int,
         model_name: str | None = None,
+        scrub: Scrub,
         final: bool = False,
     ) -> NativeTailResult:
         """Pin Codex to its first durable shape, with a raw-text floor."""
@@ -400,7 +402,11 @@ class LiveTrialPublisher:
             and published.cursor.source == "verifier/test-stdout.txt"
         ):
             return self._verifier_tailer.tail_verifier(
-                trial, last_step_id=last_step_id, agent_name=agent_name
+                trial,
+                last_step_id=last_step_id,
+                agent_name=agent_name,
+                scrub=scrub,
+                final=final,
             )
         agent_result = self._tail_agent(
             trial,
@@ -408,6 +414,7 @@ class LiveTrialPublisher:
             last_step_id=last_step_id,
             published=published,
             model_name=model_name,
+            scrub=scrub,
             final=final,
         )
         # Every byte read but a last record with no end yet counts as exhausted here:
@@ -423,7 +430,11 @@ class LiveTrialPublisher:
         ):
             return agent_result
         verifier_result = self._verifier_tailer.tail_verifier(
-            trial, last_step_id=last_step_id, agent_name=agent_name
+            trial,
+            last_step_id=last_step_id,
+            agent_name=agent_name,
+            scrub=scrub,
+            final=final,
         )
         if verifier_result.cursor is None:
             return agent_result
@@ -434,6 +445,7 @@ class LiveTrialPublisher:
                 last_step_id=last_step_id,
                 published=published,
                 model_name=model_name,
+                scrub=scrub,
                 final=True,
             )
             if folded.projection.steps or folded.cursor != agent_result.cursor:
@@ -453,6 +465,7 @@ class LiveTrialPublisher:
         last_step_id: int,
         published: LiveStepBatch | None,
         model_name: str | None = None,
+        scrub: Scrub,
         final: bool = False,
     ) -> NativeTailResult:
         """Tail the agent's structured source, else its `agent/<name>.txt`; *final*
@@ -476,6 +489,7 @@ class LiveTrialPublisher:
                     last_step_id=last_step_id,
                     agent_name=agent_name,
                     model_name=model_name,
+                    scrub=scrub,
                     final=final,
                 )
             structured = self._tailer.tail(trial, last_step_id=last_step_id)
@@ -487,6 +501,7 @@ class LiveTrialPublisher:
                 last_step_id=last_step_id,
                 agent_name=agent_name,
                 model_name=model_name,
+                scrub=scrub,
                 final=final,
             )
             if not raw.projection.steps:
@@ -504,6 +519,7 @@ class LiveTrialPublisher:
             last_step_id=last_step_id,
             agent_name=agent_name,
             model_name=model_name,
+            scrub=scrub,
             final=final,
         )
 

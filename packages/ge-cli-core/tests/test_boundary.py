@@ -27,6 +27,7 @@ _MODULES = (
     "ge_cli_core.claude_code_projection",
     "ge_cli_core.codex_exec_projection",
     "ge_cli_core.codex_projection",
+    "ge_cli_core.codex_session",
     "ge_cli_core.credential_channel",
     "ge_cli_core.file_scrub",
     "ge_cli_core.gate",

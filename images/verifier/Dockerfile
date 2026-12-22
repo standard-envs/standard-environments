@@ -9,6 +9,8 @@
 # So everything is baked in here instead. A task's tests/ directory supplies only
 # its own criteria files, and verification runs offline against a pinned image.
 #
+# TAG 0.4.8 -- NOT PUBLISHED, graders still run 0.4.7: pypdf 7.3.1 (GHSA-vxwm-8m4v-3m2w, 6.x advisories).
+#   To release: build with `--image-version 0.4.8`, push, record its row, then move DEFAULT_VERIFIER_IMAGE.
 # TAG 0.4.7 -- pydantic 2.14.4, the workspace lock's pin (STA-376), and the RewardKit pinned for Harbor 0.28;
 #   0.4.6 stays as published.
 # TAG 0.4.6 -- each CLI judge from its digest-checked pinned_clis.toml artifact (asserted
@@ -129,7 +131,7 @@ RUN test -n "${REWARDKIT_WHEEL}" \
         # documents
         "python-docx==1.2.0" \
         "python-pptx==1.0.2" \
-        "pypdf==6.19.0" \
+        "pypdf==7.3.1" \
         "pdf2image==1.17.0" \
         "pillow==13.0.0" \
         # databases

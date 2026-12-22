@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+from pydantic import SecretStr
 
 import ge_api.services.application_taxonomy_rollout as rollout
 from ge_api import cli
@@ -18,6 +19,7 @@ from ge_api.services.controlled_taxonomy_reports import (
     ControlledBackfillTaskReport,
     ControlledTaxonomyStatus,
 )
+from ge_api.settings import ApiSettings
 from ge_core.task_taxonomy import ClassifierResponse, ClassifierUsage, TaxonomyEvidence
 
 
@@ -1062,7 +1064,8 @@ async def test_retryable_journal_keeps_task_audit_and_primary_cache(
 async def test_application_mode_with_no_fallback_gives_the_backfill_none(
     monkeypatch, tmp_path
 ):
-    """Jev decides: the stage names no fallback route and the backfill gets none."""
+    """Jev decides, at the address the stage was given: the stage names no fallback
+    route and the backfill gets none."""
     task_id = uuid4()
     seen = {}
 
@@ -1105,6 +1108,11 @@ async def test_application_mode_with_no_fallback_gives_the_backfill_none(
     monkeypatch.setattr(rollout, "controlled_taxonomy_candidate_task_ids", candidates)
     monkeypatch.setattr(rollout, "backfill_controlled_taxonomy", backfill)
     monkeypatch.setattr(rollout, "controlled_taxonomy_status", status)
+    monkeypatch.setattr(
+        rollout,
+        "OpenRouterJevTaxonomyClassifier",
+        lambda client, **kwargs: seen.update(jev=kwargs),
+    )
     settings = SimpleNamespace(
         taxonomy_fallback_transport="none",
         taxonomy_subscription_fallback_routes="codex/gpt-6-luna:medium",
@@ -1134,6 +1142,7 @@ async def test_application_mode_with_no_fallback_gives_the_backfill_none(
         settings=settings,
         core=SimpleNamespace(bundle_root=tmp_path / "bundles"),
         secret="shared-test-key",
+        gateway_url="https://gateway.example/k/main_open_router",
         commit_sha="a" * 40,
         lease=Lease(),
         storage=object(),
@@ -1142,3 +1151,135 @@ async def test_application_mode_with_no_fallback_gives_the_backfill_none(
     header = json.loads((tmp_path / "stage.jsonl").read_text().splitlines()[0])
     assert header["identity"]["fallback_routes"] == "none"
     assert seen["fallback"] is None
+    assert seen["jev"] == {
+        "api_key": "shared-test-key",
+        "gateway_url": "https://gateway.example/k/main_open_router",
+    }
+
+
+GATEWAY_URL = "https://gateway.example/k/main_open_router"
+RAW, SE = SecretStr("raw-openrouter-key"), SecretStr("ge-sk-id.secret")
+
+
+def _cli_settings(raw, url, key):
+    """The classifier settings one command reads, and nothing else."""
+    return SimpleNamespace(
+        taxonomy_openrouter_api_key=raw,
+        taxonomy_gateway_url=url,
+        taxonomy_gateway_key=key,
+    )
+
+
+async def _backfill(monkeypatch, tmp_path, settings, mode):
+    """Run the backfill command up to its budget mode; returns its exit and calls."""
+    calls = {}
+
+    @asynccontextmanager
+    async def scope(settings):
+        """Supply the fake database and lock boundary."""
+        yield True
+
+    async def user(session, user_id):
+        """An admin row."""
+        return SimpleNamespace(is_admin=True)
+
+    async def application(args, *, secret, gateway_url, **kwargs):
+        """Record what the application stage would call with."""
+        calls["application"] = (secret, gateway_url)
+        return 0
+
+    async def metadata(client, *, api_key):
+        """Record whose balance was asked, then stop the command."""
+        calls["balance"] = api_key
+        raise cli.ControlledTaxonomyRolloutRefused("stop here")
+
+    monkeypatch.setattr(cli, "get_api_settings", lambda: settings)
+    monkeypatch.setattr(cli, "session_scope", scope)
+    monkeypatch.setattr(cli, "_taxonomy_rollout_lock", scope)
+    monkeypatch.setattr(cli, "_ensure_user", user)
+    monkeypatch.setattr(cli, "_taxonomy_commit_sha", lambda value: "a" * 40)
+    monkeypatch.setattr(cli, "build_object_storage", lambda core: object())
+    monkeypatch.setattr(cli, "fetch_openrouter_key_metadata", metadata)
+    monkeypatch.setattr(rollout, "run_application_taxonomy_rollout", application)
+    args = cli.build_parser().parse_args(
+        [
+            "controlled-taxonomy-backfill",
+            "--report-json",
+            str(tmp_path / "stage.jsonl"),
+            "--budget-mode",
+            mode,
+            "--max-cost-usd",
+            "1",
+            "--max-tasks",
+            "1",
+        ]
+    )
+    return await cli._run_controlled_taxonomy_backfill(args), calls
+
+
+@pytest.mark.parametrize(
+    ("settings", "sent"),
+    [
+        ((RAW, None, None), ("raw-openrouter-key", None)),
+        ((RAW, GATEWAY_URL, SE), ("ge-sk-id.secret", GATEWAY_URL)),
+        ((None, GATEWAY_URL, SE), ("ge-sk-id.secret", GATEWAY_URL)),
+    ],
+)
+async def test_application_mode_classifies_through_the_gateway_when_it_is_set(
+    monkeypatch, tmp_path, settings, sent
+):
+    """Its budget is counted from each answer's cost, so either address will do."""
+    result, calls = await _backfill(
+        monkeypatch, tmp_path, _cli_settings(*settings), "application"
+    )
+
+    assert result == 0
+    assert calls == {"application": sent}
+
+
+async def test_provider_mode_keeps_the_raw_key_whose_balance_is_its_budget(
+    monkeypatch, tmp_path
+):
+    """OpenRouter answers that balance, so the SE key must never be sent to it."""
+    result, calls = await _backfill(
+        monkeypatch, tmp_path, _cli_settings(RAW, GATEWAY_URL, SE), "provider"
+    )
+
+    assert result == cli._TAXONOMY_ACCOUNTING_BLOCKED
+    assert calls == {"balance": "raw-openrouter-key"}
+
+
+@pytest.mark.parametrize(
+    ("settings", "mode", "missing"),
+    [
+        ((RAW, GATEWAY_URL, None), "application", "GE_API_TAXONOMY_GATEWAY_KEY"),
+        ((RAW, None, SE), "application", "GE_API_TAXONOMY_GATEWAY_URL"),
+        ((RAW, GATEWAY_URL, SecretStr("")), "application", "TAXONOMY_GATEWAY_KEY"),
+        ((None, None, None), "application", "GE_API_TAXONOMY_OPENROUTER_API_KEY"),
+        ((None, GATEWAY_URL, SE), "provider", "GE_API_TAXONOMY_OPENROUTER_API_KEY"),
+    ],
+)
+async def test_a_backfill_with_a_setting_missing_names_it_and_calls_nobody(
+    monkeypatch, tmp_path, capsys, settings, mode, missing
+):
+    """Half a gateway pair is refused too, never run on the raw key instead."""
+    result, calls = await _backfill(
+        monkeypatch, tmp_path, _cli_settings(*settings), mode
+    )
+
+    assert result == 2
+    assert calls == {}
+    assert f"{missing} is required" in capsys.readouterr().err
+
+
+def test_the_gateway_pair_is_unset_by_default_and_never_serialized():
+    """Both are read by name from the environment and left out of a settings dump."""
+    fields = ApiSettings.model_fields
+    settings = ApiSettings(taxonomy_gateway_url=GATEWAY_URL, taxonomy_gateway_key=SE)
+
+    assert fields["taxonomy_gateway_url"].default is None
+    assert fields["taxonomy_gateway_key"].default is None
+    assert "ge-sk-id.secret" not in repr(settings)
+    assert not {"taxonomy_gateway_url", "taxonomy_gateway_key"} & set(
+        settings.model_dump()
+    )

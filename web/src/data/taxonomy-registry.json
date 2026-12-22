@@ -67,6 +67,11 @@
           "definition": "Security, privacy, threats, vulnerabilities, and defensive practices."
         },
         {
+          "key": "robotics",
+          "label": "Robotics & Embodied AI",
+          "definition": "Robot manipulation, locomotion, navigation, control, and embodied agents acting in a real or simulated world; designing the machine itself is engineering."
+        },
+        {
           "key": "multiple",
           "label": "Multiple",
           "definition": "A benchmark spanning more domains than its domain slots can show. No task carries it."

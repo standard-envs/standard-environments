@@ -95,6 +95,14 @@ const manifestSchema = snapshotSchema.extend({
   default_branch: z.string(),
 });
 
+const treeSchema = z.object({
+  commit: z.string(),
+  // GitHub cut the list short, so no path is listed.
+  truncated: z.boolean(),
+  paths: z.array(z.string()),
+  sizes: z.record(z.string(), z.number()),
+});
+
 export type GithubRepository = z.infer<typeof repositorySchema>;
 export type GithubInstallation = z.infer<typeof installationSchema>;
 export type GithubConnection = z.infer<typeof connectSchema>;
@@ -104,6 +112,7 @@ export type RepoSnapshot = z.infer<typeof snapshotSchema>;
 export type RepoManifestStatus = z.infer<typeof manifestSchema>;
 export type RepoImport = z.infer<typeof importSchema>;
 export type RepoBenchmark = z.infer<typeof repoBenchmarkSchema>;
+export type RepoTree = z.infer<typeof treeSchema>;
 export type RepoSet = z.infer<typeof setSchema>;
 export type RepoSetBenchmark = RepoSource["benchmarks"][number];
 
@@ -181,6 +190,11 @@ export function fetchRepoManifest(
   signal?: AbortSignal,
 ): Promise<RepoManifestStatus> {
   return call(`/${sourceId}/manifest`, manifestSchema, { signal });
+}
+
+/** The files of the caller's repository at its default branch's newest commit. */
+export function fetchRepoTree(sourceId: string, signal?: AbortSignal): Promise<RepoTree> {
+  return call(`/${sourceId}/tree`, treeSchema, { signal });
 }
 
 /** Import one eval set's committed tasks at the default branch's newest commit; a null

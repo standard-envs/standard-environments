@@ -121,6 +121,8 @@ warns about a failed Zero build, and Deploy builds Zero again; if that build fai
 is on, Deploy stops at its Zero step without releasing the web, and the next release tries
 again.
 
+When `scripts/build_hosted_image.py` receives `--hosted-dir`, `--hosted-sha` and optional `--hosted-profile` (default `production`), the combined images (`control-plane`, `web`, `zero`) compose from that exact public+private commit pair while `runtime` and `plugin-run` ignore the hosted flags and stay byte-identical to standalone public builds. In paired mode, `control-plane` patches only the `if __name__ == "__main__":` tails of `ge_api.serve`, `ge_api.cli`, `ge_worker.main` and `ge_worker.billing_job` inside the staged wheels (keeping `main(...)` callable with no recursion and failing staging if any tail drifts), archives `ge_hosted/` at `--hosted-sha`, assembles both Alembic branches through the private checkout's `scripts/assemble_migrations.py`, passes `GE_HOSTED_PROFILE` into `images/control-plane/Dockerfile` (which registers `/app` via `ge_hosted_app.pth` and verifies `ge_hosted.{api,billing_job,cli,serve,worker}` imports at build time), and emits top-level `alembic_head` (sorted effective heads read from the assembled `HEAD` file, comma-joined), `private_commit`, `hosted_profile` and (in `--build-record` mode) `build_private_commit` on its JSON row; standalone public rows keep their existing shape. Paired `web` and `zero` stage through the private checkout's `scripts/assemble_web_zero.py`, hashing the composed `web` context and normalized staged `zero` inputs respectively so a web-only hosted change leaves `zero`'s tag unchanged. Paired builds never take the public-only `commit_tag` reuse shortcut and verify `hosted_profile`, `build_private_commit` and `alembic_head` on `--build-record` reuse.
+
 The tag is trusted because only the project's owners and editors can write the `ge` registry, and each
 of them can already write `zero.json`, which picks Zero's image. A record of built digests in the
 release bucket would have those same writers, so none is kept. Checked on 2026-11-16 with read-only
@@ -536,7 +538,7 @@ logged nothing.
 
    | What changed | VM step | What restarts |
    |---|---|---|
-   | `compose.yaml` or `ge-release.sh` | Deploy installs it from metadata on a forward release; rollback dispatch skips it | The containers whose compose entry changed |
+   | `compose.yaml` or `ge-release.sh` | Deploy installs it from metadata on a forward release; rollback dispatch skips it | If either file changed, `ge-release` restarts (resetting `generation=0`) and containers whose compose entry changed are recreated. If both match, an active `ge-release` stays running (started only if inactive) |
    | A new `ge-main-control-plane-env` version | Rewrite `/etc/ge/control-plane.env` (below) | Every container that loads it (`api`, `worker`, `score-worker`, `finish-worker`). The API is down until its new container serves. `web` and the tunnel stay up |
    | A new `ge-main-web-env` version | Rewrite `/etc/ge/web.env` from it the same way | `web` only |
    | `startup.sh`, a `release.conf` value, runner trust, the tunnel token or the `cloudflared` pin | Rerun the boot script (above) | What changed. The rerun also rewrites both env files from their latest secret versions, so a container that loads a changed one is recreated too. `cloudflared` restarts only for a new token, unit or package (including one a failed earlier run wrote), or when it is not running |
@@ -544,7 +546,9 @@ logged nothing.
    The API and worker read Temporal client pairs only when they start, so rotating the pairs
    ends in a VM restart (temporal-server runbook), not in either step here.
    The installer removes `runtime.previous` after a successful restart; it exists only to
-   restore both files if an install fails, and the previous script remains in git.
+   restore both files if an install fails, and the previous script remains in git. When both
+   files already match, `install_main_vm_runtime.py` leaves an active `ge-release` running
+   without restarting it, so it does not reset `generation=0` and re-apply the previous release.
 
 Copy the compose file, show its diff, and let `ge-release` apply it:
 
@@ -625,8 +629,11 @@ Git roots and revisions, and removes `.hosted/` after the image step. When no
 pair is set, the checkout and the verify step read an empty JSON object, so a
 skipped step still parses. The optional `pair` field records each repository,
 SHA and CI workflow run ID plus the Build run ID and attempt as `release_id`.
-This identifies a checkout. The image builder still archives public HEAD, and
-the record does not establish what was deployed.
+This identifies a checkout. When a pair is set, Build passes it to
+`scripts/build_hosted_image.py` for `control-plane`, `web` and `zero` (while
+`runtime` and `plugin-run` stay public-only); when no pair is set, every image
+builds standalone from public HEAD. The record does not establish what was
+deployed.
 
 Each lookup reads the pages of unexpired `hosted-image-build` Actions artifacts
 in order of creation, newest first. A no-op Build has no artifact and does not
@@ -776,7 +783,8 @@ through the API. [Zero 1.12 release notes](https://zero.rocicorp.dev/docs/releas
 `set-release.sh` keeps its response and token files in a private folder under
 `~/.cache/ge-ops/`, removed on exit (a killed run's files are cleared by the next run: by the owner pid in their names, or once they are a day old), and writes `release.json` only if its generation is still the one it read,
 so a Mac release and a merge's never overwrite each other (the loser exits with
-"another release was written"). It waits until the guest attribute
+"another release was written"). It waits up to `GE_RELEASE_TIMEOUT_SECONDS` (default 900 s,
+raised from 600 s after STA-1345 on 2026-12-22) until the guest attribute
 `ge/release-generation` names the generation it wrote, then prints `ge/release`:
 
 - `<commit> healthy`: within 120 s the API's `/health/ready` (Postgres and object storage) and the
@@ -1464,7 +1472,12 @@ low-confidence Jev answer is kept as its best guess, an outright Jev failure is 
 and task evidence goes to Jev only. `release.sh` still installs `agy` and `codex` at
 their pinned versions into the release worktree's `.ge-data/tools/clis/bin`, and the unit
 still puts that directory first on `PATH` (each run takes its CLI's update switch from
-`pinned_clis.toml`'s `[update_off]` table), but taxonomy runs them only if an operator selects `subscription` again. Then install the
+`pinned_clis.toml`'s `[update_off]` table), but taxonomy runs them only if an operator selects `subscription` again.
+Its `GE_API_TAXONOMY_GATEWAY_URL` and `GE_API_TAXONOMY_GATEWAY_KEY` lines are empty (2026-12-22):
+unset, classification calls OpenRouter on `GE_API_TAXONOMY_OPENROUTER_API_KEY`. Fill in both, then
+restart the unit, to send it through our gateway on a saved key
+([ADR-0087](../adrs/adr-0087-classification-through-the-gateway.md)). With one of the two set, a
+dataset run fails as `taxonomy_classifier_not_configured`, naming the other. Then install the
 user unit:
 
 ```

@@ -1992,7 +1992,7 @@ async def _judge_pairing(
     values, used = _judge_values([document for document, *_ in rows])
     if not values:
         return None
-    # Only boards the pairing reads, so one it never reads refuses none of its readers.
+    # Only boards the pairing reads, so one it never reads withholds it from no reader.
     drawn = [rows[index] for index in sorted(used)]
     return (
         sorted({t for _, trials, _ in drawn for t in trials}),
@@ -4828,7 +4828,8 @@ async def _checked_group(
     group_id: UUID,
     partition_id: str | None,
 ) -> Checked:
-    """A group partition's board and judge rows once the viewer passes the read rule."""
+    """A group partition's board once the viewer passes the read rule, and the judge row
+    when they pass it over both; a judge they may not read is left out, never named."""
     # A row can outlive its group when a refresh fails after the save removed it.
     listed = await benchmark_owner(benchmark).definitions(session)
     if group_id not in {g.group_id for g in saved_groups(listed)}:
@@ -4844,15 +4845,17 @@ async def _checked_group(
     # owner-only), shared with the stored leaderboard page.
     # Review finding (PR 1174, this refusal skips the router's 404) does not hold: the
     # router maps this to a 404 with the run rule's body.
-    runs = {*stored.run_group_ids, *(judge.run_group_ids if judge else ())}
-    if not await viewer_reads_all(
+    trials, runs = set(stored.trial_ids), set(stored.run_group_ids)
+    if judge is None or not await viewer_reads_all(
         session,
         principal,
         benchmark,
-        {*stored.trial_ids, *(judge.trial_ids if judge else ())},
-        runs,
+        trials | set(judge.trial_ids),
+        runs | set(judge.run_group_ids),
     ):
-        raise AnalyzeStatsUnavailable("Trials unavailable")
+        judge = None
+        if not await viewer_reads_all(session, principal, benchmark, trials, runs):
+            raise AnalyzeStatsUnavailable("Trials unavailable")
     # A board covering no trial is still served: it then holds only the group's name and
     # revision, which the groups summary already gives every reader of the benchmark.
     # The flags cover every task the group compares, trial or not, as the leaderboard's
@@ -4966,7 +4969,8 @@ async def _checked_dataset(
     group_id: UUID,
     partition_id: str | None,
 ) -> Checked:
-    """A dataset group's board and judge rows once the viewer passes the read rule."""
+    """A dataset group's board once the viewer passes the read rule, and the judge row
+    when they pass it over both; a judge they may not read is left out, never named."""
     group = await readable_group(session, dataset_id, principal, group_id)
     if group is None:
         raise AnalyzeStatsUnavailable("no such leaderboard group")
@@ -4981,11 +4985,12 @@ async def _checked_dataset(
     judge = await session.get(AnalyzeDatasetJudgeStats, dataset_id)
     # A public board stores no run, and a custom board's runs are its creator's, the
     # one reader its group has, so the trial-set check is the whole rule.
-    await authorize_trial_set(
-        session,
-        principal,
-        frozenset(stored.trial_ids) | frozenset(judge.trial_ids if judge else ()),
-    )
+    trials = frozenset(stored.trial_ids)
+    if judge is None or not await trial_set_readable(
+        session, principal, trials | frozenset(judge.trial_ids)
+    ):
+        judge = None
+        await authorize_trial_set(session, principal, trials)
     # The flags cover every task the group compares, as a custom group's flags do.
     families = sorted(_compared_families(group))
     compared = _compared_tasks(families)

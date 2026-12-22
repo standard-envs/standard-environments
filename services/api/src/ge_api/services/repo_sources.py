@@ -18,7 +18,13 @@ from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import undefer
 
-from ge_api.db.tables import GithubInstallationGrant, RepoBenchmark, RepoSource
+from ge_api.db.tables import (
+    GithubInstallationGrant,
+    RepoBenchmark,
+    RepoSource,
+    WorkflowRepository,
+)
+from ge_api.services.live_changes import notify_trace_folder
 from ge_api.settings import ApiSettings
 from ge_cli_core.repo_manifest import (
     DEFAULT_MANIFEST_PATH,
@@ -60,8 +66,10 @@ __all__ = [
     "authorize_source_access",
     "authorize_source_write",
     "connect_github",
+    "default_branch_tree",
     "delete_repo_source",
     "list_repo_sources",
+    "load_own_repo_source",
     "load_repo_source",
     "lock_authorized_source",
     "commit_tree",
@@ -267,6 +275,22 @@ async def load_repo_source(
     return row
 
 
+async def load_own_repo_source(
+    session: AsyncSession, principal: Principal, source_id: UUID, *, lock: bool = False
+) -> RepoSource:
+    """The source to its owner alone, since GitHub is read with the owner's access;
+    *lock* keeps it from being removed until this transaction ends."""
+    query = sa.select(RepoSource).where(
+        RepoSource.source_id == source_id, RepoSource.owner_id == principal.user_id
+    )
+    if lock:
+        query = query.with_for_update(read=True, key_share=True)
+    row = await session.scalar(query)
+    if row is None:
+        raise RepoSourceNotFound(f"no repository source {source_id}")
+    return row
+
+
 async def list_repo_sources(
     session: AsyncSession,
     principal: Principal,
@@ -293,8 +317,25 @@ async def list_repo_sources(
 async def delete_repo_source(
     session: AsyncSession, principal: Principal, source_id: UUID
 ) -> None:
-    """Forget a source; the App installation on GitHub is the user's to remove."""
-    await session.delete(await load_repo_source(session, principal, source_id))
+    """Forget a source and the workflow links to it; the App installation on GitHub is
+    the user's to remove."""
+    source = await load_repo_source(session, principal, source_id)
+    # Locked before its links are read: a link being made at this moment is either read
+    # here, or finds no source.
+    locked = await session.scalar(
+        sa.select(RepoSource.source_id)
+        .where(RepoSource.source_id == source_id)
+        .with_for_update()
+    )
+    if locked is None:
+        raise RepoSourceNotFound(f"no repository source {source_id}")
+    for workflow_id in await session.scalars(
+        sa.select(WorkflowRepository.workflow_id)
+        .where(WorkflowRepository.source_id == source_id)
+        .order_by(WorkflowRepository.workflow_id)
+    ):
+        await notify_trace_folder(session, workflow_id)
+    await session.delete(source)
 
 
 @dataclass(frozen=True, slots=True)
@@ -416,6 +457,18 @@ async def authorize_source(
             raise RepoSourceNotFound(f"no repository source {source_id}")
         await session.flush()
     return token
+
+
+async def default_branch_tree(
+    session: AsyncSession, source: RepoSource, github: GithubApp
+) -> tuple[str, list[TreeEntry] | None]:
+    """The default branch's newest commit, and its tree unless GitHub truncates it."""
+    token = await authorize_source(session, source, github)
+    commit = await github.head_commit(token, source.full_name, source.default_branch)
+    try:
+        return commit, await github.tree(token, source.full_name, commit)
+    except ValueError:
+        return commit, None
 
 
 async def _tree_or_none(

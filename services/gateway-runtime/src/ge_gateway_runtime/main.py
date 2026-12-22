@@ -31,6 +31,11 @@ _ALLOWED_EXACT: Mapping[str, frozenset[str]] = {
     "/v1/responses": frozenset({"POST"}),
     "/v1/responses/compact": frozenset({"POST"}),
 }
+#: Routes served only after `/k/<saved key name>`, so a job's key gains none of them.
+_NAMED_ONLY_EXACT: Mapping[str, frozenset[str]] = {
+    # LiteLLM's decisions route in the format OpenRouter's Jev takes and answers.
+    "/v1/systemone": frozenset({"POST"}),
+}
 _ALLOWED_MODEL_PREFIXES = ("/v1/models/",)
 _UPSTREAM_TIMEOUT = httpx.Timeout(
     connect=10.0,
@@ -86,7 +91,9 @@ _REASONING_LEVELS = frozenset(
 #: One segment of a model name as providers list them (`deepseek-v4:free`, `gpt-6.1`).
 _MODEL_SEGMENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:@-]*")
 #: Routes longest first, so `/v1/chat/completions` wins over `/chat/completions`.
-_ROUTES_BY_LENGTH = sorted(_ALLOWED_EXACT, key=len, reverse=True)
+_ROUTES_BY_LENGTH = sorted(
+    {**_ALLOWED_EXACT, **_NAMED_ONLY_EXACT}, key=len, reverse=True
+)
 
 
 class _AsyncHttpClient(Protocol):
@@ -97,8 +104,9 @@ class _AsyncHttpClient(Protocol):
     ) -> httpx.Response: ...
 
 
-def runtime_route_allowed(method: str, path: str) -> bool:
-    """Return whether one normalized request is part of the runtime contract."""
+def runtime_route_allowed(method: str, path: str, *, named: bool = False) -> bool:
+    """Return whether one normalized request is part of the runtime contract, which a
+    `/k/<name>` address (*named*) widens by the named-only routes."""
     if (
         "\\" in path
         or "//" in path
@@ -107,6 +115,8 @@ def runtime_route_allowed(method: str, path: str) -> bool:
         return False
     normalized_method = method.upper()
     exact_methods = _ALLOWED_EXACT.get(path)
+    if exact_methods is None and named:
+        exact_methods = _NAMED_ONLY_EXACT.get(path)
     if exact_methods is not None:
         return normalized_method in exact_methods
     return normalized_method == "GET" and any(
@@ -253,7 +263,9 @@ def create_app(
         unsafe_encoding = any(
             marker in raw_path.lower() for marker in (b"%2e", b"%5c", b"%3f", b"%23")
         )
-        if unsafe_encoding or not runtime_route_allowed(request.method, request_path):
+        if unsafe_encoding or not runtime_route_allowed(
+            request.method, request_path, named=named is not None
+        ):
             return JSONResponse({"detail": "Not found"}, status_code=404)
         headers = _forwarded_headers(
             request.headers, allowed=_FORWARDED_REQUEST_HEADERS

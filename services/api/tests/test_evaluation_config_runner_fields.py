@@ -680,7 +680,7 @@ def test_a_setup_list_without_a_github_companion_is_the_same_run(companion):
     """The runner lists github.com's hosts itself, and each compares out beside it."""
     payload = _payload("claude_code_byo_oauth")
     setup = payload["config"]["environment"]["extra_allowed_hosts"]
-    assert "github.com" in setup and companion in setup
+    assert {"github.com", companion} <= set(setup)
     expected = _own_sign_in(payload, CredentialProvider.ANTHROPIC)
     assert expected is not None
     setup.remove(companion)
@@ -703,7 +703,7 @@ def test_a_companion_the_runner_needs_itself_still_counts(monkeypatch) -> None:
 
     payload = _payload("claude_code_byo_oauth")
     setup = payload["config"]["environment"]["extra_allowed_hosts"]
-    assert "nodejs.org" in setup and "deb.nodesource.com" not in setup
+    assert {"nodejs.org"} <= set(setup) and "deb.nodesource.com" not in setup
     module = import_module("ge_api.services.evaluation_config")
     offered = module.offered_setup_hosts() | {"deb.nodesource.com"}
     monkeypatch.setattr(module, "offered_setup_hosts", lambda: offered)

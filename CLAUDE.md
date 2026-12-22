@@ -126,7 +126,7 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
      a required merge-result gate would belong server-side, not in this rule. -->
 15. Before merging, wait for the review round on the latest commit and address its comments, even when the push used `--no-verify` to skip local checks.
 16. The private repository is an optional separate Git checkout in the gitignored `.hosted/` directory, cloned with `mise run hosted:checkout`; it has its own index, branch and push, public development builds, tests and deploys without it, and no commit, submodule or symlink crosses between the checkouts.
-17. Combined-release tests run in the pre-push hooks only: the private hook runs against the public checkout, and RS-07's runner adds the public hook handoff that runs the private tests a change affects when `.hosted/` is present.
+17. Combined-release tests run in the pre-push hooks only via `scripts/test_hosted_pair.py`: the private hook runs the private suite against the public checkout, and the public hook hands off to the same runner whenever `.hosted/` is present and the diff touches a hosted-coupled path.
 
 ## After merge
 

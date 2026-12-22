@@ -908,7 +908,7 @@ def test_harbor_role_hosts_and_transport(
     )
     config = runner._render_config(spec)
     agent = config["agents"][0]
-    assert "agent.example.org" in agent["extra_allowed_hosts"]
+    assert {"agent.example.org"} <= set(agent["extra_allowed_hosts"])
     assert "judge.example.org" not in agent["extra_allowed_hosts"]
     assert "agent.example.org" not in config["environment"]["extra_allowed_hosts"]
     assert config["verifier"]["extra_allowed_hosts"] == ["judge.example.org"]

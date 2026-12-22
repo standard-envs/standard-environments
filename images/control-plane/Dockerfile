@@ -38,6 +38,15 @@ RUN set -eux; \
     scripts/temporal-dev.sh --version; \
     chown -R 65532:65532 /app/.ge-data
 
+ARG GE_HOSTED_PROFILE=
+ENV GE_HOSTED_PROFILE=${GE_HOSTED_PROFILE}
+# Hosted builds expose /app/ge_hosted via site-packages .pth and verify entrypoints.
+RUN set -eux; \
+    if [ -n "${GE_HOSTED_PROFILE}" ]; then \
+      python -c 'import pathlib, sysconfig; (pathlib.Path(sysconfig.get_path("purelib")) / "ge_hosted_app.pth").write_text("/app\n")'; \
+      python -c "import ge_hosted.api, ge_hosted.billing_job, ge_hosted.cli, ge_hosted.serve, ge_hosted.worker; print('hosted import ok')"; \
+    fi
+
 LABEL org.opencontainers.image.title="ge-control-plane" \
       ge.content_version="${GE_CONTENT_VERSION}"
 

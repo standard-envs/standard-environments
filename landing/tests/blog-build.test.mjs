@@ -100,7 +100,7 @@ describe("theme and header", () => {
       assert.match(code, /dispatchEvent\(new CustomEvent\(["'`]ge-theme["'`]/, "the toggle announces no theme change");
       const listener = code.match(/addEventListener\(["'`]ge-theme["'`],\s*([\w$]+)\)/)?.[1];
       assert.ok(listener, "nothing listens for a theme change");
-      const body = code.match(new RegExp(`function ${listener.replace("$", "\\$")}\\(\\)\\{[^}]*`))?.[0] ?? "";
+      const body = code.match(new RegExp(`function ${RegExp.escape(listener)}\\(\\)\\{[^}]*`))?.[0] ?? "";
       assert.match(body, /\.render\(/, "the spam check keeps its old theme after a toggle");
       assert.match(body, /["'`]dark["'`]\s*\?\s*["'`]dark["'`]\s*:\s*["'`]light["'`]/, "the spam check renders dark on the light default");
       assert.match(body, /closest\(["'`]details:not\(\[open\]\)["'`]\)/, "the spam check renders inside a folded form");
@@ -386,7 +386,7 @@ describe("the first article", () => {
   test("keeps its section headings, its tables and its twenty-two figures, four app screenshots and one diagram", () => {
     const page = readBuilt(site.out, "blog/evaluation-refinement-loops/index.html");
     for (const h of ["Building the code review pipeline", "Turning it into a CI pipeline", "Building evals", "Part 1: by hand", "Part 2: on the platform", "Part 3: testing what Part 2 found", "Part 4: refining the harness", "Group 1: the answer-key benchmark", "Group 2: the judge benchmark", "The loop", "Reproduce it", "How the numbers are computed", "About Standard Environments"]) {
-      assert.ok(page.includes(`>${h.replace("&", "&amp;")}<`), h);
+      assert.ok(page.includes(`>${h.replaceAll("&", "&amp;")}<`), h);
     }
     assert.equal(count(page, '<div class="tableWrap" role="region" aria-label="Scrollable table"'), 19);
     assert.equal(count(page, '<figure class="figure"'), 22);

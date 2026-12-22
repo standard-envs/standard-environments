@@ -29,6 +29,8 @@ sources:
   - resource: "services/api/src/ge_api/db/tables/traces.py"
   - resource: "services/api/src/ge_api/db/tables/uploads.py"
   - resource: "services/api/src/ge_api/routers/traces.py"
+  - resource: "services/api/src/ge_api/services/workflow_repositories.py"
+  - resource: "web/src/components/workflow-repository.tsx"
   - resource: "services/api/src/ge_api/routers/uploads.py"
   - resource: "services/api/src/ge_api/services/traces.py"
   - resource: "services/api/src/ge_api/routers/workflows.py"
@@ -301,6 +303,18 @@ The stream checks `trace_folder` access when the subscription opens.
 Only the owner can rename or delete a folder, grant or revoke a share, upload
 a group or delete one.
 
+`GET /trace-folders/{id}` also carries `refinement` (STA-1419,
+[ADR-0088](../adrs/adr-0088-workflow-repository-link.md)). It is null while
+`GE_API_REFINEMENT_SERVICE_URL` is empty. Otherwise its `repository` is null or the
+linked repository's name, the folder (empty for the whole repository), when it was
+linked and, for the owner only, `source_id`. The owner sets the link with
+`PUT /workflows/{id}/repository` and removes it with `DELETE` on the same path. Both
+answer 404 to everyone else and while the setting is empty. `PUT` takes only a
+repository the caller connected, and an admin gets no exception. It locks the
+workflow, then the source `FOR KEY SHARE`, so a source being removed at that moment is
+not found. `workflow_repositories` keeps one row per workflow and cascades from both
+`trace_folders` and `repo_sources`.
+
 Creation and rename trim surrounding whitespace and reject an empty name.
 Sharing returns an empty 204 for an eligible recipient or an unknown account.
 An unknown account creates no grant. Sharing with the folder's owner, an admin
@@ -566,6 +580,13 @@ fails for any reason but 404 keeps its page and lane on screen, with the alert a
 Retry under its header, and the section's folder list and folders keep their rows the
 same way. A group re-read that answers 404 replaces the page with not found. A group
 with no lanes says so in the viewer pane.
+
+When a workflow's `refinement` is not null, its row on Evaluations > Workflows also
+shows its repository and folder (`web/src/components/workflow-repository.tsx`). Its
+owner can link one, change it or unlink it; other readers see the names and no buttons. The picker lists the caller's
+connected repositories, then the files at the newest commit of the default branch
+(`GET /repo-sources/{id}/tree`), with a "Use folder" button on each folder. When GitHub
+cuts that list short, the picker says so and offers only the whole repository.
 
 ## Live workflow runs (STA-1139)
 

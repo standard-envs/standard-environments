@@ -9,7 +9,9 @@ zone="${2:?${usage}}"
 bucket="${3:?${usage}}"
 release="${4:?${usage}}"
 readonly STORAGE="${GE_STORAGE_URL:-https://storage.googleapis.com}"
-readonly TIMEOUT="${GE_RELEASE_TIMEOUT_SECONDS:-600}"
+# 2026-12-22, STA-1345 (Deploy 51092157902): a single apply took 529 s (+32 s poll),
+# and a runtime change that restarts ge-release took 690 s including the prior apply.
+readonly TIMEOUT="${GE_RELEASE_TIMEOUT_SECONDS:-900}"
 
 attribute() {
   gcloud compute instances get-guest-attributes "${instance}" --zone "${zone}" \

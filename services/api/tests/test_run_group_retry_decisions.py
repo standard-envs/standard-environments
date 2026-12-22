@@ -36,6 +36,7 @@ from ge_api.services.run_group_retries import (
     _operator_retry_reason,
     _refusal_code,
     _retained_retry_classification,
+    _RetainedTrial,
     _retry_request_digest,
     stored_launch_runs,
 )
@@ -414,3 +415,73 @@ def test_a_retry_request_digest_refuses_a_negative_or_non_finite_ceiling(
     """A negative or non-finite spend ceiling is refused before it is digested."""
     with pytest.raises(RunGroupRefused, match="finite and non-negative"):
         _DIGEST(spend_ceiling_usd=Decimal(ceiling))
+
+
+@pytest.mark.parametrize(
+    ("change", "blocked"),
+    [
+        ({}, False),
+        ({"executions": 2}, True),
+        ({"trial_count": 2}, True),
+        ({"exception_type": "TaskImageBuildError"}, True),
+        ({"exception_type": None}, True),
+        ({"grade_status": "complete"}, True),
+        ({"setup_started": False}, True),
+        ({"setup_started": None}, True),
+        ({"has_work": True}, True),
+        ({"has_work": None}, True),
+    ],
+)
+def test_retry_requires_one_empty_image_setup_record(change, blocked):
+    """A stored startup exception alone can recover without replacing work."""
+    source = failed_batch_run(
+        failure_reason="task_image_build_setup_failed",
+        failure_stage="agent",
+        failure_retryable=True,
+    )
+    evidence = _RetainedTrial(
+        source.job_id, 1, 1, "TaskImageBuildSetupError", "withheld", True, False
+    )
+    assert evidence._replace(**change).blocks_retry(source) is blocked
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"failure_reason": "task_image_build_failed"},
+        {"failure_reason": "rate_limit"},
+        {"failure_stage": "grader"},
+        {"failure_retryable": False},
+        {"retry_of_trial_id": UUID(int=1)},
+        {"source_agent_job_id": UUID(int=2)},
+        {"harbor_job_config": GRADING_CONFIG},
+    ],
+)
+def test_a_retained_setup_error_never_replays_a_regrade_or_other_failure(change):
+    """Only the original agent startup qualifies for the extra exception."""
+    source = failed_batch_run(
+        **{
+            "failure_reason": "task_image_build_setup_failed",
+            "failure_stage": "agent",
+            "failure_retryable": True,
+            **change,
+        }
+    )
+    evidence = _RetainedTrial(
+        source.job_id, 1, 1, "TaskImageBuildSetupError", "withheld", True, False
+    )
+    assert evidence.blocks_retry(source)
+
+
+def test_a_provider_outage_keeps_its_existing_one_slot_retry():
+    """A provider failure can still follow an agent call on one slot."""
+    source = failed_batch_run(
+        failure_reason="provider_unavailable",
+        failure_stage="agent",
+        failure_retryable=True,
+    )
+    evidence = _RetainedTrial(
+        source.job_id, 1, 1, "APIConnectionError", "withheld", True, True
+    )
+    assert not evidence.blocks_retry(source)
+    assert evidence._replace(executions=2).blocks_retry(source)

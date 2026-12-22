@@ -11,7 +11,7 @@ tags:
   - cloud-run
   - metering
   - lanes
-timestamp: "2026-10-11T17:37:40Z"
+timestamp: "2026-12-22"
 status: stable
 sources:
   - resource: "packages/ge-core/src/ge_core/config.py"
@@ -212,12 +212,12 @@ Each request keeps its own headers and cookies. The last lease closes the pool.
 The last stream releases its lease and an idle node disconnects after a minute.
 [ADR-0040](../adrs/adr-0040-cli-api-proxy.md) covers the boundary.
 
-Once worker materialization and a team-capable lane are enabled
-([ADR-0080](../adrs/adr-0080-hosted-team-harness-execution.md)), hosted team
-proxy grants (`ProxyUse.team_seat` and `ProxyUse.team_judge`, `kind="team"`)
-keep both private tailnet and public HTTPS proxy keys inside mediation at
-`/api/cli-proxy/<credential_id>` (inactive while `supports_team_harness` is
-`False`). Public proxy rows reject tokens not claiming `kind="team"` before
+The worker prepares a separate `kind="team"` grant for each proxy seat
+(`ProxyUse.team_seat`) and the proxy judge (`ProxyUse.team_judge`).
+Both private tailnet and public HTTPS proxy keys stay behind
+`/api/cli-proxy/<credential_id>`. All lanes still set `supports_team_harness`
+to `False` ([ADR-0080](../adrs/adr-0080-hosted-team-harness-execution.md)).
+Public proxy rows reject tokens not claiming `kind="team"` before
 reading the secret store; public team hops resolve via `public_address`, refuse
 non-public or mixed DNS answers, and pin the checked IP with `Host` and TLS SNI
 (`public_transport`). Each request is checked before and after upload against
@@ -1653,7 +1653,11 @@ answers 401. It strips the known route suffix (`/v1/messages`, `/v1/chat/complet
 `/v1/responses`, ...), reads the name, a trailing level from `URL_REASONING_LEVELS`, and the model in
 between (it may hold slashes), and sends them as `x-ge-saved-key`, `x-ge-model` and `x-ge-reasoning`
 with the internal LiteLLM key `sk-ge-se-<hash>` derived from the SE key. The body and the response
-pass unchanged. It holds no database and no secrets. It runs the image pinned in
+pass unchanged. A named address serves every route a job key has and one more, `POST /v1/systemone`
+(`_NAMED_ONLY_EXACT`, 2026-12-22, [ADR-0087](../adrs/adr-0087-classification-through-the-gateway.md)):
+LiteLLM's route for decisions models such as OpenRouter's Jev, which OpenRouter refuses on chat. Without
+`/k/<name>` it is 404, so a job's key gains nothing. The dataset worker classifies through it when its
+two gateway settings are set. The front door holds no database and no secrets. It runs the image pinned in
 `infra/litellm/gcp/variables.tf`, and `test_gateway_runtime_pin` fails when the facade's source differs
 from what that image was built from. #1677 and #1724 changed the facade without a new image, and
 after #1724's release on 2026-11-10 production answered every `/k/` path 404.
@@ -1676,7 +1680,8 @@ next call on every instance (p50 1.01 ms on local Postgres, 2026-11-10). It sets
 row). It also sets the cache markers that the hook's `CACHE_RULES` row for the credential's `api_base`
 gives that model (Prompt caching, above). A level from the URL is sent as one `reasoning_effort`, which LiteLLM's model map turns into each
 provider's own field, after the body's own thinking and effort fields are cleared; a model missing from
-LiteLLM's map loses the level (`drop_params`). A call that names no saved key, or one its owner does not
+LiteLLM's map loses the level (`drop_params`), and so does every `/v1/systemone` call (local check
+2026-12-22). A call that names no saved key, or one its owner does not
 have, is 403; a call naming no model is 400. A retired credential is blanked to `ge-revoked` and never
 deleted, since a missing one makes LiteLLM fall back to the gateway's own provider key.
 
@@ -2096,8 +2101,14 @@ A newer token stays untouched. If the cleanup write also fails, the worker
 logs the job ID and a key can remain live until alias recovery, the end of the
 job or expiry.
 
-Hosted launch does not call this method yet. Delivery of seat secrets remains
-outside this path.
+The descriptor-based worker launch uses the same activation code in its
+own transaction. It commits the judge work and the revocation check before
+taking BYOK seat credential locks. After runner preparation it locks the job,
+checks ownership and stop intent, activates seats and builds
+`JobSpec.team_roles`. Cancellation or failure before commit uses the cleanup
+above. Once committed, the routes belong to the job through submission.
+The [pause hand-back](../runbooks/worker-loop.md) clears the token and mint
+time on open seat routes so a later launch can replace an expired key.
 
 Seat keys end with their job. `job_owned_role` in
 `gateway_cleanup_predicates.py` names the roles a job owns: `judge` and any

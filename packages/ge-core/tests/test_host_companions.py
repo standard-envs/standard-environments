@@ -83,7 +83,7 @@ def test_cloud_storage_redirects_are_left_to_the_task(parent):
     only a task's own allowed_hosts may grant it (jobs d25e6d04, 37f0ec2b)."""
     assert "storage.googleapis.com" not in with_platform_hosts([parent])
     listed = [parent, "storage.googleapis.com"]
-    assert "storage.googleapis.com" in with_platform_hosts(listed)
+    assert {"storage.googleapis.com"} <= set(with_platform_hosts(listed))
     assert without_companions(listed) == listed
 
 
@@ -300,7 +300,7 @@ def test_a_platform_build_host_in_a_setup_list_is_kept():
 def test_a_platform_host_brings_its_companions() -> None:
     """Codex, PR 1298: a build reaches NodeSource without listing it, so node-gyp's
     `nodejs.org` must follow from the platform list too."""
-    assert "nodejs.org" in with_platform_hosts(["github.com"])
+    assert {"nodejs.org"} <= set(with_platform_hosts(["github.com"]))
 
 
 def test_every_source_build_reaches_the_hub_and_its_download_hosts() -> None:

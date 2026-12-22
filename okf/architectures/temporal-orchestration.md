@@ -908,6 +908,8 @@ Agent and verifier failures have different recovery paths; a valid low score is
 not an infrastructure retry reason. Source builder failures use
 `task_image_build_setup_failed` (`SANDBOX_STARTUP_LOSS`), bounded by the retry
 count, spend ceiling, credential identity and execution lineage.
+The [scheduler](run-submission.md) can replace one ungraded setup record before
+agent execution. Completed trials and packed jobs keep their existing protections.
 
 An agent error whose reward Harbor's error policy table counts (an exhausted budget such as
 a timeout, or a refusal; never a non-zero exit, issue 1863) with completed, error-free

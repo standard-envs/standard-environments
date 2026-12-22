@@ -1,0 +1,60 @@
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1425-retained"
+  at: "2026-12-22T21:40:00.209969Z"
+  kind: reread
+  status: pass
+  method: "Read the automatic retry and image setup sections against the shared retry registry, scheduler candidate query, retained proof and retry budget checks. Other sections were not reread."
+- note: "okf/architectures/source-build-network.md"
+  by: "codex/sta-1425-retained"
+  at: "2026-12-22T21:40:00.209969Z"
+  kind: reread
+  status: pass
+  method: "Read the automatic retry and image setup sections against the shared retry registry, scheduler candidate query, retained proof and retry budget checks. Other sections were not reread."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/sta-1425-retained"
+  at: "2026-12-22T21:40:00.209969Z"
+  kind: reread
+  status: pass
+  method: "Read the automatic retry and image setup sections against the shared retry registry, scheduler candidate query, retained proof and retry budget checks. Other sections were not reread."
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "codex/sta-1425-retained"
+  at: "2026-12-22T21:40:02.641470Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for automatic retries, run_group_retries, image builds and setup failure policy. Credential ownership, substitution, prepaid admission and grader identity do not change. Did not reread the full decisions or security spec."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "codex/sta-1425-retained"
+  at: "2026-12-22T21:40:02.641470Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for automatic retries, run_group_retries, image builds and setup failure policy. Credential ownership, substitution, prepaid admission and grader identity do not change. Did not reread the full decisions or security spec."
+- note: "okf/adrs/adr-0046-prepaid-launch-gate.md"
+  by: "codex/sta-1425-retained"
+  at: "2026-12-22T21:40:02.641470Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for automatic retries, run_group_retries, image builds and setup failure policy. Credential ownership, substitution, prepaid admission and grader identity do not change. Did not reread the full decisions or security spec."
+- note: "okf/adrs/adr-0066-grader-credential-boundary.md"
+  by: "codex/sta-1425-retained"
+  at: "2026-12-22T21:40:02.641470Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for automatic retries, run_group_retries, image builds and setup failure policy. Credential ownership, substitution, prepaid admission and grader identity do not change. Did not reread the full decisions or security spec."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "codex/sta-1425-retained"
+  at: "2026-12-22T21:40:02.641470Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for automatic retries, run_group_retries, image builds and setup failure policy. Credential ownership, substitution, prepaid admission and grader identity do not change. Did not reread the full decisions or security spec."
+- note: "okf/architectures/capacity-model.md"
+  by: "codex/sta-1425-retained"
+  at: "2026-12-22T21:46:09.975818Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched retry, replacements, seed and verification references in capacity-model and docs-authoring. No full reread. No changes to capacity, seed lifecycle or publication."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1425-retained"
+  at: "2026-12-22T21:46:09.975818Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched retry, replacements, seed and verification references in capacity-model and docs-authoring. No full reread. No changes to capacity, seed lifecycle or publication."

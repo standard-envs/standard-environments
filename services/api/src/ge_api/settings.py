@@ -158,6 +158,10 @@ class ApiSettings(BaseSettings):
     )
     #: Dedicated catalog-classification credential; never serialized or reused by jobs.
     taxonomy_openrouter_api_key: SecretStr | None = Field(default=None, exclude=True)
+    #: Set both to classify through our gateway on a saved key instead of the key above:
+    #: its `https://<gateway>/k/<saved key name>` address and its owner's SE key.
+    taxonomy_gateway_url: str | None = Field(default=None, exclude=True)
+    taxonomy_gateway_key: SecretStr | None = Field(default=None, exclude=True)
     #: Jev primary-confidence bar; below it a task falls back. Floored at 0.75.
     taxonomy_primary_confidence_bar: float = Field(
         default=TAXONOMY_CONFIDENCE_BAR, ge=TAXONOMY_CONFIDENCE_BAR, le=1, exclude=True
@@ -226,6 +230,9 @@ class ApiSettings(BaseSettings):
     review_runners_machine_type: str = "e2-medium"
     #: How often the deletion reconcile runs; People calls the sync stale after three.
     identity_sync_interval_seconds: int = Field(default=300, gt=0)
+    #: The refinement service's address (ADR-0086); empty, a workflow shows no
+    #: refinement and the routes that link one to a repository answer 404 (ADR-0088).
+    refinement_service_url: str = ""
     #: The billing export table (`project.dataset.table`) a month close totals the
     #: invoice from; empty refuses closes saying so.
     billing_export_table: str = ""

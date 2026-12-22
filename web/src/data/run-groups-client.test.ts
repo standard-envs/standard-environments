@@ -1176,6 +1176,11 @@ it("names a custom benchmark as the only task source", async () => {
   expect(sourceHref(datasetSource(DATASET_ID))).toBe(`/benchmarks/${DATASET_ID}`);
 });
 
+it("keeps a source id inside its own part of the benchmark link", () => {
+  expect(sourceHref(datasetSource("../a?b#c"))).toBe("/benchmarks/..%2Fa%3Fb%23c");
+  expect(sourceHref(customBenchmarkSource("../a?b#c"))).toBe("/benchmarks/custom/..%2Fa%3Fb%23c");
+});
+
 it("offers a group for analysis unless every slot was cancelled and no attempt ever ran", () => {
   /** `RunGroupProgress` as `RunGroupRead.progress` maps it: per-task child statuses, current executions only. */
   const progress = (succeeded: number, cancelled: number): RunGroupProgress => ({

@@ -261,12 +261,14 @@ gcloud artifacts docker images describe us-east1-docker.pkg.dev/<project>/ge/lit
 ```
 
 `litellm_image` is not the mirror itself but `litellm-proxy`, the mirror with FastAPI,
-Pydantic, `pydantic-core`, `typing-inspection`, and `typing-extensions` replaced by
-`infra/litellm/uv.lock`'s versions (GHSA-f56c-v883-vx8r, STA-382; CVE-2026-133424 and
-CVE-2026-133429, `F-litellm-pydantic-cves`). After mirroring, point `images/litellm-proxy/Dockerfile`'s
-`FROM` at the mirrored digest, then build on beast from a clean checkout and record the
-printed digest and source sha256 in `variables.tf` (`cli/tests/test_litellm_proxy_pin.py`
-fails until you do):
+Pydantic, `pydantic-core`, `typing-inspection`, `typing-extensions`, `dnspython`,
+`filelock` and `oauthlib` replaced by `infra/litellm/uv.lock`'s versions
+(GHSA-f56c-v883-vx8r, STA-382; CVE-2026-133424 and CVE-2026-133429,
+`F-litellm-pydantic-cves`; the last three in
+`okf/research/dependabot-2026-12-22.md`). After mirroring, point
+`images/litellm-proxy/Dockerfile`'s `FROM` at the mirrored digest, then build on beast
+from a clean checkout and record the printed digest and source sha256 in `variables.tf`
+(`cli/tests/test_litellm_proxy_pin.py` fails until you do):
 
 ```bash
 uv run python scripts/build_litellm_proxy_image.py --registry us-east1-docker.pkg.dev/<project>/ge
@@ -281,7 +283,15 @@ at the mirror and retire the overlay together, deleting `images/litellm-proxy/`,
 entries in `scripts/run_touched_tests.py` and `cli/tests/test_prepush_scope.py`, its two
 rows in `packages/ge-core/tests/control_plane_allowlist.toml` and the `Built from`
 comment in `variables.tf`. Read upstream's overlay packages at the new tag first:
-`gh api 'repos/BerriAI/litellm/contents/uv.lock?ref=v<ver>' --jq .content | base64 -d | rg -A1 '^name = "(fastapi|pydantic|pydantic-core|typing-inspection|typing-extensions)"$'`.
+`gh api 'repos/BerriAI/litellm/contents/uv.lock?ref=v<ver>' --jq .content | base64 -d | rg -A1 '^name = "(fastapi|pydantic|pydantic-core|typing-inspection|typing-extensions|dnspython|filelock|oauthlib)"$'`.
+
+The same image replaces orjson with `images/litellm-proxy/orjson_stand_in.py`, because no
+orjson release fixes its advisories (`okf/research/dependabot-2026-12-22.md`). It has only
+the orjson names LiteLLM and FastAPI use today, so before a LiteLLM upgrade search the new
+release for `orjson.` and add any name it lacks. Keep `images/litellm-proxy/` until orjson
+is fixed, even if upstream ships every overlaid package. Once it is fixed, delete the
+stand-in, its two Dockerfile steps, `STAND_IN` and its staging line in the build script,
+the orjson check in `check_overlay.py`, and the stand-in's tests.
 
 The facade image (`runtime_proxy_image`) is built the same way with
 `scripts/build_gateway_runtime_image.py` and held by `cli/tests/test_gateway_runtime_pin.py`.

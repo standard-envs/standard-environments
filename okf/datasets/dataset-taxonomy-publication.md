@@ -189,14 +189,20 @@ leaderboard read, so `catalogViews` (`benchmarks/[id]/catalog-views.ts`) leaves 
 ## Controlled benchmark taxonomy
 
 Version `v1` separates subject matter, evaluated capability, and interaction
-environment. The registry contains 12 domains, 16 capabilities, and nine
+environment. The registry contains 13 domains, 16 capabilities, and nine
 environments with stable keys, definitions, display order, selection caps, and
 required primary assignments for domain and capability.
-The registry also defines each axis's meaning. Classifier v2 supplies those
+The registry also defines each axis's meaning. The classifier supplies those
 definitions to every Jev question and structured fallback: domain follows the
 substantive subject, capability follows the evaluated behavior, and environment
 follows the interface and external state. Incidental tool use, arithmetic and
 answer formatting do not replace the subject.
+
+The thirteenth domain, `robotics`, joined `v1` on 2026-12-22 (STA-1079,
+`okf/adrs/adr-0084-robotics-domain.md`): robot manipulation, locomotion, navigation, control and
+embodied agents, real or simulated, while designing the machine itself stays `engineering`. Tasks
+labelled before it keep their labels until they are published again or an operator runs the
+correction command with their `--task-id` (`okf/runbooks/controlled-taxonomy-rollout.md`).
 
 A user's custom benchmark takes its labels from `BENCHMARK_TAXONOMY_REGISTRY`:
 `TAXONOMY_REGISTRY` plus the benchmark-only domain `multiple`, with a capability cap of all 16
@@ -232,7 +238,25 @@ already classified. The controlled backfill leaves it unresolved for
 Jev schema failure, so that retry asks Jev again. The OpenRouter adapter keeps an answer only when the provider names the model asked
 for or its dated revision; any other model, or no model named, is a schema failure with
 the cost kept, so the backfill
-leaves it unresolved. The worker names the Jev revision the provider reports serving and
+leaves it unresolved.
+
+The paid classifier calls go to one of two places (`taxonomy_openrouter_route`, 2026-12-22,
+[ADR-0087](../adrs/adr-0087-classification-through-the-gateway.md)):
+
+- **OpenRouter itself,** on `GE_API_TAXONOMY_OPENROUTER_API_KEY`. This is the default.
+- **Our gateway,** when both `GE_API_TAXONOMY_GATEWAY_URL`
+  (`https://<gateway>/k/<saved key name>`) and `GE_API_TAXONOMY_GATEWAY_KEY` (an SE key of
+  that saved key's owner) are set. The saved key pays, and each call is kept in its owner's
+  call records while recording is on. Jev goes to the address's `/v1/systemone` and the chat
+  fallback to its `/v1/chat/completions`. The request body is the same. The address may
+  have `/v1` after the key's name, as Settings shows it for an OpenRouter key; a saved key
+  that is itself named `v1` keeps its name.
+
+With only one of the two set, no call is made and the error names the missing one. The
+dataset worker and the backfill's `application` mode follow these settings. The backfill's
+`provider` mode always uses the OpenRouter key, whose own balance is its budget.
+
+The worker names the Jev revision the provider reports serving and
 raises the retryable `taxonomy_primary_model_mismatch` for any other. Otherwise the fallback runs only
 for transport, schema, confidence, ambiguity, or capacity failures. With `subscription`
 selected, Jev is the only paid call and fallbacks use subscriptions;
@@ -265,7 +289,8 @@ forces the fallback. The dataset worker can raise the primary bar with
 `taxonomy_primary_confidence_bar` (hidden, never below 0.75).
 The 2026-09-29 confidence change kept reports written under 0.90 valid without
 changing the classifier version. The 2026-10-01 axis-instruction change advances
-the classifier to v2, so earlier classifier decisions are not reused.
+the classifier to v2, and the robotics domain on 2026-12-22 to v3, so earlier
+classifier decisions are not reused.
 The controlled backfill CLI uses the constant. When both
 routes leave a task unresolved on confidence, publication proceeds on a best
 guess: the response whose weakest primary is strongest supplies every primary
@@ -279,7 +304,10 @@ fallback or outage retries; route-specific request failures can use the fallback
 In dataset publication each OpenRouter request makes up to four attempts
 (`TAXONOMY_REQUEST_ATTEMPTS`) with jittered exponential
 backoff for timeouts, 5xx, 429 (honouring `Retry-After` up to 30 seconds), and
-402 `in_flight_budget_exhausted` while another request of ours is in flight. Any
+402 `in_flight_budget_exhausted` while another request of ours is in flight. Through the
+gateway, LiteLLM itself sends a call answered 429 or 500 three times and drops
+`Retry-After`, so four attempts can reach OpenRouter 12 times; a 402 reaches it once
+(local check with a fake OpenRouter, 2026-12-22). Any
 other 402 means credits are exhausted and refuses at once as
 `taxonomy_provider_credits_exhausted`, with a message telling the operator to add
 credit and re-run. OpenRouter also answers a nearly spent balance with
@@ -463,8 +491,9 @@ Dispatch freezes the admitted definition's task count into Temporal history as
 the classification task budget; no platform ceiling bounds that count.
 Classification then validates the curated manifest against the frozen budget
 before reusing a cached report or calling either model route. A dataset worker
-without `GE_API_TAXONOMY_OPENROUTER_API_KEY` fails the run as the non-retryable
-`taxonomy_classifier_not_configured`, and the failure message names that key.
+without a classifier credential fails the run as the non-retryable
+`taxonomy_classifier_not_configured`. The failure message names the missing setting:
+`GE_API_TAXONOMY_OPENROUTER_API_KEY`, or the unset one of the two gateway settings.
 Publication persists classifications for every task with one array-bound id
 list per statement, so a dataset over asyncpg's 32,767-argument limit publishes.
 Reading the classification report is bounded at 128 MiB or 4 KiB per task,
@@ -1004,7 +1033,7 @@ including evidence outside the saved filters, while preserving the unsaved rules
 Pooled dataset evidence links to its Trial page; its pool id is not a run-group id,
 so the view omits the Run link. Unavailable saved task scopes return 409.
 
-Outside `local`, only the owner starts a dataset pipeline. Classification spends the owner's taxonomy OpenRouter key. `POST /dataset-pipelines/{id}/runs` returns 202 when accepted, 403 without owner-key spend, 404 for an unknown definition, 409 when blocked or a run is unfinished (naming the run), and 503 when workflow dispatch fails. The orchestrator also refuses a queued run whose requester is not the owner (`dataset_requester_not_owner`).
+Outside `local`, only the owner starts a dataset pipeline. Classification spends the owner's taxonomy OpenRouter key, or the owner's saved key behind the gateway settings. `POST /dataset-pipelines/{id}/runs` returns 202 when accepted, 403 without owner-key spend, 404 for an unknown definition, 409 when blocked or a run is unfinished (naming the run), and 503 when workflow dispatch fails. The orchestrator also refuses a queued run whose requester is not the owner (`dataset_requester_not_owner`).
 
 A failed pipeline run records `error_code` and, when the failing activity's message says more than its code, `error_detail`; both appear in the run response and on the settings page (a full-admission refusal names the offending task there).
 

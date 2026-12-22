@@ -64,7 +64,7 @@ test("posting the token sets a scoped, HttpOnly cookie that lasts until the toke
   assert.equal(res.status, 303);
   assert.equal(res.headers.get("location"), "/blog/drafts/notes/a/");
   const cookie = res.headers.get("set-cookie");
-  assert.match(cookie, new RegExp(`^ge_drafts=${TOKEN.replace(/\./g, "\\.")};`));
+  assert.match(cookie, new RegExp(`^ge_drafts=${RegExp.escape(TOKEN)};`));
   for (const part of ["Path=/blog/drafts", "HttpOnly", "Secure", "SameSite=Lax", `Max-Age=${EXPIRES - ISSUED - 60}`]) assert.ok(cookie.includes(part), part);
 });
 

@@ -26,11 +26,11 @@ let row: QaSession;
 let resizeLayout!: ResizeObserverCallback;
 
 /** Own the layout state the workspace keeps across conversations. */
-function Harness({ objective }: { objective?: string }) {
+function Harness({ objective, sessionId }: { objective?: string; sessionId: string }) {
   const layout = useConversationLayout();
   return (
     <Conversation
-      sessionId="session"
+      sessionId={sessionId}
       taskIds={["task"]}
       availableTasks={[{ id: "unrunnable", title: "Broken runtime task" }]}
       layout={layout}
@@ -40,12 +40,12 @@ function Harness({ objective }: { objective?: string }) {
 }
 
 /** Render the conversation with its saved session and a single available task. */
-function mount(objective?: string) {
+function mount(objective?: string, sessionId = "session") {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return {
     ...render(
       <QueryClientProvider client={client}>
-        <Harness objective={objective} />
+        <Harness objective={objective} sessionId={sessionId} />
       </QueryClientProvider>,
     ),
     client,
@@ -359,6 +359,17 @@ it("leaves the composer empty when the conversation already has a turn", async (
   mount("Ask first");
   await screen.findByText("Answer t1");
   expect(screen.getByRole("textbox", { name: "Message Task QA" })).toHaveValue("");
+});
+
+/** The id is read back from browser storage, so it must not change where a download link points. */
+it("keeps the conversation id inside its own part of the export links", async () => {
+  row = { ...row, artifacts: [{ path: "native.jsonl", format: "native", atif_status: "failed" }] };
+  mount(undefined, "../x?y#z");
+  await userEvent.setup().click(await screen.findByText("Export", { selector: "summary" }));
+  expect(await screen.findByRole("link", { name: /^NATIVE trace 1/ }))
+    .toHaveAttribute("href", expect.stringMatching(/\/task-qa\/sessions\/\.\.%2Fx%3Fy%23z\/artifacts\/0$/));
+  expect(screen.getByRole("link", { name: /^Export conversation/ }))
+    .toHaveAttribute("href", expect.stringMatching(/\/task-qa\/sessions\/\.\.%2Fx%3Fy%23z\/export$/));
 });
 
 /** Stop replaces Send only while a turn is queued or running. */

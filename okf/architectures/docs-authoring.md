@@ -84,6 +84,7 @@ import finishes saves nothing but still counts toward the storage limits.
 Both benchmark guides describe Download training data. The public guide requires write access. The custom guide limits the action to owners of editable benchmarks. Both cover task scope, reuse rights, exclusions, SFT and DPO records, review and local downloads.
 
 The Custom benchmarks guide explains how Community search and filters narrow published cards.
+Its Labels section says when to pick Robotics & Embodied AI and when Engineering (STA-1079).
 The Benchmarks guide describes the stale-score notice and its precedence over the updating notice.
 The Analyze guide covers model group editing in Metrics and custom SE Analyze, including
 dataset audiences, exact model selection and the Standard results shown when model statistics are unavailable.
@@ -205,6 +206,12 @@ fails, and shows a `curl` request that creates a folder with an SE key (2026-12-
 Its conversion paragraph (`tasks-agent-traces-conversion-p`, STA-283) explains offline
 per-lane conversion, D4 credential masking, ATIF-optional native retention, raw upload
 deletion, and failed-group reasons.
+Its Linked repository subsection (`tasks-agent-traces-repository`, STA-1419) says the link
+shows only where the refinement service is turned on and that only the workflow's owner
+changes it. It covers picking a folder or the whole repository, a file list GitHub cuts
+short, what removes the link, the reasons shown when folders cannot be listed, and the
+`PUT` and `DELETE` requests. `test_docs_seed_content.py` holds its labels and messages to
+the page's and the API's code.
 Its Live workflow runs subsection (`tasks-agent-traces-live-run`, STA-1214) covers opening
 `/tasks/workflows/<workflowId>/runs/<runId>`, header details including the run's
 estimated cost (left out when a step's model has no price, STA-1308) and load/error states,
@@ -484,7 +491,8 @@ starts with its vendor (said once) come before the first example, that the no-li
 an installation without a gateway and directs readers with an invalid gateway port to the site operator,
 and that the section keeps calls as records only while recording
 is on. LiteLLM sends that 401 for an SE key minted blocked (2026-11-21), and no gateway source
-sends it, so only its row is checked. Its "Prompt caching on Claude calls" part (`settings-api-keys-call-models-cache`,
+sends it, so only its row is checked. Its example for a decisions model (`settings-api-keys-call-models-curl-decisions`,
+2026-12-22) is held to the route and the body fields the taxonomy classifier sends. Its "Prompt caching on Claude calls" part (`settings-api-keys-call-models-cache`,
 2026-11-20) lists the conditions `fill_end_marker` applies; no test holds that text to the
 hook. The Credentials lines open the section
 through the `ui.openGuide` action.

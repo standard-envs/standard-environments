@@ -1,0 +1,63 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/codeql-alerts"
+  at: "2026-12-22T19:31:32.763362Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for the changed names (LocalNamedObjectStore, objects.py, unsafe object, workflow-traces, scrubber, redacted, mask, sourceHref, run-groups-client, export, landing tests, test_local_runner, test_task_image_build) and read the lines found. No note was read in full."
+  details: "CodeQL alert fixes: the local object store refuses names by containment as well as by '..', one compiled pattern recognises a masked value, benchmark and export links encode the id, and flagged tests compare hosts exactly. No statement found in these notes changes."
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "claude/codeql-alerts"
+  at: "2026-12-22T19:31:32.763362Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for the changed names (LocalNamedObjectStore, objects.py, unsafe object, workflow-traces, scrubber, redacted, mask, sourceHref, run-groups-client, export, landing tests, test_local_runner, test_task_image_build) and read the lines found. No note was read in full."
+  details: "CodeQL alert fixes: the local object store refuses names by containment as well as by '..', one compiled pattern recognises a masked value, benchmark and export links encode the id, and flagged tests compare hosts exactly. No statement found in these notes changes."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/codeql-alerts"
+  at: "2026-12-22T19:31:32.763362Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for the changed names (LocalNamedObjectStore, objects.py, unsafe object, workflow-traces, scrubber, redacted, mask, sourceHref, run-groups-client, export, landing tests, test_local_runner, test_task_image_build) and read the lines found. No note was read in full."
+  details: "CodeQL alert fixes: the local object store refuses names by containment as well as by '..', one compiled pattern recognises a masked value, benchmark and export links encode the id, and flagged tests compare hosts exactly. No statement found in these notes changes."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/codeql-alerts"
+  at: "2026-12-22T19:31:32.763362Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for the changed names (LocalNamedObjectStore, objects.py, unsafe object, workflow-traces, scrubber, redacted, mask, sourceHref, run-groups-client, export, landing tests, test_local_runner, test_task_image_build) and read the lines found. No note was read in full."
+  details: "CodeQL alert fixes: the local object store refuses names by containment as well as by '..', one compiled pattern recognises a masked value, benchmark and export links encode the id, and flagged tests compare hosts exactly. No statement found in these notes changes."
+- note: "okf/architectures/live-events.md"
+  by: "claude/codeql-alerts"
+  at: "2026-12-22T19:31:32.763362Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for the changed names (LocalNamedObjectStore, objects.py, unsafe object, workflow-traces, scrubber, redacted, mask, sourceHref, run-groups-client, export, landing tests, test_local_runner, test_task_image_build) and read the lines found. No note was read in full."
+  details: "CodeQL alert fixes: the local object store refuses names by containment as well as by '..', one compiled pattern recognises a masked value, benchmark and export links encode the id, and flagged tests compare hosts exactly. No statement found in these notes changes."
+- note: "okf/architectures/source-build-network.md"
+  by: "claude/codeql-alerts"
+  at: "2026-12-22T19:31:32.763362Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for the changed names (LocalNamedObjectStore, objects.py, unsafe object, workflow-traces, scrubber, redacted, mask, sourceHref, run-groups-client, export, landing tests, test_local_runner, test_task_image_build) and read the lines found. No note was read in full."
+  details: "CodeQL alert fixes: the local object store refuses names by containment as well as by '..', one compiled pattern recognises a masked value, benchmark and export links encode the id, and flagged tests compare hosts exactly. No statement found in these notes changes."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/codeql-alerts"
+  at: "2026-12-22T19:31:32.763362Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for the changed names (LocalNamedObjectStore, objects.py, unsafe object, workflow-traces, scrubber, redacted, mask, sourceHref, run-groups-client, export, landing tests, test_local_runner, test_task_image_build) and read the lines found. No note was read in full."
+  details: "CodeQL alert fixes: the local object store refuses names by containment as well as by '..', one compiled pattern recognises a masked value, benchmark and export links encode the id, and flagged tests compare hosts exactly. No statement found in these notes changes."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/codeql-alerts"
+  at: "2026-12-22T19:31:32.763362Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for the changed names (LocalNamedObjectStore, objects.py, unsafe object, workflow-traces, scrubber, redacted, mask, sourceHref, run-groups-client, export, landing tests, test_local_runner, test_task_image_build) and read the lines found. No note was read in full."
+  details: "CodeQL alert fixes: the local object store refuses names by containment as well as by '..', one compiled pattern recognises a masked value, benchmark and export links encode the id, and flagged tests compare hosts exactly. No statement found in these notes changes."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/codeql-alerts"
+  at: "2026-12-22T19:31:32.763362Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for the changed names (LocalNamedObjectStore, objects.py, unsafe object, workflow-traces, scrubber, redacted, mask, sourceHref, run-groups-client, export, landing tests, test_local_runner, test_task_image_build) and read the lines found. No note was read in full."
+  details: "CodeQL alert fixes: the local object store refuses names by containment as well as by '..', one compiled pattern recognises a masked value, benchmark and export links encode the id, and flagged tests compare hosts exactly. No statement found in these notes changes."

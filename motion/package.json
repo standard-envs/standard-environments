@@ -10,12 +10,12 @@
     "test": "node --test \"tests/*.test.mts\""
   },
   "dependencies": {
-    "@remotion/bundler": "4.0.539",
-    "@remotion/cli": "4.0.539",
-    "@remotion/tailwind-v4": "4.0.539",
+    "@remotion/bundler": "4.0.549",
+    "@remotion/cli": "4.0.549",
+    "@remotion/tailwind-v4": "4.0.549",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "remotion": "4.0.539"
+    "remotion": "4.0.549"
   },
   "devDependencies": {
     "@types/node": "26.6.6",
@@ -24,6 +24,7 @@
   },
   "pnpm": {
     "overrides": {
+      "semver@^7": "7.8.6",
       "tailwindcss": "4.3.3",
       "@tailwindcss/webpack": "4.3.3",
       "zod": "4.6.7"

@@ -279,6 +279,7 @@
     {"method":"POST","path":"/repo-sources/{source_id}/imports","tag":"repo-sources","summary":"Import the default branch's committed eval tasks","kind":"write","files":["src/data/repo-sources-client.ts"]},
     {"method":"POST","path":"/repo-sources/{source_id}/imports/{import_id}/current","tag":"repo-sources","summary":"Move the repository's benchmark to a finished import","kind":"write","files":["src/data/repo-sources-client.ts"]},
     {"method":"GET","path":"/repo-sources/{source_id}/manifest","tag":"repo-sources","summary":"The repository's eval sets, each a se.toml, at a commit","kind":"page-read","files":["src/data/repo-sources-client.ts"]},
+    {"method":"GET","path":"/repo-sources/{source_id}/tree","tag":"repo-sources","summary":"The files of the caller's repository, to pick a folder from","kind":"page-read","files":["src/data/repo-sources-client.ts"]},
     {"method":"GET","path":"/review/queue","tag":"review","summary":"The review queue","kind":"api-read","files":[]},
     {"method":"POST","path":"/review/submissions","tag":"review","summary":"Submit a task version for review","kind":"write","files":["src/data/authoring-client.ts"]},
     {"method":"GET","path":"/review/submissions/{submission_id}","tag":"review","summary":"Submission detail","kind":"api-read","files":[]},
@@ -485,6 +486,8 @@
     {"method":"GET","path":"/workflows/{workflow_id}","tag":"workflows","summary":"Verify a workflow API key and return its workflow's id and name","kind":"api-read","files":[]},
     {"method":"POST","path":"/workflows/{workflow_id}/batches","tag":"workflows","summary":"Send one numbered batch of a live session's steps","kind":"write","files":[]},
     {"method":"POST","path":"/workflows/{workflow_id}/end","tag":"workflows","summary":"End a live run, or one session of it","kind":"write","files":["src/data/workflow-runs-client.ts"]},
+    {"method":"PUT","path":"/workflows/{workflow_id}/repository","tag":"workflows","summary":"Link the caller's workflow to a repository they connected, and a folder","kind":"write","files":["src/data/workflow-runs-client.ts"]},
+    {"method":"DELETE","path":"/workflows/{workflow_id}/repository","tag":"workflows","summary":"Unlink the caller's workflow from its repository","kind":"write","files":["src/data/workflow-runs-client.ts"]},
     {"method":"GET","path":"/workflows/{workflow_id}/runs","tag":"workflows","summary":"List a workflow's live runs, newest start first","kind":"page-read","files":["src/data/workflow-runs-client.ts"]},
     {"method":"GET","path":"/workflows/{workflow_id}/runs/{run_id}","tag":"workflows","summary":"Read one live workflow run and its sessions","kind":"page-read","files":["src/data/workflow-runs-client.ts"]},
     {"method":"GET","path":"/workflows/{workflow_id}/sessions/{session_id}/stream","tag":"workflows","summary":"Stream live ATIF steps and state for one workflow session","kind":"file-or-stream","files":["src/data/workflow-runs-client.ts"]}

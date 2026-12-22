@@ -842,7 +842,9 @@ async def test_every_prompt_route_gets_the_rules_markers(
     assert served["cache_control_injection_points"]
 
 
-@pytest.mark.parametrize("call_type", ["aembedding", "atext_completion", "aimage_edit"])
+@pytest.mark.parametrize(
+    "call_type", ["aembedding", "atext_completion", "aimage_edit", "asystemone"]
+)
 async def test_a_route_litellm_does_not_mark_is_sent_no_points(
     monkeypatch, call_type: str
 ) -> None:

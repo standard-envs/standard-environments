@@ -46,6 +46,7 @@ generated:
 - `infra/litellm/pyproject.toml` pins `fastapi==0.163.2`; the relock moved only FastAPI (125 packages resolved) and its `anyio` and `opentelemetry-api` dependencies were already locked.
 - Originally (STA-382), `images/litellm-proxy/Dockerfile` started from the already-mirrored upstream digest and installed only the locked FastAPI wheel with `uv pip install --no-deps --require-hashes` into `/app/.venv`. ENTRYPOINT, CMD, USER, Prisma and the UI stay upstream's.
 - Follow-up `F-litellm-pydantic-cves` extended the same overlay to all five packages in `OVERLAY_SPECS` (`fastapi`, `pydantic`, `pydantic-core`, `typing-inspection`, `typing-extensions`). `check_overlay.py before` now refuses a base whose LiteLLM is not the pin, any overlaid package newer than the lock, or a base that already meets every overlaid package; `check_overlay.py after` verifies single `.dist-info`, `importlib.metadata`, module `__version__` (when exported), installed requirements for every overlaid package, and `litellm.proxy.proxy_server.app.openapi()`.
+- On 2026-12-22 the overlay gained `dnspython`, `filelock` and `oauthlib`, and the image replaced orjson with a stand-in ([dependabot-2026-12-22](dependabot-2026-12-22.md)).
 - `cli/tests/test_litellm_proxy_pin.py` fails until `variables.tf` records an image built from the current files and lock; `cli/tests/test_aikido_dependency_floors.py` holds `infra/litellm/uv.lock` at `0.163.2`.
 
 ## Release age

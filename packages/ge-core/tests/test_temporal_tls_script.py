@@ -118,6 +118,13 @@ def run(tmp_path: Path):
     return _run
 
 
+def _client(ca: Path) -> ssl.SSLContext:
+    """A client that trusts *ca* and speaks TLS 1.2 or later."""
+    context = ssl.create_default_context(cafile=ca)
+    context.minimum_version = ssl.TLSVersion.TLSv1_2
+    return context
+
+
 def _handshake(server_dir: Path, client: ssl.SSLContext) -> None:
     """Accept one connection with the server certificate, requiring a client cert."""
     server = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
@@ -215,11 +222,11 @@ def test_a_minted_client_passes_mutual_tls_and_a_bare_client_does_not(
         )
         (server_dir / target).write_bytes((run.store / f"{PREFIX}-{name}").read_bytes())
 
-    minted = ssl.create_default_context(cafile=client_dir / "ca.pem")
+    minted = _client(client_dir / "ca.pem")
     minted.load_cert_chain(client_dir / "worker.pem", client_dir / "worker-key.pem")
     _handshake(server_dir, minted)
 
-    bare = ssl.create_default_context(cafile=client_dir / "ca.pem")
+    bare = _client(client_dir / "ca.pem")
     with pytest.raises((ssl.SSLError, ConnectionResetError, BrokenPipeError)):
         _handshake(server_dir, bare)
 
@@ -382,7 +389,7 @@ def test_client_secret_puts_a_ca_signed_pair_in_secret_manager_only(
         (server_dir / filename).write_bytes(
             (run.store / f"{PREFIX}-{name}").read_bytes()
         )
-    minted = ssl.create_default_context(cafile=server_dir / "ca.pem")
+    minted = _client(server_dir / "ca.pem")
     minted.load_cert_chain(cert, key)
     _handshake(server_dir, minted)
 

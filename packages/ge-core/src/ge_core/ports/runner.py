@@ -39,8 +39,10 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    SerializerFunctionWrapHandler,
     StrictBool,
     field_validator,
+    model_serializer,
     model_validator,
 )
 
@@ -273,6 +275,29 @@ class JobSpec(BaseModel):
         default=None, exclude_if=lambda value: value is None
     )
 
+    # A regrade has no descriptor or seats, but its judge still belongs to the team.
+    team_regrade: bool = Field(default=False, repr=False, exclude=True)
+
+    @model_serializer(mode="wrap")
+    def _public_job(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        """Keep a hosted job's private channels in the phase secret alone."""
+        data: dict[str, Any] = handler(self)
+        if (
+            self.team_execution is not None
+            or self.team_roles is not None
+            or self.team_regrade
+        ):
+            for name in (
+                "judge_credential",
+                "judge_gateway_runtime",
+                "task_secrets",
+                "credential",
+                "gateway_runtime",
+                "litellm_key",
+            ):
+                data.pop(name, None)
+        return data
+
     @property
     def credential_source(self) -> CredentialSource:
         """Which tier this run is metered under (013's column, D14).
@@ -284,6 +309,16 @@ class JobSpec(BaseModel):
         unattributable run is ineligible for delivery, which is the safe
         direction to be wrong in.
         """
+        if self.team_roles is not None and self.team_roles.seats:
+            # One tier per job. R24 puts sign-ins first, and every other hosted
+            # model seat spends a saved API key or proxy, including gateway seats.
+            if any(
+                seat.credential is not None
+                and seat.credential.source is CredentialSource.BYO_OAUTH
+                for seat in self.team_roles.seats.values()
+            ):
+                return CredentialSource.BYO_OAUTH
+            return CredentialSource.BYO_API_KEY
         if self.credential is not None:
             return self.credential.source
         if self.gateway_credential_source is not None:

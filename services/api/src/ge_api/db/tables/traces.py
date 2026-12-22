@@ -66,6 +66,33 @@ class TraceFolderShare(Base):
     )
 
 
+class WorkflowRepository(Base):
+    """The connected repository and folder a workflow is linked to (ADR-0088)."""
+
+    __tablename__ = "workflow_repositories"
+    __table_args__ = (
+        # Every part of the path has a name; the empty path is the whole repository.
+        sa.CheckConstraint(
+            r"folder = '' OR folder !~ '(^|/)\.{0,2}(/|$)'",
+            name="folder_inside_repository",
+        ),
+        sa.Index("ix_workflow_repositories_source_id", "source_id"),
+    )
+
+    workflow_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("trace_folders.folder_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    source_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("repo_sources.source_id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    folder: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    linked_at: Mapped[datetime] = created_at()
+
+
 class TraceGroup(Base):
     """One upload and its conversion outcome; lanes may be added after upload."""
 

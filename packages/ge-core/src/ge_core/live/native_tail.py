@@ -9,6 +9,7 @@ import json
 import os
 import re
 import stat
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -21,12 +22,14 @@ from ge_cli_core.codex_projection import (
     ProjectionState,
     TailLimitError,
 )
+from ge_cli_core.file_scrub import before_registered_secret
 from ge_cli_core.native_projection_registry import (
     SAME_FILE_PROJECTED_AGENTS,
     IncrementalProjector,
     agent_log_name,
     incremental_projector_for,
 )
+from ge_cli_core.scrubber import scrub as shape_scrub
 from ge_cli_core.universal_projection import UniversalProjector
 from ge_core.live_trajectory import (
     MAX_LIVE_STREAM_BYTES,
@@ -284,6 +287,7 @@ class RawTextNativeTailer:
         last_step_id: int,
         agent_name: str,
         model_name: str | None = None,
+        scrub: Callable[[str], str] = shape_scrub,
         final: bool = False,
     ) -> NativeTailResult:
         """Tail `agent/<agent_name>.txt`, structured when *agent_name* has a projector
@@ -294,6 +298,7 @@ class RawTextNativeTailer:
             agent_name=agent_name,
             model_name=model_name,
             final=final,
+            scrub=scrub,
             opened=_open_agent_transcript(trial, agent_name),
             step_source="agent",
             step_extra=None,
@@ -302,13 +307,21 @@ class RawTextNativeTailer:
         )
 
     def tail_verifier(
-        self, trial: Path, *, last_step_id: int, agent_name: str
+        self,
+        trial: Path,
+        *,
+        last_step_id: int,
+        agent_name: str,
+        scrub: Callable[[str], str] = shape_scrub,
+        final: bool = False,
     ) -> NativeTailResult:
         """Tail Harbor's mounted verifier stdout through the raw floor."""
         return self._tail_source(
             trial,
             last_step_id=last_step_id,
             agent_name=agent_name,
+            scrub=scrub,
+            final=final,
             opened=_open_verifier_stdout(trial),
             step_source="system",
             step_extra={
@@ -332,6 +345,7 @@ class RawTextNativeTailer:
         announce_phase: bool,
         structured: bool,
         model_name: str | None = None,
+        scrub: Callable[[str], str] = shape_scrub,
         final: bool = False,
     ) -> NativeTailResult:
         """Tail *opened* from the cursor, restoring or starting the tail as needed."""
@@ -357,6 +371,7 @@ class RawTextNativeTailer:
                 step_extra=step_extra,
                 announce_phase=announce_phase,
                 structured=structured,
+                scrub=scrub,
                 model_name=model_name,
                 final=final,
             )
@@ -386,6 +401,7 @@ class RawTextNativeTailer:
         announce_phase: bool,
         structured: bool,
         model_name: str | None = None,
+        scrub: Callable[[str], str] = shape_scrub,
         final: bool = False,
     ) -> NativeTailResult:
         """Project the lines past this trial's offset in the open log, raw or
@@ -463,13 +479,16 @@ class RawTextNativeTailer:
                 state, descriptor, buffer_start, chunk, at_eof=at_eof, final=final
             )
             consumed_offset = state.offset - len(state.partial)
+            holds_pending = state.projector.has_pending or bool(state.partial)
         else:
-            steps = self._feed_raw(
+            steps, holds_pending = self._feed_raw(
                 trial,
                 source,
                 state,
                 descriptor,
                 chunk,
+                scrub=scrub,
+                final=final and state.offset == file_stat.st_size,
                 last_step_id=last_step_id,
                 step_source=step_source,
                 step_extra=step_extra,
@@ -492,8 +511,7 @@ class RawTextNativeTailer:
             cursor=_cursor_for(trial, state),
             source_exhausted=consumed_offset == verified.st_size,
             has_unread_input=state.offset < verified.st_size,
-            holds_pending=state.projector is not None
-            and (state.projector.has_pending or bool(state.partial)),
+            holds_pending=holds_pending,
         )
 
     @staticmethod
@@ -591,14 +609,20 @@ class RawTextNativeTailer:
         descriptor: int,
         chunk: bytes,
         *,
+        scrub: Callable[[str], str],
+        final: bool,
         last_step_id: int,
         step_source: str,
         step_extra: dict[str, str] | None,
         announce_phase: bool,
-    ) -> list[dict]:
-        """Turn one chunk of a raw log into output steps, carrying an unfinished UTF-8
-        sequence to the next poll."""
+    ) -> tuple[list[dict], bool]:
+        """A phase handoff can flush held text, but must wait for complete UTF-8."""
         message, rest = _decode_to_boundary(bytes(state.partial) + chunk)
+        complete_utf8 = not rest
+        if not final:
+            cut = before_registered_secret(message, len(message), scrub) or 0
+            rest = message[cut:].encode() + rest
+            message = message[:cut]
         state.partial = bytearray(rest)
         published = read_latest_step_batch(trial)
         current_source = str(source.relative_to(trial))
@@ -638,8 +662,7 @@ class RawTextNativeTailer:
         state.committed_checkpoint = _read_checkpoint(
             descriptor, state.committed_offset
         )
-        return steps
-        return steps
+        return steps, complete_utf8 and bool(rest)
 
 
 def verifier_stdout_matches_cursor(trial: Path, cursor: LiveTailCursor) -> bool:

@@ -428,5 +428,5 @@ def test_a_gateway_run_closes_the_release_rows_vendor_api(tmp_path):
         gateway_runtime=GatewayRuntime(key="k", base_url="https://gw.example.net/v1"),
     )
     hosts = rendered["agents"][0]["extra_allowed_hosts"]
-    assert "gw.example.net" in hosts
+    assert {"gw.example.net"} <= set(hosts)
     assert "api.anthropic.com" not in hosts

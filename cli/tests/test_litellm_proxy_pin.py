@@ -1,6 +1,7 @@
 """The pinned LiteLLM proxy image is built from the sources and lock in this tree."""
 
 import importlib.util
+import json
 import re
 import sys
 from pathlib import Path
@@ -47,6 +48,10 @@ def test_the_gateway_runs_the_proxy_image_not_the_plain_mirror() -> None:
     assert match and "/litellm-proxy@sha256:" in match[1], match and match[1]
 
 
+#: Pure-Python overlay packages whose wheels need no per-test override.
+PURE_OVERLAY = {"dnspython": "2.9.2", "filelock": "4.3.3", "oauthlib": "4.0.1"}
+
+
 def _lock(
     fastapi_wheels: list[str] | None = None,
     pydantic_wheels: list[str] | None = None,
@@ -89,6 +94,10 @@ def _lock(
             _entry("pydantic-core", "2.50.5", core_wheels),
             _entry("typing-inspection", "0.4.4", typing_inspection_wheels),
             _entry("typing-extensions", "4.16.0", typing_extensions_wheels),
+            *(
+                _entry(name, version, [f"{name}-{version}-py3-none-any.whl"])
+                for name, version in PURE_OVERLAY.items()
+            ),
         ]
     }
 
@@ -104,6 +113,9 @@ def test_the_overlay_requirements_carry_universal_and_linux_x86_64_wheel_hashes(
         "--hash=sha256:pydantic-core-1\n"
         "typing-inspection==0.4.4 --hash=sha256:typing-inspection-0\n"
         "typing-extensions==4.16.0 --hash=sha256:typing-extensions-0\n"
+        "dnspython==2.9.2 --hash=sha256:dnspython-0\n"
+        "filelock==4.3.3 --hash=sha256:filelock-0\n"
+        "oauthlib==4.0.1 --hash=sha256:oauthlib-0\n"
     )
 
 
@@ -116,6 +128,7 @@ def test_check_overlay_derives_targets_from_staged_requirements() -> None:
         "pydantic-core": "2.50.5",
         "typing-inspection": "0.4.4",
         "typing-extensions": "4.16.0",
+        **PURE_OVERLAY,
     }
     assert not hasattr(overlay, "OVERLAY_ENV")
     dockerfile = (ROOT / build.DOCKERFILE).read_text()
@@ -301,6 +314,25 @@ def test_the_swap_leaves_one_dist_info_at_the_locked_version(
     assert (found is None) if problem is None else (problem in (found or ""))
 
 
+@pytest.mark.parametrize(
+    ("package", "module"),
+    [("dnspython", "dns"), ("pydantic-core", "pydantic_core"), ("fastapi", "fastapi")],
+)
+def test_the_swap_imports_a_package_by_its_module_name(
+    package: str, module: str
+) -> None:
+    """dnspython installs `dns`, so its distribution name cannot be imported."""
+    assert overlay.module_name(package) == module
+
+
+def test_a_package_without_python_files_keeps_its_own_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The import error then names the package, where a bare StopIteration would not."""
+    monkeypatch.setattr(overlay.metadata, "files", lambda _: [Path("ext/_c.so")])
+    assert overlay.module_name("compiled") == "compiled"
+
+
 FASTAPI_REQUIRES = [
     "starlette>=0.46.0",
     "anyio>=4.1.0",
@@ -333,7 +365,7 @@ def test_the_swap_checks_fastapis_own_requirements_against_the_base(
 def test_check_after_verifies_requires_dist_for_every_overlaid_package(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """`_check_after` checks retained base deps across all five overlay packages."""
+    """`_check_after` checks retained base deps across every overlay package."""
     want = overlay.parse_requirements(build.overlay_requirements(_lock()))
     requires_map = {
         "fastapi": ["starlette>=0.46.0", "anyio>=4.1.0"],
@@ -346,6 +378,7 @@ def test_check_after_verifies_requires_dist_for_every_overlaid_package(
         "pydantic-core": ["typing-extensions>=4.14.1"],
         "typing-inspection": ["typing-extensions>=4.12.0"],
         "typing-extensions": [],
+        **{name: [] for name in PURE_OVERLAY},
     }
     checked: list[str] = []
 
@@ -409,6 +442,10 @@ def test_check_after_verifies_requires_dist_for_every_overlaid_package(
     assert checked == list(want)
     assert openapi_calls == [True]
 
+    base["orjson"] = "3.13.0"
+    problem = overlay._check_after(want)
+    assert problem is not None and "orjson 3.13.0" in problem
+
 
 def test_a_release_candidate_base_is_compared_not_crashed_on() -> None:
     """A pre-release version is a normal comparison, not a traceback in the build."""
@@ -429,7 +466,7 @@ def _checkout(monkeypatch: pytest.MonkeyPatch, status: str) -> list[list[str]]:
 
     def git(*args: str) -> str:
         """`status` gives *status*, `rev-parse` a commit, `ls-files` the image files."""
-        files = f"{build.IMAGE_DIR}/Dockerfile\n{build.IMAGE_DIR}/check_overlay.py"
+        files = "\n".join((build.DOCKERFILE, build.CHECKS, build.STAND_IN))
         return {"status": status, "rev-parse": "c0ffee" * 7, "ls-files": files}.get(
             args[2], ""
         )
@@ -483,6 +520,7 @@ def test_an_edit_during_the_build_cannot_reach_the_image_or_its_digest(
     image.mkdir(parents=True)
     (image / "Dockerfile").write_bytes(b"FROM scratch\n")
     (image / "check_overlay.py").write_bytes(b"print('checks')\n")
+    (image / "orjson_stand_in.py").write_bytes(b"")
     _checkout(monkeypatch, "")
     monkeypatch.setattr(build, "REPO_ROOT", tmp_path)
     built: list[bytes] = []
@@ -507,3 +545,36 @@ def test_an_edit_during_the_build_cannot_reach_the_image_or_its_digest(
         name for name, _ in build.OVERLAY_SPECS
     }
     assert build.source_digest() not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "body", [b'{"a":', b"NaN", b'"\\ud800"', b"\xff", b"", b"{}x", None]
+)
+def test_the_orjson_stand_in_refuses_bodies_orjson_refuses(body: Any) -> None:
+    """LiteLLM answers 400 on this error, and repairs lone surrogates after it."""
+    stand_in = _load(build.STAND_IN)
+    with pytest.raises(json.JSONDecodeError) as refused:
+        stand_in.loads(body)
+    assert refused.type is stand_in.JSONDecodeError
+
+
+def test_the_orjson_stand_in_shares_no_key_between_bodies() -> None:
+    """A key cache reused across requests is what GHSA-8w9h-qcf8-jg86 poisons."""
+    stand_in = _load(build.STAND_IN)
+    first, second = (stand_in.loads(b'{"model": "m"}') for _ in range(2))
+    assert first == second == {"model": "m"}
+    assert next(iter(first)) is not next(iter(second))
+
+
+def test_the_orjson_stand_in_serializes_as_litellm_expects() -> None:
+    """Compact UTF-8, null for NaN, `default` for unknown types, else TypeError."""
+    stand_in = _load(build.STAND_IN)
+    options = stand_in.OPT_NON_STR_KEYS | stand_in.OPT_SERIALIZE_NUMPY
+    body = {1: [float("nan"), "\u00e9", (1, 2.0)]}
+    assert (
+        stand_in.dumps(body, option=options) == '{"1":[null,"\u00e9",[1,2.0]]}'.encode()
+    )
+    assert stand_in.dumps([object()], default=lambda _: "x") == b'["x"]'
+    for unknown in (object(), "\ud800"):
+        with pytest.raises(TypeError):
+            stand_in.dumps(unknown)
