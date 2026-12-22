@@ -3337,10 +3337,10 @@ it.each(["cleared", "retained"])("shows one alert when a lineage workbench reche
   let fail = false;
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
     const path = String(input);
-    const source = path === apiUrl(`/run-groups/${GROUP_ID}`) ? "detail" : path.includes("/lineage?") ? "lineage" : null;
-    if (!source) return pageResponse(wire);
-    if (fail && source === "lineage") return Response.json({ detail: "missing" }, { status: 404 });
-    return Response.json({ ...(source === "detail" ? wire : lineage), workbench_targets: groupWorkbenchTargets });
+    if (path === apiUrl(`/run-groups/${GROUP_ID}`)) return Response.json({ ...wire, workbench_targets: groupWorkbenchTargets });
+    if (!path.includes("/lineage?")) return pageResponse(wire);
+    if (fail) return Response.json({ detail: "missing" }, { status: 404 });
+    return Response.json({ ...lineage, workbench_targets: groupWorkbenchTargets });
   }));
   // The normal client drops a 404's data. Keep it in the second case to test the row's own error guard.
   const client = cache === "cleared" ? createQueryClient() : new QueryClient({ defaultOptions: { queries: { retry: false } } });

@@ -227,13 +227,15 @@ it("scrolls run groups, leads with a deep link, and resets on page changes", asy
   expect(groupCheckboxes[0]).toHaveAccessibleName(`Select run group ${linkedGroupId.slice(0, 8)}`);
   expect(groupsViewport).toHaveStyle({ maxHeight: "810px" });
   expect(groupsViewport.querySelector("thead")).toHaveClass("sticky", "top-0", "bg-panel");
-  expect(groupsViewport).not.toContainElement(screen.getByRole("button", { name: "Next" }));
+  const pager = within(screen.getByText("1–50 of 51").parentElement!);
+  const toolbar = within(screen.getByText("run groups").parentElement!);
+  expect(groupsViewport).not.toContainElement(pager.getByRole("button", { name: "Next" }));
   expect(groupsViewport).toHaveProperty("tabIndex", 0);
   fireEvent.click(groupCheckboxes[0]);
-  expect(screen.getByRole("button", { name: "Add a judge to 1 selected" })).toBeInTheDocument();
+  expect(toolbar.getByRole("button", { name: "Add a judge to 1 selected" })).toBeInTheDocument();
 
   groupsViewport.scrollTop = 120;
-  fireEvent.click(screen.getByRole("button", { name: "Next" }));
+  fireEvent.click(pager.getByRole("button", { name: "Next" }));
   const loadingViewport = screen.getByRole("region", { name: "Run groups" });
   expect(loadingViewport.scrollTop).toBe(0);
   loadingViewport.scrollTop = 180;
@@ -249,7 +251,7 @@ it("scrolls run groups, leads with a deep link, and resets on page changes", asy
   await screen.findByText("1–50 of 51");
   const returnedViewport = screen.getByRole("region", { name: "Run groups" });
   expect(returnedViewport.scrollTop).toBe(0);
-  expect(screen.getByRole("button", { name: "Add a judge to 1 selected" })).toBeInTheDocument();
+  expect(toolbar.getByRole("button", { name: "Add a judge to 1 selected" })).toBeInTheDocument();
 });
 
 /** A deep-linked group's disclosure choice survives paging while the group stays pinned. */
