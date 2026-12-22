@@ -500,3 +500,45 @@ def test_local_channels_keep_seats_out_of_verifier_and_child(tmp_path: Path) -> 
     assert "marker-worker" not in str(verifier.env)
     assert spec.extra_env == {}
     assert not list(tmp_path.rglob("*"))
+
+
+@pytest.mark.parametrize("mixed", [False, True])
+def test_seat_provenance_survives_private_phase_roundtrip(
+    tmp_path: Path, mixed: bool
+) -> None:
+    """A sign-in retains its tier with a keyed judge or a second, keyed seat."""
+    from ge_core.models.market import CredentialSource
+
+    spec = _spec()
+    assert spec.team_roles and spec.judge_credential
+    spec.judge_credential.source = CredentialSource.BYO_API_KEY
+    lead = spec.team_roles.seats["lead"].credential
+    assert lead
+    lead.source = CredentialSource.BYO_OAUTH
+    if not mixed:
+        spec.team_roles.seats["worker"] = spec.team_roles.seats["lead"].model_copy(
+            deep=True
+        )
+    manifest = Harness(tmp_path).runner._phase_manifest(
+        spec, BatchPhase.AGENT, _config(), [DIGEST], {}
+    )
+    payload = SecretPayload.for_phase(spec, BatchPhase.AGENT)
+    restored = _build_spec(
+        manifest,
+        _config(),
+        SecretPayload.model_validate_json(payload.model_dump_json()),
+    )
+    assert restored.credential_source is CredentialSource.BYO_OAUTH
+
+
+def test_script_only_provenance_uses_the_judge_when_present() -> None:
+    """Scripts alone establish no payment tier."""
+    from ge_core.models.market import CredentialSource
+
+    spec = _spec()
+    assert spec.team_roles and spec.judge_credential
+    spec.team_roles.seats.clear()
+    spec.judge_credential.source = CredentialSource.BYO_OAUTH
+    assert spec.credential_source is CredentialSource.BYO_OAUTH
+    spec.judge_credential = None
+    assert spec.credential_source is CredentialSource.UNKNOWN

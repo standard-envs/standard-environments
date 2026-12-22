@@ -141,6 +141,12 @@ Refresh distinct sign-ins in one locked batch, even when seats share one
 with each other or with the judge. Resolve the judge from its own selector
 and credential. A regrade needs no participant grants or descriptor.
 
+Store the job's single `credential_source` with the participant grants.
+Following the OAuth-first rule (R24), record `byo_oauth` if any model seat
+uses a sign-in, otherwise `byo_api_key` for native, proxy and gateway keys.
+Each seat keeps its own binding. With no model seats, use the independent
+judge's tier when present. A regrade keeps the judge's tier.
+
 For CLI API proxy seats and verifiers, `ProxyUse.team_seat` and
 `ProxyUse.team_judge` sign `job_id`, `workflow_run_id`, `role`, `seat`, one exact model slug,
 `channel`, and explicit `protocol`, keeping public proxy keys mediated through

@@ -1840,6 +1840,7 @@ class JobService:
                     contract_digest=descriptor.contract_digest,
                     seats=materials,
                 )
+                job.credential_source = spec.credential_source
                 await session.commit()
         except BaseException:
             # A failed activation cannot leave a revoked token in a later nack's commit.
@@ -3489,9 +3490,10 @@ class JobService:
             """Scrub team runner diagnostics against the private phase inputs."""
             return Scrubber(scrub_materials(spec))(str(exc)) if team_job else str(exc)
 
-        # Persist the exact tier selected for this process before external IO;
-        # terminal ingest must not re-derive provenance from mutable metadata.
-        job.credential_source = spec.credential_source
+        # Terminal ingest uses the committed tier. A hosted team records it
+        # with its seat grants once the worker has activated the gateway keys.
+        if team_execution is None:
+            job.credential_source = spec.credential_source
         await session.commit()
         try:
             if self._placement_observer(job, runner) is not None:

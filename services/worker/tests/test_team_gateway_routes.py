@@ -32,6 +32,7 @@ from ge_cli_core.models.model_shapes import login_deployment_alias
 from ge_cli_core.scrubber import Scrubber, scrub_materials
 from ge_core.gcp_batch.manifest import BatchPhase, SecretPayload
 from ge_core.models.credential import CredentialKind, CredentialProvider, CredentialRole
+from ge_core.models.market import CredentialSource, is_delivery_eligible
 from ge_core.ports.runner import RunStatus, TeamExecutionDescriptor
 from ge_core.run_plugins import DEFAULT_ROLE, JUDGE_ROLE, role_route_id
 from ge_core.runner_images import RunnerPreparationFailed
@@ -552,6 +553,14 @@ async def test_launch_delivers_minted_seats_without_a_shared_key(
 ) -> None:
     """The runner receives one private grant per model seat and none for a script."""
     attempt = Launch(monkeypatch)
+    sources = []
+
+    def record_source() -> None:
+        """Observe the stored source at the seat activation commit."""
+        if attempt.gateway.prepared:
+            sources.append(attempt.job.credential_source)
+
+    attempt.session.commit.side_effect = record_source
     with pytest.raises(store.StaleRun, match="submitted"):
         await attempt.launch()
     spec = attempt.runner.submit.await_args.args[0]
@@ -564,6 +573,14 @@ async def test_launch_delivers_minted_seats_without_a_shared_key(
     assert spec.extra_env == {}
     assert spec.gateway_runtime is spec.credential is None
     assert not attempt.gateway.released
+    assert sources == [CredentialSource.BYO_API_KEY]
+    assert spec.credential_source is CredentialSource.BYO_API_KEY
+    attempt.service._run_redaction_secrets = AsyncMock(return_value=[])
+    source, _, _ = await attempt.service._credential_provenance(
+        attempt.session, attempt.job
+    )
+    assert source is CredentialSource.BYO_API_KEY
+    assert is_delivery_eligible(source)
 
 
 async def test_pre_submit_cancellation_releases_only_new_seats(
@@ -650,6 +667,7 @@ async def test_team_regrade_delivers_only_the_mediated_judge(
         await attempt.launch(approved=local)
     spec = attempt.runner.submit.await_args.args[0]
     assert spec.team_roles is spec.team_execution is None
+    assert attempt.job.credential_source is CredentialSource.BYO_API_KEY
     assert spec.credential is spec.gateway_runtime is spec.litellm_key is None
     assert not attempt.gateway.prepared
     payload = SecretPayload.for_phase(spec, BatchPhase.GRADER)
@@ -738,6 +756,8 @@ async def test_shared_refresh_and_independent_mixed_grants(
     with pytest.raises(store.StaleRun, match="submitted"):
         await attempt.launch()
     spec = attempt.runner.submit.await_args.args[0]
+    assert attempt.job.credential_source is CredentialSource.BYO_OAUTH
+    assert spec.credential_source is CredentialSource.BYO_OAUTH
     assert refresh.await_count == 1
     assert refresh.await_args is not None
     assert refresh.await_args.args[2] == {UUID(int=4): "alice"}

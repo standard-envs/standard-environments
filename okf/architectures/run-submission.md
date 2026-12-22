@@ -5781,6 +5781,13 @@ regrade without agents in its config, the worker looks up the source lineup
 without reading its seat grants. Historical log reads still scrub source files
 against the source job's keys.
 
+The worker commits the team's `credential_source` with its seat grants before
+submission. Any sign-in seat gives the job `byo_oauth`. Other model seats
+give it `byo_api_key` when no seat uses a sign-in. Without model seats the
+judge supplies the tier, or it stays `unknown` when there is no judge.
+Ingest uses the recorded tier for the trial. An unknown tier cannot establish
+evaluation configuration or delivery eligibility.
+
 A saved proxy records its family, Anthropic or OpenAI compatible, not whether it serves Responses. A `codex` seat
 on an OpenAI-compatible proxy passes here without that proof.
 
