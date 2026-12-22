@@ -127,6 +127,11 @@ async def temporal() -> AsyncIterator[WorkflowEnvironment]:
 
 QUEUE = "reconcile-test"
 WORKFLOWS = [ReconcileWorkflow, _FakeHousekeeping, _FakeDispatcher]
+#: Skipped ticks before a lowering `configure`: a loaded host's lost seconds reach the
+#: server clock the same way, so no bound test may read that clock.
+LATE_TICKS = 12
+#: The bound the lowering `configure` sets, and the ticks a run may start after it.
+LOWERED_BOUND = 2
 
 
 def _input(
@@ -172,6 +177,17 @@ async def _dispatcher(temporal: WorkflowEnvironment, request: ReconcileInput) ->
         id=request.dispatcher_id,
         task_queue=QUEUE,
     )
+
+
+def _ticks_after_last_signal(history: WorkflowHistory) -> int:
+    """Timers a run started after its last signal: one per tick, whatever the clock."""
+    ticks = 0
+    for event in history.events:
+        if event.event_type == EventType.EVENT_TYPE_WORKFLOW_EXECUTION_SIGNALED:
+            ticks = 0
+        elif event.event_type == EventType.EVENT_TYPE_TIMER_STARTED:
+            ticks += 1
+    return ticks
 
 
 def test_a_row_is_due_exactly_once_per_period_and_a_late_tick_loses_none() -> None:
@@ -745,8 +761,8 @@ async def test_the_loop_recorded_on_a_local_server_still_replays() -> None:
 
 
 async def test_a_configure_lowering_the_bound_ends_a_run_already_open() -> None:
-    """A run opened at 180 ticks, then configured to 2, hands over after about 2 ticks
-    of simulated time, not after its 180 (a deploy's configure reaches a live run)."""
+    """A run opened at 180 ticks and configured to 2 after a late stretch starts at most
+    2 more ticks, not its 180 (a deploy's configure reaches a live run)."""
     request = _input(iterations=180)
     async with (
         await WorkflowEnvironment.start_time_skipping() as env,
@@ -757,19 +773,23 @@ async def test_a_configure_lowering_the_bound_ends_a_run_already_open() -> None:
             workflow_runner=UnsandboxedWorkflowRunner(),
         ),
     ):
-        started = await env.get_current_time()
         handle = await env.client.start_workflow(
             ReconcileWorkflow.run,
             request,
             id=f"reconcile.{uuid4()}",
             task_queue=QUEUE,
         )
+        await env.sleep(timedelta(seconds=LATE_TICKS * request.tick_seconds))
         await handle.signal(
-            ReconcileWorkflow.configure, replace(request, iterations_per_run=2)
+            ReconcileWorkflow.configure,
+            replace(request, iterations_per_run=LOWERED_BOUND),
         )
         with pytest.raises(WorkflowContinuedAsNewError):
             await handle.result(follow_runs=False)
-        assert await env.get_current_time() - started < timedelta(seconds=10)
+        history = await env.client.get_workflow_handle(
+            handle.id, run_id=handle.result_run_id
+        ).fetch_history()
+        assert _ticks_after_last_signal(history) <= LOWERED_BOUND
 
 
 async def test_a_live_configure_after_a_replayed_one_still_lowers_the_bound(
@@ -806,15 +826,14 @@ async def test_a_live_configure_after_a_replayed_one_still_lowers_the_bound(
             id=f"reconcile.{uuid4()}",
             task_queue=QUEUE,
         )
-        started = await env.get_current_time()
         await handle.signal(ReconcileWorkflow.configure, request)
-        await env.sleep(timedelta(seconds=2 * request.tick_seconds))
+        await env.sleep(timedelta(seconds=LATE_TICKS * request.tick_seconds))
         await handle.signal(
-            ReconcileWorkflow.configure, replace(request, iterations_per_run=2)
+            ReconcileWorkflow.configure,
+            replace(request, iterations_per_run=LOWERED_BOUND),
         )
         with pytest.raises(WorkflowContinuedAsNewError):
             await handle.result(follow_runs=False)
-        assert await env.get_current_time() - started < timedelta(seconds=10)
         configure_ids = [
             patch_id
             for patch_id in recorded
@@ -826,6 +845,7 @@ async def test_a_live_configure_after_a_replayed_one_still_lowers_the_bound(
         history = await env.client.get_workflow_handle(
             handle.id, run_id=handle.result_run_id
         ).fetch_history()
+        assert _ticks_after_last_signal(history) <= LOWERED_BOUND
     monkeypatch.setattr(workflow, "patched", real_patched)
 
     await Replayer(workflows=[ReconcileWorkflow]).replay_workflow(history)
@@ -869,15 +889,14 @@ async def test_the_live_configure_patch_lowers_the_bound_when_adopt_stays_false(
             id=f"reconcile.{uuid4()}",
             task_queue=QUEUE,
         )
-        started = await env.get_current_time()
         await handle.signal(ReconcileWorkflow.configure, request)
-        await env.sleep(timedelta(seconds=2 * request.tick_seconds))
+        await env.sleep(timedelta(seconds=LATE_TICKS * request.tick_seconds))
         await handle.signal(
-            ReconcileWorkflow.configure, replace(request, iterations_per_run=2)
+            ReconcileWorkflow.configure,
+            replace(request, iterations_per_run=LOWERED_BOUND),
         )
         with pytest.raises(WorkflowContinuedAsNewError):
             await handle.result(follow_runs=False)
-        assert await env.get_current_time() - started < timedelta(seconds=10)
         configure_ids = [
             patch_id
             for patch_id in recorded
@@ -889,6 +908,7 @@ async def test_the_live_configure_patch_lowers_the_bound_when_adopt_stays_false(
         history = await env.client.get_workflow_handle(
             handle.id, run_id=handle.result_run_id
         ).fetch_history()
+        assert _ticks_after_last_signal(history) <= LOWERED_BOUND
     monkeypatch.setattr(workflow, "patched", real_patched)
 
     await Replayer(workflows=[ReconcileWorkflow]).replay_workflow(history)
