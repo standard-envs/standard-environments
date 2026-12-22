@@ -13,6 +13,7 @@
  */
 
 import type { TranscriptStep } from "@/contracts";
+import { PROSE_MARKDOWN_MAX_CHARS } from "@/lib/prose";
 
 export interface TranscriptTurn {
   readonly id: string;
@@ -186,9 +187,6 @@ const ONE_LINE_KINDS: ReadonlySet<TranscriptStep["kind"]> = new Set([
   "reasoning",
   "output",
 ]);
-// Markdown mounts in 22 s at 500 KB vs 0.4 s at 5 MB as plain text (Chrome, dev
-// build); longer prose is shown whole as plain text.
-export const PROSE_MARKDOWN_MAX_CHARS = 64 * 1024;
 /** Placeholder lines for that plain-text box (`max-h-[40em]` at 12px, in 32 px rows). */
 const LONG_PROSE_BOX_LINES = 15;
 /** The prose column's width in characters (`max-w-[74ch]`), for wrapped lines; raw
