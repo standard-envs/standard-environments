@@ -623,3 +623,42 @@ def test_parse_team_evidence_bounds_int32_rejects_bad_tokens_and_handles_not_fet
     assert overflow_parsed.members[0].cost_usd is None
     assert overflow_parsed.members[0].unpriced_requests is None
     assert overflow_parsed.members[0].n_input_tokens == 100
+
+
+def test_parse_team_evidence_sets_has_artifact_evidence_only_for_hub_or_traces(
+    tmp_path: Path,
+) -> None:
+    """`has_artifact_evidence` separates hub/trace parses from metadata-only ones."""
+    payload = {
+        "agent_result": {
+            "metadata": {
+                "team": {
+                    "seats": {
+                        "orchestrator": {"cli": "claude", "model": "claude-opus-5-5"}
+                    }
+                }
+            }
+        }
+    }
+    assert parse_team_evidence(None, payload).has_artifact_evidence is False
+
+    meta_only_dir = tmp_path / "meta_only"
+    meta_only_dir.mkdir()
+    _write_json(meta_only_dir / "result.json", payload)
+    assert parse_team_evidence(meta_only_dir, payload).has_artifact_evidence is False
+
+    total_only_dir = tmp_path / "total_only"
+    _write_json(
+        total_only_dir / "agent" / "hub" / "usage.json",
+        {"total": {"requests": 2, "usd": 0.1, "unpriced": 0}},
+    )
+    total_only = parse_team_evidence(total_only_dir, payload)
+    assert total_only.usage is not None
+    assert total_only.has_artifact_evidence is False
+
+    trace_dir = tmp_path / "with_trace"
+    _write_json(
+        trace_dir / "agent" / "orchestrator" / "trajectory.json",
+        _trajectory("orchestrator", cli="claude-code", model="claude-opus-5-5"),
+    )
+    assert parse_team_evidence(trace_dir, payload).has_artifact_evidence is True

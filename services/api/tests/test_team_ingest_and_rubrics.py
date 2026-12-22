@@ -17,11 +17,18 @@ from session_reads_support import Rows
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import JobSubmission, Trial, TrialTeamMember
+from ge_api.db.tables import (
+    JobSubmission,
+    JobTeamSeat,
+    Trial,
+    TrialTeamMember,
+)
 from ge_api.leaderboard_serialization import public_configuration
 from ge_api.schemas import EvaluationConfigurationRead
 from ge_api.services import (
     evaluation_config,
+    evaluation_config_backfill,
+    results,
     retained_agent_metadata,
     retained_job_metrics,
     runs,
@@ -843,3 +850,1153 @@ async def test_trial_detail_projects_team_members_rubric_and_redacts_startup_err
     assert grade_summaries[B].dimension == "reward"
     assert grade_summaries[B].display_reward == 1.0
     assert grade_summaries[B].solved is True
+
+
+class _MockIngestSession:
+    """In-memory AsyncSession honoring JobTeamSeat/TrialTeamMember/Trial predicates."""
+
+    def __init__(
+        self,
+        *,
+        job_seats: list[JobTeamSeat] | None = None,
+        job_submission: JobSubmission | None = None,
+    ) -> None:
+        """Initialize in-memory tables and statement recorders for ingest tests."""
+        self.job_seats = list(job_seats or [])
+        self.job_submission = job_submission
+        self.trials: dict[UUID, dict[str, Any]] = {}
+        self.trial_update_keys: list[set[str]] = []
+        self.team_members: dict[UUID, list[dict[str, Any]]] = {}
+        self.team_member_deletes = 0
+        self.rewards: dict[UUID, list[dict[str, Any]]] = {}
+        self.criteria: dict[UUID, list[dict[str, Any]]] = {}
+        self.costs: dict[UUID, dict[str, Any]] = {}
+
+    @staticmethod
+    def _compile(stmt: Any) -> tuple[str, dict[str, Any]]:
+        """Compile *stmt* to PostgreSQL SQL text and bound parameter dict."""
+        compiled = stmt.compile(dialect=postgresql.dialect())
+        return str(compiled), dict(compiled.params)
+
+    def _matching_job_seats(
+        self, sql: str, params: dict[str, Any]
+    ) -> list[JobTeamSeat]:
+        """Return frozen JobTeamSeat rows matching the compiled job_id predicate."""
+        wanted: set[UUID] = set()
+        for value in params.values():
+            if isinstance(value, UUID):
+                wanted.add(value)
+            elif isinstance(value, (list, tuple, set)):
+                wanted.update(v for v in value if isinstance(v, UUID))
+        if not wanted:
+            return []
+        return sorted(
+            [seat for seat in self.job_seats if seat.job_id in wanted],
+            key=lambda s: (str(s.job_id), s.seat_name),
+        )
+
+    async def execute(self, stmt: Any, params: Any = None) -> Any:
+        """Handle SELECT/INSERT/UPDATE/DELETE statements against in-memory rows."""
+        sql, bound = self._compile(stmt)
+        if isinstance(stmt, sa.Insert):
+            table = stmt.table.name
+            rows: list[dict[str, Any]] = []
+            if isinstance(params, list):
+                rows = [dict(r) for r in params]
+            elif isinstance(params, dict):
+                rows = [dict(params)]
+            else:
+                multi = getattr(stmt, "_multi_values", None)
+                if multi:
+                    for group in multi:
+                        for item in group:
+                            if isinstance(item, dict):
+                                rows.append(
+                                    {
+                                        getattr(k, "name", str(k)): v
+                                        for k, v in item.items()
+                                    }
+                                )
+                if not rows and bound:
+                    if "trial_id" in bound:
+                        rows = [dict(bound)]
+                    else:
+                        indexed: dict[int, dict[str, Any]] = {}
+                        for k, v in bound.items():
+                            base, sep, suffix = k.rpartition("_m")
+                            if sep and suffix.isdigit():
+                                indexed.setdefault(int(suffix), {})[base] = v
+                        rows = [indexed[i] for i in sorted(indexed)]
+            if table == "trial_team_members":
+                for row in rows:
+                    self.team_members.setdefault(row["trial_id"], []).append(dict(row))
+            elif table == "trial_rewards":
+                for row in rows:
+                    self.rewards.setdefault(row["trial_id"], []).append(dict(row))
+            elif table == "trial_criterion_results":
+                for row in rows:
+                    self.criteria.setdefault(row["trial_id"], []).append(dict(row))
+            elif table == "cost_attribution" and rows:
+                self.costs[rows[0]["trial_id"]] = dict(rows[0])
+            return SimpleNamespace(all=lambda: [], one_or_none=lambda: None)
+        if isinstance(stmt, sa.Delete):
+            table = stmt.table.name
+            tid = next((v for v in bound.values() if isinstance(v, UUID)), None)
+            if table == "trial_team_members" and tid is not None:
+                self.team_member_deletes += 1
+                self.team_members.pop(tid, None)
+            elif table == "trial_rewards" and tid is not None:
+                self.rewards.pop(tid, None)
+            elif table == "trial_criterion_results" and tid is not None:
+                self.criteria.pop(tid, None)
+            return SimpleNamespace()
+        if isinstance(stmt, sa.Update):
+            if stmt.table.name == "trials":
+                tid = next((v for v in bound.values() if isinstance(v, UUID)), None)
+                if tid in self.trials:
+                    self.trials[tid].update(bound)
+            return SimpleNamespace()
+        if "FROM trials" in sql and "cost_attribution" in sql:
+            tid = next((v for v in bound.values() if isinstance(v, UUID)), None)
+            stored = self.trials.get(tid) if tid is not None else None
+            if stored is None:
+                return SimpleNamespace(one_or_none=lambda: None)
+            prev = SimpleNamespace(
+                job_id=stored.get("job_id"),
+                agent_trial_name=None,
+                credential_source=stored["credential_source"],
+                cost_usd=stored.get("cost_usd"),
+                cost_measurement_source=stored.get("cost_measurement_source"),
+                harbor_step_costs=None,
+                harbor_step_count=0,
+                harbor_root_cost=None,
+                ledger_trial_id=tid if tid in self.costs else None,
+            )
+            return SimpleNamespace(one_or_none=lambda: prev)
+        if "FROM job_submissions" in sql and "retry_of_trial_id" in sql:
+            return SimpleNamespace(one_or_none=lambda: None)
+        if "FROM job_team_seats" in sql:
+            seats = self._matching_job_seats(sql, bound)
+            return SimpleNamespace(all=lambda: seats)
+        return SimpleNamespace(
+            all=lambda: [],
+            tuples=lambda: [],
+            one_or_none=lambda: None,
+        )
+
+    async def scalar(self, stmt: Any) -> Any:
+        """Handle scalar INSERT/SELECT queries including Trial upsert conflict set_."""
+        sql, bound = self._compile(stmt)
+        if isinstance(stmt, sa.Insert) and stmt.table.name == "trials":
+            tid = bound["trial_id"]
+            on_conflict = getattr(stmt, "_post_values_clause", None)
+            set_pairs = (
+                getattr(on_conflict, "update_values_to_set", None) or []
+                if on_conflict is not None
+                else []
+            )
+            set_keys = {str(k) for k, _ in set_pairs}
+            self.trial_update_keys.append(set_keys)
+            if tid not in self.trials:
+                self.trials[tid] = dict(bound)
+            else:
+                for key in set_keys:
+                    if key in bound:
+                        self.trials[tid][key] = bound[key]
+            return self.trials[tid]["credential_source"]
+        if "FROM trial_team_members" in sql:
+            tid = next((v for v in bound.values() if isinstance(v, UUID)), None)
+            existing = self.team_members.get(tid, []) if tid is not None else []
+            return existing[0]["seat_name"] if existing else None
+        if "FROM job_submissions" in sql:
+            return self.job_submission
+        return None
+
+    async def scalars(self, stmt: Any) -> list[Any]:
+        """Handle scalars() queries for JobTeamSeat and TrialReward dimensions."""
+        sql, bound = self._compile(stmt)
+        if "FROM job_team_seats" in sql:
+            return self._matching_job_seats(sql, bound)
+        if "FROM trial_rewards" in sql:
+            tid = next((v for v in bound.values() if isinstance(v, UUID)), None)
+            return [r["dimension"] for r in self.rewards.get(tid, [])] if tid else []
+        return []
+
+    async def get(self, model: Any, ident: Any, **_kwargs: Any) -> Any:
+        """Return stub rows for session.get() lookups."""
+        if model is JobSubmission and self.job_submission is not None:
+            return self.job_submission
+        return None
+
+
+async def test_metadata_only_replay_preserves_stored_team_members(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Metadata-only replay with result seats must not clobber stored member rows."""
+    trial_id = uuid4()
+    job_id = uuid4()
+    job_dir = tmp_path / "full_job"
+    trial_dir = job_dir / "roll-call__t1"
+    (trial_dir / "agent" / "hub").mkdir(parents=True)
+    (trial_dir / "agent" / "orchestrator").mkdir(parents=True)
+    payload = _team_payload(trial_id=trial_id)
+    payload["verifier_result"] = {"rewards": {"reward": 1.0}}
+    (trial_dir / "result.json").write_text(json.dumps(payload))
+    (trial_dir / "agent" / "hub" / "lifecycle.json").write_text(
+        json.dumps(
+            {
+                "ended": "orchestrator finished",
+                "seats": {
+                    "orchestrator": {
+                        "cli": "claude",
+                        "model": "claude-opus-5-5",
+                        "launch_utc": "2026-12-22T04:55:00Z",
+                        "exit": 0,
+                    }
+                },
+            }
+        )
+    )
+    (trial_dir / "agent" / "hub" / "usage.json").write_text(
+        json.dumps(
+            {
+                "total": {
+                    "requests": 5,
+                    "usd": 0.42,
+                    "unpriced": 0,
+                    "tokens": {"input": 100, "cache_read": 200, "output": 50},
+                },
+                "agents": {
+                    "orchestrator": {
+                        "requests": 5,
+                        "usd": 0.42,
+                        "unpriced": 0,
+                        "tokens": {"input": 100, "cache_read": 200, "output": 50},
+                    }
+                },
+            }
+        )
+    )
+    (trial_dir / "agent" / "orchestrator" / "trajectory.json").write_text(
+        json.dumps(
+            {
+                "agent": {
+                    "name": "claude-code",
+                    "version": "2.1.0",
+                    "model_name": "claude-opus-5-5",
+                },
+                "steps": [{"step_id": 1, "source": "agent", "message": "done"}],
+                "final_metrics": {
+                    "total_prompt_tokens": 300,
+                    "total_cached_tokens": 200,
+                    "total_completion_tokens": 50,
+                    "total_cost_usd": 0.42,
+                },
+            }
+        )
+    )
+
+    seats = [
+        JobTeamSeat(
+            job_id=job_id,
+            seat_name="orchestrator",
+            role="lead",
+            cli="claude",
+            model="claude-opus-5-5",
+            reasoning="high",
+            options={},
+            is_scripted=False,
+            is_override=False,
+        ),
+        JobTeamSeat(
+            job_id=job_id,
+            seat_name="agent1",
+            role="worker",
+            cli="codex",
+            model="gpt-6.3-astra",
+            reasoning="high",
+            options={},
+            is_scripted=False,
+            is_override=False,
+        ),
+    ]
+    session = _MockIngestSession(job_seats=seats)
+    monkeypatch.setattr(results, "_intern_agent", AsyncMock(return_value=None))
+    monkeypatch.setattr(results, "_intern_model", AsyncMock(return_value=None))
+    monkeypatch.setattr(
+        results, "record_default_efforts", AsyncMock(return_value=False)
+    )
+    monkeypatch.setattr(results, "notify_leaderboard_pages", AsyncMock())
+
+    [full_cand] = results._read_trial_results(job_dir).candidates
+    await results.ingest_trial_result(
+        cast(AsyncSession, session),
+        cast(dict[str, Any], full_cand.result),
+        job_id=job_id,
+        credential_source=CredentialSource.OWNER_KEYS,
+        _evidence=full_cand.evidence,
+        _quality_run=None,
+        _judge_env={},
+        _gateway_quantizations=(None, None),
+        _uses_gateway_route=False,
+        _agent_route=(None, False),
+        _agent_credential_provider=None,
+        _judge_credential_source=None,
+        _judge_credential_provider=None,
+        _judge_credential_exposed=False,
+        _judge_isolation_unproven=False,
+        _judge_model_exposed=False,
+    )
+    stored = {row["seat_name"]: row for row in session.team_members.get(trial_id, [])}
+    assert "orchestrator" in stored
+    assert stored["orchestrator"]["trace_digest"] is not None
+    assert (
+        stored["orchestrator"]["trajectory_path"]
+        == "agent/orchestrator/trajectory.json"
+    )
+    assert stored["orchestrator"]["n_input_tokens"] == 300
+    assert stored["orchestrator"]["cost_usd"] == 0.42
+    deletes_after_full = session.team_member_deletes
+
+    # Metadata-only replay: only result.json (with metadata.team.seats), no hub/traces.
+    replay_dir = tmp_path / "replay_job"
+    replay_trial = replay_dir / "roll-call__t1"
+    replay_trial.mkdir(parents=True)
+    (replay_trial / "result.json").write_text(json.dumps(payload))
+    [replay_cand] = results._read_trial_results(replay_dir).candidates
+    await results.ingest_trial_result(
+        cast(AsyncSession, session),
+        cast(dict[str, Any], replay_cand.result),
+        job_id=job_id,
+        credential_source=CredentialSource.OWNER_KEYS,
+        _evidence=replay_cand.evidence,
+        _quality_run=None,
+        _judge_env={},
+        _gateway_quantizations=(None, None),
+        _uses_gateway_route=False,
+        _agent_route=(None, False),
+        _agent_credential_provider=None,
+        _judge_credential_source=None,
+        _judge_credential_provider=None,
+        _judge_credential_exposed=False,
+        _judge_isolation_unproven=False,
+        _judge_model_exposed=False,
+    )
+    after_replay = {
+        row["seat_name"]: row for row in session.team_members.get(trial_id, [])
+    }
+    assert session.team_member_deletes == deletes_after_full
+    assert (
+        after_replay["orchestrator"]["trace_digest"]
+        == stored["orchestrator"]["trace_digest"]
+    )
+    assert (
+        after_replay["orchestrator"]["trajectory_path"]
+        == "agent/orchestrator/trajectory.json"
+    )
+    assert after_replay["orchestrator"]["n_input_tokens"] == 300
+    assert after_replay["orchestrator"]["cost_usd"] == 0.42
+
+    # Metadata-only first ingest inserts; later authoritative ingest replaces it.
+    fresh_session = _MockIngestSession(job_seats=seats)
+    await results.ingest_trial_result(
+        cast(AsyncSession, fresh_session),
+        cast(dict[str, Any], replay_cand.result),
+        job_id=job_id,
+        credential_source=CredentialSource.OWNER_KEYS,
+        _evidence=replay_cand.evidence,
+        _quality_run=None,
+        _judge_env={},
+        _gateway_quantizations=(None, None),
+        _uses_gateway_route=False,
+        _agent_route=(None, False),
+        _agent_credential_provider=None,
+        _judge_credential_source=None,
+        _judge_credential_provider=None,
+        _judge_credential_exposed=False,
+        _judge_isolation_unproven=False,
+        _judge_model_exposed=False,
+    )
+    meta_rows = {
+        r["seat_name"]: r for r in fresh_session.team_members.get(trial_id, [])
+    }
+    assert set(meta_rows) == {"orchestrator", "agent1"}
+    assert meta_rows["orchestrator"]["trace_digest"] is None
+
+    await results.ingest_trial_result(
+        cast(AsyncSession, fresh_session),
+        cast(dict[str, Any], full_cand.result),
+        job_id=job_id,
+        credential_source=CredentialSource.OWNER_KEYS,
+        _evidence=full_cand.evidence,
+        _quality_run=None,
+        _judge_env={},
+        _gateway_quantizations=(None, None),
+        _uses_gateway_route=False,
+        _agent_route=(None, False),
+        _agent_credential_provider=None,
+        _judge_credential_source=None,
+        _judge_credential_provider=None,
+        _judge_credential_exposed=False,
+        _judge_isolation_unproven=False,
+        _judge_model_exposed=False,
+    )
+    upgraded = {r["seat_name"]: r for r in fresh_session.team_members.get(trial_id, [])}
+    assert upgraded["orchestrator"]["trace_digest"] is not None
+    assert upgraded["orchestrator"]["cost_usd"] == 0.42
+
+
+def _direct_ingest_kwargs(**overrides: Any) -> dict[str, Any]:
+    """Return minimal direct-call kwargs for `results.ingest_trial_result`."""
+    base: dict[str, Any] = {
+        "credential_source": CredentialSource.OWNER_KEYS,
+        "_quality_run": None,
+        "_judge_env": {},
+        "_gateway_quantizations": (None, None),
+        "_uses_gateway_route": False,
+        "_agent_route": (None, False),
+        "_agent_credential_provider": None,
+        "_judge_credential_source": None,
+        "_judge_credential_provider": None,
+        "_judge_credential_exposed": False,
+        "_judge_isolation_unproven": False,
+        "_judge_model_exposed": False,
+    }
+    base.update(overrides)
+    return base
+
+
+async def test_non_authoritative_replay_preserves_grade_status_and_rubric_metadata(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Replay without verifier_result preserves grade_status and rubric columns."""
+    trial_id = uuid4()
+    job_id = uuid4()
+    session = _MockIngestSession()
+    monkeypatch.setattr(results, "_intern_agent", AsyncMock(return_value=None))
+    monkeypatch.setattr(results, "_intern_model", AsyncMock(return_value=None))
+    monkeypatch.setattr(
+        results, "record_default_efforts", AsyncMock(return_value=False)
+    )
+    monkeypatch.setattr(results, "notify_leaderboard_pages", AsyncMock())
+
+    scored_dir = tmp_path / "scored"
+    tdir = scored_dir / "t1"
+    tdir.mkdir(parents=True)
+    payload = _team_payload(trial_id=trial_id)
+    payload["verifier_result"] = {"rewards": {"reward": 0.9}}
+    (tdir / "result.json").write_text(json.dumps(payload))
+    (tdir / "lock.json").write_text(
+        json.dumps({"task": {"digest": DIGEST_V1}, "rubric_revision": "rubric-v1"})
+    )
+    [scored_cand] = results._read_trial_results(scored_dir).candidates
+    await results.ingest_trial_result(
+        cast(AsyncSession, session),
+        cast(dict[str, Any], scored_cand.result),
+        job_id=job_id,
+        _evidence=scored_cand.evidence,
+        **_direct_ingest_kwargs(),
+    )
+    assert session.trials[trial_id]["grade_status"] == "complete"
+    assert session.trials[trial_id]["grader_task_digest"] == DIGEST_V1
+    assert session.trials[trial_id]["rubric_revision"] == "rubric-v1"
+    assert len(session.rewards[trial_id]) == 1
+
+    # Partial replay omits verifier_result and lock.json.
+    partial_payload = _team_payload(trial_id=trial_id)
+    partial_payload["verifier_result"] = None
+    partial_payload.pop("_lock_task_digest", None)
+    await results.ingest_trial_result(
+        cast(AsyncSession, session),
+        partial_payload,
+        job_id=job_id,
+        _evidence=results._TrialEvidence(),
+        **_direct_ingest_kwargs(),
+    )
+    replay_update_keys = session.trial_update_keys[-1]
+    assert "grade_status" not in replay_update_keys
+    assert "grader_task_digest" not in replay_update_keys
+    assert "rubric_revision" not in replay_update_keys
+    assert session.trials[trial_id]["grade_status"] == "complete"
+    assert session.trials[trial_id]["grader_task_digest"] == DIGEST_V1
+    assert session.trials[trial_id]["rubric_revision"] == "rubric-v1"
+    assert len(session.rewards[trial_id]) == 1
+
+    # Authoritative re-ingest replaces grade_status and rubric provenance cleanly.
+    regrade_dir = tmp_path / "regrade"
+    rdir = regrade_dir / "t1"
+    rdir.mkdir(parents=True)
+    regrade_payload = _team_payload(trial_id=trial_id)
+    regrade_payload["verifier_result"] = {"rewards": {"reward": 0.75}}
+    (rdir / "result.json").write_text(json.dumps(regrade_payload))
+    (rdir / "lock.json").write_text(json.dumps({"task": {"digest": DIGEST_V2}}))
+    [regrade_cand] = results._read_trial_results(regrade_dir).candidates
+    await results.ingest_trial_result(
+        cast(AsyncSession, session),
+        cast(dict[str, Any], regrade_cand.result),
+        job_id=job_id,
+        _evidence=regrade_cand.evidence,
+        **_direct_ingest_kwargs(),
+    )
+    auth_update_keys = session.trial_update_keys[-1]
+    assert {"grade_status", "grader_task_digest", "rubric_revision"} <= auth_update_keys
+    assert session.trials[trial_id]["grader_task_digest"] == DIGEST_V2
+    assert session.trials[trial_id]["rubric_revision"] is None
+    assert session.rewards[trial_id][0]["value"] == 0.75
+
+
+async def test_incomplete_trajectory_coverage_retains_hub_tokens_and_cost(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Missing seat traces never clear independently measured hub token/cost totals."""
+    trial_id = uuid4()
+    job_id = uuid4()
+    job_dir = tmp_path / "incomplete_cov"
+    tdir = job_dir / "roll-call__t1"
+    (tdir / "agent" / "hub").mkdir(parents=True)
+    (tdir / "agent" / "orchestrator").mkdir(parents=True)
+    payload = _team_payload(trial_id=trial_id)
+    payload["agent_result"] = {
+        "metadata": payload["agent_result"]["metadata"],
+    }
+    payload["verifier_result"] = {"rewards": {"reward": 1.0}}
+    (tdir / "result.json").write_text(json.dumps(payload))
+    # Only orchestrator trajectory exists; agent1 trajectory is missing.
+    (tdir / "agent" / "orchestrator" / "trajectory.json").write_text(
+        json.dumps(
+            {
+                "agent": {
+                    "name": "claude-code",
+                    "version": "2.1.0",
+                    "model_name": "claude-opus-5-5",
+                },
+                "steps": [{"step_id": 1, "source": "agent", "message": "hi"}],
+                "final_metrics": {
+                    "total_prompt_tokens": 120,
+                    "total_cached_tokens": 40,
+                    "total_completion_tokens": 15,
+                    "total_cost_usd": 0.12,
+                },
+            }
+        )
+    )
+    (tdir / "agent" / "hub" / "usage.json").write_text(
+        json.dumps(
+            {
+                "total": {
+                    "requests": 7,
+                    "usd": 0.42,
+                    "unpriced": 0,
+                    "tokens": {"input": 100, "cache_read": 200, "output": 50},
+                },
+                "agents": {
+                    "orchestrator": {
+                        "requests": 4,
+                        "usd": 0.25,
+                        "unpriced": 0,
+                        "tokens": {"input": 50, "cache_read": 100, "output": 20},
+                    }
+                },
+            }
+        )
+    )
+    session = _MockIngestSession()
+    monkeypatch.setattr(results, "_intern_agent", AsyncMock(return_value=None))
+    monkeypatch.setattr(results, "_intern_model", AsyncMock(return_value=None))
+    monkeypatch.setattr(
+        results, "record_default_efforts", AsyncMock(return_value=False)
+    )
+    monkeypatch.setattr(results, "notify_leaderboard_pages", AsyncMock())
+
+    [cand] = results._read_trial_results(job_dir).candidates
+    assert cand.evidence.retained_metrics is not None
+    assert cand.evidence.retained_metrics["total_trajectories"] == 2
+    assert cand.evidence.retained_metrics["observed_trajectories"] == 1
+
+    await results.ingest_trial_result(
+        cast(AsyncSession, session),
+        cast(dict[str, Any], cand.result),
+        job_id=job_id,
+        _evidence=cand.evidence,
+        **_direct_ingest_kwargs(),
+    )
+    stored_trial = session.trials[trial_id]
+    assert stored_trial["n_input_tokens"] == 300
+    assert stored_trial["n_cache_tokens"] == 200
+    assert stored_trial["n_output_tokens"] == 50
+    assert stored_trial["cost_usd"] == 0.42
+    assert session.costs[trial_id]["n_input_tokens"] == 300
+    assert session.costs[trial_id]["n_cache_tokens"] == 200
+    assert session.costs[trial_id]["n_output_tokens"] == 50
+    assert session.costs[trial_id]["cost_usd"] == 0.42
+    retained_out = stored_trial["harbor_payload"]["_ge_retained_metrics"]
+    assert retained_out["known_prompt_tokens"] == 300
+    assert retained_out["known_cached_tokens"] == 200
+    assert retained_out["known_completion_tokens"] == 50
+
+    # Partial Harbor tokens (input/output present, cache None) must NOT mix hub cache.
+    partial_tid = uuid4()
+    partial_payload = _team_payload(trial_id=partial_tid)
+    partial_payload["agent_result"] = {
+        "n_input_tokens": 500,
+        "n_cache_tokens": None,
+        "n_output_tokens": 80,
+        "cost_usd": 0.9,
+        "metadata": partial_payload["agent_result"]["metadata"],
+    }
+    partial_payload["verifier_result"] = {"rewards": {"reward": 1.0}}
+    await results.ingest_trial_result(
+        cast(AsyncSession, session),
+        partial_payload,
+        job_id=job_id,
+        _evidence=results._TrialEvidence(team_usage=cand.evidence.team_usage),
+        **_direct_ingest_kwargs(),
+    )
+    assert session.trials[partial_tid]["n_input_tokens"] == 500
+    assert session.trials[partial_tid]["n_cache_tokens"] is None
+    assert session.trials[partial_tid]["n_output_tokens"] == 80
+
+
+async def test_harbor_placeholder_zero_cost_cleared_before_hub_cost_fallback(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Harbor placeholder 0.0 cost clears before adopting priced hub u.cost_usd."""
+    trial_id = uuid4()
+    job_id = uuid4()
+    job_dir = tmp_path / "placeholder_zero"
+    tdir = job_dir / "roll-call__t1"
+    (tdir / "agent" / "hub").mkdir(parents=True)
+    (tdir / "agent" / "orchestrator").mkdir(parents=True)
+    payload = _team_payload(trial_id=trial_id)
+    payload["agent_result"]["cost_usd"] = 0.0
+    payload["verifier_result"] = {"rewards": {"reward": 1.0}}
+    (tdir / "result.json").write_text(json.dumps(payload))
+    (tdir / "agent" / "orchestrator" / "trajectory.json").write_text(
+        json.dumps(
+            {
+                "agent": {
+                    "name": "claude-code",
+                    "version": "2.1.0",
+                    "model_name": "claude-opus-5-5",
+                },
+                "steps": [{"step_id": 1, "source": "agent", "message": "hi"}],
+                "final_metrics": {
+                    "total_prompt_tokens": 100,
+                    "total_cached_tokens": 50,
+                    "total_completion_tokens": 20,
+                },
+            }
+        )
+    )
+    (tdir / "agent" / "hub" / "usage.json").write_text(
+        json.dumps(
+            {
+                "total": {
+                    "requests": 10,
+                    "usd": 0.53,
+                    "unpriced": 0,
+                    "tokens": {"input": 200, "cache_read": 300, "output": 40},
+                }
+            }
+        )
+    )
+    session = _MockIngestSession()
+    monkeypatch.setattr(results, "_intern_agent", AsyncMock(return_value=None))
+    monkeypatch.setattr(results, "_intern_model", AsyncMock(return_value=None))
+    monkeypatch.setattr(
+        results, "record_default_efforts", AsyncMock(return_value=False)
+    )
+    monkeypatch.setattr(results, "notify_leaderboard_pages", AsyncMock())
+
+    [cand] = results._read_trial_results(job_dir).candidates
+    await results.ingest_trial_result(
+        cast(AsyncSession, session),
+        cast(dict[str, Any], cand.result),
+        job_id=job_id,
+        _evidence=cand.evidence,
+        **_direct_ingest_kwargs(),
+    )
+    assert session.trials[trial_id]["cost_usd"] == 0.53
+    assert session.costs[trial_id]["cost_usd"] == 0.53
+
+
+async def test_lock_first_rubric_provenance_end_to_end_through_read_trial_results(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """lock.json wins over forged verifier metadata; rubric_revision stays explicit."""
+    session = _MockIngestSession()
+    monkeypatch.setattr(results, "_intern_agent", AsyncMock(return_value=None))
+    monkeypatch.setattr(results, "_intern_model", AsyncMock(return_value=None))
+    monkeypatch.setattr(
+        results, "record_default_efforts", AsyncMock(return_value=False)
+    )
+    monkeypatch.setattr(results, "notify_leaderboard_pages", AsyncMock())
+
+    # Case A: lock.json carries both task.digest and explicit rubric_revision.
+    tid_a = uuid4()
+    dir_a = tmp_path / "case_a"
+    t_a = dir_a / "t1"
+    t_a.mkdir(parents=True)
+    payload_a = _team_payload(trial_id=tid_a)
+    payload_a["verifier_result"] = {
+        "rewards": {"reward": 1.0},
+        "metadata": {
+            "grader_task_digest": DIGEST_V2,
+            "rubric_revision": "forged-rev",
+        },
+    }
+    (t_a / "result.json").write_text(json.dumps(payload_a))
+    (t_a / "lock.json").write_text(
+        json.dumps({"task": {"digest": DIGEST_V1}, "rubric_revision": "lock-rev"})
+    )
+    [cand_a] = results._read_trial_results(dir_a).candidates
+    await results.ingest_trial_result(
+        cast(AsyncSession, session),
+        cast(dict[str, Any], cand_a.result),
+        job_id=uuid4(),
+        _evidence=cand_a.evidence,
+        **_direct_ingest_kwargs(),
+    )
+    assert session.trials[tid_a]["grader_task_digest"] == DIGEST_V1
+    assert session.trials[tid_a]["rubric_revision"] == "lock-rev"
+
+    # Case B: lock.json has digest only, verifier omits revision -> None.
+    tid_b = uuid4()
+    dir_b = tmp_path / "case_b"
+    t_b = dir_b / "t1"
+    t_b.mkdir(parents=True)
+    payload_b = _team_payload(trial_id=tid_b)
+    payload_b["verifier_result"] = {
+        "rewards": {"reward": 1.0},
+        "metadata": {"grader_task_digest": DIGEST_V2},
+    }
+    (t_b / "result.json").write_text(json.dumps(payload_b))
+    (t_b / "lock.json").write_text(json.dumps({"task": {"digest": DIGEST_V1}}))
+    [cand_b] = results._read_trial_results(dir_b).candidates
+    await results.ingest_trial_result(
+        cast(AsyncSession, session),
+        cast(dict[str, Any], cand_b.result),
+        job_id=uuid4(),
+        _evidence=cand_b.evidence,
+        **_direct_ingest_kwargs(),
+    )
+    assert session.trials[tid_b]["grader_task_digest"] == DIGEST_V1
+    assert session.trials[tid_b]["rubric_revision"] is None
+
+    # Case C: invalid evidence ignores verifier metadata completely.
+    tid_c = uuid4()
+    payload_c = _team_payload(trial_id=tid_c)
+    payload_c.pop("_lock_task_digest", None)
+    payload_c["verifier_result"] = {
+        "rewards": {"reward": 1.0},
+        "metadata": {
+            "grader_task_digest": DIGEST_V2,
+            "rubric_revision": "untrusted-rev",
+        },
+    }
+    await results.ingest_trial_result(
+        cast(AsyncSession, session),
+        payload_c,
+        job_id=uuid4(),
+        _evidence=results._TrialEvidence(
+            authority="invalid", reason="artifact_hmac_mismatch"
+        ),
+        **_direct_ingest_kwargs(),
+    )
+    assert session.trials[tid_c]["grader_task_digest"] is None
+    assert session.trials[tid_c]["rubric_revision"] is None
+
+
+async def test_withheld_grade_vs_genuine_zero_vs_incomplete_and_errored(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """reward_valid=False clears scored rows/criteria; genuine 0.0 stays complete."""
+    session = _MockIngestSession()
+    monkeypatch.setattr(results, "_intern_agent", AsyncMock(return_value=None))
+    monkeypatch.setattr(results, "_intern_model", AsyncMock(return_value=None))
+    monkeypatch.setattr(
+        results, "record_default_efforts", AsyncMock(return_value=False)
+    )
+    monkeypatch.setattr(results, "notify_leaderboard_pages", AsyncMock())
+
+    # Seed a scored trial with criteria, then withhold via verifier reward_valid=False.
+    tid = uuid4()
+    job_id = uuid4()
+    scored_payload = _team_payload(trial_id=tid)
+    scored_payload["verifier_result"] = {"rewards": {"reward": 1.0}}
+    await results.ingest_trial_result(
+        cast(AsyncSession, session),
+        scored_payload,
+        job_id=job_id,
+        _evidence=results._TrialEvidence(
+            reward_details={
+                "reward": {
+                    "kind": "programmatic",
+                    "score": 1.0,
+                    "criteria": [{"name": "c1", "value": 1.0, "weight": 1.0}],
+                }
+            },
+            reward_details_present=True,
+        ),
+        **_direct_ingest_kwargs(),
+    )
+    assert session.trials[tid]["grade_status"] == "complete"
+    assert len(session.rewards[tid]) == 1
+    assert len(session.criteria[tid]) == 1
+
+    withheld_payload = _team_payload(trial_id=tid)
+    withheld_payload["verifier_result"] = {
+        "rewards": {"reward": 0.0},
+        "reward_valid": False,
+    }
+    await results.ingest_trial_result(
+        cast(AsyncSession, session),
+        withheld_payload,
+        job_id=job_id,
+        _evidence=results._TrialEvidence(
+            reward_errors={
+                "judge": {
+                    "status": "errored",
+                    "error": "judge refused",
+                    "kind": "judge",
+                }
+            },
+            reward_details_present=False,
+        ),
+        **_direct_ingest_kwargs(),
+    )
+    assert session.trials[tid]["grade_status"] == "withheld"
+    assert session.criteria.get(tid, []) == []
+    assert len(session.rewards[tid]) == 1
+    assert session.rewards[tid][0]["status"] == "errored"
+    assert session.rewards[tid][0]["dimension"] == "judge"
+
+    # Top-level trial_result.reward_valid=False also withholds cleanly.
+    tid_top = uuid4()
+    top_payload = _team_payload(trial_id=tid_top)
+    top_payload["reward_valid"] = False
+    top_payload["verifier_result"] = {"rewards": {"reward": 1.0}}
+    await results.ingest_trial_result(
+        cast(AsyncSession, session),
+        top_payload,
+        job_id=job_id,
+        _evidence=results._TrialEvidence(),
+        **_direct_ingest_kwargs(),
+    )
+    assert session.trials[tid_top]["grade_status"] == "withheld"
+    assert session.rewards.get(tid_top, []) == []
+
+    # Genuine reward=0.0 stays grade_status="complete" with scored 0.0 reward row.
+    tid_zero = uuid4()
+    zero_payload = _team_payload(trial_id=tid_zero)
+    zero_payload["verifier_result"] = {"rewards": {"reward": 0.0}}
+    await results.ingest_trial_result(
+        cast(AsyncSession, session),
+        zero_payload,
+        job_id=job_id,
+        _evidence=results._TrialEvidence(),
+        **_direct_ingest_kwargs(),
+    )
+    assert session.trials[tid_zero]["grade_status"] == "complete"
+    assert session.rewards[tid_zero][0]["status"] == "scored"
+    assert session.rewards[tid_zero][0]["value"] == 0.0
+
+    # Empty reward map -> incomplete; errored reward without score -> errored.
+    tid_inc = uuid4()
+    inc_payload = _team_payload(trial_id=tid_inc)
+    inc_payload["verifier_result"] = {"rewards": {}}
+    await results.ingest_trial_result(
+        cast(AsyncSession, session),
+        inc_payload,
+        job_id=job_id,
+        _evidence=results._TrialEvidence(),
+        **_direct_ingest_kwargs(),
+    )
+    assert session.trials[tid_inc]["grade_status"] == "incomplete"
+
+    tid_err = uuid4()
+    err_payload = _team_payload(trial_id=tid_err)
+    err_payload["verifier_result"] = {"rewards": {}}
+    await results.ingest_trial_result(
+        cast(AsyncSession, session),
+        err_payload,
+        job_id=job_id,
+        _evidence=results._TrialEvidence(
+            reward_errors={
+                "reward": {"status": "errored", "error": "boom", "kind": "judge"}
+            }
+        ),
+        **_direct_ingest_kwargs(),
+    )
+    assert session.trials[tid_err]["grade_status"] == "errored"
+
+
+async def test_team_member_scrubbing_and_collision_rejection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Member string fields scrub cleanly and colliding scrubbed seats fail closed."""
+    from ge_core.harbor.team_evidence import TeamMemberEvidence
+
+    session = _MockIngestSession()
+    monkeypatch.setattr(results, "_intern_agent", AsyncMock(return_value=None))
+    monkeypatch.setattr(results, "_intern_model", AsyncMock(return_value=None))
+    monkeypatch.setattr(
+        results, "record_default_efforts", AsyncMock(return_value=False)
+    )
+    monkeypatch.setattr(results, "notify_leaderboard_pages", AsyncMock())
+
+    def fake_scrub(text: str) -> str:
+        """Mask synthetic test tokens to verify scrubbing and collision checks."""
+        return text.replace("SECRET_A", "[redacted]").replace("SECRET_B", "[redacted]")
+
+    tid = uuid4()
+    payload = _team_payload(trial_id=tid)
+    payload["verifier_result"] = {"rewards": {"reward": 1.0}}
+    await results.ingest_trial_result(
+        cast(AsyncSession, session),
+        payload,
+        job_id=uuid4(),
+        scrub=fake_scrub,
+        _evidence=results._TrialEvidence(
+            team_members=(
+                TeamMemberEvidence(
+                    seat_name="agent1",
+                    role="worker-SECRET_A",
+                    planned_cli="codex",
+                    planned_model="gpt-SECRET_A",
+                    observed_cli="codex",
+                    observed_model="gpt-SECRET_A",
+                    lifecycle_status="startup_failed",
+                    assigned=False,
+                    assignment_count=0,
+                    startup_error="failed with SECRET_A",
+                    trajectory_path="agent/SECRET_A/trajectory.json",
+                    trace_digest=DIGEST_V1,
+                ),
+            ),
+            team_evidence_authoritative=True,
+        ),
+        **_direct_ingest_kwargs(),
+    )
+    [row] = session.team_members[tid]
+    assert row["role"] == "worker-[redacted]"
+    assert row["startup_error"] == "failed with [redacted]"
+    assert row["trajectory_path"] == "agent/[redacted]/trajectory.json"
+    assert row["trace_digest"] == DIGEST_V1
+    deletes_before = session.team_member_deletes
+
+    # Colliding scrubbed seat names fail closed BEFORE deleting existing rows.
+    with pytest.raises(ValueError, match="collide after credential redaction") as exc:
+        await results.ingest_trial_result(
+            cast(AsyncSession, session),
+            payload,
+            job_id=uuid4(),
+            scrub=fake_scrub,
+            _evidence=results._TrialEvidence(
+                team_members=(
+                    TeamMemberEvidence(
+                        seat_name="seat-SECRET_A", lifecycle_status="completed"
+                    ),
+                    TeamMemberEvidence(
+                        seat_name="seat-SECRET_B", lifecycle_status="completed"
+                    ),
+                ),
+                team_evidence_authoritative=True,
+            ),
+            **_direct_ingest_kwargs(),
+        )
+    assert results._quarantine_reason(exc.value) == "team-member-collision"
+    assert session.team_member_deletes == deletes_before
+    assert len(session.team_members[tid]) == 1
+
+
+async def test_frozen_job_team_seats_wired_in_ingest_and_backfill(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Ingest and backfill use frozen JobTeamSeat rows (honoring job_id predicate)."""
+    job_id = uuid4()
+    other_job_id = uuid4()
+    trial_id = uuid4()
+    frozen = [
+        JobTeamSeat(
+            job_id=job_id,
+            seat_name="orchestrator",
+            role="lead",
+            cli="claude",
+            model="claude-opus-5-5",
+            reasoning="high",
+            harness_version=None,
+            options={},
+            is_scripted=False,
+            is_override=False,
+        ),
+        JobTeamSeat(
+            job_id=job_id,
+            seat_name="agent1",
+            role="worker",
+            cli="codex",
+            model="gpt-6.3-astra",
+            reasoning="high",
+            harness_version=None,
+            options={},
+            is_scripted=False,
+            is_override=False,
+        ),
+    ]
+    other_seats = [
+        JobTeamSeat(
+            job_id=other_job_id,
+            seat_name="orchestrator",
+            role="lead",
+            cli="claude",
+            model="claude-haiku-5-5",
+            reasoning="low",
+            harness_version=None,
+            options={},
+            is_scripted=False,
+            is_override=False,
+        )
+    ]
+    # Artifact result.json tries to spoof another model; frozen seats must win.
+    spoofed_payload = _team_payload(
+        trial_id=trial_id,
+        seats={"orchestrator": {"cli": "claude", "model": "spoofed-model"}},
+    )
+    spoofed_payload["verifier_result"] = {"rewards": {"reward": 1.0}}
+
+    monkeypatch.setattr(results, "_intern_agent", AsyncMock(return_value=None))
+    monkeypatch.setattr(results, "_intern_model", AsyncMock(return_value=None))
+    monkeypatch.setattr(
+        results, "record_default_efforts", AsyncMock(return_value=False)
+    )
+    monkeypatch.setattr(results, "notify_leaderboard_pages", AsyncMock())
+
+    # Wrong job_id in DB -> fails closed with NO_MODEL_INFO.
+    wrong_session = _MockIngestSession(job_seats=other_seats)
+    await results.ingest_trial_result(
+        cast(AsyncSession, wrong_session),
+        spoofed_payload,
+        job_id=job_id,
+        _evidence=results._TrialEvidence(),
+        **_direct_ingest_kwargs(),
+    )
+    assert wrong_session.trials[trial_id]["evaluation_config"] is None
+    assert (
+        wrong_session.trials[trial_id]["evaluation_config_unrecorded"]
+        == UnrecordedReason.NO_MODEL_INFO.value
+    )
+
+    # Matching job_id in DB -> projects evaluation_config from frozen seats only.
+    good_session = _MockIngestSession(job_seats=[*frozen, *other_seats])
+    await results.ingest_trial_result(
+        cast(AsyncSession, good_session),
+        spoofed_payload,
+        job_id=job_id,
+        _evidence=results._TrialEvidence(),
+        **_direct_ingest_kwargs(),
+    )
+    expected = evaluate_configuration(
+        spoofed_payload,
+        credential_source=CredentialSource.OWNER_KEYS,
+        judge_env={},
+        team_seats={
+            "orchestrator": {
+                "cli": "claude",
+                "model": "claude-opus-5-5",
+                "reasoning": "high",
+                "harness_version": None,
+                "is_scripted": False,
+                "options": {},
+            },
+            "agent1": {
+                "cli": "codex",
+                "model": "gpt-6.3-astra",
+                "reasoning": "high",
+                "harness_version": None,
+                "is_scripted": False,
+                "options": {},
+            },
+        },
+    )
+    assert not isinstance(expected, UnrecordedReason)
+    assert good_session.trials[trial_id]["evaluation_config"] == expected[0]
+    assert good_session.trials[trial_id]["evaluation_config_digest"] == expected[1]
+
+    # Backfill path (evaluation_config_backfill.py:302) for direct + regrade + missing.
+    regrade_job_id = uuid4()
+    missing_job_id = uuid4()
+    t_direct = Trial(
+        trial_id=uuid4(),
+        job_id=job_id,
+        trial_name="t-direct",
+        task_name="rex/roll-call",
+        agent_name=TEAM_HARNESS,
+        credential_source=CredentialSource.OWNER_KEYS,
+        harbor_payload=spoofed_payload,
+    )
+    t_regrade = Trial(
+        trial_id=uuid4(),
+        job_id=regrade_job_id,
+        trial_name="t-regrade",
+        task_name="rex/roll-call",
+        agent_name=TEAM_HARNESS,
+        credential_source=CredentialSource.OWNER_KEYS,
+        harbor_payload=spoofed_payload,
+    )
+    t_missing = Trial(
+        trial_id=uuid4(),
+        job_id=missing_job_id,
+        trial_name="t-missing",
+        task_name="rex/roll-call",
+        agent_name=TEAM_HARNESS,
+        credential_source=CredentialSource.OWNER_KEYS,
+        harbor_payload=spoofed_payload,
+    )
+    job_rows = [
+        (job_id, None, None, "gcp_batch", FINISHED, {}),
+        (regrade_job_id, t_direct.trial_id, job_id, "gcp_batch", FINISHED, {}),
+        (missing_job_id, None, None, "gcp_batch", FINISHED, {}),
+    ]
+    source_rows = [(job_id, None, None, CredentialSource.OWNER_KEYS)]
+    backfill_seat_queries = 0
+
+    async def bf_scalars(stmt: Any) -> list[Any]:
+        """Serve trials and frozen JobTeamSeat queries for backfill dry_run."""
+        nonlocal backfill_seat_queries
+        sql = str(stmt.compile(dialect=postgresql.dialect()))
+        if "FROM job_team_seats" in sql:
+            backfill_seat_queries += 1
+            compiled = stmt.compile(dialect=postgresql.dialect())
+            wanted = {
+                v
+                for val in compiled.params.values()
+                for v in (val if isinstance(val, (list, tuple, set)) else [val])
+                if isinstance(v, UUID)
+            }
+            return [s for s in [*frozen, *other_seats] if s.job_id in wanted]
+        return [t_direct, t_regrade, t_missing]
+
+    async def bf_execute(stmt: Any) -> Any:
+        """Serve lineage/env/route/credential reads for backfill dry_run."""
+        sql = str(stmt.compile(dialect=postgresql.dialect()))
+        if "FROM job_submissions" in sql and "credential_source" in sql:
+            return Rows(source_rows)
+        if "FROM job_submissions" in sql and "harbor_job_config" in sql:
+            return Rows(job_rows)
+        return Rows([])
+
+    monkeypatch.setattr(
+        evaluation_config_backfill,
+        "self_hosted_route_facts",
+        AsyncMock(return_value={}),
+    )
+    bf_session = cast(
+        AsyncSession, SimpleNamespace(scalars=bf_scalars, execute=bf_execute)
+    )
+    report = await evaluation_config_backfill.backfill_evaluation_configs(
+        bf_session, dry_run=True
+    )
+    assert backfill_seat_queries == 1
+    assert set(report.projected_trial_ids) == {t_direct.trial_id, t_regrade.trial_id}
+    assert report.unresolved_trial_ids == [t_missing.trial_id]
+    assert report.unresolved_reasons == {UnrecordedReason.NO_MODEL_INFO.value: 1}

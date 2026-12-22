@@ -3031,6 +3031,28 @@ config via `_safe_options`/`_safe_environment(allow_team=True)`, requires explic
 `team_seats` (failing closed with `NO_MODEL_INFO` when omitted, never falling back to artifact
 `result.json` seats), normalizes seats (allowing omitted `model`, rejecting colliding stripped seat
 names), hashes `lineup_digest = team_digest(...)`, runs the shared judge check, and returns the
-configuration document keyed by `round_identity_digest` without altering other harnesses. Hosted
-`results.py` ingest wiring (`TrialTeamMember` persistence, `reward_valid=False` withholding, frozen
-`JobTeamSeat` loading, and lock-first rubric ingest) is tracked separately in STA-1075C.
+configuration document keyed by `round_identity_digest` without altering other harnesses.
+
+`evaluation_config_lineage.load_job_team_seat_rows` and `team_seat_config_map` load frozen
+`JobTeamSeat` rows for both `results.py` ingest (`ingest_job_result` / `ingest_trial_result`) and
+`evaluation_config_backfill.backfill_evaluation_configs` (resolving regrade agent lineage via
+`source_agent_job_id` and emitting no `job_team_seats` queries on non-`team-harness` trials).
+In `results.py`, `_read_lock_metadata` reads lock-first `task.digest`, `grader_task_digest`, and
+explicit `rubric_revision` from `lock.json`; `_resolve_rubric_metadata` prefers lock metadata over
+`verifier_result` metadata (used when `_sidecars_allowed` holds) and leaves `rubric_revision` `null`
+without an explicit revision. `_grade_status_and_authority` shares `_ingest_rewards`'s authority
+contract (`absent`, `reward_valid is False` on trial/verifier/step, explicit reward map,
+`reward_errors`, `attempt_failure`, or fatal egress): non-authoritative replays exclude
+`grade_status`, `grader_task_digest`, and `rubric_revision` from `Trial` `on_conflict_do_update` so
+stored grade and rubric columns stay intact. Withheld grades (`reward_valid is False`) set
+`Trial.grade_status = "withheld"`, clear scored `TrialReward` and `TrialCriterionResult` rows, keep
+`reward_errors`, and suppress `error_zero`/`scored_error`, while genuine `reward = 0.0` persists as
+`grade_status = "complete"`. For `team-harness` trials, `TeamEvidence.has_artifact_evidence`
+distinguishes hub/trajectory artifact parses (`lifecycle.json` seats, `usage.json` agents,
+`messages.json`, or seat traces) from metadata-only replays; `_ingest_team_members` scrubs every
+non-enum string field, fails closed on colliding scrubbed `seat_name` before delete/insert, and
+preserves stored `TrialTeamMember` rows on metadata-only replays when rows already exist.
+Trial-wide `agent/hub/usage.json` totals (`evidence.team_usage`) fill `n_input`/`n_cache`/`n_output`
+as one coherent set only when all three are `None` and adopt `cost_usd` after `placeholder_zero` and
+`harness_estimate_total` cleanup, surviving the `if retained is not None:` incomplete-trajectory
+coverage check.

@@ -1,0 +1,7 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agy/sta-1075c-team-ingest-results"
+  at: "2026-12-22T11:32:25.003971Z"
+  kind: reread
+  status: pass
+  method: "read edited section lines 2996-3056 against results.py, evaluation_config_lineage.py, evaluation_config_backfill.py, and team_evidence.py; lines 1-2995 not reread"
+  details: "Documented STA-1075C results.py team-harness ingest, metadata-only replay preservation, hub usage fallback, lock-first rubric metadata, reward_valid=False withholding, and frozen JobTeamSeat loading in ingest and backfill."

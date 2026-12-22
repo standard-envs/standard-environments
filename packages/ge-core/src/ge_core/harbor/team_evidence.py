@@ -82,6 +82,7 @@ class TeamEvidence:
 
     members: tuple[TeamMemberEvidence, ...] = ()
     usage: TeamUsageSummary | None = None
+    has_artifact_evidence: bool = False
 
 
 def _text(*values: object) -> str | None:
@@ -373,8 +374,12 @@ def parse_team_evidence(
                 tf.get("digest"),
             )
         )
+    total_usage = _parse_usage(usage_doc.get("total"))
+    has_artifact_evidence = bool(life_seats or usage_map or msg_present or trajs)
     return TeamEvidence(
-        members=tuple(members), usage=_parse_usage(usage_doc.get("total"))
+        members=tuple(members),
+        usage=total_usage,
+        has_artifact_evidence=has_artifact_evidence,
     )
 
 
