@@ -1,0 +1,6 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/trace-args-full-inputs"
+  at: "2026-12-22T05:03:34.852754Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because docs_seed/tasks.json changed (two sentences added to the trace group page paragraph). Searched this note for 'trace group', 'trajectory viewer' and 'thinking' and found no statement about them; the note was not re-read."
