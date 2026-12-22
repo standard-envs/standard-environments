@@ -549,7 +549,7 @@ class SessionPiece:
     steps: list[dict[str, Any]]
     consumed: int
     next_step_id: int
-    total_tokens: int  # of these steps alone
+    total_tokens: int | None  # of this piece alone; None when the log gives none
     model_name: str | None
     agent_version: str | None
     interval: int | None

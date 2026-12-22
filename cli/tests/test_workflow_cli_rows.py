@@ -159,12 +159,12 @@ def _synthetic_row(root: Path) -> Any:
     )
 
 
-def test_registry_contains_only_claude_code_by_default() -> None:
-    """PR A ships only the claude-code row as the default registry entry."""
+def test_registry_defaults_to_claude_code() -> None:
+    """A hook that names no CLI stays Claude Code's."""
     from ge_cli._workflow_cli import DEFAULT_CLI, WORKFLOW_CLIS
 
     assert DEFAULT_CLI == "claude-code"
-    assert set(WORKFLOW_CLIS) == {"claude-code"}
+    assert set(WORKFLOW_CLIS) == {"claude-code", "codex"}
 
 
 def test_synthetic_cli_row_uploads_without_claude_branches(

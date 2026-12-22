@@ -83,7 +83,7 @@ installs `se` and its `ge` alias. PyPI already lists unrelated projects under
 `ge-cli` and `ge-cli-core`. The Python imports remain `ge_cli` and `ge_cli_core`.
 
 Both installed commands now enter `ge_cli._entry:main`. It starts the detached
-uploader for `workflow hook` before importing the full CLI; other commands load
+uploader for `workflow hook`, with or without a CLI name, before importing the full CLI; other commands load
 the existing `ge_cli.main` app.
 
 PyPI rejected two pending projects with identical publisher settings.

@@ -113,6 +113,7 @@ def test_lost_reply_does_not_drop_later_steps(transcript, monkeypatch):
 
     def launch(args, **kwargs):
         """Run the child in-process to observe requests from the hook entry point."""
+        monkeypatch.setattr(sys, "argv", args[3:])
         runpy.run_module(args[-1], run_name="__main__")
 
     monkeypatch.setattr(httpx.Client, "post", post)

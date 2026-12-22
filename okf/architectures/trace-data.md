@@ -23,6 +23,7 @@ sources:
   - resource: "cli/src/ge_cli/_workflow_batches.py"
   - resource: "packages/ge-cli-core/src/ge_cli_core/trace_layout.py"
   - resource: "packages/ge-cli-core/src/ge_cli_core/claude_code_projection.py"
+  - resource: "packages/ge-cli-core/src/ge_cli_core/codex_session.py"
   - resource: "services/api/src/ge_api/db/session.py"
   - resource: "services/api/src/ge_api/db/tables/traces.py"
   - resource: "services/api/src/ge_api/db/tables/uploads.py"
@@ -53,8 +54,10 @@ covers:
   - "cli/tests/test_traces_cli.py"
   - "cli/tests/test_workflow_cli_rows.py"
   - "cli/tests/test_workflow_upload.py"
+  - "cli/tests/test_workflow_codex.py"
   - "packages/ge-core/tests/test_trace_layout.py"
   - "packages/ge-cli-core/tests/test_claude_session_projection.py"
+  - "packages/ge-cli-core/tests/test_codex_session_projection.py"
   - "services/api/tests/test_traces.py"
   - "services/api/tests/test_trace_ingest.py"
   - "services/api/tests/test_workflow_reads.py"
@@ -109,7 +112,9 @@ again to correct the address.
 The command stores the UUID in `.se/workflow.json` at the
 Git root, or the current directory outside Git. It prompts for the workflow key
 and saves that key in the user's `se` config folder with owner-only permissions;
-`--key-stdin` reads it from standard input. A nonempty `SE_WORKFLOW_ID` overrides
+`--key-stdin` reads it from standard input. `--cli codex` also adds our hooks to
+that CLI's own settings file, after the user's; without it no CLI setting changes.
+A nonempty `SE_WORKFLOW_ID` overrides
 the project file and must be a UUID.
 The project's file contains no key or server URL. A clone naming a workflow
 uses the key saved for that workflow unless tracing is off for the project.
@@ -147,8 +152,9 @@ The fast `se workflow hook` entry starts `ge_cli._workflow_upload` detached with
 its original stdin and inherited environment, with `-P` preventing the project
 directory from being prepended to the module search path; that uploader owns
 session state and dispatches per-CLI hook validation, child discovery and
-session projection through `ge_cli._workflow_cli.WORKFLOW_CLIS` (holding only
-the `claude-code` row; the fast entry does not import that registry).
+session projection through `ge_cli._workflow_cli.WORKFLOW_CLIS` (the
+`claude-code` and `codex` rows). `se workflow hook <cli>` names the row and no
+name means `claude-code`; the fast entry does not import that registry.
 
 For Claude Code, each worker records the hook event before trying the lead's
 waiter lock. One waiter can block on the send lock. It releases the waiter
@@ -162,6 +168,18 @@ and its `workflows/wf_*/` directories. A sidecar's `toolUseId` identifies
 the spawning Agent or Task call. A child can upload as soon as both the sidecar
 and the call are present. Without a match, it appears under the lead at its
 own `SubagentStop` or at the lead's `SessionEnd`.
+
+For Codex, each hook names the log to read: the lead's, or the sub-agent's own,
+which the lead's saved state keeps, so a child uploads from its `SubagentStart` on.
+The child's own log names its parent and marks where its copy of the parent's
+history ends; the copy is skipped. A rewind gives the session a new file holding only
+later records, read from its start with step numbers going on. A reply is sent whole,
+with the usage Codex recorded for it. Only files under `sessions` in the hook's own
+Codex home are read, never through a link.
+Codex runs every terminal's hooks in one background process with the variables of the
+terminal that started it. The `codex` row therefore sets `terminal_settings` false: its
+uploads ignore `SE_WORKFLOW_ID`, `SE_WORKFLOW_RUN`, `SE_WORKFLOW_LANE` and
+`SE_WORKFLOW_SEAT` and use the project file, with one run per lead session.
 
 The worker resolves the configured Claude home once and accepts paths under
 either spelling. It refuses links below that root. When an enabled hook

@@ -6,6 +6,7 @@ import errno
 import json
 import os
 from pathlib import Path
+from typing import Annotated
 from uuid import UUID
 
 import httpx
@@ -13,9 +14,14 @@ import typer
 
 from ge_cli import COMMAND, _push
 from ge_cli import _workflow_state as state
+from ge_cli._workflow_cli import WORKFLOW_CLIS
 from ge_cli_core.harbor.safe_read import _open_dir_nofollow
 from ge_cli_core.scrubber import scrub
 from ge_cli_core.team import linked_path
+
+_INSTALLERS = {
+    name: row.add_hooks for name, row in WORKFLOW_CLIS.items() if row.add_hooks
+}
 
 app = typer.Typer(help="Connect and manage live agent workflows.", no_args_is_help=True)
 
@@ -107,18 +113,47 @@ def _verify_workflow(url: str, address: str, workflow_id: str, key: str) -> str:
     return _display_name(name.replace(key, "[redacted]"))
 
 
+def _replace_settings(path: Path, content: str) -> None:
+    """Replace a user's settings file whole, keeping its link and its permissions."""
+    path = path.resolve()
+    before = path.read_text() if path.exists() else None
+    if content == before:
+        return
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    temporary = path.with_name(f".{path.name}.{os.getpid()}")
+    try:
+        _private_write(temporary, content)
+        if before is not None:
+            temporary.chmod(path.stat().st_mode & 0o777)
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
 @app.command()
 def connect(
     workflow_id: str,
     key_stdin: bool = typer.Option(
         False, "--key-stdin", help="Read the key from stdin."
     ),
+    cli: Annotated[
+        list[str] | None,
+        typer.Option(
+            help="Also add the hooks to this CLI's own settings: "
+            f"{', '.join(_INSTALLERS)}."
+        ),
+    ] = None,
 ) -> None:
     """Connect this project using a workflow ID and an SE key."""
     try:
         workflow_id = str(UUID(workflow_id))
     except ValueError as exc:
         raise typer.BadParameter("give a workflow UUID") from exc
+    chosen = list(dict.fromkeys(cli or []))
+    if unknown := [name for name in chosen if name not in _INSTALLERS]:
+        raise typer.BadParameter(
+            f"--cli {unknown[0]}: choose from {', '.join(_INSTALLERS)}"
+        )
     try:
         url, address = _workflow_endpoint(workflow_id)
     except _push.PushRefused as exc:
@@ -134,6 +169,8 @@ def connect(
     project = state.project_root(Path.cwd())
     path = project / ".se" / "workflow.json"
     try:
+        # Read every settings file before changing anything.
+        changes = [_INSTALLERS[name]() for name in chosen]
         for relative in (".se", ".se/workflow.json"):
             if linked_path(project, relative):
                 raise _push.PushRefused(f"{project / relative} is a symlink")
@@ -155,13 +192,17 @@ def connect(
                 handle.truncate()
                 json.dump({"workflow_id": workflow_id}, handle)
                 handle.write("\n")
-    except (_push.PushRefused, OSError) as exc:
+            for settings, content in changes:
+                _replace_settings(settings, content)
+    except (_push.PushRefused, OSError, ValueError) as exc:
         message = str(exc)
         if isinstance(exc, OSError) and exc.errno == errno.ELOOP:
             message = f"{path} is a symlink"
         typer.secho(f"error: {message}", fg=typer.colors.RED, err=True)
         raise typer.Exit(1) from exc
     typer.echo(f"Connected workflow {workflow_name} ({workflow_id}) at {address}")
+    for name in chosen:
+        typer.echo(WORKFLOW_CLIS[name].approval)
 
 
 @app.command()
@@ -262,8 +303,12 @@ def done() -> None:
 
 
 @app.command()
-def hook() -> None:
+def hook(
+    cli: Annotated[
+        str | None, typer.Argument(help=f"The CLI calling: {', '.join(WORKFLOW_CLIS)}.")
+    ] = None,
+) -> None:
     """Pass an agent hook payload to the detached uploader."""
     from ge_cli._entry import launch_hook
 
-    launch_hook()
+    launch_hook(cli)

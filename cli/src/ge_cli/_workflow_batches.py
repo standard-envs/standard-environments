@@ -232,10 +232,12 @@ class Session:
             )
             if skip <= len(piece.steps):
                 body.update(metadata)
-                body["total_tokens"] = row["base_tokens"] + _tokens(
-                    piece.steps[: skip + count]
-                )
-                request["total_tokens"] = body["total_tokens"]
+                tokens = piece.total_tokens
+                if tokens is not None and skip + count < len(piece.steps):
+                    tokens = _tokens(piece.steps[: skip + count])
+                if tokens is not None or row["base_tokens"]:
+                    body["total_tokens"] = row["base_tokens"] + (tokens or 0)
+                    request["total_tokens"] = body["total_tokens"]
             request["consumed"] = piece.consumed
             self.save(pending=request)
             response = target.post("batches", body)
@@ -304,11 +306,11 @@ class Session:
 
         return batch, step, stored
 
-    def _advance(self, consumed: int, tokens: int, interval: int | None) -> None:
+    def _advance(self, consumed: int, tokens: int | None, interval: int | None) -> None:
         """Advance the byte cursor only when every step in its piece was accepted."""
         self.save(
             offset=self.row["offset"] + consumed,
             interval=interval,
             base_step=self.row["last_step_id"],
-            base_tokens=self.row["base_tokens"] + tokens,
+            base_tokens=self.row["base_tokens"] + (tokens or 0),
         )

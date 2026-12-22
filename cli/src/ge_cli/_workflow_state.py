@@ -71,14 +71,13 @@ def project_for(config: Path) -> Path:
     return config.parent.parent.resolve()
 
 
-def connection(cwd: Path) -> tuple[Path, str]:
-    """Resolve a project and workflow, preferring the environment override."""
+def connection(cwd: Path, *, override: bool = True) -> tuple[Path, str]:
+    """Resolve a project and workflow; *override* prefers the environment's ID."""
     require_supported()
     path = project_config(cwd)
-    value = (
-        os.environ.get("SE_WORKFLOW_ID")
-        or json.loads(read_confined_text(path, root=path.parent.parent))["workflow_id"]
-    )
+    value = (override and os.environ.get("SE_WORKFLOW_ID")) or json.loads(
+        read_confined_text(path, root=path.parent.parent)
+    )["workflow_id"]
     if not isinstance(value, str):
         raise ValueError("workflow ID must be a string")
     return project_for(path), str(UUID(value))

@@ -329,3 +329,29 @@ flushes their remaining turns and ends that run. Resuming reopens it. Set
 Blank run and lane values count as unset. Run `se workflow done` to end the
 named run. Without a run name, it ends this project's most recently sent run.
 Reusing a run name joins the existing run, so choose a new name for each run.
+
+#### Codex
+
+Run `se workflow connect <workflow-id> --cli codex` to connect the project and add
+eight hooks to `~/.codex/hooks.json` (or `$CODEX_HOME/hooks.json`). Your own hooks
+stay as they are and ours go after them. Without `--cli`, `connect` leaves your Codex
+settings alone. Codex runs a new hook only after you approve it: open Codex in the
+project, run `/hooks` and trust the eight that run `se workflow hook codex`. Codex ties
+approval to a hook's place in the list, so approve again if you add or remove a hook
+above ours.
+
+The hooks run at session start, at each prompt, after each tool result and model reply,
+at each stop, when a sub-agent starts or stops, and at session end. Finished replies
+reach the run page about a second later. Sub-agents show under the agent that started
+them while they work. A long command shows once it finishes. After an interrupt, the
+last reply is sent at your next prompt or when you quit. Going back to an earlier message keeps the steps
+already sent and adds the new ones after them. The end can arrive about a minute after
+you quit. If a run stays open after `/clear`, end it on the run page.
+
+`SE_WORKFLOW_ID`, `SE_WORKFLOW_RUN`, `SE_WORKFLOW_LANE` and `SE_WORKFLOW_SEAT` have no
+effect on Codex sessions, because Codex runs every terminal's hooks in one background
+process that keeps the settings of the terminal that started it. The project comes from
+`.se/workflow.json`, and each session is its own run. For the same reason, exact masking
+covers only the provider keys that process has. Known credential shapes and your login
+and workflow keys are always masked. The worker reads only the session files Codex
+names, under `sessions` in that Codex folder.
