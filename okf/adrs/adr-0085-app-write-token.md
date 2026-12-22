@@ -59,5 +59,5 @@ installation's page on GitHub.
 - The person who connected a repository and later loses push access there stops the App
   from writing to it, though reads go on while they may read.
 - One route returns the token: the refinement service's
-  ([ADR-0089](adr-0089-refinement-job-admission.md)), to a job it runs and for that job's
+  ([ADR-0092](adr-0092-refinement-job-admission.md)), to a job it runs and for that job's
   own repository.

@@ -1,4 +1,4 @@
-- note: "okf/adrs/adr-0089-refinement-job-admission.md"
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
   by: "claude/sta-1381-job-admission"
   at: "2026-12-22T20:38:31.615738Z"
   kind: reread
@@ -152,21 +152,21 @@
   status: unknown
   method: "Dependency-only: searched each body, frontmatter left out, for /internal/, proxy.ts, matcher, write token, refinement service, refinement_job and admit_launch, and read every matching line. None says anything this change makes untrue. The notes were not read otherwise."
   details: "STA-1381 adds the refinement_rounds and refinement_jobs tables, four POST routes under /internal/refinement with their web relay, and the settings GE_API_REFINEMENT_SERVICE_ACCOUNT and GE_API_REFINEMENT_JOB_ACCOUNT (empty by default)."
-- note: "okf/adrs/adr-0089-refinement-job-admission.md"
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
   by: "claude/sta-1381-job-admission"
   at: "2026-12-22T20:49:56.620645Z"
   kind: reread
   status: pass
   method: "Re-read decisions 1, 4 and 7 and the consequences against finish_job, _job_for, job_token and _check_running in refinement_jobs.py. What the service will do is from STA-1371's text; that code does not exist yet."
   details: "Says what ends a job whose end nobody reports, and which ticket does it."
-- note: "okf/adrs/adr-0089-refinement-job-admission.md"
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
   by: "claude/sta-1381-job-admission"
   at: "2026-12-22T21:22:23.010421Z"
   kind: reread
   status: pass
   method: "Re-read decision 2 against admit_job, _check_round and _repeated in refinement_jobs.py. The rest was not re-read."
   details: "Once the repository is disconnected, no new job joins the round."
-- note: "okf/adrs/adr-0089-refinement-job-admission.md"
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
   by: "claude/sta-1381-job-admission"
   at: "2026-12-22T22:04:32.329281Z"
   kind: reread
@@ -187,7 +187,7 @@
   status: pass
   method: "Read only the write token paragraph against job_token in refinement_jobs.py. The rest was not re-read."
   details: "Only a job admitted to write gets the write token, while its workflow exists."
-- note: "okf/adrs/adr-0089-refinement-job-admission.md"
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
   by: "claude/sta-1381-job-admission"
   at: "2026-12-22T22:34:27.361580Z"
   kind: reread
@@ -201,3 +201,17 @@
   status: pass
   method: "Read only the refinement service row against google_callers.py. The rest was not re-read."
   details: "Google's check keeps threads of its own, with no number set here."
+- note: "okf/adrs/adr-0092-refinement-job-admission.md"
+  by: "claude/sta-1381-job-admission"
+  at: "2026-12-22T23:37:41.725482Z"
+  kind: reread
+  status: pass
+  method: "Read whole against refinement_jobs.py, google_callers.py and the web relay."
+  details: "Renumbered from 0089. Decision 6 lists what a token rests on, and decision 9 says how long Google's keys are kept."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-1381-job-admission"
+  at: "2026-12-22T23:37:43.497418Z"
+  kind: reread
+  status: pass
+  method: "Read only the refinement service's control row against google_callers.py and refinement_jobs.py. The rest was not re-read."
+  details: "Google's keys are kept as its answer allows, and a second look compares what a GitHub token was made from."

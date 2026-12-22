@@ -121,7 +121,7 @@ the write token. It hands one to a refinement job the service admitted to write,
 job runs and its workflow exists, for the repository its round started on, even if the
 workflow was unlinked or linked elsewhere since. Each request makes the owner's checks
 again, and nothing is stored
-([ADR-0089](../adrs/adr-0089-refinement-job-admission.md)).
+([ADR-0092](../adrs/adr-0092-refinement-job-admission.md)).
 
 During set discovery, only integer schema 2 manifests containing a `[team]` table describe
 plugin workflows. A `[sandbox]` table without `[tasks]`, `[generate]` or

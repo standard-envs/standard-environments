@@ -1,4 +1,4 @@
-"""What the app admitted for the refinement service (ADR-0089): the repository each
+"""What the app admitted for the refinement service (ADR-0092): the repository each
 round works on, and the jobs that may ask for its GitHub token."""
 
 from __future__ import annotations

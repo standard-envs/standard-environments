@@ -1,5 +1,5 @@
 """Admitting the refinement service's jobs, and the GitHub token each may ask for
-until it ends (ADR-0089)."""
+until it ends (ADR-0092)."""
 
 from __future__ import annotations
 
@@ -130,7 +130,7 @@ class _Admission:
 
 @dataclass(frozen=True)
 class _MadeFor:
-    """Everything in the app's own rows a token is made from (the table in ADR-0089),
+    """Everything in the app's own rows a token is made from (the table in ADR-0092),
     as plain values: *source* is the row itself, which a second look reads again."""
 
     owner_id: str

@@ -1,4 +1,4 @@
-"""The routes the refinement service and its jobs call (ADR-0089); each caller proves
+"""The routes the refinement service and its jobs call (ADR-0092); each caller proves
 its Google account, and a job also proves which job it is."""
 
 from __future__ import annotations
@@ -61,7 +61,7 @@ async def _job_key(
     """The key a job must send, empty when it sent none; None for the service.
 
     Review note (PR 4428): the service speaks for every job and owner by design, and
-    ADR-0089 decision 5 says so."""
+    ADR-0092 decision 5 says so."""
     return None if caller is RefinementCaller.SERVICE else key
 
 

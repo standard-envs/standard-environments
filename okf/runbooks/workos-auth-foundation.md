@@ -624,4 +624,4 @@ Four POST routes under `/api/internal/refinement` skip AuthKit too: `jobs`,
 The refinement service and its jobs call them with a Google identity token, which
 the API checks (`services/google_callers.py`). The relay passes on only these four,
 with the body, `Authorization` and the job's key, and drops cookies. The matcher
-test pins them ([ADR-0089](../adrs/adr-0089-refinement-job-admission.md)).
+test pins them ([ADR-0092](../adrs/adr-0092-refinement-job-admission.md)).

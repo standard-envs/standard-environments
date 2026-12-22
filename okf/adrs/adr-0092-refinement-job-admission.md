@@ -1,6 +1,6 @@
 ---
 type: adr
-title: "ADR-0089: The app admits refinement jobs and gives each one its GitHub token"
+title: "ADR-0092: The app admits refinement jobs and gives each one its GitHub token"
 description: "The refinement service asks the app before each job. The app checks the workflow, the balance and GitHub, fixes the commit, and gives a running job short-lived tokens for that one repository."
 resource: "services/api/src/ge_api/services/refinement_jobs.py"
 tags:
@@ -28,7 +28,7 @@ links:
   - "https://linear.app/standard-environments/issue/STA-1241/implement-production-version"
 ---
 
-# ADR-0089: The app admits refinement jobs and gives each one its GitHub token
+# ADR-0092: The app admits refinement jobs and gives each one its GitHub token
 
 ## Status
 
