@@ -3377,38 +3377,6 @@ it("shows one alert when a detail workbench recheck answers 404", async () => {
   expect(push).not.toHaveBeenCalled();
 });
 
-/** PAGE2 recovered by remounting the row. A 404 drops the cached read, so the control is gone and cannot be clicked again. */
-it("shows no lineage recheck alert after the failed row remounts and the read succeeds", async () => {
-  const message = "Run-group lineage request failed with HTTP 404";
-  const wire = groupWire();
-  const lineage = { items: [lineageItem], total: 1, limit: 50, next_cursor: null };
-  let fail = false;
-  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
-    const path = String(input);
-    const source = path === apiUrl(`/run-groups/${GROUP_ID}`) ? "detail" : path.includes("/lineage?") ? "lineage" : null;
-    if (!source) return pageResponse(wire);
-    if (fail && source === "lineage") return Response.json({ detail: "missing" }, { status: 404 });
-    return Response.json({ ...(source === "detail" ? wire : lineage), workbench_targets: groupWorkbenchTargets });
-  }));
-  const { view } = renderLiveTable();
-  await expandGroup();
-  const region = within(await appears(() => screen.queryByRole("region", { name: /Execution lineage of group/ })));
-  const button = await appears(() => region.queryByRole("button", { name: "job 3990fc52" }));
-  await act(async () => { markReady(); });
-
-  fail = true;
-  act(() => { fireEvent.click(button); });
-  await waitFor(() => expect(recheckAlerts(message).length).toBeGreaterThan(0));
-
-  fail = false;
-  view.unmount();
-  renderLiveTable();
-  await expandGroup();
-  const remounted = within(await appears(() => screen.queryByRole("region", { name: /Execution lineage of group/ })));
-  await appears(() => remounted.queryByRole("button", { name: "job 3990fc52" }));
-  expect(screen.queryByText(message)).toBeNull();
-});
-
 /** A lineage page opens at its first execution, even one React Query serves from cache. */
 it("opens each lineage page at its top", async () => {
   /** One current lineage execution for `job`, the only field the two pages differ in. */

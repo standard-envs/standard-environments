@@ -684,7 +684,6 @@ function GroupRow({
             {detailNavigation.notice && (
               <p role="alert" className="text-err">{detailNavigation.notice}</p>
             )}
-            {/* The recheck's notice repeats the read's own error, so the read's alert stands down. */}
             <div className="mt-1">
               <RowLink
                 href={`${sourceHref(source)}?view=runs&group=${group.groupId}`}
@@ -1116,6 +1115,7 @@ function GroupRow({
             </div>
             {listed.summaryFacts && !freshDetail ? (
               // A replica row's jobs come from the detail read: say so while it pends or fails.
+              // The recheck's notice repeats this read's own error, so that alert stands down.
               !expanded ? null : detail.error && detail.error.message !== detailNavigation.notice ? (
                 <p role="alert" className="mt-1 font-mono text-[11.5px] text-err">{detail.error.message}</p>
               ) : detail.error ? null : (
@@ -1165,11 +1165,12 @@ function GroupRow({
             <div className="mt-3 border-t border-border-soft pt-2">
               <span className="section-label">execution lineage</span>
               {lineageNavigation.notice && <p role="alert" className="text-err">{lineageNavigation.notice}</p>}
+              {/* The recheck's notice repeats this read's own error, so that alert stands down. */}
               {lineage.error && lineage.error.message !== lineageNavigation.notice ? (
                 <p role="alert" className="mt-1 text-err">
                   {lineage.error.message}
                 </p>
-              ) : !expanded || lineage.data === undefined ? (
+              ) : lineage.error ? null : !expanded || lineage.data === undefined ? (
                 <p className="mt-1">loading lineage…</p>
               ) : lineage.data.items.length === 0 ? (
                 <p className="mt-1">No retained execution lineage.</p>
