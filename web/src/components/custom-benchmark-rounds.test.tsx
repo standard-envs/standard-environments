@@ -1,9 +1,9 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { roundWire, roundsPageWire } from "@/data/custom-benchmark-rounds.test-support";
-import { emitChange, installFakeEventSource, liveWrapper } from "@/lib/live-events.test-support";
+import { emitChange, installFakeEventSource, liveWrapper, markReady, streamSubjects } from "@/lib/live-events.test-support";
 import { loads, visitFresh } from "@/test/beacons";
 import { markCases } from "@/test/mark-cases";
 import { openWithRetainedFailure } from "@/test/retained-failure";
@@ -138,6 +138,11 @@ it("re-reads when the viewer's runs change, so the first score appears", async (
         <CustomBenchmarkRounds benchmarkId={BENCHMARK_ID} devUserId="dev-contributor" />
       </Wrapper>,
     );
+    await act(/** Let the stream open and acknowledge both subscriptions. */ async () => {
+      await vi.advanceTimersByTimeAsync(0);
+      expect(streamSubjects()).toEqual(["scores", "user_runs:dev-contributor"]);
+      markReady();
+    });
     expect(await screen.findByText(/No scored runs yet/)).toBeInTheDocument();
 
     await vi.advanceTimersByTimeAsync(120_000);

@@ -1178,6 +1178,11 @@ transactions.
 
 ## Run scores
 
+On a visible cold open, Run scores shows loading while the live stream opens
+for stored scores and the viewer's runs. The first rounds request waits up to
+one second for both subjects together ([ADR-0049](../adrs/adr-0049-leaderboard-first-read.md)).
+If a change arrives during that request, the tab reads again after it finishes.
+
 `GET /custom-benchmarks/{id}/rounds` (the "Run scores" tab on `/benchmarks/custom/{id}`)
 scores the owner's run groups per target configuration. A round is one run group, one
 evaluation-config digest and one attempt number. After a pass, a covered reader
