@@ -52,6 +52,7 @@ from ge_api.db.tables import (
     RunnerHandle,
     Task,
     Trial,
+    TrialReward,
     User,
     UserCredential,
 )
@@ -169,7 +170,7 @@ from ge_api.services.trial_policy import (
 from ge_api.services.visibility import campaign_readable, runnable_to, visible_to
 from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.config import retired_lane_refusal
-from ge_core.harbor.attempt_outcome import AttemptFailure
+from ge_core.harbor.attempt_outcome import GATEWAY_USAGE_KEY, AttemptFailure
 from ge_core.harbor.batch_evidence import attested_handle_key
 from ge_core.harbor.lane_reservation import strip_lane_reservation
 from ge_core.harbor.regrade_policy import (
@@ -193,7 +194,6 @@ from ge_core.ports.meter import (
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.storage import ObjectStorage
 from ge_core.retry_policy import (
-    RETRY_POLICY_REGISTRY,
     RetryClassification,
     RetryDisposition,
     RetryScheduleReason,
@@ -1983,13 +1983,85 @@ def _canonical_derived_decimal(value: Decimal) -> str:
         raise RunGroupRefused("retry spend must be finite and non-negative") from exc
 
 
-#: Registry reasons whose automatic retry may replace a one-slot run's kept trial.
-_AFTER_TRIAL_FAILURES: tuple[tuple[str, str], ...] = tuple(
-    (reason, stage)
-    for reason, row in RETRY_POLICY_REGISTRY.items()
-    for stage in row.stages
-    if row.automatic and row.after_trial
-)
+class _RetainedTrial(NamedTuple):
+    """Only the timing and result flags needed to protect work during recovery."""
+
+    job_id: UUID
+    executions: int
+    trial_count: int
+    exception_type: str | None
+    grade_status: str | None
+    setup_started: bool | None
+    has_work: bool | None
+
+    def blocks_retry(self, source: JobSubmission) -> bool:
+        """A packed job may have kept another slot's successful trial."""
+        row = retry_policy_row(source.failure_reason, source.failure_stage)
+        if self.executions != 1 or source.failure_retryable is not True:
+            return True
+        if row is None or not row.automatic:
+            return True
+        if row.after_trial:
+            return False
+        return not (
+            row.empty_setup_exception is not None
+            and self.exception_type == row.empty_setup_exception
+            and self.trial_count == 1
+            and self.grade_status == "withheld"
+            and self.setup_started is True
+            and self.has_work is False
+            and source.failure_stage == "agent"
+            and source.retry_of_trial_id is None
+            and source.source_agent_job_id is None
+            and not _is_grading_replacement(source.harbor_job_config)
+        )
+
+
+async def _retained_trials(
+    session: AsyncSession, source_job_ids: Sequence[UUID]
+) -> list[_RetainedTrial]:
+    """Read evidence for the entire batch without fetching trial payloads."""
+    if not source_job_ids:
+        return []
+    payload = Trial.harbor_payload
+    executions = (
+        sa.select(sa.func.count())
+        .select_from(RunGroupAttemptExecution)
+        .where(RunGroupAttemptExecution.job_id == Trial.job_id)
+        .scalar_subquery()
+    )
+    work = sa.or_(
+        sa.func.coalesce(payload[GATEWAY_USAGE_KEY]["requests"].astext, "0") != "0",
+        sa.func.coalesce(Trial.n_cache_tokens, 0) > 0,
+        sa.func.coalesce(Trial.cost_usd, 0) > 0,
+        *(
+            payload[key].astext.is_not(None)
+            for key in (
+                "agent_setup",
+                "agent_execution",
+                "agent_result",
+                "step_results",
+                "verifier",
+                "verifier_result",
+            )
+        ),
+        sa.func.coalesce(Trial.n_input_tokens, 0) > 0,
+        sa.func.coalesce(Trial.n_output_tokens, 0) > 0,
+        sa.exists().where(TrialReward.trial_id == Trial.trial_id),
+    )
+    result = await session.execute(
+        sa.select(
+            Trial.job_id,
+            executions,
+            sa.func.count().over(partition_by=Trial.job_id),
+            Trial.exception_type,
+            Trial.grade_status,
+            sa.func.jsonb_typeof(payload["environment_setup"]["started_at"])
+            == "string",
+            work,
+        ).where(Trial.job_id == sa.any_(uuid_array(source_job_ids)))
+    )
+    return [_RetainedTrial(*record) for record in result.tuples()]
 
 
 def _retained_retry_classification(source: JobSubmission) -> RetryClassification:
@@ -4582,29 +4654,12 @@ async def schedule_automatic_run_group_retries(
     refused = 0
     settled: list[UUID] = []
     deferred: list[UUID] = []
-    # A packed job's kept trial may be another slot's success; a one-slot job's is the
-    # failed attempt, which a reason whose row allows it still replaces.
-    after_trial = sa.and_(
-        sa.tuple_(JobSubmission.failure_reason, JobSubmission.failure_stage).in_(
-            _AFTER_TRIAL_FAILURES
-        ),
-        sa.select(sa.func.count())
-        .select_from(RunGroupAttemptExecution)
-        .where(RunGroupAttemptExecution.job_id == JobSubmission.job_id)
-        .scalar_subquery()
-        == 1,
-    )
-    retained_trial_jobs = set(
-        await session.scalars(
-            sa.select(Trial.job_id)
-            .join(JobSubmission, JobSubmission.job_id == Trial.job_id)
-            .where(
-                Trial.job_id == sa.any_(uuid_array(source_job_ids)),
-                sa.not_(sa.func.coalesce(after_trial, sa.false())),
-            )
-            .distinct()
-        )
-    )
+    sources = {row.source.job_id: row.source for row in rows}
+    retained_trial_jobs = {
+        trial.job_id
+        for trial in await _retained_trials(session, tuple(sources))
+        if trial.blocks_retry(sources[trial.job_id])
+    }
     rows_by_source: dict[UUID, list[AutomaticRetryCandidate]] = {}
     for row in rows:
         rows_by_source.setdefault(row.source.job_id, []).append(row)

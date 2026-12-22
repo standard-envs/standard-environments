@@ -1141,20 +1141,22 @@ is a model provider's 5xx, overload or dropped stream that ended the agent's run
 Harbor's transient API error types (`run-outcome-classification.md`). Rate limits stay out,
 since in production they were mostly quotas that reset hours later.
 
-- **A run that kept a trial is retried automatically only past a failure that clears by
-  itself.** `schedule_automatic_run_group_retries` refuses a source job that kept any
-  trial (`replacement_refused`, "automatic retry requires a source with no retained
-  trials"), because a packed job's kept trial may be another slot's success (388 of 6,422
-  GCP Batch jobs in Oct-Nov 2026 backed more than one slot). A row with `after_trial`
-  lifts that for a job that ever ran for one slot only, whose kept trial is the failed
-  attempt itself; only `provider_unavailable` carries it (principal, 2026-11-11: a failure
-  a rerun would repeat, such as a quota, spent credit or an expired sign-in, stays on the
-  Retry failed button for after it is fixed). xAI's 525 on 2026-11-09 ended four one-slot
-  runs that had each kept a trial, so without this they never retried. The kept trial stays
-  in the slot's lineage, and the replacement spends from the group's retry budget like any
-  automatic retry. This applies to every lane. A single-step Docker run never reaches
-  `provider_unavailable`, because Docker classifies no agent record, but a multi-step Docker run
-  does through its steps (`classify_step_failures`), and then retries like any other.
+- **A saved trial can contain work worth keeping.** A packed job may contain another
+  slot's success (388 of 6,422 GCP Batch jobs in Oct-Nov 2026 backed multiple slots).
+  `schedule_automatic_run_group_retries` keeps the original trial and refuses automatic
+  replacement unless the source backed exactly one execution and a retry rule applies.
+  A replacement preserves the original trial in the slot's history. Retry count, spending
+  limits, cancellation and credential checks apply across lanes.
+  - The `after_trial` rule covers `provider_unavailable`. An xAI 525 on 2026-11-09
+    left four one-slot runs with trials that would otherwise have stopped. A single-step
+    Docker run classifies no agent record. A multi-step Docker run can match this rule
+    through `classify_step_failures`. Quota, credit and sign-in failures stay manual.
+  - The `empty_setup_exception` rule covers an agent-stage `task_image_build_setup_failed`
+    with exactly one withheld `TaskImageBuildSetupError`. Environment setup must have
+    started. Any agent setup, execution, result, step record, verifier work, reward,
+    gateway request, token usage or model cost prevents this exception. It excludes
+    grading replacements. Dockerfile failures retain their separate classification.
+    This changes new retry decisions only. Previously refused attempts stay settled.
 
 - **A decision a lock skipped is reported, never dropped.** A batch over every due source takes
   each source's run group, current-execution rows and own row with `skip_locked`. A source any of
