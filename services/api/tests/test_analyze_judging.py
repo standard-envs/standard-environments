@@ -25,6 +25,8 @@ from ge_core.ports.identity import Principal
 from ge_core.reward_map import DEFAULT_ROW, RewardMapRow
 
 HAIKU, LUNA, OPUS = "claude-code claude-haiku-5-5", "codex gpt-6-luna", "claude-code o"
+#: The names `board_judging` counts those two judges under.
+COUNTED_HAIKU, COUNTED_LUNA = "anthropic/claude-haiku-5-5", "openai/gpt-6-luna"
 
 
 def test_a_judge_is_named_by_its_jobs_selectors():
@@ -203,17 +205,14 @@ def test_named_judge_label_excludes_deterministic_and_unnamed_cli_judges():
     )
     assert (
         named_judge_label(JudgeSelectorsRead(backend="codex", model="gpt-6-luna"))
-        == LUNA
+        == COUNTED_LUNA
     )
     byok = JudgeSelectorsRead(
         backend="openai/byok/anthropic/claude-haiku-5-5",
         model="task_default",
         effort="medium",
     )
-    assert (
-        named_judge_label(byok)
-        == "openai/byok/anthropic/claude-haiku-5-5 task_default medium"
-    )
+    assert named_judge_label(byok) == f"{COUNTED_HAIKU} medium"
 
 
 def test_reference_agreement_averages_repeat_grades_per_comparable_run():
@@ -796,9 +795,9 @@ async def test_board_judging_compiles_for_both_roles_and_resolves_legacy_lineage
     )
     out = await board_judging(session, board_id, grades)
     by_ref = {entry["reference"]: entry for entry in out["reference_agreement"]}
-    [cand] = by_ref[LUNA]["candidates"]
+    [cand] = by_ref[COUNTED_LUNA]["candidates"]
     assert cand == {
-        "judge": HAIKU,
+        "judge": COUNTED_HAIKU,
         "runs": 2,
         "reference_positive": 1,
         "reference_negative": 1,

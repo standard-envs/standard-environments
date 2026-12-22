@@ -363,7 +363,7 @@ def judge_identity(env: Mapping[str, str]) -> dict[str, str]:
     }
 
 
-def _judge_model(backend: object, model: object) -> object:
+def judge_model_identity(backend: object, model: object) -> object:
     """A judge's model as `<provider>/<slug>`: a CLI's model, or what a routed or
     saved-key selector names after its route prefix; else its backend and model."""
     provider = (
@@ -400,7 +400,7 @@ def _judge_key(judge: Mapping[str, object]) -> tuple[object, object]:
         # Runs before 2026-11-10 named no judge level; every launch since fills one.
         named = {"REWARDKIT_JUDGE": str(backend), "REWARDKIT_MODEL": model}
         effort = (with_default_judge_effort(named) or {}).get(selector, effort)
-    return _judge_model(backend, model), effort
+    return judge_model_identity(backend, model), effort
 
 
 def same_judge(env: Mapping[str, str], recorded: object) -> bool:

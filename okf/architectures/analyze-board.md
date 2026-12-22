@@ -561,7 +561,7 @@ reward, reward dimensions and verifier time come from the regrade the leaderboar
 and every other measurement (registry rows not `graded`) from the run itself
 (`root_trial_id`), as the leaderboard's usage reads it. Since 2026-11-30 (STA-110) a judge
 criterion gets no cell. `stats.regrades`
-counts the runs graded more than once, by run, not by the regrade trial; the read
+counts the runs with more than one scored grade, by run, not by the regrade trial; the read
 fills it per viewer (see below). Each mean's 95%
 interval uses scipy's t quantile (`mean_interval`); a median carries no interval.
 A pair row's `delta` is A's mean minus B's, while its wins follow the registry row's
@@ -1609,12 +1609,18 @@ The board build adds three sections to the document, and the status read adds on
   one `grade_roots` CTE between `trial_grades` and a same-statement `UNION` of candidate
   `grading_job_id` and non-null `Trial.job_id` values passed to `trial_visible_to` and
   `job_visible_to` via `candidate_job_ids` (keeping `IN` and both STA-949 laterals), while
-  admin calls keep the `grade_roots` subquery without building unused candidates. `regrades` counts every row;
-  `board_judging` uses only the rows with a
-  reward, so a null reward names no judge and adds no lookup, source, contract or count. It
-  names each grade's judge by its grading job's `REWARDKIT_JUDGE`,
-  `REWARDKIT_MODEL` and `AGY_MODEL_EFFORT` (`jobs.judge_selectors_for_jobs`); a job that names
-  no judge is labelled "no judge". It reports:
+  admin calls keep the `grade_roots` subquery without building unused candidates. `regrades` and
+  `board_judging` both use only the rows with status `scored` and a reward (`scored_grades`,
+  STA-1230; comparable grades pass the same test), so on every lane an `errored` or `missing`
+  grade, even one with a reward, counts in neither grader card, names no judge and adds no lookup,
+  source, contract or count. It reads each grade's judge from its grading job's `REWARDKIT_JUDGE`,
+  `REWARDKIT_MODEL` and effort selector (`jobs.judge_selectors_for_jobs`) and names it by model
+  and recorded effort (`counted_judge_label` over `evaluation_config.judge_model_identity`), so
+  a CLI and an API-key route of one model at one level are one judge (principal, 2026-11-28).
+  A grade with no recorded effort stays apart from one that has it, an Antigravity,
+  OpenRouter, CheaperInference or Gradiated judge keeps its own prefix, a judge the registry
+  cannot resolve keeps its selectors as its name, and a job that names no judge is labelled
+  "no judge". It reports:
   - each judge's grades and runs;
   - for each judge pair, the runs both graded (a run's grades by one judge averaged), mean
     difference, mean absolute difference, Pearson r and Spearman rho;

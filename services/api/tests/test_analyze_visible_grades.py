@@ -16,7 +16,7 @@ from ge_api.services import analyze_judging, analyze_stats
 from ge_api.services.analyze_judging import board_judging, visible_grades
 from ge_core.ports.identity import Principal, Role
 
-HAIKU, LUNA = "claude-code claude-haiku-5-5", "codex gpt-6-luna"
+HAIKU, LUNA = "anthropic/claude-haiku-5-5", "openai/gpt-6-luna"
 CONTRIBUTOR = Principal(user_id="user-contrib", role=Role.CONTRIBUTOR)
 ADMIN = Principal(user_id="user-admin", role=Role.ADMIN)
 
@@ -28,7 +28,7 @@ def _grade(run, grade_trial, job, reward, **extra: Any) -> SimpleNamespace:
         grade_trial_id=grade_trial,
         grading_job_id=job,
         reward=reward,
-        status="scored" if reward is not None else "failed",
+        status=extra.get("status", "scored" if reward is not None else "errored"),
         task_id=extra.get("task_id"),
         task_digest=None,
         task_version=extra.get("task_version", 1),
@@ -122,18 +122,18 @@ async def test_a_status_reads_the_viewers_grades_in_one_statement(
     ]
     # The placeholder check runs before the grade read, as a build can finish during it.
     assert session.sql.index("_building") < grade_read
-    assert status["regrades"] == {"regraded": 1, "graded": 2}
+    assert status["regrades"] == {"regraded": 1, "graded": 1}
     assert [(j["judge"], j["grades"]) for j in status["judging"]["judges"]] == [
         ("no judge", 2)
     ]
 
 
 @pytest.mark.asyncio
-async def test_null_rewards_count_as_grades_but_never_judge(
+async def test_a_null_reward_counts_in_neither_grader_card(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """A null reward counts toward the regrade counts and nowhere in judging: no label,
-    no selector lookup, no root source, no contract and no count."""
+    """A null reward is in no regrade count and nowhere in judging: no label, no
+    selector lookup, no root source, no contract and no count."""
     task = uuid4()
     run_a, run_b, run_c = uuid4(), uuid4(), uuid4()
     luna_a, haiku_a, agy_b, agy_c, luna_c, haiku_c = (uuid4() for _ in range(6))
@@ -196,7 +196,7 @@ async def test_null_rewards_count_as_grades_but_never_judge(
     )
     session = SimpleNamespace()
 
-    assert analyze_stats._regrades(grades) == {"regraded": 2, "graded": 3}
+    assert analyze_stats._regrades(grades) == {"regraded": 2, "graded": 2}
     out = await board_judging(session, uuid4(), grades)
 
     assert out["judges"] == [
@@ -396,3 +396,74 @@ async def test_visible_grades_admin_preserves_subquery_and_skips_candidates() ->
     assert "JOIN LATERAL (" in flat
     assert ") AS visible_trial ON true" in flat
     assert ") AS visible_job ON true" in flat
+
+
+@pytest.mark.asyncio
+async def test_both_grader_cards_count_one_judge_once_and_only_scored_grades(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One model's CLI and API-key routes are one judge (principal, 2026-11-28), and a
+    grade that gave no score (none, `errored` or `missing`) is in neither card."""
+    run, unscored, errored, missing, by_cli, by_key = (uuid4() for _ in range(6))
+    grades = [
+        _grade(run, run, by_cli, 0.4),
+        _grade(run, uuid4(), by_key, 0.6, retry_of_trial_id=run),
+        _grade(unscored, unscored, by_cli, None),
+        # A reward beside another status: one dimension errored, or none named `reward`.
+        _grade(errored, errored, by_cli, 0.9, status="errored"),
+        _grade(missing, missing, by_cli, 0.8, status="missing"),
+    ]
+    route = "openai/byok/anthropic/claude-haiku-5-5"
+    selectors = {
+        by_cli: JudgeSelectorsRead(
+            backend="claude-code", model="claude-haiku-5-5", effort="medium"
+        ),
+        by_key: JudgeSelectorsRead(backend=route, model=route, effort="medium"),
+    }
+    for name, value in (
+        ("judge_selectors_for_jobs", selectors),
+        ("_legacy_root_source_jobs", {}),
+        ("reward_rows", {}),
+        ("run_configs", {}),
+    ):
+        monkeypatch.setattr(analyze_judging, name, AsyncMock(return_value=value))
+
+    regrades = analyze_stats._regrades(grades)
+    out = await board_judging(SimpleNamespace(), uuid4(), grades)
+
+    assert regrades == {"regraded": 1, "graded": 1}
+    assert out["judges"] == [
+        {"judge": "anthropic/claude-haiku-5-5 medium", "grades": 2, "runs": 1}
+    ]
+    assert out["pairs"] == out["reference_agreement"] == []
+    assert [(r["runs"], r["grades"]) for r in out["retest"]] == [(1, 2)]
+
+
+API_HAIKU = "openai/byok/anthropic/claude-haiku-5-5"
+
+
+@pytest.mark.parametrize(
+    "backend,model,effort,counted",
+    [
+        ("claude-code", "claude-haiku-5-5", None, "anthropic/claude-haiku-5-5"),
+        (API_HAIKU, None, None, "anthropic/claude-haiku-5-5"),
+        (API_HAIKU, None, "medium", "anthropic/claude-haiku-5-5 medium"),
+        (API_HAIKU, None, "high", "anthropic/claude-haiku-5-5 high"),
+        ("codex", "gpt-6-luna", "low", "openai/gpt-6-luna low"),
+        (
+            "openai/byok/cheaperinference/gpt-5.5",
+            None,
+            "low",
+            "cheaperinference/gpt-5.5 low",
+        ),
+        ("claude-code", None, "medium", "claude-code medium"),
+        ("task_default", None, None, "task_default"),
+    ],
+)
+def test_a_judge_is_counted_by_model_and_recorded_level(
+    backend: str, model: str | None, effort: str | None, counted: str
+) -> None:
+    """No recorded level is not read as one, a reseller's judge keeps its own prefix and
+    one the registry cannot resolve keeps its selectors as its name."""
+    selectors = JudgeSelectorsRead(backend=backend, model=model, effort=effort)
+    assert analyze_judging.counted_judge_label(selectors) == counted

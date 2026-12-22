@@ -100,8 +100,13 @@ candidate with that reference on the same agent output. Use the run root
 task version and scoring contract. Retained-output references must agree with each
 other, as must local evidence digests; the two namespaces are not compared to each
 other. Distinct agent attempts, unrelated revisions and grades of unknown judge identity are not pairs. The board's `no judge` label does not identify a reference judge.
-Do not pair a judge with itself. Missing, errored or non-finite rewards do not
-supply labels. A grade that counts toward the leaderboard is not necessarily
+Do not pair a judge with itself. A judge configuration is its model and recorded
+effort, whatever route reached it (principal, 2026-11-28; STA-1230).
+`judge_model_identity` reads the provider registry to name a frozen selector's model
+as `<provider>/<slug>` without its route, so a CLI and an API-key route of one model
+at one recorded effort are not paired with each other. Antigravity, OpenRouter,
+CheaperInference and Gradiated judges keep their own prefix, so they stay apart from a direct
+route. Missing, errored or non-finite rewards do not supply labels. A grade that counts toward the leaderboard is not necessarily
 the reference grade.
 
 As in the current judging summary, average repeated usable grades of the same
