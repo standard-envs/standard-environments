@@ -206,8 +206,10 @@ the first caller that is not a shell, for each CLI in its `SHARED_SERVERS` table
 It drops every `SE_WORKFLOW_` variable if that caller has no terminal, is the shared server
 or cannot be read, and the session is then its own run in the project file's workflow. A
 seat in its own process (`codex --no-daemon`, or the team's flags) keeps them. If the caller
-cannot be read in the middle of a named session, that hook's steps can land in the project
-file's workflow.
+cannot be read in the middle of a named session (`ps` fails or takes over half a second),
+the session so far is copied into a run of its own in the project file's workflow, which
+stays open until someone ends it. The next hook whose caller can be read sends the named run
+what it missed.
 `status` and `done` run in the user's own terminal: of these, `status` reads
 only `SE_WORKFLOW_ID`, and `done` reads the ID, run and lane.
 

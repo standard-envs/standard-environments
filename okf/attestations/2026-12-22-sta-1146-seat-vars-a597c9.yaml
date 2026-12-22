@@ -26,3 +26,10 @@
   status: pass
   method: "Read trace-data.md:164-176 against _in_own_terminal in _entry.py. The rest was not read again."
   details: "ps is called by its full path."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1146-seat-vars"
+  at: "2026-12-22T18:34:01.631336Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:203-213 against _in_own_terminal and launch_hook in _entry.py and the checkpoint identity in _workflow_upload._session, and ran three hooks of one session with the second one's variables removed. The rest was not read again."
+  details: "A hook that loses its variables copies the session so far into its own run."
