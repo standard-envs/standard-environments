@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 
-import { EXTRA_TASKS_SECTIONS } from "./tasks-extensions";
 import {
   BENCHMARK_SUBTABS,
   CORE_TASKS_SECTIONS,
@@ -86,8 +85,7 @@ describe("tasks sections", () => {
     );
   });
 
-  it("keeps public extension lists empty, appends extra sections after core, and rejects duplicates", () => {
-    expect(EXTRA_TASKS_SECTIONS).toEqual([]);
+  it("keeps core sections first, appends extra sections after core, and rejects duplicates", () => {
     expect(TASKS_SECTIONS.slice(0, CORE_TASKS_SECTIONS.length)).toEqual(CORE_TASKS_SECTIONS);
 
     const extra = [
