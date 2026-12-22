@@ -13,6 +13,7 @@ import * as identityStore from "@/lib/identity-store";
 import { FakeSource, installFakeEventSource, liveWrapper, streamSubjects } from "@/lib/live-events.test-support";
 
 import { AgentTraces } from "./agent-traces";
+import { WORKFLOW_CLI_VERSION } from "./workflow-keys";
 
 vi.mock("../../../services/zero/src/schema", async () => (await import("@/lib/zero-reads.test-support")).schemaModule);
 vi.mock("../../../services/zero/src/queries", async () => (await import("@/lib/zero-reads.test-support")).queriesModule);
@@ -39,6 +40,8 @@ function renderSection() {
   return render(<AgentTraces />, { wrapper: Wrapper });
 }
 
+const originalClipboard = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+
 beforeEach(() => {
   installFakeEventSource();
   identityStore.setIdentity(identityStore.PRESETS.contributor);
@@ -46,6 +49,8 @@ beforeEach(() => {
   vi.spyOn(apiKeysApi, "fetchApiKeys").mockResolvedValue([]);
 });
 afterEach(() => {
+  if (originalClipboard) Object.defineProperty(navigator, "clipboard", originalClipboard);
+  else Reflect.deleteProperty(navigator, "clipboard");
   cleanup();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -668,7 +673,7 @@ it("creates a workflow, shows its id, one-time key, terminal commands, and Claud
 
   const prompt = within(panel).getByLabelText("Claude Code setup prompt");
   expect(Boolean(prompt.compareDocumentPosition(terminal) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
-  expect(prompt.textContent).toContain("uv tool install standardenvs");
+  expect(prompt.textContent).toContain(`uv tool install standardenvs==${WORKFLOW_CLI_VERSION}`);
   expect(prompt.textContent).toContain("claude plugin marketplace add standard-envs/live-traces");
   expect(prompt.textContent).toContain("claude plugin install live-traces");
   expect(prompt.textContent).not.toContain("/plugin");
@@ -678,6 +683,7 @@ it("creates a workflow, shows its id, one-time key, terminal commands, and Claud
 
   const closeBtn = within(panel).getByRole("button", { name: "Close" });
   expect(closeBtn).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Create workflow" })).toBeDisabled();
 
   fireEvent.click(within(panel).getByRole("button", { name: "Copy id" }));
   fireEvent.click(within(panel).getByRole("button", { name: "Copy key" }));
@@ -689,6 +695,7 @@ it("creates a workflow, shows its id, one-time key, terminal commands, and Claud
   fireEvent.click(within(panel).getByRole("button", { name: "I have copied it" }));
   expect(within(panel).queryByText(secret)).toBeNull();
   expect(closeBtn).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Create workflow" })).toBeEnabled();
 });
 
 it("lists only this workflow's live keys behind Setup and lets the owner create another", async () => {
@@ -791,4 +798,46 @@ it("lets a lab account create a workflow without calling createApiKey", async ()
   expect(within(panel).getByText(created.folder_id)).toBeVisible();
   expect(within(panel).queryByRole("button", { name: "Create key" })).toBeNull();
   expect(createKey).not.toHaveBeenCalled();
+});
+
+it("locks Setup, Close, Create workflow, and Create key while a key request is pending and preserves its secret", async () => {
+  let resolveKey!: (value: CreatedApiKey) => void;
+  const pendingKey = new Promise<CreatedApiKey>((resolve) => { resolveKey = resolve; });
+  vi.spyOn(apiKeysApi, "createApiKey").mockReturnValue(pendingKey);
+  vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([FOLDER]);
+  vi.spyOn(tracesApi, "fetchTraceFolder").mockResolvedValue(detail([]));
+
+  renderSection();
+
+  const row = await screen.findByRole("listitem", { name: "Refactors" });
+  const setupToggle = within(row).getByRole("button", { name: "Setup" });
+  fireEvent.click(setupToggle);
+
+  fireEvent.change(within(row).getByLabelText("Key name"), { target: { value: "ci-box" } });
+  const createKeyBtn = within(row).getByRole("button", { name: "Create key" });
+  fireEvent.click(createKeyBtn);
+
+  const createWorkflowBtn = screen.getByRole("button", { name: "Create workflow" });
+  await waitFor(() => expect(setupToggle).toBeDisabled());
+  expect(createWorkflowBtn).toBeDisabled();
+  expect(within(row).getByRole("button", { name: "Creating…" })).toBeDisabled();
+
+  // Attempt to collapse Setup while pending; the panel stays open and captures the secret.
+  fireEvent.click(setupToggle);
+  expect(within(row).getByRole("region", { name: "Workflow setup" })).toBeVisible();
+
+  await act(async () => {
+    resolveKey(createdKey("ge-sk-pending99.secret", { prefix: "pending99", startsWith: "ge-sk-pending99", label: "ci-box" }));
+    await pendingKey;
+  });
+
+  expect(await within(row).findByText("ge-sk-pending99.secret")).toBeVisible();
+  expect(setupToggle).toBeDisabled();
+  expect(createWorkflowBtn).toBeDisabled();
+  expect(within(row).getByRole("button", { name: "Create key" })).toBeDisabled();
+
+  fireEvent.click(within(row).getByRole("button", { name: "I have copied it" }));
+  expect(within(row).queryByText("ge-sk-pending99.secret")).toBeNull();
+  expect(setupToggle).toBeEnabled();
+  expect(createWorkflowBtn).toBeEnabled();
 });

@@ -6,8 +6,8 @@ import { useCallback, useEffect, useState, type ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Chip, type ChipProps } from "@/components/ui/chip";
-import type { ApiKey, CreatedApiKey } from "@/data/api-keys-client";
-import { useApiKeys } from "@/data/api-keys-hooks";
+import type { ApiKey } from "@/data/api-keys-client";
+import { useApiKeys, useCreateApiKey } from "@/data/api-keys-hooks";
 import { DatasetRequestError } from "@/data/dataset-client";
 import {
   fetchTraceFolder,
@@ -25,8 +25,8 @@ import { formatRelative } from "@/lib/utils";
 import { TraceDropZone } from "./trace-drop-zone";
 import {
   CreateWorkflowForm,
-  toShownWorkflowKey,
   WorkflowSetupPanel,
+  type RequestWorkflowKeyInput,
   type ShownWorkflowKey,
 } from "./workflow-keys";
 import { WorkflowRepository } from "./workflow-repository";
@@ -66,11 +66,15 @@ export function AgentTraces() {
   const key = traceKeys.folders(identity.userId);
   const folders = useQuery({ queryKey: key, queryFn: ({ signal }) => fetchTraceFolders(signal) });
   const apiKeys = useApiKeys(identity.userId);
+  const createKey = useCreateApiKey(identity.userId, apiKeys.data);
   useLiveSubjects([liveSubject.traceFolders(identity.userId)], key);
   const [createdBanner, setCreatedBanner] = useState<{ workflow: TraceFolder; keyError: string | null } | null>(null);
-  const [shownKeys, setShownKeys] = useState<Readonly<Record<string, ShownWorkflowKey>>>({});
+  const [pendingKeyWorkflowId, setPendingKeyWorkflowId] = useState<string | null>(null);
+  const [shownKey, setShownKey] = useState<ShownWorkflowKey | null>(null);
   const [openSetup, setOpenSetup] = useState<ReadonlySet<string>>(new Set());
   const [now, setNow] = useState(() => Date.now());
+  // One derived lock drives Create workflow, Close, the open Setup toggle, and Create key.
+  const keyLocked = pendingKeyWorkflowId !== null || shownKey !== null;
 
   // One wait at the nearest live key expiry, matching Settings -> API keys (Code rule 11).
   useEffect(() => {
@@ -84,23 +88,36 @@ export function AgentTraces() {
     return () => clearTimeout(timer);
   }, [apiKeys.data, now]);
 
-  /** Save a one-time secret in local state for *workflowId*. */
-  function rememberKey(workflowId: string, created: CreatedApiKey) {
-    setShownKeys((current) => ({ ...current, [workflowId]: toShownWorkflowKey(created) }));
+  /** Create a workflow key inside this mounted section so unmounting a panel cannot drop its secret. */
+  async function requestWorkflowKey({ workflowId, label, expiresInDays }: RequestWorkflowKeyInput): Promise<string | null> {
+    setPendingKeyWorkflowId(workflowId);
+    try {
+      const created = await createKey.mutateAsync({ label, expiresInDays, workflowId });
+      setShownKey({
+        workflowId,
+        key: created.key,
+        prefix: created.apiKey.prefix,
+        reachesModels: created.reachesModels,
+        gatewayBaseUrl: created.gatewayBaseUrl,
+      });
+      setCreatedBanner((current) => (current?.workflow.folder_id === workflowId ? { ...current, keyError: null } : current));
+      return null;
+    } catch (cause) {
+      return cause instanceof Error ? cause.message : "Could not create an API key for this workflow.";
+    } finally {
+      setPendingKeyWorkflowId(null);
+    }
   }
 
-  /** Clear the one-time secret for *workflowId* once the owner confirms copying it. */
-  function dismissKey(workflowId: string) {
-    setShownKeys((current) => {
-      const next = { ...current };
-      delete next[workflowId];
-      return next;
-    });
+  /** Clear the active one-time secret once the owner confirms copying it. */
+  function dismissKey() {
+    setShownKey(null);
   }
 
-  /** Toggle the inline Setup panel on an owned workflow row. */
+  /** Toggle the inline Setup panel on an owned workflow row unless a key lock holds it open. */
   function toggleSetup(workflowId: string) {
     setOpenSetup((current) => {
+      if (current.has(workflowId) && keyLocked) return current;
       const next = new Set(current);
       if (next.has(workflowId)) next.delete(workflowId); else next.add(workflowId);
       return next;
@@ -114,9 +131,9 @@ export function AgentTraces() {
         <CreateWorkflowForm
           userId={identity.userId}
           canWrite={canWrite}
-          existingKeys={apiKeys.data}
-          onCreated={(workflow, createdKey, keyError) => {
-            if (createdKey) rememberKey(workflow.folder_id, createdKey);
+          keyLocked={keyLocked}
+          onRequestKey={requestWorkflowKey}
+          onCreated={(workflow, keyError) => {
             setCreatedBanner({ workflow, keyError });
           }}
         />
@@ -125,21 +142,19 @@ export function AgentTraces() {
       {createdBanner ? (
         <div className="border-b border-border-soft px-4 pb-3 pt-1">
           <WorkflowSetupPanel
-            userId={identity.userId}
             workflow={createdBanner.workflow}
             allKeys={apiKeys.data}
             keysLoading={apiKeys.isLoading}
             keysError={apiKeys.isError}
             canWrite={canWrite}
             now={now}
-            shownKey={shownKeys[createdBanner.workflow.folder_id] ?? null}
+            keyLocked={keyLocked}
+            keyPending={pendingKeyWorkflowId === createdBanner.workflow.folder_id}
+            shownKey={shownKey?.workflowId === createdBanner.workflow.folder_id ? shownKey : null}
             keyError={createdBanner.keyError}
-            onKeyCreated={(created) => {
-              rememberKey(createdBanner.workflow.folder_id, created);
-              setCreatedBanner((current) => (current ? { ...current, keyError: null } : current));
-            }}
-            onDismissKey={() => dismissKey(createdBanner.workflow.folder_id)}
-            onClose={() => setCreatedBanner(null)}
+            onRequestKey={requestWorkflowKey}
+            onDismissKey={dismissKey}
+            onClose={() => { if (!keyLocked) setCreatedBanner(null); }}
           />
         </div>
       ) : null}
@@ -168,11 +183,13 @@ export function AgentTraces() {
               keysError={apiKeys.isError}
               canWrite={canWrite}
               now={now}
+              keyLocked={keyLocked}
+              keyPending={pendingKeyWorkflowId === folder.folder_id}
               setupOpen={openSetup.has(folder.folder_id)}
-              shownKey={shownKeys[folder.folder_id] ?? null}
+              shownKey={shownKey?.workflowId === folder.folder_id ? shownKey : null}
               onToggleSetup={() => toggleSetup(folder.folder_id)}
-              onKeyCreated={(created) => rememberKey(folder.folder_id, created)}
-              onDismissKey={() => dismissKey(folder.folder_id)}
+              onRequestKey={requestWorkflowKey}
+              onDismissKey={dismissKey}
             />
           ))}
         </ul>
@@ -190,10 +207,12 @@ function TraceFolderRow({
   keysError,
   canWrite,
   now,
+  keyLocked,
+  keyPending,
   setupOpen,
   shownKey,
   onToggleSetup,
-  onKeyCreated,
+  onRequestKey,
   onDismissKey,
 }: {
   folder: TraceFolder;
@@ -203,10 +222,12 @@ function TraceFolderRow({
   keysError: boolean;
   canWrite: boolean;
   now: number;
+  keyLocked: boolean;
+  keyPending: boolean;
   setupOpen: boolean;
   shownKey: ShownWorkflowKey | null;
   onToggleSetup: () => void;
-  onKeyCreated: (created: CreatedApiKey) => void;
+  onRequestKey: (input: RequestWorkflowKeyInput) => Promise<string | null>;
   onDismissKey: () => void;
 }) {
   const owned = folder.owner_id === userId;
@@ -228,6 +249,7 @@ function TraceFolderRow({
             type="button"
             size="sm"
             aria-expanded={setupOpen}
+            disabled={setupOpen && keyLocked}
             className="ml-auto"
             onClick={onToggleSetup}
           >
@@ -238,16 +260,17 @@ function TraceFolderRow({
       {owned && setupOpen ? (
         <div className="mb-2">
           <WorkflowSetupPanel
-            userId={userId}
             workflow={folder}
             allKeys={allKeys}
             keysLoading={keysLoading}
             keysError={keysError}
             canWrite={canWrite}
             now={now}
+            keyLocked={keyLocked}
+            keyPending={keyPending}
             shownKey={shownKey}
             keyError={null}
-            onKeyCreated={onKeyCreated}
+            onRequestKey={onRequestKey}
             onDismissKey={onDismissKey}
           />
         </div>
