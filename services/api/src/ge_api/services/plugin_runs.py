@@ -30,6 +30,7 @@ from ge_api.db.tables import (
     AnalysisSource,
     AnalysisTrial,
     CompletedRound,
+    JobSeatCredential,
     PluginRoleSettings,
     PluginRunGatewayRoute,
     PluginSettings,
@@ -76,6 +77,7 @@ from ge_api.services.credentials import (
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.jobs import (
     JobSubmissionRefused,
+    ModelAdmission,
     OwnKeyPrice,
     admit_own_key_price,
     own_key_request_cost,
@@ -99,7 +101,10 @@ from ge_core.credentials.oauth_refresh import (
     OAuthRefreshRefused,
     OAuthRefreshUnavailable,
 )
-from ge_core.harbor.provider_support import PINNED_HARNESS_PROVIDER_SUPPORT
+from ge_core.harbor.provider_support import (
+    PINNED_HARNESS_PROVIDER_SUPPORT,
+    team_cli_route,
+)
 from ge_core.models.credential import (
     RUNNABLE_HEALTH,
     CredentialKind,
@@ -129,6 +134,8 @@ from ge_core.run_plugins import (
     plugins_root,
     published_skill_files,
     role_route_id,
+    seat_model_alias,
+    seat_role,
 )
 
 #: The CLIs that can run a plugin: pinned rows that carry run instructions.
@@ -1392,6 +1399,73 @@ async def freeze_gateway_route(
         served_model=cli_model,
         protocol=protocol,
     )
+
+
+def seat_gateway_model(
+    binding: Mapping[str, Any], key: UserCredential
+) -> tuple[ModelProvider, str, GatewayProtocol]:
+    """Match a frozen team binding to the key's provider and the harness's wire."""
+    capability, route = team_cli_route(binding["harness"], key.provider, key.kind)
+    row = route.catalog_provider
+    protocol = PINNED_HARNESS_PROVIDER_SUPPORT[capability.harness].gateway_protocol
+    model = binding["model"]
+    if (
+        binding["route"] != "byok"
+        or route.mode != "byok"
+        or binding["provider"] != key.provider.value
+        or binding["kind"] != key.kind.value
+        or binding["version"] != capability.version
+        or binding["protocol"] != route.protocol
+        or protocol not in GATEWAY_PROTOCOL_DEFINITIONS
+        or row.upstream is None
+        or own_key_model(row, model) != model
+    ):
+        raise ValueError("the seat has no matching gateway route")
+    model_id = model.partition("/")[2]
+    return row, model_id, protocol
+
+
+@dataclass(frozen=True, slots=True)
+class SeatGateway:
+    """Gateway and catalog reads shared by one team submission or agent retry."""
+
+    lifecycle: GatewayRouteLifecycle | None
+    catalogs: ModelCatalogService | None
+    admission: ModelAdmission | None
+
+    async def freeze(
+        self, session: AsyncSession, seat: JobSeatCredential
+    ) -> PluginRunGatewayRoute | None:
+        """Price a BYOK seat under its own role, leaving other transports alone."""
+        binding = seat.binding
+        if not binding or binding.get("route") != "byok":
+            return None
+        if self.lifecycle is None or self.catalogs is None:
+            raise JobSubmissionRefused(_NO_GATEWAY)
+        key = await session.get(UserCredential, seat.credential_id)
+        if key is None:
+            raise JobSubmissionRefused("the seat credential no longer exists")
+        row, model_id, protocol = seat_gateway_model(binding, key)
+        price = await admit_own_key_price(
+            session,
+            self.catalogs,
+            row,
+            key,
+            model_id=model_id,
+            admission=self.admission,
+        )
+        role = seat_role(seat.seat_name)
+        return _own_key_route(
+            self.lifecycle,
+            row,
+            key,
+            price,
+            run_id=seat.job_id,
+            role=role,
+            model_id=model_id,
+            served_model=seat_model_alias(role_route_id(seat.job_id, role)),
+            protocol=protocol,
+        )
 
 
 async def freeze_judge_route(

@@ -51,6 +51,7 @@ from ge_api.services.jobs import (
     _judge_rides_platform_gateway,
     _litellm_byok_intent,
     _lock_submission_scope,
+    _own_key_routing,
     _platform_gateway_intent,
     _refuse_a_gateway_tier_without_effort,
     _refuse_a_tiered_model_without_effort,
@@ -76,6 +77,7 @@ from ge_api.services.owner_key_spend import (
     may_spend_owner_keys,
     spends_owner_keys,
 )
+from ge_api.services.plugin_runs import SeatGateway
 from ge_api.services.run_groups import PreparedRunGroup, RunGroupRefused, SelectedTask
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_api.services.task_storage import task_storage_reachable
@@ -110,7 +112,7 @@ from ge_core.harbor.provider_support import (
 )
 from ge_core.harbor.team_contract import authored_workflow
 from ge_core.models.credential import CredentialRole
-from ge_core.ports.gateway_route import GatewayProtocol
+from ge_core.ports.gateway_route import GatewayProtocol, GatewayRouteLifecycle
 from ge_core.ports.identity import Principal
 from ge_core.ports.meter import enforce_ceiling
 from ge_core.ports.runner import RunStatus
@@ -455,6 +457,17 @@ class TeamLaunch:
     registry: HarnessRegistryView
     admission: ModelAdmission
 
+    @property
+    def seat_gateway(self) -> SeatGateway:
+        """Use the launch's gateway switch and reuse its catalog listings."""
+        return SeatGateway(
+            self.services.gateway_route_lifecycle
+            if self.services.settings.cheaperinference_byok_enabled
+            else None,
+            self.catalogs,
+            self.admission,
+        )
+
     async def _own_key(self, seat: TeamTargetSeat) -> dict[CredentialRole, Any]:
         """The seat's named key, owned and live and, when Harbor knows the CLI and no
         gateway sits between, of the provider and kind it takes."""
@@ -638,18 +651,29 @@ async def add_team_rows(
     lineups: Sequence[JobTeamLineup],
     seats: Sequence[JobTeamSeat],
     grants: Mapping[tuple[UUID, str], SeatGrant],
+    gateway: SeatGateway,
+    *,
+    refusal: type[Exception] = JobSubmissionRefused,
 ) -> None:
     """Write lineups, then seats, then keys: each table refers to the one before."""
     session.add_all(lineups)
     await session.flush()
     session.add_all(seats)
     await session.flush()
-    session.add_all(
+    credentials = [
         JobSeatCredential(
             job_id=job_id, seat_name=name, credential_id=key, binding=binding
         )
         for (job_id, name), (key, binding) in grants.items()
-    )
+    ]
+    session.add_all(credentials)
+    for seat in credentials:
+        try:
+            route = await gateway.freeze(session, seat)
+        except (JobSubmissionRefused, ValueError) as exc:
+            raise refusal(f"seat {seat.seat_name!r}: {exc}") from exc
+        if route is not None:
+            session.add(route)
     await session.flush()
 
 
@@ -658,6 +682,7 @@ async def _write_team_jobs(
     slots: Sequence[
         tuple[JobSubmission, Task | DraftRunSubject, TeamTarget, dict[str, Any]]
     ],
+    gateway: SeatGateway,
 ) -> None:
     """Write each job with the lineup, seats and seat keys it runs."""
     session.add_all([job for job, *_ in slots])
@@ -686,6 +711,7 @@ async def _write_team_jobs(
             for job, _, target, _ in slots
             for name, grant in _seat_grants(target).items()
         },
+        gateway,
     )
 
 
@@ -703,6 +729,7 @@ async def add_team_jobs(
     prepared: PreparedRunGroup,
     plan: TeamPlan,
     *,
+    gateway: SeatGateway,
     n_attempts: int,
     build: Callable[[SelectedTask, TeamTarget], JobSubmission],
 ) -> list[JobSubmission]:
@@ -715,7 +742,7 @@ async def add_team_jobs(
         )
         for _ in range(n_attempts)
     ]
-    await _write_team_jobs(session, slots)
+    await _write_team_jobs(session, slots, gateway)
     return [job for job, *_ in slots]
 
 
@@ -828,6 +855,7 @@ async def submit_team_jobs(
         context.session,
         prepared,
         plan,
+        gateway=context.seat_gateway,
         n_attempts=launch.n_attempts,
         build=lambda selected, target: _team_job(
             context,
@@ -942,7 +970,7 @@ async def submit_team_job(
         estimated_usd=job.estimated_usd or 0.0,
     )
     job.organization_id = await admit_launch(session, user_id=user_id)
-    await _write_team_jobs(session, [(job, task, target, team)])
+    await _write_team_jobs(session, [(job, task, target, team)], context.seat_gateway)
     return job
 
 
@@ -1035,7 +1063,7 @@ async def require_retry_seats(
     A deleted key is only revoked, so its row still names the seat it refuses."""
     grants = await _job_seat_grants(session, source_id)
     keys = {name: key for name, (key, _) in grants.items()}
-    # A team job has no route: a gateway seat with no key of its own is on the owner's.
+    # Team seats have no shared agent route. Check owner spend for each seat.
     if not may_spend_owner_keys and any(
         seat.gateway
         and seat.seat_name not in keys
@@ -1057,6 +1085,9 @@ async def clone_team(
     job_id: UUID,
     *,
     refusal: type[Exception],
+    lifecycle: GatewayRouteLifecycle | None,
+    catalogs: ModelCatalogService | None,
+    admission: ModelAdmission | None,
 ) -> None:
     """Give a replacement its source's exact lineup, seats, seat keys and bindings."""
     lineup = await session.get(JobTeamLineup, source_id)
@@ -1084,4 +1115,8 @@ async def clone_team(
             (job_id, name): grant
             for name, grant in (await _job_seat_grants(session, source_id)).items()
         },
+        SeatGateway(
+            lifecycle if _own_key_routing(lifecycle) else None, catalogs, admission
+        ),
+        refusal=refusal,
     )

@@ -60,6 +60,17 @@ TargetKind = Literal["round", "run_group", "jobs", "comparison", "refinement", "
 DEFAULT_ROLE = "default"
 #: A job's grader, when its judge spends a saved API key on the gateway.
 JUDGE_ROLE = "judge"
+SEAT_ROLE_PREFIX = "seat/"
+
+
+def seat_role(seat_name: str) -> str:
+    """Name a job seat outside the slash-free plugin role namespace."""
+    return f"{SEAT_ROLE_PREFIX}{seat_name}"
+
+
+def seat_model_alias(route_id: UUID) -> str:
+    """The name one seat's virtual key serves for this attempt."""
+    return f"ge-seat-{route_id}"
 
 
 def role_route_id(run_id: UUID, role: str) -> UUID:

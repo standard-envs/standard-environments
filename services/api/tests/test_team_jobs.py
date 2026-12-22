@@ -6,6 +6,7 @@ import sys
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime
+from decimal import Decimal
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
@@ -38,6 +39,7 @@ from ge_api.db.tables import (
     JobSubmission,
     JobTeamLineup,
     JobTeamSeat,
+    PluginRunGatewayRoute,
     Task,
 )
 from ge_api.routers import jobs as router
@@ -58,6 +60,7 @@ from ge_core.models.task import TaskVisibility
 from ge_core.ports.gateway_route import GatewayProtocol
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.meter import SpendRefused
+from ge_core.ports.model_gateway import ModelPrice
 from ge_core.ports.runner import RunStatus
 
 ORGANIZATION = UUID(int=31)
@@ -107,6 +110,7 @@ class Launch:
         self.admission.select = AsyncMock(
             return_value={CredentialRole.JUDGE: SAVED[JUDGE_KEY]}
         )
+        self.catalogs: Any = SimpleNamespace(provider_for_harness=lambda _name: None)
         self.preflight = AsyncMock()
         self.services: Any = SimpleNamespace(
             settings=SimpleNamespace(
@@ -167,7 +171,7 @@ class Launch:
                 job_estimated_tokens_per_trial=1_000_000,
                 job_blended_usd_per_million_tokens=2.0,
             ),
-            catalogs=SimpleNamespace(provider_for_harness=lambda _name: None),  # type: ignore[arg-type]
+            catalogs=self.catalogs,
             harness_registry=MagicMock(),
             body=body,
             image_publisher=MagicMock(),
@@ -518,7 +522,7 @@ async def _retry(launch: Launch, session: RetrySession, source: JobSubmission) -
         settings=SimpleNamespace(  # type: ignore[arg-type]
             credential_model_catalogs=[], job_estimated_tokens_per_trial=1_000_000
         ),
-        catalogs=None,  # type: ignore[arg-type]
+        catalogs=launch.catalogs,
         job_id=source.job_id,
     )
 
@@ -716,9 +720,110 @@ async def test_lineups_that_differ_only_in_effort_freeze_their_own_binding(
 DEEPSEEK = "deepseek-flash"
 
 
+@pytest.fixture
+def pi_launch(monkeypatch: pytest.MonkeyPatch, launch: Launch) -> Launch:
+    """Give both Pi workers the same saved key and priced model."""
+    key = saved(WORKER_KEY, "deepseek", CredentialKind.API_KEY)
+    monkeypatch.setitem(SAVED, WORKER_KEY, key)
+    team = TEAM.replace(b"codex", b"pi").replace(b'"sol"', b'"deepseek-flash"')
+    monkeypatch.setattr(
+        team_submission,
+        "read_bundle_files",
+        AsyncMock(return_value={"task.toml": team}),
+    )
+    catalog = listing(key, {DEEPSEEK: ()})
+    price = ModelPrice(Decimal("0.000002"), Decimal("0.000004"), datetime.now(UTC))
+    priced = replace(catalog, models=(replace(catalog.models[0], price=price),))
+    monkeypatch.setattr(
+        team_submission, "credential_models_catalog", AsyncMock(return_value=priced)
+    )
+    admission = jobs_service.ModelAdmission()
+    launch.admission.own_key_listing = admission.own_key_listing
+    launch.admission.keep_own_key_listing = admission.keep_own_key_listing
+    launch.catalogs.own_key_catalog = AsyncMock(return_value=priced)
+    launch.session.get = AsyncMock(return_value=key)
+    launch.session.refresh = AsyncMock()
+    launch.services.settings.cheaperinference_byok_enabled = True
+    launch.services.gateway_route_lifecycle = SimpleNamespace(
+        gateway_id="gateway", secret_ref=lambda route_id: f"vault/{route_id}"
+    )
+    monkeypatch.setattr(jobs_service, "get_settings", lambda: launch.services.settings)
+    return launch
+
+
+async def test_shared_key_freezes_one_route_per_seat(pi_launch: Launch) -> None:
+    """Two Pi seats sharing a key need distinct served names and virtual keys."""
+    launch = pi_launch
+    job = await launch.submit(_body())
+    routes = launch.session.of(PluginRunGatewayRoute)
+    assert {route.role for route in routes} == {"seat/worker-1", "seat/worker-2"}
+    assert len(routes) == 2
+    for attr in ("route_id", "key_alias", "cli_model", "secret_ref"):
+        assert len({getattr(route, attr) for route in routes}) == 2
+    assert routes[0].deployment_alias == routes[1].deployment_alias
+    for route in routes:
+        assert route.run_id == job.job_id
+        assert route.credential_id == WORKER_KEY
+        assert route.credential_secret_ref == SAVED[WORKER_KEY].secret_ref
+        assert route.model == "deepseek/deepseek-flash"
+        assert route.protocol == "openai_compatible"
+        assert (route.input_cost_per_token, route.output_cost_per_token) == (2e-6, 4e-6)
+        assert route.token_id is route.minted_at is None
+    _replay(launch, job)
+    assert await launch.submit(_body()) is job
+    assert launch.session.rows == []
+
+
+async def test_a_retry_prices_new_seat_routes(
+    monkeypatch: pytest.MonkeyPatch, pi_launch: Launch
+) -> None:
+    """A new attempt has fresh aliases and reads the current rates."""
+    source = await pi_launch.submit(_body())
+    old = pi_launch.session.of(PluginRunGatewayRoute)
+    pi_launch.services.model_gateway = None
+    session = _retried(monkeypatch, pi_launch, source)
+    pi_launch.catalogs.own_key_catalog.return_value = listing(
+        SAVED[WORKER_KEY], {DEEPSEEK: ()}
+    )
+    replacement = await _retry(pi_launch, session, source)
+    routes = session.of(PluginRunGatewayRoute)
+    assert {r.role for r in routes} == {"seat/worker-1", "seat/worker-2"}
+    assert {r.run_id for r in routes} == {replacement.job_id}
+    assert {r.cli_model for r in routes}.isdisjoint(r.cli_model for r in old)
+    assert all(r.input_cost_per_token is None for r in routes)
+
+
+async def test_a_byok_binding_requires_enabled_routing(pi_launch: Launch) -> None:
+    """Even an authored Pi command needs its gateway."""
+    pi_launch.services.settings.cheaperinference_byok_enabled = False
+    with pytest.raises(HTTPException, match="seat 'worker-1'") as refusal:
+        await pi_launch.submit(_body())
+    assert refusal.value.status_code == 409
+    assert pi_launch.session.of(PluginRunGatewayRoute) == []
+
+
+async def test_native_and_subscription_seats_need_no_gateway(
+    monkeypatch: pytest.MonkeyPatch, launch: Launch
+) -> None:
+    """A native Codex key and a Claude sign-in get no gateway rows."""
+    monkeypatch.setitem(
+        SAVED, WORKER_KEY, saved(WORKER_KEY, "openai", CredentialKind.API_KEY)
+    )
+    await launch.submit(_body())
+    assert _bindings(launch.session)["worker-1"]["route"] == "native"
+    assert launch.session.of(PluginRunGatewayRoute) == []
+
+
 @pytest.mark.parametrize(
     "cli, provider, kind, model, expected",
     [
+        (
+            "agy",
+            "google",
+            CredentialKind.API_KEY,
+            "gemini-2.5-pro",
+            ("gemini", "gemini"),
+        ),
         (
             "pi",
             "deepseek",
@@ -755,7 +860,10 @@ async def test_a_key_kind_picks_its_own_route(
     key = saved(SPARE_KEY, provider, kind)
     read: Any = AsyncMock(return_value=listing(key, {model: ()}))
     monkeypatch.setattr(team_submission, "credential_models_catalog", read)
-    seat: Any = SimpleNamespace(cli=cli, model=model, reasoning=None, is_scripted=False)
+    requested = f"gemini-api://{model}" if cli == "agy" else model
+    seat: Any = SimpleNamespace(
+        cli=cli, model=requested, reasoning=None, is_scripted=False
+    )
     catalogs: Any = object()
     binding = await team_submission._seat_binding(
         AsyncMock(), catalogs, seat, key, versions={}
@@ -763,6 +871,15 @@ async def test_a_key_kind_picks_its_own_route(
     assert binding is not None
     assert (binding["route"], binding["protocol"]) == expected
     assert read.await_args.args[1:] == (catalogs, key)
+    if expected[0] != "byok":
+        grant = JobSeatCredential(
+            job_id=UUID(int=91),
+            seat_name="worker",
+            credential_id=SPARE_KEY,
+            binding=binding,
+        )
+        gateway = team_submission.SeatGateway(None, None, None)
+        assert await gateway.freeze(AsyncMock(), grant) is None
 
 
 @pytest.mark.parametrize(

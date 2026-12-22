@@ -28,6 +28,7 @@ from ge_api.db.tables import (
     AnalysisRolePick,
     AnalysisSource,
     DeletedAnalysisRun,
+    JobSeatCredential,
     PluginRunGatewayRoute,
     UserCredential,
 )
@@ -48,6 +49,7 @@ from ge_api.services.api_proxy import (
     gateway_provider,
     proxy_address,
     proxy_key,
+    upstream_name,
 )
 from ge_api.services.credentials import (
     REFRESHABLE,
@@ -73,9 +75,11 @@ from ge_api.services.plugin_runs import (
     parties_active,
     queued_run_refusal,
     route_price,
+    seat_gateway_model,
 )
 from ge_api.services.skill_refinement import announce_run, collect_run
 from ge_cli_core.models.credential import GATEWAY_KINDS
+from ge_cli_core.models.model_shapes import login_deployment_alias
 from ge_cli_core.scrubber import scrub
 from ge_core.adapters.cloud_run_jobs import (
     ExecutionListing,
@@ -119,6 +123,9 @@ from ge_core.run_plugins import (
     plugin,
     plugin_run_workflow_id,
     plugins_root,
+    role_route_id,
+    seat_model_alias,
+    seat_role,
 )
 from ge_core.storage_stream import CorruptObject
 from ge_worker.activity_heartbeat import heartbeating
@@ -928,19 +935,74 @@ class PluginRunActivities:
         ]
 
 
+def _check_seat_route(
+    lifecycle: GatewayRouteLifecycle,
+    seat: JobSeatCredential,
+    route: PluginRunGatewayRoute,
+    credential: UserCredential,
+) -> None:
+    """Check the immutable seat, model and gateway identities before touching a key."""
+    role = seat_role(seat.seat_name)
+    route_id = role_route_id(seat.job_id, role)
+    binding = seat.binding
+    assert binding is not None
+    try:
+        row, model_id, protocol = seat_gateway_model(binding, credential)
+    except ValueError as exc:
+        raise PluginRunUnavailable(str(exc)) from exc
+    upstream = upstream_name(row, model_id)
+    if (
+        route.run_id != seat.job_id
+        or route.role != role
+        or route.route_id != route_id
+        or route.key_alias != f"ge-job-{route_id}"
+        or route.secret_ref != lifecycle.secret_ref(route_id)
+        or route.credential_id != seat.credential_id
+        or route.provider != credential.provider
+        or route.model != binding["model"]
+        or route.cli_model != seat_model_alias(route_id)
+        or route.protocol != protocol.value
+        or route.upstream_model != upstream
+        or route.deployment_alias
+        != login_deployment_alias(seat.credential_id, upstream)
+        or route.ended_at is not None
+        or route.released_at is not None
+    ):
+        raise PluginRunUnavailable(
+            "the seat's gateway route no longer matches its binding"
+        )
+    if (route.token_id is not None or route.minted_at is not None) and (
+        route.token_id is None or not _key_is_live(route)
+    ):
+        raise PluginRunUnavailable("the seat's recorded gateway key is not live")
+
+
+async def release_new_seat_key(
+    lifecycle: GatewayRouteLifecycle, key: GatewayRoute
+) -> None:
+    """Try to revoke a new seat key without hiding the launch failure."""
+    try:
+        await lifecycle.release(key)
+    except Exception:  # noqa: BLE001 -- attempt every remaining revoke
+        logger.warning("failed to revoke new seat route %s", key.job_id)
+
+
 async def activate_gateway(
     deps: PluginRunDeps | GatewayActivation,
     session: AsyncSession,
     route: PluginRunGatewayRoute,
     *,
     payer: str,
+    seat: JobSeatCredential | None = None,
 ) -> GatewayRuntime:
-    """Write the payer's login entry if its key or price moved, then mint the run's
-    key, which serves only the route's model and revokes the route's previous key."""
+    """Adopt a live seat key or mint a model-scoped key. A plugin, chat or judge
+    activation replaces its previous key."""
     lifecycle = deps.gateway
     if lifecycle is None:
         raise PluginRunUnavailable("the run's gateway is not reachable from here")
     if route.gateway_id != lifecycle.gateway_id:
+        if seat is not None:
+            raise PluginRunUnavailable("the seat was frozen on another gateway")
         if _key_is_live(route):
             raise PluginRunUnavailable("the run's key is still live on another gateway")
         # No live key holds the route to its old gateway (a cutover since it was
@@ -956,7 +1018,9 @@ async def activate_gateway(
     )
     if credential is None:
         raise PluginRunUnavailable("The saved credential is unavailable")
-    if replaced:
+    if seat is not None:
+        _check_seat_route(lifecycle, seat, route, credential)
+    elif replaced:
         await _reprice(deps, session, route)
     # Review (PR 1614), edge case: this locks the credential after the run's row, the
     # order jobs' `_gateway_runtime` uses; a revoke racing it is one deadlock Postgres
@@ -968,6 +1032,8 @@ async def activate_gateway(
         user_id=payer,
         admitted_secret_ref=route.credential_secret_ref,
     )
+    if seat is not None and route.token_id is not None:
+        return await lifecycle.runtime(plugin_gateway_route(route))
     await ensure_login_model(
         session,
         lifecycle,
@@ -993,7 +1059,10 @@ async def activate_gateway(
     except BaseException:
         # The row rolls back to the last generation's release, so nothing else would
         # revoke this key: revoke it here before the failure propagates.
-        await lifecycle.release(activated)
+        if seat is None:
+            await lifecycle.release(activated)
+        else:
+            await release_new_seat_key(lifecycle, activated)
         raise
     # Review (PR 1614), shown not to occur: `credentials migrate-store` runs with the
     # API and worker stopped (main-vm.md cutover steps 2-3), so no activation can

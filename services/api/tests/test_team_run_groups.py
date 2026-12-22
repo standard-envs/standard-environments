@@ -3,18 +3,20 @@
 from __future__ import annotations
 
 import json
+import sys
 from collections import Counter
 from collections.abc import Sequence
 from datetime import UTC, datetime
 from decimal import Decimal
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 from unittest.mock import AsyncMock, MagicMock
 from uuid import UUID, uuid4
 
 import pytest
 from fastapi import HTTPException
 from pydantic import ValidationError
+from sqlalchemy.ext.asyncio import AsyncSession
 from test_run_group_skill_overlay_visibility import _patch_calc_helpers, _Result
 
 from ge_api.db.tables import (
@@ -24,6 +26,7 @@ from ge_api.db.tables import (
     JobSubmission,
     JobTeamLineup,
     JobTeamSeat,
+    PluginRunGatewayRoute,
     UserCredential,
 )
 from ge_api.db.tables.run_groups import (
@@ -106,6 +109,7 @@ class Recorder:
         """Start with no rows and no stored credentials or images."""
         self.rows: list[Any] = []
         self.flush = AsyncMock()
+        self.refresh = AsyncMock()
         self.scalars = AsyncMock(return_value=[])
         empty = MagicMock()
         empty.tuples.return_value.all.return_value = []
@@ -269,10 +273,14 @@ async def _launch(
     targets, teams = team_submission.plan_lineups(TEAM, body.run, {})
     if context is not None:
         targets = await context.admit(body.run, targets)
+    db = cast(AsyncSession, session)
     jobs = await team_submission.add_team_jobs(
-        session,
+        db,
         prepared,
         team_submission.TeamPlan(targets, {TASK_ID: teams}),
+        gateway=context.seat_gateway
+        if context
+        else team_submission.SeatGateway(None, None, None),
         n_attempts=body.run.n_attempts,
         build=lambda selected, target: JobSubmission(
             job_id=uuid4(),
@@ -295,7 +303,7 @@ async def _launch(
         for key in (LEAD_KEY, WORKER_KEY, SPARE_KEY, JUDGE_KEY)
     ]
     group = await finalize_run_group(
-        session, ALICE, body, prepared, jobs, team_targets=targets
+        db, ALICE, body, prepared, jobs, team_targets=targets
     )
     return group, jobs
 
@@ -786,6 +794,7 @@ async def _retry(
     slot: Any,
     *,
     operator: bool,
+    context: Any = None,
     **patch: Any,
 ) -> RetrySession:
     """Replace *slot*'s failed first job, automatically or as an operator."""
@@ -840,6 +849,10 @@ async def _retry(
         ),
         now=now,
         operator_request_id=uuid4() if operator else None,
+        gateway_route_lifecycle=context.services.gateway_route_lifecycle
+        if context
+        else None,
+        catalogs=context.catalogs if context else None,
         acquire_idempotency_lock=False,
     )
     return session
@@ -939,6 +952,64 @@ async def test_a_group_retry_checks_its_judge_again(
         await _retry(monkeypatch, grid, slot, operator=False)
 
 
+async def test_group_jobs_and_retries_keep_separate_byok_routes(
+    monkeypatch: pytest.MonkeyPatch, listed: Any
+) -> None:
+    """Same-model Antigravity seats spend separate keys in every group attempt."""
+    context = _keyed(monkeypatch)
+    monkeypatch.setattr(
+        sys.modules[__name__],
+        "TEAM",
+        TEAM.replace(b"codex", b"agy").replace(b'"sol"', b'"gpt-5"'),
+    )
+    for key in (WORKER_KEY, SPARE_KEY):
+        monkeypatch.setitem(SAVED, key, saved(key, "openai", CredentialKind.API_KEY))
+    context.services.settings.cheaperinference_byok_enabled = True
+    context.services.gateway_route_lifecycle = SimpleNamespace(
+        gateway_id="gateway", secret_ref=lambda route_id: f"vault/{route_id}"
+    )
+    monkeypatch.setattr(jobs_service, "get_settings", lambda: context.services.settings)
+    monkeypatch.setattr(
+        team_submission,
+        "credential_models_catalog",
+        AsyncMock(side_effect=lambda _s, _c, key: listing(key, {"gpt-5": ()})),
+    )
+    context.catalogs.own_key_catalog = AsyncMock(
+        side_effect=lambda _, *, credential, **kw: listing(
+            SAVED[credential.credential_id], {"gpt-5": ()}
+        )
+    )
+    admission = jobs_service.ModelAdmission()
+    context.admission.own_key_listing = admission.own_key_listing
+    context.admission.keep_own_key_listing = admission.keep_own_key_listing
+    session = context.session
+    session.get = AsyncMock(side_effect=lambda _, key: SAVED[key])
+    body = _body(
+        {"authored": True},
+        n_attempts=2,
+        profile_credentials={
+            "lead": str(LEAD_KEY),
+            "worker-1": str(WORKER_KEY),
+            "worker-2": str(SPARE_KEY),
+        },
+    )
+    group, jobs = await _launch(session, body, context)
+    slot = session.of(RunGroupAttemptSlot)[0]
+    retry = await _retry(
+        monkeypatch, (session, group, jobs), slot, operator=False, context=context
+    )
+    routes = session.of(PluginRunGatewayRoute) + retry.of(PluginRunGatewayRoute)
+    assert len({r.route_id for r in routes}) == len(routes) == 6
+    for job in [*jobs, *retry.of(JobSubmission)]:
+        pair = [r for r in routes if r.run_id == job.job_id]
+        assert {r.role: r.credential_id for r in pair} == {
+            "seat/worker-1": WORKER_KEY,
+            "seat/worker-2": SPARE_KEY,
+        }
+        assert {r.model for r in pair} == {"openai/gpt-5"}
+        assert len({r.deployment_alias for r in pair}) == 2
+
+
 async def test_a_group_regrade_needs_only_the_judges_key(
     monkeypatch: pytest.MonkeyPatch, grid: Any
 ) -> None:
@@ -968,6 +1039,7 @@ async def test_a_group_regrade_needs_only_the_judges_key(
         (CredentialRole.JUDGE, JUDGE_KEY)
     ]
     assert session.of(JobSeatCredential) == session.of(JobTeamSeat) == []
+    assert session.of(PluginRunGatewayRoute) == []
 
 
 async def test_only_the_submitter_runs_a_team_with_seat_keys_again(grid: Any) -> None:
@@ -1109,6 +1181,7 @@ async def test_a_kept_command_takes_only_a_key_its_cli_can_use(
     run = _body({"authored": True}, profile_credentials=keys).run
     targets, _ = team_submission.plan_lineups(TEAM, run, {})
     await context.admit(run, targets)
+    assert usable.await_args is not None
     assert usable.await_args.kwargs == {"credential_id": LEAD_KEY, "user_id": "alice"}
     checked = context.admission.select.await_args_list  # type: ignore[attr-defined]
     assert [call.kwargs for call in checked] == 2 * [
@@ -1132,7 +1205,7 @@ async def test_a_gateway_seat_never_spends_the_owners_keys(
 ) -> None:
     """A platform-gateway seat with no key of its own is the owner's to launch."""
     context = _context()
-    context.services.gateway_route_lifecycle = lifecycle
+    monkeypatch.setattr(context.services, "gateway_route_lifecycle", lifecycle)
     intent = SimpleNamespace(
         plan=SimpleNamespace(gateway_model="openrouter/m"), deployment_alias=None
     )
