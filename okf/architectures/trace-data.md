@@ -236,8 +236,8 @@ does not end the run. Without a named run, a new lead conversation starts a new 
 Antigravity hooks keep `SE_WORKFLOW_` variables from their own terminal process, and
 ignore them for a shared server, headless process or unreadable caller. `status` still
 reads `SE_WORKFLOW_ID`; `done` reads that ID, `SE_WORKFLOW_RUN` and `SE_WORKFLOW_LANE`.
-Installed hook commands name the full path of the `se` that ran connect; reconnecting
-updates existing commands in place.
+Installed hook commands keep the Python, `se` package and user package folder used
+by connect; reconnecting updates existing commands in place.
 A switch while work is open holds that session until its own idle Stop, even
 when the Stop arrives while tracing is off. The worker saves the idle boundary,
 held state and switch count with the byte cursor, and saves off-period idle

@@ -687,17 +687,20 @@ def test_installed_hooks_use_the_connect_installation(
     monkeypatch.setenv("HOME", str(tmp_path))
     install = tmp_path / "se install"
     install.mkdir()
-    (install / "se").touch()
     monkeypatch.setattr(_workflow_cli.sys, "executable", str(install / "python"))
+    monkeypatch.setattr(_workflow_cli.sys, "argv", [str(install / "se")])
+    monkeypatch.setattr(
+        _workflow_cli.site, "getuserbase", lambda: str(install / "user")
+    )
     _, content = _workflow_cli._antigravity_add_hooks()
     hooks = json.loads(content)["standardenvs-workflow"]
-    command = f"'{install / 'se'}' workflow hook antigravity"
+    command = _workflow_cli.hook_command("antigravity")
     assert hooks["PostInvocation"][0]["command"] == command
     assert hooks["Stop"][0]["command"] == command
     assert hooks["PostToolUse"][0]["hooks"][0]["command"] == command
 
 
-def test_connect_updates_legacy_hook_in_place(
+def test_connect_updates_previous_installation_hook_in_place(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Reconnect updates existing commands while preserving the user's hooks."""
@@ -706,8 +709,14 @@ def test_connect_updates_legacy_hook_in_place(
     monkeypatch.setenv("HOME", str(tmp_path))
     install = tmp_path / "new install"
     install.mkdir()
-    (install / "se").touch()
+    monkeypatch.setattr(_workflow_cli.sys, "executable", str(tmp_path / "old/python"))
+    monkeypatch.setattr(_workflow_cli.sys, "argv", [str(tmp_path / "old/se")])
+    monkeypatch.setattr(
+        _workflow_cli.site, "getuserbase", lambda: str(install / "user")
+    )
+    previous = _workflow_cli.hook_command("antigravity")
     monkeypatch.setattr(_workflow_cli.sys, "executable", str(install / "python"))
+    monkeypatch.setattr(_workflow_cli.sys, "argv", [str(install / "se")])
     path = tmp_path / ".gemini/config/hooks.json"
     path.parent.mkdir(parents=True)
     path.write_text(
@@ -717,7 +726,7 @@ def test_connect_updates_legacy_hook_in_place(
                     "enabled": True,
                     "Stop": [
                         {"command": "user-hook"},
-                        {"command": "/old/se workflow hook antigravity"},
+                        {"command": previous},
                     ],
                 }
             }
@@ -727,5 +736,5 @@ def test_connect_updates_legacy_hook_in_place(
     hooks = json.loads(content)["standardenvs-workflow"]["Stop"]
     assert hooks == [
         {"command": "user-hook"},
-        {"command": f"'{install / 'se'}' workflow hook antigravity"},
+        {"command": _workflow_cli.hook_command("antigravity")},
     ]

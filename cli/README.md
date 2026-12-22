@@ -384,8 +384,7 @@ subagents show under the session you started. Without a named run, `/clear` star
 new run; resume continues the existing session. A Stop does not end the run: use
 `se workflow done` or **End run** on the page. If work spans a tracing switch,
 sending waits until Antigravity reports that session idle; steps already sent stay,
-and an idle stop while
-tracing is off also counts. Antigravity records without fractional timestamps
+and an idle stop while tracing is off also counts. Antigravity records without fractional timestamps
 in the same second as `connect` or `off` are not sent.
 
 Antigravity hooks use `SE_WORKFLOW_ID`, `SE_WORKFLOW_RUN`, `SE_WORKFLOW_LANE` and
@@ -393,6 +392,6 @@ Antigravity hooks use `SE_WORKFLOW_ID`, `SE_WORKFLOW_RUN`, `SE_WORKFLOW_LANE` an
 headless process or an unreadable caller ignore them, so each lead session uses the
 project file and its own run. `se workflow status` still reads `SE_WORKFLOW_ID`;
 `se workflow done` reads the ID, run and lane. Unset those overrides before checking
-or ending a run that ignored them. The installed hooks name the full path of the `se`
-that ran connect; run connect again to update them after moving installations. Anyone
-who can write to a project can change a `se` installed inside it.
+or ending a run that ignored them. The installed hooks keep the Python, the `se`
+package and the user package folder that ran connect. Run connect again after moving
+installations. Anyone who can write to a project can change a package installed inside it.
