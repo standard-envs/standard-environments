@@ -643,7 +643,7 @@ function BenchmarkDetailForDataset({
         <>
           {/* A launch captured this selection; nothing in the table moves until it lands. */}
           <fieldset disabled={launching} className="contents">
-            {/* A wide table scrolls inside this frame, so the page never scrolls sideways. */}
+            {/* A wide table scrolls inside this frame instead of widening the page. */}
             <div role="region" aria-label="Benchmark task table" tabIndex={0} className="overflow-x-auto">
               <TaskSetTable
                 rows={rows}

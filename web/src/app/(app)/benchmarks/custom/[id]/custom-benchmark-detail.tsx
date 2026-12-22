@@ -1039,7 +1039,7 @@ function MemberTable({
             </Button>
           </nav>
         </div>
-        {/* A wide table scrolls inside this frame, so the page never scrolls sideways. */}
+        {/* A wide table scrolls inside this frame instead of widening the page. */}
         <div role="region" aria-label="Benchmark task table" tabIndex={0} className="overflow-x-auto">
           <TaskSetTable
             rows={pageRows}
