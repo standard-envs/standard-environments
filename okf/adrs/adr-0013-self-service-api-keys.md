@@ -125,9 +125,12 @@ available for CLI identity lookup. This applies to existing keys as well as new 
    caller (verified under `FOR KEY SHARE`; unowned or missing ids return 404). A key maps
    to at most one workflow, set only at creation, while a workflow may have multiple keys.
    Deleting the workflow clears `api_keys.workflow_id` via `ON DELETE SET NULL` and leaves
-   the key active as an ordinary SE key. `ApiKeyRead` (`GET /settings/api-keys`) and
-   Zero's `api_keys` publication include `workflow_id`, so workflow views filter the
-   owner's live keys by `workflow_id` without a separate folder key route.
+   the key active as an ordinary SE key. `GET /settings/api-keys` returns rows selected by
+   `_live_key_at` (`services/api/src/ge_api/services/api_keys.py:93-98, 240-255`):
+   `revoked_at IS NULL` and (`expires_at IS NULL` or `expires_at > now`). Zero's
+   `apiKeys.own` query (`services/zero/src/queries.ts:809-812`, `schema.ts:90-95`)
+   includes owner rows with `workflow_id`, including revoked and expired rows, so workflow
+   views filter by `workflow_id` without a separate folder key route.
 
 ## Alternatives considered
 

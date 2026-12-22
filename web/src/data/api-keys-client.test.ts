@@ -89,6 +89,10 @@ describe("api-keys-client reaches_models", /** Check reaches_models on both key 
     const created = await createApiKey("wf-laptop", 30, workflowId);
     const listed = await fetchApiKeys();
 
+    expect(fetchMock.mock.calls.map(/** Pair the URL and method sent. */ ([url, init]) => [url, init?.method])).toEqual([
+      ["/api/ge/settings/api-keys", "POST"],
+      ["/api/ge/settings/api-keys", undefined],
+    ]);
     expect(created.apiKey.workflowId).toBe(workflowId);
     expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual({
       label: "wf-laptop",

@@ -179,9 +179,12 @@ and trace-to-skill without slowing the single-process API.
   requests, and the gateway-calls bucket expires objects after 30 days.
 - **Listing workflow keys on `GET /trace-folders/{folder_id}` or a per-folder route.**
   Rejected: folder detail is readable by sharees and API-key callers (`se traces ls`),
-  whereas ADR-0013 restricts API key listing to the owner's browser session, and the
-  owner's live `api_keys` rows (with `workflow_id`) are already replicated through Zero
-  and served by `GET /settings/api-keys`.
+  whereas ADR-0013 restricts API key listing to the owner's browser session. Zero's
+  `apiKeys.own` query (`services/zero/src/queries.ts:809-812`, `schema.ts:90-95`)
+  replicates the owner's `api_keys` rows with `workflow_id`, including revoked and expired
+  rows. `GET /settings/api-keys` returns the live subset selected by `_live_key_at`
+  (`services/api/src/ge_api/services/api_keys.py:93-98, 240-255`): `revoked_at IS NULL`
+  and (`expires_at IS NULL` or `expires_at > now`).
 
 ## Consequences
 
