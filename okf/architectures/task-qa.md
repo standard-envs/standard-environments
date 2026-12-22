@@ -636,6 +636,21 @@ An empty or over-budget group preview retains the current task and prompt choice
 so Clear followed by Apply cannot erase them while recovering from rejected staging.
 
 The evidence-choices response publishes typed group and execution schemas in OpenAPI.
+Alongside the legacy `GET /task-qa/benchmarks/{benchmark_id}/evidence-choices` endpoint
+(which keeps its `ReadBudget` limits unchanged for rolling-deploy compatibility),
+`GET /task-qa/benchmarks/{benchmark_id}/evidence-groups` (`QaEvidenceGroups`) reads
+Stage 1 comparison group metadata inside a `REPEATABLE READ READ ONLY` transaction
+snapshot started before `chat_allowed` and `load_owned` (`_read_only_task_qa_user` in
+`routers/task_qa_sessions.py`). It returns `max_selected_runs` and metadata for `all`, saved
+Standard and Legacy groups (checking `visible_run_scope` only for pinned
+`run_group_ids` and loading `read_settings` only when a legacy group exists, without
+running `benchmark_group_evidence` or `_load_executions`), and `models`
+(`default_audience` before `model_group_context` and `setup_families`). It does not
+materialize an execution inventory; for non-admin callers on private benchmarks,
+`visible_run_scope` and `read_settings` (`source_group_access`) still evaluate their
+shared group-visibility predicates (`benchmark_evaluation_access` -> `organization_group`
+-> `open_group`), which include correlated existence checks against `run_group_jobs`,
+`run_group_attempt_executions`, `job_submissions` and `trials`.
 Apply is disabled for an empty group selection; Clear run evidence restores task-only selection.
 Apply freezes the selected jobs per run and trial IDs in the conversation JSON.
 Models and tasks support independent checkbox subsets within the selected group;

@@ -427,3 +427,327 @@ def test_an_indexed_choice_uses_the_trials_digest_and_status() -> None:
     assert unindexed["task_digest"] == DIGEST
     assert unindexed["trial_id"] is None
     assert unindexed["model"] == "Unspecified model"
+
+
+async def test_load_standard_catalog_replaces_unreadable_alias_via_shared_helper(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Catalog reuses _visible_aliases: unreadable ids map, readable ids stay put."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from ge_api.services import task_qa_choices
+    from ge_core.ports.identity import Principal, Role
+
+    saved_unreadable, visible_replacement, saved_readable = uuid4(), uuid4(), uuid4()
+    g_id = uuid4()
+    stored = [
+        {
+            "group_id": str(g_id),
+            "name": "Aliased",
+            "legacy": False,
+            "task_ids": [str(saved_unreadable), str(saved_readable)],
+            "task_families": {
+                str(saved_unreadable): ["acme", "alpha"],
+                str(saved_readable): ["acme", "beta"],
+            },
+            "task_version_from": 1,
+            "task_version_to": 1,
+            "run_group_ids": None,
+            "harness_versions": {"codex": ["1.0"]},
+            "harness_models": {},
+        }
+    ]
+    benchmark = SimpleNamespace(
+        benchmark_id=uuid4(),
+        owner_id="owner-1",
+        visibility="private",
+        published_at=None,
+        archived_at=None,
+        deletion_started_at=None,
+    )
+    visible_alpha = SimpleNamespace(
+        task_id=visible_replacement, org="acme", name="alpha"
+    )
+    saved_alpha = SimpleNamespace(task_id=saved_unreadable, org="acme", name="alpha")
+    saved_beta = SimpleNamespace(task_id=saved_readable, org="acme", name="beta")
+    monkeypatch.setattr(
+        task_qa_choices,
+        "benchmark_owner",
+        lambda _b: SimpleNamespace(definitions=AsyncMock(return_value=stored)),
+    )
+    monkeypatch.setattr(
+        task_qa_choices,
+        "visible_benchmark_group_tasks",
+        AsyncMock(return_value=[visible_alpha, saved_beta]),
+    )
+    monkeypatch.setattr(
+        task_qa_choices,
+        "fetch_rows",
+        AsyncMock(return_value=[(saved_alpha, False), (saved_beta, True)]),
+    )
+    monkeypatch.setattr(
+        task_qa_choices,
+        "benchmark_member_families",
+        AsyncMock(return_value=frozenset({("acme", "alpha"), ("acme", "beta")})),
+    )
+    catalog = await task_qa_choices._load_standard_catalog(
+        AsyncMock(), Principal(user_id="admin-1", role=Role.ADMIN), benchmark
+    )
+    aliased_group, allowed = catalog.standard[str(g_id)]
+    assert aliased_group.task_ids == [visible_replacement, saved_readable]
+    assert allowed == {
+        ("acme", "alpha"): str(visible_replacement),
+        ("acme", "beta"): str(saved_readable),
+    }
+
+
+async def test_load_standard_catalog_preserves_persisted_unavailable_flag(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A stored group with unavailable=True stays unavailable even if tasks exist."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from ge_api.services import task_qa_choices
+    from ge_core.ports.identity import Principal, Role
+
+    task_id, g_id = uuid4(), uuid4()
+    stored = [
+        {
+            "group_id": str(g_id),
+            "name": "Persisted Unavailable",
+            "legacy": False,
+            "unavailable": True,
+            "task_ids": [str(task_id)],
+            "task_families": {str(task_id): ["acme", "alpha"]},
+            "task_version_from": 1,
+            "task_version_to": 1,
+            "run_group_ids": None,
+            "harness_versions": {"codex": ["1.0"]},
+            "harness_models": {},
+        }
+    ]
+    benchmark = SimpleNamespace(
+        benchmark_id=uuid4(),
+        owner_id="owner-1",
+        visibility="private",
+        published_at=None,
+        archived_at=None,
+        deletion_started_at=None,
+    )
+    task_obj = SimpleNamespace(task_id=task_id, org="acme", name="alpha")
+    monkeypatch.setattr(
+        task_qa_choices,
+        "benchmark_owner",
+        lambda _b: SimpleNamespace(definitions=AsyncMock(return_value=stored)),
+    )
+    monkeypatch.setattr(
+        task_qa_choices,
+        "visible_benchmark_group_tasks",
+        AsyncMock(return_value=[task_obj]),
+    )
+    monkeypatch.setattr(
+        task_qa_choices, "fetch_rows", AsyncMock(return_value=[(task_obj, True)])
+    )
+    monkeypatch.setattr(
+        task_qa_choices,
+        "benchmark_member_families",
+        AsyncMock(return_value=frozenset({("acme", "alpha")})),
+    )
+    catalog = await task_qa_choices._load_standard_catalog(
+        AsyncMock(), Principal(user_id="owner-1", role=Role.CONTRIBUTOR), benchmark
+    )
+    assert catalog.meta == [
+        {"id": str(g_id), "name": "Persisted Unavailable", "unavailable": True}
+    ]
+    assert str(g_id) not in catalog.standard
+
+
+async def test_load_standard_catalog_checks_pinned_runs_and_skips_unused_legacy(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Missing pinned runs mark a group unavailable; absent legacy skips settings."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from ge_api.services import task_qa_choices
+    from ge_core.ports.identity import Principal, Role
+
+    task_id, visible_run, hidden_run = uuid4(), uuid4(), uuid4()
+    g_ok, g_hidden = uuid4(), uuid4()
+    stored = [
+        {
+            "group_id": str(g_ok),
+            "name": "Visible Run",
+            "legacy": False,
+            "task_ids": [str(task_id)],
+            "task_families": {str(task_id): ["acme", "alpha"]},
+            "task_version_from": 1,
+            "task_version_to": 1,
+            "run_group_ids": [str(visible_run)],
+            "harness_versions": {"codex": ["1.0"]},
+            "harness_models": {},
+        },
+        {
+            "group_id": str(g_hidden),
+            "name": "Hidden Run",
+            "legacy": False,
+            "task_ids": [str(task_id)],
+            "task_families": {str(task_id): ["acme", "alpha"]},
+            "task_version_from": 1,
+            "task_version_to": 1,
+            "run_group_ids": [str(hidden_run)],
+            "harness_versions": {"codex": ["1.0"]},
+            "harness_models": {},
+        },
+    ]
+    benchmark = SimpleNamespace(
+        benchmark_id=uuid4(),
+        owner_id="owner-1",
+        visibility="private",
+        published_at=None,
+        archived_at=None,
+        deletion_started_at=None,
+    )
+    principal = Principal(user_id="admin-1", role=Role.ADMIN)
+    task_obj = SimpleNamespace(task_id=task_id, org="acme", name="alpha")
+    monkeypatch.setattr(
+        task_qa_choices,
+        "benchmark_owner",
+        lambda _b: SimpleNamespace(definitions=AsyncMock(return_value=stored)),
+    )
+    monkeypatch.setattr(
+        task_qa_choices,
+        "visible_benchmark_group_tasks",
+        AsyncMock(return_value=[task_obj]),
+    )
+    monkeypatch.setattr(
+        task_qa_choices, "fetch_rows", AsyncMock(return_value=[(task_obj, True)])
+    )
+    monkeypatch.setattr(
+        task_qa_choices,
+        "benchmark_member_families",
+        AsyncMock(return_value=frozenset({("acme", "alpha")})),
+    )
+    monkeypatch.setattr(
+        task_qa_choices,
+        "read_settings",
+        AsyncMock(side_effect=AssertionError("No legacy group; skip read_settings")),
+    )
+    db = AsyncMock()
+    db.scalars.return_value = [visible_run]
+    catalog = await task_qa_choices._load_standard_catalog(db, principal, benchmark)
+    assert catalog.meta == [
+        {"id": str(g_ok), "name": "Visible Run", "unavailable": False},
+        {"id": str(g_hidden), "name": "Hidden Run", "unavailable": True},
+    ]
+    assert set(catalog.standard) == {str(g_ok)}
+    assert catalog.legacy is None
+
+
+async def test_load_standard_catalog_marks_legacy_source_unavailable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An untouched benchmark's legacy group reflects read_settings source status."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from ge_api.services import task_qa_choices
+    from ge_core.ports.identity import Principal, Role
+
+    benchmark = SimpleNamespace(
+        benchmark_id=uuid4(),
+        owner_id="owner-1",
+        visibility="private",
+        published_at=None,
+        archived_at=None,
+        deletion_started_at=None,
+    )
+    monkeypatch.setattr(
+        task_qa_choices,
+        "benchmark_owner",
+        lambda _b: SimpleNamespace(definitions=AsyncMock(return_value=[])),
+    )
+    monkeypatch.setattr(
+        task_qa_choices, "visible_benchmark_group_tasks", AsyncMock(return_value=[])
+    )
+    monkeypatch.setattr(
+        task_qa_choices,
+        "benchmark_member_families",
+        AsyncMock(return_value=frozenset()),
+    )
+    monkeypatch.setattr(
+        task_qa_choices,
+        "read_settings",
+        AsyncMock(return_value=SimpleNamespace(source_unavailable=True)),
+    )
+    catalog = await task_qa_choices._load_standard_catalog(
+        AsyncMock(), Principal(user_id="owner-1", role=Role.CONTRIBUTOR), benchmark
+    )
+    assert len(catalog.meta) == 1
+    assert catalog.meta[0]["unavailable"] is True
+    assert catalog.legacy_id is None
+
+
+async def test_load_model_catalog_handles_unsaved_unavailable_and_parts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Model catalog returns None when unsaved, unavailable on error, or parts."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from ge_api.services import task_qa_choices
+    from ge_api.services.custom_benchmark_leaderboard import BenchmarkRevisionNotFound
+    from ge_core.ports.identity import Principal, Role
+
+    benchmark = SimpleNamespace(benchmark_id=uuid4(), owner_id="owner-1")
+    principal = Principal(user_id="owner-1", role=Role.CONTRIBUTOR)
+
+    monkeypatch.setattr(
+        task_qa_choices, "default_audience", AsyncMock(return_value=None)
+    )
+    assert (
+        await task_qa_choices._load_model_catalog(AsyncMock(), principal, benchmark)
+        is None
+    )
+
+    group = _group()
+    monkeypatch.setattr(
+        task_qa_choices, "default_audience", AsyncMock(return_value="custom")
+    )
+    monkeypatch.setattr(
+        task_qa_choices,
+        "model_group_context",
+        AsyncMock(return_value=SimpleNamespace(groups=[group])),
+    )
+    monkeypatch.setattr(
+        task_qa_choices,
+        "setup_families",
+        lambda _ctx: (_ for _ in ()).throw(BenchmarkRevisionNotFound("missing")),
+    )
+    unavailable = await task_qa_choices._load_model_catalog(
+        AsyncMock(), principal, benchmark
+    )
+    assert unavailable is not None
+    assert unavailable.meta == {
+        "id": "models",
+        "name": "Model groups",
+        "unavailable": True,
+    }
+
+    monkeypatch.setattr(
+        task_qa_choices,
+        "setup_families",
+        lambda _ctx: {("acme", "widget"): str(uuid4())},
+    )
+    available = await task_qa_choices._load_model_catalog(
+        AsyncMock(), principal, benchmark
+    )
+    assert available is not None
+    assert available.meta == {
+        "id": "models",
+        "name": "Model groups",
+        "unavailable": False,
+        "parts": [{"id": str(group.group_id), "name": "Luna"}],
+    }

@@ -129,6 +129,297 @@ async def test_evidence_choices_response_has_a_closed_schema():
     )
 
 
+async def test_evidence_groups_response_has_a_closed_schema():
+    """Stage 1 evidence-groups publishes closed group and part metadata schemas."""
+    from ge_api.main import create_app
+
+    groups_path = "/task-qa/benchmarks/{benchmark_id}/evidence-groups"
+    document = scoped_openapi(create_app(), groups_path)
+    schema = document["paths"][groups_path]["get"]["responses"]["200"]["content"][
+        "application/json"
+    ]["schema"]
+    assert schema == {"$ref": "#/components/schemas/QaEvidenceGroups"}
+    for name in ("QaEvidenceGroups", "QaEvidenceGroupMeta", "QaEvidencePartMeta"):
+        assert document["components"]["schemas"][name]["additionalProperties"] is False
+    group_meta = document["components"]["schemas"]["QaEvidenceGroupMeta"]
+    assert {"id", "name", "unavailable"} <= set(group_meta["required"])
+
+
+async def test_read_only_task_qa_user_opens_repeatable_snapshot_before_auth(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """Stage 1 sets REPEATABLE READ READ ONLY then delegates to _task_qa_user."""
+    from unittest.mock import AsyncMock
+
+    from ge_api.routers import task_qa_sessions
+
+    events: list[str] = []
+    db = AsyncMock()
+
+    async def fake_execute(statement):
+        """Record the transaction isolation statement order."""
+        events.append(str(statement))
+
+    async def fake_chat_allowed(_db, _plugin, _principal):
+        """Record that Task QA launch-switch auth ran inside the snapshot."""
+        events.append("chat_allowed")
+
+    db.execute.side_effect = fake_execute
+    monkeypatch.setattr(task_qa_sessions, "chat_allowed", fake_chat_allowed)
+    principal = _owner()
+    assert await task_qa_sessions._read_only_task_qa_user(principal, db) is principal
+    assert events == [
+        "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY",
+        "chat_allowed",
+    ]
+
+
+async def test_read_only_task_qa_user_propagates_launch_switch_refusal(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """A disabled or admins-only launch switch refuses evidence-groups with 403."""
+    from unittest.mock import AsyncMock
+
+    from ge_api.routers import task_qa_sessions
+
+    db = AsyncMock()
+    monkeypatch.setattr(
+        task_qa_sessions,
+        "chat_allowed",
+        AsyncMock(side_effect=HTTPException(403, "Task QA is off")),
+    )
+    with pytest.raises(HTTPException) as exc_info:
+        await task_qa_sessions._read_only_task_qa_user(_owner(), db)
+    assert exc_info.value.status_code == 403
+
+
+async def test_evidence_groups_returns_404_when_benchmark_not_owned(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """Stage 1 evidence-groups preserves 404 for ordinary non-owners."""
+    from unittest.mock import AsyncMock
+
+    from ge_api.services import task_qa_choices
+    from ge_api.services.custom_benchmarks import CustomBenchmarkNotFound
+
+    monkeypatch.setattr(
+        task_qa_choices,
+        "load_owned",
+        AsyncMock(side_effect=CustomBenchmarkNotFound("missing")),
+    )
+    other = Principal(user_id="other-user", role=Role.CONTRIBUTOR)
+    with pytest.raises(HTTPException) as exc_info:
+        await task_qa_choices.evidence_groups(AsyncMock(), other, uuid4())
+    assert exc_info.value.status_code == 404
+
+
+async def test_evidence_groups_runs_real_load_owned_owner_and_admin_predicates(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """evidence_groups runs real load_owned SQL without edit/launch widening."""
+    from datetime import UTC, datetime
+    from unittest.mock import AsyncMock
+
+    from sqlalchemy.dialects import postgresql
+
+    from ge_api.services import task_qa_choices
+
+    benchmark_id = uuid4()
+    other = Principal(user_id="other-user", role=Role.CONTRIBUTOR)
+    admin = Principal(user_id="admin-1", role=Role.ADMIN)
+
+    # 1. Non-owner contributor: real load_owned filters by owner_id and 404s on miss.
+    non_owner_db = AsyncMock()
+    non_owner_db.scalar.return_value = None
+    with pytest.raises(HTTPException) as exc_info:
+        await task_qa_choices.evidence_groups(non_owner_db, other, benchmark_id)
+    assert exc_info.value.status_code == 404
+    [stmt] = non_owner_db.scalar.await_args.args
+    compiled = stmt.compile(dialect=postgresql.dialect())
+    sql = str(compiled)
+    assert "custom_benchmarks.owner_id =" in sql
+    assert "custom_benchmark_shares" not in sql
+    assert {benchmark_id, "other-user"} <= set(compiled.params.values())
+
+    # 2. Admin on published benchmark: real load_owned omits owner_id restriction.
+    published_bench = SimpleNamespace(
+        benchmark_id=benchmark_id,
+        owner_id=OWNER,
+        visibility="public",
+        published_at=datetime(2026, 12, 1, tzinfo=UTC),
+        archived_at=None,
+        deletion_started_at=None,
+    )
+    admin_db = AsyncMock()
+    admin_db.scalar.return_value = published_bench
+    monkeypatch.setattr(
+        task_qa_choices,
+        "_load_standard_catalog",
+        AsyncMock(
+            return_value=task_qa_choices._StandardCatalog(
+                meta=[], standard={}, legacy_id=None, legacy=None
+            )
+        ),
+    )
+    monkeypatch.setattr(
+        task_qa_choices, "_load_model_catalog", AsyncMock(return_value=None)
+    )
+    result = await task_qa_choices.evidence_groups(admin_db, admin, benchmark_id)
+    assert result["groups"] == [
+        {"id": "all", "name": "All benchmark runs", "unavailable": False}
+    ]
+    [admin_stmt] = admin_db.scalar.await_args.args
+    admin_sql = str(admin_stmt.compile(dialect=postgresql.dialect()))
+    assert "custom_benchmarks.owner_id =" not in admin_sql
+    assert "custom_benchmarks.benchmark_id =" in admin_sql
+
+
+@pytest.mark.parametrize(
+    ("published", "has_models", "is_admin"),
+    [
+        (False, True, False),
+        (False, False, False),
+        (True, False, False),
+        (True, False, True),
+    ],
+    ids=[
+        "private-with-models",
+        "private-without-models",
+        "published-owner",
+        "published-admin",
+    ],
+)
+async def test_evidence_groups_assembles_catalog_with_db_boundary_mocks(
+    monkeypatch: pytest.MonkeyPatch,
+    published: bool,
+    has_models: bool,
+    is_admin: bool,
+):
+    """Stage 1 assembles Standard and optional Model groups across private/published."""
+    from datetime import UTC, datetime
+    from unittest.mock import AsyncMock
+
+    from ge_api.leaderboard_model_schemas import LeaderboardModelGroupDefinition
+    from ge_api.services import task_qa_choices
+
+    task_id, visible_run, hidden_run = uuid4(), uuid4(), uuid4()
+    g_ok, g_hidden, part_id = uuid4(), uuid4(), uuid4()
+    benchmark = SimpleNamespace(
+        benchmark_id=uuid4(),
+        owner_id=OWNER,
+        visibility="public" if published else "private",
+        published_at=datetime(2026, 12, 1, tzinfo=UTC) if published else None,
+        archived_at=None,
+        deletion_started_at=None,
+    )
+    stored = [
+        {
+            "group_id": str(g_ok),
+            "name": "Standard 1",
+            "legacy": False,
+            "task_ids": [str(task_id)],
+            "task_families": {str(task_id): ["acme", "alpha"]},
+            "task_version_from": 1,
+            "task_version_to": 1,
+            "run_group_ids": [str(visible_run)],
+            "harness_versions": {"codex": ["1.0"]},
+            "harness_models": {},
+        },
+        {
+            "group_id": str(g_hidden),
+            "name": "Hidden Run",
+            "legacy": False,
+            "task_ids": [str(task_id)],
+            "task_families": {str(task_id): ["acme", "alpha"]},
+            "task_version_from": 1,
+            "task_version_to": 1,
+            "run_group_ids": [str(hidden_run)],
+            "harness_versions": {"codex": ["1.0"]},
+            "harness_models": {},
+        },
+    ]
+    task_obj = SimpleNamespace(task_id=task_id, org="acme", name="alpha")
+    model_group = LeaderboardModelGroupDefinition(
+        group_id=part_id,
+        name="Luna High",
+        model_provider="openai",
+        model_name="gpt-6-luna",
+        reasoning_effort="high",
+        task_version_from=1,
+        task_version_to=1,
+        harness_versions={"codex": ["1.0"]},
+    )
+
+    monkeypatch.setattr(
+        task_qa_choices, "load_owned", AsyncMock(return_value=benchmark)
+    )
+    monkeypatch.setattr(
+        task_qa_choices,
+        "benchmark_owner",
+        lambda _b: SimpleNamespace(definitions=AsyncMock(return_value=stored)),
+    )
+    monkeypatch.setattr(
+        task_qa_choices,
+        "visible_benchmark_group_tasks",
+        AsyncMock(return_value=[task_obj]),
+    )
+    monkeypatch.setattr(
+        task_qa_choices, "fetch_rows", AsyncMock(return_value=[(task_obj, True)])
+    )
+    monkeypatch.setattr(
+        task_qa_choices,
+        "benchmark_member_families",
+        AsyncMock(return_value=frozenset({("acme", "alpha")})),
+    )
+    monkeypatch.setattr(
+        task_qa_choices,
+        "default_audience",
+        AsyncMock(return_value="custom" if has_models else None),
+    )
+    monkeypatch.setattr(
+        task_qa_choices,
+        "model_group_context",
+        AsyncMock(return_value=SimpleNamespace(groups=[model_group])),
+    )
+    monkeypatch.setattr(
+        task_qa_choices,
+        "setup_families",
+        lambda _ctx: {("acme", "alpha"): str(task_id)},
+    )
+    monkeypatch.setattr(
+        task_qa_choices,
+        "_load_executions",
+        AsyncMock(side_effect=AssertionError("Stage 1 must not read executions")),
+    )
+    monkeypatch.setattr(
+        task_qa_choices,
+        "read_groups",
+        AsyncMock(side_effect=AssertionError("Stage 1 must not call read_groups")),
+    )
+    db = AsyncMock()
+    db.scalars.return_value = [visible_run]
+    principal = Principal(user_id="admin-1", role=Role.ADMIN) if is_admin else _owner()
+
+    result = await task_qa_choices.evidence_groups(
+        db, principal, benchmark.benchmark_id
+    )
+    expected_groups: list[dict[str, object]] = [
+        {"id": "all", "name": "All benchmark runs", "unavailable": False},
+        {"id": str(g_ok), "name": "Standard 1", "unavailable": False},
+        {"id": str(g_hidden), "name": "Hidden Run", "unavailable": True},
+    ]
+    if has_models:
+        expected_groups.append(
+            {
+                "id": "models",
+                "name": "Model groups",
+                "unavailable": False,
+                "parts": [{"id": str(part_id), "name": "Luna High"}],
+            }
+        )
+    assert result == {"max_selected_runs": 100, "groups": expected_groups}
+
+
 def test_context_rejects_excessive_run_selection_before_reads():
     """Oversized new selections cannot begin per-run authorization or snapshots."""
     from ge_api.services.task_qa import validate_selection_capacity

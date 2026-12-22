@@ -85,6 +85,30 @@ class QaEvidenceFilter(QaModel):
     run_id: str = ""
 
 
+class QaEvidencePartMeta(QaModel):
+    """One saved model group entry inside the Model groups catalog choice."""
+
+    id: str
+    name: str
+
+
+class QaEvidenceGroupMeta(QaModel):
+    """Metadata for one selectable comparison group, without execution inventory."""
+
+    id: str
+    name: str
+    unavailable: bool
+    #: Saved model groups when `id == "models"`; None for Standard, Legacy and All.
+    parts: list[QaEvidencePartMeta] | None = None
+
+
+class QaEvidenceGroups(QaModel):
+    """Stage 1 group catalog for owner/admin benchmark Task QA evidence selection."""
+
+    max_selected_runs: int = MAX_SELECTED_RUNS
+    groups: list[QaEvidenceGroupMeta]
+
+
 class QaAnalyzeSelection(QaModel):
     """Analyze selectors are resolved against canonical graded leaderboard evidence."""
 

@@ -23957,6 +23957,68 @@
         "title": "QaEvidenceGroup",
         "type": "object"
       },
+      "QaEvidenceGroupMeta": {
+        "additionalProperties": false,
+        "description": "Metadata for one selectable comparison group, without execution inventory.",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "parts": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/QaEvidencePartMeta"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parts"
+          },
+          "unavailable": {
+            "title": "Unavailable",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "unavailable"
+        ],
+        "title": "QaEvidenceGroupMeta",
+        "type": "object"
+      },
+      "QaEvidenceGroups": {
+        "additionalProperties": false,
+        "description": "Stage 1 group catalog for owner/admin benchmark Task QA evidence selection.",
+        "properties": {
+          "groups": {
+            "items": {
+              "$ref": "#/components/schemas/QaEvidenceGroupMeta"
+            },
+            "title": "Groups",
+            "type": "array"
+          },
+          "max_selected_runs": {
+            "default": 100,
+            "title": "Max Selected Runs",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "groups"
+        ],
+        "title": "QaEvidenceGroups",
+        "type": "object"
+      },
       "QaEvidencePart": {
         "additionalProperties": false,
         "description": "One saved model group within the Model groups choice.",
@@ -23983,6 +24045,26 @@
           "choices"
         ],
         "title": "QaEvidencePart",
+        "type": "object"
+      },
+      "QaEvidencePartMeta": {
+        "additionalProperties": false,
+        "description": "One saved model group entry inside the Model groups catalog choice.",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "QaEvidencePartMeta",
         "type": "object"
       },
       "QaFeedback": {
@@ -60496,6 +60578,50 @@
           }
         },
         "summary": "Benchmark Evidence Choices",
+        "tags": [
+          "task-qa"
+        ]
+      }
+    },
+    "/task-qa/benchmarks/{benchmark_id}/evidence-groups": {
+      "get": {
+        "description": "Read selectable comparison group metadata without execution inventory.",
+        "operationId": "benchmarkEvidenceGroups",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "benchmark_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Benchmark Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/QaEvidenceGroups"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Benchmark Evidence Groups",
         "tags": [
           "task-qa"
         ]
