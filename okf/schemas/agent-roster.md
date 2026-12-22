@@ -710,6 +710,9 @@ default, the roster no longer hides the native path. Each item carries:
   An empty list keeps the option native-only. Denied names (`test_cmd`, `permission_mode`, cost limits, ...)
   never appear; a harness Harbor never pinned lists none. The web maps the
   list to `AgentRosterEntry.launchOptions` and renders one control per row.
+  Since 2026-12-22 a `plugin_picks` read adds a required `reasoning_effort` whose choices are the
+  pinned row's `[cli.run] efforts` (OpenCode only), because Harbor types that agent's effort as a
+  free string and lists no option for it (`plugin_launch_options`). The run form lists none.
 - `compaction` (2026-10-06): true when the agent's registry row states a compaction
   setting (`harness_takes_compaction`). The web maps it to `AgentRosterEntry.compaction`
   (absent when false) and shows the launch form's compaction checkbox on a card only

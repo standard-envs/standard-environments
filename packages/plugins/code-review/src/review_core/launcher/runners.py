@@ -71,7 +71,8 @@ class RunnerEntry:
     skills_copy_to: str
     permissions: Permissions
     stdin: str
-    metadata: str
+    # The reader of the CLI's session record; None on a row Open Code Review alone installs.
+    metadata: str | None
     # Variables the agent is given a secret under, each mapped to the name the secret is
     # looked up by: in the caller's environment first, then in the run's env file.
     secrets: dict[str, str]
@@ -96,12 +97,18 @@ class RunnerEntry:
     @property
     def activity(self) -> Callable[[dict[str, str]], Activity]:
         """Builds this entry's activity reader for one run's environment."""
-        return ACTIVITY_READERS[self.metadata]
+        return ACTIVITY_READERS[self._reader()]
 
     @property
     def parser(self) -> Callable[[list[dict], dict[str, str]], RunMeta | None]:
         """The metadata parser this entry names."""
-        return METADATA_PARSERS[self.metadata]
+        return METADATA_PARSERS[self._reader()]
+
+    def _reader(self) -> str:
+        """The session reader's name; a row without one cannot start a team review."""
+        if self.metadata is None:
+            raise RegistryError(f"runner {self.name!r}: no session reader, so no review runs on it")
+        return self.metadata
 
 
 def _entry(name: str, raw: dict) -> RunnerEntry:
@@ -117,7 +124,7 @@ def _entry(name: str, raw: dict) -> RunnerEntry:
     if raw.get("stdin") != "closed":
         raise RegistryError(f'runner {name!r}: stdin must be "closed"')
     metadata = raw.get("metadata")
-    if metadata not in METADATA_PARSERS:
+    if metadata is not None and metadata not in METADATA_PARSERS:
         raise RegistryError(f"runner {name!r}: unknown metadata parser {metadata!r}")
     skills = raw.get("skills") or {}
     if "copy_to" not in skills:

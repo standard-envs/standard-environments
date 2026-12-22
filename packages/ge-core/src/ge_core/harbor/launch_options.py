@@ -17,6 +17,7 @@ from ge_core.harbor.custom_agent_loader import (
     load_custom_agent_class,
 )
 from ge_core.harbor.import_environment import local_litellm_model_cost_map
+from ge_core.pinned_clis import pinned_cli
 from ge_core.ports.model_gateway import CatalogModel
 
 __all__ = [
@@ -31,6 +32,7 @@ __all__ = [
     "catalog_choices_for",
     "declared_launch_options",
     "launch_options_for",
+    "plugin_launch_options",
     "provider_row_for_harness",
     "user_facing_launch_options",
 ]
@@ -326,6 +328,18 @@ def user_facing_launch_options(
         and o.name not in owned
         and not (listed_effort and o.name == EFFORT_OPTION)
     )
+
+
+def plugin_launch_options(harness: str) -> tuple[LaunchOption, ...]:
+    """The options a plugin card offers: the harness's own, and its pinned row's levels
+    where Harbor types the effort as a free string (OpenCode's variant)."""
+    options = user_facing_launch_options(harness)
+    row = pinned_cli(harness)
+    levels = row.run.efforts if row is not None and row.run is not None else ()
+    if not levels or any(option.name == EFFORT_OPTION for option in options):
+        return options
+    effort = LaunchOption(EFFORT_OPTION, "enum", choices=levels)
+    return (*options, _own_levels_required(effort))
 
 
 def spelled_scalar(value: Any) -> Any:

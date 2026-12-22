@@ -905,7 +905,9 @@ def test_the_control_plane_image_bakes_and_checks_every_listing_clis_newest_rele
     assert f"pinned_clis.py {rows} install" in block
     assert f"pinned_clis.py {rows} check" in block and "--home-base" in block
     assert "/stage" not in block
-    assert not [row.name for row in PINNED_CLIS if row.name in block]
+    # Whole names: `pi` is also two letters of `pinned_clis`.
+    names = "|".join(re.escape(row.name) for row in PINNED_CLIS)
+    assert not re.findall(rf"(?<![A-Za-z0-9])(?:{names})(?![A-Za-z0-9])", block)
 
 
 def test_the_build_resolves_baked_rows_from_the_registries(tmp_path: Path) -> None:

@@ -115,6 +115,34 @@ async def test_the_stored_card_names_every_manifest_fact_rest_answers() -> None:
 
 
 @pytest.mark.anyio
+async def test_only_open_code_reviews_card_offers_opencode_and_pi() -> None:
+    """Its runner installs both CLIs; no other card's runs could start either."""
+    sessions, session = _sessions()
+
+    await plugin_cards.publish_plugin_cards(sessions)
+
+    written = _written(session)
+    (reviewer,) = written["open-code-review"]["card"]["roles"]
+    assert reviewer["clis"] == [
+        "codex",
+        "claude-code",
+        "antigravity-cli",
+        "opencode",
+        "pi",
+    ]
+    offering = {
+        name
+        for name, row in written.items()
+        for picks in [row["card"], *row["card"].get("roles", [])]
+        if {"opencode", "pi"} & set(picks["clis"])
+        and not (name in _SHIPPED and _SHIPPED[name].manifest.external)
+    }
+    assert offering == set()
+    (own_review,) = written["code-review"]["card"]["roles"]
+    assert not {"opencode", "pi"} & set(own_review["clis"])
+
+
+@pytest.mark.anyio
 async def test_start_publishes_the_saved_switch_over_the_default() -> None:
     """A saved switch stays on the card through a restart."""
     sessions, session = _sessions(
