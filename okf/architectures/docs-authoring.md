@@ -89,6 +89,7 @@ The Analyze guide also says which measures the Sector card's bars take as a medi
 The Analyze guide also says which failed attempts raise the agent failure rate, and that Trial outcomes splits failures into agent, grading and system (STA-1222).
 The Analyze guide also says an attempt whose agent window overlaps sibling attempts throughout can have calls left unplaced even with a session header (STA-940).
 Since STA-1231 its `analyze-outcome-p` paragraph says what a Rasch ability bar measures, and `analyze-significance-p` says a gap's interval and its detectable gap are widened to match the Holm-adjusted p.
+Its `analyze-metrics-narrow` paragraph (STA-1278) says how a chart narrower than 480 px, as on a phone, is laid out.
 Its `analyze-metrics-hidden-tasks` paragraph (STA-1039) says how a task you cannot see is named and lists when a published benchmark names an earlier version of its task instead.
 The Task format guide covers API downloads by version UUID and distinguishes errors before streaming
 from interrupted downloads. It directs clients to verify the gzip trailer before extracting (STA-775).

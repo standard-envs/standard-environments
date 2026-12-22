@@ -55,9 +55,9 @@ function useCollapsedLineup(userId: string) {
 function Info({ m, infoKey, detail }: { m: Model; infoKey: string; detail?: string }) {
   const w = whatWhy(m, infoKey), tip = useId(), note = detail ? say(m, detail) : "";
   if (!w.what && !w.why && !note) return null;
-  return <span className="group relative ml-1.5 inline-block align-middle">
+  return <span className="group relative ml-1.5 inline-block align-middle max-sm:static">
     <button type="button" aria-label={`About ${w.label}`} aria-describedby={tip} className="h-4 w-4 rounded-full border border-border text-[10px] leading-none text-muted">i</button>
-    <span id={tip} role="tooltip" className="invisible absolute left-0 top-6 z-20 w-80 rounded border border-border-soft bg-panel p-3 text-xs font-normal text-text shadow-lg group-focus-within:visible group-hover:visible">
+    <span id={tip} role="tooltip" className="invisible absolute left-0 top-6 z-20 w-80 rounded border border-border-soft bg-panel p-3 text-xs font-normal text-text shadow-lg group-focus-within:visible group-hover:visible max-sm:inset-x-0 max-sm:top-full max-sm:w-auto">
       {w.what ? <><b className="block">What it is</b><span className="mb-2 block text-muted">{w.what}</span></> : null}
       {w.why ? <><b className="block">Why it matters</b><span className={note ? "mb-2 block text-muted" : "block text-muted"}>{w.why}</span></> : null}
       {note ? <span className="block text-muted">{note}</span> : null}
@@ -147,7 +147,8 @@ function CardBody({ card, v: board, judge, hub, toggle, tau, setTau, alone = fal
   };
   /** A toggle chip's classes, pressed or not. */
   return <article className={frame}>
-    <div className="flex flex-wrap items-start justify-between gap-2">
+    {/* On a phone the (i) box spans this header, since a box hung from the (i) ends off the screen. */}
+    <div className="flex flex-wrap items-start justify-between gap-2 max-sm:relative">
       {/* A card's own (i) explains the chart; one with none explains the measure it shows. */}
       <div className="min-w-0"><h3 className="font-medium">{say(v.m, card.title)}<Info m={v.m} infoKey={card.info ?? metric} detail={detail} /></h3></div>
       <div className="flex gap-2">

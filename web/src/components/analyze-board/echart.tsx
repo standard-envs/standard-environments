@@ -5,8 +5,9 @@ import { AriaComponent, DataZoomComponent, GraphicComponent, GridComponent, Lege
 import * as echarts from "echarts/core";
 import { LabelLayout } from "echarts/features";
 import { CanvasRenderer } from "echarts/renderers";
-import { useEffect, useRef, useState } from "react";
-import type { Built } from "./chart-primitives";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useRowWidth } from "./board-bars";
+import { narrowed, type Built } from "./chart-primitives";
 
 echarts.use([BarChart, CustomChart, HeatmapChart, LineChart, PieChart, ScatterChart, AriaComponent, DataZoomComponent, GraphicComponent, GridComponent,
   LegendComponent, MarkLineComponent, TooltipComponent, VisualMapComponent, LabelLayout, CanvasRenderer]);
@@ -16,21 +17,23 @@ export type ChartHub = Set<echarts.ECharts>;
 
 interface EventParams { componentType?: string; value?: unknown; data?: unknown; seriesId?: string }
 
-/** One lazily mounted chart, redrawn when *built* changes: a click on a run group calls *onPick*, a hover highlights it by
-    *labelOf*; *highlight* and *tip* name a point of the first series to hold lit or show the hover card of, null for none. */
+/** One lazily mounted chart, redrawn when *built* or its narrow layout changes: a click on a run group calls *onPick*, a hover
+    highlights it by *labelOf*; *highlight* and *tip* name a first-series point to hold lit or show the hover card of, null for none. */
 export function EChart({ built, hub, configOf, labelOf, onPick, highlight, tip, label }: {
   built: Built; hub: ChartHub; configOf: (name: string | undefined, seriesId: string | undefined, cfg: string | undefined) => string | null;
   labelOf: (key: string) => string; onPick: (key: string) => void; highlight?: number | null; tip?: number | null; label: string;
 }) {
   const box = useRef<HTMLDivElement>(null);
+  const [frame, width] = useRowWidth();
+  const shown = useMemo(() => narrowed(built, width), [built, width]);
   const chart = useRef<echarts.ECharts | null>(null);
   // Without IntersectionObserver (tests, old browsers) every chart mounts at once.
   const [visible, setVisible] = useState(() => typeof IntersectionObserver === "undefined");
   const pick = useRef(onPick);
   const resolve = useRef(configOf);
   const named = useRef(labelOf);
-  const series = useRef(built.opt.series);
-  useEffect(() => { pick.current = onPick; resolve.current = configOf; named.current = labelOf; series.current = built.opt.series; });
+  const series = useRef(shown.opt.series);
+  useEffect(() => { pick.current = onPick; resolve.current = configOf; named.current = labelOf; series.current = shown.opt.series; });
 
   useEffect(() => {
     const el = box.current;
@@ -85,9 +88,9 @@ export function EChart({ built, hub, configOf, labelOf, onPick, highlight, tip, 
     if (!instance) return;
     instance.resize();
     // Screen readers get the chart's data under its title, or the reason it has none.
-    const aria = { enabled: true, decal: { show: false }, label: built.empty ? { enabled: true, description: `${label}. ${built.empty}` } : { enabled: true, general: { withoutTitle: `${label}. ` } } };
-    instance.setOption({ ...built.opt, aria } as echarts.EChartsCoreOption, { notMerge: true });
-  }, [built, visible, label]);
+    const aria = { enabled: true, decal: { show: false }, label: shown.empty ? { enabled: true, description: `${label}. ${shown.empty}` } : { enabled: true, general: { withoutTitle: `${label}. ` } } };
+    instance.setOption({ ...shown.opt, aria } as echarts.EChartsCoreOption, { notMerge: true });
+  }, [shown, visible, label]);
 
   // Runs after the option is set, since a new option clears ECharts' highlight, and once the lazy chart starts.
   useEffect(() => {
@@ -95,17 +98,17 @@ export function EChart({ built, hub, configOf, labelOf, onPick, highlight, tip, 
     if (!instance || highlight === undefined) return;
     instance.dispatchAction({ type: "downplay", seriesIndex: 0 });
     if (highlight !== null) instance.dispatchAction({ type: "highlight", seriesIndex: 0, dataIndex: highlight });
-  }, [highlight, built, visible]);
+  }, [highlight, shown, visible]);
 
   // The hover card a keyboard steps through, shown as a pointer would show it, after the option is set.
   useEffect(() => {
     const instance = chart.current;
     if (!instance || tip === undefined) return;
     instance.dispatchAction(tip === null ? { type: "hideTip" } : { type: "showTip", seriesIndex: 0, dataIndex: tip });
-  }, [tip, built, visible]);
+  }, [tip, shown, visible]);
 
   // A chart that names its width is drawn at it, not stretched, and scrolls sideways in its own frame when the card is narrower.
   // A sized chart scrolls in its own frame only when its fit says so; an unclipped frame lets its hover card show whole.
-  return <div className={built.w && (built.fit?.scrolls ?? true) ? "overflow-x-auto" : ""}>
-    <div ref={box} role="img" aria-label={label} style={{ height: built.h, width: built.w }} className={built.w ? "" : "w-full"} /></div>;
+  return <div ref={frame} className={shown.w && (shown.fit?.scrolls ?? true) ? "overflow-x-auto" : ""}>
+    <div ref={box} role="img" aria-label={label} style={{ height: shown.h, width: shown.w }} className={shown.w ? "" : "w-full"} /></div>;
 }

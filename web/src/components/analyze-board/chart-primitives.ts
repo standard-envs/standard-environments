@@ -100,6 +100,95 @@ export function fitted(labels: string[], room: number, font: string): string {
   if (pen) pen.font = `600 12px ${font}`;
   return labels.find((label) => (pen ? pen.measureText(label).width : label.length * NAME_CHAR) <= room) ?? labels.at(-1)!;
 }
+/** A chart narrower than this, in px, is laid out for a phone: a layout choice that limits no data. */
+const NARROW = 480;
+/** A narrow chart's row under a one-line name, a line of its text, and a line of its legend, in pixels. */
+const ROW = 34, ROW_LINE = 14, LEGEND_LINE = 22;
+/** The room beside a gap cell's widest line, and the matrix's name column on a narrow card, in pixels. */
+const CELL_PAD = 12, MATRIX_NAMES = 100;
+
+/** The fields of an axis and of a series that `narrowed` reads; an option holds more, which it keeps. */
+interface Axis {
+  type?: string; inverse?: boolean; position?: string; name?: string; data?: string[]; nameTextStyle?: Option;
+  axisLabel?: Option & { formatter?: (name: string) => string; rich?: Option };
+}
+interface Series { type?: string; name?: string; yAxisIndex?: number; data?: unknown[];
+  label?: { show?: boolean; position?: string; color?: string; fontFamily?: string; fontSize?: number; formatter?: (p: Option) => string } }
+/** An option's one-or-many field as a list. */
+const list = <X,>(x: unknown): X[] => (x === undefined ? [] : ([] as X[]).concat(x as X));
+
+/** How wide *text* prints in *size* px *family*, estimated where there is no canvas. */
+function wide(text: string, size: number, family = "sans-serif"): number {
+  const pen = measurePen();
+  if (pen) pen.font = `${size}px ${family}`;
+  return pen ? pen.measureText(text).width : text.length * NAME_CHAR;
+}
+
+/** A row chart redrawn with each name above its row, the figures desktop prints beside it under the name, and a full-width plot. */
+function narrowRows(built: Built, width: number, [names, right]: Axis[], x: Axis, series: Series[]): Built {
+  const labels = names.data!;
+  // A row's figures are found by its name, so where two rows share one they stay at their bars' ends.
+  const unique = new Set(labels).size === labels.length;
+  if (right && !unique) return built;
+  const ends = unique ? series.filter((s) => s.label?.show && s.label.position === "right" && s.label.formatter) : [];
+  const figures = labels.map((name, i) => right?.data![i] ?? ends.flatMap((s) => {
+    const d = s.data![i], value = d && typeof d === "object" ? (d as { value?: unknown }).value : d;
+    return value === null || value === undefined ? [] : s.label!.formatter!({ dataIndex: i, value, name }) || [];
+  }).join("  "));
+  const font = (built.opt.textStyle as { fontFamily: string }).fontFamily;
+  const { color, fontFamily, fontSize } = (right?.axisLabel ?? ends[0]?.label ?? {}) as { color?: string; fontFamily?: string; fontSize?: number };
+  // A figure wider than the card breaks at its gaps, since a label cuts what does not fit and a count must not be cut.
+  const at = new Map(labels.map((name, i) => [name, figures[i] ? figures[i].split(wide(figures[i], fontSize ?? 11, fontFamily) > width - 24 ? / {2,}/ : "\n") : []]));
+  const lines = 1 + Math.max(0, ...[...at.values()].map((under) => under.length)), row = ROW + (lines - 1) * ROW_LINE;
+  // A legend that wraps takes a line from the top margin for each extra line.
+  const legend = built.opt.legend as { data?: string[] } | undefined;
+  let used = 0, wraps = 0;
+  for (const name of legend ? legend.data ?? series.flatMap((s) => s.name ?? []) : []) {
+    const item = 25 + wide(name, 12, font);
+    if (used && used + item > width - 10) { wraps += 1; used = 0; }
+    used += item;
+  }
+  const grid = built.opt.grid as { top: number; bottom: number; right: number };
+  const zoom = list<{ startValue: number; endValue: number }>(built.opt.dataZoom)[0];
+  const titled = x.name ? Math.ceil(wide(x.name, 11.5, font) / (width - 24)) - 1 : 0;
+  // The top margin grows by the part of the first name that the first row's upper half cannot hold.
+  const top = grid.top + Math.max(0, lines * ROW_LINE + 8 - row / 2) + wraps * LEGEND_LINE, bottom = grid.bottom + titled * ROW_LINE;
+  const own = names.axisLabel?.formatter ?? drawnText;
+  return { ...built, h: top + bottom + 18 + (zoom ? Math.min(labels.length, zoom.endValue - zoom.startValue + 1) : labels.length) * row, opt: { ...built.opt,
+    grid: { ...grid, left: 8, right: zoom ? 28 : unique ? 12 : grid.right, top, bottom },
+    xAxis: x.name ? { ...x, nameTextStyle: { ...x.nameTextStyle, width: width - 24, overflow: "break" } } : x,
+    // Names sit inside the plot's left edge, not on the zero line a gap chart crosses.
+    yAxis: { ...names, axisLine: { show: false, onZero: false }, axisLabel: { ...names.axisLabel, inside: true, margin: 2, interval: 0, align: "left",
+      verticalAlign: "bottom", padding: [0, 0, 8, 0], lineHeight: ROW_LINE, width: width - 24, overflow: "truncate",
+      rich: { ...names.axisLabel?.rich, figure: { color, fontFamily, fontSize, align: "left" } },
+      formatter: (name: string) => [own(name), ...(unique ? at.get(name)!.map((line) => richSpan("figure", line)) : [])].join("\n") } },
+    series: series.map((s) => ({ ...s, ...(s.type === "bar" ? { barWidth: 12 } : {}), ...(ends.includes(s) ? { label: { ...s.label, show: false } } : {}) })) } };
+}
+
+/** The gap matrix with each cell as wide as the longest cell line, names wrapped and never cut; its card scrolls what does not fit. */
+function narrowMatrix(built: Built, width: number, x: Axis, y: Axis, { data, label }: Series): Built {
+  const lines = data!.flatMap((d) => label!.formatter!({ data: d }).split("\n"));
+  const cell = Math.ceil(Math.max(...lines.map((line) => wide(line, label!.fontSize!, label!.fontFamily)))) + CELL_PAD;
+  const w = MATRIX_NAMES + y.data!.length * cell + 40, wrap = { overflow: "break", interval: 0 };
+  return { ...built, h: built.h + 40, w: w > width ? w : undefined, opt: { ...built.opt,
+    grid: { ...(built.opt.grid as Option), left: 8, right: 8 },
+    xAxis: { ...x, axisLabel: { ...x.axisLabel, ...wrap, rotate: 0, width: cell - 6 } },
+    yAxis: { ...y, axisLabel: { ...y.axisLabel, ...wrap, width: MATRIX_NAMES } },
+    visualMap: { ...(built.opt.visualMap as Option), left: 8 } } };
+}
+
+/** *built* as a chart *width* px wide draws it: itself at desktop widths, unmeasured, or of a shape not named here. */
+export function narrowed(built: Built, width: number): Built {
+  if (!width || width >= NARROW) return built;
+  const [x, ...moreX] = list<Axis>(built.opt.xAxis), y = list<Axis>(built.opt.yAxis), series = list<Series>(built.opt.series);
+  const [names, right] = y;
+  if (!x || moreX.length || names?.type !== "category" || !names.inverse) return built;
+  if (x.type === "category") return y.length === 1 && series.length === 1 && series[0].type === "heatmap" ? narrowMatrix(built, width, x, names, series[0]) : built;
+  const rows = x.type === "value" && y.length <= 2 && (!right || (right.type === "category" && right.position === "right"))
+    && series.every((s) => ["bar", "scatter", "custom"].includes(s.type!) && !s.yAxisIndex);
+  return rows ? narrowRows(built, width, y, x, series) : built;
+}
+
 /** Candidate upright bar labels for *value* in *unit*, ordered from most precise to most compact. */
 export function uprightLabels(unit: string, value: number): string[] {
   const compact = () => FIGURES.map((f) => f.count.format(value));

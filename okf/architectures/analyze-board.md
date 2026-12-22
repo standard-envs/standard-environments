@@ -3004,7 +3004,7 @@ configuration's `effort_label` (the API's `effective_reasoning_effort`, null on 
 `effort` stays the request the rows match on. When a default that ran at medium and a requested
 medium would share a name, the next part is "not requested" or "requested". A board stored before
 `effort_label` reads "default effort" until the effort backfill rebuilds it. A
-chart cuts a name at 180 px and shows it whole on hover, the grader dumbbell's axis
+chart cuts a name at 180 px (a narrow row chart at its own width less 24 px, below) and shows it whole on hover, the grader dumbbell's axis
 included, and "By task" task names lie flat, cut at 88 px. Where two orgs share a task name,
 the axis prints org/name less the start every such org shares, so Writing Output Bench's
 `writing-article/wordcraft` reads `article/wordcraft` instead of every task cutting to
@@ -3130,6 +3130,17 @@ or out to the nearest ticks when fewer than two fall inside. Cost ticks are 1, 2
 ticks are 1, 2, 5, 10 and 30 of each second and minute, and 1, 2 and 5 of each power of ten of a second below 1 s and
 of an hour from 1 h (`logTicks`). This holds on Standard and Model groups, for custom benchmarks and public datasets
 alike.
+
+Since 2026-12-22 (STA-1278) a chart measured under 480 px wide is laid out for a phone. `EChart` applies
+`chart-primitives.narrowed` at its own width; at 480 px and over, before it is measured, or for a shape the rule does
+not name, the builder's option is drawn unchanged (at a 1440 px window a half card's chart is 662 px).
+A row chart (an inverse category y axis, one value x axis, and bar, scatter or custom series) stands each name above
+its row with the row's figures under it, taken from the right-hand value column or else from the bars' end labels,
+which are then hidden, so the plot spans the card. A figure wider than the card less 24 px breaks at its double
+spaces; a name wider than that is cut and shows whole on hover. Where two rows share a name no figure moves: end
+labels stay at their bars, and a chart with a right-hand column is drawn unchanged. The gap matrix makes each cell as
+wide as its longest line plus 12 px, wraps its names in a 100 px column, and scrolls sideways in its card when wider
+than it. Below 640 px a card's (i) box spans the card's header. Upright bars, rings and scatters are drawn as before.
 
 ## Rules that hide or relabel results
 
