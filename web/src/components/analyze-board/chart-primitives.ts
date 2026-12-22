@@ -286,6 +286,12 @@ export function uprightFormat(unit: string, values: number[], room: number, font
   return /** *value* in the form picked for every bar. */ (value) => uprightLabels(unit, value, places)[pick];
 }
 
+/** What the upright bars of *values* in *unit* print with room to spare. */
+export const printed = (v: View, unit: string, values: number[]): string[] => values.map(uprightFormat(unit, values, Infinity, v.T.mono));
+/** Whether the bars of *values* print two or more different values; equal values are never formatted. */
+export const tellsApart = (v: View, unit: string, values: number[]): boolean =>
+  values.some((x) => x !== values[0]) && new Set(printed(v, unit, values)).size > 1;
+
 /** The ring's largest size: a layout size that limits no data, keeping the composition card on one 1440x900 screen with the
     lineup collapsed. */
 const RING_MAX = 472;

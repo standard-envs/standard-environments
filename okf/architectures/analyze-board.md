@@ -3255,7 +3255,9 @@ search box over a task select and one upright bar per measured group in scope, i
 board stores them, the field's median and range on the task. The select lists the tasks some group in scope
 has a value for, in the table's "Where they differ most" order (`taskGaps`). The chart opens on the typical task
 (`typicalTask`, 2026-12-22, STA-1235): of the tasks the most groups in scope have a value on, the one where those values lie
-closest to each group's own stored median, relative to size (`apart`), so a costly group does not outvote cheap ones. A search
+closest to each group's own stored median, relative to size (`apart`), so a costly group does not outvote cheap ones. It looks only at
+tasks whose bars print two or more different values (`tellsApart`, 2026-12-22, STA-1302), and at every task when none does, as with one
+group: on RandomBench most groups' median is 0 skill calls, so the nearest task drew every bar at 0.00. A search
 opens on its first match, unless the task the reader picked is still listed.
 The task of largest gap, where it opened before, is an outlier by construction: on RandomBench its longest wall time bar was 172
 times the middle one, against 3.5 times on the typical task. The table still opens on that order, which its pressed button names. Coverage (`CoverBars`) is a Line τ select of every
@@ -3691,12 +3693,14 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   value. The board compares the lowest and highest trial values. Equal cell means alone
   leave the measure selectable, as does a single cell on By task. The same rule applies to a single
   model group across tasks. Since 2026-12-22 (STA-1235) Ranked, Time to first token by configuration and Failure signals
-  also leave out a measure two or more run groups have when every bar would print the same text (`alike`, on the text
+  also leave out a measure when two or more bars would be drawn and all print the same text (`alike`, on the text
   `uprightLabels` puts over a bar, in the unit the bar draws: a percent for a Failure signals fraction), as RandomBench's
-  models used, 1.000 to 1.039, prints 1.0 sixteen times. By task still offers such a measure, since single tasks can differ.
-  The card lists each omitted measure and its value under
-  "the same rounded value for every run group with a value". If all measures are omitted, the card keeps its
-  title and that list. Failure signals says how many of all run groups
+  models used, 1.000 to 1.039, prints 1.0 sixteen times. By task leaves one out when some task draws two or more bars and no
+  task's bars print two values (`alikeByTask`, STA-1302). Both rules read the run groups drawn, all of them or the lineup, so a measure can
+  leave or come back with the lineup; the picked measure is kept meanwhile (ADR-0052). One run group drawn is never alike.
+  The card lists each omitted measure and its value, for By task the lowest and highest across tasks where they differ, under
+  "no difference between the run groups drawn, once rounded". If all measures are omitted, the card keeps its
+  title and that list, and its All / Lineup switch when All would offer one. Failure signals says how many of all run groups
   record its measure. This applies to every lane alike.
 - **A recorded zero cannot sit on a log axis**, so the log frontier scatters (`cost_frontier`,
   `time_frontier`) leave a `$0` or `0 s` run group off the axis and name it under the chart in

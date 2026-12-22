@@ -7,7 +7,7 @@ import { analyzeBoardKey, boardFromParts, boardSourceKey, documentParts, fetchAn
 import { CustomBenchmarkRequestError } from "@/data/custom-benchmarks-client";
 import { DatasetRequestError } from "@/data/dataset-client";
 import { BarsRow } from "./board-bars";
-import { CARDS, flatValue, SECTORS, type Card } from "./board-cards";
+import { CARDS, SECTORS, type Card } from "./board-cards";
 import { boardRowId, buildModel, distinguish, EFFORTS, fmt, isFullRounds, modelShort, say, whatWhy, type Model } from "./board-model";
 import { PALETTE, readTheme, type Theme } from "./board-theme";
 import { ChartKey, chip, Figure, NoValue, OutsideLineup } from "./board-ui";
@@ -118,8 +118,8 @@ function CardBody({ card, v: board, judge, hub, toggle, tau, setTau, alone = fal
   const [chosen, setChosen] = useCardChoice<string | null>("metric", null);
   const [view, setView] = useCardChoice<"chart" | "table">("view", "chart");
   const tabled = !!card.table && (!card.views || view === "table");
-  const list = card.list?.(v, judge) ?? [];
-  const flat = card.flat?.(v) ?? [];
+  const list = useMemo(() => card.list?.(v, judge, scope) ?? [], [card, v, judge, scope]);
+  const flat = useMemo(() => card.flat?.(v, scope) ?? [], [card, v, scope]);
   const thin = card.thin?.(v) ?? [];
   // Review finding (PR 4034, clear a kept measure the card stops offering) does not hold: ADR-0052 keeps it while away, so a
   // same-board refresh that offers it again shows it again; the fallback writes nothing, and only a measure chip replaces it.
@@ -127,9 +127,9 @@ function CardBody({ card, v: board, judge, hub, toggle, tau, setTau, alone = fal
   const showMetrics = list.length > 1 || (card.showSingleMetric && list.length === 1);
   const state = useMemo(() => ({ scope, metric, tau }), [scope, metric, tau]);
   const detail = card.detail?.(v, metric, tau);
-  /** The note naming measures left out because every run group with a value has or rounds to one, with that value. */
-  const flatNote = flat.length ? <Listed summary={say(v.m, `${flat.length} measure${flat.length === 1 ? "" : "s"} not offered: the same rounded value for every run group with a value`)}
-    items={flat.map((k) => `${whatWhy(v.m, k).label} (${flatValue(v, k)})`)} /> : null;
+  /** The note naming measures left out because the run groups drawn do not differ on them once rounded, with their value. */
+  const flatNote = flat.length ? <Listed summary={say(v.m, `${flat.length} measure${flat.length === 1 ? "" : "s"} not offered: no difference between the run groups drawn, once rounded`)}
+    items={flat.map(([k, value]) => `${whatWhy(v.m, k).label} (${value})`)} /> : null;
   /** The note naming measures no run group covers half of its scored tasks with, each with its best count. */
   const thinNote = thin.length ? <Listed summary={`${thin.length} measure${thin.length === 1 ? "" : "s"} not offered: recorded on under half of the tasks`}
     items={thin.map(([k, count]) => `${whatWhy(v.m, k).label} (${count})`)} /> : null;
@@ -142,8 +142,13 @@ function CardBody({ card, v: board, judge, hub, toggle, tau, setTau, alone = fal
     () => card.upright!(board, { ...state, scope: "all" }, fit)), [card, board, v, state]);
   /** The card's classes: a wide card, or one with no neighbour, spans the row whether or not it draws a chart. */
   const frame = `min-w-0 space-y-2 rounded border border-border-soft bg-panel p-4 ${card.wide || alone ? "xl:col-span-2" : ""}`;
-  // The card can offer none of its measures and at least one holds one value everywhere, so it keeps its title and says why instead of drawing.
-  if (card.list && !list.length) return <article className={frame}><h3 className="font-medium">{say(v.m, card.title)}</h3>{flatNote}{thinNote}</article>;
+  const scopeSwitch = card.scope ? <div role="group" aria-label="Rows shown" className="flex gap-1">{["all", "lineup"].map((s) =>
+    <button key={s} type="button" aria-pressed={scope === s} className={chip(scope === s)} onClick={() => setScope(s)}>{s === "all" ? "All" : "Lineup"}</button>)}</div> : null;
+  // The card can offer none of its measures for the rows it draws, so it keeps its title and says why instead of drawing, with the
+  // switch where All would offer one.
+  if (card.list && !list.length) return <article className={frame}>
+    <div className="flex flex-wrap items-start justify-between gap-2"><h3 className="font-medium">{say(v.m, card.title)}</h3>
+      {card.list(card.widens ? widened(board) : board, judge).length ? scopeSwitch : null}</div>{flatNote}{thinNote}</article>;
   // Review finding (`draw` is a new closure each render) does not hold: EChart gets the props it got inline, lambdas included.
   /** A built chart, or the figure in its place, with its key and notes under it. Chart cards draw theirs through it, and `table` cards are handed it. */
   const draw = (b: Built) => b.outside && !v.lineup.length ? <OutsideLineup v={v} /> : <>
@@ -175,8 +180,7 @@ function CardBody({ card, v: board, judge, hub, toggle, tau, setTau, alone = fal
       <div className="flex gap-2">
         {card.views ? <div role="group" aria-label="View" className="flex gap-1">{(["chart", "table"] as const).map((s) =>
           <button key={s} type="button" aria-pressed={view === s} className={chip(view === s)} onClick={() => setView(s)}>{s === "chart" ? "Chart" : "Table"}</button>)}</div> : null}
-        {card.scope ? <div role="group" aria-label="Rows shown" className="flex gap-1">{["all", "lineup"].map((s) =>
-          <button key={s} type="button" aria-pressed={scope === s} className={chip(scope === s)} onClick={() => setScope(s)}>{s === "all" ? "All" : "Lineup"}</button>)}</div> : null}
+        {scopeSwitch}
       </div>
     </div>
     {showMetrics || card.taus ? <div className="flex flex-wrap gap-1.5">
