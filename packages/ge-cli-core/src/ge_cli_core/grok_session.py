@@ -296,13 +296,15 @@ def project_grok_session(
     force: bool = False,
     periods: TracingPeriods | None = None,
     previous: int | None = None,
+    carried: dict[str, Any] | None = None,
     results: Mapping[str, GrokToolResult] | None = None,
     turns: Sequence[GrokTurnEntry] = (),
     base_offset: int = 0,
 ) -> SessionPiece:
     """Project unread Grok JSONL bytes, holding only the mutable trailing assistant
     record until a later record follows with results or `stop` / `force` arrives."""
-    del subagent, previous
+    # The Grok hooks store turns and pending results separately between reads.
+    del subagent, previous, carried
     periods, joined = periods or TracingPeriods(), results or {}
     records, complete_end, has_partial = _parse_records(data, force=force)
     groups: list[_Turn] = []
