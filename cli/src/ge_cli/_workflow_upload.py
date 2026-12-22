@@ -398,6 +398,7 @@ def _cut_and_flush(
                     if isinstance(e, list) and len(e) == 3 and e[0] >= split_at
                 ]
             new_lead.save(
+                carried=lead.row.get("carried"),
                 files={lead_sid: list(lead_files[lead_sid])}
                 if lead_sid in lead_files
                 else {},

@@ -492,7 +492,7 @@ by user`, `<task-notification>`, and Codex injected context/notification blocks;
 any `parentSession` fork cutoff; Grok `role=="user"` matched against hook-saved
 `turns` with `pos` backfilled from the known transcript path when omitted).
 The new run (`<session>-2`, …) starts at `start_offset` (batch 1, step 1, 0 tokens),
-carrying session state (`saved`, `antigravity_idle`, `reset`, `interval`,
+carrying session state (`carried`, `saved`, `antigravity_idle`, `reset`, `interval`,
 `fork_cutoff`, `turns >= split_at`; Antigravity passes `tail=False` on mid-file cut).
 Sub-agents already discovered stay in `active_children` for their original run
 (receiving `prepare_read`) and stay excluded from later runs even after ending.

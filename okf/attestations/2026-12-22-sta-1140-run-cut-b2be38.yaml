@@ -40,3 +40,10 @@
   status: pass
   method: "Re-read edited trace-data.md lines 224-244 after local-review filter update against _workflow_cli.py"
   details: "Documented bash-stdout/interrupted and Codex injected non-prompt exclusions."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1140-run-cut"
+  at: "2026-12-22T19:05:56.296715Z"
+  kind: reread
+  status: pass
+  method: "Read the Codex usage and run boundary paragraphs against _cut_and_flush, Session.send, Session._advance and project_codex_session."
+  details: "The next run keeps SessionPiece.carried for Codex model and token deltas and starts its own totals at zero."

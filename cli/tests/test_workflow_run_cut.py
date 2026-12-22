@@ -103,6 +103,7 @@ def _codex_assistant(
     *,
     input_tokens: int = 6,
     output_tokens: int = 4,
+    total_tokens: int = 10,
     ts: str | None = None,
 ) -> str:
     """Build a Codex assistant reply plus its closing token_count record."""
@@ -122,10 +123,11 @@ def _codex_assistant(
         "payload": {
             "type": "token_count",
             "info": {
+                "total_token_usage": {"total_tokens": total_tokens},
                 "last_token_usage": {
                     "input_tokens": input_tokens,
                     "output_tokens": output_tokens,
-                }
+                },
             },
         },
     }
@@ -398,18 +400,26 @@ def test_done_cuts_run_and_next_prompt_starts_fresh_run(
     assert platform.runs[("default", run2)]["ended"] is True
 
 
+@pytest.mark.parametrize("interrupted", [False, True])
 def test_codex_done_cuts_run_and_next_prompt_starts_fresh_run(
-    env: tuple[Path, _FakePlatform], monkeypatch: pytest.MonkeyPatch
+    env: tuple[Path, _FakePlatform], monkeypatch: pytest.MonkeyPatch, interrupted: bool
 ) -> None:
-    """Codex uses CODEX_THREAD_ID for done and cuts cleanly on the next prompt."""
+    """Codex keeps its model and running count across done but starts new run totals."""
     from ge_cli._workflow_upload import upload
 
     root, platform = env
     path, sid = _codex_log(root)
     runner = CliRunner()
 
-    path.write_text(_codex_user("first codex job") + _codex_assistant("done call"))
+    meta = {"type": "session_meta", "payload": {"id": sid, "cli_version": "0.179.0"}}
+    path.write_text(
+        json.dumps(dict(meta, timestamp=_now_iso()))
+        + "\n"
+        + _codex_user("first codex job")
+        + _codex_assistant("done call")
+    )
     upload(_codex_event(path, sid, "Stop"), cli="codex")
+    assert platform.batches[-1]["total_tokens"] == 10
 
     monkeypatch.setenv("CODEX_THREAD_ID", sid)
     result = runner.invoke(app, ["workflow", "done"])
@@ -417,10 +427,19 @@ def test_codex_done_cuts_run_and_next_prompt_starts_fresh_run(
     assert platform.ends[-1]["run"] == sid
 
     with path.open("a") as handle:
-        handle.write(
-            _codex_user("second codex job")
-            + _codex_assistant("second reply", input_tokens=11, output_tokens=4)
-        )
+        context = dict(type="turn_context", payload={"model": "made-up-model"})
+        handle.write(json.dumps(dict(context, timestamp=_now_iso())) + "\n")
+        handle.write(_codex_user("second codex job"))
+        if interrupted:
+            # Codex repeats the previous reply's counts when interrupted.
+            handle.write(_codex_assistant("partial"))
+            handle.write(_codex_user("<turn_aborted>Interrupted</turn_aborted>"))
+        else:
+            handle.write(
+                _codex_assistant(
+                    "second reply", input_tokens=11, output_tokens=4, total_tokens=25
+                )
+            )
     upload(
         _codex_event(path, sid, "UserPromptSubmit", prompt="second codex job"),
         cli="codex",
@@ -431,9 +450,17 @@ def test_codex_done_cuts_run_and_next_prompt_starts_fresh_run(
     assert run2_batches
     assert run2_batches[0]["batch"] == 1
     steps = [s for b in run2_batches for s in b["steps"]]
-    assert [s["step_id"] for s in steps] == [1, 2]
     assert steps[0]["message"] == "second codex job"
-    assert run2_batches[-1]["total_tokens"] == 15
+    assert (steps[1].get("model_name"), run2_batches[-1].get("total_tokens")) == (
+        "made-up-model",
+        0 if interrupted else 15,
+    )
+    if interrupted:
+        assert steps[1]["message"] == "partial"
+        assert steps[1]["metrics"]["prompt_tokens"] == 0
+        assert steps[1]["metrics"]["completion_tokens"] == 0
+    else:
+        assert [s["step_id"] for s in steps] == [1, 2]
 
 
 def test_done_and_next_prompt_in_one_burst(
@@ -966,9 +993,10 @@ def test_cli_row_without_prompt_event_cuts_on_prompt_record(
         force: bool = False,
         periods: TracingPeriods | None = None,
         previous: int | None = None,
+        carried: dict[str, Any] | None = None,
     ) -> SessionPiece:
         """Project synthetic JSONL role/text lines into ATIF steps."""
-        del subagent, final, final_before, force, periods, previous
+        del subagent, final, final_before, force, periods, previous, carried
         steps, consumed, sid = [], 0, next_step_id
         for raw in data.splitlines(keepends=True):
             if not raw.endswith(b"\n"):
