@@ -42,10 +42,13 @@ from ge_api.services.trace_reads import (
     WorkflowSessionRead,
 )
 from ge_api.services.traces import TraceNotFound
-from ge_api.services.trial_stream import open_trial_stream_wakes
+from ge_api.services.trial_stream import (
+    open_trial_stream_wakes,
+    reauthenticate_stream,
+)
 from ge_core.live_relay import LiveRelayReader
 from ge_core.live_trajectory import MAX_LIVE_STREAM_BYTES
-from ge_core.ports.identity import IdentityUnavailable, Principal
+from ge_core.ports.identity import Principal
 
 router = APIRouter(prefix="/workflows", tags=["workflows"])
 logger = logging.getLogger(__name__)
@@ -319,17 +322,9 @@ async def stream_workflow_session(
 
     async def reauthenticate() -> Principal | None:
         """Revalidate the presented credential for the original caller."""
-        identity = services.identity
-        authenticate = getattr(
-            identity, "authenticate_for_stream", identity.authenticate
+        return await reauthenticate_stream(
+            services.identity, headers, principal.user_id
         )
-        try:
-            current = await authenticate(headers)
-        except IdentityUnavailable:
-            return None
-        if current is None or current.user_id != principal.user_id:
-            return None
-        return current
 
     async def events() -> AsyncIterator[str]:
         """Catch up across stored pages, reauthorize per page, then await wakes."""

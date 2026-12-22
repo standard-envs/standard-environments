@@ -168,6 +168,7 @@ from ge_api.services.trial_stream import (
     current_attempt_failure,
     may_continue_trial_stream,
     open_trial_stream_wakes,
+    reauthenticate_stream,
     relay_final_trajectory,
     relay_stream_meta,
     resolve_trial_stream,
@@ -417,25 +418,30 @@ async def stream_trial(
     stream_sessionmaker = (
         getattr(request.app.state, "sessionmaker", None) or get_sessionmaker()
     )
+    headers = dict(request.headers)
     try:
         cursor = max(int(request.headers.get("last-event-id", "0")), 0)
     except ValueError:
         cursor = 0
 
-    async def reauthorize(wakes: TrialStreamWakes | None = None) -> bool:
-        """Check the viewer's current right to this stream with fresh reads; with
-        *wakes* a success also scopes its hints to what that right rests on now."""
+    async def reauthorize(wakes: TrialStreamWakes | None = None) -> Principal | None:
+        """Recheck the caller's sign-in and trial access; None closes the stream."""
+        current = await reauthenticate_stream(
+            services.identity, headers, principal.user_id
+        )
+        if current is None:
+            return None
         async with stream_sessionmaker() as authorization_session:
             allowed = await may_continue_trial_stream(
-                authorization_session, principal, resolved
+                authorization_session, current, resolved
             )
             if allowed and wakes is not None:
                 wakes.identify(
                     await trial_stream_subjects(
-                        authorization_session, principal, resolved
+                        authorization_session, current, resolved
                     )
                 )
-            return allowed
+            return current if allowed else None
 
     async def relay_events(relay: RelayTrialStream):
         """445: bucket batches become `step` events; the database says when the
@@ -447,6 +453,7 @@ async def stream_trial(
         degraded_announced = False
         previous_meta: LiveStreamMeta | None = None
         meta = resolved.meta
+        current_principal: Principal | None = None
         revalidate = True
         subjects = (
             relay_subject(resolved.job_id, relay.trial_name),
@@ -489,7 +496,10 @@ async def stream_trial(
                         or closing
                         or meta != previous_meta
                     ):
-                        if not await reauthorize(wakes if revalidate else None):
+                        current_principal = await reauthorize(
+                            wakes if revalidate else None
+                        )
+                        if current_principal is None:
                             return
                         revalidate = False
                     if restarted:
@@ -529,8 +539,9 @@ async def stream_trial(
                             if trajectory is not None
                             else None
                         )
+                        assert current_principal is not None
                         failure = await _closing_failure(
-                            meta, resolved, stream_sessionmaker, principal
+                            meta, resolved, stream_sessionmaker, current_principal
                         )
                         for closing_event in _closing_events(
                             meta, document, availability, failure
@@ -581,6 +592,7 @@ async def stream_trial(
                         yield fallback_event
                     return
                 previous_meta = initial_snapshot
+                current_principal: Principal | None = None
                 revalidate = True
                 yield _sse("state", _public_meta(previous_meta))
                 while True:
@@ -594,9 +606,12 @@ async def stream_trial(
                         wakes.data.clear()
                         refreshed = await asyncio.to_thread(read_meta, trial_dir)
                         if refreshed is None:
+                            current_principal = await reauthorize()
+                            if current_principal is None:
+                                return
                             fallback_events = await _shipped_closing_events(
                                 stream_sessionmaker,
-                                principal,
+                                current_principal,
                                 trial_id,
                                 live_relays,
                                 output_lease,
@@ -628,7 +643,10 @@ async def stream_trial(
                         or unsupported
                         or meta != previous_meta
                     ):
-                        if not await reauthorize(wakes if revalidate else None):
+                        current_principal = await reauthorize(
+                            wakes if revalidate else None
+                        )
+                        if current_principal is None:
                             return
                         revalidate = False
                     for step in steps:
@@ -653,8 +671,9 @@ async def stream_trial(
                         ) = await _authoritative_or_projected_trajectory(
                             resolved, trial_dir, stream_sessionmaker, services.secrets
                         )
+                        assert current_principal is not None
                         failure = await _closing_failure(
-                            meta, resolved, stream_sessionmaker, principal
+                            meta, resolved, stream_sessionmaker, current_principal
                         )
                         for closing_event in _closing_events(
                             meta, trajectory, availability, failure

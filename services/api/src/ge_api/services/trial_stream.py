@@ -87,7 +87,7 @@ from ge_core.live_trajectory import (
     safe_trial_directory,
     steps_of,
 )
-from ge_core.ports.identity import Principal
+from ge_core.ports.identity import IdentityUnavailable, Principal
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.secrets import SecretStore
 from ge_core.ports.storage import ObjectStorage
@@ -508,6 +508,22 @@ class TrialStreamWakes:
                 return
             self.last_sent_at = monotonic()
             yield ": heartbeat\n\n"
+
+
+async def reauthenticate_stream(
+    identity: Any, headers: dict[str, str], user_id: str
+) -> Principal | None:
+    """Revalidate saved stream headers for *user_id*; None closes on refusal."""
+    authenticate = (
+        getattr(identity, "authenticate_for_stream", None) or identity.authenticate
+    )
+    try:
+        current = await authenticate(headers)
+    except IdentityUnavailable:
+        return None
+    if current is None or current.user_id != user_id:
+        return None
+    return current
 
 
 @contextmanager

@@ -44,7 +44,7 @@ from ge_core.live_trajectory import (
     TrajectoryAvailability,
     write_authoritative,
 )
-from ge_core.ports.identity import Principal, Role
+from ge_core.ports.identity import IdentityUnavailable, Principal, Role
 from ge_core.ports.runner import RunStatus
 
 CONTRIBUTOR = Principal(user_id="dev-contributor", role=Role.CONTRIBUTOR)
@@ -928,3 +928,375 @@ async def test_keepalive_emits_overdue_beat_without_dropping_pending_wake(
         assert beats == [": heartbeat\n\n"]
         assert wakes.data.is_set()
     assert not asyncio.all_tasks() - {asyncio.current_task()}
+
+
+def _route_request(
+    *, headers: dict[str, str] | None = None, shutdown: asyncio.Event | None = None
+) -> tuple[Request, Any]:
+    """Build a request and fake async sessionmaker for `routers.trials.stream_trial`."""
+    from contextlib import asynccontextmanager
+
+    @asynccontextmanager
+    async def _sessionmaker():
+        """Yield a dummy session."""
+        yield SimpleNamespace(close=AsyncMock())
+
+    state = SimpleNamespace(
+        trial_stream_authorization_listener=SimpleNamespace(connected=True),
+        stream_shutdown=shutdown,
+        sessionmaker=_sessionmaker,
+    )
+    req = cast(
+        Request,
+        SimpleNamespace(
+            app=SimpleNamespace(state=state),
+            headers=headers or {},
+            is_disconnected=AsyncMock(return_value=False),
+        ),
+    )
+    return req, _sessionmaker
+
+
+async def test_reauthenticate_stream_validates_headers_and_fails_closed() -> None:
+    """Helper checks saved headers, rejects mismatch/unavailability, and falls back."""
+    fresh = Principal(user_id=VIEWER.user_id, role=Role.CONTRIBUTOR)
+    other = Principal(user_id="other-user", role=Role.CONTRIBUTOR)
+    seen: list[dict[str, str]] = []
+
+    async def _auth(headers: dict[str, str]) -> Principal | None:
+        """Record headers and return *fresh*."""
+        seen.append(dict(headers))
+        return fresh
+
+    async def _other(_headers: dict[str, str]) -> Principal | None:
+        """Return a different user."""
+        return other
+
+    async def _none(_headers: dict[str, str]) -> Principal | None:
+        """Return no principal."""
+        return None
+
+    async def _down(_headers: dict[str, str]) -> Principal | None:
+        """Raise IdentityUnavailable."""
+        raise IdentityUnavailable("down")
+
+    fn = trial_stream.reauthenticate_stream
+    saved = {"authorization": "Bearer ge-sk-key"}
+    assert (
+        await fn(SimpleNamespace(authenticate_for_stream=_auth), saved, VIEWER.user_id)
+        is fresh
+    )
+    assert seen == [saved]
+    assert await fn(SimpleNamespace(authenticate=_auth), saved, VIEWER.user_id) is fresh
+    assert (
+        await fn(SimpleNamespace(authenticate_for_stream=_other), saved, VIEWER.user_id)
+        is None
+    )
+    assert (
+        await fn(SimpleNamespace(authenticate_for_stream=_none), saved, VIEWER.user_id)
+        is None
+    )
+    assert (
+        await fn(SimpleNamespace(authenticate_for_stream=_down), saved, VIEWER.user_id)
+        is None
+    )
+
+
+@pytest.mark.parametrize("mode", ["revoked", "unavailable", "valid", "closing"])
+async def test_relay_trial_stream_rechecks_sign_in_after_quiet_wait(
+    monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    """Relay stream rechecks the saved key in identity before sending after a wait."""
+    from ge_api.routers import trials as trials_router
+
+    job = uuid4()
+    initial_meta = _meta(job)
+    fresh = Principal(user_id=VIEWER.user_id, role=Role.ADMIN)
+    auth_mode = ["ok"]
+    seen_headers: list[dict[str, str]] = []
+    auth_principals: list[Principal] = []
+    subject_principals: list[Principal] = []
+    closing_principals: list[Principal] = []
+
+    class _FakeReader:
+        """Minimal relay reader returning queued steps and metadata."""
+
+        stalled_at = None
+        restarted = False
+
+        def __init__(self) -> None:
+            """Start with no queued steps."""
+            self.current_meta = initial_meta
+            self.queued: list[dict[str, Any]] = []
+            self.seq = 0
+
+        async def meta(self, _trial: str) -> Any:
+            """Return current meta."""
+            return self.current_meta
+
+        async def steps(
+            self, _trial: str, *, after_sequence: int = 0, after_step: int = 0
+        ) -> tuple[list[dict[str, Any]], int]:
+            """Return steps newer than *after_step*."""
+            if not self.queued:
+                return [], self.seq
+            self.seq += 1
+            out = [s for s in self.queued if s["step_id"] > after_step]
+            self.queued = []
+            return out, self.seq
+
+    reader = _FakeReader()
+    relay = RelayTrialStream(
+        store=cast(NamedObjectStore, SimpleNamespace(close=AsyncMock())),
+        reader=cast(Any, reader),
+        trial_name=TRIAL,
+    )
+    resolved = _resolved(job_id=job, relay=relay, meta=initial_meta)
+
+    async def _auth(headers: dict[str, str]) -> Principal | None:
+        """Return initial viewer, then simulate revoke, outage, or fresh principal."""
+        seen_headers.append(dict(headers))
+        if auth_mode[0] == "ok":
+            return VIEWER
+        if auth_mode[0] == "revoked":
+            return None
+        if auth_mode[0] == "unavailable":
+            raise IdentityUnavailable("down")
+        return fresh
+
+    async def _may_continue(_session: Any, who: Principal, _res: Any) -> bool:
+        """Record the principal passed to access checks."""
+        auth_principals.append(who)
+        return True
+
+    async def _subjects(_session: Any, who: Principal, _res: Any) -> set[str]:
+        """Record the principal passed to subject scoping."""
+        subject_principals.append(who)
+        return {f"user:{who.user_id}", f"job:{job}"}
+
+    async def _relay_meta(_session: Any, _job: UUID, _trial: str, pushed: Any) -> Any:
+        """Echo *pushed* metadata."""
+        return pushed
+
+    async def _closing_failure(
+        _meta_arg: Any, _res: Any, _sm: Any, who: Principal
+    ) -> None:
+        """Record the principal passed to `_closing_failure`."""
+        closing_principals.append(who)
+        return None
+
+    async def _final_traj(*_args: Any, **_kwargs: Any) -> tuple[Any, Any, Any]:
+        """Return no final trajectory."""
+        return TrajectoryAvailability.ABSENT, None, None
+
+    monkeypatch.setattr(
+        trials_router, "resolve_trial_stream", AsyncMock(return_value=resolved)
+    )
+    monkeypatch.setattr(trials_router, "may_continue_trial_stream", _may_continue)
+    monkeypatch.setattr(trials_router, "trial_stream_subjects", _subjects)
+    monkeypatch.setattr(trials_router, "relay_stream_meta", _relay_meta)
+    monkeypatch.setattr(trials_router, "_closing_failure", _closing_failure)
+    monkeypatch.setattr(trials_router, "relay_final_trajectory", _final_traj)
+
+    shutdown = asyncio.Event()
+    req, _ = _route_request(
+        headers={"authorization": "Bearer ge-sk-relay"}, shutdown=shutdown
+    )
+    services = cast(
+        Any,
+        SimpleNamespace(
+            identity=SimpleNamespace(authenticate_for_stream=_auth),
+            secrets=SimpleNamespace(),
+        ),
+    )
+    resp = await trials_router.stream_trial(
+        req,
+        VIEWER,
+        cast(Any, SimpleNamespace(close=AsyncMock())),
+        services,
+        cast(Any, None),
+        cast(Any, None),
+        cast(Any, None),
+        TRIAL,
+    )
+    it = aiter(resp.body_iterator)
+    first = await asyncio.wait_for(anext(it), 1.0)
+    assert "event: state" in first
+
+    async def _collect_rest() -> list[str]:
+        """Drain remaining frames until the stream closes."""
+        return [
+            frame.decode("utf-8") if isinstance(frame, bytes) else str(frame)
+            async for frame in it
+        ]
+
+    waiting = asyncio.create_task(_collect_rest())
+    await asyncio.sleep(0)
+    if mode in ("revoked", "unavailable"):
+        auth_mode[0] = mode
+        reader.queued.append({"step_id": 1, "source": "agent", "message": "secret"})
+        worker_wakes.receive(None, 0, "ge_worker_queues", f"job:{job}")
+        await asyncio.sleep(0.05)
+        shutdown.set()
+        rest = await asyncio.wait_for(waiting, 1.0)
+        assert rest == []
+        assert seen_headers and all(
+            h.get("authorization") == "Bearer ge-sk-relay" for h in seen_headers
+        )
+    elif mode == "valid":
+        auth_mode[0] = "fresh"
+        reader.queued.append({"step_id": 1, "source": "agent", "message": "ok"})
+        worker_wakes.receive(None, 0, "ge_worker_queues", f"job:{job}")
+        await asyncio.sleep(0.05)
+        shutdown.set()
+        rest = await asyncio.wait_for(waiting, 1.0)
+        assert any("event: step" in frame for frame in rest)
+        assert auth_principals[-1] is fresh
+        assert subject_principals[-1] is VIEWER
+    else:
+        auth_mode[0] = "fresh"
+        reader.current_meta = _meta(job).model_copy(
+            update={"state": LiveStreamState.COMPLETE, "last_step_id": 0}
+        )
+        worker_wakes.receive(None, 0, "ge_worker_queues", f"job:{job}")
+        rest = await asyncio.wait_for(waiting, 1.0)
+        assert any("event: complete" in frame for frame in rest)
+        assert closing_principals == [fresh]
+    assert all(h.get("authorization") == "Bearer ge-sk-relay" for h in seen_headers)
+
+
+@pytest.mark.parametrize(
+    "mode",
+    ["step_revoked", "step_unavailable", "step_valid", "gone_revoked", "gone_valid"],
+)
+async def test_local_trial_stream_rechecks_sign_in_on_wake_and_folder_gone(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str
+) -> None:
+    """Local stream rechecks the saved key on wakes and before shipped closing."""
+    import shutil
+
+    from ge_api.routers import trials as trials_router
+    from ge_core.live_trajectory import append_step, write_meta
+
+    job = uuid4()
+    trial_dir = tmp_path / TRIAL
+    trial_dir.mkdir(parents=True)
+    initial_meta = _meta(job)
+    write_meta(trial_dir, initial_meta)
+    resolved = _resolved(job_id=job, trial_dir=trial_dir, meta=initial_meta)
+
+    fresh = Principal(user_id=VIEWER.user_id, role=Role.ADMIN)
+    auth_mode = ["ok"]
+    seen_headers: list[dict[str, str]] = []
+    shipped_principals: list[Principal] = []
+
+    async def _auth(headers: dict[str, str]) -> Principal | None:
+        """Return viewer, then simulate revoke, outage, or fresh principal."""
+        seen_headers.append(dict(headers))
+        if auth_mode[0] == "ok":
+            return VIEWER
+        if auth_mode[0] == "revoked":
+            return None
+        if auth_mode[0] == "unavailable":
+            raise IdentityUnavailable("down")
+        return fresh
+
+    async def _may_continue(_session: Any, _who: Principal, _res: Any) -> bool:
+        """Allow trial access so only identity decides closure."""
+        return True
+
+    async def _subjects(_session: Any, who: Principal, _res: Any) -> set[str]:
+        """Return minimal subject set."""
+        return {f"user:{who.user_id}", f"job:{job}"}
+
+    async def _shipped(_sm: Any, who: Principal, *_args: Any) -> list[str]:
+        """Record the principal passed to `_shipped_closing_events`."""
+        shipped_principals.append(who)
+        return ['event: complete\ndata: {"state":"complete"}\n\n']
+
+    async def _idle_watch(_td: Path, _rf: Any, stop: asyncio.Event):
+        """Hold open until *stop* fires without touching OS watchers."""
+        await stop.wait()
+        if False:
+            yield set()
+
+    monkeypatch.setattr(
+        trials_router, "resolve_trial_stream", AsyncMock(return_value=resolved)
+    )
+    monkeypatch.setattr(trials_router, "may_continue_trial_stream", _may_continue)
+    monkeypatch.setattr(trials_router, "trial_stream_subjects", _subjects)
+    monkeypatch.setattr(trials_router, "_shipped_closing_events", _shipped)
+    monkeypatch.setattr(trials_router, "_trial_folder_watch", _idle_watch)
+
+    shutdown = asyncio.Event()
+    req, _ = _route_request(
+        headers={"authorization": "Bearer ge-sk-local"}, shutdown=shutdown
+    )
+    services = cast(
+        Any,
+        SimpleNamespace(
+            identity=SimpleNamespace(authenticate_for_stream=_auth),
+            secrets=SimpleNamespace(),
+        ),
+    )
+    resp = await trials_router.stream_trial(
+        req,
+        VIEWER,
+        cast(Any, SimpleNamespace(close=AsyncMock())),
+        services,
+        cast(Any, None),
+        cast(Any, None),
+        cast(Any, None),
+        TRIAL,
+    )
+    it = aiter(resp.body_iterator)
+    first = await asyncio.wait_for(anext(it), 1.0)
+    assert "event: state" in first
+
+    async def _collect_rest() -> list[str]:
+        """Drain remaining frames until the stream closes."""
+        return [
+            frame.decode("utf-8") if isinstance(frame, bytes) else str(frame)
+            async for frame in it
+        ]
+
+    waiting = asyncio.create_task(_collect_rest())
+    await asyncio.sleep(0.05)
+
+    if mode in ("step_revoked", "step_unavailable", "step_valid"):
+        auth_mode[0] = (
+            "revoked"
+            if mode == "step_revoked"
+            else "unavailable"
+            if mode == "step_unavailable"
+            else "fresh"
+        )
+        next_meta = _meta(job).model_copy(update={"last_step_id": 1})
+        append_step(trial_dir, {"step_id": 1, "source": "agent", "message": "hi"})
+        write_meta(trial_dir, next_meta)
+        worker_wakes.receive(None, 0, "ge_worker_queues", f"job:{job}")
+        if mode == "step_valid":
+            await asyncio.sleep(0.05)
+            shutdown.set()
+            rest = await asyncio.wait_for(waiting, 1.0)
+            assert any("event: step" in frame for frame in rest)
+        else:
+            await asyncio.sleep(0.05)
+            shutdown.set()
+            rest = await asyncio.wait_for(waiting, 1.0)
+            assert rest == []
+            assert seen_headers and all(
+                h.get("authorization") == "Bearer ge-sk-local" for h in seen_headers
+            )
+    else:
+        auth_mode[0] = "revoked" if mode == "gone_revoked" else "fresh"
+        shutil.rmtree(trial_dir)
+        worker_wakes.receive(None, 0, "ge_worker_queues", f"job:{job}")
+        rest = await asyncio.wait_for(waiting, 1.0)
+        if mode == "gone_revoked":
+            assert rest == []
+            assert shipped_principals == []
+        else:
+            assert shipped_principals == [fresh]
+            assert any("event: complete" in frame for frame in rest)
+    assert all(h.get("authorization") == "Bearer ge-sk-local" for h in seen_headers)
