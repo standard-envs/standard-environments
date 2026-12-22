@@ -12,6 +12,7 @@ sources:
   - "web/src/components/leaderboard-group-bar.tsx"
   - "web/src/components/leaderboard-model-groups.tsx"
   - "web/src/components/benchmark-analyze.tsx"
+  - "web/src/components/analyze-board/analyze-board.tsx"
   - "web/src/data/custom-benchmarks-hooks.ts"
   - "web/src/components/task-graded-runs.tsx"
 related:
@@ -24,6 +25,7 @@ links:
   - "https://linear.app/standard-environments/issue/STA-1131"
   - "https://linear.app/standard-environments/issue/STA-1213"
   - "https://linear.app/standard-environments/issue/STA-970"
+  - "https://linear.app/standard-environments/issue/STA-1229"
 ---
 
 # ADR-0049: Subscribe before the first cold leaderboard fallback
@@ -71,6 +73,25 @@ navigation is restored, alongside the named page's startup. They do not wait for
 Zero's page answer. Analyze starts them only once Model groups is neither
 deciding nor on screen (`standardComparisonEnabled`), so a delayed opening
 choice reads no Standard summary or page.
+
+## Standard Metrics on a custom benchmark (2026-12-22)
+
+When Zero delivers a page with separate trial evidence, the comparison reader
+can give Metrics the group, partition, lineup and score flags while the full
+page loads. Zero checks the viewer's key for that page version. Access to an
+Analyze board alone grants no access to the leaderboard page.
+
+With no group in the selection, Zero reads position zero. With no partition,
+it reads the group's default. The stored page must match those choices or the
+explicit choices, and a conflicting group summary displaces it. A refusal of
+the summary or the named page also hides the early result. The evidence GET
+still needs a group ID. Until the summary supplies it, Refresh asks for the
+summary. An unnamed GET would score the legacy comparison.
+
+On a visible cold open from this split page, the first board status read
+waits up to one second for `benchmark_analyses` on the current stream.
+Otherwise the first ready frame can repeat the read. The subscription
+still catches up after a late ready and follows later report changes.
 
 ## The stored row's first delivery (2026-12-17)
 

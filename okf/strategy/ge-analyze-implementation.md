@@ -40,7 +40,9 @@ selections block handoff, and public dataset Analyze keeps its existing workflow
 SE Analyze hands off the ready reports actually displayed for selected runs,
 including fallback reports when a URL pick belongs to another run. Metrics carries
 no saved reports. Under Standard, Task QA resolves the current default partition
-through the leaderboard reader; under Model groups it checks only the ticked groups
+through the leaderboard reader. When the viewer leaves Metrics before trial
+evidence arrives, Task QA also uses that reader for an explicit partition.
+Under Model groups it checks only the ticked groups
 in `model_lineup`. A group, partition or row mismatch blocks the preview until
 Analyze resolves the selection again.
 

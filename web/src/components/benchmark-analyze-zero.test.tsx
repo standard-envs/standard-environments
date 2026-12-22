@@ -1,12 +1,21 @@
 import { BOARD_READ, BOARD_STATUS, FIRST, groupsResponse, LOW_ROW, mount, synced, XHIGH_ROW } from "./benchmark-analyze.test-support";
-import { QueryClient } from "@tanstack/react-query";
-import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { expect, it, vi } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
+import { emitChange, installFakeEventSource, markReady, streamSubjects } from "@/lib/live-events.test-support";
 import { fetchAnalyses, fetchAnalysis, fetchAnalysisFile } from "@/data/analyses-client";
-import { fetchCustomBenchmarkJson } from "@/data/custom-benchmarks-client";
+import { CustomBenchmarkRequestError, fetchCustomBenchmarkJson } from "@/data/custom-benchmarks-client";
 import { fetchTrialSetObservability } from "@/data/run-observability";
 import { fetchAnalyzeBoard, fetchAnalyzeBoardStatus } from "@/data/analyze-board";
+import { deferQaAnalyzeSelection, forgetQaAnalyzeSelection, useQaAnalyzeSelection } from "@/data/task-qa-analyze";
+import { leaderboardPageKey } from "@/lib/comparison-query-keys";
+import { createQueryClient } from "@/lib/query-client";
+import { customBenchmarkKeys } from "@/data/custom-benchmark-keys";
+import { pageSchema } from "@/data/custom-benchmark-leaderboard";
+import { ViewShown } from "@/lib/page-reads";
+import { useLeaderboardComparison } from "./leaderboard-group-bar";
+import * as qa from "@/data/task-qa-client";
 import storedBoard from "@/components/analyze-board/fixtures/stored-board.json";
 import storedParts from "@/components/analyze-board/fixtures/stored-board-parts.json";
 import { labelFor } from "@/components/analyze-board/board-model";
@@ -27,6 +36,596 @@ function splitRow(args: Parameters<typeof pageRow>[0], total = groupPage.total, 
   const stripped = <T extends {evidence: unknown[]}>(items: T[]) => items.map(({evidence, ...item}) => ({...item, evidence_count: evidence.length, evidence_part: "part"}));
   return {...row, page: {...row.page, evidence_board_id: FIRST, items: stripped(row.page.items), incomplete: stripped(row.page.incomplete)}};
 }
+
+const qaKey = `ge.task-qa-analyze:dev-contributor:${FIRST}`;
+const firstSelection = { grouping: "standard", group_id: groupPage.group_id, partition_id: groupPage.partition_id,
+  revision: groupPage.revision, candidate_ids: [XHIGH_ROW], analysis_ids: [],
+  evidence_digest: "182068359a67060f698374bb5b32bad209d0ca593366c4e10d68b55ccd622f25" };
+const previous = JSON.stringify({ ...firstSelection, candidate_ids: [LOW_ROW],
+  evidence_digest: "116523664e2a67daa4b109326bd341b9cda1ca2e5be3f04fba6a46cf203bb42b" });
+
+/** Deliver two incomplete rows while holding the catalog and named evidence separately. */
+function holdIncompletePage(search = "") {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
+  window.history.replaceState(null, "", `/?view=analyze${search}`);
+  localStorage.setItem(qaKey, previous);
+  const summary = Promise.withResolvers<typeof groupsSummary>();
+  const evidence = Promise.withResolvers<unknown>();
+  const row = pageRow({benchmarkId: FIRST, groupId: null, partitionId: null}, {items: [], total: 0});
+  const full = {...row.page, benchmark_id: FIRST, computed_at: new Date(row.computedAt).toISOString(), evidence_board_id: FIRST,
+    scores_updating: false, scores_stale: false,
+    incomplete: groupPage.items.map(item => ({...item, rank: null, mean_score: null, completed_rounds: 0, task_count: 4,
+      next_round_covered_tasks: 3, evidence_count: item.evidence.length,
+      evidence_part: JSON.stringify(["pageEvidence", row.pageId, item.configuration_id]),
+      evidence: item.evidence.map(trial => ({...trial, included: false}))}))};
+  const split = {...row, page: {...full, incomplete: full.incomplete.map(({evidence, ...meta}) => ({...meta, evidence_count: evidence.length}))}};
+  const replica = pageReplica(() => split);
+  synced.zero = replica;
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path) => {
+    const answer = groupsResponse(path);
+    return answer === groupsSummary ? summary.promise : answer === groupPage ? evidence.promise : answer;
+  });
+  return {summary, evidence, full, replica, split};
+}
+
+it("draws Standard Metrics from incomplete split rows before summary and complete evidence", async () => {
+  const {summary, evidence, full} = holdIncompletePage();
+  mount("custom");
+  await waitFor(() => expect(summaryReads()).toBe(1));
+  expect(fetchAnalyzeBoardStatus).toHaveBeenCalledWith({kind: "custom", id: FIRST,
+    groupId: full.group_id, partitionId: full.partition_id}, expect.any(AbortSignal));
+  expect(await screen.findByRole("heading", {name: "Outcome and quality"})).toBeInTheDocument();
+  expect(screen.getByRole("button", {name: `Remove ${labelFor(BOARD_READ.board.configurations[0])}`})).toBeInTheDocument();
+  expect(screen.getByRole("button", {name: `Remove ${labelFor(BOARD_READ.board.configurations[1])}`})).toBeInTheDocument();
+  expect(screen.getByRole("button", {name: "Export CSV (2)"})).toBeEnabled();
+  expect(new URL(location.href).searchParams.has("compare")).toBe(false);
+  expect(JSON.parse(localStorage.getItem(`${qaKey}:pending`)!).candidate_ids).toEqual([XHIGH_ROW]);
+  expect(pageReads()).toHaveLength(0);
+  expect(localStorage.getItem(qaKey)).toBe(previous);
+  await act(async () => summary.resolve(groupsSummary));
+  await waitFor(() => expect(pageReads()).toHaveLength(1));
+  expect(pageReads()[0][0]).toContain(`group_id=${full.group_id}`);
+  expect(localStorage.getItem(qaKey)).toBe(previous);
+  await act(async () => evidence.resolve(full));
+  await waitFor(() => expect(JSON.parse(localStorage.getItem(qaKey)!)).toMatchObject(firstSelection));
+  expect(screen.getByRole("button", {name: "Export CSV (2)"})).toBeEnabled();
+  expect(new URL(location.href).searchParams.has("compare")).toBe(false);
+  expect(pageReads()).toHaveLength(1);
+  expect(fetchAnalyzeBoardStatus).toHaveBeenCalledTimes(1);
+  expect(fetchAnalyzeBoard).toHaveBeenCalledTimes(1);
+});
+
+it("reads cold split board status once across the first ready and again on a report change", async () => {
+  installFakeEventSource();
+  onTestFinished(/** Restore the browser after driving the stream. */ () => { vi.unstubAllGlobals(); });
+  holdIncompletePage();
+  mount("custom", createQueryClient(), undefined, true);
+  const subject = `benchmark_analyses:${FIRST}`;
+  await waitFor(() => expect(streamSubjects()).toEqual(expect.arrayContaining([subject, `comparison_definition:${FIRST}:dev-contributor`])));
+  const beforeReady = vi.mocked(fetchAnalyzeBoardStatus).mock.calls.length;
+  await act(async () => markReady());
+  await screen.findByRole("region", {name: "Lineup"});
+  expect([beforeReady, vi.mocked(fetchAnalyzeBoardStatus).mock.calls.length]).toEqual([0, 1]);
+  expect(summaryReads()).toBe(1);
+  expect(pageReads()).toHaveLength(0);
+  await act(async () => emitChange([subject]));
+  await waitFor(() => expect(fetchAnalyzeBoardStatus).toHaveBeenCalledTimes(2));
+  expect(fetchAnalyzeBoard).toHaveBeenCalledTimes(1);
+});
+
+it("uses replicated board parts only while the first split page is visible before the summary", async () => {
+  const {replica, split} = holdIncompletePage();
+  replica.publish(() => undefined);
+  synced.publishBoard(BOARD_STATUS.board_id, storedParts);
+  vi.mocked(fetchAnalyzeBoardStatus).mockResolvedValueOnce({...BOARD_STATUS, replicated: true} as never);
+  mount("custom");
+  await waitFor(() => expect(summaryReads()).toBe(1));
+  expect(fetchAnalyzeBoardStatus).not.toHaveBeenCalled();
+  expect(screen.queryByRole("region", {name: "Lineup"})).toBeNull();
+  act(() => replica.publish(() => split));
+  expect(await screen.findByRole("region", {name: "Lineup"})).toBeInTheDocument();
+  expect(fetchAnalyzeBoardStatus).toHaveBeenCalledExactlyOnceWith({kind: "custom", id: FIRST,
+    groupId: split.groupId, partitionId: split.partitionId}, expect.any(AbortSignal));
+  act(() => replica.publish(() => undefined));
+  expect(screen.queryByRole("region", {name: "Lineup"})).toBeNull();
+  expect(fetchAnalyzeBoardStatus).toHaveBeenCalledTimes(1);
+  expect(fetchAnalyzeBoard).not.toHaveBeenCalled();
+  expect(pageReads()).toHaveLength(0);
+});
+
+it("uses the linked second group and its explicit partition while both reads are pending", async () => {
+  const groupId = groupsSummary.groups[1].group_id, partitionId = "sha256:" + "a".repeat(64);
+  const {replica, split, summary, evidence, full} = holdIncompletePage(`&leaderboard_group=${groupId}&leaderboard_partition=${partitionId}`);
+  const selected = {group_id: groupId, partition_id: partitionId, partitions: [...full.partitions, {...full.partitions[0], partition_id: partitionId}]};
+  replica.publish(() => ({...split, groupId, partitionId, page: {...split.page, ...selected}}));
+  mount("custom");
+  await screen.findByRole("region", {name: "Lineup"});
+  expect(fetchAnalyzeBoardStatus).toHaveBeenCalledExactlyOnceWith({kind: "custom", id: FIRST, groupId, partitionId}, expect.any(AbortSignal));
+  expect(screen.getByLabelText("Comparison partition")).toHaveValue(partitionId);
+  expect(pageReads()).toHaveLength(1);
+  await act(async () => summary.resolve(groupsSummary));
+  await act(async () => evidence.resolve({...full, ...selected}));
+  await waitFor(() => expect(JSON.parse(localStorage.getItem(qaKey)!)).toMatchObject({...firstSelection, group_id: groupId, partition_id: partitionId}));
+  expect(fetchAnalyzeBoardStatus).toHaveBeenCalledTimes(1);
+});
+
+it("holds the previous trial set when a split page is replaced by Building", async () => {
+  const {summary, evidence, full} = holdIncompletePage(`&compare=${XHIGH_ROW}`);
+  mount("custom");
+  await screen.findByRole("region", {name: "Lineup"});
+  await act(async () => summary.resolve(groupsSummary));
+  await act(async () => evidence.resolve({...full, building: true, incomplete: [], revision: ""}));
+  expect(await screen.findByText(/Building this leaderboard/)).toBeInTheDocument();
+  expect(localStorage.getItem(qaKey)).toBe(previous);
+  expect(new URL(location.href).searchParams.getAll("compare")).toEqual([XHIGH_ROW]);
+});
+
+it("never asks for an unnamed page on Refresh during the first Standard summary", async () => {
+  const {summary, full} = holdIncompletePage();
+  mount("custom");
+  await waitFor(() => expect(summaryReads()).toBe(1));
+  fireEvent.click(screen.getByRole("button", {name: "Refresh"}));
+  expect(pageReads().map(([path]) => path)).toEqual([]);
+  await act(async () => summary.resolve(groupsSummary));
+  await waitFor(() => expect(pageReads()).toHaveLength(1));
+  expect(pageReads()[0][0]).toContain(`group_id=${full.group_id}`);
+});
+
+it.each(["empty", "populated"])("reads the Standard summary once on Refresh over a split page (%s list)", async mode => {
+  const {summary, evidence, full} = holdIncompletePage();
+  mount("custom");
+  await waitFor(() => expect(summaryReads()).toBe(1));
+  await act(async () => summary.resolve(mode === "empty" ? {...groupsSummary, groups: []} : groupsSummary));
+  if (mode === "empty") {
+    await screen.findByText(/No run group yet/);
+    expect(pageReads()).toHaveLength(0);
+  } else {
+    await act(async () => evidence.resolve(full));
+    await waitFor(() => expect(JSON.parse(localStorage.getItem(qaKey)!)).toMatchObject(firstSelection));
+    expect(pageReads()).toHaveLength(1);
+  }
+  const renamed = {...groupsSummary, groups: [{...groupsSummary.groups[0], name: "Renamed group"}]};
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async path => path.endsWith("/leaderboard/groups/summary") ? renamed : full);
+  fireEvent.click(screen.getByRole("button", {name: "Refresh"}));
+  await screen.findByRole("option", {name: "Renamed group"});
+  await waitFor(() => expect(pageReads()).toHaveLength(mode === "empty" ? 1 : 2));
+  expect(pageReads().at(-1)?.[0]).toContain(`group_id=${full.group_id}`);
+  expect(summaryReads()).toBe(2);
+});
+
+it("keeps a restored run URL and waits for evidence after leaving early Metrics for SE Analyze", async () => {
+  const run = `${LOW_ROW}/run:${groupPage.items[1].evidence[0].group_id}`;
+  const {summary, evidence, full} = holdIncompletePage(`&compare=${encodeURIComponent(run)}`);
+  mount("custom");
+  await screen.findByRole("button", {name: `Remove ${labelFor(BOARD_READ.board.configurations[1])}`});
+  fireEvent.click(screen.getByRole("tab", {name: "SE Analyze"}));
+  await act(async () => summary.resolve(groupsSummary));
+  await waitFor(() => expect(pageReads()).toHaveLength(1));
+  expect(screen.queryByRole("button", {name: "View analysis"})).toBeNull();
+  expect(screen.queryByText(/No graded attempts/)).toBeNull();
+  expect(fetchAnalyses).not.toHaveBeenCalled();
+  expect(localStorage.getItem(qaKey)).toBe(previous);
+  await act(async () => evidence.resolve(full));
+  await screen.findAllByRole("button", {name: "View analysis"});
+  await waitFor(() => expect(JSON.parse(localStorage.getItem(qaKey)!).candidate_ids).toEqual([run]));
+  expect(new URL(location.href).searchParams.getAll("compare")).toEqual([run]);
+});
+
+it("hands Task QA the remaining row after removing the first default before evidence", async () => {
+  const {summary, evidence, full} = holdIncompletePage();
+  const view = mount("custom");
+  await screen.findByRole("heading", {name: "Outcome and quality"});
+  fireEvent.click(screen.getByRole("button", {name: `Remove ${labelFor(BOARD_READ.board.configurations[0])}`}));
+  expect(new URL(location.href).searchParams.getAll("compare")).toEqual([LOW_ROW]);
+  expect(screen.getByRole("button", {name: "Export CSV (1)"})).toBeEnabled();
+  const preview = vi.spyOn(qa, "qaRequest").mockResolvedValue({task_ids: [], group_ids: [], job_ids: [], analysis_ids: [], editable_paths: []});
+  view.rerender(<QaSelection />);
+  await act(async () => summary.resolve(groupsSummary));
+  await act(async () => evidence.resolve(full));
+  await screen.findByText("Preview");
+  expect(preview).toHaveBeenCalledExactlyOnceWith(`/benchmarks/${FIRST}/analyze-context`, "POST", JSON.parse(previous), expect.any(AbortSignal));
+});
+
+it("keeps lineup edits and score updates across a disconnect before the complete page", async () => {
+  const {summary, evidence, full, replica, split} = holdIncompletePage(`&compare=${XHIGH_ROW}`);
+  mount("custom");
+  fireEvent.click(await screen.findByRole("button", {name: "+ Add run group"}));
+  fireEvent.click(screen.getByRole("checkbox", {name: labelFor(BOARD_READ.board.configurations[1])}));
+  expect(new URL(location.href).searchParams.getAll("compare")).toEqual([XHIGH_ROW, LOW_ROW]);
+  expect(screen.getByRole("button", {name: "Export CSV (2)"})).toBeEnabled();
+  act(() => replica.publish(() => ({...split, scoresUpdating: true})));
+  await waitFor(() => expect(fetchAnalyzeBoardStatus).toHaveBeenCalledTimes(2));
+  expect(fetchAnalyzeBoard).toHaveBeenCalledTimes(1);
+  await act(async () => summary.resolve(groupsSummary));
+  await waitFor(() => expect(pageReads()).toHaveLength(1));
+  act(() => replica.disconnect());
+  expect(screen.getByRole("button", {name: "Export CSV (2)"})).toBeEnabled();
+  await act(async () => evidence.resolve({...full, scores_updating: true}));
+  await waitFor(() => expect(JSON.parse(localStorage.getItem(qaKey)!).candidate_ids).toEqual([XHIGH_ROW, LOW_ROW]));
+  expect(pageReads()).toHaveLength(1);
+  expect(fetchAnalyzeBoardStatus).toHaveBeenCalledTimes(2);
+});
+
+it("removes early Metrics on summary denial and retries with the checked group", async () => {
+  const {summary, full} = holdIncompletePage();
+  mount("custom");
+  await screen.findByRole("heading", {name: "Outcome and quality"});
+  await act(async () => summary.reject(new CustomBenchmarkRequestError("Refused", 403)));
+  const retry = await screen.findByRole("button", {name: "Retry groups"});
+  expect(screen.queryByRole("heading", {name: "Outcome and quality"})).toBeNull();
+  expect(pageReads()).toHaveLength(0);
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async path => path.endsWith("/leaderboard/groups/summary") ? groupsSummary : full);
+  fireEvent.click(retry);
+  await screen.findByRole("heading", {name: "Outcome and quality"});
+  await waitFor(() => expect(JSON.parse(localStorage.getItem(qaKey)!)).toMatchObject(firstSelection));
+  expect(pageReads()).toHaveLength(1);
+});
+
+/** Expose when Metrics may open a board separately from evidence availability. */
+function PageAccess() {
+  const group = useLeaderboardComparison({benchmarkId: FIRST, devUserId: "dev-contributor", completeEvidence: true});
+  return <output>{group.query.data ? "Complete" : group.metricsPage?.group_id ?? "Hidden"}</output>;
+}
+
+it("masks a split first page after a cached named refusal until checked recovery", async () => {
+  const {summary, evidence, full, replica, split} = holdIncompletePage();
+  const client = new QueryClient({defaultOptions: {queries: {retry: false}}});
+  const queryKey = leaderboardPageKey("dev-contributor", FIRST, {groupId: full.group_id, partitionId: null, offset: 50});
+  const denied = new CustomBenchmarkRequestError("Refused", 403);
+  await expect(client.fetchQuery({queryKey, queryFn: async () => { throw denied; }})).rejects.toBe(denied);
+  render(<QueryClientProvider client={client}><PageAccess /></QueryClientProvider>);
+  await waitFor(() => expect(summaryReads()).toBe(1));
+  expect(screen.getByText("Hidden")).toBeInTheDocument();
+  expect(pageReads()).toHaveLength(0);
+  act(() => replica.publish(() => ({...split, pageId: FIRST})));
+  expect(screen.getByText("Hidden")).toBeInTheDocument();
+  await act(async () => summary.resolve(groupsSummary));
+  await waitFor(() => expect(pageReads()).toHaveLength(1));
+  expect(screen.getByText("Hidden")).toBeInTheDocument();
+  await act(async () => evidence.resolve(full));
+  expect(await screen.findByText("Complete")).toBeInTheDocument();
+});
+
+it("withdraws the split first page and rejects a conflicting catalog after recovery", async () => {
+  const {summary, full, replica, split} = holdIncompletePage();
+  const client = new QueryClient({defaultOptions: {queries: {retry: false}}});
+  render(<QueryClientProvider client={client}><PageAccess /></QueryClientProvider>);
+  await screen.findByText(full.group_id);
+  act(() => replica.publish(() => undefined));
+  expect(screen.getByText("Hidden")).toBeInTheDocument();
+  act(() => replica.publish(() => split));
+  expect(await screen.findByText(full.group_id)).toBeInTheDocument();
+  const other = groupsSummary.groups[1];
+  await act(async () => summary.resolve({...groupsSummary, groups: [other]}));
+  await waitFor(() => expect(pageReads()).toHaveLength(1));
+  expect(pageReads()[0][0]).toContain(`group_id=${other.group_id}`);
+  expect(screen.getByText("Hidden")).toBeInTheDocument();
+});
+
+/** Mount Task QA's actual handoff reader in place of Analyze under the same viewer and query client. */
+function QaSelection() {
+  const read = useQaAnalyzeSelection("dev-contributor", FIRST, true, false);
+  return <>
+    <output>{!read.selected ? "None" : read.error?.message ?? (read.isPending ? "Resolving" : "Preview")}</output>
+    {read.error && <button onClick={() => void read.refetch()}>Retry</button>}
+  </>;
+}
+
+it.each(["settled", "same row", "in flight", "reactivated", "denied then retried"])(
+  "checks fresh grades for a new draft on the same page while Task QA stays mounted (%s)", async phase => {
+    const {full, split, evidence} = holdIncompletePage(`&leaderboard_group=${groupPage.group_id}`);
+    const earlier = structuredClone(full);
+    earlier.incomplete[1].evidence.pop();
+    earlier.incomplete[1].evidence_count = 2;
+    earlier.incomplete[1].next_round_covered_tasks = 2;
+    const fresh = Promise.withResolvers<unknown>();
+    let reads = 0;
+    vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async path => {
+      if (groupsResponse(path) !== groupPage) return groupsResponse(path);
+      if (++reads === 1) return evidence.promise;
+      return reads === 2 ? fresh.promise : full;
+    });
+    const preview = vi.spyOn(qa, "qaRequest").mockResolvedValue({task_ids: [], group_ids: [], job_ids: [], analysis_ids: [], editable_paths: []});
+    const client = createQueryClient();
+    /** Keep the same query observer across a change in visibility. */
+    const panel = (shown: boolean) => <QueryClientProvider client={client}><ViewShown.Provider value={shown}><QaSelection /></ViewShown.Provider></QueryClientProvider>;
+    /** Both selections name the same replica page even though the server has another grade. */
+    const reserve = (row: string) => deferQaAnalyzeSelection("dev-contributor", FIRST, {
+      grouping: "standard", group_id: full.group_id, partition_id: full.partition_id, revision: full.revision,
+      candidate_ids: [row], analysis_ids: [], metricsPage: split.pageId,
+    }, "standard");
+    reserve(phase === "same row" ? LOW_ROW : XHIGH_ROW);
+    const view = render(panel(true));
+    const output = screen.getByRole("status");
+    expect(pageReads()).toHaveLength(1);
+    const inFlight = phase === "in flight";
+    if (!inFlight) {
+      await act(async () => evidence.resolve(earlier));
+      await screen.findByText("Preview");
+      expect(pageReads()).toHaveLength(1);
+      expect(preview).toHaveBeenCalledTimes(1);
+      preview.mockClear();
+    }
+    const before = localStorage.getItem(qaKey);
+    if (phase === "reactivated") view.rerender(panel(false));
+    act(() => { reserve(LOW_ROW); });
+    if (phase === "reactivated") {
+      expect(pageReads()).toHaveLength(1);
+      view.rerender(panel(true));
+    }
+    if (inFlight) await act(async () => evidence.resolve(earlier));
+    expect(output).toHaveTextContent("Resolving");
+    expect(pageReads()).toHaveLength(2);
+    expect(localStorage.getItem(qaKey)).toBe(before);
+    expect(preview).not.toHaveBeenCalled();
+    if (phase === "denied then retried") {
+      await act(async () => fresh.reject(new CustomBenchmarkRequestError("Refused", 403)));
+      await screen.findByText("Refused");
+      expect(localStorage.getItem(qaKey)).toBe(before);
+      expect(localStorage.getItem(`${qaKey}:pending`)).toBeTruthy();
+      expect(preview).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", {name: "Retry"}));
+    } else await act(async () => fresh.resolve(full));
+    await screen.findByText("Preview");
+    expect(screen.getByRole("status")).toBe(output);
+    expect(pageReads()).toHaveLength(phase === "denied then retried" ? 3 : 2);
+    expect(localStorage.getItem(`${qaKey}:pending`)).toBeNull();
+    expect(preview).toHaveBeenCalledExactlyOnceWith(`/benchmarks/${FIRST}/analyze-context`, "POST", JSON.parse(previous), expect.any(AbortSignal));
+  },
+);
+
+it("keeps a hidden Task QA panel from starting a second Standard read", async () => {
+  const {summary, evidence, full} = holdIncompletePage();
+  const client = new QueryClient({defaultOptions: {queries: {retry: false}}});
+  const preview = vi.spyOn(qa, "qaRequest").mockResolvedValue({task_ids: [], group_ids: [], job_ids: [], analysis_ids: [], editable_paths: []});
+  /** Keep the QA workspace mounted while switching tabs as custom detail does. */
+  const panel = (shown: boolean) => <QueryClientProvider client={client}><ViewShown.Provider value={shown}><QaSelection /></ViewShown.Provider></QueryClientProvider>;
+  const view = render(panel(false));
+  const {group_id, partition_id, revision, candidate_ids, analysis_ids} = firstSelection;
+  act(() => { deferQaAnalyzeSelection("dev-contributor", FIRST, {grouping: "standard", group_id, partition_id, revision, candidate_ids, analysis_ids}, "standard"); });
+  expect(summaryReads()).toBe(0);
+  expect(pageReads()).toHaveLength(0);
+  view.rerender(panel(true));
+  await act(async () => summary.resolve(groupsSummary));
+  await act(async () => evidence.resolve(full));
+  await screen.findByText("Preview");
+  expect(summaryReads()).toBe(1);
+  expect(pageReads()).toHaveLength(1);
+  expect(pageReads()[0][0]).toContain("offset=0");
+  expect(preview).toHaveBeenCalledExactlyOnceWith(`/benchmarks/${FIRST}/analyze-context`, "POST", firstSelection, expect.any(AbortSignal));
+});
+
+it("confirms a stored Metrics draft from before page offsets on the first page", async () => {
+  const {summary, evidence, full, split} = holdIncompletePage();
+  const {group_id, partition_id, revision, candidate_ids, analysis_ids} = firstSelection;
+  localStorage.setItem(`${qaKey}:pending`, JSON.stringify({
+    grouping: "standard", group_id, partition_id, revision, candidate_ids, analysis_ids,
+    preference: "standard", metricsPage: split.pageId, pending: FIRST, previous,
+  }));
+  const preview = vi.spyOn(qa, "qaRequest").mockResolvedValue({task_ids: [], group_ids: [], job_ids: [], analysis_ids: [], editable_paths: []});
+  render(<QueryClientProvider client={createQueryClient()}><QaSelection /></QueryClientProvider>);
+  await act(async () => summary.resolve(groupsSummary));
+  await act(async () => evidence.resolve(full));
+  await screen.findByText("Preview");
+  expect(pageReads()).toHaveLength(1);
+  expect(pageReads()[0][0]).toContain("offset=0");
+  expect(localStorage.getItem(`${qaKey}:pending`)).toBeNull();
+  expect(JSON.parse(localStorage.getItem(qaKey)!)).toMatchObject(firstSelection);
+  expect(preview).toHaveBeenCalledExactlyOnceWith(`/benchmarks/${FIRST}/analyze-context`, "POST", firstSelection, expect.any(AbortSignal));
+});
+
+it.each(["resolve", "discard", "missing evidence"])("handles a reserved row in Task QA on %s", async (action) => {
+  const {summary, evidence, full} = holdIncompletePage();
+  const preview = vi.spyOn(qa, "qaRequest").mockResolvedValue({task_ids: [], group_ids: [], job_ids: [], analysis_ids: [], editable_paths: []});
+  const client = new QueryClient({defaultOptions: {queries: {retry: false}}});
+  const {group_id, partition_id, revision, candidate_ids, analysis_ids} = firstSelection;
+  deferQaAnalyzeSelection("dev-contributor", FIRST, {grouping: "standard", group_id, partition_id, revision, candidate_ids, analysis_ids}, "standard");
+  render(<QueryClientProvider client={client}><QaSelection /></QueryClientProvider>);
+  await act(async () => summary.resolve(groupsSummary));
+  await waitFor(() => expect(pageReads()).toHaveLength(1));
+  expect(screen.getByText("Resolving")).toBeInTheDocument();
+  expect(preview).not.toHaveBeenCalled();
+  if (action === "discard") act(() => forgetQaAnalyzeSelection("dev-contributor", FIRST));
+  if (action === "missing evidence") full.incomplete[0].evidence.pop();
+  await act(async () => evidence.resolve(full));
+  if (action === "resolve") {
+    await screen.findByText("Preview");
+    expect(preview).toHaveBeenCalledExactlyOnceWith(`/benchmarks/${FIRST}/analyze-context`, "POST", firstSelection, expect.any(AbortSignal));
+  } else {
+    await screen.findByText(action === "discard" ? "None" : /Open Analyze to resolve/);
+    expect(preview).not.toHaveBeenCalled();
+    expect(localStorage.getItem(qaKey)).toBe(action === "discard" ? null : previous);
+  }
+});
+
+/** Leave Analyze while the first page still lacks evidence, then release both checked reads. */
+async function openQaEarly(search = "", change: Record<string, unknown> = {}) {
+  const {summary, evidence, full} = holdIncompletePage(search);
+  const preview = vi.spyOn(qa, "qaRequest").mockResolvedValue({task_ids: [], group_ids: [], job_ids: [], analysis_ids: [], editable_paths: []});
+  const view = mount("custom");
+  await waitFor(() => expect(summaryReads()).toBe(1));
+  view.rerender(<QaSelection />);
+  expect(screen.queryByRole("region", {name: "Benchmark analysis"})).toBeNull();
+  expect(preview).not.toHaveBeenCalled();
+  await act(async () => summary.resolve(groupsSummary));
+  await act(async () => evidence.resolve({...full, ...change}));
+  return preview;
+}
+
+it("resolves the new incomplete row in Task QA after Analyze unmounts before the summary", async () => {
+  const preview = await openQaEarly();
+  await screen.findByText("Preview");
+  expect(preview).toHaveBeenCalledExactlyOnceWith(`/benchmarks/${FIRST}/analyze-context`, "POST", firstSelection, expect.any(AbortSignal));
+  expect(pageReads()).toHaveLength(1);
+  expect(pageReads()[0][0]).toContain(`group_id=${groupPage.group_id}`);
+});
+
+it("checks current attempts after early unmount even with a cached QA page for the same revision", async () => {
+  const {summary, evidence, full} = holdIncompletePage();
+  const client = createQueryClient();
+  const old = pageSchema.parse(full);
+  old.incomplete[0].evidence[0].trial_id = FIRST;
+  client.setQueryData([...customBenchmarkKeys.leaderboard("dev-contributor", FIRST), full.group_id, null, null, 0], old);
+  const preview = vi.spyOn(qa, "qaRequest").mockResolvedValue({task_ids: [], group_ids: [], job_ids: [], analysis_ids: [], editable_paths: []});
+  const view = mount("custom", client);
+  await screen.findByRole("region", {name: "Lineup"});
+  view.rerender(<QaSelection />);
+  await act(async () => summary.resolve(groupsSummary));
+  await waitFor(() => expect(pageReads()).toHaveLength(1));
+  expect(preview).not.toHaveBeenCalled();
+  await act(async () => evidence.resolve(full));
+  await screen.findByText("Preview");
+  expect(preview).toHaveBeenCalledExactlyOnceWith(`/benchmarks/${FIRST}/analyze-context`, "POST", firstSelection, expect.any(AbortSignal));
+  expect(pageReads()).toHaveLength(1);
+});
+
+it("checks the named partition after an early switch into Task QA", async () => {
+  const preview = await openQaEarly(`&leaderboard_group=${groupPage.group_id}&leaderboard_partition=${groupPage.partition_id}`);
+  await screen.findByText("Preview");
+  expect(pageReads().at(-1)?.[0]).toContain(`partition_id=${encodeURIComponent(groupPage.partition_id)}`);
+  expect(preview).toHaveBeenCalledExactlyOnceWith(`/benchmarks/${FIRST}/analyze-context`, "POST", firstSelection, expect.any(AbortSignal));
+});
+
+it("hands Task QA a restored run's whole Metrics row after early unmount", async () => {
+  const run = `${XHIGH_ROW}/run:${groupPage.items[0].evidence[0].group_id}`;
+  const preview = await openQaEarly(`&compare=${encodeURIComponent(run)}`);
+  await screen.findByText("Preview");
+  expect(preview).toHaveBeenCalledExactlyOnceWith(`/benchmarks/${FIRST}/analyze-context`, "POST", firstSelection, expect.any(AbortSignal));
+  expect(new URL(location.href).searchParams.getAll("compare")).toEqual([run]);
+});
+
+it.each([
+  ["a conflicting default partition", "", {partition_id: "different"}],
+  ["a conflicting explicit partition", `&leaderboard_group=${groupPage.group_id}&leaderboard_partition=${groupPage.partition_id}`, {partition_id: "different"}],
+  ["a different revision", "", {revision: "different"}],
+] as const)("keeps Task QA unresolved after early unmount with %s", async (_label, search, change) => {
+  const preview = await openQaEarly(search, change);
+  await screen.findByText(/Open Analyze to resolve the selected rows/);
+  expect(preview).not.toHaveBeenCalled();
+  expect(localStorage.getItem(qaKey)).toBe(previous);
+});
+
+/** Publish both pages in Zero and hold the first 50 ranked rows of the checked answer. */
+function holdRankedPages(search: string) {
+  const {summary, evidence, full, replica} = holdIncompletePage(search);
+  const items = twoPages(groupPage.items[0]);
+  const row = pageRow({benchmarkId: FIRST, groupId: null, partitionId: null}, {items, total: items.length});
+  const page = {...full, incomplete: [], total: items.length, limit: 50};
+  replica.publish(() => ({...row, page: {...page, items: items.map(({evidence, ...meta}) => ({...meta, evidence_count: evidence.length,
+    evidence_part: JSON.stringify(["pageEvidence", row.pageId, meta.configuration_id])}))}}));
+  return {summary, evidence, first: {...page, items: items.slice(0, 50)}};
+}
+
+it.each(["default", "restored", "first-page pick", "wrong offset"])("checks the selected Metrics page in Task QA after Next with %s", async mode => {
+  const onFirst = mode === "first-page pick";
+  const {first} = holdRankedPages(mode === "default" ? "" : `&compare=${onFirst ? XHIGH_ROW : LOW_ROW}`);
+  const second = {...first, offset: mode === "wrong offset" ? 0 : 50, items: twoPages(groupPage.items[0]).slice(50)};
+  const held = Promise.withResolvers<unknown>();
+  const preview = vi.spyOn(qa, "qaRequest").mockResolvedValue({task_ids: [], group_ids: [], job_ids: [], analysis_ids: [], editable_paths: []});
+  let inQa = false;
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async path => {
+    const answer = groupsResponse(path);
+    if (answer !== groupPage) return answer;
+    return path.includes("offset=50") ? inQa ? second : held.promise : first;
+  });
+  const view = mount("custom");
+  const nav = await screen.findByRole("navigation", {name: "Model row pages"});
+  fireEvent.click(within(nav).getByRole("button", {name: "Next"}));
+  await waitFor(() => expect(pageReads()[1]?.[0]).toContain("offset=50"));
+  expect(JSON.parse(localStorage.getItem(`${qaKey}:pending`)!).candidate_ids).toEqual([onFirst ? XHIGH_ROW : LOW_ROW]);
+  const before = localStorage.getItem(qaKey);
+  inQa = true;
+  view.rerender(<QaSelection />);
+  await screen.findByText(/Open Analyze to resolve|Preview/);
+  expect(pageReads()).toHaveLength(3);
+  expect(pageReads()[2][0]).toContain(onFirst ? "offset=0" : "offset=50");
+  if (mode === "wrong offset") {
+    expect(screen.getByText(/Open Analyze to resolve/)).toBeInTheDocument();
+    expect(preview).not.toHaveBeenCalled();
+    expect(localStorage.getItem(qaKey)).toBe(before);
+  } else {
+    expect(preview).toHaveBeenCalledExactlyOnceWith(`/benchmarks/${FIRST}/analyze-context`, "POST",
+      onFirst ? firstSelection : JSON.parse(previous), expect.any(AbortSignal));
+    expect(localStorage.getItem(`${qaKey}:pending`)).toBeNull();
+  }
+});
+
+it("keeps Task QA unresolved when the last selected row is on the second page after early unmount", async () => {
+  const {summary, evidence, first} = holdRankedPages(`&compare=${XHIGH_ROW}&compare=${LOW_ROW}`);
+  const preview = vi.spyOn(qa, "qaRequest").mockRejectedValue(new Error("Unexpected preview"));
+  const view = mount("custom");
+  await screen.findByRole("button", {name: "Export CSV (2)"});
+  view.rerender(<QaSelection />);
+  await act(async () => summary.resolve(groupsSummary));
+  await act(async () => evidence.resolve(first));
+  await screen.findByText(/Open Analyze to resolve the selected rows/);
+  expect(preview).not.toHaveBeenCalled();
+  expect(pageReads()).toHaveLength(1);
+  expect(localStorage.getItem(qaKey)).toBe(previous);
+});
+
+it.each(["opening", "replacement"])("clears the prior QA handoff on an empty split page at %s", async phase => {
+  const {replica, split} = holdIncompletePage();
+  const empty = {...split, pageId: "00000000-0000-4000-8000-000000000002", partitionId: "", computedAt: 2000,
+    page: {...split.page, partition_id: null, partitions: [], incomplete: []}};
+  const preview = vi.spyOn(qa, "qaRequest").mockRejectedValue(new Error("Unexpected preview"));
+  vi.mocked(fetchAnalyzeBoardStatus).mockReturnValue(Promise.withResolvers<never>().promise);
+  if (phase === "opening") replica.publish(() => empty);
+  const view = mount("custom");
+  if (phase === "replacement") {
+    await waitFor(() => expect(localStorage.getItem(`${qaKey}:pending`)).toBeTruthy());
+    act(() => replica.publish(() => empty));
+  }
+  await waitFor(() => expect(fetchAnalyzeBoardStatus).toHaveBeenCalledWith(
+    {kind: "custom", id: FIRST, groupId: split.groupId, partitionId: null}, expect.any(AbortSignal)));
+  expect(new URL(location.href).searchParams.has("compare")).toBe(false);
+  view.rerender(<QaSelection />);
+  expect(screen.getByText("None")).toBeInTheDocument();
+  expect(localStorage.getItem(qaKey)).toBeFalsy();
+  expect(localStorage.getItem(`${qaKey}:pending`)).toBeNull();
+  expect(preview).not.toHaveBeenCalled();
+});
+
+it("discards the previous handoff on an explicit clear before evidence", async () => {
+  const preview = await openQaEarly("&compare=");
+  await screen.findByText("None");
+  expect(preview).not.toHaveBeenCalled();
+  expect(localStorage.getItem(qaKey)).toBeFalsy();
+});
+
+it.each(["replace", "discard", "replace after clear"])("respects a cross-tab %s before the evidence arrives", async action => {
+  const {summary, evidence, first} = holdRankedPages(action === "replace after clear" ? "&compare=" : "");
+  const hash = vi.spyOn(crypto.subtle, "digest");
+  mount("custom");
+  await screen.findByRole("region", {name: "Lineup"});
+  await act(async () => summary.resolve(groupsSummary));
+  await waitFor(() => expect(pageReads()).toHaveLength(1));
+  const newer = action === "discard" ? null : JSON.stringify({...JSON.parse(previous), analysis_ids: [FIRST]});
+  const oldValue = localStorage.getItem(qaKey);
+  localStorage.removeItem(`${qaKey}:pending`);
+  if (newer) localStorage.setItem(qaKey, newer);
+  else localStorage.removeItem(qaKey);
+  act(() => window.dispatchEvent(new StorageEvent("storage", {key: qaKey, oldValue, newValue: newer})));
+  await act(async () => evidence.resolve(first));
+  await screen.findByRole("navigation", {name: "Model row pages"});
+  expect(hash).not.toHaveBeenCalled();
+  expect(localStorage.getItem(qaKey)).toBe(newer);
+});
+
+it("keeps a newer cross-tab handoff when an old digest finishes", async () => {
+  const digest = Promise.withResolvers<ArrayBuffer>();
+  const hash = vi.spyOn(crypto.subtle, "digest").mockReturnValueOnce(digest.promise);
+  const {summary, evidence, full} = holdIncompletePage();
+  mount("custom");
+  await act(async () => summary.resolve(groupsSummary));
+  await act(async () => evidence.resolve(full));
+  await waitFor(() => expect(hash).toHaveBeenCalled());
+  const newer = JSON.stringify({...JSON.parse(previous), analysis_ids: [FIRST]});
+  localStorage.setItem(qaKey, newer);
+  act(() => window.dispatchEvent(new StorageEvent("storage", {key: qaKey, oldValue: previous, newValue: newer})));
+  await act(async () => digest.resolve(new ArrayBuffer(32)));
+  expect(localStorage.getItem(qaKey)).toBe(newer);
+});
 
 it("reads complete evidence for Analyze when its synced page has split parts", async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");

@@ -574,6 +574,29 @@ Analyze evidence before locking the session, then reread its revision under lock
 and reject intervening edits or turns before saving. Pending off-page selections block
 handoff until every selected row is resolved; clearing the active group resolves its
 canonical default before preview or creation. Public dataset Analyze has no handoff.
+
+When a custom Standard Metrics split page leaves no rows selected, the
+browser clears the previous handoff, even if the page has no default row.
+It keeps rows awaiting trial evidence separate from the last confirmed
+handoff. While those rows are pending, Task QA
+withholds the old preview. If Analyze closes first, Task QA reads one page
+of the named group for the selected partition, including an explicit partition.
+Metrics saves the current offset when a ranked row on a later page is selected.
+Otherwise Task QA reads the first page, including for older drafts without an
+offset. Task QA keys the page read by offset, stored page version when present
+and the draft's UUID. Even a repeat pick needs a fresh read because a new
+grade can arrive without a revision change. When Task QA confirms the draft,
+it keeps that UUID in the browser so the default partition can use the same
+answer. A failed read leaves the draft pending for retry.
+The offset, group, partition and revision must match. A page still Building,
+a missing row or incomplete trial evidence leaves the selection unresolved.
+The checksum includes attempts from incomplete rounds. Before publishing it,
+the browser checks that another selection or a discard has not superseded it.
+A hidden Task QA panel waits until it is shown to start these reads. If the URL
+still names a run picked before Metrics switched to whole rows, the browser
+compares that original pick and sends the row. The preview request omits the
+grouping preference, URL pick, offset, page version and draft UUID.
+
 A used handoff leaves its rows in the URL (`compare`, or `model_lineup` under Models) for Analyze, so the browser records them
 with that field. The other grouping's rows the URL keeps are no request either, and New starts a plain conversation until
 Analyze publishes a selection again. A changed Model groups lineup asks the user to resolve the selected model groups.

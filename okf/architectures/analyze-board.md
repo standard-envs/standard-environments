@@ -1947,6 +1947,19 @@ Only switching to Standard exposes the Standard editor, whose group bar also off
 model group` (see [ADR-0063](../adrs/adr-0063-analyze-model-groups.md) for who is offered it
 and when a draft opens).
 
+On a custom benchmark, Standard Metrics can open the board from the viewer's
+stored leaderboard page while its trial evidence loads. This includes a
+Standard fallback under Model groups. The page supplies the group, partition
+and score flags. Before the viewer chooses, Metrics passes the ranked rows
+followed by the incomplete rows to the board, which keeps the first 20 it
+holds. Task QA gets the first ranked row or, if none is ranked, the first
+incomplete row. An explicit choice, including Clear, overrides both defaults.
+A saved run selects its row in Metrics and stays in the URL for SE Analyze.
+The board supplies the export. SE Analyze and
+[Task QA](task-qa.md) still need the attempts behind the selected rows.
+Opening from the split page lets the cold status read wait for the live
+subscription under [ADR-0049](../adrs/adr-0049-leaderboard-first-read.md).
+
 The SE Analyze tab of a custom benchmark follows the same grouping and lists the saved
 Model groups as its rows. Both workspaces read the model page under `analyze-rows` and
 refresh it on a matching definition notice or a leaderboard rebuild. They subscribe to both
