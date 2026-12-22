@@ -21,8 +21,8 @@ from scripts import suite_lock
 
 PROBE = "cli/tests/test_queue_probe.py"
 
-# 2026-12-22: a push at load 23 timed out at 10 s; each wait ends as soon as
-# its event arrives.
+# 2026-12-22: a push at load 23 timed out at 10 s (STA-970); 60 s matches
+# test_repo_tooling.py's 2026-11-14 hook deadline. Each wait ends on its event.
 GATE_DEADLINE_S = 60
 
 
@@ -486,11 +486,11 @@ def test_a_yielded_gate_announces_itself_while_it_waits_to_retake_the_clone(
     waiter = threading.Thread(target=yielded.acquire)
     waiter.start()
     try:
-        assert reached.wait(5)
+        assert reached.wait(GATE_DEADLINE_S)
         announced = owner.queued()
     finally:
         owner.release()
-        waiter.join(timeout=5)
+        waiter.join(timeout=GATE_DEADLINE_S)
         for held in (yielded, owner):
             held.close()
             for fd in held.fds:
