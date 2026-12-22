@@ -72,6 +72,8 @@ from ge_orchestrator.taxonomy_classification import (
 def _settings(bar: float = TAXONOMY_CONFIDENCE_BAR) -> SimpleNamespace:
     return SimpleNamespace(
         taxonomy_openrouter_api_key=None,
+        taxonomy_gateway_url=None,
+        taxonomy_gateway_key=None,
         taxonomy_primary_confidence_bar=bar,
         taxonomy_fallback_transport="openrouter",
     )
@@ -765,6 +767,8 @@ async def test_activity_applies_a_raised_bar_on_the_openrouter_routes(
     activities = DatasetActivities(
         SimpleNamespace(
             taxonomy_openrouter_api_key=SecretStr("taxonomy-key"),
+            taxonomy_gateway_url=None,
+            taxonomy_gateway_key=None,
             taxonomy_openrouter_max_in_flight=4,
             taxonomy_fallback_transport="openrouter",
             taxonomy_primary_confidence_bar=0.85,
@@ -809,6 +813,8 @@ async def test_activity_opts_its_openrouter_routes_into_request_retries(
     activities = DatasetActivities(
         SimpleNamespace(
             taxonomy_openrouter_api_key=SecretStr("taxonomy-key"),
+            taxonomy_gateway_url=None,
+            taxonomy_gateway_key=None,
             taxonomy_openrouter_max_in_flight=4,
             taxonomy_fallback_transport="openrouter",
             taxonomy_primary_confidence_bar=TAXONOMY_CONFIDENCE_BAR,
@@ -834,6 +840,123 @@ async def test_activity_opts_its_openrouter_routes_into_request_retries(
     assert [kwargs["max_attempts"] for kwargs in built] == [
         TAXONOMY_REQUEST_ATTEMPTS
     ] * 2
+
+
+GATEWAY_URL = "https://gateway.example/k/main_open_router"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("url", "key", "sent_key"),
+    [
+        (None, None, "taxonomy-key"),
+        (GATEWAY_URL, SecretStr("ge-sk-id.secret"), "ge-sk-id.secret"),
+    ],
+)
+async def test_activity_sends_both_paid_routes_where_its_settings_say(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    url: str | None,
+    key: SecretStr | None,
+    sent_key: str,
+) -> None:
+    """The gateway pair moves Jev and the chat fallback together, SE key and all."""
+    _write_bundles(tmp_path)
+    (tmp_path / "harbor-dataset-manifest.v1.json").write_text(json.dumps(_manifest()))
+    built: list[dict[str, object]] = []
+
+    def route(client, **kwargs):
+        """Keep how each classifier was built."""
+        built.append(kwargs)
+        return FakeClassifier(_accepted_response())
+
+    monkeypatch.setattr(activities_module, "OpenRouterJevTaxonomyClassifier", route)
+    monkeypatch.setattr(
+        activities_module, "OpenRouterStructuredTaxonomyClassifier", route
+    )
+    activities = DatasetActivities(
+        SimpleNamespace(
+            taxonomy_openrouter_api_key=SecretStr("taxonomy-key"),
+            taxonomy_gateway_url=url,
+            taxonomy_gateway_key=key,
+            taxonomy_openrouter_max_in_flight=4,
+            taxonomy_fallback_transport="openrouter",
+            taxonomy_primary_confidence_bar=TAXONOMY_CONFIDENCE_BAR,
+        )
+    )
+
+    async def context(request):
+        """Point the stage at the test's envelope."""
+        return SimpleNamespace(
+            envelope_root=tmp_path, taxonomy_cache_root=tmp_path / "taxonomy-cache"
+        )
+
+    async def update(run_id, **values):
+        """Leave the run row alone."""
+
+    monkeypatch.setattr(activities, "_context", context)
+    monkeypatch.setattr(activities, "_update", update)
+
+    await activities.classify(
+        DatasetWorkflowInput(
+            run_id=str(uuid4()), definition_id=str(uuid4()), taxonomy_task_budget=2
+        )
+    )
+
+    assert [(kwargs["api_key"], kwargs["gateway_url"]) for kwargs in built] == [
+        (sent_key, url)
+    ] * 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("url", "key", "missing"),
+    [
+        (GATEWAY_URL, None, "GE_API_TAXONOMY_GATEWAY_KEY"),
+        (None, SecretStr("ge-sk-id.secret"), "GE_API_TAXONOMY_GATEWAY_URL"),
+    ],
+)
+async def test_activity_names_the_missing_half_of_the_gateway_pair(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    url: str | None,
+    key: SecretStr | None,
+    missing: str,
+) -> None:
+    """Half a pair never falls back to the raw key: it calls nobody and says why."""
+    _write_bundles(tmp_path)
+    (tmp_path / "harbor-dataset-manifest.v1.json").write_text(json.dumps(_manifest()))
+    settings = _settings()
+    settings.taxonomy_openrouter_api_key = SecretStr("taxonomy-key")
+    settings.taxonomy_gateway_url = url
+    settings.taxonomy_gateway_key = key
+    activities = DatasetActivities(settings)
+
+    async def context(request):
+        """Point the stage at the test's envelope."""
+        return SimpleNamespace(
+            envelope_root=tmp_path, taxonomy_cache_root=tmp_path / "taxonomy-cache"
+        )
+
+    def forbidden(*args: object, **kwargs: object) -> object:
+        """No client may open on a half-set pair."""
+        pytest.fail("a half-set gateway pair opened a client")
+
+    monkeypatch.setattr(activities, "_context", context)
+    monkeypatch.setattr(activities_module.httpx, "AsyncClient", forbidden)
+
+    with pytest.raises(ApplicationError) as caught:
+        await activities.classify(
+            DatasetWorkflowInput(
+                run_id=str(uuid4()), definition_id=str(uuid4()), taxonomy_task_budget=2
+            )
+        )
+
+    assert caught.value.type == "taxonomy_classifier_not_configured"
+    assert caught.value.non_retryable
+    assert missing in caught.value.message
+    assert "ge-sk-id.secret" not in caught.value.message
+    assert not (tmp_path / REPORT_NAME).exists()
 
 
 @pytest.mark.asyncio
@@ -1779,6 +1902,8 @@ async def test_concurrent_activities_share_one_in_flight_limiter(
     activities = DatasetActivities(
         SimpleNamespace(
             taxonomy_openrouter_api_key=SecretStr("taxonomy-key"),
+            taxonomy_gateway_url=None,
+            taxonomy_gateway_key=None,
             taxonomy_openrouter_max_in_flight=4,
             taxonomy_fallback_transport="openrouter",
             taxonomy_primary_confidence_bar=TAXONOMY_CONFIDENCE_BAR,
@@ -2126,6 +2251,8 @@ async def test_subscription_transport_makes_no_paid_fallback_call(
     activities = DatasetActivities(
         SimpleNamespace(
             taxonomy_openrouter_api_key=SecretStr("taxonomy-key"),
+            taxonomy_gateway_url=None,
+            taxonomy_gateway_key=None,
             taxonomy_openrouter_max_in_flight=4,
             taxonomy_primary_confidence_bar=TAXONOMY_CONFIDENCE_BAR,
             taxonomy_fallback_transport="subscription",

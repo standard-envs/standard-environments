@@ -10,6 +10,7 @@ import httpx
 import pytest
 from ge_gateway_runtime.main import (
     _ALLOWED_EXACT,
+    _NAMED_ONLY_EXACT,
     _NAMED_ROUTE,
     _REASONING_LEVELS,
     _SE_KEY_PREFIX,
@@ -145,12 +146,32 @@ def test_runtime_route_allowlist_accepts_only_inference_contract(
         ("GET", "/v1/responses"),
         ("GET", "/v1/responses/response-1"),
         ("POST", "/v1/responses/response-1/cancel"),
+        ("POST", "/v1/systemone"),
     ],
 )
 def test_runtime_route_allowlist_rejects_management_and_near_misses(
     method: str, path: str
 ) -> None:
     assert not runtime_route_allowed(method, path)
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "allowed"),
+    [
+        ("POST", "/v1/systemone", True),
+        ("GET", "/v1/systemone", False),
+        ("POST", "/systemone", False),
+        ("POST", "/v1/systemone/extra", False),
+        ("POST", "/v1/decisions", False),
+        ("POST", "/v1/chat/completions", True),
+        ("POST", "/key/generate", False),
+    ],
+)
+def test_a_named_address_adds_only_the_decisions_route(
+    method: str, path: str, allowed: bool
+) -> None:
+    """`/k/<name>` opens one route more than a job key has, and nothing else."""
+    assert runtime_route_allowed(method, path, named=True) is allowed
 
 
 @pytest.mark.asyncio
@@ -895,7 +916,11 @@ def test_facade_and_core_derive_the_same_values() -> None:
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "path",
-    sorted(path for path, methods in _ALLOWED_EXACT.items() if "POST" in methods),
+    sorted(
+        path
+        for path, methods in {**_ALLOWED_EXACT, **_NAMED_ONLY_EXACT}.items()
+        if "POST" in methods
+    ),
 )
 async def test_an_se_key_names_its_saved_key_and_leaves_the_body_alone(
     path: str,
@@ -949,6 +974,12 @@ async def test_an_se_key_names_its_saved_key_and_leaves_the_body_alone(
             "deepseek/deepseek-v4:free",
             "max",
         ),
+        (
+            f"/k/{NAME}/typesafe/jev-1.13/v1/systemone",
+            "/v1/systemone",
+            "typesafe/jev-1.13",
+            None,
+        ),
     ],
 )
 async def test_the_address_may_name_the_model_and_reasoning_level(
@@ -983,6 +1014,8 @@ async def test_the_address_may_name_the_model_and_reasoning_level(
         f"/k/{NAME}/-leading-dash/v1/messages",
         f"/k/{NAME}/a//b/v1/messages",
         f"/k/{NAME}/claude/v1/unknown",
+        f"/k/{NAME}/v1/decisions",
+        "/v1/systemone",
     ],
 )
 async def test_an_address_outside_the_rule_is_not_found(url: str) -> None:
@@ -1176,8 +1209,9 @@ async def test_a_model_list_call_carries_the_name_too() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("route", ["/v1/messages", "/v1/systemone"])
 @pytest.mark.parametrize("key", ["job-virtual-key", "sk-anything", ""])
-async def test_a_named_route_needs_an_se_key(key: str) -> None:
+async def test_a_named_route_needs_an_se_key(key: str, route: str) -> None:
     """A name picks one of an SE key's saved keys, so no other key may use one."""
     calls: list[httpx.Request] = []
 
@@ -1189,7 +1223,7 @@ async def test_a_named_route_needs_an_se_key(key: str) -> None:
     response = await _facade(
         handler,
         method="POST",
-        url=f"/k/{NAME}/v1/messages",
+        url=f"/k/{NAME}{route}",
         headers=_bearer(key) if key else {},
         json={"model": "m"},
     )

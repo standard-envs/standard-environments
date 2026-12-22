@@ -158,6 +158,10 @@ class ApiSettings(BaseSettings):
     )
     #: Dedicated catalog-classification credential; never serialized or reused by jobs.
     taxonomy_openrouter_api_key: SecretStr | None = Field(default=None, exclude=True)
+    #: Set both to classify through our gateway on a saved key instead of the key above:
+    #: its `https://<gateway>/k/<saved key name>` address and its owner's SE key.
+    taxonomy_gateway_url: str | None = Field(default=None, exclude=True)
+    taxonomy_gateway_key: SecretStr | None = Field(default=None, exclude=True)
     #: Jev primary-confidence bar; below it a task falls back. Floored at 0.75.
     taxonomy_primary_confidence_bar: float = Field(
         default=TAXONOMY_CONFIDENCE_BAR, ge=TAXONOMY_CONFIDENCE_BAR, le=1, exclude=True

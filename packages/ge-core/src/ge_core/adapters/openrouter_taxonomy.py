@@ -41,6 +41,9 @@ from ge_core.taxonomy_report import model_revision_matches
 _DEFAULT_BASE_URL = "https://openrouter.ai"
 _JEV_PATH = "/api/alpha/decisions"
 _CHAT_PATH = "/api/v1/chat/completions"
+#: The same two calls on our gateway, after its `/k/<saved key name>` address.
+_JEV_GATEWAY_PATH = "/v1/systemone"
+_CHAT_GATEWAY_PATH = "/v1/chat/completions"
 _HTTP_TIMEOUT_SECONDS = 15.0
 _DEADLINE_SECONDS = 30.0
 _MAX_REQUEST_BODY = 131_072
@@ -227,6 +230,7 @@ async def _provider_status(response: httpx.Response) -> _ProviderStatus:
 
 class _OpenRouterTaxonomyClassifier:
     _path: str
+    _gateway_path: str
     _input_tokens_name: str
     _output_tokens_name: str
 
@@ -236,6 +240,7 @@ class _OpenRouterTaxonomyClassifier:
         *,
         api_key: str,
         base_url: str = _DEFAULT_BASE_URL,
+        gateway_url: str | None = None,
         model: str,
         registry: TaxonomyRegistry = TAXONOMY_REGISTRY,
         limiter: asyncio.Semaphore | None = None,
@@ -245,7 +250,12 @@ class _OpenRouterTaxonomyClassifier:
     ) -> None:
         self._http = http
         self._api_key = api_key
-        self._base_url = base_url.rstrip("/")
+        # A gateway address is our front door's, so its route replaces OpenRouter's own.
+        self._url = (
+            f"{gateway_url.rstrip('/')}{self._gateway_path}"
+            if gateway_url
+            else f"{base_url.rstrip('/')}{self._path}"
+        )
         self._model = model
         self._registry = registry
         self._limiter = limiter
@@ -270,7 +280,7 @@ class _OpenRouterTaxonomyClassifier:
                 asyncio.timeout(_DEADLINE_SECONDS),
                 self._http.stream(
                     "POST",
-                    f"{self._base_url}{self._path}",
+                    self._url,
                     headers=headers,
                     content=encoded,
                     timeout=_HTTP_TIMEOUT_SECONDS,
@@ -392,6 +402,7 @@ class OpenRouterJevTaxonomyClassifier(_OpenRouterTaxonomyClassifier):
     """Classify through OpenRouter's typed Jev decisions endpoint."""
 
     _path = _JEV_PATH
+    _gateway_path = _JEV_GATEWAY_PATH
     _input_tokens_name = "input_tokens"
     _output_tokens_name = "output_tokens"
 
@@ -401,6 +412,7 @@ class OpenRouterJevTaxonomyClassifier(_OpenRouterTaxonomyClassifier):
         *,
         api_key: str,
         base_url: str = _DEFAULT_BASE_URL,
+        gateway_url: str | None = None,
         model: str = OPENROUTER_JEV_MODEL,
         registry: TaxonomyRegistry = TAXONOMY_REGISTRY,
         limiter: asyncio.Semaphore | None = None,
@@ -412,6 +424,7 @@ class OpenRouterJevTaxonomyClassifier(_OpenRouterTaxonomyClassifier):
             http,
             api_key=api_key,
             base_url=base_url,
+            gateway_url=gateway_url,
             model=model,
             registry=registry,
             limiter=limiter,
@@ -508,6 +521,7 @@ class OpenRouterStructuredTaxonomyClassifier(_OpenRouterTaxonomyClassifier):
     """Classify with a chat model constrained to the closed registry schema."""
 
     _path = _CHAT_PATH
+    _gateway_path = _CHAT_GATEWAY_PATH
     _input_tokens_name = "prompt_tokens"
     _output_tokens_name = "completion_tokens"
 
@@ -517,6 +531,7 @@ class OpenRouterStructuredTaxonomyClassifier(_OpenRouterTaxonomyClassifier):
         *,
         api_key: str,
         base_url: str = _DEFAULT_BASE_URL,
+        gateway_url: str | None = None,
         model: str = OPENROUTER_FALLBACK_MODEL,
         registry: TaxonomyRegistry = TAXONOMY_REGISTRY,
         limiter: asyncio.Semaphore | None = None,
@@ -528,6 +543,7 @@ class OpenRouterStructuredTaxonomyClassifier(_OpenRouterTaxonomyClassifier):
             http,
             api_key=api_key,
             base_url=base_url,
+            gateway_url=gateway_url,
             model=model,
             registry=registry,
             limiter=limiter,

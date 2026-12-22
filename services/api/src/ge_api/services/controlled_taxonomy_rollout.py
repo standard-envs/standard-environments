@@ -52,6 +52,10 @@ class TaxonomyExit(IntEnum):
     RETRYABLE = 75
 
 
+class TaxonomyRouteNotConfigured(ValueError):
+    """The paid classifier has no usable credential; the text names the setting."""
+
+
 class ControlledTaxonomyRolloutRefused(ValueError):
     pass
 
@@ -1045,6 +1049,26 @@ def taxonomy_mode(args: argparse.Namespace) -> str:
     if args.task_id:
         return "correction"
     return "apply" if args.apply else "dry_run"
+
+
+def taxonomy_openrouter_route(
+    settings: ApiSettings, *, gateway: bool = True
+) -> tuple[str, str | None]:
+    """The key paid classifier calls carry, and the gateway address they go to if any.
+
+    Half a gateway pair is refused; *gateway* off reads OpenRouter's own key only."""
+    if gateway:
+        url, key = settings.taxonomy_gateway_url, settings.taxonomy_gateway_key
+        if url and key:
+            return key.get_secret_value(), url
+        if url:
+            raise TaxonomyRouteNotConfigured("GE_API_TAXONOMY_GATEWAY_KEY")
+        if key:
+            raise TaxonomyRouteNotConfigured("GE_API_TAXONOMY_GATEWAY_URL")
+    raw = settings.taxonomy_openrouter_api_key
+    if raw is None:
+        raise TaxonomyRouteNotConfigured("GE_API_TAXONOMY_OPENROUTER_API_KEY")
+    return raw.get_secret_value(), None
 
 
 def taxonomy_fallback(

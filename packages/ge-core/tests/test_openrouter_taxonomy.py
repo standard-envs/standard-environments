@@ -161,6 +161,43 @@ async def test_jev_request_shape_and_probability_parsing() -> None:
     assert result.usage == ClassifierUsage(model="typesafe/jev-1.13")
 
 
+@pytest.mark.parametrize(
+    ("classifier_type", "path"),
+    [
+        (OpenRouterJevTaxonomyClassifier, "/v1/systemone"),
+        (OpenRouterStructuredTaxonomyClassifier, "/v1/chat/completions"),
+    ],
+)
+@pytest.mark.parametrize("slash", ["", "/"])
+async def test_a_gateway_address_takes_the_same_body_on_the_gateways_route(
+    classifier_type: type[
+        OpenRouterJevTaxonomyClassifier | OpenRouterStructuredTaxonomyClassifier
+    ],
+    path: str,
+    slash: str,
+) -> None:
+    """The gateway changes a call's address and key, never its body."""
+    seen: list[httpx.Request] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        """Keep the outgoing call; its answer does not matter here."""
+        seen.append(request)
+        return httpx.Response(400)
+
+    named = "https://gateway.example/k/main_open_router"
+    async with _client(respond) as http:
+        await classifier_type(http, api_key=API_KEY).classify(_evidence())
+        await classifier_type(
+            http, api_key="ge-sk-id.secret", gateway_url=named + slash
+        ).classify(_evidence())
+
+    direct, gateway = seen
+    assert direct.url.host == "openrouter.ai"
+    assert str(gateway.url) == named + path
+    assert gateway.headers["authorization"] == "Bearer ge-sk-id.secret"
+    assert gateway.content == direct.content
+
+
 async def test_jev_separates_subject_from_task_behavior_and_delivery() -> None:
     """Every primary and secondary question receives the axis's interpretation."""
     seen: list[dict[str, Any]] = []

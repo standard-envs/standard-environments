@@ -1464,7 +1464,12 @@ low-confidence Jev answer is kept as its best guess, an outright Jev failure is 
 and task evidence goes to Jev only. `release.sh` still installs `agy` and `codex` at
 their pinned versions into the release worktree's `.ge-data/tools/clis/bin`, and the unit
 still puts that directory first on `PATH` (each run takes its CLI's update switch from
-`pinned_clis.toml`'s `[update_off]` table), but taxonomy runs them only if an operator selects `subscription` again. Then install the
+`pinned_clis.toml`'s `[update_off]` table), but taxonomy runs them only if an operator selects `subscription` again.
+Its `GE_API_TAXONOMY_GATEWAY_URL` and `GE_API_TAXONOMY_GATEWAY_KEY` lines are empty (2026-12-22):
+unset, classification calls OpenRouter on `GE_API_TAXONOMY_OPENROUTER_API_KEY`. Fill in both, then
+restart the unit, to send it through our gateway on a saved key
+([ADR-0087](../adrs/adr-0087-classification-through-the-gateway.md)). With one of the two set, a
+dataset run fails as `taxonomy_classifier_not_configured`, naming the other. Then install the
 user unit:
 
 ```

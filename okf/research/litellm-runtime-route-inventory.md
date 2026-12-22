@@ -53,6 +53,17 @@ A named route (2026-11-09) is `/k/<saved key name>` before a route in this table
 checks the rest of the path against the same allowlist, and it needs an SE key. See "One SE key
 reaches every saved API key" in `okf/architectures/platform-gateway.md`.
 
+One route is served only as a named route (`_NAMED_ONLY_EXACT`, 2026-12-22,
+[ADR-0087](../adrs/adr-0087-classification-through-the-gateway.md)); without
+`/k/<saved key name>` it answers 404:
+
+| Route | Methods | Reason |
+| --- | --- | --- |
+| `/v1/systemone` | POST | Decisions models such as OpenRouter's Jev, which chat routes refuse |
+
+LiteLLM 1.109.0 serves the same route as `/systemone`, and OpenAI's decisions format as
+`/v1/decisions` and `/decisions`. None of those three is served.
+
 ## Private contract
 
 The facade answers its own `/healthz` liveness check. Other routes are private, including
