@@ -1603,9 +1603,10 @@ The board build adds three sections to the document, and the status read adds on
   `REWARDKIT_MODEL` and effort selector (`jobs.judge_selectors_for_jobs`) and names it by model
   and recorded effort (`counted_judge_label` over `evaluation_config.judge_model_identity`), so
   a CLI and an API-key route of one model at one level are one judge (principal, 2026-11-28).
-  A grade with no recorded effort stays apart from one that has it, an Antigravity or
-  OpenRouter judge keeps its own prefix, a judge the registry cannot resolve keeps its
-  selectors as its name, and a job that names no judge is labelled "no judge". It reports:
+  A grade with no recorded effort stays apart from one that has it, an Antigravity,
+  OpenRouter, CheaperInference or Gradiated judge keeps its own prefix, a judge the registry
+  cannot resolve keeps its selectors as its name, and a job that names no judge is labelled
+  "no judge". It reports:
   - each judge's grades and runs;
   - for each judge pair, the runs both graded (a run's grades by one judge averaged), mean
     difference, mean absolute difference, Pearson r and Spearman rho;

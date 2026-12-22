@@ -4133,6 +4133,8 @@ async def _hidden_tasks(
 def _regrades(grades: Sequence[Any]) -> dict[str, int]:
     """How many runs have a scored grade, and more than one, over the `visible_grades`
     rows this viewer may read, as Judges compared counts them."""
+    # Review (STA-1230): the runs tables' grade count (`run_totals._grade_counts`) still
+    # counts unscored grades; this card must match Judges compared.
     per_run = Counter(g.run_trial_id for g in scored_grades(grades))
     return {
         "regraded": sum(n > 1 for n in per_run.values()),

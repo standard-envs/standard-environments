@@ -447,6 +447,12 @@ API_HAIKU = "openai/byok/anthropic/claude-haiku-5-5"
         (API_HAIKU, None, "medium", "anthropic/claude-haiku-5-5 medium"),
         (API_HAIKU, None, "high", "anthropic/claude-haiku-5-5 high"),
         ("codex", "gpt-6-luna", "low", "openai/gpt-6-luna low"),
+        (
+            "openai/byok/cheaperinference/gpt-5.5",
+            None,
+            "low",
+            "cheaperinference/gpt-5.5 low",
+        ),
         ("claude-code", None, "medium", "claude-code medium"),
         ("task_default", None, None, "task_default"),
     ],
@@ -454,7 +460,7 @@ API_HAIKU = "openai/byok/anthropic/claude-haiku-5-5"
 def test_a_judge_is_counted_by_model_and_recorded_level(
     backend: str, model: str | None, effort: str | None, counted: str
 ) -> None:
-    """No recorded level is not read as one, and a judge the registry cannot resolve
-    keeps its selectors as its name."""
+    """No recorded level is not read as one, a reseller's judge keeps its own prefix and
+    one the registry cannot resolve keeps its selectors as its name."""
     selectors = JudgeSelectorsRead(backend=backend, model=model, effort=effort)
     assert analyze_judging.counted_judge_label(selectors) == counted

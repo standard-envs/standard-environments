@@ -80,6 +80,8 @@ def judge_label(selectors: JudgeSelectorsRead | None) -> str:
 def counted_judge_label(selectors: JudgeSelectorsRead | None) -> str:
     """The judge Analyze counts a grade under: its model and recorded effort, whatever
     route reached it; a judge the registry cannot resolve keeps its `judge_label`."""
+    # Review (STA-1230): the ticket keeps no recorded effort apart from `medium`,
+    # though campaigns' `_judge_key` fills the default level.
     if selectors is not None:
         model = judge_model_identity(selectors.backend, selectors.model)
         if isinstance(model, str):
