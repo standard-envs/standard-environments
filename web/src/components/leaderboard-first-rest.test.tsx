@@ -396,8 +396,9 @@ function OpeningStandard({ owner }: { owner: "custom" | "dataset" }) {
   return <>{bar}<output>{query.data?.items[0]?.mean_score?.toFixed(4)}</output></>;
 }
 
-/** Open Standard with a controlled group list and optionally hold the next Zero answer. */
-async function openStandard(owner: "custom" | "dataset", stored: string[] = [], opens: string | null = LATER_GROUP.group_id, pending = false) {
+/** Open Standard with a controlled group list, stream admission and next Zero answer. */
+async function openStandard(owner: "custom" | "dataset", stored: string[] = [], opens: string | null = LATER_GROUP.group_id,
+  { pending = false, late = false }: { pending?: boolean; late?: boolean } = {}) {
   const replica = pageReplica((args) => {
     if (!stored.includes(args.groupId ?? FIRST_GROUP.group_id)) return undefined;
     const row = pageRow(args, args.groupId ? {} : { items: [], total: 0 });
@@ -422,7 +423,11 @@ async function openStandard(owner: "custom" | "dataset", stored: string[] = [], 
   await flushQueries();
   if (pending) await act(async () => { replica.publish(() => undefined, "unknown"); });
   const beforeReady = [...reads];
-  await ready(newestStream());
+  if (late) {
+    // Let the list's deadline pass while the stream has yet to admit any subject.
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    await flushQueries();
+  } else await ready(newestStream());
   return { reads, beforeReady, replica, /** Settle one page read with this score. */ answer: async (read: number, score: number) => {
     await act(async () => { pages[read](score); });
     await flushQueries();
@@ -430,9 +435,9 @@ async function openStandard(owner: "custom" | "dataset", stored: string[] = [], 
 }
 
 it("reads the later group a custom benchmark opens once, after the stream covers it, when Zero holds the first group", async () => {
-  const { reads, answer } = await openStandard("custom", [FIRST_GROUP.group_id]);
+  const { reads, answer } = await openStandard("custom", [FIRST_GROUP.group_id], LATER_GROUP.group_id, { late: true });
   expect(reads).toEqual(["list"]);
-  await ready(leaderboardStream());
+  await ready(leaderboardStream(), [SUBJECT]);
   expect(reads).toEqual(["list", LATER_GROUP.group_id]);
   await answer(0, 0.321);
   expect(screen.getByText("0.3210")).toBeInTheDocument();
@@ -460,15 +465,17 @@ it("reads a dataset's group picked by hand once, on the stream the visit opened 
   expect(FakeSource.instances).toEqual([leaderboardStream()]);
 });
 
-it("leaves the stream to Zero once a dataset's stored page arrives", async () => {
+it("keeps the dataset stream without reading a stored page again", async () => {
   const { reads } = await openStandard("dataset", [LATER_GROUP.group_id]);
-  await ready(newestStream());
+  await act(async () => { newestStream().changed([SUBJECT]); });
+  await flushQueries();
+  expect(screen.getByText("0.4788")).toBeInTheDocument();
   expect(reads).toEqual(["list"]);
-  expect(new URL(newestStream().url, "http://localhost").searchParams.getAll("s")).not.toContain(SUBJECT);
+  expect(FakeSource.instances).toEqual([leaderboardStream()]);
 });
 
 it("shows a change made before a late ready to the group a visit opened", async () => {
-  const { reads, answer } = await openStandard("custom", [FIRST_GROUP.group_id]);
+  const { reads, answer } = await openStandard("custom", [FIRST_GROUP.group_id], LATER_GROUP.group_id, { late: true });
   await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
   expect(reads).toEqual(["list", LATER_GROUP.group_id]);
   await answer(0, 0.321);
@@ -487,6 +494,39 @@ it("reads a group picked by hand at once, though the visit opened another", asyn
 });
 
 describe.each(["custom", "dataset"] as const)("%s Standard opening", (owner) => {
+  it("reads a manual pick once with no list refresh after a linked stored page", async () => {
+    window.history.replaceState(null, "", `/?leaderboard_group=${FIRST_GROUP.group_id}`);
+    const { reads, answer } = await openStandard(owner, [FIRST_GROUP.group_id]);
+    const opening = newestStream();
+    expect(reads).toEqual(["list"]);
+    fireEvent.change(screen.getByLabelText("Leaderboard group"), { target: { value: PICKED_GROUP.group_id } });
+    await flushQueries();
+    expect(reads).toEqual(["list", PICKED_GROUP.group_id]);
+    await answer(0, 0.654);
+    if (newestStream() !== opening) await ready(newestStream());
+    expect(screen.getByText("0.6540")).toBeInTheDocument();
+    expect(reads).toEqual(["list", PICKED_GROUP.group_id]);
+    expect(FakeSource.instances).toEqual([leaderboardStream()]);
+  });
+
+  it("starts fresh after an intervening stored page and still refreshes on a score change", async () => {
+    window.history.replaceState(null, "", `/?leaderboard_group=${FIRST_GROUP.group_id}`);
+    const { reads, answer } = await openStandard(owner, [LATER_GROUP.group_id]);
+    await answer(0, 0.321);
+    const selector = screen.getByLabelText("Leaderboard group");
+    fireEvent.change(selector, { target: { value: LATER_GROUP.group_id } });
+    await flushQueries();
+    expect(screen.getByText("0.4788")).toBeInTheDocument();
+    fireEvent.change(selector, { target: { value: PICKED_GROUP.group_id } });
+    await flushQueries();
+    await answer(1, 0.654);
+    expect(reads).toEqual(["list", FIRST_GROUP.group_id, PICKED_GROUP.group_id]);
+    await act(async () => { leaderboardStream().changed([SUBJECT]); });
+    await answer(2, 0.789);
+    expect(reads).toEqual(["list", FIRST_GROUP.group_id, PICKED_GROUP.group_id, PICKED_GROUP.group_id, "list"]);
+    expect(screen.getByText("0.7890")).toBeInTheDocument();
+  });
+
   it("waits for coverage on a cold initial link", async () => {
     window.history.replaceState(null, "", `/?leaderboard_group=${PICKED_GROUP.group_id}`);
     const { beforeReady, reads, answer } = await openStandard(owner);
@@ -498,11 +538,11 @@ describe.each(["custom", "dataset"] as const)("%s Standard opening", (owner) => 
   });
 
   it.each([PICKED_GROUP, LATER_GROUP])("starts a manual pick of $name before ready while Zero checks the opening", async (picked) => {
-    const { reads, replica, answer } = await openStandard(owner, [FIRST_GROUP.group_id], LATER_GROUP.group_id, true);
+    const { reads, replica, answer } = await openStandard(owner, [FIRST_GROUP.group_id], LATER_GROUP.group_id, { pending: true, late: owner === "custom" });
     const selector = screen.getByRole("combobox", { name: "Leaderboard group" });
     expect(selector).toHaveValue(LATER_GROUP.group_id);
     expect(replica.requests.at(-1)?.groupId).toBe(LATER_GROUP.group_id);
-    // Datasets already hear the leaderboard with the list, so hold a stream replacement open.
+    // Exercise a covered handover on the dataset and late admission on the custom benchmark.
     const original = owner === "dataset" ? leaderboardStream() : undefined;
     if (original) await replaceStream(original);
     fireEvent.change(selector, { target: { value: picked.group_id } });
@@ -517,7 +557,7 @@ describe.each(["custom", "dataset"] as const)("%s Standard opening", (owner) => 
     await ready(stream);
     await answer(0, 0.321);
     if (!original) {
-      expect(reads).toEqual(["list", picked.group_id, picked.group_id]);
+      expect(reads).toEqual(["list", picked.group_id, "list", picked.group_id]);
       await answer(1, 0.654);
     }
     expect(screen.getByText(original ? "0.3210" : "0.6540")).toBeInTheDocument();
