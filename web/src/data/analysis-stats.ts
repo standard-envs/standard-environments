@@ -1,5 +1,6 @@
 import { configurationKey, type ExecutionMetrics } from "./observability";
 import { passes as verdict } from "./runs-client";
+import { coversHalf } from "@/components/analyze-board/board-model";
 import { effortLabel } from "@/lib/effort-label";
 import { displayModelName } from "@/lib/self-hosted";
 
@@ -34,15 +35,17 @@ export interface TaskSummary {
   rewardMeans: Record<string, number | null>;
 }
 
-/** One configuration across its rounds: per-round pass rate and mean reward with intervals, and pass@k/pass^k over tasks. */
+/** One configuration: pass@1, pass@k, pass^k and mean reward over its scored tasks, and `passRate` and `reward` over
+ *  rounds on the `roundTasks` every round ran, empty when those are under half of the scored ones. */
 export interface ConfigurationSummary {
-  configuration: string; tasks: number; runs: number; passRate: Estimate; reward: Estimate; k: number;
+  configuration: string; tasks: number; scoredTasks: number; runs: number; meanReward: number | null; roundTasks: number; passRate: Estimate; reward: Estimate; k: number;
   passAt1: number | null; passAtK: number | null; passHatK: number | null; systemFailures: number; gradingFailures: number; agentFailures: number; ungraded: number; regrades: number; retried: number;
 }
 
-/** Candidate minus baseline on the tasks both ran, by Welch's t over rounds. */
+/** Candidate minus baseline: each delta over every task both have a counted run on, and `passRate` and `reward` by
+ *  Welch's t over rounds on the `roundTasks` every round of both ran, empty when those are under half of the shared ones. */
 export interface Comparison {
-  baseline: string; candidate: string; sharedTasks: number; passRate: Difference; reward: Difference;
+  baseline: string; candidate: string; sharedTasks: number; passRateDelta: number | null; rewardDelta: number | null; roundTasks: number; passRate: Difference; reward: Difference;
 }
 export interface Difference { delta: number | null; se: number | null; df: number | null; low: number | null; high: number | null; excludesZero: boolean | null }
 
@@ -208,7 +211,7 @@ function completeTasks(executions: readonly ExecutionMetrics[], tasks?: Readonly
 function perRound(executions: readonly ExecutionMetrics[], passLine: number, tasks?: ReadonlySet<string>) {
   const common = completeTasks(executions, tasks);
   const values = byRound(executions, common).filter((rs) => rs.length);
-  return { passRates: values.map((rs) => rs.filter((r) => passed(r.reward, r.solved, passLine)).length / rs.length), rewards: values.map((rs) => mean(rs.map((r) => r.reward))!) };
+  return { tasks: common.size, passRates: values.map((rs) => rs.filter((r) => passed(r.reward, r.solved, passLine)).length / rs.length), rewards: values.map((rs) => mean(rs.map((r) => r.reward))!) };
 }
 
 /** Per-task, per-configuration and pairwise statistics for the given executions. `labels` names each
@@ -217,7 +220,7 @@ export function summarize(executions: readonly ExecutionMetrics[], passLine = DE
   gradings: readonly ExecutionMetrics[] = []) {
   const name = (key: string) => labels.get(key) ?? key;
   const configurations = groupBy(executions, configurationKey);
-  const tasks: TaskSummary[] = [], summaries: ConfigurationSummary[] = [];
+  const tasks: TaskSummary[] = [], summaries: ConfigurationSummary[] = [], sides: Side[] = [];
   for (const [key, own] of configurations) {
     const byTask = groupBy(own, (e) => e.task_id);
     const counted = [...byTask.values()].map((rows) => rounds(rows));
@@ -238,9 +241,13 @@ export function summarize(executions: readonly ExecutionMetrics[], passLine = DE
     });
     tasks.push(...taskRows);
     const scored = taskRows.filter((t) => t.runs > 0);
-    const { passRates, rewards } = perRound(own, passLine);
+    sides.push({ configuration: name(key), rows: own, scored: new Map(scored.map((t) => [t.taskId, t])) });
+    const { tasks: roundTasks, passRates, rewards } = perRound(own, passLine);
+    /** The estimate over rounds, with its count of rounds alone when their tasks are under half of the scored ones. */
+    const overRounds = (values: readonly number[]) => (coversHalf(roundTasks, scored.length) ? estimate(values) : { ...estimate([]), n: values.length });
     summaries.push({
-      configuration: name(key), tasks: byTask.size, runs: scored.reduce((s, t) => s + t.runs, 0), passRate: estimate(passRates), reward: estimate(rewards), k: common,
+      configuration: name(key), tasks: byTask.size, scoredTasks: scored.length, runs: scored.reduce((s, t) => s + t.runs, 0), meanReward: mean(scored.map((t) => t.meanReward!)),
+      roundTasks, passRate: overRounds(passRates), reward: overRounds(rewards), k: common,
       passAt1: mean(scored.map((t) => t.passes / t.runs)), passAtK: mean(scored.flatMap((t) => (t.passAtK != null ? [t.passAtK] : []))),
       passHatK: mean(scored.flatMap((t) => (t.passHatK != null ? [t.passHatK] : []))),
       systemFailures: taskRows.reduce((s, t) => s + t.systemFailures, 0), gradingFailures: taskRows.reduce((s, t) => s + t.gradingFailures, 0), agentFailures: taskRows.reduce((s, t) => s + t.agentFailures, 0),
@@ -251,7 +258,7 @@ export function summarize(executions: readonly ExecutionMetrics[], passLine = DE
   // Another judge's gradings join the configuration of the run they grade: repeat judgings, never rates.
   const judged = new Map([...configurations].map(([key, own]) => [key, [...own]]));
   for (const [key, rows] of gradingsByConfiguration(executions, gradings)) (judged.get(key) ?? judged.set(key, []).get(key)!).push(...rows);
-  return { tasks, configurations: summaries, comparisons: compareAll(configurations, passLine, name), judge: judgeConsistency(judged, passLine, name) };
+  return { tasks, configurations: summaries, comparisons: compareAll(sides, passLine), judge: judgeConsistency(judged, passLine, name) };
 }
 
 /** The configuration a row counts under: the run whose trial it grades when it grades one of `executions`, else its own. */
@@ -354,23 +361,27 @@ function judgeConsistency(configurations: ReadonlyMap<string, ExecutionMetrics[]
   });
 }
 
-/** Candidate − baseline for one pair, over the tasks complete in every round on both sides. */
-export function compare(baseline: readonly ExecutionMetrics[], candidate: readonly ExecutionMetrics[], passLine = DEFAULT_PASS_LINE) {
-  const ran = (rows: readonly ExecutionMetrics[]) => new Set(rounds(rows).map((r) => r.e.task_id));
-  const [a, b] = [ran(baseline), ran(candidate)];
-  const shared = new Set([...a].filter((task) => b.has(task)));
+/** One configuration in a comparison: its attempts, and its summary of each task with a counted run. */
+interface Side { configuration: string; rows: readonly ExecutionMetrics[]; scored: ReadonlyMap<string, TaskSummary> }
+
+/** Candidate − baseline for one pair: task by task over every shared task, and over rounds on those complete on both sides. */
+function compare(baseline: Side, candidate: Side, passLine: number): Comparison {
+  const shared = new Set([...baseline.scored.keys()].filter((task) => candidate.scored.has(task)));
+  /** The mean over the shared tasks of candidate − baseline in one task figure. */
+  const delta = (of: (t: TaskSummary) => number) => mean([...shared].map((task) => of(candidate.scored.get(task)!) - of(baseline.scored.get(task)!)));
   // One task set, complete on both sides, so the comparison cannot pit one side's easy task against the other's hard one.
-  const [onA, onB] = [completeTasks(baseline, shared), completeTasks(candidate, shared)];
+  const [onA, onB] = [completeTasks(baseline.rows, shared), completeTasks(candidate.rows, shared)];
   const common = new Set([...onA].filter((task) => onB.has(task)));
-  const [x, y] = [perRound(baseline, passLine, common), perRound(candidate, passLine, common)];
-  return { sharedTasks: common.size, passRate: welch(x.passRates, y.passRates), reward: welch(x.rewards, y.rewards) };
+  const [x, y] = [perRound(baseline.rows, passLine, common), perRound(candidate.rows, passLine, common)];
+  /** Welch's difference over rounds, empty when their tasks are under half of the shared ones. */
+  const overRounds = (a: readonly number[], b: readonly number[]) => (coversHalf(common.size, shared.size) ? welch(a, b) : welch([], []));
+  return {
+    baseline: baseline.configuration, candidate: candidate.configuration, sharedTasks: shared.size, passRateDelta: delta((t) => t.passes / t.runs), rewardDelta: delta((t) => t.meanReward!),
+    roundTasks: common.size, passRate: overRounds(x.passRates, y.passRates), reward: overRounds(x.rewards, y.rewards),
+  };
 }
 
-/** Every pair of configurations, in first-seen order, with at least one task complete on both sides. */
-function compareAll(configurations: ReadonlyMap<string, ExecutionMetrics[]>, passLine: number, name: (key: string) => string): Comparison[] {
-  const keys = [...configurations.keys()];
-  return keys.flatMap((a, at) => keys.slice(at + 1).flatMap((b) => {
-    const result = compare(configurations.get(a)!, configurations.get(b)!, passLine);
-    return result.sharedTasks ? [{ baseline: name(a), candidate: name(b), ...result }] : [];
-  }));
+/** Every pair of configurations, in first-seen order, that share a task with a counted run. */
+function compareAll(sides: readonly Side[], passLine: number): Comparison[] {
+  return sides.flatMap((a, at) => sides.slice(at + 1).map((b) => compare(a, b, passLine)).filter((c) => c.sharedTasks));
 }

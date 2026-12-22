@@ -3605,9 +3605,10 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   - **What a figure is judged against.** A stored measure and a round's usage: the run group's scored tasks
     (`configurations[].tasks`). A sector term: the tasks that run group was scored on in the term (its reward
     cell's `n_tasks`). An invented-claim rate and a Tools called column: its scored attempts. On the public
-    page: the `measures` part's `scored`, or the picked term's own.
+    page: the `measures` part's `scored`, or the picked term's own. Export's `_round_` columns: the tasks with
+    a counted run, or for a pair the shared ones ([GE Analyze](../strategy/ge-analyze-implementation.md)).
   - **Where it lives.** `coversHalf` in `board-model.ts`, applied by `Model.row` and `Model.round`, while
-    `Model.stored` reads a figure whatever it covers; its copy in
+    `Model.stored` reads a figure whatever it covers, and by Export's statistics (`analysis-stats.ts`); its copy in
     `landing/src/lib/public-benchmark/analysis-more.ts`; and `_covers_half` in `analyze_stats.py`, which the
     build applies to the frontier cards and Cost per 0.1 reward.
   - **A measure no run group passes on** leaves the picker of the precision card, Time to first token by

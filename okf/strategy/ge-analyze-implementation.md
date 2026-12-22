@@ -1082,11 +1082,13 @@ Every benchmark's Metrics workspace has an Export CSV action in the board's line
 `manifest.json` (export time, run group ids, picker filter, `column_version`, the
 `statistics` pass line and method text, and each file's columns and row count).
 `column_version` is 2 since STA-1228 (2026-12-22), when `failure_class`, `agent_failures`
-and `system_failures` moved from the billing class to the boards' failure rule, and 3 since
-STA-1284 (2026-12-22), when the summary files began to count a regrade by its own outcome. The
-filter is empty, since the board applies none. Each run group's rows are the trials the
-stored board lists for it (`trial_ids`), under the run and job a custom board's `trial_runs`
-names. A public export names no run, since the community pool has none.
+and `system_failures` moved from the billing class to the boards' failure rule, 3 since
+STA-1284 (2026-12-22), when the summary files began to count a regrade by its own outcome, and 4
+since STA-1299 (2026-12-22), when the means and differences began to cover every scored task and the
+figures over rounds moved to `_round_` columns. The filter is empty, since the board applies
+none. Each run group's rows are the trials the stored board lists for it (`trial_ids`), under the
+run and job a custom board's `trial_runs` names. A public export names no run, since the community
+pool has none.
 A run an older Metrics picker saved (`row:<id>/run:<group>`) exports as its whole model
 row, as the board's lineup shows it, and the next lineup change saves that row in its place.
 A restored or shared selection of more than twenty rows exports its first twenty, the
@@ -1156,7 +1158,7 @@ is the trial's own, because Harbor keeps root dimensions verbatim. Rules that hi
   `harbor_payload._ge_gateway_usage`. Ingest writes a job's whole usage into each trial
   (`scope: "job"`), so the counts are empty on trials of a job that ran more than one.
 
-### Evaluation statistics in the export and Compare runs
+### Evaluation statistics in the export
 
 `web/src/data/analysis-stats.ts` computes the statistics from the exported executions,
 grouped by `configurationKey`, with no dependency; it computes Student's t quantiles
@@ -1164,11 +1166,13 @@ itself. The export writes four summary files:
 
 - `summary_tasks.csv`, one row per configuration and task: runs, passes, mean and SD
   reward, pass@k, pass^k, failures by class and per-key reward means.
-- `summary_configurations.csv`, one row per configuration: mean pass rate and reward with
-  SD, SE and a 95% t interval over rounds, pass@1, pass@k, pass^k, `retry_gain` and
-  `consistency_gap`.
-- `comparisons.csv`, one row per pair of configurations that share a task: Welch delta,
-  SE, degrees of freedom, 95% interval and whether it excludes 0, for pass rate and reward.
+- `summary_configurations.csv`, one row per configuration: `pass_rate_mean` and `reward_mean`
+  over its `scored_tasks`; `pass_rate_round_*` and `reward_round_*`, the mean, SD, SE and 95% t
+  interval over `rounds` on its `round_tasks`; pass@1 (always equal to `pass_rate_mean`), pass@k,
+  pass^k, `retry_gain` and `consistency_gap`.
+- `comparisons.csv`, one row per pair of configurations that share a scored task: `pass_rate_delta`
+  and `reward_delta` over their `shared_tasks`; `pass_rate_round_*` and `reward_round_*`, Welch's
+  delta, SE, degrees of freedom, 95% interval and whether it excludes 0, on the pair's `round_tasks`.
 - `judge_consistency.csv`, one row per configuration: over agent outputs judged two or more
   times (a trial and its regrades, grouped by `graded_trial_of`), verdict flip rate, mean
   pairwise disagreement and mean pairwise delta for the reward, and flip rate and
@@ -1224,8 +1228,10 @@ lane. Only rules 5 and 6 enter a rate or a mean.
 3. `system_failures`: `failure_class=system`.
 4. `grading_failures`: `failure_class=grader`, an attempt that failed while being graded or a
    failed regrade. Each such regrade the board lists adds one, as in its Trial outcomes.
-5. `runs` and `agent_failures`: `failure_class=agent`, as reward 0. The boards score no failed
-   attempt at all, so their mean reward can differ from the export's.
+5. `runs` and `agent_failures`: `failure_class=agent`, as reward 0. The page leaves failed attempts
+   out and the export counts an agent failure as 0, so the two mean rewards can differ;
+   `agent_failures` gives the count. RandomBench's Fable 5.2 high read 0.688 on the page and 0.681 by the
+   export's rule on 2026-12-22, with 12 agent failures.
 6. `runs`: a scored row, by its reward.
 7. `ungraded`: any other row, which has no grade.
 
@@ -1254,12 +1260,28 @@ Other rules that hide or relabel results in these statistics (all lanes):
   by their own start. Each round is one observation, so an interval needs two rounds
   and is empty below that (the dashboard says "needs 2+ rounds"). Intervals are not clamped to
   [0, 1].
-- Per-round pass rates and mean rewards, and so the intervals and comparisons, use only the
-  tasks counted in every round; a task missing from one round (a system or grading
-  failure or an ungraded attempt) is left out of them, and stays in the task rows and pass@k.
-- pass@k and pass^k use one k per configuration: its fewest counted runs on any task.
-- A comparison uses only the tasks counted in every round on both sides, the same set for
-  each, so it cannot set one side's easy task against the other's hard one.
+- `pass_rate_mean` and `reward_mean` cover every task with a counted run (`scored_tasks`): each
+  task's own mean, then the mean over tasks, as the board averages (STA-1299). Until then they covered
+  only the tasks counted in every round: on 2026-12-22 RandomBench's Fable 5.2 high had 1 such task of
+  364, so the file gave it a mean reward of 0.111.
+- The `_round_` columns use only the tasks counted in every round (`round_tasks`); a task missing from
+  one round (a system or grading failure or an ungraded attempt) is left out of them, and stays in the
+  means, the task rows and pass@k. They carry their own mean or delta, the one their interval sits
+  around, so no interval stands beside a mean of other tasks. A single repeated task adds a round that
+  every other task lacks: on 2026-12-22 RandomBench's Fable had 1 of 364 tasks in every round and its
+  Argon 0 of 362, so neither has an interval.
+- The `_round_` columns follow the half rule of [Analyze board](../architectures/analyze-board.md): they
+  are empty when `round_tasks` is under half of `scored_tasks`, or of `shared_tasks` for a pair. `rounds`
+  and `round_tasks` are still written; both are 0 when no task was counted in every round.
+- When every task ran once in every round, as in a run group with several complete rounds and no failed
+  attempt on a custom or a dataset board, the round mean equals the mean over tasks.
+- pass@k and pass^k use one k per configuration: its fewest counted runs on any task, so one task run
+  once makes k 1, which makes both equal pass@1 and leaves `retry_gain` and `consistency_gap` at 0.
+- A comparison's `pass_rate_delta` and `reward_delta` average the difference on each task both sides
+  have a counted run on. They have no half rule, as the board's pairwise figures have none, and
+  `shared_tasks` beside them tells how many tasks they rest on. The round figures use only the tasks
+  counted in every round on both sides, the same set for each. Neither can set one side's easy task
+  against the other's hard one.
 
 `configurationKey` keys an indexed execution on its requested target
 (`requestedTarget`, `run-observability.ts`): the launch target's harness, version,

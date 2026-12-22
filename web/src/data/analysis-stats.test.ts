@@ -75,6 +75,8 @@ describe("summarize", () => {
     const [luna] = configurations;
     expect([luna.runs, luna.systemFailures, luna.agentFailures, luna.regrades]).toEqual([5, 1, 1, 1]);
     expect(luna.passAt1).toBeCloseTo((2 / 3 + 1 / 2) / 2, 9);
+    // The agent failure is reward 0 in t2's mean, where a board leaves it out: t1 averages 2.5 / 3 and t2 1 / 2.
+    expect(luna.meanReward).toBeCloseTo((2.5 / 3 + 1 / 2) / 2, 9);
     // t2 has no counted attempt in round 1 (its system failure is left out), so per-round
     // figures use t1 alone: rounds 0, 1 and 2 pass, miss, pass.
     expect(luna.passRate.n).toBe(3);
@@ -152,21 +154,22 @@ describe("summarize", () => {
     expect(luna.passRate.mean).toBeCloseTo((1 + 0.5) / 2, 9);
   });
 
-  it("counts only the tasks the comparison used", () => {
+  it("counts the tasks both sides ran apart from those every round ran", () => {
     // a is complete in both rounds on both sides; b ran only in round 0 on each side.
     const rows = ["luna", "sol"].flatMap((m) => [execution(m, "a", 0, 1), execution(m, "a", 1, 0), execution(m, "b", 0, 1)]);
     const [comparison] = summarize(rows).comparisons;
-    expect(comparison.sharedTasks).toBe(1);
+    expect([comparison.sharedTasks, comparison.roundTasks]).toEqual([2, 1]);
   });
 
-  it("compares both configurations on one task set complete in every round on both sides", () => {
+  it("compares both configurations task by task when no task is complete in every round on both sides", () => {
     // Baseline has easy in every round and hard only in round 0; candidate the reverse.
     const rows = [
       ...[0, 1, 2].map((r) => execution("luna", "easy", r, 1)), execution("luna", "hard", 0, 0),
       ...[0, 1, 2].map((r) => execution("sol", "hard", r, 0)), execution("sol", "easy", 0, 1),
     ];
-    // No task is complete on both sides, so there is no comparison rather than easy against hard.
-    expect(summarize(rows).comparisons).toEqual([]);
+    // Each task is set against itself, so the difference is 0 and never easy against hard; no round figure exists.
+    const none = { delta: null, se: null, df: null, low: null, high: null, excludesZero: null };
+    expect(summarize(rows).comparisons).toEqual([expect.objectContaining({ sharedTasks: 2, roundTasks: 0, passRateDelta: 0, rewardDelta: 0, passRate: none, reward: none })]);
   });
 
   it("counts a retried slot once, by its current attempt", () => {
@@ -226,6 +229,69 @@ describe("summarize", () => {
     expect(comparisons[0].reward.delta).toBeCloseTo(0.16, 9);
     expect(comparisons[0].reward.low).toBeCloseTo(0.085919, 3);
     expect(comparisons[0].passRate.delta).toBe(0);
+  });
+});
+
+describe("figures over every scored task (STA-1299)", () => {
+  /** What an estimate or a difference over rounds holds when too few tasks ran in every round. */
+  const NO_ESTIMATE = { mean: null, sd: null, se: null, low: null, high: null };
+  const NO_DIFFERENCE = { delta: null, se: null, df: null, low: null, high: null, excludesZero: null };
+  /** A model's attempts from each task's rewards in round order: `[[1, 0], [0.5]]` is t0 run twice and t1 once. */
+  const field = (model: string, rewards: readonly (readonly number[])[]) => rewards.flatMap((own, t) => own.map((reward, round) => execution(model, `t${t}`, round, reward)));
+
+  it("covers all 362 tasks when one of them alone ran in every round", () => {
+    // RandomBench's shape on 2026-12-22: t0 has four rounds and 361 tasks have one, 181 at 1 and 180 at 0.5.
+    const [luna] = summarize(field("luna", [[1, 0, 0, 0], ...Array.from({ length: 361 }, (_, t) => [t % 2 ? 0.5 : 1])])).configurations;
+    expect([luna.scoredTasks, luna.roundTasks, luna.runs]).toEqual([362, 1, 365]);
+    // t0 counts once, by its own mean of 0.25, as a board averages.
+    expect(luna.meanReward).toBeCloseTo((0.25 + 181 + 90) / 362, 9);
+    expect(luna.passAt1).toBeCloseTo((0.25 + 181) / 362, 9);
+    expect(luna.reward).toEqual({ ...NO_ESTIMATE, n: 4 });
+    expect(luna.passRate).toEqual({ ...NO_ESTIMATE, n: 4 });
+  });
+
+  it("keeps every figure of a full rectangle, where the mean over tasks is the interval's own", () => {
+    // A run group with several complete rounds and no failed attempt, on a custom or a dataset board: every task in every round.
+    const [luna] = summarize(field("luna", [[1, 0, 1], [0.5, 1, 0]])).configurations;
+    expect([luna.scoredTasks, luna.roundTasks]).toEqual([2, 2]);
+    // Rounds average 0.75, 0.5 and 0.5; the t interval is at df 2.
+    expect(luna.meanReward).toBeCloseTo(7 / 12, 9);
+    expect(luna.reward).toEqual({ mean: expect.closeTo(7 / 12, 9), sd: expect.closeTo(0.144338, 5), se: expect.closeTo(1 / 12, 9), low: expect.closeTo(0.224779, 5), high: expect.closeTo(0.941888, 5), n: 3 });
+    expect([luna.passAt1, luna.passRate.mean, luna.passRate.sd]).toEqual([0.5, 0.5, 0]);
+  });
+
+  it.each([[4, true], [5, false]] as const)("gives round figures of 2 tasks out of %s scored ones: %s", (tasks, kept) => {
+    // t0 and t1 ran twice at 0.5 and 0; every other task ran once at 1.
+    const [luna] = summarize(field("luna", [[0.5, 0], [0.5, 0], ...Array.from({ length: tasks - 2 }, () => [1])])).configurations;
+    expect([luna.scoredTasks, luna.roundTasks]).toEqual([tasks, 2]);
+    expect(luna.meanReward).toBeCloseTo((0.25 * 2 + tasks - 2) / tasks, 9);
+    // The interval sits around the round tasks' own mean, 0.25, and not the mean over every task.
+    if (kept) expect([luna.reward.mean, (luna.reward.low! + luna.reward.high!) / 2]).toEqual([0.25, expect.closeTo(0.25, 9)]);
+    else expect(luna.reward).toEqual({ ...NO_ESTIMATE, n: 2 });
+  });
+
+  it("gives a single round its means and no interval", () => {
+    const [luna] = summarize(field("luna", [[1], [0], [0.5]])).configurations;
+    expect([luna.meanReward, luna.scoredTasks, luna.roundTasks]).toEqual([0.5, 3, 3]);
+    expect(luna.reward).toEqual({ ...NO_ESTIMATE, mean: 0.5, n: 1 });
+  });
+
+  it("leaves every figure empty when nothing scored", () => {
+    const [luna] = summarize([execution("luna", "t0", 0, null, { outcome: "failed", failure_class: "system" }), execution("luna", "t1", 0, null)]).configurations;
+    expect([luna.tasks, luna.scoredTasks, luna.roundTasks, luna.meanReward, luna.passAt1]).toEqual([2, 0, 0, null, null]);
+    expect([luna.reward, luna.passRate]).toEqual([{ ...NO_ESTIMATE, n: 0 }, { ...NO_ESTIMATE, n: 0 }]);
+  });
+
+  it.each([[2, true], [3, false]] as const)("compares two configurations over all %s shared tasks, with an interval: %s", (tasks, kept) => {
+    // t0 ran twice on both sides, 0.5 against 1 then 0; every other task ran once, 0 against 1. Only sol ran the last one.
+    const rest = Array.from({ length: tasks - 1 });
+    const rows = [...field("luna", [[0.5, 0.5], ...rest.map(() => [0])]), ...field("sol", [[1, 0], ...rest.map(() => [1]), [0]])];
+    const [comparison] = summarize(rows).comparisons;
+    expect([comparison.sharedTasks, comparison.roundTasks]).toEqual([tasks, 1]);
+    expect(comparison.rewardDelta).toBeCloseTo((tasks - 1) / tasks, 9);
+    expect(comparison.passRateDelta).toBeCloseTo((0.5 + tasks - 1) / tasks, 9);
+    if (kept) expect([comparison.reward.delta, comparison.reward.se, comparison.passRate.delta]).toEqual([0, 0.5, 0.5]);
+    else expect([comparison.reward, comparison.passRate]).toEqual([NO_DIFFERENCE, NO_DIFFERENCE]);
   });
 });
 
