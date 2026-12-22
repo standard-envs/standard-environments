@@ -21,6 +21,10 @@ from scripts import suite_lock
 
 PROBE = "cli/tests/test_queue_probe.py"
 
+# 2026-12-22: a push at load 23 timed out at 10 s (STA-970); 60 s matches
+# test_repo_tooling.py's 2026-11-14 hook deadline. Each wait ends on its event.
+GATE_DEADLINE_S = 60
+
 
 class _Hook:
     """Read hook output and process completion without timed subprocess polling."""
@@ -62,7 +66,7 @@ class _Hook:
 
     def until(self, text: str) -> None:
         """Require a named output event within one bounded deadline."""
-        deadline = time.monotonic() + 10
+        deadline = time.monotonic() + GATE_DEADLINE_S
         while True:
             line = self.events.get(timeout=max(0, deadline - time.monotonic()))
             assert line is not None, "".join(self.lines)
@@ -71,8 +75,8 @@ class _Hook:
 
     def finish(self) -> subprocess.CompletedProcess[str]:
         """Return the completed hook after both exit and output EOF arrive."""
-        assert self.done.wait(10), "hook did not exit"
-        assert self.output_done.wait(10), "gate retained the hook's output"
+        assert self.done.wait(GATE_DEADLINE_S), "hook did not exit"
+        assert self.output_done.wait(GATE_DEADLINE_S), "gate retained the hook's output"
         return subprocess.CompletedProcess(
             self.process.args, self.process.returncode, "".join(self.lines), ""
         )
@@ -81,7 +85,7 @@ class _Hook:
         """End a failed test's hook without polling its process state."""
         if not self.done.is_set():
             self.process.kill()
-            assert self.done.wait(10)
+            assert self.done.wait(GATE_DEADLINE_S)
 
 
 class _Gate:
@@ -92,7 +96,7 @@ class _Gate:
         self.server = socket.socket()
         self.server.bind(("127.0.0.1", 0))
         self.server.listen()
-        self.server.settimeout(10)
+        self.server.settimeout(GATE_DEADLINE_S)
         self.connections: list[socket.socket] = []
         self.hooks: list[_Hook] = []
         self.repo = repo
@@ -130,7 +134,7 @@ class _Gate:
         """Receive one gate-entry event and keep its explicit release channel."""
         channel, _address = self.server.accept()
         self.connections.append(channel)
-        channel.settimeout(10)
+        channel.settimeout(GATE_DEADLINE_S)
         with channel.makefile("r") as stream:
             event = json.loads(stream.readline())
         assert event["tag"] == tag
@@ -171,7 +175,7 @@ def _run_overlap(
         first, _event = gate.entered("owner")
         if crash_hook:
             owner.process.kill()
-            assert owner.done.wait(10)
+            assert owner.done.wait(GATE_DEADLINE_S)
         waiter = gate.start("waiter", updates)
         waiter.until("waiting")
         gate.assert_waiting()
@@ -237,7 +241,7 @@ def test_hook_exit_leaves_running_gate_holding_clone_lock(
             first, _event = gate.entered("owner")
             inode = (repo / ".git/ge-prepush.lock.queue").stat().st_ino
             owner.process.send_signal(stop_signal)
-            assert owner.done.wait(10)
+            assert owner.done.wait(GATE_DEADLINE_S)
             assert owner.process.returncode == (
                 143 if stop_signal == signal.SIGTERM else -signal.SIGKILL
             )
@@ -306,7 +310,7 @@ def test_aborted_queued_hook_does_not_start_a_gate(
                 hook = gate.start("aborted", updates, GE_QUEUE_RELEASED="1")
                 hook.until("waiting")
                 hook.process.send_signal(stop_signal)
-                assert hook.done.wait(10)
+                assert hook.done.wait(GATE_DEADLINE_S)
                 fcntl.flock(holder, fcntl.LOCK_UN)
                 result = hook.finish()
             gate.assert_waiting()
@@ -482,11 +486,11 @@ def test_a_yielded_gate_announces_itself_while_it_waits_to_retake_the_clone(
     waiter = threading.Thread(target=yielded.acquire)
     waiter.start()
     try:
-        assert reached.wait(5)
+        assert reached.wait(GATE_DEADLINE_S)
         announced = owner.queued()
     finally:
         owner.release()
-        waiter.join(timeout=5)
+        waiter.join(timeout=GATE_DEADLINE_S)
         for held in (yielded, owner):
             held.close()
             for fd in held.fds:
