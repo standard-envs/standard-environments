@@ -1881,7 +1881,8 @@ When the viewer selects Model groups, Metrics and custom SE Analyze show the sam
 the first group or stored board exists. Dataset Metrics offers Yours and Public.
 During a Standard fallback the viewer can select a Standard group and partition.
 Only switching to Standard exposes the Standard editor, whose group bar also offers `Create
-model group`: it switches to Model groups with a new draft. See [ADR-0063](../adrs/adr-0063-analyze-model-groups.md).
+model group` (see [ADR-0063](../adrs/adr-0063-analyze-model-groups.md) for who is offered it
+and when a draft opens).
 
 The SE Analyze tab of a custom benchmark follows the same grouping and lists the saved
 Model groups as its rows. Both workspaces read the model page under `analyze-rows` and

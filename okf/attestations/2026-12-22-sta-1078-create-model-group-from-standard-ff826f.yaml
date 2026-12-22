@@ -33,3 +33,24 @@
   status: unknown
   method: "Dependency-only: searched campaigns.md for Create model group, Create group, group bar, Grouping, leaderboard-group-bar and leaderboard-model-groups, no matches. The note was not otherwise read."
   details: "Named because it depends on analyze-board.md; round conversion is unchanged."
+- note: "okf/adrs/adr-0063-analyze-model-groups.md"
+  by: "claude/sta-1078"
+  at: "2026-12-22T04:01:51.405435Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited Create model group passages against leaderboard-group-bar.tsx:326, leaderboard-model-groups.tsx mayChangeAudience, useGroupingChoice and writable, benchmark-analyze.tsx:603, custom_benchmarks.py:108 and dataset_groups.py:210. Other sections were not rechecked."
+  details: "Review round: ADR-0063 states who is offered Create model group and when a draft opens; the other two notes point to it."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1078"
+  at: "2026-12-22T04:01:51.405435Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited Create model group passages against leaderboard-group-bar.tsx:326, leaderboard-model-groups.tsx mayChangeAudience, useGroupingChoice and writable, benchmark-analyze.tsx:603, custom_benchmarks.py:108 and dataset_groups.py:210. Other sections were not rechecked."
+  details: "Review round: ADR-0063 states who is offered Create model group and when a draft opens; the other two notes point to it."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-1078"
+  at: "2026-12-22T04:01:51.405435Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited Create model group passages against leaderboard-group-bar.tsx:326, leaderboard-model-groups.tsx mayChangeAudience, useGroupingChoice and writable, benchmark-analyze.tsx:603, custom_benchmarks.py:108 and dataset_groups.py:210. Other sections were not rechecked."
+  details: "Review round: ADR-0063 states who is offered Create model group and when a draft opens; the other two notes point to it."

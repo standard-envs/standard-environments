@@ -2043,11 +2043,9 @@ row carries one: Model groups and a saved comparison; Standard's overall and rev
 no pass@1 (below), so their unfinished rows show none. Details retains each
 attempt's executed version, original configuration and retry/regrade evidence.
 On Standard, the group bar of a custom benchmark's Leaderboard and of Analyze offers `Create
-model group` beside `Create group` (2026-12-22, ADR-0063). It shows while the bar allows a new
-group (Edit access, not archived), and is hidden from a non-admin on a dataset whose Model
-groups audience is Public. It switches to Model groups and opens a new draft once the setup
-summary shows the setup can change; with no visible task family no draft opens. Standard view
-reads no model setup for it. A dataset's Leaderboard and its SE Analyze have no group bar.
+model group` beside `Create group` (2026-12-22); ADR-0063 states who is offered it and when a
+draft opens. Standard view reads no model setup for it. A dataset's Leaderboard and its SE
+Analyze have no group bar.
 Leaderboard and Analyze share `ModelGroupControls`. Each tab supplies its own summary and
 score rows. Opening an editor loads the current model choices and save token. Saving
 refreshes the setup, its existing Analyze board and the custom benchmark's Task QA choices.
