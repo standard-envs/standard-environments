@@ -538,8 +538,8 @@ def _failed(trial_id: UUID, phase: str, code: str, **fields: Any) -> SimpleNames
 async def test_only_an_agents_own_failure_stores_the_agent_failure_measure(
     monkeypatch: pytest.MonkeyPatch,
 ):
-    """A failure while grading, a failed regrade, an unbuilt task image and an agent that
-    wrote nothing store no agent-failure row; the agent's own failure keeps its 1."""
+    """A grading failure, a failed regrade, an unbuilt image and a silent agent store no
+    agent-failure row; the agent's own failure keeps its 1."""
     graded = _failed(A, "verifier", "verifier_not_scored")
     regrade = _failed(B, "agent", "agent_environment_error", retry_of_trial_id=A)
     image = _failed(C, "agent", "task_image_build_failed")
