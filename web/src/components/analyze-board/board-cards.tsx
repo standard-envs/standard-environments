@@ -192,7 +192,7 @@ export const CARDS: Card[] = [
   { sector: "significance", id: "s-omnibus", wide: true, info: "omnibus", title: "Is any run group different?",
     detail: (v) => overSet(v) || undefined, table: (v) => <Omnibus v={v} /> },
   { sector: "significance", id: "s-gap", wide: true, scope: true, widens: true, info: "gap", title: "Gap on shared tasks",
-    detail: (v) => (one(v) ? `${v.m.label[v.lineup[0]]} minus each run group. ${isMatched(v.m) ? "Whisker: paired t interval, widened for the number of comparisons. Grey band: smallest detectable gap at 80% power, widened the same way." : "Whisker: 95% paired t interval. Grey band: smallest detectable gap at 80% power."} Filled dot: Holm p < 0.05.`
+    detail: (v) => (one(v) ? `${v.m.label[v.lineup[0]]} minus each run group. ${isMatched(v.m) ? "Whisker: paired t interval. Grey band: smallest detectable gap at 80% power. Both are widened for the number of comparisons on rows with a Holm p." : "Whisker: 95% paired t interval. Grey band: smallest detectable gap at 80% power."} Filled dot: Holm p < 0.05.`
       : "Row minus column on shared tasks, with Holm-adjusted p (* marks a raw p for a pair outside the compared set)."),
     build: (v) => headToHead(v) },
   { sector: "significance", id: "s-ranks", wide: true, info: "ranks", title: "Rank intervals and tiers",
