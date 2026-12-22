@@ -2819,29 +2819,29 @@ Since STA-1034-P2 both REST reads of a custom benchmark answer a live public sel
 from its stored answer (ADR-0061, Delivery). The rule, in `analyze_stats.py`:
 
 - The selection's shared row is the one under `audience:signed_in` for its model
-  setup, its group's named partition, or else the row with `is_default` set, while
-  the benchmark is public, not archived and not being deleted (`_public_row`, line
-  4253; `public_benchmark` in `task_access.py`, line 60).
+  setup, its group's named partition, or else the row with `is_default` set, while the
+  benchmark is public, not archived and not being deleted (`_public_row`;
+  `public_benchmark` in `task_access.py`).
 - With that grant, the status read returns its stored status with the reader's
-  `replicated` flag (`read_group_status`, line 4424; `_replication`, line 4695), and
-  the board read returns the stored status spliced with both boards' part texts from
-  one statement (`_public_document`, line 4339; `read_group_document`, line 4397).
-  Neither reads coverage, grades or report visibility.
+  `replicated` flag (`read_group_status`, `_replication`), and the board read returns
+  the stored status spliced with both boards' part texts from one statement
+  (`read_group_stats` through `_public_document`). Neither reads coverage, grades or
+  report visibility.
 - With no grant, a status read that sends `include_pending=true` (the custom status
-  route only, `custom_benchmarks.py`, line 1073) returns `{"kind": "pending"}` while
-  the board is owed an answer (line 4426): the selection has a waiting state, or the
-  model setup's or named partition's board has an ask. One statement reads the
-  grant, the waiting state and that ask (`_public_status`, line 4285).
+  route only, in `custom_benchmarks.py`) returns `{"kind": "pending"}` while the board
+  is owed an answer: the selection has a waiting state, or the model setup's or named
+  partition's board has an ask. One statement reads the grant, the waiting state and
+  that ask (`_public_status`).
 - A default selection with neither a grant nor a state row has no public row naming
-  its board, so a pending read takes the partition `benchmark_partition` picks, as
-  the drain does for a grant's `is_default` (`_is_default_group` in `board_keys.py`),
-  and reads that board's ask (line 4325). It picks among the group's built rows, or
+  its board, so a pending read takes the partition `benchmark_partition` picks, as the
+  drain does for a grant's `is_default` (`_is_default_group` in `board_keys.py`), and
+  reads that board's ask (`_public_status`). It picks among the group's built rows, or
   its marked rows when none is built, the one whose stored document names its group
-  the default, else the first by partition (lines 4553 to 4572). When it finds no row
-  the read is not pending. A drain committing between the two statements has removed
-  the ask, so the checked status answers.
-- Otherwise both reads keep the per-viewer rule. A read without the flag never gets
-  a pending answer, so existing clients get the answers they got before.
+  the default, else the first by partition (`benchmark_partition`, `_partition_rows`).
+  When it finds no row the read is not pending. A drain committing between the two
+  statements has removed the ask, so the checked status answers.
+- Otherwise both reads keep the per-viewer rule. A read without the flag never gets a
+  pending answer, so existing clients get the answers they got before.
 
 The page reads these REST answers as it reads any stored board: where `replicated`
 is true it draws the board's own parts from Zero, otherwise it reads the REST board,
