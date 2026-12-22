@@ -46,7 +46,7 @@ const sectorsSchema = z.object({
     // `value` is the registry's aggregate; a board stored before 2026-12-22 has only the mean until its rebuild.
     cells: z.array(z.object({ config: z.string(), term: z.string(), key: z.string(), value: z.number().optional(), mean: z.number(), n_tasks: z.number(), sd: num, lo: num.optional(), hi: num.optional() })),
     marks: z.array(z.object({ config: z.string(), term: z.string(), diff: z.number(), p: z.number(), q: z.number(), mark: z.enum(["strong", "weak"]).nullable(), contrasts: z.number() })),
-    // `reversal`: `leaders`, the groups sharing the top reward, are really ahead of the overall leader; untested on a board stored without them.
+    // `reversal`: `leaders`, the groups sharing the top reward, are each really ahead of every overall leader; untested on a board stored without them.
     ranks: z.array(z.object({ term: z.string(), order: z.array(z.string()), shared: z.number(), tau: num, leaders: z.array(z.string()).optional(), reversal: z.boolean() })),
     balanced: z.array(z.object({ config: z.string(), micro: num, macro: z.number(), sectors: z.number() })),
   })),

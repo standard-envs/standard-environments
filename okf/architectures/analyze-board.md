@@ -1559,7 +1559,7 @@ The board build adds three sections to the document, and the status read adds on
     names the ones sharing the term's top value. `reversal` (the web's "Leader differs") is
     true only when none of them leads overall and each is really ahead of every overall leader
     on those tasks (STA-1225, 2026-12-22): `analyze_statistics.pair`'s paired t p, or its sign
-    test p when every difference is equal, the largest of the pairs on a tie, then
+    test p when every difference is equal and not zero, the largest of the pairs on a tie, then
     Benjamini-Hochberg over the axis's terms with another leader, q below 0.10. Any other lead
     shows an empty cell. With RandomBench's rewards shuffled between groups 400 times, so no
     lead was real, this said yes on 9% of the boards and a paired bootstrap on 83%. On the real

@@ -19,3 +19,10 @@
   status: unknown
   method: "Dependency-only: searched the note for sector, leader differs, reversal, tested_leaders, Benjamini, BOARD_SECTIONS and analyze_sectors (no hit) and for analyze-board (two: its source path on line 12, and a link on line 63 to that note's passage on Standard saved groups). The note was not re-read."
   details: "STA-1225 changes the Analyze board's sector leaders, which this note does not state."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1225-tested-sector-leader"
+  at: "2026-12-22T07:47:31.621517Z"
+  kind: reread
+  status: pass
+  method: "Re-read the leaders passage (lines 1556-1567) against pair and family_p in analyze_statistics.py after review round 1 of PR 4324: the sign test p stands in only when every difference is equal and not zero. Checked by running pair on ten equal gaps of 0.1 and of 0. The rest of the note was not re-read."
+  details: "STA-1225: the sign test condition says 'and not zero'."
