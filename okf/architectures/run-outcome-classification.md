@@ -1702,7 +1702,14 @@ and model picks (keyed by benchmark and user). Since 2026-11-11 a reload in the 
 browser tab reopens those picks too (`web/src/lib/launch-draft.ts`).
 Since 2026-11-30 (STA-300) each expanded task reads its own task family from the
 replica through Zero's `runs.byFamily`, whether opened individually or through
-Show all, one query per expanded family. The family's whole unpurged history
+Show all, one query per expanded family. Since 2026-12-21 (STA-1128) bulk
+expansions opened through **Show all graded runs** defer mounting their
+subscription, REST fallback and table in `web/src/components/task-graded-runs.tsx`
+until their expansion shell enters within 200px of the viewport
+(`IntersectionObserver`) or receives keyboard focus (carrying focus across
+delayed loading onto the scroll region without stealing it back if moved), while
+individually toggled tasks and browsers without `IntersectionObserver` load
+immediately. The family's whole unpurged history
 syncs (at most 64 runs on production that day), so an expansion pages nothing,
 has no Next/Previous controls and no loaded-rows label, and the browser folds
 every row's eligible outcome parts into the per-configuration totals and grade

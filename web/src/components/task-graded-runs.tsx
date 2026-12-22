@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 
 import { ImportedAttempts } from "./imported-attempts";
@@ -18,13 +18,14 @@ import { ZERO_PENDING } from "@/lib/zero-connection";
 import { useZeroRunsByFamily } from "@/lib/zero-reads";
 
 const GRADED_RUN_PAGE_SIZE = 20;
+const EXPANSION_ROOT_MARGIN = "200px 0px";
 
 /** The page's task-expansion state: which tasks are open, the toggles, and each task's expansion row. */
 export function useGradedRunExpansion(
   userId: string, gradedTaskIds: readonly string[], visibleTaskIds: readonly string[],
   active = true, includeHistory = false,
 ) {
-  const [expansion, setExpansion] = useState<Set<string>>(() => new Set());
+  const [expansion, setExpansion] = useState<Map<string, "manual" | "bulk">>(() => new Map());
   const [pageLoader, setPageLoader] = useState(() => ({ userId, load: createTaskRunPageLoader() }));
   if (pageLoader.userId !== userId) {
     setPageLoader({ userId, load: createTaskRunPageLoader() });
@@ -32,31 +33,32 @@ export function useGradedRunExpansion(
   const allExpanded =
     gradedTaskIds.length > 0 && gradedTaskIds.every((taskId) => expansion.has(taskId));
 
-  /** Opens every graded task's runs in one step, or closes every visible expansion. */
+  /** Opens every graded task's runs on demand, or closes every visible expansion. */
   function toggleAll() {
     setExpansion((current) => {
-      const next = new Set(current);
+      const next = new Map(current);
       for (const taskId of allExpanded ? visibleTaskIds : gradedTaskIds) {
         if (allExpanded) next.delete(taskId);
-        else next.add(taskId);
+        else if (!next.has(taskId)) next.set(taskId, "bulk");
       }
       return next;
     });
   }
 
-  /** Opens or closes one task's graded runs. */
+  /** Opens or closes one task's graded runs immediately. */
   function toggleTask(taskId: string) {
     setExpansion((current) => {
-      const next = new Set(current);
+      const next = new Map(current);
       if (next.has(taskId)) next.delete(taskId);
-      else next.add(taskId);
+      else next.set(taskId, "manual");
       return next;
     });
   }
 
   /** The expansion row for a task family (`org/name`), or null while it is collapsed. */
   function renderExpansion(taskId: string, family: string): ReactNode {
-    if (!expansion.has(taskId)) return null;
+    const mode = expansion.get(taskId);
+    if (!mode) return null;
     return (
       <TaskRunExpansion
         key={`${userId}:${taskId}`}
@@ -66,6 +68,7 @@ export function useGradedRunExpansion(
         active={active}
         loadPage={pageLoader.load}
         includeHistory={includeHistory}
+        defer={mode === "bulk"}
       />
     );
   }
@@ -116,7 +119,7 @@ export function GradedRunsToggle({
   );
 }
 
-/** One task family's graded runs: Zero's whole history, or REST's pages where no replica answers. */
+/** One task family's graded runs: deferred until near the viewport or focused when *defer* is set. */
 export function TaskRunExpansion({
   taskId,
   family,
@@ -124,6 +127,7 @@ export function TaskRunExpansion({
   loadPage,
   includeHistory = false,
   active = true,
+  defer = false,
 }: {
   taskId: string;
   family: string;
@@ -131,8 +135,79 @@ export function TaskRunExpansion({
   includeHistory?: boolean;
   loadPage?: TaskRunPageLoader;
   active?: boolean;
+  defer?: boolean;
+}) {
+  // Without IntersectionObserver nothing can report viewport proximity, so expansions load immediately.
+  const [activatedBy, setActivatedBy] = useState<"none" | "visible" | "focus">(
+    () => (!defer || typeof IntersectionObserver === "undefined" ? "visible" : "none"),
+  );
+  const containerRef = useRef<HTMLElement>(null);
+  const ready = !defer || activatedBy !== "none";
+
+  useEffect(() => {
+    if (!active || ready || !containerRef.current || typeof IntersectionObserver === "undefined") return;
+    const observer = new IntersectionObserver((entries) => {
+      if (entries.some((entry) => entry.isIntersecting)) {
+        setActivatedBy((current) => (current === "none" ? "visible" : current));
+      }
+    }, { rootMargin: EXPANSION_ROOT_MARGIN });
+    observer.observe(containerRef.current);
+    return () => observer.disconnect();
+  }, [active, ready]);
+
+  if (!ready) {
+    return (
+      <section ref={containerRef} className="grid min-h-48 content-start gap-3 font-mono text-[11.5px]">
+        <h3 className="section-label">graded runs</h3>
+        <div
+          role="region"
+          aria-label={`Graded runs for task ${taskId}`}
+          tabIndex={0}
+          onFocus={() => setActivatedBy("focus")}
+          className="min-h-40"
+        />
+      </section>
+    );
+  }
+
+  return (
+    <TaskRunExpansionBody
+      taskId={taskId}
+      family={family}
+      devUserId={devUserId}
+      loadPage={loadPage}
+      includeHistory={includeHistory}
+      active={active}
+      deferred={defer}
+      restoreFocus={activatedBy === "focus"}
+    />
+  );
+}
+
+/** Mounted expansion body: Zero's whole history, or REST's pages where no replica answers. */
+function TaskRunExpansionBody({
+  taskId,
+  family,
+  devUserId,
+  loadPage,
+  includeHistory,
+  active,
+  deferred,
+  restoreFocus,
+}: {
+  taskId: string;
+  family: string;
+  devUserId: string;
+  loadPage?: TaskRunPageLoader;
+  includeHistory: boolean;
+  active: boolean;
+  deferred: boolean;
+  restoreFocus: boolean;
 }) {
   const viewport = useRef<HTMLDivElement>(null);
+  const loadingTarget = useRef<HTMLDivElement>(null);
+  const outcomeTarget = useRef<HTMLDivElement>(null);
+  const pendingFocusRef = useRef(restoreFocus);
   const [loadAllRounds, setLoadAllRounds] = useState(false);
   const warned = useRef<string | undefined>(undefined);
   const sentinel = useRef<HTMLDivElement>(null);
@@ -211,18 +286,59 @@ export function TaskRunExpansion({
     }
   }, [active, reading, loadAllRounds, hasNextPage, isFetching, isError, fetchNextPage]);
 
-  if (replica === ZERO_PENDING && !folded) return <p className="text-faint">loading…</p>;
-  // A revoked grant is final for the page: sibling reads show unavailable rather than read REST for it.
-  if (replica && !Array.isArray(replica) && replica !== ZERO_PENDING) {
-    return <p className="text-faint">Graded runs unavailable.</p>;
-  }
+  const revoked = Boolean(replica && !Array.isArray(replica) && replica !== ZERO_PENDING);
   const pages = runs.data?.pages;
   const error = reading ? runs.error : null;
-  if (error && !pages) return <p role="alert" className="text-err">{error.message}</p>;
-  if (reading && pages?.[0] === null) {
-    return <p className="text-faint">Graded runs unavailable.</p>;
-  }
-  if (reading && !pages) return <p className="text-faint">loading…</p>;
+  const isLoading = (replica === ZERO_PENDING && !folded) || (reading && !pages && !error);
+  const isTerminal = revoked || Boolean(error && !pages) || (reading && pages?.[0] === null);
+  const phase = isLoading ? "loading" : isTerminal ? "terminal" : "loaded";
+
+  // Carry keyboard focus from the deferred shell through delayed loading without stealing it if moved.
+  useLayoutEffect(() => {
+    if (!pendingFocusRef.current) return;
+    const current = document.activeElement;
+    if (phase === "loading") {
+      if (loadingTarget.current && (!current || current === document.body || current === loadingTarget.current)) {
+        loadingTarget.current.focus({ preventScroll: true });
+      } else {
+        pendingFocusRef.current = false;
+      }
+      return;
+    }
+    const target = phase === "loaded" ? viewport.current : outcomeTarget.current;
+    const stayed = !current || current === document.body || current === loadingTarget.current || Boolean(target?.contains(current));
+    pendingFocusRef.current = false;
+    if (stayed && target) target.focus({ preventScroll: true });
+  }, [phase]);
+
+  useEffect(() => {
+    if (phase !== "loading" || !pendingFocusRef.current) return;
+    /** Cancel focus restoration if the user moves focus outside this loading expansion. */
+    const onFocusIn = (event: FocusEvent) => {
+      if (event.target instanceof Node && !loadingTarget.current?.contains(event.target)) {
+        pendingFocusRef.current = false;
+      }
+    };
+    document.addEventListener("focusin", onFocusIn);
+    return () => document.removeEventListener("focusin", onFocusIn);
+  }, [phase]);
+
+  /** Wrap deferred/focus-restored loading copy so height and keyboard position survive until rows mount. */
+  const renderLoading = () => (deferred || restoreFocus
+    ? <div ref={restoreFocus ? loadingTarget : undefined} tabIndex={restoreFocus ? -1 : undefined} className={deferred ? "min-h-48" : undefined}><p className="text-faint">loading…</p></div>
+    : <p className="text-faint">loading…</p>);
+
+  /** Wrap terminal status messages in a focus target only when carrying keyboard focus from a deferred shell. */
+  const renderOutcome = (content: ReactNode) => (restoreFocus
+    ? <div ref={outcomeTarget} tabIndex={-1}>{content}</div>
+    : content);
+
+  if (replica === ZERO_PENDING && !folded) return renderLoading();
+  // A revoked grant is final for the page: sibling reads show unavailable rather than read REST for it.
+  if (revoked) return renderOutcome(<p className="text-faint">Graded runs unavailable.</p>);
+  if (error && !pages) return renderOutcome(<p role="alert" className="text-err">{error.message}</p>);
+  if (reading && pages?.[0] === null) return renderOutcome(<p className="text-faint">Graded runs unavailable.</p>);
+  if (reading && !pages) return renderLoading();
   // Only a REST-fed expansion reads its pages; a replica's answer replaces them, flags included.
   const loaded = reading ? (pages ?? []).filter((page): page is TaskRunBatchPage => page !== null) : [];
   // An offset continuation can repeat a job a new run shifted across pages; the table takes each job once.
