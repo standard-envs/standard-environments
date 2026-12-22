@@ -715,15 +715,19 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   const rowField = GROUPING_ROWS[modelRows ? "models" : "standard"].field;
   const savedRows = params.getAll(rowField).filter(Boolean);
   const askedRows = modelRows && groupRows ? savedRows.map((id) => savedGroupRowId(id, groupRows)) : savedRows;
+  const splitRows = split && [...split.items, ...split.incomplete].map((row) => GROUPING_ROWS.standard.rowId(row.configuration_id));
   // A saved group not run yet has no attempts to hand over, so the default skips it.
-  const firstSplit = split?.items[0] ?? split?.incomplete[0];
-  const asked = params.has(rowField) ? askedRows : firstSplit ? [GROUPING_ROWS.standard.rowId(firstSplit.configuration_id)]
-    : datasetCandidatesPending ? [] : ((modelRows ? groupRows?.filter((c) => c.trialIds?.length) : list.data) ?? []).slice(0, 1).map((c) => c.id);
+  const candidates = modelRows ? groupRows?.filter((c) => c.trialIds?.length) : list.data;
+  let asked: string[];
+  if (params.has(rowField)) asked = askedRows;
+  else if (splitRows) asked = splitRows.slice(0, 1);
+  else if (datasetCandidatesPending) asked = [];
+  else asked = (candidates ?? []).slice(0, 1).map((c) => c.id);
   // The board compares whole rows, so a run an older Metrics picker saved counts as its row there,
   // and a longer restored or shared selection keeps its first twenty, as the board's lineup does.
   const selected = customBoard ? [...new Set(asked.map((id) => id.replace(/\/run:.*$/, "")))].slice(0, BOARD_LINEUP) : asked;
   // With nothing chosen the board opens on every row the group holds (STA-1233); `selected` stays for the rest.
-  const boardLineup = params.has(rowField) ? selected : (groupRows ?? []).map((c) => c.id);
+  const boardLineup = params.has(rowField) ? selected : splitRows ?? (groupRows ?? []).map((c) => c.id);
   const runId = (c: Candidate) => c.target?.kind === "run_group" ? c.target.groupId : undefined;
   /** The run ids a run candidate names, or every run a model row pools. */
   const runsOf = (c: Candidate) => c.children ? c.children.flatMap((run) => runId(run) ?? []) : runId(c) ? [runId(c)!] : [];

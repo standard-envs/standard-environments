@@ -51,7 +51,7 @@ function serverSnapshot() { return null; }
 const pending = new Map<string, number>();
 
 type Preference = "standard" | "models";
-type BrowserSelection = { preference?: Preference; urlRows?: string[]; metricsPage?: string; metricsOffset?: number };
+type BrowserSelection = { preference?: Preference; urlRows?: string[]; metricsPage?: string; metricsOffset?: number; metricsRead?: string };
 type Selectors = Omit<QaAnalyzeSelection, "evidence_digest"> & BrowserSelection;
 
 /** The pending selectors supersede the last confirmed handoff until another tab replaces it. */
@@ -102,6 +102,7 @@ function selectionBody(saved: string) {
   delete body.urlRows;
   delete body.metricsPage;
   delete body.metricsOffset;
+  delete body.metricsRead;
   return body;
 }
 
@@ -164,9 +165,11 @@ export function useQaAnalyzeSelection(userId: string, benchmarkId?: string, open
   const effectiveGroupId = navigation.groupId ?? catalog.data?.groups[0]?.group_id;
   const needsPage = Boolean(selection && !models && effectiveGroupId && (draft || !navigation.partitionId));
   const offset = selection?.metricsOffset ?? 0;
+  // Give each draft its own read, then keep that read when confirmation still needs the default partition.
+  const metricsRead = selection?.pending ?? selection?.metricsRead;
   const page = useQuery({
     queryKey: [...customBenchmarkKeys.leaderboard(userId, benchmarkId ?? ""), effectiveGroupId, navigation.partitionId, null, offset,
-      ...(selection?.metricsPage ? [{evidencePage: selection.metricsPage}] : [])],
+      ...(selection?.metricsPage ? [{evidencePage: selection.metricsPage}] : []), ...(metricsRead ? [{metricsRead}] : [])],
     // The same revision can gain attempts. A pending selection needs a current answer before publishing its checksum.
     ...(draft ? {staleTime: 0} : {}),
     enabled: enabled && Boolean(benchmarkId && needsPage) && !resolvingGroup,
@@ -192,9 +195,9 @@ export function useQaAnalyzeSelection(userId: string, benchmarkId?: string, open
   useEffect(/** Finish the reserved handoff if Analyze unmounted before its checked page arrived. */ () => {
     if (!enabled || !benchmarkId || !selection || !saved || !trials || unavailable || resolutionError) return;
     const {grouping, group_id, partition_id, revision, candidate_ids, analysis_ids, urlRows, metricsPage, metricsOffset} = selection;
-    void rememberQaAnalyzeSelection(userId, benchmarkId, {grouping, group_id, partition_id, revision, candidate_ids, analysis_ids, urlRows, metricsPage, metricsOffset},
+    void rememberQaAnalyzeSelection(userId, benchmarkId, {grouping, group_id, partition_id, revision, candidate_ids, analysis_ids, urlRows, metricsPage, metricsOffset, metricsRead},
       trials, selection.preference, saved);
-  }, [enabled, benchmarkId, selection, saved, trials, unavailable, resolutionError, userId]);
+  }, [enabled, benchmarkId, selection, saved, trials, unavailable, resolutionError, userId, metricsRead]);
   const query = useQuery({
     queryKey: ["task-qa-analyze-context", userId, benchmarkId, saved],
     enabled: enabled && Boolean(benchmarkId && saved) && !draft && !unavailable && !resolvingDefault && !resolutionError,

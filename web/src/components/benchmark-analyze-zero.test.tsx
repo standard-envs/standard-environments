@@ -76,7 +76,10 @@ it("draws Standard Metrics from incomplete split rows before summary and complet
     groupId: full.group_id, partitionId: full.partition_id}, expect.any(AbortSignal));
   expect(await screen.findByRole("heading", {name: "Outcome and quality"})).toBeInTheDocument();
   expect(screen.getByRole("button", {name: `Remove ${labelFor(BOARD_READ.board.configurations[0])}`})).toBeInTheDocument();
-  expect(screen.getByRole("button", {name: "Export CSV (1)"})).toBeEnabled();
+  expect(screen.getByRole("button", {name: `Remove ${labelFor(BOARD_READ.board.configurations[1])}`})).toBeInTheDocument();
+  expect(screen.getByRole("button", {name: "Export CSV (2)"})).toBeEnabled();
+  expect(new URL(location.href).searchParams.has("compare")).toBe(false);
+  expect(JSON.parse(localStorage.getItem(`${qaKey}:pending`)!).candidate_ids).toEqual([XHIGH_ROW]);
   expect(pageReads()).toHaveLength(0);
   expect(localStorage.getItem(qaKey)).toBe(previous);
   await act(async () => summary.resolve(groupsSummary));
@@ -85,6 +88,8 @@ it("draws Standard Metrics from incomplete split rows before summary and complet
   expect(localStorage.getItem(qaKey)).toBe(previous);
   await act(async () => evidence.resolve(full));
   await waitFor(() => expect(JSON.parse(localStorage.getItem(qaKey)!)).toMatchObject(firstSelection));
+  expect(screen.getByRole("button", {name: "Export CSV (2)"})).toBeEnabled();
+  expect(new URL(location.href).searchParams.has("compare")).toBe(false);
   expect(pageReads()).toHaveLength(1);
   expect(fetchAnalyzeBoardStatus).toHaveBeenCalledTimes(1);
   expect(fetchAnalyzeBoard).toHaveBeenCalledTimes(1);
@@ -206,8 +211,23 @@ it("keeps a restored run URL and waits for evidence after leaving early Metrics 
   expect(new URL(location.href).searchParams.getAll("compare")).toEqual([run]);
 });
 
+it("hands Task QA the remaining row after removing the first default before evidence", async () => {
+  const {summary, evidence, full} = holdIncompletePage();
+  const view = mount("custom");
+  await screen.findByRole("heading", {name: "Outcome and quality"});
+  fireEvent.click(screen.getByRole("button", {name: `Remove ${labelFor(BOARD_READ.board.configurations[0])}`}));
+  expect(new URL(location.href).searchParams.getAll("compare")).toEqual([LOW_ROW]);
+  expect(screen.getByRole("button", {name: "Export CSV (1)"})).toBeEnabled();
+  const preview = vi.spyOn(qa, "qaRequest").mockResolvedValue({task_ids: [], group_ids: [], job_ids: [], analysis_ids: [], editable_paths: []});
+  view.rerender(<QaSelection />);
+  await act(async () => summary.resolve(groupsSummary));
+  await act(async () => evidence.resolve(full));
+  await screen.findByText("Preview");
+  expect(preview).toHaveBeenCalledExactlyOnceWith(`/benchmarks/${FIRST}/analyze-context`, "POST", JSON.parse(previous), expect.any(AbortSignal));
+});
+
 it("keeps lineup edits and score updates across a disconnect before the complete page", async () => {
-  const {summary, evidence, full, replica, split} = holdIncompletePage();
+  const {summary, evidence, full, replica, split} = holdIncompletePage(`&compare=${XHIGH_ROW}`);
   mount("custom");
   fireEvent.click(await screen.findByRole("button", {name: "+ Add run group"}));
   fireEvent.click(screen.getByRole("checkbox", {name: labelFor(BOARD_READ.board.configurations[1])}));
@@ -285,8 +305,74 @@ it("withdraws the split first page and rejects a conflicting catalog after recov
 /** Mount Task QA's actual handoff reader in place of Analyze under the same viewer and query client. */
 function QaSelection() {
   const read = useQaAnalyzeSelection("dev-contributor", FIRST, true, false);
-  return <output>{!read.selected ? "None" : read.error?.message ?? (read.isPending ? "Resolving" : "Preview")}</output>;
+  return <>
+    <output>{!read.selected ? "None" : read.error?.message ?? (read.isPending ? "Resolving" : "Preview")}</output>
+    {read.error && <button onClick={() => void read.refetch()}>Retry</button>}
+  </>;
 }
+
+it.each(["settled", "same row", "in flight", "reactivated", "denied then retried"])(
+  "checks fresh grades for a new draft on the same page while Task QA stays mounted (%s)", async phase => {
+    const {full, split, evidence} = holdIncompletePage(`&leaderboard_group=${groupPage.group_id}`);
+    const earlier = structuredClone(full);
+    earlier.incomplete[1].evidence.pop();
+    earlier.incomplete[1].evidence_count = 2;
+    earlier.incomplete[1].next_round_covered_tasks = 2;
+    const fresh = Promise.withResolvers<unknown>();
+    let reads = 0;
+    vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async path => {
+      if (groupsResponse(path) !== groupPage) return groupsResponse(path);
+      if (++reads === 1) return evidence.promise;
+      return reads === 2 ? fresh.promise : full;
+    });
+    const preview = vi.spyOn(qa, "qaRequest").mockResolvedValue({task_ids: [], group_ids: [], job_ids: [], analysis_ids: [], editable_paths: []});
+    const client = createQueryClient();
+    /** Keep the same query observer across a change in visibility. */
+    const panel = (shown: boolean) => <QueryClientProvider client={client}><ViewShown.Provider value={shown}><QaSelection /></ViewShown.Provider></QueryClientProvider>;
+    /** Both selections name the same replica page even though the server has another grade. */
+    const reserve = (row: string) => deferQaAnalyzeSelection("dev-contributor", FIRST, {
+      grouping: "standard", group_id: full.group_id, partition_id: full.partition_id, revision: full.revision,
+      candidate_ids: [row], analysis_ids: [], metricsPage: split.pageId,
+    }, "standard");
+    reserve(phase === "same row" ? LOW_ROW : XHIGH_ROW);
+    const view = render(panel(true));
+    const output = screen.getByRole("status");
+    expect(pageReads()).toHaveLength(1);
+    const inFlight = phase === "in flight";
+    if (!inFlight) {
+      await act(async () => evidence.resolve(earlier));
+      await screen.findByText("Preview");
+      expect(pageReads()).toHaveLength(1);
+      expect(preview).toHaveBeenCalledTimes(1);
+      preview.mockClear();
+    }
+    const before = localStorage.getItem(qaKey);
+    if (phase === "reactivated") view.rerender(panel(false));
+    act(() => { reserve(LOW_ROW); });
+    if (phase === "reactivated") {
+      expect(pageReads()).toHaveLength(1);
+      view.rerender(panel(true));
+    }
+    if (inFlight) await act(async () => evidence.resolve(earlier));
+    expect(output).toHaveTextContent("Resolving");
+    expect(pageReads()).toHaveLength(2);
+    expect(localStorage.getItem(qaKey)).toBe(before);
+    expect(preview).not.toHaveBeenCalled();
+    if (phase === "denied then retried") {
+      await act(async () => fresh.reject(new CustomBenchmarkRequestError("Refused", 403)));
+      await screen.findByText("Refused");
+      expect(localStorage.getItem(qaKey)).toBe(before);
+      expect(localStorage.getItem(`${qaKey}:pending`)).toBeTruthy();
+      expect(preview).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByRole("button", {name: "Retry"}));
+    } else await act(async () => fresh.resolve(full));
+    await screen.findByText("Preview");
+    expect(screen.getByRole("status")).toBe(output);
+    expect(pageReads()).toHaveLength(phase === "denied then retried" ? 3 : 2);
+    expect(localStorage.getItem(`${qaKey}:pending`)).toBeNull();
+    expect(preview).toHaveBeenCalledExactlyOnceWith(`/benchmarks/${FIRST}/analyze-context`, "POST", JSON.parse(previous), expect.any(AbortSignal));
+  },
+);
 
 it("keeps a hidden Task QA panel from starting a second Standard read", async () => {
   const {summary, evidence, full} = holdIncompletePage();

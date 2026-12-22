@@ -90,7 +90,7 @@ The Analyze and Custom benchmarks guides describe Create model group on the Stan
 The Analyze guide's `analyze-cost-p` and `analyze-time-p` paragraphs also say which tasks the two reward scatters' dots, frontier and Cost per 0.1 reward use (STA-1223).
 The Analyze guide also says which measures the Sector card's bars take as a median and which as a mean, and why Where the time goes shows means (STA-1224).
 The Analyze guide also says which failed attempts raise the agent failure rate, that Trial outcomes splits failures into agent, grading and system (STA-1222), and how each figure treats an attempt a retry replaced (STA-1226).
-The `analyze-standard-lineup` paragraph (STA-1229) explains the default row, changing or clearing the lineup while trial details load, and how Task QA checks the selection.
+The `analyze-standard-lineup` paragraph (STA-1229) explains when the lineup can change while trial details load, which row Task QA receives by default and how it checks a new selection.
 The Analyze guide also says an attempt whose agent window overlaps sibling attempts throughout can have calls left unplaced even with a session header (STA-940).
 Since STA-1231 its `analyze-outcome-p` paragraph says what a Rasch ability bar measures, and `analyze-significance-p` says a gap's interval and its detectable gap are widened to match the Holm-adjusted p.
 Its `analyze-metrics-narrow` paragraph (STA-1278) says how a chart narrower than 480 px, as on a phone, is laid out.
