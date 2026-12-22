@@ -518,7 +518,7 @@ that reopens it restores the subscription. Nothing refetches on a timer.
 **End run** is on each open row for the owner, and on the run page for the owner. It posts
 `{ "lane", "run" }` to `POST /workflows/{id}/end`. A sharee sees the runs and no button. The
 confirmation says it closes the run here and does not stop the agent: steps a session
-still sends are saved, and a batch with `reopen: true` opens the run again. `add_batch` clears
+still sends are saved, and the run stays ended. `add_batch` clears
 `ended_at` only when a batch carries `reopen: true`, so a session that keeps sending without
 `reopen: true` leaves the run ended. Ending a run that already ended returns the first time,
 so it shows no error.

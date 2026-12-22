@@ -172,8 +172,7 @@ function newer(
   return detail.dataUpdatedAt >= seededAt ? detail.data : run;
 }
 
-/** Close a run here. It does not stop the agent: steps it still sends are saved,
- * and a batch with reopen: true opens the run again. */
+/** Close a run here. It does not stop the agent: steps it still sends are saved. */
 export function EndRun({
   workflowId,
   lane,
@@ -214,8 +213,7 @@ export function EndRun({
   return (
     <span className="ml-auto flex flex-wrap items-center gap-2">
       <span className="text-[11px] text-muted">
-        This closes the run here. It does not stop the agent: steps it still sends are saved,
-        and a batch with reopen: true opens the run again.
+        This closes the run here. It does not stop the agent: steps it still sends are saved.
       </span>
       <button type="button" className="button-secondary" disabled={busy} onClick={() => setConfirming(false)}>
         Cancel

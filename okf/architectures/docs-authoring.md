@@ -195,9 +195,8 @@ prompts behind `+ context`, and stream reconnection from the last received step.
 Its runs list and bounds paragraphs (`tasks-agent-traces-runs-p` and
 `tasks-agent-traces-run-bounds-p`, STA-1143) cover the lane-grouped runs list, Show more
 paging, live updates without timers, the owner-only End run confirmation (closing the run
-here without stopping the agent; later steps are saved and a batch with `reopen: true`
-opens it again), and the CLI's `SE_WORKFLOW_RUN`, `SE_WORKFLOW_LANE`, and `se workflow done`
-behavior.
+here without stopping the agent; later steps are saved and the run stays ended), and the
+CLI's `SE_WORKFLOW_RUN`, `SE_WORKFLOW_LANE`, and `se workflow done` behavior.
 
 The Analyze guide's `analyze-se-analyze-ownership` explains how rows load histories together and match reports by job and trial selection (STA-1242).
 
