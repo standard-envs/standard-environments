@@ -32,11 +32,11 @@ def downgrade() -> None:
     op.execute(
         f"UPDATE {TABLE} SET failure_class = 'agent' WHERE failure_class = 'grader'"
     )
+    # Every row meets it after the update, and a downgrade never commits part way to
+    # validate outside the lock (`test_no_downgrade_commits_part_way`).
     op.create_check_constraint(
         op.f(NAME),
         TABLE,
         "failure_class IN ('system','agent')",
         postgresql_not_valid=True,
     )
-    with op.get_context().autocommit_block():
-        op.execute(f"ALTER TABLE {TABLE} VALIDATE CONSTRAINT {NAME}")

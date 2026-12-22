@@ -1,4 +1,4 @@
-"""The failure-class CHECK swap scans the table only after its lock is released."""
+"""The failure-class CHECK swap never validates the table under its own lock."""
 
 import importlib.util
 from contextlib import contextmanager
@@ -21,9 +21,16 @@ def _load_migration():
     return module
 
 
-@pytest.mark.parametrize("direction", ["upgrade", "downgrade"])
-def test_each_direction_adds_the_check_unvalidated_and_validates_it_after(
-    direction: str, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize(
+    ("direction", "expected"),
+    [
+        ("upgrade", ["add not_valid=True", "commit", "validate"]),
+        # A downgrade stays in one transaction: it updates the rows and never commits.
+        ("downgrade", ["update", "add not_valid=True"]),
+    ],
+)
+def test_neither_direction_validates_the_check_under_the_swap_lock(
+    direction: str, expected: list[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """A validated add would scan every outcome under the swap's exclusive lock."""
     module = _load_migration()
@@ -41,11 +48,13 @@ def test_each_direction_adds_the_check_unvalidated_and_validates_it_after(
     operations.create_check_constraint.side_effect = lambda *_, **options: (
         events.append(f"add not_valid={options.get('postgresql_not_valid', False)}")
     )
-    operations.execute.side_effect = lambda sql: (
-        events.append("validate") if "VALIDATE CONSTRAINT" in sql else None
+    operations.execute.side_effect = lambda sql: events.extend(
+        name
+        for name, text in (("validate", "VALIDATE CONSTRAINT"), ("update", "UPDATE "))
+        if text in sql
     )
     monkeypatch.setattr(module, "op", operations)
 
     getattr(module, direction)()
 
-    assert events == ["add not_valid=True", "commit", "validate"]
+    assert events == expected
