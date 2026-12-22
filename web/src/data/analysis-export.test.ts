@@ -156,6 +156,23 @@ it.each([
   expect([runs, rounds, average, sd]).toEqual([6, 2, 0.5, expect.closeTo(spread)]);
 });
 
+it("keeps the rounds of two board rows apart when they share a configuration", async () => {
+  /** One row's answer: its two tasks ran twice at this reward, listed in this order; `row` keeps its ids its own. */
+  const answer = (row: string, reward: number, order: string[]) => {
+    /** A UUID of this row ending in these two hex digits. */
+    const uuid = (end: string) => `22222222-2222-4222-8222-22222222${row}${end}`;
+    return snapshotReport({ group: null, lineage: [], projections: {}, tasks: {}, jobs: {}, sample_order: order.map(uuid),
+      trials: Object.fromEntries(order.map((id) => [uuid(id), { ...trial, trial_id: uuid(id), task_id: `22222222-2222-4222-8222-2222222222${id[0]}0`, reward,
+        rewards: [{ dimension: "reward", value: reward, status: "scored", error: null }], harbor_payload: {} }])) }, `row:${row}`, "round", new AbortController().signal);
+  };
+  const reports = [await answer("01", 1, ["a1", "a2", "b1", "b2"]), await answer("02", 0, ["b1", "b2", "a1", "a2"])];
+  const files = buildExport(reports, { exportedAt: "2026-10-14T12:00:00.000Z", runIds: [], filter: "", includeCriterionText: false, passLine: 1 });
+  const [head, ...rows] = parse(files.find((f) => f.name === "summary_configurations.csv")!.content);
+  expect(rows).toHaveLength(1);
+  // Rounds that mixed the two rows would each average 0.5, a spread of 0.
+  expect(["runs", "rounds", "reward_mean", "reward_sd"].map((name) => Number(rows[0][head.indexOf(name)]))).toEqual([8, 4, 0.5, expect.closeTo(Math.sqrt(1 / 3))]);
+});
+
 it("executions.csv has one row per execution, a failed launch slot included, with configuration cells from the requested target", async () => {
   const { executions, report } = await exported();
   expect(executions.map((r) => [r.job_id, r.status])).toEqual([[FAILED_JOB, "failed"], [JOB, "scored"]]);

@@ -1241,8 +1241,11 @@ Other rules that hide or relabel results in these statistics (all lanes):
   the ids by the key stored in `trial_outcomes` (`stored_sample_order`), so a regrade and a retry
   keep the place of the run they stand for, and a trial with no stored key goes by its own
   finish. A custom benchmark's board numbers rounds inside each run group, while the export keeps
-  one sequence per task across a configuration's run groups. With no `sample_order` (an older API)
-  attempts go by their own start. Each round is one observation, so an interval needs two rounds
+  one sequence per task across a board row's run groups. Two rows of an untouched benchmark's
+  "Group 1", which gives every settings digest a row, share a configuration when they differ only
+  in a setting it leaves out, such as an agent option: the rounds of one row then follow the
+  other's, in the order of the rows' ids. With no `sample_order` (an older API) a row's attempts go
+  by their own start. Each round is one observation, so an interval needs two rounds
   and is empty below that (the dashboard says "needs 2+ rounds"). Intervals are not clamped to
   [0, 1].
 - Per-round pass rates and mean rewards, and so the intervals and comparisons, use only the

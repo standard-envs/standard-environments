@@ -150,11 +150,13 @@ function roleOf(e: ExecutionMetrics): Role {
   return { kind: "ungraded" };
 }
 
-/** The boards' order of two attempts, in which a regrade and a retry keep the place of the run they stand for.
- *  One the order leaves out comes after the rest; 0 for two such attempts, as when the API sent no order. */
+/** Two attempts by board row, then by the board's order, in which a regrade and a retry keep the place of the run they
+ *  stand for; one the order leaves out comes after its row's rest, and 0 is two such attempts of one row. */
 function sampleOrder(x: ExecutionMetrics, y: ExecutionMetrics): number {
+  // Rows that differ only in a setting the configuration leaves out, such as an agent option, share it; each has its own places.
+  const row = (x.detail?.sample_list ?? "").localeCompare(y.detail?.sample_list ?? "");
   const [a, b] = [x.detail?.sample_place ?? Infinity, y.detail?.sample_place ?? Infinity];
-  return a === b ? 0 : a - b;
+  return row || (a === b ? 0 : a - b);
 }
 
 /** Each counted attempt with its round: one per run group and repeat ordinal, so several run groups of one

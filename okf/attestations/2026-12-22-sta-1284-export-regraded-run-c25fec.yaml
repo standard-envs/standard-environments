@@ -152,3 +152,10 @@
   status: unknown
   method: "Dependency-only: named because openapi.json, schemas.py and dataset_leaderboard.py changed. ObservabilitySnapshotRead gained the optional sample_order and an order key moved into a function. Searched each body for sample_order, sample order, order_started_at, observability/trials, ObservabilitySnapshot, numbered_stored_trials and observability.py: no match. None of these notes was re-read."
   details: "No text change."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/sta-1284-export-regraded-run"
+  at: "2026-12-22T11:04:40.439218Z"
+  kind: reread
+  status: pass
+  method: "Read the round rule (lines 1236 to 1251) and the POST /observability/trials paragraph against rounds and sampleOrder in analysis-stats.ts, snapshotReport in run-observability.ts, boardTrials in benchmark-analyze.tsx, saved_groups in leaderboard_groups.py and config_key in custom_benchmark_leaderboard.py. The rest of the note was not re-read."
+  details: "Two rows of an untouched benchmark can share the export's configuration, so the round rule now says one row's rounds follow the other's, each in its own order."

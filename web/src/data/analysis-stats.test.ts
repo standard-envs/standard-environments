@@ -287,6 +287,19 @@ describe("regrades on a board's list", () => {
     const rows = [listed("luna", "a", 0, 1), placed(listed("luna", "a", 5, 0), 0), placed(listed("luna", "b", 0, 1), 1), placed(listed("luna", "b", 6, 0), 2)];
     for (const listing of [rows, [...rows].reverse()]) expect(summarize(listing).configurations[0].reward.sd).toBeCloseTo(0);
   });
+
+  it("keeps two board rows of one configuration in rounds of their own, however the rows arrive", () => {
+    // Each row ran both tasks twice, all 1 or all 0. A place counts within its own row, so sorting all by place reads a as 1, 1, 0, 0 and b as 0, 0, 1, 1.
+    /** The attempt as read with this board row. */
+    const of = (sample_list: string, e: ExecutionMetrics): ExecutionMetrics => ({ ...e, detail: { ...e.detail!, sample_list } });
+    const rows = [
+      ...[listed("luna", "a", 0, 1), listed("luna", "a", 1, 1), listed("luna", "b", 2, 1), listed("luna", "b", 3, 1)].map((e, place) => of("row:1", placed(e, place))),
+      ...[listed("luna", "b", 4, 0), listed("luna", "b", 5, 0), listed("luna", "a", 6, 0), listed("luna", "a", 7, 0)].map((e, place) => of("row:2", placed(e, place)))];
+    for (const listing of [rows, [...rows].reverse()]) {
+      const { reward } = summarize(listing).configurations[0];
+      expect([reward.n, reward.mean, reward.sd]).toEqual([4, 0.5, expect.closeTo(Math.sqrt(1 / 3))]);
+    }
+  });
 });
 
 describe("other judges", () => {

@@ -65,6 +65,8 @@ const executionSchema = z.object({
       grading_purpose: z.enum(["replace", "additional"]).nullable().optional(),
       /** Its place in the boards' order of a task's repeats, among the trials read together; absent when the API sent no order. */
       sample_place: z.number().optional(),
+      /** The trial set it was read with, such as a board row: places compare only within one. */
+      sample_list: z.string().optional(),
     }).optional(),
     task_id: z.string(),
     draft_revision_id: z.string().nullable().optional(),

@@ -204,7 +204,8 @@ export async function snapshotReport(raw: unknown, groupId: string, kind: "run_g
   const gradings = gradingRows.length ? (await projectRunObservability({ groupId, group, rows: gradingRows, records, kind }, signal)).executions : undefined;
   const active = Object.values(snapshot.jobs).map((value) => jobSchema.parse(value)).filter((job) => job.grading_purpose === "additional" && isActiveStatus(job.status)).length;
   return { ...report, ...(gradings ? { gradings } : {}), ...(active ? { gradings_active: active } : {}), executions: report.executions.map((execution) => {
-    const place = places.get(execution.trial_id ?? ""), entry = place == null ? execution : { ...execution, detail: { ...execution.detail!, sample_place: place } };
+    const place = places.get(execution.trial_id ?? "");
+    const entry = kind === "round" ? { ...execution, detail: { ...execution.detail!, sample_list: groupId, ...(place == null ? {} : { sample_place: place }) } } : execution;
     if (entry.trial_id && joblessTrials.has(entry.trial_id)) return { ...entry, trace_readable: false };
     return entry.trial_id && snapshot.projections[entry.trial_id] ? enrichTrace(entry, snapshot.projections[entry.trial_id]) : entry;
   }) };
