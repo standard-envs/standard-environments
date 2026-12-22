@@ -5,3 +5,10 @@
   status: unknown
   method: "Dependency-only: searched the body, frontmatter left out, for file tree and source browser in their spellings, and read every matching line. No matching line says anything this change makes untrue. The rest of the note was not read."
   details: "STA-1419 adds an optional folder button to the shared file tree and source browser. Existing callers do not turn it on."
+- note: "okf/adrs/adr-0087-workflow-repository-link.md"
+  by: "claude/sta-1419-workflow-repo-page"
+  at: "2026-12-22T19:49:35.480684Z"
+  kind: reread
+  status: pass
+  method: "Read the changed Status and the lines on what the page and picker show beside workflow-repository.tsx, agent-traces.tsx, source-browser.tsx and the three data clients. The rest was read against the API code in the record this branch builds on. Decision 6 and the Next round column describe later changes with no code here, so they were not checked against any."
+  details: "The Status now says the page is built too."
