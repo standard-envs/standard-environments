@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import partial
 from math import fsum
+from statistics import fmean, median
 from typing import Any, cast
 from uuid import UUID, uuid4
 
@@ -762,6 +763,66 @@ def usage_totals(
     return {"rounds": rounds}
 
 
+#: The measures the frontier cards set against reward, by the row field each fills.
+FRONTIER_KEYS = {"cost": "cost_usd", "wall": "wall_seconds"}
+
+
+def _on_frontier(points: Mapping[str, tuple[float, float]]) -> set[str]:
+    """The configurations of *points* (value, reward) no other matches or beats on both
+    while beating it on one; a lower value and a higher reward are better."""
+    return {
+        key
+        for key, (value, reward) in points.items()
+        if not any(
+            v <= value and r >= reward and (v < value or r > reward)
+            for v, r in points.values()
+        )
+    }
+
+
+def frontier_rows(
+    cells: Sequence[dict[str, Any]], finished: Collection[str]
+) -> list[dict[str, Any]]:
+    """Reward, cost and median time per configuration over its own tasks; the frontier
+    marks rank complete ones on those; one missing a cost or a time is on none."""
+    read = {"reward", *FRONTIER_KEYS.values()}
+    means: dict[str, dict[str, dict[str, float]]] = {}
+    for cell in cells:
+        of = means.setdefault(cell["config"], defaultdict(dict))
+        if cell["key"] in read and cell["mean"] is not None:
+            of[cell["key"]][cell["task"]] = float(cell["mean"])
+    rows: list[dict[str, Any]] = [
+        {
+            "config": config,
+            "reward": fmean(of["reward"].values()) if of["reward"] else None,
+            "cost": fmean(of["cost_usd"].values()) if of["cost_usd"] else None,
+            "wall": median(of["wall_seconds"].values()) if of["wall_seconds"] else None,
+            "complete": config in finished,
+        }
+        for config, of in means.items()
+    ]
+    for field, mark in (("cost", "cost_frontier"), ("wall", "time_frontier")):
+        full = {
+            row["config"]: (row[field], row["reward"])
+            for row in rows
+            if row["complete"]
+            and (of := means[row["config"]])["reward"]
+            and of["reward"].keys() <= of[FRONTIER_KEYS[field]].keys()
+        }
+        front = _on_frontier(full)
+        for row in rows:
+            row[mark] = row["config"] in front
+    for row in rows:
+        row["cost_per_tenth"] = (
+            row["cost"] / (row["reward"] / 0.1)
+            if row["reward"] and row["cost"] is not None
+            else None
+        )
+    return sorted(
+        rows, key=lambda r: (r["reward"] is None, -(r["reward"] or 0), r["config"])
+    )
+
+
 def _compared(
     cells: Sequence[dict[str, Any]], complete: Sequence[str]
 ) -> tuple[list[str], list[str]]:
@@ -840,8 +901,6 @@ def _binds(chosen: Mapping[str, Any]) -> dict[str, Any]:
         "lower": [m.key for m in STORED_METRICS if m.direction == "lower"],
         "run_keys": [m.key for m in STORED_METRICS if not m.graded],
         "reward": REWARD_PREFIX,
-        # The frontier ranks only these: complete rows, model groups with a full round.
-        "finished": [m["key"] for m in chosen["meta"] if m["complete"]],
     }
 
 
@@ -914,6 +973,7 @@ async def _document(
                 compared, shared = _compared(document["cells"], chosen["complete"])
                 params |= {"compared": compared, "shared": shared}
                 document["compared"] = {"configs": compared, "tasks": len(shared)}
+        document["frontier"] = frontier_rows(document["cells"], chosen["complete"])
         _with_intervals(document["configs"], params["medians"])
         for name, order in _GROUP_ROWS.items():
             document[name].sort(key=order)
