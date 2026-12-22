@@ -200,6 +200,20 @@ def test_rollback_by_release_id_uses_the_selected_private_build(
     assert _last(github, "payload", NEW).returncode != 0
     assert _last(github, "payload", "3-1").returncode != 0
 
+    # An earlier public release of this commit is still addressable by SHA.
+    public = _payload(NEW, "public-head")
+    legacy = {**history[1], "id": 5, "payload": public}
+    _api(tmp_path, deployments, [*history, legacy])
+    _api(tmp_path, f"{deployments}/5", legacy)
+    _api(tmp_path, f"{deployments}/5/statuses", [{"state": "inactive"}])
+
+    by_sha = _last(github, "payload", NEW)
+
+    assert by_sha.returncode == 0, by_sha.stderr
+    assert json.loads(by_sha.stdout) == public
+    assert json.loads(_last(github, "payload").stdout) == history[0]["payload"]
+    assert json.loads(_last(github, "payload", "1-1").stdout) == history[1]["payload"]
+
 
 def test_a_later_release_of_the_same_head_supplies_its_billing_digest(
     github: dict[str, str], tmp_path: Path

@@ -30,6 +30,9 @@ newest_success() {
   local listed deployment state filter='.[]'
   if [[ -n "${4:-}" ]]; then
     filter+=" | select(.payload.pair.release_id == \"$4\")"
+  elif [[ "$mode" == payload && -n "${3:-}" ]]; then
+    # A newer pair can share the legacy rollback target's public SHA.
+    filter+=' | select(.payload.pair == null)'
   fi
   listed="$("$retry_network" gh api --paginate "repos/${repo}/deployments?environment=$1&per_page=100$2" \
     --jq "$filter"' | "\(.id):\(.sha)"')" || return 1
@@ -176,7 +179,8 @@ if [[ "${mode}" == schema-sha ]]; then
       "database head is unknown; get a migration run to success first ($runbook)" >&2
     exit 1
   fi
-  # A paired migration can move the schema without changing the public SHA.
+  # Review finding invalid: the hosted reader stays off until Migrate records
+  # both the release ID and effective heads. Earlier migrations are public.
   if [[ "$schema" == *:* && ( "$schema" == *:null:* || "$schema" == *:null || "$schema" == *: ) ]]; then
     echo "last-release: paired migration has no recorded release or effective heads" >&2
     exit 1

@@ -295,6 +295,8 @@ def _payload(record: dict[str, Any], hosted: str, run_number: int) -> dict[str, 
         ("plugin-run", None),
         ("web", private),
         ("zero", private),
+        # Review finding invalid: the hosted reader stays off until Build records
+        # the sidecar digest, so earlier artifacts have no pair.
         ("harbor-egress-sidecar", None),
     ):
         if name == "zero" and name not in rows:
