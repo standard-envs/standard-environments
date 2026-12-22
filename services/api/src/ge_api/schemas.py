@@ -953,6 +953,10 @@ class JobSubmitRequest(BaseModel):
     skill_overlay_id: UUID | None = None
     #: Team runner sizing and hub proxy dollar caps (`agents=["team-agent"]` only).
     team: TeamLaunchConfig | None = None
+    #: The task's own team in one of these lineups; more go to `POST /run-groups`.
+    team_lineup: LineupChoices | None = None
+    #: Seat or profile name -> the caller's saved key for every seat it runs.
+    profile_credentials: dict[str, UUID] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def exact_target_matrix_or_legacy_fanout(self) -> JobSubmitRequest:
@@ -967,6 +971,12 @@ class JobSubmitRequest(BaseModel):
             raise ValueError(
                 "provide task_id or draft_id with expected_revision_id, but not both"
             )
+        if names_a_team(self):
+            if self.n_attempts != 1:
+                raise ValueError(
+                    "a team job runs one round; launch more through POST /run-groups"
+                )
+            return self
         if self.targets:
             if self.agents or self.models:
                 raise ValueError("targets cannot be combined with agents or models")
@@ -978,6 +988,11 @@ class JobSubmitRequest(BaseModel):
             raise ValueError("team options apply only to agents=['team-agent']")
         require_valid_launch_options(self)
         return self
+
+    @property
+    def seat_credential_ids(self) -> list[UUID]:
+        """Every saved key this launch names for a team seat."""
+        return named_seat_keys(self)
 
 
 class RunGroupAllSelection(BaseModel):
@@ -1451,11 +1466,8 @@ class RunGroupLaunchRequest(BaseModel):
     @model_validator(mode="after")
     def exact_target_matrix_or_legacy_fanout(self) -> RunGroupLaunchRequest:
         """Validate target selection and the shared launch-option routing policy."""
-        if self.team_lineup is not None:
-            self._team_names_its_own_runtimes(self.team_lineup)
+        if names_a_team(self):
             return self
-        if self.profile_credentials:
-            raise ValueError("profile_credentials needs a team_lineup")
         if self.targets:
             if self.agents or self.models:
                 raise ValueError("targets cannot be combined with agents or models")
@@ -1466,34 +1478,52 @@ class RunGroupLaunchRequest(BaseModel):
         require_valid_launch_options(self)
         return self
 
-    def _team_names_its_own_runtimes(self, lineup: LineupChoices) -> None:
-        """Refuse a single-agent field beside a team, whose seats name their own."""
-        if self.profile_credentials and lineup.seats:
-            raise ValueError("a seat selection names its own credential_id")
-        single_agent = {
-            "agents",
-            "models",
-            "targets",
-            "gateway",
-            "credential_id",
-            "agent_options",
-            "model_effort",
-            "keeps_default_effort",
-            "compaction",
-            "skill_overlay_id",
-            "use_active_skill",
-            "task_drafts",
-            "estimated_usd",
-        }
-        if named := sorted(name for name in single_agent if getattr(self, name)):
-            raise ValueError(f"team_lineup cannot be combined with {', '.join(named)}")
-
     @property
     def seat_credential_ids(self) -> list[UUID]:
         """Every saved key this launch names for a team seat."""
-        seats = self.team_lineup.seats.values() if self.team_lineup else ()
-        named = [*self.profile_credentials.values(), *(s.credential_id for s in seats)]
-        return list(dict.fromkeys(key for key in named if key is not None))
+        return named_seat_keys(self)
+
+
+#: Launch fields that describe one agent, or a subject no team launch takes.
+_NOT_BESIDE_A_TEAM = (
+    "agents",
+    "models",
+    "targets",
+    "gateway",
+    "credential_id",
+    "agent_options",
+    "model_effort",
+    "keeps_default_effort",
+    "compaction",
+    "skill_overlay_id",
+    "use_active_skill",
+    "task_drafts",
+    "draft_id",
+    "estimated_usd",
+    "team",
+)
+
+
+def names_a_team(request: JobSubmitRequest | RunGroupLaunchRequest) -> bool:
+    """Whether a launch names a team lineup, refusing any single-agent field beside
+    it, since its seats name their own runtimes."""
+    if request.team_lineup is None:
+        if request.profile_credentials:
+            raise ValueError("profile_credentials needs a team_lineup")
+        return False
+    if request.profile_credentials and request.team_lineup.seats:
+        raise ValueError("a seat selection names its own credential_id")
+    named = sorted(n for n in _NOT_BESIDE_A_TEAM if getattr(request, n, None))
+    if named:
+        raise ValueError(f"team_lineup cannot be combined with {', '.join(named)}")
+    return True
+
+
+def named_seat_keys(request: JobSubmitRequest | RunGroupLaunchRequest) -> list[UUID]:
+    """Every saved key a launch names for its team's seats, each once."""
+    seats = request.team_lineup.seats.values() if request.team_lineup else ()
+    named = [*request.profile_credentials.values(), *(s.credential_id for s in seats)]
+    return list(dict.fromkeys(key for key in named if key is not None))
 
 
 def require_valid_launch_options(

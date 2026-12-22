@@ -17399,6 +17399,14 @@
             "title": "N Attempts",
             "type": "integer"
           },
+          "profile_credentials": {
+            "additionalProperties": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Profile Credentials",
+            "type": "object"
+          },
           "sandbox": {
             "anyOf": [
               {
@@ -17452,6 +17460,16 @@
             "anyOf": [
               {
                 "$ref": "#/components/schemas/TeamLaunchConfig"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "team_lineup": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LineupChoices"
               },
               {
                 "type": "null"

@@ -107,6 +107,7 @@ async def test_create_job_returns_409_before_resolve_sandbox_starts_a_publish(
         agents=["claude-code"],
         harness_versions={},
         sandbox=None,
+        team_lineup=None,
     )
     with pytest.raises(HTTPException) as refused:
         await jobs_router.create_job(

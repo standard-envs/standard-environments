@@ -67,6 +67,7 @@ from ge_api.services.harness_releases import (
     freeze_launch_versions,
     refresh_missing_picks,
     selected_launch_picks,
+    target_harnesses,
 )
 from ge_api.services.job_logs import (
     LOG_READS,
@@ -90,7 +91,8 @@ from ge_api.services.jobs import (
     submit_task_job,
 )
 from ge_api.services.owner_key_spend import may_spend_owner_keys
-from ge_api.services.run_group_lanes import remote_lane_reasons
+from ge_api.services.run_group_lanes import remote_lane_reasons, team_lane_refusal
+from ge_api.services.run_groups import RunGroupRefused
 from ge_api.services.run_outputs import LiveRelayStore, live_trial_refs
 from ge_api.services.runs import viewer_owns
 from ge_api.services.sandbox import (
@@ -104,6 +106,11 @@ from ge_api.services.skill_overlays import (
     launch_overlay_record,
 )
 from ge_api.services.task_access import runnable_to, visible_to
+from ge_api.services.team_submission import (
+    ChildSandbox,
+    TeamLaunch,
+    submit_team_job,
+)
 from ge_api.services.visibility import job_detail_granted_to
 from ge_cli_core.models.job_env import (
     refused_job_env_selector_names,
@@ -313,6 +320,11 @@ async def create_job(
     image_liveness: ImageLivenessDep,
 ) -> JobSubmissionRead:
     """Queue a task executable by the caller, or their own pinned draft revision."""
+    if body.team_lineup is not None:
+        runner = services.settings.runner
+        lane = body.sandbox.provider if body.sandbox else runner.environment.value
+        if refusal := team_lane_refusal(lane):
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=refusal)
     # Review finding shown invalid (2026-12-07): authenticated roster reads can
     # already refresh a pick; launch refresh must finish before any locks or writes.
     await refresh_missing_picks(
@@ -349,11 +361,17 @@ async def create_job(
             user_id=principal.user_id,
             enabled=services.settings.secrets.live_probe,
         )
-        await credential_preflight([body.credential_id, body.judge_credential_id])
+        await credential_preflight(
+            [
+                body.credential_id,
+                body.judge_credential_id,
+                *(body.seat_credential_ids if body.team_lineup else ()),
+            ]
+        )
         # Refuse a pick before resolve_sandbox can start an image publish.
         frozen_versions = await freeze_launch_versions(
             session,
-            targets=[target.harness for target in body.targets or ()],
+            targets=target_harnesses(body),
             agents=body.agents,
             requested=body.harness_versions,
             enabled=services.settings.harness_versions_enabled,
@@ -399,6 +417,29 @@ async def create_job(
             )
         except ValueError as exc:
             raise JobSubmissionRefused(str(exc)) from exc
+        if body.team_lineup is not None:
+            job = await submit_team_job(
+                TeamLaunch(
+                    session,
+                    principal,
+                    services,
+                    settings,
+                    catalogs,
+                    harness_registry,
+                    admission,
+                ),
+                body,
+                cast(Task, subject),
+                frozen_versions,
+                ChildSandbox(
+                    environment,
+                    environment_kwargs,
+                    pending.workflow_id if pending is not None else None,
+                ),
+                continuation,
+                credential_preflight,
+            )
+            return await _read(session, job, principal)
         job = await submit_task_job(
             session,
             subject,
@@ -463,7 +504,7 @@ async def create_job(
         raise HTTPException(
             status_code=status.HTTP_402_PAYMENT_REQUIRED, detail=str(exc)
         ) from exc
-    except JobSubmissionRefused as exc:
+    except (JobSubmissionRefused, RunGroupRefused) as exc:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT, detail=str(exc)
         ) from exc
