@@ -40,6 +40,18 @@ override_resource {
 }
 
 override_resource {
+  target          = google_compute_network.sandboxes
+  override_during = plan
+  values          = { id = "projects/sandboxes-test/global/networks/se-sandboxes" }
+}
+
+override_resource {
+  target          = google_kms_key_ring.sandboxes
+  override_during = plan
+  values          = { id = "projects/app-test/locations/us-east1/keyRings/se-sandboxes" }
+}
+
+override_resource {
   target          = google_kms_crypto_key.ssh_ca
   override_during = plan
   values          = { id = "projects/app-test/locations/us-east1/keyRings/se-sandboxes/cryptoKeys/ssh-ca" }
@@ -106,6 +118,15 @@ run "the_network_has_two_subnets_with_no_ipv6" {
     )
     error_message = "Both subnets are IPv4 only: the firewall table lists no IPv6 rule."
   }
+
+  assert {
+    condition = (
+      google_compute_subnetwork.vms.network == "projects/sandboxes-test/global/networks/se-sandboxes"
+      && google_compute_subnetwork.gateway.network == "projects/sandboxes-test/global/networks/se-sandboxes"
+      && alltrue([for rule in google_compute_firewall.rule : rule.network == "se-sandboxes"])
+    )
+    error_message = "Both subnets and every firewall rule are on the sandbox network."
+  }
 }
 
 # The whole condition is compared, so a broader one that still names the prefix fails.
@@ -161,74 +182,52 @@ run "the_launcher_only_reads_and_uses_the_vm_subnet_elsewhere" {
   }
 
   assert {
-    condition = (
-      google_project_iam_custom_role.launcher["network"].permissions == toset(["compute.subnetworks.use", "compute.subnetworks.useExternalIp"])
-      && google_compute_subnetwork_iam_member.launcher_network.subnetwork == "se-sandboxes-vms"
-    )
-    error_message = "The launcher may place a machine on the VM subnet and no other."
+    condition     = google_project_iam_custom_role.launcher["network"].permissions == toset(["compute.subnetworks.use", "compute.subnetworks.useExternalIp"])
+    error_message = "The network role only places a machine on a subnet."
   }
 }
 
-run "each_launcher_grant_binds_its_own_role" {
+# Every grant, whole, so a wrong role, member or target fails. A new grant gets a row here.
+run "each_grant_has_its_role_member_and_target" {
   command = plan
 
   assert {
-    condition = (
-      google_project_iam_member.launcher_reads.role == "projects/sandboxes-test/roles/read"
-      && length(google_project_iam_member.launcher_reads.condition) == 0
-      && google_project_iam_member.launcher_writes.role == "projects/sandboxes-test/roles/write"
-      && google_compute_subnetwork_iam_member.launcher_network.role == "projects/sandboxes-test/roles/network"
-    )
-    error_message = "The project-wide grant with no condition is the read role, the one with the name condition is the write role, and the subnet's is the network role."
-  }
-
-  assert {
-    condition = alltrue([
-      for grant in [google_project_iam_member.launcher_reads, google_project_iam_member.launcher_writes, google_compute_subnetwork_iam_member.launcher_network] :
-      grant.member == "serviceAccount:se-sandbox-launcher@sandboxes-test.iam.gserviceaccount.com"
+    condition = toset(concat(
+      [for g in google_service_account_iam_member.launcher_token_creators : "${g.member} ${g.role} on ${g.service_account_id}"],
+      [
+        for g in concat([google_project_iam_member.launcher_reads, google_project_iam_member.launcher_writes], values(google_project_iam_member.gateway)) :
+        "${g.member} ${g.role} on ${g.project}, ${try(g.condition[0].title, "no condition")}"
+      ],
+      [for g in [google_compute_subnetwork_iam_member.launcher_network] : "${g.member} ${g.role} on ${g.region} ${g.subnetwork}"],
+      [for g in [google_storage_bucket_iam_member.launcher_outputs] : "${g.member} ${g.role} on ${g.bucket}"],
+      [for g in [google_artifact_registry_repository_iam_member.gateway_pull] : "${g.member} ${g.role} on ${g.project} ${g.location} ${g.repository}"],
+      [for g in [google_kms_crypto_key_iam_member.api_signs] : "${g.member} ${g.role} on ${g.crypto_key_id}"],
+      )) == toset([
+      "serviceAccount:api@app-test.iam.gserviceaccount.com roles/iam.serviceAccountTokenCreator on projects/sandboxes-test/serviceAccounts/se-sandbox-launcher@sandboxes-test.iam.gserviceaccount.com",
+      "user:operator@example.com roles/iam.serviceAccountTokenCreator on projects/sandboxes-test/serviceAccounts/se-sandbox-launcher@sandboxes-test.iam.gserviceaccount.com",
+      "serviceAccount:se-sandbox-launcher@sandboxes-test.iam.gserviceaccount.com projects/sandboxes-test/roles/read on sandboxes-test, no condition",
+      "serviceAccount:se-sandbox-launcher@sandboxes-test.iam.gserviceaccount.com projects/sandboxes-test/roles/write on sandboxes-test, se-sbx-names-only",
+      "serviceAccount:se-sandbox-launcher@sandboxes-test.iam.gserviceaccount.com projects/sandboxes-test/roles/network on us-east1 se-sandboxes-vms",
+      "serviceAccount:se-sandbox-launcher@sandboxes-test.iam.gserviceaccount.com roles/storage.objectAdmin on app-test-sandbox-outputs",
+      "serviceAccount:se-sandbox-gateway@sandboxes-test.iam.gserviceaccount.com roles/logging.logWriter on sandboxes-test, no condition",
+      "serviceAccount:se-sandbox-gateway@sandboxes-test.iam.gserviceaccount.com roles/monitoring.metricWriter on sandboxes-test, no condition",
+      "serviceAccount:se-sandbox-gateway@sandboxes-test.iam.gserviceaccount.com roles/artifactregistry.reader on app-test us-east1 sandbox-gateway",
+      "serviceAccount:api@app-test.iam.gserviceaccount.com roles/cloudkms.signerVerifier on projects/app-test/locations/us-east1/keyRings/se-sandboxes/cryptoKeys/ssh-ca",
     ])
-    error_message = "All three grants go to the launcher."
+    error_message = "Each grant gives one role, to one member, on one target: the table above."
   }
 }
 
-run "only_the_api_and_named_people_act_as_the_launcher" {
-  command = plan
-
-  assert {
-    condition = (
-      toset([for grant in google_service_account_iam_member.launcher_token_creators : grant.member])
-      == toset(["serviceAccount:api@app-test.iam.gserviceaccount.com", "user:operator@example.com"])
-      && alltrue([for grant in google_service_account_iam_member.launcher_token_creators : grant.role == "roles/iam.serviceAccountTokenCreator"])
-    )
-    error_message = "The API's account and launcher_token_creators, and no one else, may mint the launcher's tokens."
-  }
-}
-
-run "the_gateway_writes_telemetry_and_pulls_its_own_image_only" {
-  command = plan
-
-  assert {
-    condition = (
-      toset([for grant in google_project_iam_member.gateway : grant.role]) == toset(["roles/logging.logWriter", "roles/monitoring.metricWriter"])
-      && google_artifact_registry_repository_iam_member.gateway_pull.role == "roles/artifactregistry.reader"
-      && google_artifact_registry_repository_iam_member.gateway_pull.repository == "sandbox-gateway"
-      && google_artifact_registry_repository_iam_member.gateway_pull.member == "serviceAccount:se-sandbox-gateway@sandboxes-test.iam.gserviceaccount.com"
-    )
-    error_message = "The internet-facing machine holds three roles, and reads no image repository but its own."
-  }
-}
-
-run "the_ssh_key_only_signs_and_only_the_api_signs_with_it" {
+run "the_ssh_key_only_signs" {
   command = plan
 
   assert {
     condition = (
       google_kms_crypto_key.ssh_ca.purpose == "ASYMMETRIC_SIGN"
       && google_kms_crypto_key.ssh_ca.version_template[0].algorithm == "EC_SIGN_P384_SHA384"
-      && google_kms_crypto_key_iam_member.api_signs.role == "roles/cloudkms.signerVerifier"
-      && google_kms_crypto_key_iam_member.api_signs.member == "serviceAccount:api@app-test.iam.gserviceaccount.com"
+      && google_kms_crypto_key.ssh_ca.key_ring == "projects/app-test/locations/us-east1/keyRings/se-sandboxes"
     )
-    error_message = "ssh-ca is a P-384 signing key that the API's account alone may use."
+    error_message = "ssh-ca is a P-384 signing key on the sandboxes' own ring."
   }
 
   assert {
@@ -245,8 +244,6 @@ run "saved_outputs_are_private_and_never_expire" {
       google_storage_bucket.outputs.uniform_bucket_level_access == true
       && google_storage_bucket.outputs.public_access_prevention == "enforced"
       && length(google_storage_bucket.outputs.lifecycle_rule) == 0
-      && google_storage_bucket_iam_member.launcher_outputs.role == "roles/storage.objectAdmin"
-      && google_storage_bucket_iam_member.launcher_outputs.member == "serviceAccount:se-sandbox-launcher@sandboxes-test.iam.gserviceaccount.com"
     )
     error_message = "A customer's saved files are never public and never deleted by age."
   }
@@ -261,18 +258,26 @@ run "what_must_outlive_the_sandbox_project_is_in_the_apps" {
       && google_storage_bucket.outputs.project == "app-test"
       && google_storage_bucket.outputs.name == "app-test-sandbox-outputs"
       && google_artifact_registry_repository.gateway.project == "app-test"
-      && google_artifact_registry_repository_iam_member.gateway_pull.project == "app-test"
     )
     error_message = "The key, the saved outputs and the gateway's images stay when the sandbox project is suspended."
   }
+}
+
+run "each_project_has_the_services_its_own_resources_need" {
+  command = plan
 
   assert {
-    condition = (
-      google_project_iam_member.launcher_reads.project == "sandboxes-test"
-      && google_project_iam_member.launcher_writes.project == "sandboxes-test"
-      && alltrue([for grant in google_project_iam_member.gateway : grant.project == "sandboxes-test"])
-    )
-    error_message = "Neither sandbox account holds a project-wide role in the app's project."
+    condition = toset([for api in google_project_service.apis : "${api.project} ${api.service}"]) == toset([
+      "app-test artifactregistry.googleapis.com",
+      "app-test cloudkms.googleapis.com",
+      "app-test iamcredentials.googleapis.com",
+      "app-test storage.googleapis.com",
+      "sandboxes-test compute.googleapis.com",
+      "sandboxes-test iam.googleapis.com",
+      "sandboxes-test iamcredentials.googleapis.com",
+      "sandboxes-test logging.googleapis.com",
+    ])
+    error_message = "Each service is on in the project whose resources use it."
   }
 }
 
@@ -284,14 +289,14 @@ run "one_project_for_both_plans_each_service_once" {
   }
 
   assert {
-    condition = toset([for api in google_project_service.apis : api.service]) == toset([
-      "artifactregistry.googleapis.com",
-      "cloudkms.googleapis.com",
-      "compute.googleapis.com",
-      "iam.googleapis.com",
-      "iamcredentials.googleapis.com",
-      "logging.googleapis.com",
-      "storage.googleapis.com",
+    condition = toset([for api in google_project_service.apis : "${api.project} ${api.service}"]) == toset([
+      "app-test artifactregistry.googleapis.com",
+      "app-test cloudkms.googleapis.com",
+      "app-test compute.googleapis.com",
+      "app-test iam.googleapis.com",
+      "app-test iamcredentials.googleapis.com",
+      "app-test logging.googleapis.com",
+      "app-test storage.googleapis.com",
     ]) && length(google_project_service.apis) == 7
     error_message = "With one project for both, no service is enabled twice."
   }
