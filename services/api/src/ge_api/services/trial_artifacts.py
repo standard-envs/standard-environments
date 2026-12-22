@@ -74,6 +74,7 @@ from ge_api.services.run_outputs import (
     load_stored_tree,
     phase_output_digests,
 )
+from ge_cli_core.codex_projection import Projection, TailLimitError
 from ge_cli_core.file_scrub import (
     FLUSH_CHARS as _FLUSH_CHARS,
 )
@@ -99,6 +100,12 @@ from ge_cli_core.file_scrub import (
     readable_media as _readable_output,
 )
 from ge_cli_core.harbor.task_instruction import is_step_name
+from ge_cli_core.native_projection_registry import (
+    SAME_FILE_PROJECTED_AGENTS,
+    IncrementalProjector,
+    agent_log_name,
+    incremental_projector_for,
+)
 from ge_cli_core.scrubber import (
     canonical_json_length,
     credential_key_name,
@@ -108,7 +115,6 @@ from ge_cli_core.scrubber import (
 )
 from ge_cli_core.team import SEAT_PATH, TEAM_HARNESS
 from ge_core.bundle import task_reference_digest
-from ge_core.codex_projection import Projection, TailLimitError
 from ge_core.harbor.reward_details import (
     merge_reward_detail_document,
 )
@@ -122,12 +128,6 @@ from ge_core.live_trajectory import (
     parse_authoritative,
     safe_trial_directory,
     validate_trial_name,
-)
-from ge_core.native_projection_registry import (
-    SAME_FILE_PROJECTED_AGENTS,
-    IncrementalProjector,
-    agent_log_name,
-    incremental_projector_for,
 )
 from ge_core.ports.identity import Principal
 from ge_core.ports.secrets import SecretStore

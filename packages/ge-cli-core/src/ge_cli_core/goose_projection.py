@@ -3,19 +3,15 @@
 from __future__ import annotations
 
 import json
-import logging
 from datetime import UTC, datetime
 from typing import Any
 
-from ge_core.codex_projection import (
+from ge_cli_core.codex_projection import (
     CostEstimator,
     Projection,
     ProjectionState,
     join_loose_parts,
 )
-
-logger = logging.getLogger(__name__)
-
 
 _FALLBACK_RESULT = "[no output recorded]"
 
@@ -42,8 +38,8 @@ class IncrementalGooseProjector:
         next_step_id: int = 1,
         estimate_cost: CostEstimator | None = None,
     ) -> None:
-        """Start an empty turn whose first step takes *next_step_id*; *estimate_cost*
-        prices usage."""
+        """Start an empty turn whose first step takes *next_step_id*; goose is not
+        priced, and *estimate_cost* only fits the factory protocol."""
         if next_step_id < 1:
             raise ValueError("next_step_id must be positive")
         self.next_step_id = next_step_id
@@ -82,8 +78,8 @@ class IncrementalGooseProjector:
         try:
             event = json.loads(line)
         except json.JSONDecodeError:
-            # A non-JSON line is goose's recipe banner or "goose is ready",
-            # not corruption -- it stays visible as its own step (181).
+            # A non-JSON line is goose's recipe banner or "goose is ready", not
+            # corruption: it stays its own step (181) and *strict* does not raise.
             self._flush_pending(steps)
             self._emit(steps, source="system", timestamp=None, message=line)
             return steps

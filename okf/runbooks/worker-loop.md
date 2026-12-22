@@ -242,7 +242,7 @@ publisher, watcher and cost estimate moved from `ge_worker` into ge-core in
 ticket 414 because a batch VM runs only ge-core (installed per job since
 2026-09-23; see below). Which
 projector folds a harness's log into steps is one `HarnessLiveProfile` row per
-runnable harness (`ge_core.native_projection_registry`;
+runnable harness (`ge_cli_core.native_projection_registry`, in standardenvs-core since STA-1137;
 `test_every_runnable_harness_has_a_live_profile` fails on a missing row) rather
 than a growing if-chain: Codex reads its rollout JSONL tree with
 `agent/codex.txt` (exec JSONL) as the declared fallback; goose, claude-code

@@ -48,8 +48,8 @@ from ge_api.services.trial_artifacts import (
     trajectory_parts,
 )
 from ge_cli_core import file_scrub
+from ge_cli_core.native_projection_registry import agent_log_name
 from ge_cli_core.team import SEAT_PATH, TEAM_HARNESS
-from ge_core.native_projection_registry import agent_log_name
 from ge_core.ports.identity import Principal
 from ge_core.ports.secrets import SecretStore
 from ge_core.ports.storage import ObjectStorage

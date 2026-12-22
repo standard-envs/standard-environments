@@ -9,10 +9,11 @@ from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from ge_core.codex_projection import (
+from ge_cli_core.codex_projection import (
     CostEstimator,
     Projection,
     ProjectionState,
+    estimate_cost,
     join_loose_parts,
 )
 
@@ -202,6 +203,7 @@ _TEXT_KEYS = (
     "deltaContent",
     "chunk",
 )
+_SPEECH_KEYS = ("text", "content", "message", "response")
 _THINK_KEYS = ("thinking", "reasoning", "think", "reasoningText")
 _CALL_NAME_KEYS = ("toolName", "tool_name", "tool", "ToolName", "function_name")
 _CALL_ARG_KEYS = ("arguments", "args", "input", "parameters", "Arguments")
@@ -261,10 +263,14 @@ def _heuristic_kind(obj: Mapping[str, Any]) -> str:
     return ".".join(parts)
 
 
-def _heuristic_text(obj: Mapping[str, Any]) -> str:
-    """The first readable text key, outermost node first, never a JSON blob."""
-    for node in _walk(obj, depth=2):
-        for key in _TEXT_KEYS:
+def _heuristic_text(
+    obj: Mapping[str, Any],
+    keys: tuple[str, ...] = _TEXT_KEYS,
+    skip: tuple[str, ...] = (),
+) -> str:
+    """The first readable text under *keys*, outermost node first, never a JSON blob."""
+    for node in _walk(obj, depth=2, skip=skip):
+        for key in keys:
             if key in node and key not in _THINK_KEYS and key != "data":
                 text = as_text(node[key])
                 if text and not text.startswith("{"):
@@ -323,8 +329,13 @@ def heuristic_lift(obj: Mapping[str, Any]) -> _Event:
             ):
                 thought = as_text(node)
             event.thinking = thought or ""
-    if not event.calls and not event.results:
-        event.text = _heuristic_text(obj)
+    if not event.results:
+        # Beside a call only a message key outside its data holds the agent's words.
+        event.text = (
+            _heuristic_text(obj, _SPEECH_KEYS, _PAYLOAD_KEYS)
+            if event.calls
+            else _heuristic_text(obj)
+        )
     event.boundary = any(
         kind.endswith(w) or f".{w}" in kind or f"_{w}" in kind for w in _END_WORDS
     )
@@ -551,8 +562,10 @@ class UniversalProjector:
 
     def snapshot(self, steps: list[dict[str, Any]]) -> Projection:
         cost = None
-        if self._estimate_cost is not None and self.total_usage is not None:
-            cost = self._estimate_cost(self.model_name, dict(self.total_usage))
+        if self.total_usage is not None:
+            cost = estimate_cost(
+                self._estimate_cost, self.model_name, dict(self.total_usage)
+            )
         return Projection(
             state=ProjectionState.SUPPORTED,
             agent={

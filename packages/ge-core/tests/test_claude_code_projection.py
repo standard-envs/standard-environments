@@ -5,11 +5,11 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from ge_core.claude_code_projection import (
+from ge_cli_core.claude_code_projection import (
     ClaudeCodeProjector,
     IncrementalClaudeCodeProjector,
 )
-from ge_core.codex_projection import ProjectionState
+from ge_cli_core.codex_projection import ProjectionState
 
 FIXTURES = Path(__file__).parent / "fixtures"
 STREAM = FIXTURES / "claude-code-2.1.190-stream.jsonl"

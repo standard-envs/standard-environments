@@ -7,8 +7,9 @@ import json
 import subprocess
 import sys
 
-#: What a standalone `ge-cli-core` install lacks; `None` in `sys.modules` halts imports.
-_REFUSED = ("ge_core", "harbor", "google", "ge_api")
+#: What a standalone install lacks, and `fcntl`, which Windows lacks; `None` in
+#: `sys.modules` halts imports.
+_REFUSED = ("ge_core", "harbor", "google", "ge_api", "fcntl")
 #: The declared `pydantic`, `pathspec`, `packaging` and `regex`, and pydantic's own.
 _DECLARED = (
     "annotated_types",
@@ -23,10 +24,15 @@ _DECLARED = (
 #: Every module the package ships; a module added or lost fails here until listed.
 _MODULES = (
     "ge_cli_core.bounded_tar",
+    "ge_cli_core.claude_code_projection",
+    "ge_cli_core.codex_exec_projection",
+    "ge_cli_core.codex_projection",
     "ge_cli_core.credential_channel",
     "ge_cli_core.file_scrub",
     "ge_cli_core.gate",
     "ge_cli_core.gateway_protocol",
+    "ge_cli_core.goose_projection",
+    "ge_cli_core.grok_build_projection",
     "ge_cli_core.harbor",
     "ge_cli_core.harbor.agy_models",
     "ge_cli_core.harbor.errors",
@@ -39,8 +45,11 @@ _MODULES = (
     "ge_cli_core.harbor.supervisor",
     "ge_cli_core.harbor.task_instruction",
     "ge_cli_core.harness_package",
+    "ge_cli_core.harness_shapes",
     "ge_cli_core.human_review",
+    "ge_cli_core.job_history",
     "ge_cli_core.linear_shapes",
+    "ge_cli_core.live_models",
     "ge_cli_core.models",
     "ge_cli_core.models.credential",
     "ge_cli_core.models.job_env",
@@ -48,6 +57,7 @@ _MODULES = (
     "ge_cli_core.models.model_shapes",
     "ge_cli_core.models.platform_gateway_providers",
     "ge_cli_core.models.provider_upstreams",
+    "ge_cli_core.native_projection_registry",
     "ge_cli_core.repo_manifest",
     "ge_cli_core.scrub_cuts",
     "ge_cli_core.scrubber",
@@ -56,6 +66,7 @@ _MODULES = (
     "ge_cli_core.task_path",
     "ge_cli_core.team",
     "ge_cli_core.trace_layout",
+    "ge_cli_core.universal_projection",
 )
 #: The credential policies the package ships, with the keys its modules read from each.
 _POLICIES = {

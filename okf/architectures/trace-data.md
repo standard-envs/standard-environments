@@ -16,6 +16,7 @@ sources:
   - resource: "cli/src/ge_cli/_trace_discovery.py"
   - resource: "cli/src/ge_cli/_traces.py"
   - resource: "packages/ge-cli-core/src/ge_cli_core/trace_layout.py"
+  - resource: "packages/ge-cli-core/src/ge_cli_core/claude_code_projection.py"
   - resource: "services/api/src/ge_api/db/session.py"
   - resource: "services/api/src/ge_api/db/tables/traces.py"
   - resource: "services/api/src/ge_api/db/tables/uploads.py"
@@ -38,6 +39,7 @@ covers:
   - "cli/tests/test_traces_push.py"
   - "cli/tests/test_traces_cli.py"
   - "packages/ge-core/tests/test_trace_layout.py"
+  - "packages/ge-cli-core/tests/test_claude_session_projection.py"
   - "services/api/tests/test_traces.py"
   - "services/api/tests/test_trace_display_projection.py"
   - "services/api/tests/test_trace_lane_tree.py"
@@ -208,6 +210,26 @@ push, and the API masks again at conversion. Partial multi-group failures name
 the failed lead and report previously finalized group IDs. The result links to
 `/tasks/traces/{group_id}`. `se traces ls [--folder <name>]` uses authorized
 folder and group reads and prints status and lane count. The CLI uses the same folder permissions as the web app.
+
+## Session files in the live view
+
+`ge_cli_core.claude_code_projection.project_claude_session` turns a Claude Code session file
+under `~/.claude/projects` into ATIF steps in pieces, for the `se` uploader (STA-1208, not built
+yet). A piece's `consumed` offset stops before a turn that is still pending, so the caller keeps
+that offset and `next_step_id`, and a file fed in pieces gives the same steps as the whole file.
+
+- A turn is returned once a later line closes it.
+- With `final=True` (a turn-stop hook) the newest turn is returned too, if its last assistant
+  line has a terminal `stop_reason` and a `text` block. A thinking line of the same message
+  already carries that `stop_reason`, so it alone does not count.
+- With `force=True` (session end) the newest turn is returned as it is, and a last line with no
+  newline is read if it is whole JSON.
+- A tool's result text includes the output streams in `toolUseResult`, `isMeta` user lines are
+  skipped, and `isSidechain` lines are read only from a subagent's own file.
+- Steps count output tokens, since a session file holds a message's final usage.
+
+A saved trace can hold more than the live view: `ge_core.trace_convert` converts an uploaded
+lane with Harbor's Claude Code converter, which keeps `isMeta` lines as user steps.
 
 ## Retention
 

@@ -9,11 +9,11 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from ge_core.codex_exec_projection import (
+from ge_cli_core.codex_exec_projection import (
     CodexExecProjector,
     IncrementalCodexExecProjector,
 )
-from ge_core.codex_projection import ProjectionState
+from ge_cli_core.codex_projection import ProjectionState
 
 FIXTURE = Path(__file__).parent / "fixtures" / "codex-0.150.1-exec-stream.jsonl"
 

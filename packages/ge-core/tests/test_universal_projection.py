@@ -10,9 +10,9 @@ from pathlib import Path
 
 import pytest
 
-from ge_core import universal_projection
-from ge_core.harness_shapes import HARNESS_SHAPES
-from ge_core.universal_projection import UniversalProjector, _Event, shaped
+from ge_cli_core import universal_projection
+from ge_cli_core.harness_shapes import HARNESS_SHAPES
+from ge_cli_core.universal_projection import UniversalProjector, _Event, shaped
 
 FIXTURES = Path(__file__).parent / "fixtures"
 ANSI = re.compile(r"\x1b\[")
@@ -456,6 +456,26 @@ def test_heuristic_lift_does_not_read_tool_payloads_as_events() -> None:
     assert event.role == "agent"
 
 
+def test_heuristic_lift_keeps_the_words_sent_with_a_call() -> None:
+    """A message and its call both show, and call arguments never read as words."""
+    call = {"id": "c1", "function": {"name": "bash", "arguments": "{}"}}
+    event = universal_projection.heuristic_lift(
+        {"role": "assistant", "content": "Let me check.", "tool_calls": [call]}
+    )
+    assert [c["function_name"] for c in event.calls] == ["bash"]
+    assert event.text == "Let me check."
+
+    event = universal_projection.heuristic_lift(
+        {
+            "type": "tool_call",
+            "toolName": "write",
+            "summary": "Writing the file",
+            "args": {"content": "file body"},
+        }
+    )
+    assert event.text == ""
+
+
 def test_usage_totals_keep_the_keys_the_harness_reports() -> None:
     projector = UniversalProjector()
     lines = [
@@ -469,6 +489,25 @@ def test_usage_totals_keep_the_keys_the_harness_reports() -> None:
 def _usage_lines(*usages: dict[str, int]) -> list[str]:
     """One `turn_end` line per usage."""
     return [json.dumps({"type": "turn_end", "usage": usage}) for usage in usages]
+
+
+@pytest.mark.parametrize(
+    ("answer", "cost"), [(0.25, 0.25), (-1.0, None), (ValueError("no price"), None)]
+)
+def test_snapshot_cost_is_only_a_usable_estimate(
+    answer: float | Exception, cost: float | None
+) -> None:
+    """A failing or impossible estimate leaves the cost blank, as codex and grok do."""
+
+    def estimate(model: str | None, usage: dict) -> float:
+        """Answer with the case's price, or fail with its error."""
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    projector = UniversalProjector(estimate_cost=estimate)
+    lines = _usage_lines({"input": 3, "output": 1})
+    assert projector.feed(lines, finalize=True).estimated_cost_usd == cost
 
 
 def test_usage_totals_count_cache_tokens_reported_beside_the_input() -> None:

@@ -29,6 +29,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict
 
 from ge_cli_core.file_scrub import READ_BYTES, scrubbed_run_file
+from ge_cli_core.native_projection_registry import incremental_projector_for
 from ge_cli_core.scrub_cuts import before_open_match
 from ge_cli_core.secret_scan import DEFAULT_KEY_PREFIX, LeakScan, platform_key
 from ge_core import native_trace
@@ -53,7 +54,6 @@ from ge_core.layer_manifest import (
     encode_layer_manifest,
 )
 from ge_core.live.plugin_role import RoleLiveConfig, run_role_process
-from ge_core.native_projection_registry import incremental_projector_for
 from ge_core.native_trace import event_lines
 from ge_core.native_trace import mask_text as _masked
 from ge_core.pinned_clis import (

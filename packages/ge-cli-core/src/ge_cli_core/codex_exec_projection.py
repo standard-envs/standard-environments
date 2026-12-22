@@ -9,7 +9,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from ge_core.codex_projection import (
+from ge_cli_core.codex_projection import (
     CostEstimator,
     Projection,
     ProjectionState,
@@ -68,7 +68,9 @@ class IncrementalCodexExecProjector:
         try:
             event = json.loads(line)
         except json.JSONDecodeError:
-            return steps  # codex prints its banner and warnings as plain text
+            # Codex prints its banner and warnings as plain text, so *strict* does not
+            # raise here; only its rollout file must parse.
+            return steps
         if not isinstance(event, dict):
             return steps
         kind = event.get("type")

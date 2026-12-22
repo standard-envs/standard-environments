@@ -9,7 +9,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
-from ge_core.live_trajectory import LiveStreamState
+from ge_cli_core.live_models import LiveStreamState
 
 logger = logging.getLogger(__name__)
 

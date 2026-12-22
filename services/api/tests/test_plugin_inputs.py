@@ -15,9 +15,9 @@ from ge_api.analysis_targets import AnalysisTarget
 from ge_api.plugin_inputs import RESPONSES_FILE, RunReads
 from ge_api.services.analyses import AnalysisTargetSpec
 from ge_api.settings import get_api_settings
+from ge_cli_core.native_projection_registry import HARNESS_LIVE_PROFILES
 from ge_core.adapters.local_storage import LocalFileStorage
 from ge_core.models.task import TaskVisibility
-from ge_core.native_projection_registry import HARNESS_LIVE_PROFILES
 from ge_core.run_plugins import RUN_FILES_LIST, plugin
 
 REPO = Path(__file__).resolve().parents[3]
