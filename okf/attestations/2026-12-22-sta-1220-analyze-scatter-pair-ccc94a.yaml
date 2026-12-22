@@ -26,3 +26,10 @@
   status: pass
   method: "Checked lines 3074-3090 (the frontier scatters, their names, height and axes) against frontierScatter, nameWidths, decades, logTicks and fittedLogAxis in board-charts.ts and alone in analyze-board.tsx after the review round's edit and the rebase onto d01606524. The rest of the note was not re-read."
   details: "STA-1220 review round 1: the scatters grow with the number of run groups drawn, and time ticks cover waits under 1 s and over 30 h."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1220-analyze-scatter-pair"
+  at: "2026-12-22T04:01:56.816749Z"
+  kind: reread
+  status: pass
+  method: "After the rebase onto 6ed6007af, checked the half-width sentences (lines 3079-3082) against frame, CardBody and alone in analyze-board.tsx and the t-first-token row in board-cards.tsx. The rest of the note was not re-read."
+  details: "STA-1220: a card that can offer none of its measures keeps its width; since STA-1218 the half rule is one reason for that."

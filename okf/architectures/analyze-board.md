@@ -3078,8 +3078,8 @@ asks for a group otherwise. Values all zero or missing say a log axis needs a va
 as the stored frontier row holds it: the median across tasks of each task's mean wall time.
 Since 2026-12-22 (STA-1220) both frontier scatters are half-width cards, and so is Time to first token by
 configuration, so on a board that draws every Cost and Time card each half card has a neighbour. A half card with
-none spans the row (`alone` in `analyze-board.tsx`), and a wide or lone card keeps that span when every measure it
-lists holds one value and it draws no chart. Each scatter names every run group it draws in one column right of the
+none spans the row (`alone` in `analyze-board.tsx`), and a wide or lone card keeps that span when it can offer none of its
+measures and draws no chart. Each scatter names every run group it draws in one column right of the
 plot (`frontierScatter` in `board-charts.ts`), highest reward first, with the group's swatch and a line in its colour
 to its dot. ECharts' `moveOverlap: "shiftY"` keeps the names apart, but only when a label's layout also sets x or y.
 The scatters' labels set neither before this change, so names printed over each other. A name is cut at 180 px
