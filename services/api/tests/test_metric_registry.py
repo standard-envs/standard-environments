@@ -764,8 +764,8 @@ def test_codex_mcp_calls_inside_code_mode_name_their_servers():
 
 
 def test_codex_mcp_measures_stay_unknown_outside_code_mode():
-    """An older Codex trace calls MCP tools top-level under bare names, as a 2026-10
-    trial's `clock__curr_time` did, so it names no server the registry can attribute."""
+    """An MCP tool Codex calls outside a script is stored under its bare name, so a
+    trace with no script and a tool no row names may hide one and stays unknown."""
     bare = _steps_trace(
         "codex",
         _call("list_mcp_resources", {}),

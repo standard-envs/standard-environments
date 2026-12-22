@@ -33,3 +33,10 @@
   status: unknown
   method: "Dependency-only: Read the ADR through and searched metric_registry.py for ttft: its key tuple, extractor and rows are untouched, and the change there is a comment in _invoked. The ADR's references into score_projection.py, gateway_ttft.py, call_record_deletion.py and the migration were not checked."
   details: "Named only because a comment was added to metric_registry.py."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-1306-same-attempts"
+  at: "2026-12-22T17:23:22.705367Z"
+  kind: reread
+  status: pass
+  method: "Reread the MCP tool names paragraph after correcting its example, against reports_mcp_servers and CODE_MODE_MCP in trace_tool_metrics.py, _consume_tool_call in codex_projection.py and the direct MCP call in test_codex_projection.py. The rest of the note was not re-read."
+  details: "The example of an MCP tool called outside a script named one of Codex's own tools."

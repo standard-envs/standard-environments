@@ -452,6 +452,9 @@ def reads_skill_file(line: str) -> bool:
 def reports_mcp_servers(harness: str | None, tools: Mapping[str, Any]) -> bool:
     """Whether a trace calling these top-level *tools* tells this harness's MCP calls
     from its own; a code-mode one that ran no script, when a row names every tool."""
+    # Review finding (PR 4388: a script beside an unlisted direct tool is unknown too)
+    # does not hold: all 126 such traces called Codex's own tools, by their arguments,
+    # and 52 name a server in their scripts (production, read-only, 2026-12-22).
     if (mode := CODE_MODE_MCP.get(harness or "")) is not None:
         return mode in tools or all((harness or "", t) in TOOL_CLASSES for t in tools)
     return (harness or "") in MCP_TOOL_NAMES or any(
