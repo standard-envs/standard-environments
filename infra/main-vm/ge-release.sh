@@ -173,6 +173,16 @@ logged() {
   return "${rc}"
 }
 
+# Whether one of container $1's processes listens on port $2, read once: plain uvicorn (a rollback image)
+# logs its ready line before it binds (uvicorn server.py startup), so the line alone proves no bind.
+binds() {
+  local pids listeners
+  pids="$(docker top "$1" -o pid)" || return 1
+  pids="$(grep -xE '[0-9]+' <<<"${pids// /}" | paste -sd'|')" || return 1
+  listeners="$(ss -Hltnp "sport = :$2")" || return 1
+  [[ "${listeners}" =~ pid=(${pids}), ]]
+}
+
 # Whether the health check at $1 answers ok to one read.
 serves() { request 5 -fsS "$1" 2>/dev/null | grep -q '"status":"ok"'; }
 
@@ -226,7 +236,8 @@ swap() {
   compose up -d --no-deps --no-recreate --scale "${service}=2" "${service}" || return 0
   new="$(compose ps -aq "${service}" | grep -vxF "${old}" || true)"
   # Next logs its line on binding, before its handlers load; requests in that moment wait on them, not fail.
-  if [[ -z "${new}" || "${new}" == *$'\n'* ]] || ! logged "${service}" "${new}" "${HEALTH_TIMEOUT}"; then
+  if [[ -z "${new}" || "${new}" == *$'\n'* ]] || ! logged "${service}" "${new}" "${HEALTH_TIMEOUT}" \
+    || ! binds "${new}" "${port}"; then
     echo "ge-release: the new ${service} did not serve :${port}; recreating it instead" >&2
     [[ -z "${new}" ]] || docker rm -f ${new} >/dev/null || true
     return 0

@@ -1838,7 +1838,8 @@ authorization and durable evidence rules.
   (an SSH call that failed or a lock wait that reached the deadline: the script warns and goes on)
   or for a write made outside the two scripts. A swap waits for the new container's ready line in
   `docker logs --follow`, which ends when the container exits, in place of a listener probe or
-  a Docker healthcheck; Zero's first waits for Docker's start event when the slot is not running,
+  a Docker healthcheck; the main VM's then reads `ss` once for a listener held by one of the new
+  container's processes, since plain uvicorn (a rollback image) logs its line before it binds; Zero's first waits for Docker's start event when the slot is not running,
   and that wait and the log wait share one deadline (`GE_ZERO_READY_SECONDS`, 600 s). A container already running is first read once: the
   main VM's service health check when the service runs one container, and Zero's
   `127.0.0.1:<slot port>/keepalive`. An answer means it serves, so its log, which Docker rotates,

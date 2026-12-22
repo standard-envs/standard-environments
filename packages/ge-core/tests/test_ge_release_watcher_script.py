@@ -110,6 +110,12 @@ case " $* " in
     [[ -z "${FAKE_DOCKER_FAIL:-}" || " $* " != *" $FAKE_DOCKER_FAIL "* ]] || exit 1
     [[ " $* " != *" {{.Id}} "* ]] || printf '%s ' "${*: -1}"
     echo "${FAKE_STARTED:-2026-12-17T10:00:00.000000000Z}"; exit 0 ;;
+  " top "*)
+    # `top <container> -o pid`: a parent and the child that holds the socket (FAKE_SS).
+    case "$2" in
+      api-old) pid=100 ;; api-new) pid=200 ;; web-old) pid=300 ;; *) pid=400 ;;
+    esac
+    printf '  PID\n%s\n%s\n' "$pid" "$((pid + 1))"; exit 0 ;;
   " logs "*)
     # Each server's line once it serves, except for a container in FAKE_NEVER_SERVES.
     echo "$*" >>"$FAKE_DOCKER_LOG"
@@ -117,7 +123,10 @@ case " $* " in
     echo "INFO:     Waiting for application startup."
     [[ " ${FAKE_NEVER_SERVES:-} " == *" $container "* ]] && exit 0
     case "$container" in
-      api-*) echo "INFO:     Application startup complete." ;;
+      api-*) echo "INFO:     Application startup complete."
+        # Plain uvicorn logs it before binding: one in FAKE_UNBOUND fails after it.
+        [[ " ${FAKE_UNBOUND:-} " != *" $container "* ]] \\
+          || echo "ERROR:    [Errno 98] address already in use" ;;
       web-*) echo " ✓ Ready in 312ms" ;;
     esac
     exit 0 ;;
@@ -133,6 +142,18 @@ case " $* " in
 esac
 echo "$*" >>"$FAKE_DOCKER_LOG"
 [[ -z "${FAKE_DOCKER_FAIL:-}" || " $* " != *" $FAKE_DOCKER_FAIL "* ]]
+"""
+
+# `ss -Hltnp "sport = :<port>"`: each container's child listens on its service's port
+# (GE_SWAPS), except a container in FAKE_UNBOUND, which logged its line but never bound.
+FAKE_SS = """#!/usr/bin/env bash
+port="${*: -1}"
+for row in api-old:100:18001 api-new:200:18001 web-old:300:13000 web-new:400:13000; do
+  IFS=: read -r name pid listens <<<"$row"
+  [[ "$listens" == "${port##*:}" && " ${FAKE_UNBOUND:-} " != *" $name "* ]] || continue
+  child=$((pid + 1))
+  echo "LISTEN 0 2048 127.0.0.1:$listens 0.0.0.0:* users:((\\"py\\",pid=$child,fd=3))"
+done
 """
 
 # Event-driven timeout shim (macOS + Linux): one-shot ITIMER_REAL/SIGALRM with
@@ -393,6 +414,8 @@ def watcher(tmp_path: Path) -> Iterator[Watcher]:
     (bin_dir / "lock-probe").chmod(0o755)
     (bin_dir / "curl").write_text(DEADLINE_CURL)
     (bin_dir / "curl").chmod(0o755)
+    (bin_dir / "ss").write_text(FAKE_SS)
+    (bin_dir / "ss").chmod(0o755)
     sleep_env = tmp_path / "sleep-env.sh"
     sleep_env.write_text(
         'sleep() { if [[ "$1" == "$GE_RELEASE_SETTLE_SECONDS" ]]; then '
@@ -1420,6 +1443,30 @@ def test_a_new_api_that_never_serves_is_removed_and_recreated_as_before(
     ]
     assert "the new api did not serve :18001; recreating it instead" in done.stderr
     assert watcher.state.reports == [f"{RELEASE['commit']} healthy"]
+
+
+def test_a_rollback_api_that_logs_startup_but_cannot_bind_keeps_the_old_one(
+    watcher: Watcher,
+) -> None:
+    """Review (PR 4210): plain uvicorn (a rollback) logs its startup line before it
+    binds, so one the old api keeps off the port fails after it; the old one stays."""
+    watcher.env["FAKE_UNBOUND"] = "api-new"
+    watcher.state.release = json.dumps(RELEASE)
+
+    done = watcher.once()
+
+    scale = ("up", "-d", "--no-deps", "--no-recreate", "--scale", "api=2", "api")
+    assert _normalize_catalog_exec(watcher.docker_calls()) == [
+        _compose(watcher.root, "pull"),
+        _compose(watcher.root, *scale),
+        _follow("api-new"),
+        "rm -f api-new",
+        *_swapped(watcher.root, "web"),
+        _compose(watcher.root, "up", "-d", "--remove-orphans"),
+        _catalog_publish(),
+        "image prune -af",
+    ]
+    assert "the new api did not serve :18001; recreating it instead" in done.stderr
 
 
 def test_a_running_api_that_neither_answers_nor_logs_it_serves_fails_the_release(

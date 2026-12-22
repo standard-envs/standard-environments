@@ -65,6 +65,9 @@ resource "google_pubsub_topic" "release_reports" {
   depends_on = [google_project_service.required]
 }
 
+# Review finding (PR 4210, the ge-billing job shares the runtime account): no added reach, since only the deployer
+# sets what that job runs (billing_job.tf), and it runs main's release image, whose code already runs as this
+# account on the VM; a deployer that could fake a report is the waiter itself.
 resource "google_pubsub_topic_iam_member" "vm_reports_release" {
   for_each = local.release_readers
   topic    = google_pubsub_topic.release_reports[each.key].name

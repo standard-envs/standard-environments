@@ -201,8 +201,12 @@ sockets are destroyed at once and each socket's active (including pipelined) res
 before closing via `destroySoon()`. `ge-release.sh` starts the new
 container beside the old one (`compose up --no-deps --no-recreate --scale <svc>=2`), waits until
 it logs that it serves (`Application startup complete.` from the API, Next's `Ready in` from the
-web), read once through `docker logs --follow`, which ends if the container exits, then stops
-and removes the old one; until 2026-12-17 it waited for `ss` to show a second listener. The
+web), read once through `docker logs --follow`, which ends if the container exits. It then checks,
+in one `ss -Hltnp` read, that one of the new container's processes (`docker top`) listens on the
+port, and only then stops and removes the old one. Plain uvicorn, which a rollback image runs,
+logs `Application startup complete.` before it binds and exits when the old api holds the port,
+so the line alone does not prove a bind (2026-12-22, PR 4210). Until 2026-12-17 it polled `ss`
+for a second listener. The
 health check first reads each HTTP service's check once (`/health/ready` for the API, `/health`
 for the web) when the service runs one container: no other container of the service shares the
 port, so an `ok` answer is that container's, however much of its log Docker has rotated. A service
