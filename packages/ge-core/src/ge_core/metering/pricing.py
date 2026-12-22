@@ -15,6 +15,7 @@ from decimal import ROUND_HALF_UP, Decimal, localcontext
 from fractions import Fraction
 from uuid import UUID
 
+from ge_core.gcp_batch.machine_types import SHARED_CORE_CUSTOM
 from ge_core.metering.transfer import TransferKind as TransferKind
 from ge_core.metering.usage import PriceSource
 
@@ -33,6 +34,13 @@ FAMILY_SKU: dict[str, str] = {
     "c2d": "C2D AMD",
     "c3": "C3",
     "c2": "Compute optimized",
+}
+#: Google bills a shared-core custom VM this fraction of a vCPU, not the 2 its guest
+#: sees (general-purpose VM pricing page, read 2026-12-22).
+SHARED_CORE_BILLED_VCPUS: dict[str, Decimal] = {
+    "micro": Decimal("0.25"),
+    "small": Decimal("0.5"),
+    "medium": Decimal(1),
 }
 #: Accelerator -> the name its GPU SKU starts with.
 GPU_SKU: dict[str, str] = {
@@ -411,11 +419,20 @@ def is_gpu_part(part: str | None) -> bool:
     return part is not None and part.startswith(GPU_PART.format(model=""))
 
 
+def _billed_vcpus(shape: AttemptShape) -> Decimal:
+    """The vCPUs Google bills: the table's fraction for a shared-core custom VM,
+    whatever count the caller gave, else that count."""
+    shared = SHARED_CORE_CUSTOM.fullmatch(shape.machine_type or "")
+    if shared:
+        return SHARED_CORE_BILLED_VCPUS[shared["size"]]
+    return shape.vcpus or Decimal(0)
+
+
 def part_uses(shape: AttemptShape) -> dict[str, Decimal]:
     """How much of each part *shape* holds while it runs: vCPUs, GiB of RAM, boot disk
     GiB, GPUs by model and one address on a VM, keyed by the names `part_of` gives."""
     uses = {
-        CPU_PART: shape.vcpus or Decimal(0),
+        CPU_PART: _billed_vcpus(shape),
         MEMORY_PART: Decimal(shape.memory_mib or 0) / 1024,
         DISK_PART: Decimal(shape.boot_disk_gib or 0),
     }
@@ -449,7 +466,9 @@ def _parts(shape: AttemptShape) -> list[_Part] | None:
         family = f"{family} Custom"
     spot = SPOT_PREFIX if shape.provisioning_model.upper() == "SPOT" else ""
     parts = [
-        _Part(spot + INSTANCE_SKU.format(family=family, part="Core"), shape.vcpus),
+        _Part(
+            spot + INSTANCE_SKU.format(family=family, part="Core"), _billed_vcpus(shape)
+        ),
         _Part(spot + INSTANCE_SKU.format(family=family, part="Ram"), gib),
     ]
     if shape.boot_disk_gib:

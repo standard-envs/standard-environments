@@ -1,0 +1,19 @@
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sta-1159-shared-core"
+  at: "2026-12-22T22:56:02.714160Z"
+  kind: reread
+  status: pass
+  method: "Read the estimate, public-address and SKU-family paragraphs against pricing.py part_uses, _parts and the new _billed_vcpus and SHARED_CORE_BILLED_VCPUS; the rest of the note was not re-read."
+  details: "Added the shared-core custom VM sentence: 2 guest vCPUs, billed 0.25, 0.5 or 1."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/sta-1159-shared-core"
+  at: "2026-12-22T22:56:04.984272Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because machine_types.py changed. Searched both notes for custom, shared-core, machine_vcpus and vCPU: capacity-model.md states quota counts and VM sizes, none about reading a custom name; skill2env-authoring.md has no such sentence. Neither note was read in full."
+- note: "okf/architectures/skill2env-authoring.md"
+  by: "claude/sta-1159-shared-core"
+  at: "2026-12-22T22:56:04.984272Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because machine_types.py changed. Searched both notes for custom, shared-core, machine_vcpus and vCPU: capacity-model.md states quota counts and VM sizes, none about reading a custom name; skill2env-authoring.md has no such sentence. Neither note was read in full."

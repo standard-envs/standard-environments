@@ -10,11 +10,13 @@ from uuid import uuid4
 import pytest
 
 from ge_core.metering.pricing import (
+    CPU_PART,
     AttemptShape,
     PriceRow,
     estimate,
     estimate_from_rate,
     learned_price,
+    part_uses,
 )
 
 AUG, OCT = date(2026, 8, 1), date(2026, 10, 1)
@@ -660,3 +662,41 @@ def test_estimate_from_rate_handles_large_charges_without_precision_overflow(
 ) -> None:
     """`estimate_from_rate` rounds charges >= 10**12 micros ($1M) without overflow."""
     assert estimate_from_rate(lane, rate, seconds) == expected
+
+
+E2_CUSTOM = [
+    _row("E2 Custom Instance Core running in Americas", "hour", "0.04"),
+    _row("E2 Custom Instance Ram running in Americas", "gibibyte hour", "0.004"),
+]
+
+
+@pytest.mark.parametrize("passed", [Decimal(2), Decimal(1)])
+@pytest.mark.parametrize(
+    ("name", "billed", "cents"),
+    [
+        ("e2-custom-micro-2048", "0.25", 180),
+        ("e2-custom-small-2048", "0.5", 280),
+        ("e2-custom-medium-2048", "1", 480),
+    ],
+)
+def test_a_shared_core_custom_vm_is_billed_googles_fraction_of_a_vcpu(
+    name: str, billed: str, cents: int, passed: Decimal
+) -> None:
+    """100 h: the guest sees 2 vCPUs, and a caller's 1 or 2 never changes the bill."""
+    shape = _batch(machine_type=name, vcpus=passed, memory_mib=2048, boot_disk_gib=None)
+    found = estimate(shape, Decimal(360_000), E2_CUSTOM, OCT)
+    assert found is not None and found.cents == cents
+    assert part_uses(shape)[CPU_PART] == Decimal(billed)
+
+
+def test_a_numbered_custom_vm_is_billed_every_vcpu() -> None:
+    """The fraction is only for shared-core names: 2 x 0.04 + 2 x 0.004 over 100 h."""
+    shape = _batch(
+        machine_type="e2-custom-2-2048",
+        vcpus=Decimal(2),
+        memory_mib=2048,
+        boot_disk_gib=None,
+    )
+    found = estimate(shape, Decimal(360_000), E2_CUSTOM, OCT)
+    assert found is not None and found.cents == 880
+    assert part_uses(shape)[CPU_PART] == Decimal(2)

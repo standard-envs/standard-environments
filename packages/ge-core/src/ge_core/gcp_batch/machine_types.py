@@ -50,6 +50,10 @@ SHARED_CORE_VCPUS: dict[str, int] = {
     "f1-micro": 1,
     "g1-small": 1,
 }
+#: Google's shared-core custom names: the size stands where others name vCPUs.
+SHARED_CORE_CUSTOM = re.compile(
+    r"e2-custom-(?P<size>micro|small|medium)-(?P<mb>[0-9]+)"
+)
 
 
 def machine_family(machine_type: str) -> str:
@@ -78,6 +82,8 @@ def machine_vcpus(machine_type: str) -> int:
     machine_type = machine_of(machine_type)
     if machine_type in SHARED_CORE_VCPUS:
         return SHARED_CORE_VCPUS[machine_type]
+    if shared := SHARED_CORE_CUSTOM.fullmatch(machine_type):
+        return SHARED_CORE_VCPUS[f"e2-{shared['size']}"]
     built_in = builtin_vcpus(machine_type)
     if built_in is not None:
         return built_in
@@ -99,14 +105,14 @@ def machine_vcpus(machine_type: str) -> int:
 def machine_memory_mb(machine_type: str) -> int:
     """Read explicit RAM from a custom shape, including its optional `-ext` suffix."""
     machine_type = machine_of(machine_type)
-    match = re.fullmatch(
-        r"(?:[a-z][a-z0-9]*-)?custom-[0-9]+-([0-9]+)(?:-ext)?", machine_type
+    match = SHARED_CORE_CUSTOM.fullmatch(machine_type) or re.fullmatch(
+        r"(?:[a-z][a-z0-9]*-)?custom-[0-9]+-(?P<mb>[0-9]+)(?:-ext)?", machine_type
     )
-    if match is None or int(match[1]) < 1:
+    if match is None or int(match["mb"]) < 1:
         raise PlacementConfigError(
             f"machine type {machine_type!r} has no explicit custom memory"
         )
-    return int(match[1])
+    return int(match["mb"])
 
 
 @dataclass(frozen=True, slots=True)
