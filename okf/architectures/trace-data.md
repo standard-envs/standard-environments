@@ -28,6 +28,7 @@ sources:
   - resource: "services/api/src/ge_api/services/traces.py"
   - resource: "services/api/src/ge_api/routers/workflows.py"
   - resource: "services/api/src/ge_api/services/trace_ingest.py"
+  - resource: "services/api/src/ge_api/services/trace_reads.py"
   - resource: "packages/ge-core/src/ge_core/live_relay.py"
   - resource: "packages/ge-core/src/ge_core/gcp_batch/objects.py"
   - resource: "services/api/src/ge_api/services/trace_upload_finalize.py"
@@ -49,6 +50,7 @@ covers:
   - "packages/ge-cli-core/tests/test_claude_session_projection.py"
   - "services/api/tests/test_traces.py"
   - "services/api/tests/test_trace_ingest.py"
+  - "services/api/tests/test_workflow_reads.py"
   - "packages/ge-core/tests/test_named_object_store_names.py"
   - "services/api/tests/test_trace_display_projection.py"
   - "services/api/tests/test_trace_lane_tree.py"
@@ -366,11 +368,35 @@ session saved as an ordinary trace; nothing writes it yet.
 | -- | -- |
 | `POST /workflows/{workflow_id}/batches` | stores one numbered batch of steps |
 | `POST /workflows/{workflow_id}/end` | ends a run and its open sessions, or one session |
+| `GET /workflows/{workflow_id}/runs` | lists runs newest start first (`limit`, `before`, `lane`) |
+| `GET /workflows/{workflow_id}/runs/{run_id}` | reads one run and its sessions, oldest start first |
+| `GET /workflows/{workflow_id}/sessions/{session_id}/stream` | streams `step` and `state` SSE frames without polling |
 
-**Who may call them.** Both take an SE key whose `api_keys.workflow_id` is the workflow in
-the path. Any other key gets the same 403 whether or not the workflow exists, and on the
-batch route before the body is read. `end` also takes the workflow owner's browser session.
-A sharee or stranger signed in gets 404. Batches skip the prepaid credit check.
+**Who may call them.** The two write routes take an SE key whose `api_keys.workflow_id` is the
+workflow in the path. Any other key gets the same 403 whether or not the workflow exists, and on
+the batch route before the body is read. `end` also takes the workflow owner's browser session.
+A sharee or stranger signed in gets 404. Batches skip the prepaid credit check. The three read
+routes (`trace_reads.py`) authorize through `readable_trace_folders`, allowing the workflow owner
+and explicit sharees and answering 404 to everyone else (and for missing or cross-workflow ids).
+
+**Reading and streaming (STA-1209).** `GET /workflows/{workflow_id}/runs` pages by
+`(started_at DESC, run_id ASC)` using `ix_trace_runs_workflow_id_started_at`, returns empty when
+`before` does not match a run in the workflow (and lane, when filtered), and sums `session_count`,
+`step_count` and `total_tokens` (null when no session reported tokens) across each run's sessions.
+`GET /workflows/{workflow_id}/runs/{run_id}` orders sessions by `(started_at ASC, session_id ASC)`,
+resolves `parent_session_id` from `(cli, parent_cli_session_id)` in the same run (ignoring self-links
+and leaving it null when the parent has not arrived), and omits `se_key_prefix`.
+
+`GET /workflows/{workflow_id}/sessions/{session_id}/stream` returns 503 when the shared database
+listener is disconnected, closes the request's database session before streaming, and subscribes
+via `open_trial_stream_wakes` to `trace_session:<session_id>` and `trace_folder:<workflow_id>`
+(plus `user:<user_id>` auth hints on OIDC) before its first read. It reads stored batches through
+`LiveRelayReader` under `workflow_run_prefix(...) + "live/"` without closing the shared
+`WorkflowTraceStore`, loops across pages until caught up (stopping on `stalled_at` so an
+unreadable batch never spins), reauthorizes per page before yielding, ignores `restarted`, enforces
+monotonic `step_id > cursor` from `Last-Event-ID`, emits `step` (with `id: <step_id>`) and `state`
+(at connect and on change, no `id`), stays open after `ended_at` so late batches arrive, and closes
+on disconnect, access loss, listener disconnect or server shutdown.
 
 **What one batch does** (`trace_ingest.add_batch`):
 

@@ -3,27 +3,32 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
-from typing import Any
+from collections.abc import AsyncIterator
+from typing import Annotated, Any
 from uuid import UUID
 
 import sqlalchemy as sa
-from fastapi import APIRouter, HTTPException, Request, status
+from fastapi import APIRouter, HTTPException, Query, Request, status
 from fastapi.exceptions import RequestValidationError
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.session import get_sessionmaker
 from ge_api.db.tables import TraceFolder
 from ge_api.deps import (
+    CoreServices,
     CurrentUser,
     DbSession,
     WorkflowTraceStore,
     get_services,
     presented_api_key,
 )
-from ge_api.services import trace_ingest
+from ge_api.services import trace_ingest, trace_reads
 from ge_api.services.api_keys import key_opens_workflow
+from ge_api.services.task_qa_commands import command_listener_available
 from ge_api.services.trace_ingest import (
     BatchReceipt,
     BatchRefused,
@@ -31,7 +36,17 @@ from ge_api.services.trace_ingest import (
     RunEnd,
     SessionBatch,
 )
+from ge_api.services.trace_reads import (
+    WorkflowRunDetailRead,
+    WorkflowRunsRead,
+    WorkflowSessionRead,
+)
+from ge_api.services.traces import TraceNotFound
+from ge_api.services.trial_stream import open_trial_stream_wakes
+from ge_core.config import IdentityBackend
+from ge_core.live_relay import LiveRelayReader
 from ge_core.live_trajectory import MAX_LIVE_STREAM_BYTES
+from ge_core.ports.identity import IdentityUnavailable
 
 router = APIRouter(prefix="/workflows", tags=["workflows"])
 logger = logging.getLogger(__name__)
@@ -200,3 +215,174 @@ async def end_workflow_run(
         )
     except trace_ingest.RunNotFound as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Run not found") from exc
+
+
+class _WorkflowEventStreamResponse(StreamingResponse):
+    """Server-sent events response whose OpenAPI media type is `text/event-stream`."""
+
+    media_type = "text/event-stream"
+
+
+def _sse(event: str, data: dict[str, Any], *, event_id: int | None = None) -> str:
+    """Format one server-sent event frame with optional `id:` and JSON `data:`."""
+    prefix = f"id: {event_id}\n" if event_id is not None else ""
+    payload = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+    return f"{prefix}event: {event}\ndata: {payload}\n\n"
+
+
+@router.get(
+    "/{workflow_id}/runs",
+    response_model=WorkflowRunsRead,
+    responses={404: {"description": "Workflow not found"}},
+    summary="List a workflow's live runs, newest start first",
+)
+async def list_workflow_runs(
+    workflow_id: UUID,
+    principal: CurrentUser,
+    session: DbSession,
+    limit: Annotated[int, Query(ge=1)] = 50,
+    before: Annotated[UUID | None, Query()] = None,
+    lane: Annotated[str | None, Query()] = None,
+) -> WorkflowRunsRead:
+    """Return a page of runs for a workflow the caller owns or has a share on."""
+    try:
+        runs = await trace_reads.list_workflow_runs(
+            session, principal, workflow_id, limit=limit, before=before, lane=lane
+        )
+    except TraceNotFound as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Workflow not found") from exc
+    return WorkflowRunsRead(runs=runs)
+
+
+@router.get(
+    "/{workflow_id}/runs/{run_id}",
+    response_model=WorkflowRunDetailRead,
+    responses={404: {"description": "Run not found"}},
+    summary="Read one live workflow run and its sessions",
+)
+async def get_workflow_run(
+    workflow_id: UUID,
+    run_id: UUID,
+    principal: CurrentUser,
+    session: DbSession,
+) -> WorkflowRunDetailRead:
+    """Return one run and its sessions oldest start first for an authorized reader."""
+    try:
+        return await trace_reads.read_workflow_run(
+            session, principal, workflow_id, run_id
+        )
+    except TraceNotFound as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Run not found") from exc
+
+
+@router.get(
+    "/{workflow_id}/sessions/{session_id}/stream",
+    response_class=_WorkflowEventStreamResponse,
+    responses={
+        404: {"description": "Session not found"},
+        503: {"description": "Live listener reconnecting"},
+    },
+    summary="Stream live ATIF steps and state for one workflow session",
+)
+async def stream_workflow_session(
+    workflow_id: UUID,
+    session_id: UUID,
+    request: Request,
+    principal: CurrentUser,
+    session: DbSession,
+    services: CoreServices,
+    store: WorkflowTraceStore,
+) -> StreamingResponse:
+    """Stream `step` and `state` SSE frames from stored batches, woken by database
+    notices with no polling; stays open past session end so late batches arrive."""
+    if not command_listener_available(request):
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Command listener reconnecting",
+        )
+    resolved = await trace_reads.resolve_workflow_session_stream(
+        session, principal, workflow_id, session_id
+    )
+    if resolved is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Session not found")
+    # Release the request's database connection before holding a long-lived stream.
+    await session.close()
+    sessions = getattr(request.app.state, "sessionmaker", None) or get_sessionmaker()
+    try:
+        cursor = max(int(request.headers.get("last-event-id", "0")), 0)
+    except ValueError:
+        cursor = 0
+
+    async def events() -> AsyncIterator[str]:
+        """Catch up across stored pages, reauthorize per page, then await wakes."""
+        shutdown = getattr(request.app.state, "stream_shutdown", None)
+        if shutdown is not None and shutdown.is_set():
+            return
+        nonlocal cursor
+        sequence = 0
+        current_principal = principal
+        previous_state: WorkflowSessionRead | None = None
+        revalidate = True
+        reader = LiveRelayReader(store, prefix=resolved.live_prefix())
+        subjects = (
+            f"trace_session:{session_id}",
+            f"trace_folder:{workflow_id}",
+        )
+        with open_trial_stream_wakes(request, subjects) as wakes:
+            wakes.identify({f"user:{principal.user_id}"})
+            while True:
+                # Clear before reads so any notice landing mid-read survives to wait.
+                wakes.data.clear()
+                revalidate = wakes.take_hint() or revalidate
+                steps, reached = await reader.steps(
+                    str(session_id), after_sequence=sequence, after_step=cursor
+                )
+                # Ignore `reader.restarted` (step ids never restart); stop on stalls.
+                stalled = reader.stalled_at is not None
+                advanced, sequence = reached > sequence and not stalled, reached
+                if (
+                    revalidate
+                    and services.settings.identity.backend is IdentityBackend.OIDC
+                ):
+                    try:
+                        refreshed = await services.identity.principal_for(
+                            principal.user_id
+                        )
+                    except IdentityUnavailable:
+                        return
+                    if refreshed is None:
+                        return
+                    current_principal = refreshed
+                revalidate = False
+                async with sessions() as read_session:
+                    state = await trace_reads.read_workflow_session(
+                        read_session, current_principal, workflow_id, session_id
+                    )
+                if state is None:
+                    return
+                for step in steps:
+                    step_id = step.get("step_id")
+                    if type(step_id) is not int or step_id <= cursor:
+                        continue
+                    cursor = step_id
+                    yield _sse("step", step, event_id=cursor)
+                if state != previous_state:
+                    yield _sse("state", state.model_dump(mode="json"))
+                    previous_state = state
+                if await request.is_disconnected() or wakes.shutting_down():
+                    return
+                if not wakes.listening():
+                    return
+                if not advanced:
+                    await wakes.until_woken()
+                    if wakes.shutting_down():
+                        return
+
+    return _WorkflowEventStreamResponse(
+        events(),
+        headers={
+            "Cache-Control": "private, no-store",
+            "Vary": "X-Dev-User",
+            "X-Accel-Buffering": "no",
+        },
+    )

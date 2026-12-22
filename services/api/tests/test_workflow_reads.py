@@ -1,0 +1,1073 @@
+"""Live workflow run reads and session SSE stream: pagination, parent links, wakes."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from contextlib import asynccontextmanager
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, cast
+from unittest.mock import AsyncMock
+from uuid import UUID
+
+import httpx
+import pytest
+from fastapi import FastAPI, HTTPException, Request
+from sqlalchemy.dialects import postgresql
+
+from ge_api import deps
+from ge_api.db.tables import TraceRun, TraceSession
+from ge_api.routers import workflows
+from ge_api.services import trace_ingest, trace_reads
+from ge_api.services.task_qa_commands import command_wakes
+from ge_api.services.trace_ingest import SessionBatch
+from ge_api.services.worker_wakes import worker_wakes
+from ge_core import live_relay
+from ge_core.config import IdentityBackend
+from ge_core.gcp_batch.objects import LocalNamedObjectStore
+from ge_core.live_relay import workflow_batch_name
+from ge_core.ports.identity import Principal, Role
+
+WORKFLOW = UUID(int=1)
+OTHER_WORKFLOW = UUID(int=2)
+OWNER = Principal(user_id="owner", role=Role.CONTRIBUTOR)
+SHAREE = Principal(user_id="sharee", role=Role.CONTRIBUTOR)
+STRANGER = Principal(user_id="stranger", role=Role.CONTRIBUTOR)
+T0 = datetime(2026, 12, 22, 1, 0, 0, tzinfo=UTC)
+
+
+def _make_run(
+    run_id: UUID,
+    *,
+    workflow_id: UUID = WORKFLOW,
+    lane: str = "default",
+    name: str = "run-1",
+    folder: str | None = None,
+    source_url: str | None = None,
+    started_at: datetime = T0,
+    last_event_at: datetime | None = None,
+    ended_at: datetime | None = None,
+) -> TraceRun:
+    """Build an in-memory `TraceRun` row matching database defaults."""
+    return TraceRun(
+        run_id=run_id,
+        workflow_id=workflow_id,
+        lane=lane,
+        name=name,
+        folder=folder or f"{started_at:%Y-%m-%d-%H%M%S}-{str(run_id)[:8]}",
+        source_url=source_url,
+        started_at=started_at,
+        last_event_at=last_event_at or started_at,
+        ended_at=ended_at,
+    )
+
+
+def _make_session(
+    session_id: UUID,
+    run_id: UUID,
+    *,
+    cli: str = "claude-code",
+    cli_session_id: str = "cli-1",
+    parent_cli_session_id: str | None = None,
+    seat: str | None = "builder",
+    se_key_prefix: str | None = "ge-sk-secretprefix",
+    last_batch: int = 0,
+    step_count: int = 0,
+    total_tokens: int | None = None,
+    estimated_cost_usd: float | None = None,
+    model_name: str | None = None,
+    byte_count: int = 0,
+    trace_group_id: UUID | None = None,
+    started_at: datetime = T0,
+    last_event_at: datetime | None = None,
+    ended_at: datetime | None = None,
+) -> TraceSession:
+    """Build an in-memory `TraceSession` row matching database defaults."""
+    return TraceSession(
+        session_id=session_id,
+        run_id=run_id,
+        cli=cli,
+        cli_session_id=cli_session_id,
+        parent_cli_session_id=parent_cli_session_id,
+        seat=seat,
+        se_key_prefix=se_key_prefix,
+        last_batch=last_batch,
+        step_count=step_count,
+        total_tokens=total_tokens,
+        estimated_cost_usd=estimated_cost_usd,
+        model_name=model_name,
+        byte_count=byte_count,
+        trace_group_id=trace_group_id,
+        started_at=started_at,
+        last_event_at=last_event_at or started_at,
+        ended_at=ended_at,
+    )
+
+
+class _SpyStore(LocalNamedObjectStore):
+    """Local named store that records whether anyone closed it."""
+
+    def __init__(self, root: Path) -> None:
+        """Wrap *root* and start unclosed."""
+        super().__init__(root)
+        self.closed = False
+
+    async def close(self) -> None:
+        """Record a close call so tests catch accidental singleton teardown."""
+        self.closed = True
+
+
+@dataclass
+class _FakeWorkflowDb:
+    """In-memory workflow rows answering `trace_reads` SQL statements accurately."""
+
+    owner_id: str = OWNER.user_id
+    readers: set[str] = field(default_factory=lambda: {OWNER.user_id})
+    runs: dict[UUID, TraceRun] = field(default_factory=dict)
+    sessions: dict[UUID, TraceSession] = field(default_factory=dict)
+    read_session_calls: int = 0
+    closed_count: int = 0
+
+    @asynccontextmanager
+    async def __call__(self):
+        """Yield this fake session."""
+        yield self
+
+    async def close(self) -> None:
+        """Count explicit closes so tests confirm the request session is released."""
+        self.closed_count += 1
+
+    async def commit(self) -> None:
+        """No-op commit."""
+
+    async def rollback(self) -> None:
+        """No-op rollback."""
+
+    def _compile(self, statement: Any) -> tuple[str, dict[str, Any]]:
+        """Compile *statement* to PostgreSQL SQL and extract bind parameters."""
+        compiled = statement.compile(dialect=postgresql.dialect())
+        return str(compiled), dict(compiled.params)
+
+    async def execute(self, statement: Any) -> Any:
+        """Answer anchor lookups, grouped session aggregates, and stream resolution."""
+        sql, params = self._compile(statement)
+        if "GROUP BY trace_sessions.run_id" in sql:
+            run_ids = set(next(v for v in params.values() if isinstance(v, list)))
+            by_run: dict[UUID, list[TraceSession]] = {}
+            for one in self.sessions.values():
+                if one.run_id in run_ids:
+                    by_run.setdefault(one.run_id, []).append(one)
+            rows = []
+            for rid, items in by_run.items():
+                tokens = [s.total_tokens for s in items if s.total_tokens is not None]
+                rows.append(
+                    (
+                        rid,
+                        len(items),
+                        sum(s.step_count for s in items),
+                        sum(tokens) if tokens else None,
+                    )
+                )
+            return SimpleNamespace(all=lambda: rows)
+        if "FROM trace_sessions JOIN trace_runs" in sql:
+            wf_id = params.get("workflow_id_1")
+            sess_id = params.get("session_id_1")
+            one = self.sessions.get(sess_id) if isinstance(sess_id, UUID) else None
+            run = self.runs.get(one.run_id) if one is not None else None
+            if run is None or one is None or run.workflow_id != wf_id:
+                return SimpleNamespace(one_or_none=lambda: None)
+            row = (self.owner_id, run.run_id, run.lane, run.folder, one.session_id)
+            return SimpleNamespace(one_or_none=lambda: row)
+        if "SELECT trace_runs.started_at, trace_runs.run_id" in sql:
+            wf_id = params.get("workflow_id_1")
+            run_id = params.get("run_id_1")
+            lane = params.get("lane_1")
+            run = self.runs.get(run_id) if isinstance(run_id, UUID) else None
+            if (
+                run is None
+                or run.workflow_id != wf_id
+                or (lane is not None and run.lane != lane)
+            ):
+                return SimpleNamespace(one_or_none=lambda: None)
+            return SimpleNamespace(one_or_none=lambda: (run.started_at, run.run_id))
+        raise AssertionError(f"Unexpected execute SQL: {sql}")
+
+    async def scalar(self, statement: Any) -> Any:
+        """Answer single-row run, session, and parent-session lookups."""
+        sql, params = self._compile(statement)
+        if "FROM trace_sessions JOIN trace_runs" in sql:
+            self.read_session_calls += 1
+            wf_id = params.get("workflow_id_1")
+            sess_id = params.get("session_id_1")
+            one = self.sessions.get(sess_id) if isinstance(sess_id, UUID) else None
+            run = self.runs.get(one.run_id) if one is not None else None
+            if run is None or one is None or run.workflow_id != wf_id:
+                return None
+            return one
+        if "SELECT trace_sessions.session_id" in sql:
+            run_id = params.get("run_id_1")
+            cli = params.get("cli_1")
+            cli_session_id = params.get("cli_session_id_1")
+            for one in self.sessions.values():
+                if (
+                    one.run_id == run_id
+                    and one.cli == cli
+                    and one.cli_session_id == cli_session_id
+                ):
+                    return one.session_id
+            return None
+        if "FROM trace_runs" in sql:
+            wf_id = params.get("workflow_id_1")
+            run_id = params.get("run_id_1")
+            run = self.runs.get(run_id) if isinstance(run_id, UUID) else None
+            return run if run is not None and run.workflow_id == wf_id else None
+        raise AssertionError(f"Unexpected scalar SQL: {sql}")
+
+    async def scalars(self, statement: Any) -> list[Any]:
+        """Answer folder authorization, paginated run lists, and ordered sessions."""
+        sql, params = self._compile(statement)
+        if "FROM trace_folders" in sql:
+            requested = set(next(v for v in params.values() if isinstance(v, list)))
+            user_id = params.get("owner_id_1")
+            if user_id not in self.readers:
+                return []
+            return [fid for fid in requested if fid == WORKFLOW]
+        if "FROM trace_runs" in sql:
+            wf_id = params.get("workflow_id_1")
+            lane = params.get("lane_1")
+            anchor_ts = params.get("started_at_1")
+            anchor_id = params.get("run_id_1")
+            limit = params.get("param_1")
+            matches = [
+                r
+                for r in self.runs.values()
+                if r.workflow_id == wf_id and (lane is None or r.lane == lane)
+            ]
+            if anchor_ts is not None and anchor_id is not None:
+                matches = [
+                    r
+                    for r in matches
+                    if r.started_at < anchor_ts
+                    or (r.started_at == anchor_ts and r.run_id > anchor_id)
+                ]
+            matches.sort(key=lambda r: (-r.started_at.timestamp(), r.run_id))
+            return matches[:limit] if isinstance(limit, int) else matches
+        if "FROM trace_sessions" in sql:
+            run_id = params.get("run_id_1")
+            matches_s = [s for s in self.sessions.values() if s.run_id == run_id]
+            matches_s.sort(key=lambda s: (s.started_at, s.session_id))
+            return matches_s
+        raise AssertionError(f"Unexpected scalars SQL: {sql}")
+
+
+async def _write_batch(
+    store: LocalNamedObjectStore,
+    db: _FakeWorkflowDb,
+    run: TraceRun,
+    session: TraceSession,
+    batch_num: int,
+    *step_ids: int,
+    text: str = "hello",
+    total_tokens: int | None = None,
+    notify: bool = True,
+) -> None:
+    """Write a real `LiveStepBatch` object, advance the session row, and wake."""
+    batch = SessionBatch(
+        lane=run.lane,
+        run=run.name,
+        cli=session.cli,
+        session=session.cli_session_id,
+        batch=batch_num,
+        steps=[{"step_id": i, "source": "agent", "message": text} for i in step_ids],
+        total_tokens=total_tokens,
+    )
+    record, body = trace_ingest._stored_form(batch, session.step_count)
+    name = workflow_batch_name(
+        db.owner_id,
+        run.workflow_id,
+        run.lane,
+        run.folder,
+        session.session_id,
+        batch_num,
+    )
+    assert await store.write_new(name, body)
+    session.last_batch = batch_num
+    session.step_count = record.last_step_id
+    session.last_event_at = session.last_event_at + timedelta(seconds=1)
+    run.last_event_at = session.last_event_at
+    if total_tokens is not None:
+        session.total_tokens = total_tokens
+    if notify:
+        worker_wakes.receive(
+            None, 0, "ge_live_changes", f"trace_session:{session.session_id}"
+        )
+
+
+def _services(
+    principal: Principal = OWNER,
+    *,
+    backend: IdentityBackend = IdentityBackend.DEV_HEADER,
+    principal_for: Any = None,
+) -> Any:
+    """Build a minimal services object for stream and router tests."""
+
+    async def _default_principal_for(_uid: str) -> Principal | None:
+        """Return *principal* unchanged."""
+        return principal
+
+    return SimpleNamespace(
+        settings=SimpleNamespace(
+            identity=SimpleNamespace(api_key_prefix="ge-sk-", backend=backend)
+        ),
+        identity=SimpleNamespace(principal_for=principal_for or _default_principal_for),
+        runner=None,
+        runners={},
+    )
+
+
+def _stream_request(
+    db: _FakeWorkflowDb,
+    *,
+    last_event_id: str | None = None,
+    shutdown: asyncio.Event | None = None,
+    listener: Any = None,
+    disconnected: bool = False,
+) -> Request:
+    """Build a lightweight request object to drive `stream_workflow_session` live."""
+    headers = {"last-event-id": last_event_id} if last_event_id is not None else {}
+    state = SimpleNamespace(
+        sessionmaker=db,
+        stream_shutdown=shutdown,
+        trial_stream_authorization_listener=listener,
+    )
+    return cast(
+        Request,
+        SimpleNamespace(
+            app=SimpleNamespace(state=state),
+            headers=headers,
+            is_disconnected=AsyncMock(return_value=disconnected),
+        ),
+    )
+
+
+def _parse_frame(chunk: str | bytes) -> tuple[str | None, str, dict[str, Any]]:
+    """Decode one SSE frame chunk into `(event_id, event_name, payload)`."""
+    text = chunk.decode("utf-8") if isinstance(chunk, bytes) else chunk
+    event_id: str | None = None
+    event_name = "message"
+    data_lines: list[str] = []
+    for line in text.strip().splitlines():
+        if line.startswith("id:"):
+            event_id = line[3:].strip()
+        elif line.startswith("event:"):
+            event_name = line[6:].strip()
+        elif line.startswith("data:"):
+            data_lines.append(line[5:].strip())
+    return event_id, event_name, json.loads("\n".join(data_lines))
+
+
+async def _next_frames(
+    iterator: Any, count: int
+) -> list[tuple[str | None, str, dict[str, Any]]]:
+    """Pull *count* frames from a streaming response's body iterator."""
+    out: list[tuple[str | None, str, dict[str, Any]]] = []
+    for _ in range(count):
+        chunk = await asyncio.wait_for(anext(iterator), timeout=1.0)
+        out.append(_parse_frame(chunk))
+    return out
+
+
+async def _drain_closed(iterator: Any) -> list[str | bytes]:
+    """Verify the stream closes promptly and return any trailing chunks."""
+    chunks: list[str | bytes] = []
+
+    async def _collect() -> None:
+        async for chunk in iterator:
+            chunks.append(chunk)
+
+    await asyncio.wait_for(_collect(), timeout=1.0)
+    return chunks
+
+
+def _build_app(
+    db: _FakeWorkflowDb,
+    store: LocalNamedObjectStore,
+    *,
+    principal: Principal = OWNER,
+    listener: Any = None,
+) -> FastAPI:
+    """Mount `workflows.router` for HTTP status and JSON contract tests."""
+    app = FastAPI()
+    app.include_router(workflows.router)
+    app.state.sessionmaker = db
+    if listener is not None:
+        app.state.trial_stream_authorization_listener = listener
+    app.state.services = _services(principal)
+
+    async def get_db():
+        """Lend the fake DB session."""
+        yield db
+
+    app.dependency_overrides[deps.get_current_user] = lambda: principal
+    app.dependency_overrides[deps.get_workflow_trace_store] = lambda: store
+    app.dependency_overrides[deps.get_session] = get_db
+    return app
+
+
+async def test_stream_empty_batch_one_then_step_one_resumes_via_last_event_id(
+    tmp_path: Path,
+) -> None:
+    """Empty batch 1 then step 1 emits no reset, and Last-Event-ID resumes."""
+    db = _FakeWorkflowDb()
+    store = _SpyStore(tmp_path)
+    run = _make_run(UUID(int=100), lane="mac", name="nightly")
+    sess = _make_session(UUID(int=10), run.run_id, cli_session_id="lead-1")
+    db.runs[run.run_id] = run
+    db.sessions[sess.session_id] = sess
+    await _write_batch(store, db, run, sess, 1, notify=False)
+
+    shutdown = asyncio.Event()
+    resp = await workflows.stream_workflow_session(
+        WORKFLOW,
+        sess.session_id,
+        _stream_request(db, shutdown=shutdown),
+        OWNER,
+        cast(Any, db),
+        _services(OWNER),
+        store,
+    )
+    assert resp.media_type == "text/event-stream"
+    assert db.closed_count == 1
+    it = aiter(resp.body_iterator)
+    try:
+        initial = await _next_frames(it, 1)
+        assert initial[0][0] is None
+        assert initial[0][1] == "state"
+        assert initial[0][2]["step_count"] == 0
+        assert "se_key_prefix" not in initial[0][2]
+
+        await _write_batch(store, db, run, sess, 2, 1, 2, total_tokens=42)
+        live = await _next_frames(it, 3)
+        assert [f[1] for f in live] == ["step", "step", "state"]
+        assert [f[0] for f in live] == ["1", "2", None]
+        assert [f[2]["step_id"] for f in live[:2]] == [1, 2]
+        assert live[2][2]["step_count"] == 2
+        assert live[2][2]["total_tokens"] == 42
+    finally:
+        shutdown.set()
+        await _drain_closed(it)
+
+    # Reconnect after step 1: only step 2 arrives, with no duplicate step 1.
+    shutdown2 = asyncio.Event()
+    resp2 = await workflows.stream_workflow_session(
+        WORKFLOW,
+        sess.session_id,
+        _stream_request(db, last_event_id="1", shutdown=shutdown2),
+        OWNER,
+        cast(Any, db),
+        _services(OWNER),
+        store,
+    )
+    it2 = aiter(resp2.body_iterator)
+    try:
+        got = await _next_frames(it2, 2)
+        assert [f[1] for f in got] == ["step", "state"]
+        assert got[0][0] == "2" and got[0][2]["step_id"] == 2
+    finally:
+        shutdown2.set()
+        await _drain_closed(it2)
+
+    assert store.closed is False
+
+
+async def test_stream_catches_up_past_batch_page_limit_without_a_wake(
+    tmp_path: Path,
+) -> None:
+    """More batches than one page stream before waiting, reauthorizing per page."""
+    total = live_relay.MAX_BATCHES_PER_READ + 3
+    db = _FakeWorkflowDb()
+    store = _SpyStore(tmp_path)
+    run = _make_run(UUID(int=101))
+    sess = _make_session(UUID(int=11), run.run_id)
+    db.runs[run.run_id] = run
+    db.sessions[sess.session_id] = sess
+    for idx in range(1, total + 1):
+        await _write_batch(store, db, run, sess, idx, idx, notify=False)
+
+    shutdown = asyncio.Event()
+    resp = await workflows.stream_workflow_session(
+        WORKFLOW,
+        sess.session_id,
+        _stream_request(db, shutdown=shutdown),
+        OWNER,
+        cast(Any, db),
+        _services(OWNER),
+        store,
+    )
+    it = aiter(resp.body_iterator)
+    try:
+        frames = await _next_frames(it, total + 1)
+    finally:
+        shutdown.set()
+        await _drain_closed(it)
+
+    step_frames = [f for f in frames if f[1] == "step"]
+    state_frames = [f for f in frames if f[1] == "state"]
+    assert [f[2]["step_id"] for f in step_frames] == list(range(1, total + 1))
+    assert len(state_frames) == 1
+    # 67 batches / 64 per page = at least 2 reads, each reauthorizing before yielding.
+    assert db.read_session_calls >= 2
+
+
+async def test_stream_reauthorizes_between_catch_up_pages(tmp_path: Path) -> None:
+    """Losing access after page 1 stops page 2 from streaming."""
+    total = live_relay.MAX_BATCHES_PER_READ + 2
+    db = _FakeWorkflowDb(readers={OWNER.user_id, SHAREE.user_id})
+    store = _SpyStore(tmp_path)
+    run = _make_run(UUID(int=109))
+    sess = _make_session(UUID(int=19), run.run_id)
+    db.runs[run.run_id] = run
+    db.sessions[sess.session_id] = sess
+    for idx in range(1, total + 1):
+        await _write_batch(store, db, run, sess, idx, idx, notify=False)
+
+    resp = await workflows.stream_workflow_session(
+        WORKFLOW,
+        sess.session_id,
+        _stream_request(db),
+        SHAREE,
+        cast(Any, db),
+        _services(SHAREE),
+        store,
+    )
+    it = aiter(resp.body_iterator)
+    page1 = await _next_frames(it, live_relay.MAX_BATCHES_PER_READ + 1)
+    assert [f[2]["step_id"] for f in page1 if f[1] == "step"] == list(
+        range(1, live_relay.MAX_BATCHES_PER_READ + 1)
+    )
+    db.readers.discard(SHAREE.user_id)
+    assert await _drain_closed(it) == []
+
+
+async def test_stream_catches_up_past_read_byte_budget_without_a_wake(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Stored batches crossing MAX_READ_BYTES all stream without waiting for a wake."""
+    monkeypatch.setattr(live_relay, "MAX_READ_BYTES", 10)
+    db = _FakeWorkflowDb()
+    store = _SpyStore(tmp_path)
+    run = _make_run(UUID(int=102))
+    sess = _make_session(UUID(int=12), run.run_id)
+    db.runs[run.run_id] = run
+    db.sessions[sess.session_id] = sess
+    for idx in range(1, 4):
+        await _write_batch(store, db, run, sess, idx, idx, text="x" * 64, notify=False)
+
+    shutdown = asyncio.Event()
+    resp = await workflows.stream_workflow_session(
+        WORKFLOW,
+        sess.session_id,
+        _stream_request(db, shutdown=shutdown),
+        OWNER,
+        cast(Any, db),
+        _services(OWNER),
+        store,
+    )
+    it = aiter(resp.body_iterator)
+    try:
+        frames = await _next_frames(it, 4)
+    finally:
+        shutdown.set()
+        await _drain_closed(it)
+
+    assert [f[2]["step_id"] for f in frames if f[1] == "step"] == [1, 2, 3]
+    assert db.read_session_calls >= 3
+
+
+async def test_stream_does_not_spin_on_stalled_unreadable_batch(
+    tmp_path: Path,
+) -> None:
+    """An unreadable batch waits for a wake instead of spinning the catch-up loop."""
+    db = _FakeWorkflowDb()
+    store = _SpyStore(tmp_path)
+    run = _make_run(UUID(int=103))
+    sess = _make_session(UUID(int=13), run.run_id)
+    db.runs[run.run_id] = run
+    db.sessions[sess.session_id] = sess
+    await _write_batch(store, db, run, sess, 1, 1, notify=False)
+    corrupt_name = workflow_batch_name(
+        db.owner_id, run.workflow_id, run.lane, run.folder, sess.session_id, 2
+    )
+    assert await store.write_new(corrupt_name, b"{not json")
+
+    shutdown = asyncio.Event()
+    resp = await workflows.stream_workflow_session(
+        WORKFLOW,
+        sess.session_id,
+        _stream_request(db, shutdown=shutdown),
+        OWNER,
+        cast(Any, db),
+        _services(OWNER),
+        store,
+    )
+    it = aiter(resp.body_iterator)
+    try:
+        frames = await _next_frames(it, 2)
+        assert [f[1] for f in frames] == ["step", "state"]
+        # Advance the generator into its wake wait, then verify no spin happens.
+        pending = asyncio.create_task(anext(it))
+        for _ in range(10):
+            await asyncio.sleep(0)
+        assert not pending.done()
+        calls_while_waiting = db.read_session_calls
+        for _ in range(10):
+            await asyncio.sleep(0)
+        assert db.read_session_calls == calls_while_waiting
+        shutdown.set()
+        with pytest.raises(StopAsyncIteration):
+            await asyncio.wait_for(pending, timeout=1.0)
+    finally:
+        shutdown.set()
+
+
+async def test_stream_stays_open_after_session_end_and_streams_late_batch(
+    tmp_path: Path,
+) -> None:
+    """Ending a session emits updated state and keeps streaming late batches."""
+    db = _FakeWorkflowDb()
+    store = _SpyStore(tmp_path)
+    run = _make_run(UUID(int=104))
+    sess = _make_session(UUID(int=14), run.run_id)
+    db.runs[run.run_id] = run
+    db.sessions[sess.session_id] = sess
+    await _write_batch(store, db, run, sess, 1, 1, notify=False)
+
+    shutdown = asyncio.Event()
+    resp = await workflows.stream_workflow_session(
+        WORKFLOW,
+        sess.session_id,
+        _stream_request(db, shutdown=shutdown),
+        OWNER,
+        cast(Any, db),
+        _services(OWNER),
+        store,
+    )
+    it = aiter(resp.body_iterator)
+    try:
+        initial = await _next_frames(it, 2)
+        assert initial[1][2]["ended_at"] is None
+
+        sess.ended_at = T0 + timedelta(seconds=30)
+        worker_wakes.receive(
+            None, 0, "ge_live_changes", f"trace_session:{sess.session_id}"
+        )
+        ended = await _next_frames(it, 1)
+        assert ended[0][1] == "state" and ended[0][2]["ended_at"] is not None
+
+        await _write_batch(store, db, run, sess, 2, 2)
+        late = await _next_frames(it, 2)
+        assert late[0][1] == "step" and late[0][2]["step_id"] == 2
+        assert late[1][1] == "state" and late[1][2]["step_count"] == 2
+    finally:
+        shutdown.set()
+        await _drain_closed(it)
+
+
+async def test_stream_closes_on_share_revocation_without_emitting_new_steps(
+    tmp_path: Path,
+) -> None:
+    """Unsharing wakes on `trace_folder:<id>` and closes without new steps."""
+    db = _FakeWorkflowDb(readers={OWNER.user_id, SHAREE.user_id})
+    store = _SpyStore(tmp_path)
+    run = _make_run(UUID(int=105))
+    sess = _make_session(UUID(int=15), run.run_id)
+    db.runs[run.run_id] = run
+    db.sessions[sess.session_id] = sess
+    await _write_batch(store, db, run, sess, 1, 1, notify=False)
+
+    resp = await workflows.stream_workflow_session(
+        WORKFLOW,
+        sess.session_id,
+        _stream_request(db),
+        SHAREE,
+        cast(Any, db),
+        _services(SHAREE),
+        store,
+    )
+    it = aiter(resp.body_iterator)
+    await _next_frames(it, 2)
+
+    # Park the generator in its wait, then revoke share and write batch 2.
+    waiting = asyncio.create_task(_drain_closed(it))
+    await asyncio.sleep(0)
+    await _write_batch(store, db, run, sess, 2, 2, notify=False)
+    db.readers.discard(SHAREE.user_id)
+    worker_wakes.receive(None, 0, "ge_live_changes", f"trace_folder:{WORKFLOW}")
+    assert await waiting == []
+
+
+async def test_stream_closes_on_oidc_user_hint_revocation(tmp_path: Path) -> None:
+    """On OIDC, a `user:` hint refreshing to inactive closes the stream immediately."""
+    db = _FakeWorkflowDb(readers={OWNER.user_id, SHAREE.user_id})
+    store = _SpyStore(tmp_path)
+    run = _make_run(UUID(int=106))
+    sess = _make_session(UUID(int=16), run.run_id)
+    db.runs[run.run_id] = run
+    db.sessions[sess.session_id] = sess
+    active_user: list[Principal | None] = [SHAREE]
+
+    async def lookup(_uid: str) -> Principal | None:
+        """Return the current OIDC account state."""
+        return active_user[0]
+
+    resp = await workflows.stream_workflow_session(
+        WORKFLOW,
+        sess.session_id,
+        _stream_request(db),
+        SHAREE,
+        cast(Any, db),
+        _services(SHAREE, backend=IdentityBackend.OIDC, principal_for=lookup),
+        store,
+    )
+    it = aiter(resp.body_iterator)
+    await _next_frames(it, 1)
+
+    waiting = asyncio.create_task(_drain_closed(it))
+    await asyncio.sleep(0)
+    active_user[0] = None
+    command_wakes.receive(None, 0, "ge_task_qa_commands", f"user:{SHAREE.user_id}")
+    assert await waiting == []
+
+
+async def test_stream_listener_disconnect_closes_and_refuses_new_connections(
+    tmp_path: Path,
+) -> None:
+    """A disconnected listener refuses new streams with 503 and closes open ones."""
+    db = _FakeWorkflowDb()
+    store = _SpyStore(tmp_path)
+    run = _make_run(UUID(int=107))
+    sess = _make_session(UUID(int=17), run.run_id)
+    db.runs[run.run_id] = run
+    db.sessions[sess.session_id] = sess
+    listener = SimpleNamespace(connected=False)
+
+    with pytest.raises(HTTPException) as exc:
+        await workflows.stream_workflow_session(
+            WORKFLOW,
+            sess.session_id,
+            _stream_request(db, listener=listener),
+            OWNER,
+            cast(Any, db),
+            _services(OWNER),
+            store,
+        )
+    assert exc.value.status_code == 503
+
+    listener.connected = True
+    resp = await workflows.stream_workflow_session(
+        WORKFLOW,
+        sess.session_id,
+        _stream_request(db, listener=listener),
+        OWNER,
+        cast(Any, db),
+        _services(OWNER),
+        store,
+    )
+    it = aiter(resp.body_iterator)
+    await _next_frames(it, 1)
+    waiting = asyncio.create_task(_drain_closed(it))
+    await asyncio.sleep(0)
+    listener.connected = False
+    worker_wakes.disconnect()
+    assert await waiting == []
+
+
+async def test_stream_enforces_monotonic_cursor_and_ignores_malformed_last_event_id(
+    tmp_path: Path,
+) -> None:
+    """Malformed Last-Event-ID starts at 0; higher cursor suppresses lower steps."""
+    db = _FakeWorkflowDb()
+    store = _SpyStore(tmp_path)
+    run = _make_run(UUID(int=108))
+    sess = _make_session(UUID(int=18), run.run_id)
+    db.runs[run.run_id] = run
+    db.sessions[sess.session_id] = sess
+    await _write_batch(store, db, run, sess, 1, notify=False)
+
+    # Bogus Last-Event-ID 5 before batch 2 triggers reader.restarted on step 1;
+    # monotonic cursor must still suppress steps <= 5.
+    shutdown = asyncio.Event()
+    resp = await workflows.stream_workflow_session(
+        WORKFLOW,
+        sess.session_id,
+        _stream_request(db, last_event_id="5", shutdown=shutdown),
+        OWNER,
+        cast(Any, db),
+        _services(OWNER),
+        store,
+    )
+    it = aiter(resp.body_iterator)
+    try:
+        await _next_frames(it, 1)
+        await _write_batch(store, db, run, sess, 2, 1, 2, 3, 4, 5, 6)
+        got = await _next_frames(it, 2)
+        assert [f[1] for f in got] == ["step", "state"]
+        assert got[0][0] == "6" and got[0][2]["step_id"] == 6
+    finally:
+        shutdown.set()
+        await _drain_closed(it)
+
+    shutdown2 = asyncio.Event()
+    resp2 = await workflows.stream_workflow_session(
+        WORKFLOW,
+        sess.session_id,
+        _stream_request(db, last_event_id="not-an-int", shutdown=shutdown2),
+        OWNER,
+        cast(Any, db),
+        _services(OWNER),
+        store,
+    )
+    it2 = aiter(resp2.body_iterator)
+    try:
+        got2 = await _next_frames(it2, 7)
+        assert [f[2]["step_id"] for f in got2 if f[1] == "step"] == [1, 2, 3, 4, 5, 6]
+    finally:
+        shutdown2.set()
+        await _drain_closed(it2)
+
+
+async def test_list_runs_orders_newest_first_paginates_filters_lane_and_sums_counts(
+    tmp_path: Path,
+) -> None:
+    """`GET /workflows/{id}/runs` orders `(started_at DESC, run_id ASC)` and sums."""
+    db = _FakeWorkflowDb(readers={OWNER.user_id, SHAREE.user_id})
+    store = _SpyStore(tmp_path)
+    # Two runs share the newest timestamp to verify `run_id ASC` tie-breaking.
+    r_tie_a = _make_run(
+        UUID(int=201), lane="mac", name="tie-a", started_at=T0 + timedelta(minutes=5)
+    )
+    r_tie_b = _make_run(
+        UUID(int=202), lane="mac", name="tie-b", started_at=T0 + timedelta(minutes=5)
+    )
+    r_old = _make_run(
+        UUID(int=203),
+        lane="mac",
+        name="old",
+        started_at=T0,
+        source_url="https://example.com/pr/1",
+    )
+    r_other_lane = _make_run(
+        UUID(int=204),
+        lane="linux",
+        name="linux-run",
+        started_at=T0 + timedelta(minutes=10),
+    )
+    for run in (r_tie_a, r_tie_b, r_old, r_other_lane):
+        db.runs[run.run_id] = run
+    db.sessions[UUID(int=301)] = _make_session(
+        UUID(int=301), r_tie_a.run_id, step_count=4, total_tokens=100
+    )
+    db.sessions[UUID(int=302)] = _make_session(
+        UUID(int=302),
+        r_tie_a.run_id,
+        cli_session_id="cli-2",
+        step_count=6,
+        total_tokens=250,
+    )
+    db.sessions[UUID(int=303)] = _make_session(
+        UUID(int=303), r_tie_b.run_id, step_count=2, total_tokens=None
+    )
+
+    app = _build_app(db, store, principal=SHAREE)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://api"
+    ) as client:
+        page1 = await client.get(f"/workflows/{WORKFLOW}/runs?lane=mac&limit=2")
+        assert page1.status_code == 200
+        runs1 = page1.json()["runs"]
+        assert [r["run_id"] for r in runs1] == [
+            str(r_tie_a.run_id),
+            str(r_tie_b.run_id),
+        ]
+        assert (
+            runs1[0]["session_count"],
+            runs1[0]["step_count"],
+            runs1[0]["total_tokens"],
+        ) == (2, 10, 350)
+        assert (
+            runs1[1]["session_count"],
+            runs1[1]["step_count"],
+            runs1[1]["total_tokens"],
+        ) == (1, 2, None)
+
+        page2 = await client.get(
+            f"/workflows/{WORKFLOW}/runs?lane=mac&limit=2&before={r_tie_a.run_id}"
+        )
+        assert page2.status_code == 200
+        runs2 = page2.json()["runs"]
+        assert [r["run_id"] for r in runs2] == [str(r_tie_b.run_id), str(r_old.run_id)]
+        assert (
+            runs2[1]["session_count"],
+            runs2[1]["step_count"],
+            runs2[1]["total_tokens"],
+            runs2[1]["source_url"],
+        ) == (0, 0, None, "https://example.com/pr/1")
+
+        unknown_before = await client.get(
+            f"/workflows/{WORKFLOW}/runs?before={UUID(int=999)}"
+        )
+        assert unknown_before.status_code == 200
+        assert unknown_before.json() == {"runs": []}
+
+
+async def test_get_run_orders_sessions_oldest_first_resolves_parent_no_key_prefix(
+    tmp_path: Path,
+) -> None:
+    """`GET /workflows/{id}/runs/{run_id}` resolves parent and omits key prefix."""
+    db = _FakeWorkflowDb()
+    store = _SpyStore(tmp_path)
+    run = _make_run(UUID(int=400), lane="mac", name="team-run")
+    db.runs[run.run_id] = run
+    # Child arrives before parent; orphan parent never arrives; self-parent ignored.
+    child = _make_session(
+        UUID(int=401),
+        run.run_id,
+        cli="claude-code",
+        cli_session_id="sub-1",
+        parent_cli_session_id="lead-1",
+        step_count=3,
+        total_tokens=120,
+        estimated_cost_usd=0.02,
+        model_name="claude-opus-5-6",
+        started_at=T0,
+    )
+    lead = _make_session(
+        UUID(int=402),
+        run.run_id,
+        cli="claude-code",
+        cli_session_id="lead-1",
+        parent_cli_session_id=None,
+        step_count=5,
+        total_tokens=300,
+        started_at=T0 + timedelta(seconds=5),
+    )
+    orphan = _make_session(
+        UUID(int=403),
+        run.run_id,
+        cli="codex",
+        cli_session_id="sub-2",
+        parent_cli_session_id="lead-1",
+        step_count=1,
+        started_at=T0 + timedelta(seconds=10),
+    )
+    self_parent = _make_session(
+        UUID(int=404),
+        run.run_id,
+        cli="claude-code",
+        cli_session_id="loop-1",
+        parent_cli_session_id="loop-1",
+        step_count=0,
+        started_at=T0 + timedelta(seconds=15),
+    )
+    for one in (lead, orphan, child, self_parent):
+        db.sessions[one.session_id] = one
+
+    app = _build_app(db, store)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://api"
+    ) as client:
+        resp = await client.get(f"/workflows/{WORKFLOW}/runs/{run.run_id}")
+        assert resp.status_code == 200
+        body = resp.json()
+
+    assert (body["session_count"], body["step_count"], body["total_tokens"]) == (
+        4,
+        9,
+        420,
+    )
+    sessions = body["sessions"]
+    assert [s["session_id"] for s in sessions] == [
+        str(child.session_id),
+        str(lead.session_id),
+        str(orphan.session_id),
+        str(self_parent.session_id),
+    ]
+    assert sessions[0]["parent_session_id"] == str(lead.session_id)
+    assert sessions[0]["parent_cli_session_id"] == "lead-1"
+    assert sessions[1]["parent_session_id"] is None
+    # Same cli_session_id in a different CLI does not resolve as parent.
+    assert sessions[2]["parent_session_id"] is None
+    assert sessions[2]["parent_cli_session_id"] == "lead-1"
+    assert sessions[3]["parent_session_id"] is None
+    for s in sessions:
+        assert "se_key_prefix" not in s
+
+
+async def test_reads_and_stream_return_404_for_stranger_or_wrong_workflow(
+    tmp_path: Path,
+) -> None:
+    """An unshared second account and wrong workflow ids get 404 on every read route."""
+    db = _FakeWorkflowDb()
+    store = _SpyStore(tmp_path)
+    run = _make_run(UUID(int=500))
+    sess = _make_session(UUID(int=501), run.run_id)
+    db.runs[run.run_id] = run
+    db.sessions[sess.session_id] = sess
+
+    stranger_app = _build_app(db, store, principal=STRANGER)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=stranger_app), base_url="http://api"
+    ) as client:
+        assert (await client.get(f"/workflows/{WORKFLOW}/runs")).status_code == 404
+        assert (
+            await client.get(f"/workflows/{WORKFLOW}/runs/{run.run_id}")
+        ).status_code == 404
+        assert (
+            await client.get(f"/workflows/{WORKFLOW}/sessions/{sess.session_id}/stream")
+        ).status_code == 404
+
+    owner_app = _build_app(db, store, principal=OWNER)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=owner_app), base_url="http://api"
+    ) as client:
+        assert (
+            await client.get(f"/workflows/{OTHER_WORKFLOW}/runs")
+        ).status_code == 404
+        assert (
+            await client.get(f"/workflows/{WORKFLOW}/runs/{UUID(int=999)}")
+        ).status_code == 404
+        assert (
+            await client.get(f"/workflows/{WORKFLOW}/sessions/{UUID(int=999)}/stream")
+        ).status_code == 404
+
+
+async def test_read_workflow_session_resolves_parent_session_id() -> None:
+    """Stream `state` resolves `parent_session_id` once the parent session exists."""
+    db = _FakeWorkflowDb()
+    run = _make_run(UUID(int=600))
+    child = _make_session(
+        UUID(int=601),
+        run.run_id,
+        cli="claude-code",
+        cli_session_id="sub-1",
+        parent_cli_session_id="lead-1",
+    )
+    db.runs[run.run_id] = run
+    db.sessions[child.session_id] = child
+
+    before = await trace_reads.read_workflow_session(
+        cast(Any, db), OWNER, WORKFLOW, child.session_id
+    )
+    assert before is not None and before.parent_session_id is None
+
+    lead = _make_session(
+        UUID(int=602), run.run_id, cli="claude-code", cli_session_id="lead-1"
+    )
+    db.sessions[lead.session_id] = lead
+    after = await trace_reads.read_workflow_session(
+        cast(Any, db), OWNER, WORKFLOW, child.session_id
+    )
+    assert after is not None and after.parent_session_id == lead.session_id
