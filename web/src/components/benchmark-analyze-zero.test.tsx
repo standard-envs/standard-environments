@@ -166,6 +166,28 @@ it("never asks for an unnamed page on Refresh during the first Standard summary"
   expect(pageReads()[0][0]).toContain(`group_id=${full.group_id}`);
 });
 
+it.each(["empty", "populated"])("reads the Standard summary once on Refresh over a split page (%s list)", async mode => {
+  const {summary, evidence, full} = holdIncompletePage();
+  mount("custom");
+  await waitFor(() => expect(summaryReads()).toBe(1));
+  await act(async () => summary.resolve(mode === "empty" ? {...groupsSummary, groups: []} : groupsSummary));
+  if (mode === "empty") {
+    await screen.findByText(/No run group yet/);
+    expect(pageReads()).toHaveLength(0);
+  } else {
+    await act(async () => evidence.resolve(full));
+    await waitFor(() => expect(JSON.parse(localStorage.getItem(qaKey)!)).toMatchObject(firstSelection));
+    expect(pageReads()).toHaveLength(1);
+  }
+  const renamed = {...groupsSummary, groups: [{...groupsSummary.groups[0], name: "Renamed group"}]};
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async path => path.endsWith("/leaderboard/groups/summary") ? renamed : full);
+  fireEvent.click(screen.getByRole("button", {name: "Refresh"}));
+  await screen.findByRole("option", {name: "Renamed group"});
+  await waitFor(() => expect(pageReads()).toHaveLength(mode === "empty" ? 1 : 2));
+  expect(pageReads().at(-1)?.[0]).toContain(`group_id=${full.group_id}`);
+  expect(summaryReads()).toBe(2);
+});
+
 it("keeps a restored run URL and waits for evidence after leaving early Metrics for SE Analyze", async () => {
   const run = `${LOW_ROW}/run:${groupPage.items[1].evidence[0].group_id}`;
   const {summary, evidence, full} = holdIncompletePage(`&compare=${encodeURIComponent(run)}`);

@@ -308,7 +308,8 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   // Review finding (Zero's page shows over a refused key) shown invalid: a REST answer for any page
   // of the scope lifts its refusal, and REST does not re-read a key while Zero has its page.
   // Refresh calls refetch even on a disabled query. Until the catalog names a split page, refresh the catalog.
-  const query = summaryRefused || (needsFullPage && effectiveGroupId === null) ? hiddenResult<BenchmarkLeaderboardPage>(summaryRead)
+  const unnamedSplit = needsFullPage && effectiveGroupId === null;
+  const query = summaryRefused || unnamedSplit ? hiddenResult<BenchmarkLeaderboardPage>(summaryRead)
     : pageReadResult(maskRefusedQueryResult(queryClient, restKey, restQuery), needsFullPage ? undefined : live.page, freshAfter, live.updatedAt, pageRefused);
   const metricsPage = query.isPending && !summaryRefused && !pageRefused ? split : undefined;
   // A first answer is the page itself arriving, not a change to it.
@@ -320,6 +321,8 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   };
   /** Read the group list for a Refresh whose page read will not: a stored row keeps its stamp, a dataset's Refresh reads no page, and a first or failed page answer marks no change. */
   const refreshList = async () => {
+    // On an unnamed split, the custom Analyze page refresh already asks for the summary.
+    if (ownerKind === "custom" && unnamedSplit) return;
     if (live.updatedAt === undefined && ownerKind !== "dataset" && rest.seen && (await restQuery.refetch({ cancelRefetch: false })).isSuccess) return;
     await summaryRead.refetch();
   };

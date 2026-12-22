@@ -100,3 +100,21 @@
   kind: reread
   status: pass
   method: "Compared the Standard Metrics selection and guide paragraph with the draft writer, Task QA page offset, key, completeness checks and preview body on 6d640d2e2 plus edits. Other sections were not rechecked."
+- note: "okf/adrs/adr-0049-leaderboard-first-read.md"
+  by: "codex/sta-1229-standard-metrics"
+  at: "2026-12-22T09:12:08.588239Z"
+  kind: reread
+  status: pass
+  method: "Checked the Standard Refresh sentences against the Analyze click handler, hiddenResult and the comparison hook on 7b68e33cd with edits. Compared the unnamed split, named page, dataset and refusal paths. Other sections were not reverified."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-1229-standard-metrics"
+  at: "2026-12-22T09:12:08.588239Z"
+  kind: reread
+  status: pass
+  method: "Checked the Standard Refresh sentences against the Analyze click handler, hiddenResult and the comparison hook on 7b68e33cd with edits. Compared the unnamed split, named page, dataset and refusal paths. Other sections were not reverified."
+- note: "okf/adrs/adr-0081-benchmark-group-notice-readers.md"
+  by: "codex/sta-1229-standard-metrics"
+  at: "2026-12-22T09:12:11.379263Z"
+  kind: reread
+  status: pass
+  method: "Checked the custom Standard group subscription and dataset distinction against the two summary subjects and first-read wait in leaderboard-group-bar.tsx on 7b68e33cd with edits. Did not verify server admission, delivery or timings."
