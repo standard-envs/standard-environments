@@ -852,7 +852,9 @@ def test_extension_spawns_hook_in_ctx_cwd_and_skips_missing_cwd(
     project_a.mkdir()
     project_b.mkdir()
     missing = tmp_path / "gone"
-    log_file = tmp_path / "spawned.jsonl"
+    log_dir = tmp_path / "logs"
+    log_dir.mkdir()
+    log_file = log_dir / "spawned.jsonl"
     stub = tmp_path / "stub.mjs"
     stub.write_text(
         "import { appendFileSync, readFileSync } from 'node:fs';\n"
@@ -869,7 +871,10 @@ def test_extension_spawns_hook_in_ctx_cwd_and_skips_missing_cwd(
     ext.write_text(content)
     driver = tmp_path / "driver.mjs"
     b_json = json.dumps(str(project_b))
+    log_dir_json = json.dumps(str(log_dir))
+    log_json = json.dumps(str(log_file))
     driver.write_text(
+        "import { existsSync, readFileSync, watch } from 'node:fs';\n"
         f"import ext from {json.dumps(ext.as_uri())};\n"
         "const handlers = {};\n"
         "ext({ on(name, fn) { handlers[name] = fn; } });\n"
@@ -877,11 +882,23 @@ def test_extension_spawns_hook_in_ctx_cwd_and_skips_missing_cwd(
         f"  getSessionFile: () => {json.dumps(str(project_b / 's.jsonl'))},\n"
         f"  getSessionId: () => {json.dumps(SESSION)},\n"
         "} });\n"
+        f"const logFile = {log_json};\n"
+        "const done = () => existsSync(logFile)\n"
+        "  && readFileSync(logFile, 'utf8').trim().split('\\n').filter(Boolean)"
+        ".length >= 3;\n"
+        "const watcher = watch("
+        f"{log_dir_json}, () => {{ if (done()) finish(0); }});\n"
+        "const timer = setTimeout(() => finish(1), 10000);\n"
+        "function finish(code) {\n"
+        "  clearTimeout(timer);\n"
+        "  watcher.close();\n"
+        "  process.exit(code);\n"
+        "}\n"
+        f"handlers.turn_end({{}}, makeCtx({json.dumps(str(missing))}));\n"
         f"handlers.session_start({{ reason: 'resume' }}, makeCtx({b_json}));\n"
         f"handlers.turn_end({{}}, makeCtx({b_json}));\n"
         f"handlers.session_shutdown({{ reason: 'quit' }}, makeCtx({b_json}));\n"
-        f"handlers.turn_end({{}}, makeCtx({json.dumps(str(missing))}));\n"
-        "await new Promise((r) => setTimeout(r, 300));\n"
+        "if (done()) finish(0);\n"
     )
     run = subprocess.run(
         ["node", str(driver)], cwd=project_a, capture_output=True, text=True, check=True
