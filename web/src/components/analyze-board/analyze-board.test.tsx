@@ -678,6 +678,19 @@ it("keeps a single selectable first-token configuration measure beside a flat pe
   expect(card.getByRole("img")).toHaveAttribute("data-values", "1400");
 });
 
+it("offers no first-token percentile recorded on under half of a run group's scored tasks, and lists it with its count", async () => {
+  const board = firstTokenBoard(), one = board.cells.find((c) => c.key === "ttft_p50_ms");
+  serve({ board: { ...board, cells: board.cells.filter((c) => c.key !== "ttft_p50_ms" || c === one),
+    configs: board.configs.map((r) => r.key === "ttft_p50_ms" ? { ...r, n: 1, attempts: 1 } : r) } });
+  mount([]);
+  await screen.findByRole("region", { name: "Time and speed" });
+  const card = configurationCard();
+  expect(card.queryByRole("button", { name: "Time to first token, p50" })).toBeNull();
+  expect(card.getByRole("img")).toHaveAttribute("data-values", "1400");
+  fireEvent.click(card.getByText(/recorded on under half of the tasks/));
+  expect(card.getByText(/Time to first token, p50 \(1 of 3 tasks\)/)).toBeVisible();
+});
+
 it("omits the first-token configuration card when only the registry names the measures", async () => {
   serve({ board: { ...stored, metrics: [...stored.metrics, tokenMetric(50), tokenMetric(90)] } });
   mount([]);
