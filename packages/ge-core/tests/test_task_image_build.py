@@ -993,7 +993,7 @@ async def test_offline_runs_keep_approved_registry_fetches_separate(
     monkeypatch.setattr(builder, "command", command)
     try:
         assert builder.network.policy.mode == "allowlist"
-        assert "registry-1.docker.io" in builder.network.policy.allowed_hosts
+        assert {"registry-1.docker.io"} <= set(builder.network.policy.allowed_hosts)
         assert "pypi.org" not in builder.network.policy.allowed_hosts
         await builder.build(10)
         builds = [call for call in calls if call[:2] == ("buildx", "build")]
@@ -1109,7 +1109,7 @@ async def test_declared_allowlist_keeps_existing_run_proxy(tmp_path, monkeypatch
         build = next(call for call in calls if call[:2] == ("buildx", "build"))
         assert "--network" not in build
         assert any(value.startswith("HTTP_PROXY=http://") for value in build)
-        assert "dl-cdn.alpinelinux.org" in builder.network.policy.allowed_hosts
+        assert {"dl-cdn.alpinelinux.org"} <= set(builder.network.policy.allowed_hosts)
     finally:
         await builder.close()
 

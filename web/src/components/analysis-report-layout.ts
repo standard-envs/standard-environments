@@ -153,9 +153,16 @@ export function matchUnitCsvRows(csvText: string | undefined, unit: TaskUnit): {
   return { matched, total: rows.length };
 }
 
-/** Markdown with HTML comments removed: the shared renderer shows raw HTML as text. */
+/** Markdown with HTML comments removed: the shared renderer shows raw HTML as text.
+ * It repeats because removing one comment can join the two halves of another. */
 export function withoutComments(text: string): string {
-  return text.replace(/<!--[\s\S]*?-->\s*/g, "");
+  let cleaned = text;
+  let before: string;
+  do {
+    before = cleaned;
+    cleaned = before.replace(/<!--[\s\S]*?-->\s*/g, "");
+  } while (cleaned !== before);
+  return cleaned;
 }
 
 /** Split a trailing typed-fields JSON code fence from report prose so it can collapse. */

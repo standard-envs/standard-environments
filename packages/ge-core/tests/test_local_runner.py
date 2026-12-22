@@ -133,8 +133,8 @@ def test_source_harness_setup_and_inference_have_distinct_allowlists(tmp_path):
         None,
         verifier_mode=VerifierEnvironmentMode.SHARED,
     )
-    assert "registry.npmjs.org" in plan.agent_env_baseline.allowed_hosts
-    assert "chatgpt.com" in plan.agent_phase.allowed_hosts
+    assert {"registry.npmjs.org"} <= set(plan.agent_env_baseline.allowed_hosts)
+    assert {"chatgpt.com"} <= set(plan.agent_phase.allowed_hosts)
     assert "registry.npmjs.org" not in plan.agent_phase.allowed_hosts
     assert plan.verifier_phase.network_mode.value == "no-network"
     assert not plan.verifier_phase.allowed_hosts

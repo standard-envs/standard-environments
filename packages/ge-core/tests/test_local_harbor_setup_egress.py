@@ -14,7 +14,7 @@ from ge_core.harbor.harness_hosts import REVIEWED_HOSTS
 def test_codex_setup_admits_debian_srv_target_only_during_install():
     """APT's Debian CDN resolver target belongs to setup, outside inference hosts."""
     reviewed = REVIEWED_HOSTS["codex"]
-    assert "debian.map.fastlydns.net" in reviewed.setup
+    assert {"debian.map.fastlydns.net"} <= set(reviewed.setup)
     assert "debian.map.fastlydns.net" not in reviewed.inference
 
 

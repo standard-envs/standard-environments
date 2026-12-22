@@ -43,14 +43,33 @@ async def test_local_store_lists_names_under_a_prefix_sorted(tmp_path: Path) -> 
     assert isinstance(store, NamedObjectStore)
 
 
-async def test_local_store_refuses_an_escaping_prefix(tmp_path: Path) -> None:
-    store = LocalNamedObjectStore(tmp_path)
-    try:
-        [name async for name in store.names("../")]
-    except ValueError as exc:
-        assert "unsafe object name" in str(exc)
-    else:
-        raise AssertionError("an escaping prefix must be refused")
+@pytest.mark.parametrize(
+    "name", ["../", "../bucket-2/a", "a/../b", "/etc/hosts", "{root}-2/a"]
+)
+async def test_local_store_refuses_an_escaping_name(tmp_path: Path, name: str) -> None:
+    """A name that climbs or lands outside the root is refused and no file is written.
+    The last case is a sibling folder whose path begins with the root's own path."""
+    store = LocalNamedObjectStore(tmp_path / "bucket")
+    name = name.format(root=tmp_path / "bucket")
+
+    with pytest.raises(ValueError, match="unsafe object name"):
+        [found async for found in store.names(name)]
+    with pytest.raises(ValueError, match="unsafe object name"):
+        await store.write(name, b"x")
+    assert [file for file in tmp_path.rglob("*") if file.is_file()] == []
+
+
+async def test_a_local_store_on_a_relative_root_lists_what_it_wrote(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A root relative to the working folder, `..` included, still holds its names."""
+    (tmp_path / "app").mkdir()
+    monkeypatch.chdir(tmp_path / "app")
+    store = LocalNamedObjectStore(Path("../data"))
+    await store.write("a/1", b"x")
+
+    assert [name async for name in store.names("")] == ["a/1"]
+    assert (tmp_path / "data" / "a" / "1").read_bytes() == b"x"
 
 
 class _FakeBlob:

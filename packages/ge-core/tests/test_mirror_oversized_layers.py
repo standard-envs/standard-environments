@@ -74,7 +74,7 @@ async def test_an_oversized_layer_on_any_platform_moves_the_base_upstream(
     try:
         await builder.unmirror_oversized()
         assert builder.registry_images == {"alpine:3.22": BASE}
-        assert "registry-1.docker.io" in builder.network.policy.allowed_hosts
+        assert {"registry-1.docker.io"} <= set(builder.network.policy.allowed_hosts)
         events = [
             json.loads(line) for line in builder.evidence.read_text().splitlines()
         ]

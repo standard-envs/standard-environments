@@ -165,6 +165,7 @@ def test_two_fakes_naming_one_host_cannot_be_served_together(tmp_path):
 def _wire(world, request: bytes) -> bytes:
     """Everything the server sends back for bytes written straight onto one TLS connection."""
     trusted = ssl.create_default_context(cafile=str(world.authority))
+    trusted.minimum_version = ssl.TLSVersion.TLSv1_2
     plain = socket.create_connection(("127.0.0.1", world.server.server_port), timeout=10)
     with trusted.wrap_socket(plain, server_hostname="echo.example") as secure:
         secure.sendall(request)

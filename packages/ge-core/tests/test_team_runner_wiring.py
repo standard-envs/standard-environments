@@ -201,7 +201,7 @@ def test_local_runner_keeps_mixed_job_on_default_environment(tmp_path: Path) -> 
     assert rendered["environment"].get("import_path") != TEAM_ENVIRONMENT_IMPORT_PATH
     assert rendered["n_concurrent_trials"] == 4
     for agent in rendered["agents"]:
-        assert "gw.example.net" in agent.get("extra_allowed_hosts", [])
+        assert {"gw.example.net"} <= set(agent.get("extra_allowed_hosts", []))
 
 
 async def test_gcp_batch_runner_team_job_scales_waves_by_all_serial_trials(
@@ -1291,6 +1291,6 @@ def test_local_runner_default_team_harness_includes_codex_setup_hosts(
     )
     rendered = runner._render_config(spec)
     env_hosts = set(rendered["environment"].get("extra_allowed_hosts") or ())
-    assert "registry.npmjs.org" in env_hosts
+    assert {"registry.npmjs.org"} <= env_hosts
     agent_hosts = set(rendered["agents"][0].get("extra_allowed_hosts") or ())
     assert "gateway.test" not in agent_hosts
