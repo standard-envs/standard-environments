@@ -228,7 +228,8 @@ same button reads Push edits to GitHub and adds commits to it. The row also
 says the tab shows for every benchmark a repository keeps (2026-12-11; `test_docs_seed_content.py` checks both).
 The Admin settings guide's Dataset imports section separates a lost start response,
 a stalled upload and a scheduled retry. An operator can cancel a queued or running import.
-Cancel retry stops a pending schedule and preserves the original result. A matching
+Cancel retry clears the schedule and changes the error code to `dataset_retry_cancelled`.
+The attempt stays failed. A matching
 start can redeliver a queued run. A conflicting start names the unfinished run
 (`dataset-loading-pipeline.md`). It also says a cancel that cannot read how the stopped workflow ended returns 503
 `cancellation_dispatch_failed` and can be retried, and that publication for a finished run is refused with

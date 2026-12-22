@@ -1275,7 +1275,7 @@ environment. Replace `RUN_ID` with the attempt UUID.
 ```bash
 cd ~/ge-release/services/api
 uv run ge-ingest dataset-pipeline-status RUN_ID
-journalctl --user -u ge-dataset-orchestrator --since '2 hours ago' --grep RUN_ID
+journalctl --user -u ge-dataset-orchestrator --grep RUN_ID
 ```
 
 | What you see | What to do |
@@ -1304,14 +1304,18 @@ time is acceptable, no manual command is needed.
 
 When connectivity has returned and the original authorized operator wants
 to resume early, use the same CLI environment with administrator and owner
-access. Replace `FAILED_RUN_ID` with the deferred attempt's ID.
+access. Replace `FAILED_RUN_ID` with the deferred attempt's ID and
+`REQUESTER_ID` with your own `requested_by` value from the status output.
+The CLI defaults to `dev-admin`. If your account is unavailable in the CLI,
+use the authenticated resume API as the original operator. A different
+requester receives `requester_changed`.
 
 ```bash
-uv run ge-ingest dataset-pipeline-resume FAILED_RUN_ID
+uv run ge-ingest dataset-pipeline-resume FAILED_RUN_ID --as-user REQUESTER_ID
 ```
 
-The timer and this command share one successor. Follow its run ID. **Cancel
-retry** stops a pending schedule. Check for an already started successor
+The timer and this command share one successor. Follow its run ID. **Cancel retry**
+stops a pending schedule. The run stays failed with `dataset_retry_cancelled`. Check for an already started successor
 before cancelling active work. Starting a new independent import can
 supersede the schedule. Keep the envelope until recovery finishes and let
 the release service apply queued updates when protected workflows close.

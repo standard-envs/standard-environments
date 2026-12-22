@@ -403,7 +403,7 @@ with jitter. After four passes, look for `dataset_upload_deferred` and the
 per-object `error_class` and `retry_at`. [ADR-0078](../adrs/adr-0078-dataset-recovery.md)
 describes the separate retry timer. Inspect counts and due time with
 `ge-ingest dataset-pipeline-status RUN_ID`. Use
-`ge-ingest dataset-pipeline-resume RUN_ID` or POST
+`ge-ingest dataset-pipeline-resume RUN_ID --as-user REQUESTER_ID` or POST
 `/dataset-pipelines/runs/{run_id}/resume` as the original operator with administrator and owner access to
 resume early. Cancel the scheduled retry from Dataset imports. A new
 attempt retains the first envelope and skips completed preparation. A bad receipt refuses publication. Standalone
