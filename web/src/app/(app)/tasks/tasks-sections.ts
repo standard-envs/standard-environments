@@ -1,7 +1,8 @@
 import type { SettingsAudience } from "../settings/settings-sections";
 import { EXTRA_TASKS_SECTIONS } from "./tasks-extensions";
 
-/** Server-safe metadata describing one Evaluations sidebar section. */
+/** Server-safe metadata for one Evaluations sidebar section; `audience` only hides UI.
+ * The API behind a section enforces access, not `audience`. */
 export interface TasksSectionMeta {
   readonly id: string;
   readonly label: string;
@@ -27,19 +28,18 @@ export function composeTasksSections<
   core: Core = CORE_TASKS_SECTIONS as unknown as Core,
 ): readonly (TasksSectionMeta & { readonly id: Core[number]["id"] | Extra[number]["id"] })[] {
   const seen = new Set<string>();
-  for (const section of core) {
-    if (seen.has(section.id)) {
-      throw new Error(`Duplicate tasks section id: ${section.id}`);
-    }
-    seen.add(section.id);
-  }
-  for (const section of extra) {
+  for (const section of [...core, ...extra]) {
     if (seen.has(section.id)) {
       throw new Error(`Duplicate tasks section id: ${section.id}`);
     }
     seen.add(section.id);
   }
   return [...core, ...extra];
+}
+
+/** Return whether *section* is one of the core Evaluations sections. */
+export function isCoreTasksSection(section: string): section is CoreTasksSection {
+  return CORE_TASKS_SECTIONS.some(/** Match a core section id. */ (item) => item.id === section);
 }
 
 /** Ordered sidebar sections on `/tasks`, composed from core and build-time extensions. */
@@ -142,9 +142,7 @@ function nonDefaultTab(section: TasksSection, tab: string | undefined): string |
       ? tab
       : undefined;
   }
-  return CORE_TASKS_SECTIONS.some(/** Drop tabs on core sections without sub-tabs. */ (item) => item.id === section)
-    ? undefined
-    : tab;
+  return isCoreTasksSection(section) ? undefined : tab;
 }
 
 /** Build a canonical `/tasks` route URL for *section* and optional *tab*, omitting defaults. */

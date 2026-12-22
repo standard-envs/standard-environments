@@ -43,6 +43,7 @@ import {
   benchmarksTabFrom,
   type CoreTasksSection,
   DEFAULT_TASKS_SECTION,
+  isCoreTasksSection,
   TASKS_SECTIONS,
   tasksSectionHref,
   tasksTabFrom,
@@ -64,11 +65,6 @@ const SECTION_FOLLOW_TARGETS: Record<CoreTasksSection, string | undefined> = {
   evals: undefined,
   workflows: "tasks-agent-traces",
 };
-
-/** Return whether *section* is one of the four core Evaluations sections. */
-function isCoreTasksSection(section: string): section is CoreTasksSection {
-  return Object.hasOwn(SECTION_FOLLOW_TARGETS, section);
-}
 
 /** Mount an extension section renderer in its own component fiber so hooks stay isolated. */
 function ExtensionSectionBody({
