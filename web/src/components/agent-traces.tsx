@@ -2,7 +2,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
-import type { ReactNode } from "react";
+import { useCallback, useState, type ReactNode } from "react";
 
 import { Chip, type ChipProps } from "@/components/ui/chip";
 import { DatasetRequestError } from "@/data/dataset-client";
@@ -19,6 +19,7 @@ import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { formatRelative } from "@/lib/utils";
 
 import { TraceDropZone } from "./trace-drop-zone";
+import { WorkflowRuns } from "./workflow-runs";
 
 /** One tone per group status, the tones a run's stage uses: waiting grey, working blue, done green, failed red. */
 const STATUS_TONE: Readonly<Record<TraceStatus, ChipProps["tone"]>> = {
@@ -80,6 +81,8 @@ export function AgentTraces() {
 
 /** One folder and its groups, re-read when its own `trace_folder` subject changes. */
 function TraceFolderRow({ folder, userId }: { folder: TraceFolder; userId: string }) {
+  const [runsShown, setRunsShown] = useState(false);
+  const reportRuns = useCallback((count: number) => setRunsShown(count > 0), []);
   const key = traceKeys.folder(userId, folder.folder_id);
   // Review note: one read per folder, kept without a measured cost (CLAUDE.md Code 12, Evidence 4):
   // a folder's notice re-reads only that folder, and no incident has shown a caller with many folders.
@@ -98,7 +101,17 @@ function TraceFolderRow({ folder, userId }: { folder: TraceFolder; userId: strin
           </button>
         </p>
       ) : null}
-      {detail.data?.groups.length === 0 ? <p className="font-mono text-[11px] text-faint">No uploads yet.</p> : null}
+      {detail.data?.groups.length === 0 && !runsShown ? (
+        <p className="font-mono text-[11px] text-faint">No uploads yet.</p>
+      ) : null}
+      {detail.data ? (
+        <WorkflowRuns
+          workflowId={folder.folder_id}
+          userId={userId}
+          owned={folder.owner_id === userId}
+          onRuns={reportRuns}
+        />
+      ) : null}
       {detail.data?.groups.length ? (
         <ul className="space-y-1.5">
           {detail.data.groups.map((group) => <TraceGroupRow key={group.group_id} group={group} />)}

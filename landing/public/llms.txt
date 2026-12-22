@@ -18,6 +18,7 @@ Every task is a container in Harbor's task format (https://harborframework.com/d
 - **Round**: one attempt at every evaluation of a benchmark by one setup (a harness and model with the same options). Launching three rounds attempts each evaluation three times. The model's context window and the token count its agent compacts at are not part of the setup.
 - **Run group**: one or more runs gathered as a single entry. Every comparison is between run groups, and a group can span dates and harness versions.
 - **Campaign**: a public benchmark split among contributors, each running their share on their own keys.
+- **Workflow run**: a live session of an agent's own work, sent to a workflow while it runs. `SE_WORKFLOW_RUN` names the run and `SE_WORKFLOW_LANE` names the lane. With `SE_WORKFLOW_RUN` set, `se workflow done` ends that run in the lane `SE_WORKFLOW_LANE` names (or `default` when unset, so a named run in another lane needs both); without `SE_WORKFLOW_RUN`, it ends the most recently sent session's run in that session's lane unless `SE_WORKFLOW_LANE` is set. A run name joins the run that already has it, even if ended, so each run needs a new name.
 
 ### The loop: create, run, explore, refine
 

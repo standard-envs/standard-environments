@@ -5,12 +5,14 @@ import Link from "next/link";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { Chip } from "@/components/ui/chip";
+import { EndRun } from "@/components/workflow-runs";
 import { DatasetRequestError } from "@/data/dataset-client";
 import { trialReviewLayout } from "@/data/layouts";
 import {
   useWorkflowSessionStream,
   type WorkflowSessionStreamResult,
 } from "@/data/use-workflow-session-stream";
+import { fetchTraceFolder } from "@/data/traces-client";
 import {
   fetchWorkflowRun,
   safeSourceUrl,
@@ -175,6 +177,11 @@ function WorkflowRunBody({
     queryFn: ({ signal }) => fetchWorkflowRun(workflowId, runId, signal),
   });
   useLiveSubjects([liveSubject.traceRun(runId)], key);
+  const folder = useQuery({
+    queryKey: ["workflow-owner", identity.userId, workflowId],
+    queryFn: ({ signal }) => fetchTraceFolder(workflowId, signal),
+  });
+  const owned = folder.data?.owner_id === identity.userId;
 
   const [picked, setPicked] = useState<string | null>(initialSessionId ?? null);
   const sessions = useMemo(() => run.data?.sessions ?? [], [run.data?.sessions]);
@@ -251,6 +258,14 @@ function WorkflowRunBody({
             ? `ended ${formatRelative(run.data.ended_at)}`
             : `updated ${formatRelative(run.data.last_event_at)}`}
         </span>
+        {owned && run.data.ended_at === null ? (
+          <EndRun
+            workflowId={workflowId}
+            lane={run.data.lane}
+            name={run.data.name}
+            onEnded={() => void run.refetch()}
+          />
+        ) : null}
         {sourceUrl ? (
           <a
             className="button-secondary ml-auto"

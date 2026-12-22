@@ -582,6 +582,35 @@ stored batch, with `trace_session:<id>` beside it for a batch or an end. `trace_
 for a stream inside the server and is not a browser subject. When a run starts, ends or
 reopens it also calls `notify_trace_folder`, so a runs list need not re-read on every batch.
 
+**The runs list (STA-1143).** Each workflow's row on Evaluations › Workflows lists its runs,
+grouped by lane and newest start first inside a lane, from `GET /workflows/{id}/runs`. A run
+shows its name, running or ended, its session count, its tokens and its last event time, and
+links to `/tasks/workflows/<workflow_id>/runs/<run_id>`. The list is one `useInfiniteQuery`
+under `workflowKeys.runs`, subscribed only to `trace_folder:<workflow_id>`; Show more asks for
+the next page with `before` set to the last run of the previous full page, and a
+`trace_folder` notice re-reads every page shown. Each row has its own `useQuery` under root key
+`workflow-run-row` (outside `workflowKeys.runs`), seeded from the list row with
+`initialDataUpdatedAt` and `staleTime: Infinity`, and displays whichever of the list row or
+single-run read has the later `dataUpdatedAt`. While the displayed run has `ended_at === null`,
+the row subscribes to `trace_run:<run_id>` and re-reads only that run with `fetchWorkflowRun`;
+once it ends, the row keeps its place and drops that subscription, and a `trace_folder` notice
+that reopens it restores the subscription. Nothing refetches on a timer.
+
+**End run** is on each open row for the owner, and on the run page for the owner. It posts
+`{ "lane", "run" }` to `POST /workflows/{id}/end`. A sharee sees the runs and no button. The
+confirmation says it closes the run here and does not stop the agent: steps a session
+still sends are saved, and the run stays ended. `add_batch` clears
+`ended_at` only when a batch carries `reopen: true`, so a session that keeps sending without
+`reopen: true` leaves the run ended. Ending a run that already ended returns the first time,
+so it shows no error.
+
+**Where a run starts and stops.** With `SE_WORKFLOW_RUN` set, `se workflow done` ends that
+run in the lane `SE_WORKFLOW_LANE` names, or in `default` when `SE_WORKFLOW_LANE` is unset, so
+a named run in another lane needs both. With `SE_WORKFLOW_RUN` unset, it ends the most
+recently sent session's run, in that session's lane unless `SE_WORKFLOW_LANE` is set.
+A run name joins the run that already has it, even one that has ended, and that run stays ended
+until a batch with `reopen: true` arrives, so a new run needs a new name.
+
 `notify_trace_folder(session, folder_id)` queues `trace_folder:<id>` and one
 `trace_folders:<user>` for the owner and each sharee. Its SQL reads those
 readers when the statement runs, and the notices go out at commit. The order
