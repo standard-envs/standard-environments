@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from ge_cli_core.grok_build_projection import _USD_TICKS_PER_DOLLAR, GrokUsage
 from ge_core.codex_projection import ProjectionState
 from ge_core.grok_build_projection import (
     GrokBuildProjector,
@@ -309,3 +310,38 @@ def test_an_unknown_event_after_a_thought_leaves_nothing_pending() -> None:
     steps += projector.feed_line(_line(type="mystery", payload=1))
     assert not projector.has_pending
     assert [s.get("reasoning_content") for s in steps] == ["Planning the review.", None]
+
+
+def test_the_copied_usage_model_matches_the_installed_harbor() -> None:
+    """A Harbor pin bump that changes a bucket, a sum or the tick rate fails here."""
+    from harbor.agents.installed.grok_build import GrokBuild
+    from harbor.agents.installed.grok_build import GrokUsage as HarborUsage
+
+    assert GrokUsage.model_json_schema() == HarborUsage.model_json_schema() | {
+        "description": GrokUsage.__doc__
+    }
+    assert GrokUsage.model_config == HarborUsage.model_config
+    assert _USD_TICKS_PER_DOLLAR == GrokBuild._USD_TICKS_PER_DOLLAR
+    payloads = [
+        {
+            "input_tokens": 3,
+            "output_tokens": 5,
+            "cache_read_input_tokens": 7,
+            "cache_creation_input_tokens": 11,
+            "reasoning_tokens": 2,
+            "unknown_bucket": 99,
+        },
+        {"input_tokens": 13, "output_tokens": 17},
+    ]
+    for model in (GrokUsage, HarborUsage):
+        assert model.sum([]) is None
+    ours, theirs = (
+        model.sum([model.model_validate(payload) for payload in payloads])
+        for model in (GrokUsage, HarborUsage)
+    )
+    assert ours is not None and theirs is not None
+    assert ours.model_dump() == theirs.model_dump()
+    assert (ours.prompt_tokens, ours.completion_tokens) == (
+        theirs.prompt_tokens,
+        theirs.completion_tokens,
+    )

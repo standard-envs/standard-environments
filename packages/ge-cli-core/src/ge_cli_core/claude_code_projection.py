@@ -1,12 +1,13 @@
-"""Deterministic claude-code stream-json to live-ATIF preview projection (414)."""
+"""Claude Code stream-json and session files to live-ATIF steps (414, STA-1137)."""
 
 from __future__ import annotations
 
 import json
 import logging
+from dataclasses import dataclass
 from typing import Any
 
-from ge_core.codex_projection import (
+from ge_cli_core.codex_projection import (
     CostEstimator,
     Projection,
     ProjectionState,
@@ -21,6 +22,8 @@ MISSING_RESULT_KEY = "tool_result_missing"
 _ERROR_NOTE = "[error] tool reported failure"
 #: `tool_use_result` keys Harbor folds into the result text; the rest is metadata.
 _STREAM_KEYS = ("stdout", "stderr", "exitCode", "exit_code", "interrupted")
+#: Stop reasons a message ends on; a `tool_use` turn still waits for its results.
+_FINAL_STOP_REASONS = frozenset({"end_turn", "stop_sequence", "max_tokens", "refusal"})
 
 
 class ClaudeCodeProjector:
@@ -90,6 +93,13 @@ class IncrementalClaudeCodeProjector:
             return steps
         if not isinstance(event, dict):
             return steps
+        self._consume_event(event, steps)
+        return steps
+
+    def _consume_event(
+        self, event: dict[str, Any], steps: list[dict[str, Any]]
+    ) -> None:
+        """Fold one parsed event, appending the steps it completes."""
         kind = event.get("type")
         if kind == "system" and event.get("subtype") == "init":
             self._consume_init(event)
@@ -104,7 +114,6 @@ class IncrementalClaudeCodeProjector:
         elif kind == "result":
             self._flush_pending(steps)
             self._consume_result(event)
-        return steps
 
     def snapshot(self, steps: list[dict[str, Any]]) -> Projection:
         return Projection(
@@ -266,7 +275,7 @@ class IncrementalClaudeCodeProjector:
                 model_name=self.pending_model or self.model_name,
                 tool_calls=list(self.pending_tool_calls) or None,
                 observation={"results": observations} if observations else None,
-                metrics=_metrics(self.pending_usage),
+                metrics=self._step_metrics(),
             )
         self.pending_id = None
         self.pending_model = None
@@ -279,6 +288,10 @@ class IncrementalClaudeCodeProjector:
         self.pending_tool_results.clear()
         self.pending_tool_errors.clear()
         self.saw_content = False
+
+    def _step_metrics(self) -> dict[str, Any] | None:
+        """The pending turn's token counts as its step reports them."""
+        return _metrics(self.pending_usage)
 
     def _emit(
         self,
@@ -313,6 +326,137 @@ class IncrementalClaudeCodeProjector:
             step["metrics"] = metrics
         steps.append(step)
         self.next_step_id += 1
+
+
+class ClaudeSessionProjector(IncrementalClaudeCodeProjector):
+    """Fold a `~/.claude/projects` session file: read `toolUseResult`, skip injected
+    meta lines, and read sidechain lines only when the file is a subagent's own."""
+
+    def __init__(self, *, next_step_id: int = 1, subagent: bool = False) -> None:
+        """Start an empty turn; *subagent* says the file is a subagent's own."""
+        super().__init__(next_step_id=next_step_id)
+        self.subagent = subagent
+        #: Whether the newest assistant line ended its message.
+        self.complete = False
+
+    def _consume_event(
+        self, event: dict[str, Any], steps: list[dict[str, Any]]
+    ) -> None:
+        """Fold a user or assistant line; every other line type is bookkeeping."""
+        kind, message = event.get("type"), event.get("message")
+        if kind not in ("user", "assistant") or not isinstance(message, dict):
+            return
+        # A sidechain line in the lead's own file belongs to a subagent's session.
+        if event.get("isSidechain") and not self.subagent:
+            return
+        version = event.get("version")
+        if isinstance(version, str) and version:
+            self.agent_version = version
+        if kind == "user":
+            if event.get("isMeta"):
+                return  # injected by the CLI, never typed by anyone
+            if "toolUseResult" in event:
+                event = {**event, "tool_use_result": event["toolUseResult"]}
+        super()._consume_event(event, steps)
+        content = message.get("content")
+        if (
+            kind == "assistant"
+            and isinstance(content, list)  # the base skips a line without one
+            and self.pending_id == message.get("id")
+        ):
+            # A thinking line carries `end_turn` too; only the text line ends it.
+            self.complete = message.get("stop_reason") in _FINAL_STOP_REASONS and any(
+                isinstance(block, dict) and block.get("type") == "text"
+                for block in content
+            )
+
+    def _consume_assistant(
+        self, message: dict[str, Any], steps: list[dict[str, Any]]
+    ) -> None:
+        """An API error's `<synthetic>` model never names the session's model."""
+        named = self.model_name
+        super()._consume_assistant(message, steps)
+        if message.get("model") == "<synthetic>":
+            self.model_name = named
+
+    def _step_metrics(self) -> dict[str, Any] | None:
+        """A session file holds final usage, so output tokens are reported."""
+        metrics = super()._step_metrics()
+        if metrics is not None and self.pending_usage is not None:
+            metrics["completion_tokens"] = _count(
+                self.pending_usage.get("output_tokens")
+            )
+        return metrics
+
+    def _flush_pending(self, steps: list[dict[str, Any]]) -> None:
+        """Emit the pending turn; nothing is complete once it is gone."""
+        super()._flush_pending(steps)
+        self.complete = False
+
+
+@dataclass(frozen=True, slots=True)
+class SessionPiece:
+    """What one read of a session file yields; bytes past `consumed` are read again."""
+
+    steps: list[dict[str, Any]]
+    consumed: int
+    next_step_id: int
+    total_tokens: int  # of these steps alone
+    model_name: str | None
+    agent_version: str | None
+
+
+def project_claude_session(
+    data: bytes,
+    *,
+    next_step_id: int = 1,
+    subagent: bool = False,
+    final: bool = False,
+    force: bool = False,
+) -> SessionPiece:
+    """Project a session file from the last piece's end. `final` also takes a finished
+    newest turn; `force` takes it, and a last line with no newline, as they are."""
+    projector = ClaudeSessionProjector(next_step_id=next_step_id, subagent=subagent)
+    steps: list[dict[str, Any]] = []
+    consumed = start = 0
+    while start < len(data):
+        newline = data.find(b"\n", start)
+        if newline < 0 and not (force and _is_json(data[start:])):
+            break  # the CLI may still be writing this line
+        stop = len(data) if newline < 0 else newline + 1
+        emitted = projector.feed_line(data[start:stop].decode("utf-8", "replace"))
+        steps.extend(emitted)
+        # Stop only where a fresh projector would carry on as this one does.
+        if projector.pending_id is None:
+            consumed = stop
+        elif emitted:
+            consumed = start  # this line also opened the pending turn
+        start = stop
+    if force or (final and projector.complete):
+        steps.extend(projector.feed([], finalize=True).steps)
+        consumed = start
+    version = projector.agent_version
+    return SessionPiece(
+        steps=steps,
+        consumed=consumed,
+        next_step_id=projector.next_step_id,
+        total_tokens=sum(
+            metrics["prompt_tokens"] + (metrics["completion_tokens"] or 0)
+            for step in steps
+            if (metrics := step.get("metrics")) is not None
+        ),
+        model_name=projector.model_name,
+        agent_version=None if version == "unknown" else version,
+    )
+
+
+def _is_json(line: bytes) -> bool:
+    """Whether an unterminated last line was written whole."""
+    try:
+        json.loads(line)
+    except ValueError:  # JSONDecodeError and UnicodeDecodeError alike
+        return False
+    return True
 
 
 def _tool_result_text(block: dict[str, Any], native: Any) -> str:

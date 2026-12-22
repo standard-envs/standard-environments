@@ -1,0 +1,232 @@
+"""A `~/.claude/projects` session file, whole or in pieces, gives the same ATIF steps.
+
+The fixtures are cut from real session files (2.1.354, a 2.1.296 subagent), every text
+and id invented.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from ge_cli_core.claude_code_projection import (
+    IncrementalClaudeCodeProjector,
+    SessionPiece,
+    project_claude_session,
+)
+
+FIXTURES = Path(__file__).parent / "data" / "claude_session"
+LEAD = FIXTURES / "session.jsonl"
+SUBAGENT = FIXTURES / "session" / "subagents" / "agent-a1.jsonl"
+USAGE = {
+    "input_tokens": 2,
+    "output_tokens": 9,
+    "cache_read_input_tokens": 5,
+    "cache_creation_input_tokens": 1,
+}
+
+
+def _line(kind: str, message: dict[str, Any], **event: Any) -> bytes:
+    """One session-file line as Claude Code writes it."""
+    row = {"type": kind, "isSidechain": False, "version": "2.1.354", **event}
+    return json.dumps({**row, "message": {"role": kind, **message}}).encode() + b"\n"
+
+
+def _assistant(
+    block: dict[str, Any],
+    stop_reason: str | None,
+    *,
+    msg_id: str = "msg-1",
+    model: str = "claude-opus-5-6",
+) -> bytes:
+    """An assistant line holding one content block, as session files split them."""
+    message = {"id": msg_id, "model": model, "content": [block], "usage": USAGE}
+    return _line("assistant", {**message, "stop_reason": stop_reason})
+
+
+PROMPT = _line("user", {"content": "go"})
+THOUGHT = _assistant({"type": "thinking", "thinking": "hm"}, "end_turn")
+ANSWER = _assistant({"type": "text", "text": "done"}, "end_turn")
+CALL = _assistant(
+    {"type": "tool_use", "id": "toolu-1", "name": "Bash", "input": {}}, "tool_use"
+)
+RESULT = _line(
+    "user",
+    {"content": [{"type": "tool_result", "tool_use_id": "toolu-1", "content": "ok"}]},
+    toolUseResult={"stdout": "out", "stderr": ""},
+)
+
+
+def _whole(data: bytes, *, subagent: bool = False) -> SessionPiece:
+    return project_claude_session(data, subagent=subagent, force=True)
+
+
+def _in_pieces(
+    data: bytes, ends: list[int], *, subagent: bool, final: bool
+) -> list[dict[str, Any]]:
+    """Grow the file to each of *ends*, re-reading from the last consumed byte, then
+    force the rest at session end."""
+    steps: list[dict[str, Any]] = []
+    offset, next_step_id = 0, 1
+    for end in ends:
+        piece = project_claude_session(
+            data[offset:end],
+            next_step_id=next_step_id,
+            subagent=subagent,
+            final=final,
+        )
+        steps += piece.steps
+        offset, next_step_id = offset + piece.consumed, piece.next_step_id
+    last = project_claude_session(
+        data[offset:], next_step_id=next_step_id, subagent=subagent, force=True
+    )
+    return steps + last.steps
+
+
+@pytest.mark.parametrize("final", [False, True])
+@pytest.mark.parametrize("path", [LEAD, SUBAGENT], ids=["lead", "subagent"])
+def test_a_file_fed_in_pieces_gives_the_whole_files_steps(
+    path: Path, final: bool
+) -> None:
+    data, subagent = path.read_bytes(), path is SUBAGENT
+    expected = _whole(data, subagent=subagent).steps
+    boundaries = [i + 1 for i, byte in enumerate(data) if byte == ord("\n")]
+    mid_line = [end - 7 for end in boundaries]
+    for end in boundaries + mid_line:
+        assert _in_pieces(data, [end], subagent=subagent, final=final) == expected, end
+    every_line = sorted(boundaries + mid_line)
+    assert _in_pieces(data, every_line, subagent=subagent, final=final) == expected
+
+
+def test_the_whole_lead_file_gives_its_turns_tools_and_tokens() -> None:
+    piece = _whole(LEAD.read_bytes())
+
+    assert [step["source"] for step in piece.steps] == ["user", *["agent"] * 3]
+    assert [step["step_id"] for step in piece.steps] == [1, 2, 3, 4]
+    assert piece.consumed == LEAD.stat().st_size
+    assert (piece.model_name, piece.agent_version) == ("claude-opus-5-6", "2.1.354")
+    # A message split over several lines, results between them, is one step.
+    split = piece.steps[1]
+    assert [call["function_name"] for call in split["tool_calls"]] == [
+        "Bash",
+        "Bash",
+        "Bash",
+        "mcp__example__tool",
+        "Bash",
+    ]
+    results = split["observation"]["results"]
+    assert "[stdout]\nstdout " in results[0]["content"]
+    assert not any("tool_result_missing" in r.get("extra", {}) for r in results)
+    # A transcript holds final usage, so output tokens count; the stream's do not.
+    metrics = [step["metrics"] for step in piece.steps[1:]]
+    assert all(m["completion_tokens"] > 0 for m in metrics)
+    assert piece.total_tokens == sum(
+        m["prompt_tokens"] + m["completion_tokens"] for m in metrics
+    )
+
+
+def test_a_meta_line_the_cli_injected_is_not_a_step() -> None:
+    rows = [json.loads(line) for line in LEAD.read_text().splitlines()]
+    meta = next(row for row in rows if row.get("isMeta"))
+    injected = meta["message"]["content"][0]["text"]
+
+    assert injected not in [s["message"] for s in _whole(LEAD.read_bytes()).steps]
+
+
+def test_sidechain_lines_belong_only_to_the_subagents_own_file() -> None:
+    assert _whole(SUBAGENT.read_bytes(), subagent=True).steps
+    assert _whole(SUBAGENT.read_bytes()).steps == []
+
+
+def test_final_waits_for_the_text_line_of_a_split_answer() -> None:
+    """The thinking line already says `end_turn`; the answer's text is still to come."""
+    early = project_claude_session(PROMPT + THOUGHT, final=True)
+    assert [s["message"] for s in early.steps] == ["go"]
+    assert early.consumed == len(PROMPT)
+
+    later = project_claude_session(
+        THOUGHT + ANSWER, next_step_id=early.next_step_id, final=True
+    )
+
+    [answer] = later.steps
+    assert (answer["step_id"], answer["message"]) == (2, "done")
+    assert answer["reasoning_content"] == "hm"
+    assert later.consumed == len(THOUGHT + ANSWER)
+
+
+def test_a_finished_answer_is_held_until_final_says_the_turn_stopped() -> None:
+    held = project_claude_session(PROMPT + ANSWER)
+
+    assert [s["message"] for s in held.steps] == ["go"]
+    assert held.consumed == len(PROMPT)
+    assert project_claude_session(PROMPT + ANSWER, final=True).steps[-1]["message"] == (
+        "done"
+    )
+
+
+@pytest.mark.parametrize(
+    "unfinished",
+    [
+        CALL + RESULT,
+        _assistant({"type": "text", "text": "done"}, None),
+    ],
+    ids=["a tool turn", "no stop reason"],
+)
+def test_only_force_takes_an_unfinished_turn(unfinished: bytes) -> None:
+    held = project_claude_session(PROMPT + unfinished, final=True)
+    assert [s["source"] for s in held.steps] == ["user"]
+    assert held.consumed == len(PROMPT)
+
+    forced = project_claude_session(PROMPT + unfinished, force=True)
+
+    assert [s["source"] for s in forced.steps] == ["user", "agent"]
+    assert forced.consumed == len(PROMPT + unfinished)
+
+
+def test_force_takes_a_whole_last_line_with_no_newline_and_leaves_a_torn_one() -> None:
+    whole_line = PROMPT + ANSWER.rstrip(b"\n")
+    assert project_claude_session(whole_line).consumed == len(PROMPT)
+    assert project_claude_session(whole_line, force=True).consumed == len(whole_line)
+
+    torn = project_claude_session(PROMPT + ANSWER[:-20], force=True)
+
+    assert torn.consumed == len(PROMPT)
+    assert [s["message"] for s in torn.steps] == ["go"]
+
+
+def test_an_api_errors_synthetic_model_does_not_name_the_session() -> None:
+    error = _assistant(
+        {"type": "text", "text": "API Error"}, "stop_sequence", model="<synthetic>"
+    )
+    after = _assistant({"type": "text", "text": "ok"}, "end_turn", msg_id="msg-2")
+
+    assert _whole(PROMPT + error + after).model_name == "claude-opus-5-6"
+
+
+@pytest.mark.parametrize(
+    "broken",
+    [{}, {"content": None}, {"id": "msg-1"}],
+    ids=["no id or content", "null content", "no content in the pending turn"],
+)
+def test_an_assistant_line_with_no_content_is_skipped(broken: dict[str, Any]) -> None:
+    """The stream projector skips such a line, so a session file must not raise."""
+    odd = _line("assistant", {"stop_reason": "end_turn", **broken})
+
+    steps = _whole(PROMPT + odd + THOUGHT + odd + ANSWER).steps
+
+    assert [s["message"] for s in steps] == ["go", "done"]
+
+
+def test_the_stream_projector_reads_none_of_the_session_only_keys() -> None:
+    """Live runs project as before: no `toolUseResult`, meta rule or output count."""
+    meta = _line("user", {"content": "caveat"}, isMeta=True, isSidechain=True)
+    lines = [line.decode() for line in (PROMPT, CALL, RESULT, meta)]
+
+    steps = IncrementalClaudeCodeProjector().feed(lines, finalize=True).steps
+
+    assert [s["message"] for s in steps] == ["go", "", "caveat"]
+    assert steps[1]["observation"]["results"][0]["content"] == "ok"
+    assert steps[1]["metrics"]["completion_tokens"] is None

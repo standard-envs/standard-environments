@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-from ge_core.universal_projection import EventRule, EventShape
+from ge_cli_core.universal_projection import EventRule, EventShape
 
 _IGNORE = EventRule(role="ignore")
 

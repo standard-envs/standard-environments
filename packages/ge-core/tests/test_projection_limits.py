@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from ge_core import codex_projection
+from ge_cli_core import codex_projection
 from ge_core.claude_code_projection import IncrementalClaudeCodeProjector
 from ge_core.codex_exec_projection import IncrementalCodexExecProjector
 from ge_core.goose_projection import IncrementalGooseProjector

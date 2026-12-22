@@ -9,10 +9,9 @@ import math
 import re
 from typing import Any
 
-from harbor.agents.installed.grok_build import GrokBuild, GrokUsage
-from pydantic import ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from ge_core.codex_projection import (
+from ge_cli_core.codex_projection import (
     CostEstimator,
     Projection,
     ProjectionState,
@@ -26,8 +25,49 @@ _TRACING = re.compile(
     r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z\s+((?:WARN|ERROR|INFO|DEBUG|TRACE)\b.*)$"
 )
 _BOOKKEEPING = frozenset({"available_commands"})
+#: Harbor's `GrokBuild._USD_TICKS_PER_DOLLAR`; `se` installs no Harbor.
+_USD_TICKS_PER_DOLLAR = 10_000_000_000
 
 logger = logging.getLogger(__name__)
+
+
+class GrokUsage(BaseModel):
+    """Harbor's `GrokUsage`, copied because `se` installs no Harbor; a ge_core test
+    holds it to the installed one. `input_tokens` excludes both cache counts."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    input_tokens: int = Field(default=0, ge=0)
+    output_tokens: int = Field(default=0, ge=0)
+    cache_read_input_tokens: int = Field(default=0, ge=0)
+    cache_creation_input_tokens: int = Field(default=0, ge=0)
+    reasoning_tokens: int = Field(default=0, ge=0)
+
+    @property
+    def prompt_tokens(self) -> int:
+        """The whole prompt: fresh, cache-read and cache-write."""
+        return (
+            self.input_tokens
+            + self.cache_read_input_tokens
+            + self.cache_creation_input_tokens
+        )
+
+    @property
+    def completion_tokens(self) -> int:
+        """Billed output; `reasoning_tokens` is a detail inside it."""
+        return self.output_tokens
+
+    @classmethod
+    def sum(cls, usages: list[GrokUsage]) -> GrokUsage | None:
+        """Every bucket added up; None for no usages."""
+        if not usages:
+            return None
+        return cls(
+            **{
+                name: sum(getattr(usage, name) for usage in usages)
+                for name in cls.model_fields
+            }
+        )
 
 
 class GrokBuildProjector:
@@ -380,7 +420,7 @@ def _reported_cost(event: dict[str, Any]) -> float | None:
         return None
     ticks = event.get("total_cost_usd_ticks")
     if isinstance(ticks, int) and not isinstance(ticks, bool) and ticks >= 0:
-        return ticks / GrokBuild._USD_TICKS_PER_DOLLAR
+        return ticks / _USD_TICKS_PER_DOLLAR
     cost = event.get("total_cost_usd")
     if (
         isinstance(cost, (int, float))

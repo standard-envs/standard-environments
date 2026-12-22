@@ -120,7 +120,7 @@ def test_consecutive_thinking_and_text_deltas_fold_into_one_message() -> None:
 
 def test_a_long_turn_joins_its_deltas_and_stays_one_step(monkeypatch) -> None:
     """Deltas are joined in batches as they arrive; the turn is one step, whole."""
-    from ge_core import codex_projection
+    from ge_cli_core import codex_projection
 
     monkeypatch.setattr(codex_projection, "PENDING_JOIN_PARTS", 3)
     projector = IncrementalGooseProjector()

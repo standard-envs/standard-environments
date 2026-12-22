@@ -9,7 +9,7 @@ from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from ge_core.codex_projection import (
+from ge_cli_core.codex_projection import (
     CostEstimator,
     Projection,
     ProjectionState,

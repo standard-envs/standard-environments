@@ -1006,9 +1006,10 @@ and immediately closes any fallback ([fallback source](https://github.com/samuel
 scrubber comes from the VM's own secret payload (`scrub_materials(spec)`, including
 `task_secrets` values meeting the scrubber's length/variety floor and nested tokens), the VM never seals (the API
 builds the final document when the stream closes, below), and the grader
-phase publishes nothing. Since 2026-09-23 the live modules and projectors reach
-the VM in the ge-core wheel the worker ships with the job, so a VM publishes with
-the launching worker's own live code. The native watcher dependency is in the
+phase publishes nothing. Since 2026-09-23 the live modules reach the VM in the
+ge-core wheel the worker ships with the job, and since STA-1137 the projectors reach
+it in the standardenvs-core wheel shipped beside it, so a VM publishes with the
+launching worker's own live code. The native watcher dependency is in the
 runner image's frozen ge-core requirements; its first adoption requires that
 rebuilt image, while later code-only changes still travel in per-job wheels.
 

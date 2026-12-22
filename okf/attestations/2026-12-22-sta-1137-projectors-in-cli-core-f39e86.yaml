@@ -1,0 +1,14 @@
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-1137-projectors-in-cli-core"
+  at: "2026-12-22T01:07:56.103161Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for live_trajectory and read its live-transcript bounds row (line 418) against live_trajectory.py: 64 MiB, 64 KiB, 4,096 and 256 are unchanged. Did not reread the rest of the note."
+  details: "Only LiveTier, LiveStreamState, LiveTailCursor and LiveStepBatch moved, to ge_cli_core.live_models, and are imported back."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/sta-1137-projectors-in-cli-core"
+  at: "2026-12-22T01:07:58.631577Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for live_trajectory and parse_step_records; read the .ge-live stream contract (line 116) and stored-tree replay (lines 323-325) passages against the live_trajectory.py diff, which touches no reader. Did not reread the rest of the note."
+  details: "Only LiveTier, LiveStreamState, LiveTailCursor and LiveStepBatch moved, to ge_cli_core.live_models, and are imported back."
