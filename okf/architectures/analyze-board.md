@@ -3075,6 +3075,21 @@ The sticky bar sits below the workspace header; ResizeObserver measures both hei
 so section jumps account for wrapping and the current expanded or collapsed height.
 The board omits the former final calculation-method paragraph and source citations.
 
+With no group in the address and none remembered, Standard opens on the group its list names in
+`opens_group_id` (2026-12-22, STA-1240), on custom benchmarks and datasets alike. That is the first
+group in the list's order that is not masked as unavailable, whose stored default board counts a
+trial (`trial_ids`, the trials of its rows with a complete round) and whose counted trials this
+viewer may read; a custom group's counted runs must be visible too, as the board read requires.
+`first_ranked_group` (`stored_leaderboard.py`) states the rule once. Null means no group qualified
+or none was sought, and never which, so a refused group answers as an empty one does; the page then
+opens the first group. The board read's own check also covers the benchmark's judge pairing, one row
+for all groups, which this answer leaves out. In the page, `openOnResults` keeps the first group named
+to it for the visit, so results landing elsewhere move no reader, and decides again once the list no
+longer holds that group. A reader who deletes it goes to the first group. The opened group is never
+written to the address, the history or the remembered choice. When it is the first group the page
+makes the reads it made before; otherwise it reads that group's page and board instead. The Leaderboard tab
+and Task QA's own start keep the first group: the leaderboard also lists rows with no complete round.
+
 What the lineup and `selected` hold before the viewer chooses is stated under [Reading a board](#reading-a-board) (STA-1233).
 
 Selection changes only change the lineup drawn from the stored document, up to 20

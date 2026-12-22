@@ -643,7 +643,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   const modelRows = modelView && !!settingsId && !modelFallback && !modelDeciding;
   // Standard reads start once Model groups is neither deciding nor on screen.
   const group = useLeaderboardComparison({ benchmarkId: source.id, ownerKind, isAdmin: capabilities.isAdmin, devUserId: identity.userId,
-    canEdit: canEditGroups, showEditing: !modelView, enabled: standardComparisonEnabled(followsGrouping, modelDeciding, modelRows), completeEvidence: custom, keepComparisonFocus, onCreateModelGroup: grouping.createModelGroup });
+    canEdit: canEditGroups, showEditing: !modelView, enabled: standardComparisonEnabled(followsGrouping, modelDeciding, modelRows), completeEvidence: custom, keepComparisonFocus, openOnResults: true, onCreateModelGroup: grouping.createModelGroup });
   const modelBoardShown = modelMetrics && modelRows;
   // The saved model groups' rows, read once from the page every other Model groups surface reads.
   const modelPageKey = [...modelGroupKey(ownerKind, identity.userId ?? "", source.id, grouping.audience), "analyze-rows"];
@@ -848,7 +848,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   const urlRows = customBoard && !modelRows && asked.some(id => id.includes("/run:")) ? asked : undefined;
   const handoffRows = custom && !unresolvedSelection && !modelDeciding && rowsPage && (modelRows || !rowsBuilding) ? modelRows
     ? { grouping: "models", group_id: null, partition_id: null, revision: rowsPage.revision, ...ticked }
-    : group.effectiveGroupId ? { grouping: "standard", group_id: group.effectiveGroupId, partition_id: rowsPage.partition_id ?? null, revision: rowsPage.revision, urlRows, ...ticked } : null : null;
+    : group.effectiveGroupId ? { grouping: "standard", group_id: group.effectiveGroupId, partition_id: rowsPage.partition_id ?? null, revision: rowsPage.revision, urlRows, opened: group.openedGroupId !== null || undefined, ...ticked } : null : null;
   const handoff = handoffRows ? JSON.stringify(handoffRows) : null;
   const handoffTrials = JSON.stringify([...new Set(available.flatMap((c) => c.trialIds ?? []))].sort());
   const preference = grouping.models ? "models" : "standard";

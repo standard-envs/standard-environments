@@ -2,6 +2,7 @@
 
 import { hashKey, partialMatchKey, useQueryClient } from "@tanstack/react-query";
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 
 import { useBenchmarkQuery } from "@/lib/benchmark-query";
 import { isQueryAccessRefused, isQueryScopeAccessRefused, maskRefusedQueryResult, useQueryScopeAccessRefused } from "@/lib/zero-revocation-gate";
@@ -21,7 +22,7 @@ import { type BenchmarkLeaderboardPage, type ComparisonGroup, type LeaderboardGr
 /** Saved comparison group, its scores and the shared editor, read by the Leaderboard and Analyze tabs alike. */
 // Review: only Analyze requests complete evidence; that read shares the selection,
 // viewer and reconnect lifecycle with Standard, so extracting it splits those invariants.
-export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", isAdmin = false, devUserId, canEdit = true, showEditing = true, enabled = true, sort = [], completeEvidence = false, keepComparisonFocus = false, onCreateModelGroup }: {
+export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", isAdmin = false, devUserId, canEdit = true, showEditing = true, enabled = true, sort = [], completeEvidence = false, keepComparisonFocus = false, openOnResults = false, onCreateModelGroup }: {
   /** The owner's id: a custom benchmark's, or a public dataset's when `ownerKind` is "dataset". */
   benchmarkId: string;
   ownerKind?: GroupOwnerKind;
@@ -38,6 +39,8 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   /** Analyze derives its targets from every row's evidence. */
   completeEvidence?: boolean;
   keepComparisonFocus?: boolean;
+  /** With no group in the link or remembered, open the first with a ranked row rather than the first saved. */
+  openOnResults?: boolean;
   /** Opens a new model group; absent where the viewer is offered none. */
   onCreateModelGroup?: () => void;
 }) {
@@ -46,7 +49,12 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   const ownerKey = owner.key(devUserId, benchmarkId);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const navigation = useLeaderboardGroupSelection(devUserId, benchmarkId, enabled);
-  const { groupId, partitionId } = navigation;
+  const { partitionId } = navigation;
+  const ownerScope = JSON.stringify(ownerKey);
+  // The group opened for this visit when none is named, null for the first; the link and the saved choice never hold it.
+  const [opening, setOpening] = useState<{ owner: string; id: string | null }>();
+  const openedGroupId = navigation.groupId === null && opening?.owner === ownerScope ? opening.id : null;
+  const groupId = navigation.groupId ?? openedGroupId;
   const selectionKey = JSON.stringify([groupId, partitionId]);
   const sortKey = sort.join(",");
   const [position, setPosition] = useState<{ key: string; sort: string; revision: string | null; offset: number }>({ key: selectionKey, sort: sortKey, revision: null, offset: 0 });
@@ -129,7 +137,7 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   // A row that arrives after the summary was read is the page already read, so it asks nothing.
   // A rebuild committed before that delivery waits for the next change: the summary carries no stamp.
   const [firstRow, setFirstRow] = useState<{ owner: string; at: number; group: string | undefined }>();
-  const rowOwner = JSON.stringify(ownerKey);
+  const rowOwner = JSON.stringify([ownerKey, openedGroupId]);
   const summaryStarted = summaryRead.isFetched || summaryRead.fetchStatus !== "idle";
   if (live.updatedAt !== undefined && firstRow?.owner !== rowOwner && summaryStarted) setFirstRow({ owner: rowOwner, at: live.updatedAt, group: rowGroup });
   const opened = firstRow?.owner === rowOwner && changedAt === firstRow.at && rowGroup === firstRow.group;
@@ -170,6 +178,7 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
       await owner.remove?.(benchmarkId, group.group_id);
       setConfirmDelete(undefined);
       // Leave the removed group first, so the refresh reads no page of it.
+      flushSync(/** Fall back from a group this visit opened by itself. */ () => setOpening({ owner: ownerScope, id: null }));
       chooseComparison(null);
       await afterGroupWrite();
     } catch (error) {
@@ -229,9 +238,19 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
     }
   }
 
-  const ownerScope = JSON.stringify(ownerKey), listedFirst = groupsQuery.data && (groupsQuery.data.groups[0]?.group_id ?? null);
+  const listedFirst = groupsQuery.data && (groupsQuery.data.groups[0]?.group_id ?? null);
   const [first, setFirst] = useState<{ owner: string; id: string | null }>();
   if (listedFirst !== undefined && (first?.owner !== ownerScope || first.id !== listedFirst)) setFirst({ owner: ownerScope, id: listedFirst });
+  // The first answer that names a group decides the visit, so results landing in another group move no reader;
+  // a group no longer listed is decided again.
+  const listing = openOnResults && navigation.groupId === null ? groupsQuery.data : undefined;
+  /** Whether the list still holds this group. */
+  const isListed = (id: string | null | undefined) => !!listing?.groups.some((g) => g.group_id === id);
+  if (listing && !(opening?.owner === ownerScope && (opening.id === null || isListed(opening.id)))) {
+    const opens = isListed(listing.opens_group_id) ? listing.opens_group_id : undefined;
+    if (opens) setOpening({ owner: ownerScope, id: opens === listedFirst ? null : opens });
+    else if (opening) setOpening(undefined);
+  }
   // Review finding (a deleted first group stays selected) shown invalid: the kept id is used only
   // while the list is hidden, and the list's next answer replaces it.
   // The first group's id is kept while a purge hides the list, so the list's return starts no new read of a refused page.
@@ -367,7 +386,7 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
     }} />}
     </>}
   </div>;
-  return { settings, query, metricsPage, groupsQuery, retry: summaryRefused ? retryList : query.refetch, refreshList, summaryRefused, pageRefused, live, changedAt, selectedGroup, groupId, partitionId, effectiveGroupId, chooseComparison, revision, setRevision, offset, setOffset, navigationRestored };
+  return { settings, query, metricsPage, groupsQuery, openedGroupId, retry: summaryRefused ? retryList : query.refetch, refreshList, summaryRefused, pageRefused, live, changedAt, selectedGroup, groupId, partitionId, effectiveGroupId, chooseComparison, revision, setRevision, offset, setOffset, navigationRestored };
 }
 
 /** Partition choice, coverage and exclusion counts for the selected comparison. */

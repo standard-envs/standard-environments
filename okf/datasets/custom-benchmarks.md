@@ -1966,6 +1966,11 @@ sorts apart. Reasoning has no effort-level order in the data, so it sorts alphab
 `GET /custom-benchmarks/{id}/leaderboard/groups/summary` reads visible saved group
 metadata without scanning eligible trials or computing editor choices and save tokens.
 It uses the full settings read's task-family and source-run visibility masking.
+Its `opens_group_id` names the group Analyze opens when none is chosen (2026-12-22, STA-1240;
+rule in [Analyze board](../architectures/analyze-board.md)). The stored summary answers it from
+the rows it already read. For a viewer the live summary answers, `benchmark_opening_group` reads
+the listed groups' default boards once, then checks one group at a time until one passes. A
+benchmark with one group skips that read and answers null, and so does the full settings read.
 No leaderboard read (settings, groups, groups summary, preview) locks the benchmark row
 (2026-11-16), so none waits behind a fork update or save holding it `FOR UPDATE`. A groups or
 settings save still takes the row `FOR UPDATE`, so two saves take turns.

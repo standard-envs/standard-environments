@@ -1,7 +1,7 @@
 ---
 type: adr
 title: "ADR-0049: Subscribe before the first cold leaderboard fallback"
-description: "Visible cold reads can wait up to one second for live subscriptions. This covers leaderboard pages missing from Zero, comparison summaries, Analyze model rows and Run scores."
+description: "Visible cold reads can wait up to one second for live subscriptions. This covers leaderboard pages missing from Zero, comparison summaries and the group Analyze opens, Analyze model rows and Run scores."
 resource: "web/src/lib/zero-leaderboard-page.ts"
 tags: [adr, leaderboard, zero, live-events]
 status: stable
@@ -27,6 +27,7 @@ links:
   - "https://linear.app/standard-environments/issue/STA-970"
   - "https://linear.app/standard-environments/issue/STA-1229"
   - "https://linear.app/standard-environments/issue/STA-1288"
+  - "https://linear.app/standard-environments/issue/STA-1240"
 ---
 
 # ADR-0049: Subscribe before the first cold leaderboard fallback
@@ -103,6 +104,22 @@ delivery is not re-read until the next change: the summary carries no stamp,
 and comparing the server stamp with the browser receipt time proves nothing
 (`zero-leaderboard-page.ts`). A later stamp, or the first group changing at the
 same stamp, still asks for one fresh read.
+
+## The group Analyze opens (2026-12-22)
+
+With no group chosen, Analyze used to open the first saved group even when only
+a later one had results. The group list now also names the group to open
+([STA-1240](https://linear.app/standard-environments/issue/STA-1240)), because
+the page already waits for that list to learn the first group's id. When the
+first group has the results, or none has, the browser makes the same requests
+as before. When a later group has them, it reads that group's page. The opened
+group's first stored row counts as the page already read, so opening it asks
+for no second list.
+
+Two other designs were rejected. A Zero query would need a new published column,
+and a viewer with no stored key would still need the REST answer. Opening each
+group in turn from the browser would read one page for each empty group on every
+visit.
 
 ## Run scores (2026-12-21)
 
