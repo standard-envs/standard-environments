@@ -1084,15 +1084,19 @@ tab listens until its `end`. After `ready`, the tab accepts old frames only for
 subjects the replacement admitted. A quiet, completed drain adds no reads for unchanged subjects.
 A change heard on both streams can still cause another read.
 
-A further change waits for the replacement's stream id or a failed open. With two
-old streams still open, the tab waits for `ready` before swapping again. At most two
-old streams overlap the current one. If a retirement notice fails, the old stream
-can stay open until a later swap, resync, token handover or teardown. When the next
-replacement is ready, the tab closes the earlier unfinished drain and re-reads the
-subjects it shared that the new stream still hears. An old stream that fails after
-`ready` triggers that same recovery immediately. A drop before `ready` uses the
-usual reconnect recovery. Token renewal covers an unfinished drain with a recovery
-read when the handover finishes.
+A further change opens a replacement even if the current stream has sent
+neither an id nor `ready`. In that case the tab cannot request retirement.
+At the next `ready` it re-reads the subjects shared with the last ready set
+that the new stream still hears. New subjects use the usual catch-up.
+
+At most two old streams overlap the current one. Each swap keeps its immediate
+predecessor and the active drain or earliest remaining listener. The tab remembers
+gaps from superseded drains until the next `ready`. If a retirement notice fails,
+the old stream can stay open until a later swap, resync, token handover or teardown.
+An old stream that fails after `ready` triggers an immediate read of its shared
+subjects that the replacement admitted. A drop before `ready` uses the usual
+reconnect recovery. Token renewal covers unfinished drains with a recovery read
+when the handover finishes.
 
 `readUntil` serves the first pick and the Studio load form.
 It has its own deadline and no timer re-read. The first pick and the Studio

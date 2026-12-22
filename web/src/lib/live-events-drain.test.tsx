@@ -79,14 +79,34 @@ it.each(["ready", "end"])("drains a quiet swap with %s first", /** Adding ten ro
   live.close();
 });
 
-it.each(["before", "after"])("waits for the middle stream id when its predecessor ends %s the next change", /** B alone can hold a change after A drained. */ async (order) => {
-  const { live, first, second, shared } = await widening();
+it.each(["before", "after"])("opens past an unnamed stream when its predecessor ends %s the next change", /** B can be the sole holder of a change. */ async (order) => {
+  const { live, first, second, shared, added } = await widening();
   if (order === "before") first.emit("end");
-  live.add(["job:c"], vi.fn<() => void>());
+  const newest = vi.fn();
+  live.add(["job:c"], newest);
   await tick();
-  expect(FakeSource.instances).toHaveLength(2);
+  expect(FakeSource.instances).toHaveLength(3);
+  const third = FakeSource.instances[2];
+  expect(third.url).toContain("job%3Ac");
+  expect(third.url).not.toContain("retire=");
   if (order === "after") first.emit("end");
+  expect(shared).not.toHaveBeenCalled();
+  third.emit("stream", "third");
+  third.emit("ready");
+  expect(second.closed).toBe(true);
+  expect(shared).toHaveBeenCalledOnce();
+  expect(added).toHaveBeenCalledOnce();
+  expect(newest).toHaveBeenCalledOnce();
+  third.changed(["job:c"]);
+  expect(newest).toHaveBeenCalledTimes(2);
+  live.close();
+});
+
+it("drains a named middle stream before its ready", /** Its queued frame still arrives after the third stream is ready. */ async () => {
+  const { live, first, second, shared } = await widening();
+  first.emit("end");
   second.emit("stream", "second");
+  live.add(["job:c"], vi.fn<() => void>());
   await tick();
   const third = FakeSource.instances[2];
   expect(third.url).toContain("retire=second");
@@ -99,13 +119,12 @@ it.each(["before", "after"])("waits for the middle stream id when its predecesso
   live.close();
 });
 
-it("resumes a pending swap when its predecessor fails before sending an id", /** Recover the missing delivery on ready. */ async () => {
+it("recovers a failed unnamed predecessor on ready", /** An earlier failure still leaves the new subscriptions active. */ async () => {
   const { live, second, shared } = await widening();
   live.add(["job:c"], vi.fn<() => void>());
   await tick();
-  expect(FakeSource.instances).toHaveLength(2);
+  expect(FakeSource.instances).toHaveLength(3);
   second.onerror?.();
-  await tick();
   const third = FakeSource.instances[2];
   expect(third.url).toContain("job%3Ac");
   third.emit("ready");
@@ -203,8 +222,8 @@ it("ignores an old frame for a subject the replacement omitted", /** An earlier 
   live.close();
 });
 
-it("settles the oldest drain before starting another rapid swap", /** Keep the next change pending until the earlier overlap is covered. */ async () => {
-  const { live, first, second } = await widening();
+it("recovers the oldest drain across rapid swaps", /** A new subscription can start before the earlier overlap settles. */ async () => {
+  const { live, first, second, shared } = await widening();
   second.emit("stream", "second");
   live.add(["job:c"], vi.fn<() => void>());
   await tick();
@@ -212,12 +231,15 @@ it("settles the oldest drain before starting another rapid swap", /** Keep the n
   third.emit("stream", "third");
   live.add(["job:d"], vi.fn<() => void>());
   await tick();
-  expect(FakeSource.instances).toHaveLength(3);
-  third.emit("ready");
-  await tick();
+  expect(FakeSource.instances).toHaveLength(4);
   expect(first.closed).toBe(true);
   expect(second.closed).toBe(false);
   expect(FakeSource.instances[3].url).toContain("retire=third");
+  second.emit("end");
+  third.emit("end");
+  expect(shared).not.toHaveBeenCalled();
+  FakeSource.instances[3].emit("ready");
+  expect(shared).toHaveBeenCalledOnce();
   live.close();
   expect(FakeSource.instances.every(/** No automatic reconnect after teardown. */ (source) => source.closed)).toBe(true);
 });
@@ -491,7 +513,7 @@ it("holds a replacement resync until both sides finish handover", /** A listener
   live.close();
 });
 
-it("holds a first read queued behind a replacement without an id", /** A late registration must also wait for its subject. */ async () => {
+it("holds a first read until the new subject is covered", /** A late registration must also wait for its subject. */ async () => {
   const { live, second } = await widening();
   const release = vi.fn();
   live.add(["job:c"], vi.fn<() => void>());
@@ -503,5 +525,21 @@ it("holds a first read queued behind a replacement without an id", /** A late re
   expect(release).not.toHaveBeenCalled();
   FakeSource.instances[2].emit("ready");
   expect(release).toHaveBeenCalledOnce();
+  live.close();
+});
+
+it("keeps subscribing even if no stream replies", /** A stalled connection must not delay another subject. */ async () => {
+  installFakeEventSource();
+  const live = new LiveEvents(new QueryClient(), "/live");
+  const read = vi.fn();
+  for (const subject of ["job:a", "job:b", "job:c", "job:d", "job:e"]) {
+    live.add([subject], read);
+    await tick();
+    expect(FakeSource.instances.at(-1)?.url).toContain(encodeURIComponent(subject));
+  }
+  expect(FakeSource.instances[0].closed).toBe(false);
+  expect(FakeSource.instances.filter(/** Count the remaining sources. */ (source) => !source.closed)).toHaveLength(3);
+  FakeSource.instances.at(-1)?.emit("ready");
+  expect(read).toHaveBeenCalledTimes(5);
   live.close();
 });
