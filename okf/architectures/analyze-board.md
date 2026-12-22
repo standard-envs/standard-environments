@@ -3251,7 +3251,7 @@ and the `Head to head and significance`, `Grader agreement` and `Tasks` sections
 stay mounted inside the `<details>` so `DocsProvider.showInApp` opens the ancestor `<details>`,
 which a `MutationObserver` on its `open` attribute syncs into React state, and clicking a folded
 sector's jump link under the lineup opens the fold as well. Output speed is drawn in the Time and speed sector. The tables built on `Table` and `PagedTable` read words from the left and figures from the right (`headClass`,
-`cellClass`) and never break a figure over lines. They and the grader table scroll sideways in a `.table-scroll` frame, where
+`cellClass`; a column of words is marked on its heading, `{ words }`, so a renamed heading keeps the mark) and never break a figure over lines. They and the grader table scroll sideways in a `.table-scroll` frame, where
 `globals.css` hands the bar to the app's `::-webkit-scrollbar` rules: Chromium draws that bar at all times (measured with overlay
 scrollbars on), and Firefox and Safari are unmeasured. In the head-to-head table an interval prints two decimals, or up to six where an end would otherwise read as zero (2026-12-22, STA-1234).
 Each chart gives screen readers its data (ECharts `aria`), or the

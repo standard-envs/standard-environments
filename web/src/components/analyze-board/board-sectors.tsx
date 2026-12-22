@@ -163,7 +163,7 @@ export function SectorMarks({ v }: { v: View }) {
       named(marked.filter((m) => m.mark === "strong")), named(marked.filter((m) => m.mark === "weak")), mine[0].contrasts] }];
   });
   return <div className="space-y-2">{control}
-    {rows.length ? <Table head={[say(v.m, "Run group"), "Strong", "Weak", "Sectors tested"]} rows={rows} />
+    {rows.length ? <Table head={[say(v.m, "Run group"), { words: "Strong" }, { words: "Weak" }, "Sectors tested"]} rows={rows} />
       : <p className="text-sm text-muted">{say(v.m, "No run group has a sector of five or more tasks with enough other tasks to compare.")}</p>}
   </div>;
 }
@@ -191,7 +191,7 @@ export function SectorRanks({ v }: { v: View }) {
     `${name(id)} ${tops.includes(id) ? 1 : axis.overall_order.indexOf(id) + 1} to ${r.leaders!.includes(id) ? 1 : r.order.indexOf(id) + 1}`).join(", ") : "");
   return <div className="space-y-2">{control}
     <p className="text-sm">{`${new Intl.ListFormat("en-GB").format(tops.map(name))} ${tops.length > 1 ? "lead" : "leads"} overall.${tested && !moved ? ` No sector has a leader ahead of ${tops.length > 1 ? "them" : "it"} by more than chance.` : ""}`}</p>
-    <Table head={["Sector", "Shared tasks", "Leader", ...(moved ? ["Place changes"] : []), "Kendall τ with overall"]} rows={ranks.map((r) => ({ key: r.term,
+    <Table head={["Sector", "Shared tasks", { words: "Leader" }, ...(moved ? [{ words: "Place changes" }] : []), "Kendall τ with overall"]} rows={ranks.map((r) => ({ key: r.term,
       cells: [<SectorName key="n" defs={defs} axis={axis.axis} term={r.term} label={label.get(r.term) ?? r.term} />, r.shared, (r.leaders ?? r.order.slice(0, 1)).map(name).join(", "),
         ...(moved ? [places(r)] : []), bad(r.tau) ? "–" : r.tau.toFixed(2)] }))} />
   </div>;

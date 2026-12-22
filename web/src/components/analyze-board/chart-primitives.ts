@@ -439,8 +439,8 @@ export function sectorPie(v: View, axis: SectorAxis, size: number, definitions?:
   // The ring is sized by *size*, so it keeps one size at any group count; a narrow box shrinks it to leave its names room.
   const outer = Math.round(Math.max(size * RING_EDGE[0], Math.min(size * RING_EDGE[1], width / 2 - RING_NAME - RING_LEAD)));
   const inner = Math.round(outer * RING_HOLE), room = Math.floor(width / 2 - outer - RING_LEAD);
-  /** Whether every word of *name* fits the column beside the ring, so none breaks. */
-  const fits = (name: string) => drawnText(name).split(" ").every((word) => wide(word, 11, v.T.font, 600) <= room);
+  /** Whether every word of *name*, in the form drawn, fits the column beside the ring, so none breaks. */
+  const fits = (name: string) => name.split(" ").every((word) => wide(word, 11, v.T.font, 600) <= room);
   // The angle a share's width spans on the ring's middle circle; a narrower slice with no name beside it shows no label.
   const least = (RING_LABEL_PX / ((outer + inner) / 2)) * (180 / Math.PI);
   // A side takes names while their 12 px lines fit its height less 2 px: past that ECharts squeezes two together and hides one,
@@ -450,10 +450,11 @@ export function sectorPie(v: View, axis: SectorAxis, size: number, definitions?:
   // A share printed on its slice takes whichever of the text colour and the darker of the page and panel reads better
   // on it, as the landing ring does; the dark page is darker than its panel, the light page lighter.
   const data = slices.map(/** One slice: named beside the ring where the name fits its side, else with its share on it. */ (s) => {
-    const side = passed + s.tasks / 2 < total / 2 ? 0 : 1, lines = wrapped(`${drawnText(s.name)} ${share(s.tasks)}`, room, 11, v.T.font, 600);
+    const side = passed + s.tasks / 2 < total / 2 ? 0 : 1, name = drawnText(s.name);
+    const lines = wrapped(`${name} ${share(s.tasks)}`, room, 11, v.T.font, 600);
     passed += s.tasks;
     const slice = { name: s.name, value: s.tasks, definition: s.definition, itemStyle: { color: s.color } };
-    if (fits(s.name) && stacked[side] + lines.length * 12 <= size - 2) {
+    if (fits(name) && stacked[side] + lines.length * 12 <= size - 2) {
       stacked[side] += lines.length * 12;
       // The lines go in broken and are left alone: zrender's wrap adds blank lines, and its default cuts one 1 px short of the room.
       return { ...slice, labelLine: { show: true },

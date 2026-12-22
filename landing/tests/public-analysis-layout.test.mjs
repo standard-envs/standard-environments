@@ -1,7 +1,7 @@
 // The public Benchmarks page's Analysis row as `analysisLayout` sizes it: the ring, the bars' slots, the heights and the names' lean.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { analysisLayout } from "../src/lib/public-benchmark/analysis.ts";
+import { analysisLayout, longestName } from "../src/lib/public-benchmark/analysis.ts";
 import { ROW } from "./analysis-page.mjs";
 
 /** The names' lean off upright, in radians. */
@@ -123,4 +123,11 @@ test("a leaning name: its band is cos(20°) of the longest name, and the bars bl
   assert.deepEqual(seen(ROW[1024], 11), { stacked: false, ring: 320, slot: 38, left: 46, barsWidth: 472, frameWidth: 472, names: 159, height: 425, plot: 240, ringTop: 52 });
   assert.deepEqual(seen(ROW[1024], 20), { stacked: false, ring: 320, slot: 38, left: 46, barsWidth: 814, frameWidth: 520, names: 159, height: 425, plot: 240, ringTop: 52 });
   assert.deepEqual(seen(ROW[390], 11), { stacked: true, ring: 316, slot: 38, left: 46, barsWidth: 472, frameWidth: 316, names: 159, height: 425, plot: 240, ringTop: 0 });
+});
+
+test("a name under the bars is measured as it is drawn, a brace at its full width and a line break as a space", /** Fails if the room the names lean into comes from another form than the bars print. */ () => {
+  // 30px a full-width brace, nothing for a line break, 6px any other character.
+  const pen = { font: "", measureText: /** *text* at those widths. */ text => ({ width: [...text].reduce((w, c) => w + ("｛｝".includes(c) ? 30 : c === "\n" ? 0 : 6), 0) }) };
+  assert.equal(longestName([{ model: "{m}\nx", harness: "h", reasoning: "r" }], "sans-serif", pen), 78, "the model line");
+  assert.equal(longestName([{ model: "m", harness: "{h}", reasoning: "r" }], "sans-serif", pen), 90, "the harness line");
 });

@@ -18,16 +18,18 @@ export function NoValue({ v, ids, thin = {} }: { v: View; ids: readonly string[]
 export const TH = "px-2 py-1.5 text-left font-medium text-muted";
 /** A numeric table cell's classes; a figure never breaks over lines. */
 export const TD = "px-2 py-1.5 text-right font-mono tabular-nums whitespace-nowrap";
-// Review finding (each table should declare its word columns) does not hold: Code rule 4 is about providers, CLIs and
-// graders, and every word column of a `Table` or `PagedTable` is listed here.
-/** The columns whose cells are words, not figures. */
-const WORD_COLUMNS = new Set(["Strong", "Weak", "Leader", "Place changes", "Flag", "Significant", "Class"]);
-/** Whether column *i*, headed *head*, holds figures, which read from the right; the first column and word columns read from the left. */
-const figures = (head: ReactNode, i: number) => i > 0 && !(typeof head === "string" && WORD_COLUMNS.has(head));
+/** A column's heading: plain over figures, `{ words }` over a column of words. */
+export type Head = ReactNode | { words: string };
+/** Whether *head* marks its column as words. */
+const isWords = (head: Head): head is { words: string } => typeof head === "object" && head !== null && "words" in head;
+/** What *head* prints. */
+export const headText = (head: Head): ReactNode => (isWords(head) ? head.words : head);
+/** Whether column *i*, headed *head*, holds figures, which read from the right; the first column and words read from the left. */
+const figures = (head: Head, i: number) => i > 0 && !isWords(head);
 /** A header cell's classes for column *i*, headed *head*. */
-export const headClass = (head: ReactNode, i: number) => (figures(head, i) ? `${TH} text-right` : TH);
+export const headClass = (head: Head, i: number) => (figures(head, i) ? `${TH} text-right` : TH);
 /** A body cell's classes for column *i*, headed *head*. */
-export const cellClass = (head: ReactNode, i: number) => (!i ? "px-2 py-1.5" : figures(head, i) ? TD : "px-2 py-1.5 text-left font-mono tabular-nums");
+export const cellClass = (head: Head, i: number) => (!i ? "px-2 py-1.5" : figures(head, i) ? TD : "px-2 py-1.5 text-left font-mono tabular-nums");
 
 /** A toggle chip's classes, pressed or not; *tight* pads it less, for a long row of chips, and *muted* keeps it grey when pressed. */
 export const chip = (on: boolean, { tight = false, muted = false }: { tight?: boolean; muted?: boolean } = {}) => `rounded border ${tight ? "px-1.5 py-px" : "px-2 py-0.5"} text-xs ${on ? `border-accent bg-accent-dim ${muted ? "text-muted" : "text-text"}` : "border-border-soft text-muted"}`;
@@ -53,9 +55,9 @@ export function Figure({ v, of, label, onPick }: { v: View; of: FigureOf; label:
 }
 
 /** A table: a header row and rows of cells, the first and word columns left-aligned, a muted row greyed. */
-export function Table({ head, rows }: { head: ReactNode[]; rows: { key: string; cells: ReactNode[]; muted?: boolean }[] }) {
+export function Table({ head, rows }: { head: Head[]; rows: { key: string; cells: ReactNode[]; muted?: boolean }[] }) {
   return <div className="table-scroll overflow-x-auto"><table className="w-full text-sm">
-    <thead><tr className="border-b border-border-soft">{head.map((h, i) => <th key={i} className={headClass(h, i)}>{h}</th>)}</tr></thead>
+    <thead><tr className="border-b border-border-soft">{head.map((h, i) => <th key={i} className={headClass(h, i)}>{headText(h)}</th>)}</tr></thead>
     <tbody>{rows.map((r) => <tr key={r.key} className={`border-b border-border-soft ${r.muted ? "text-muted" : ""}`}>
       {r.cells.map((c, i) => <td key={i} className={cellClass(head[i], i)}>{c}</td>)}</tr>)}</tbody>
   </table></div>;

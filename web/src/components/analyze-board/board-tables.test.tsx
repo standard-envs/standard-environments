@@ -5,6 +5,7 @@ import { buildModel, fmt, signed } from "./board-model";
 import { timeTick } from "./board-charts";
 import type { View } from "./chart-primitives";
 import { JudgesCompared, TaskTable, ToolTable, WeakTasks } from "./board-tables";
+import { Table } from "./board-ui";
 import type { Card } from "./board-cards";
 import stored from "./fixtures/stored-board.json";
 import type { Board } from "@/data/analyze-board";
@@ -207,6 +208,9 @@ it("drops a run group with under half of its scored attempts' traces read from T
     return screen.queryAllByRole("columnheader").map((h) => h.textContent);
   };
   expect(table(100)).toEqual(["Tool", "Class", base.m.label[a]]);
+  // Class holds words, so its column reads from the left; the calls beside it from the right.
+  for (const at of [screen.getAllByRole("columnheader"), within(screen.getAllByRole("row")[1]).getAllByRole("cell")])
+    expect(at.map((c) => c.className.split(" ").includes("text-right"))).toEqual([false, false, true]);
   expect(screen.queryByText("browse")).toBeNull();
   expect(screen.getByText(`No value here for: ${base.m.label[b]} (100 of 362 traces read).`)).toBeVisible();
   cleanup();
@@ -216,6 +220,12 @@ it("drops a run group with under half of its scored attempts' traces read from T
   table(100, [b]);
   expect(screen.queryByText("No tool calls recorded.")).toBeNull();
   expect(screen.getByText(/under half of these run groups' scored attempts/)).toBeVisible();
+});
+
+it("reads a column from the left when its heading marks it as words, whatever the heading says", () => {
+  render(<Table head={["Group", { words: "Anything" }, "Count"]} rows={[{ key: "a", cells: ["g", "w", 1] }]} />);
+  expect(screen.getAllByRole("columnheader").map((h) => [h.textContent, h.className.split(" ").includes("text-right")]))
+    .toEqual([["Group", false], ["Anything", false], ["Count", true]]);
 });
 
 it("reads word columns from the left and keeps figures on one line, in a table-scroll frame", () => {

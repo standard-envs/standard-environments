@@ -341,8 +341,8 @@ function pieOption(analysis: PublicAnalysis, axis: Axis, t: Tokens, pick: string
   if (pen) pen.font = `600 11px ${t.font}`;
   /** The px *text* prints in the names' face, estimated where there is no canvas. */
   const run = (text: string) => (pen ? pen.measureText(text).width : text.length * NAME_CHAR);
-  /** Whether every word of *name* fits the column beside the ring, so none breaks. */
-  const fits = (name: string) => drawnText(name).split(" ").every(word => run(word) <= room);
+  /** Whether every word of *name*, in the form drawn, fits the column beside the ring, so none breaks. */
+  const fits = (name: string) => name.split(" ").every(word => run(word) <= room);
   /** *text* broken at its spaces into lines that each fit that column. */
   const wrap = (text: string) => text.split(" ").reduce<string[]>(/** *done* with *word* on its last line, or a new one. */ (done, word) => {
     const joined = done.length ? `${done.at(-1)} ${word}` : word;
@@ -360,11 +360,11 @@ function pieOption(analysis: PublicAnalysis, axis: Axis, t: Tokens, pick: string
     // Shades cycle by place; a last slice that would meet the first in one shade takes the second.
     const meets = index > 0 && index === sectors.length - 1 && index % t.shades.length === 0;
     const color = t.shades[meets ? 1 : index % t.shades.length];
-    const name = labelOf(analysis, axis, sector.key);
+    const name = labelOf(analysis, axis, sector.key), drawn = drawnText(name);
     const slice = { name, value: sector.tasks, key: sector.key, itemStyle: { color, ...outline } };
-    const side = passed + sector.tasks / 2 < sum / 2 ? 0 : 1, lines = wrap(`${drawnText(name)} ${share(sector.tasks)}`);
+    const side = passed + sector.tasks / 2 < sum / 2 ? 0 : 1, lines = wrap(`${drawn} ${share(sector.tasks)}`);
     passed += sector.tasks;
-    if (fits(name) && stacked[side] + lines.length * 12 <= size - 2) {
+    if (fits(drawn) && stacked[side] + lines.length * 12 <= size - 2) {
       stacked[side] += lines.length * 12;
       // The lines go in broken and are left alone: zrender's wrap adds blank lines, and its default cuts one 1 px short of the room.
       return { ...slice, labelLine: { show: true },
@@ -403,7 +403,7 @@ export function longestName(rows: { model: string; harness: string; reasoning: s
   const run = (text: string, size: number, weight: number, perChar: number) => {
     if (!pen) return text.length * perChar;
     pen.font = `${weight} ${size}px ${font}`;
-    return pen.measureText(text).width;
+    return pen.measureText(drawnText(text)).width;
   };
   return Math.max(0, ...rows.map(row =>
     Math.max(run(row.model, 12, 600, NAME_CHAR), run(`${row.harness} · ${row.reasoning}`, 10.5, 400, META_CHAR))));

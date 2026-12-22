@@ -82,6 +82,8 @@ it("lists each run group's strong and weak sectors with the count tested", () =>
   render(<SectorMarks v={v} />);
   const [a] = rows();
   expect(a.slice(1)).toEqual(["–", "Second sector -0.40", "2"]);
+  // Strong and Weak hold words, so they read from the left; the count reads from the right.
+  expect(rightAligned()).toEqual(Array(2).fill([false, false, false, true]));
 });
 
 it("shows no mark from a board stored before the marks were tested by shuffling", () => {
@@ -96,6 +98,9 @@ function withAxes(change: (axis: NonNullable<Board["sectors"]>["axes"][number]) 
   const axes = v.m.d.sectors!.axes.map((x) => ({ ...x, ...change(x) }));
   return { ...v, m: buildModel({ ...v.m.d, ...more, sectors: { ...v.m.d.sectors!, axes } } as Board) };
 }
+/** Whether each column's head and first cell read from the right. */
+const rightAligned = () => [screen.getAllByRole("columnheader"), within(screen.getAllByRole("row")[1]).getAllByRole("cell")]
+  .map((at) => at.map((c) => c.className.split(" ").includes("text-right")));
 /** The order table's column names. */
 const columns = () => screen.getAllByRole("columnheader").map((c) => c.textContent);
 
@@ -105,8 +110,7 @@ it("names each sector's leader and only the groups a tested change of leader mov
   expect(columns()).toEqual(["Sector", "Shared tasks", "Leader", "Place changes", "Kendall τ with overall"]);
   expect(rows()).toEqual([["Second sector", "8", b, `${b} 2 to 1, ${a} 1 to 2`, "-1.00"], ["First sector", "20", a, "", "1.00"]]);
   // Leader and Place changes hold words, so they read from the left; the figures beside them from the right.
-  const heads = screen.getAllByRole("columnheader"), cells = within(screen.getAllByRole("row")[1]).getAllByRole("cell");
-  for (const at of [heads, cells]) expect(at.map((c) => c.className.split(" ").includes("text-right"))).toEqual([false, true, false, false, true]);
+  expect(rightAligned()).toEqual(Array(2).fill([false, true, false, false, true]));
   expect(screen.getByText(`${a} leads overall.`)).toBeTruthy();
 });
 
