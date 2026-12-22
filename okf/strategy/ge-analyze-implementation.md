@@ -307,6 +307,10 @@ For jobs histories opened together, `analysesQuery` shares one read across
 rows in the same query client and viewer (STA-1242). Each row receives
 reports overlapping its jobs in the original order. Selecting a report
 still requires matching the full job and trial set.
+The history list and report access checks start shared-job lineage walks at
+jobs named in `analysis_jobs`. A report may name other jobs outside the
+request. Those jobs stay in the check, and the walk can follow parents
+that no report names.
 Queued histories re-read when the queued analysis changes (an `analysis:` live event,
 `okf/architectures/live-events.md`) and stop listening when it finishes. Refresh, relaunch and reopening SE Analyze recheck histories before report
 selection. An older ready report remains visible while a newer analysis is queued.

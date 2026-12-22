@@ -49,7 +49,7 @@ from ge_api.services.bundle_stream import (
     store_streamed_bundle,
 )
 from ge_api.services.run_group_membership import credited_membership
-from ge_api.services.run_group_visibility import shared_analysis
+from ge_api.services.run_group_visibility import shared_analysis, shared_analysis_job
 from ge_api.services.run_groups import can_read_run_group
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_api.services.runs import viewer_owns
@@ -961,7 +961,7 @@ async def list_analyses(
                 .where(
                     AnalysisJob.analysis_id == Analysis.analysis_id,
                     JobSubmission.submitted_by.is_distinct_from(principal.user_id),
-                    ~shared_job(principal, JobSubmission.job_id),
+                    ~shared_analysis_job(principal, JobSubmission.job_id),
                 )
                 .exists()
             )

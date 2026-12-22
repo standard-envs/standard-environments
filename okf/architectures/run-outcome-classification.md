@@ -2281,7 +2281,9 @@ jobs history routes check every requested Harbor run with `job_owned` or
 of the retry walk, not its ancestors. The first missing or inaccessible job
 gives the same 404 in request order. Passing that check alone grants no report.
 The list still checks each report's full inputs, private evidence and sources
-through `analysis_facts`, including for comparisons. `GET
+through `analysis_facts`, including for comparisons. For report sharing, the
+retry walk starts at jobs in `analysis_jobs`, including any outside the
+requested set. Ancestors need no report link. `GET
 /analyses?group_id=` or `?job_id=` lists them newest first; a job lists every jobs analysis
 that read it. The web lists a jobs target through `POST /analyses/by-jobs` instead, the same
 list with the same authorization, because a model row names more jobs than a URL can carry
