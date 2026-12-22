@@ -325,7 +325,7 @@ function SessionPane({
   if (!session) return null;
   const hasSteps = stream.stepCount > 0 && stream.transcript !== undefined;
   return (
-    <div className="flex min-h-0 flex-col overflow-hidden">
+    <div className="flex min-h-0 min-w-0 flex-col overflow-clip">
       {stream.reconnecting ? (
         <p
           role="status"
