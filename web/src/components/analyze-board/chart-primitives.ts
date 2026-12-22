@@ -255,10 +255,11 @@ function uprightLabels(unit: string, value: number, places: number): string[] {
     return [full, `${Number(figure)} ${name}`, `${figure}\n${name}`];
   }
   if (unit === "milliseconds") {
-    const full = fmt(unit, value), tight = value < 1000 ? full.replace(" ", "") : `${Number((value / 1000).toFixed(1))}s`;
-    return [full, tight, value < 1000 ? tight : `${Math.round(value / 1000)}s`];
+    // "1.05 s", then "1.05s", so two values the full form tells apart still read apart in the narrowest slot.
+    const full = fmt(unit, value), close = full.replace(" ", ""), tight = value < 1000 ? close : `${Number((value / 1000).toFixed(1))}s`;
+    return [full, close, tight, value < 1000 ? close : `${Math.round(value / 1000)}s`];
   }
-  if (unit === "tokens_per_second") return [fmt(unit, value), `${Math.round(value)}/s`, `${Math.round(value)}`, ...compact()];
+  if (unit === "tokens_per_second") return [fmt(unit, value), fmt(unit, value).replace(" tok", ""), `${Math.round(value)}/s`, `${Math.round(value)}`, ...compact()];
   if (unit === "ratio") return [fmt(unit, value), `${Math.round(value)}×`, ...compact().map((s) => `${s}×`)];
   return [fmt(unit, value), ...compact()];
 }

@@ -3118,7 +3118,8 @@ that previously drew log dot plots, horizontal boxplots or horizontal bars (`c-r
 `echart.tsx`), keeping `$0` self-hosted runs on the axis rather than skipping them. Upright bars
 print one chart's counts, fractions, percentages, rewards and times in one form (`uprightFormat` in `chart-primitives.ts`, 2026-12-22, STA-1234: the most
 precise that fits every bar's slot and shows no nonzero value as zero, else the most compact such one, with the decimals the finest value needs and a time on two
-lines on every bar where one needs it), while money, token and other units take each bar's most precise form that fits its slot; exact values are on hover. Ranked's
+lines on every bar where one needs it; since STA-1302 a time from 1 s to 100 s in milliseconds and a token rate keep the figure in the narrowest slot,
+1.05s and 4.6/s), while money, token and other units take each bar's most precise form that fits its slot; exact values are on hover. Ranked's
 other printed values share their decimals too (`chartFmt`), as the reference-judge bars do (`uprightFormat`). A count, fraction or percentage `fmt` writes
 with an exponent (under 0.000001 as printed) keeps that form in both, so it does not read 0; a reward under 0.005 still reads
 0.00, as `fmt` prints it. The bars print two-line rotated labels (`model` above muted
@@ -3698,7 +3699,8 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   models used, 1.000 to 1.039, prints 1.0 sixteen times. By task leaves one out when some task draws two or more bars and no
   task's bars print two values (`alikeByTask`, STA-1302). Both rules read the run groups drawn, all of them or the lineup, so a measure can
   leave or come back with the lineup; the picked measure is kept meanwhile (ADR-0052). One run group drawn is never alike.
-  The card lists each omitted measure and its value, for By task the lowest and highest across tasks where they differ, under
+  The card lists each omitted measure and its value, for By task the lowest and highest over all the tasks these groups have a value on when those two
+  print differently, under
   "no difference between the run groups drawn, once rounded". If all measures are omitted, the card keeps its
   title and that list, and its All / Lineup switch when All would offer one. Failure signals says how many of all run groups
   record its measure. This applies to every lane alike.

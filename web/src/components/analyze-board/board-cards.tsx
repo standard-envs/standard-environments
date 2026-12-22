@@ -115,6 +115,8 @@ const thinOf = (v: View, keys: (v: View) => string[]) =>
 const drawn = (v: View, k: string, scope: string) => scopeIds(v, scope).flatMap((id) => { const x = v.m.row(k, id)?.value; return bad(x) ? [] : [x]; });
 /** Whether two or more bars would all print one value, as RandomBench's 16 at 1.000 to 1.039 models used print 1.0 (2026-12-22). */
 const alike = (v: View, k: string, scope: string) => { const values = drawn(v, k, scope); return values.length > 1 && !tellsApart(v, barUnit(v.m, k), values); };
+// Review finding (PR 4379, one run group drawn should keep a measure flat on the whole board) does not hold: STA-1302 leaves a
+// measure with one value in every trial out of all these cards at any lineup, as the guide says; `alike` spares one group.
 /** A ranking card's measures: those it offers, those left out because every run group has one value or every bar drawn prints one
     (`flat`) and those left out for too few tasks (`thin`); one that is both is `thin` alone. */
 const ranking = (keys: (v: View) => string[]): Pick<Card, "list" | "flat" | "thin"> => ({

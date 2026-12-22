@@ -8,7 +8,7 @@ import { coverBars, frontierScatter, outliers, passBars, referenceJudgeBars, spr
 import { overallScores, termScores } from "./board-sector-charts";
 import { contrast, PALETTE } from "./board-theme";
 import * as echarts from "echarts";
-import { rowFit, type Built, type FigureOf, type Option, type View } from "./chart-primitives";
+import { rowFit, uprightFormat, type Built, type FigureOf, type Option, type View } from "./chart-primitives";
 import { moved } from "./fixtures/frontier-rows";
 import stored from "./fixtures/stored-board.json";
 import { rewardMetricBoard } from "./fixtures/reward-metric-board";
@@ -1743,9 +1743,19 @@ it("compacts large reward counts, token rates, and ratios to fit a 40 px upright
   expect(labelOf("ratio", 12500)).toBe("13K×");
   expect(labelOf("milliseconds", 999.5)).toBe("999ms");
   expect(labelOf("milliseconds", 999.999)).toBe("999ms");
-  expect(labelOf("milliseconds", 1000)).toBe("1s");
+  expect(labelOf("milliseconds", 1000)).toBe("1.00s");
   expect(labelOf("milliseconds", 123456)).toBe("123s");
 });
+
+it.each([["milliseconds", 1050, 1150, ["1.05s", "1.15s"]], ["milliseconds", 875, 1220, ["875ms", "1.22s"]],
+  ["tokens_per_second", 4.6, 5.1, ["4.6/s", "5.1/s"]]] as [string, number, number, string[]][])(
+  "keeps two %s values apart in the narrowest slot, as they are with room to spare: %d and %d", (unit, a, b, labels) => {
+    // 16 and 20 bars take 38 px slots on a phone, and 38 or 39 px in Ranked's half of a 1440 px page.
+    for (const [n, width] of [[16, 324], [20, 324], [16, 662], [20, 662]]) {
+      const slot = rowFit(n, width, { ringed: false, chars: Array<number>(n).fill(13) }).slot, values = [a, b];
+      expect(values.map(uprightFormat(unit, values, slot, "monospace")), `${n} bars in ${width} px`).toEqual(labels);
+    }
+  });
 
 it("keeps every card free of card-face sub and why captions (UI rule 2)", () => {
   for (const card of CARDS) {

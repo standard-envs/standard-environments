@@ -25,3 +25,10 @@
   status: pass
   method: "Reread the lines on analyze-behaviour-p, analyze-time-p and analyze-time-first-token (152-153) against those three paragraphs in docs_seed/analyze.json; the rest of the note was not reread."
   details: "The first-token paragraph now gives every reason a percentile is left out."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1302-bars-that-differ"
+  at: "2026-12-22T15:57:52.738401Z"
+  kind: reread
+  status: pass
+  method: "Reread the upright bar label passage (3117-3127) and 'A measure with one value everywhere is not offered' (3691-3707) after the edit, against uprightLabels and uprightFormat in chart-primitives.ts and alike, taskRange and byTask in board-cards.tsx. The rest of the note was not reread."
+  details: "Millisecond and token-rate bars keep their figure in the narrowest slot; what By task's range covers."
