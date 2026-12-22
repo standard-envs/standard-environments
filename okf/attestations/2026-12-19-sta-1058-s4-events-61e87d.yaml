@@ -215,3 +215,10 @@
   status: pass
   method: "Read in this command: this round's changed sentences in the four notes (SSH deadlines, readiness log read from the keepalive read on, active-slot restore after the standby teardown, the deployer's Zero report grant only while the Zero pilot is on), against set-release.sh:36-43 and set-zero-release.sh:30-37 (on_vm passes ConnectTimeout=30, ServerAliveInterval=15, ServerAliveCountMax=4 on every SSH call), ge-zero-release.sh:368-377 (read_at taken just before the /keepalive read; docker logs --since read_at), :424-434 (abandon_standby returns 1 without restore_slot when teardown returns 1), :644-651 (cleanup_stale_standby calls abandon_standby again on the retry pass), release_events.tf:31-35 (the zero reader exists only with the Zero pilot and main VM) and :87-92 (the deployer subscribes on each reader's report subscription). Only the sentences this round changed were reread; the rest of each note was not."
   details: "PR 4210 round 3: SSH connect deadline and keepalive in both set scripts; Zero readiness log read from the keepalive read on; active-slot restore waits for the standby teardown; deployer reads Zero reports only while the Zero pilot is on."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent1/sta-1058-s4-events"
+  at: "2026-12-22T14:59:20.219256Z"
+  kind: reread
+  status: pass
+  method: "Read in this command: the two sentences changed this round in zero-display-sync.md (readiness: a listening line logged from the keepalive read on, followed by one more /keepalive read that answers), against ge-zero-release.sh slot_ready from line 368 to 383 at this tree: read_at before the first /keepalive read, docker logs --since read_at, and after a matched line one more request 5 /keepalive read that sets rc=1 when it does not answer. Only those two sentences were reread; the rest of the note was not."
+  details: "PR 4210 round 4: a matched listening line counts only if one more /keepalive read answers, since zero-cache's SelfDrain can fail /keepalive just after the line."

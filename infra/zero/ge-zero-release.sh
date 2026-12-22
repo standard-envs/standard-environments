@@ -347,8 +347,8 @@ compose_with_images() {
   GE_ZERO_BLUE_IMAGE="$blue_img" GE_ZERO_GREEN_IMAGE="$green_img" compose "$@"
 }
 
-# Wait until a slot's zero-cache answers, else logs from then on that it listens (its stream ends if the container
-# exits, moby monitor.go Reset); a slot not running first waits for Docker's next start, all in one ready_seconds.
+# Wait until a slot's zero-cache answers, else logs from then on that it listens and answers once more (its stream ends
+# if the container exits, moby monitor.go Reset); a slot not running first waits for Docker's next start, in one ready_seconds.
 slot_ready() {
   local name since read_at rc=1 fd end left
   name="$(slot_container "$1")"
@@ -376,6 +376,9 @@ slot_ready() {
   grep -qF 'zero-dispatcher listening' <&"$fd" && rc=0
   exec {fd}<&-
   kill "$!" 2>/dev/null
+  # A line logged while that read was in flight may come from a listener that drained since (SelfDrain answers
+  # /keepalive 503, http-service.js:44, run-worker.js:55), so it counts only if one more read answers.
+  [ "$rc" -ne 0 ] || request 5 -fsS -o /dev/null "http://127.0.0.1:$(slot_port "$1")/keepalive" 2>/dev/null || rc=1
   return "$rc"
 }
 
