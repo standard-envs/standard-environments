@@ -5685,6 +5685,14 @@ and `max_concurrency`, pause and cancel act on those jobs as on any others. The 
 refreshes a picked harness version, selects tasks, checks a key or creates a group or job. A replay is still
 answered. STA-1072 and STA-1073 turn lanes on.
 
+`se task team-run` submits an experiment for one task version and one benchmark
+source. It uses a deterministic key for the request, with an override for a new
+launch. A single-lineup dry run calls the hosted preview; a profile or grid dry
+run counts against a local task file and cannot estimate compute or prices. The
+web planner makes one group per selected team task, keeping its reviewed choices
+and a separate key for retrying that task. It disables launch unless the chosen
+lane is ready and supports teams. Standalone task workbenches stay preview-only.
+
 A launch is also refused when:
 
 - it sets a field a seat names for itself, such as `agents`, `targets`, `gateway` or `credential_id`, or

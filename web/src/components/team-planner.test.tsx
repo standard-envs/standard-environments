@@ -3,11 +3,16 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { TeamSetup } from "./team-planner";
+import * as runGroups from "@/data/run-groups-client";
 
 const key = "c44d6bba-372d-4645-be3d-1867299e9067";
 const wire = { harness: "other", provider_model_id: "vendor/model", options: { reasoning_effort: "medium" }, credential_id: key, gateway: "litellm" };
 
 const vault = vi.hoisted(() => ({ credentials: [] as { id: string; label: string; usable: boolean; provider: string; kind: string }[] }));
+const lanes = vi.hoisted(() => ({ supported: false }));
+vi.mock("@/data/run-groups-hooks", () => ({
+  useExecutionLanes: () => ({ data: { lanes: [{ provider: "docker", label: "Docker", ready: true, supportsTeamHarness: lanes.supported }] }, isPending: false, error: null }),
+}));
 vi.mock("@/data/hooks", () => ({
   useJudgeCatalog: () => ({ data: [{
     id: "codex", label: "Codex", state: "live", credentialProvider: "openai", credentialKinds: ["api_key"],
@@ -49,7 +54,77 @@ function setup(tasks = [task]) {
   return fetch;
 }
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+it("blocks a team launch when the selected lane lacks team support", async () => {
+  lanes.supported = false;
+  const submit = vi.spyOn(runGroups, "submitRunGroup");
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ tasks: { first: { members, lineups: "1", trials: "1", experiment: "" } }, trials: "1" })));
+  render(<QueryClientProvider client={new QueryClient()}>
+    <TeamSetup tasks={[task]} devUserId="owner" source={{ kind: "custom", id: "benchmark" }}>Ordinary</TeamSetup>
+  </QueryClientProvider>);
+  expect(await screen.findByText(/does not support team/i)).toBeVisible();
+  expect(screen.getByRole("button", { name: /submit/i })).toBeDisabled();
+  expect(submit).not.toHaveBeenCalled();
+  submit.mockRestore();
+});
+
+it("submits each team's frozen choices and retries only failed tasks", async () => {
+  lanes.supported = true;
+  const submit = vi.spyOn(runGroups, "submitRunGroup")
+    .mockResolvedValueOnce({ groupId: "first-group" } as runGroups.RunGroup)
+    .mockRejectedValueOnce(new Error("lane refused"))
+    .mockResolvedValueOnce({ groupId: "second-group" } as runGroups.RunGroup);
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ tasks: {
+    first: { members, lineups: "1", trials: "1", experiment: "" },
+    second: { members, lineups: "1", trials: "1", experiment: "" },
+  }, trials: "2" })));
+  render(<QueryClientProvider client={new QueryClient()}>
+    <TeamSetup tasks={[task, second]} devUserId="owner" source={{ kind: "custom", id: "benchmark" }}>Ordinary</TeamSetup>
+  </QueryClientProvider>);
+  await screen.findByText("2 trials");
+  fireEvent.click(screen.getByRole("button", { name: /^submit/i }));
+  expect(await screen.findByText(/lane refused/)).toBeVisible();
+  expect(screen.getByRole("link", { name: /first-group/i })).toBeVisible();
+  expect(submit).toHaveBeenCalledTimes(2);
+  expect(submit.mock.calls[0][0].selection).toEqual({ mode: "subset", taskIds: ["first"] });
+  expect(submit.mock.calls[1][0].selection).toEqual({ mode: "subset", taskIds: ["second"] });
+  expect(submit.mock.calls[0][0].run.teamLineup).toEqual({ seats: {} });
+  const failedKey = submit.mock.calls[1][0].idempotencyKey;
+  fireEvent.click(screen.getByRole("button", { name: /retry/i }));
+  expect(await screen.findByRole("link", { name: /second-group/i })).toBeVisible();
+  expect(submit).toHaveBeenCalledTimes(3);
+  expect(submit.mock.calls[2][0].idempotencyKey).toBe(failedKey);
+  submit.mockRestore();
+});
+
+it("submits the reviewed seat, judge, rounds and concurrency", async () => {
+  lanes.supported = true;
+  vault.credentials = [{ id: key, label: "Lab key", usable: true, provider: "openai", kind: "api_key" }];
+  const submit = vi.spyOn(runGroups, "submitRunGroup").mockResolvedValue({ groupId: "first-group" } as runGroups.RunGroup);
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ tasks: {
+    first: { members, lineups: "1", trials: "3", experiment: "" },
+  }, trials: "3" })));
+  render(<QueryClientProvider client={new QueryClient()}>
+    <TeamSetup tasks={[task]} devUserId="owner" source={{ kind: "custom", id: "benchmark" }}>Ordinary</TeamSetup>
+  </QueryClientProvider>);
+  fireEvent.click(await screen.findByLabelText("Configure lead"));
+  fireEvent.click(screen.getByText("Pick alternate"));
+  fireEvent.change(screen.getByLabelText("Rounds"), { target: { value: "3" } });
+  fireEvent.change(screen.getByLabelText("Max concurrent trials"), { target: { value: "2" } });
+  fireEvent.change(screen.getByRole("combobox", { name: "judge" }), { target: { value: "codex" } });
+  fireEvent.change(screen.getByLabelText(/^judge model/), { target: { value: "gpt-5.4" } });
+  fireEvent.change(screen.getByLabelText(/^judge effort/), { target: { value: "high" } });
+  fireEvent.click(screen.getByText("Preview trials"));
+  await screen.findByRole("region", { name: "Trial preview" });
+  fireEvent.click(screen.getByRole("button", { name: /^submit/i }));
+  await screen.findByRole("link", { name: /first-group/i });
+  expect(submit.mock.calls[0][0].run).toEqual(expect.objectContaining({
+    teamLineup: { seats: { lead: wire } }, nAttempts: 3, maxConcurrency: 2,
+    env: { REWARDKIT_JUDGE: "codex", REWARDKIT_MODEL: "gpt-5.4", CODEX_MODEL_EFFORT: "high" },
+    judgeCredentialId: key,
+  }));
+});
 
 it("leaves ordinary tasks alone", () => {
   const fetch = setup([{ ...task, tags: [] }]);

@@ -1023,6 +1023,11 @@ alongside them. A preview saves no run group and starts no trial. The judge sele
 one version's seat choices and the shared judge when selected.
 The preview counts self-hosted seats as unpriced and shows no rate for
 a self-hosted judge, including when the model ID has a provider prefix.
+After a confirmed preview, a ready lane that advertises team support can submit
+one run group per selected team task. Each request keeps that task's seat choices
+and a key reused when retrying its failure; successful groups remain linked.
+The current lanes do not advertise team support. A standalone workbench keeps
+preview and download without submission.
 
 Runs using private Task QA skill revisions retain owner-only groups and execution
 evidence. The ordinary admin override does not expose those revisions through

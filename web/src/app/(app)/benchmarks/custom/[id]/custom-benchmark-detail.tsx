@@ -985,7 +985,8 @@ function MemberTable({
       ) : null}
       {canLaunch && launcherShown ? (
         <div hidden={!launchable}>
-          <TeamSetup devUserId={devUserId} tasks={launchIds.flatMap((id) => byId.get(id)?.task ?? [])}>
+          <TeamSetup devUserId={devUserId} tasks={launchIds.flatMap((id) => byId.get(id)?.task ?? [])}
+            source={customBenchmarkSource(benchmark.benchmarkId)} onLaunchingChange={setLaunching}>
             <BenchmarkRunLauncher
               source={customBenchmarkSource(benchmark.benchmarkId)}
               devUserId={devUserId}

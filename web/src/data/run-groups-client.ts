@@ -199,6 +199,12 @@ export const groupWireSchema = z.object({
       model_provider: z.string().nullable().default(null),
       credential_source: credentialSourceWireSchema.nullable().default(null),
       judge: judgeSelectorsWireSchema.nullable().default(null),
+      lineup_digest: z.string().nullable().optional().default(null),
+      seat_summary: z.array(z.object({
+        seat_name: z.string(), role: z.string().nullable(), cli: z.string(), model: z.string().nullable(),
+        reasoning: z.string().nullable(), harness_version: z.string().nullable(), gateway: z.string().nullable(),
+        is_scripted: z.boolean(),
+      })).optional().default([]),
     }),
   ),
   skill_overlay: runSkillOverlayWireSchema.nullable().optional().default(null),
@@ -285,6 +291,7 @@ const laneWireSchema = z.object({
   description: z.string(),
   accepts_drafts: z.boolean(),
   sizes_boot_disk: z.boolean().default(false),
+  supports_team_harness: z.boolean().default(false),
   ready: z.boolean(),
   can_prepare: z.boolean().optional().default(false),
   reason: z.string().nullable(),
@@ -521,6 +528,12 @@ export interface RunGroup {
     /** The launch snapshot's credential tier; null until the worker launches. */
     readonly credentialSource: CredentialSource | null;
     readonly judge: JudgeSelectors | null;
+    readonly lineupDigest?: string | null;
+    readonly seatSummary?: readonly {
+      readonly seatName: string; readonly role: string | null; readonly cli: string;
+      readonly model: string | null; readonly reasoning: string | null;
+      readonly harnessVersion: string | null; readonly gateway: string | null; readonly isScripted: boolean;
+    }[];
   }[];
   readonly children: readonly RunGroupChild[];
   readonly progress: RunGroupProgress;
@@ -615,6 +628,7 @@ export interface RunGroupLane {
   readonly acceptsDrafts: boolean;
   /** True when the lane boots a VM disk a launch may size (415). */
   readonly sizesBootDisk?: boolean;
+  readonly supportsTeamHarness?: boolean;
   readonly ready: boolean;
   readonly canPrepare?: boolean;
   readonly reason: string | null;
@@ -740,6 +754,15 @@ export interface SubmitRunGroupInput {
       readonly harness: string;
       readonly providerModelId: string;
     }[];
+    readonly teamLineup?: {
+      readonly seats?: Readonly<Record<string, { readonly credential_id?: string; readonly harness?: string; readonly provider_model_id?: string; readonly gateway?: string; readonly options?: LaunchOptions; readonly compaction?: boolean }>>;
+      readonly authored?: boolean;
+      readonly profiles?: Readonly<Record<string, { readonly source: string; readonly model?: string; readonly reasoning?: string }>>;
+      readonly uniform?: readonly string[];
+      readonly mixed?: readonly Readonly<Record<string, string>>[];
+      readonly axes?: readonly { readonly seats: readonly string[]; readonly choices: readonly string[] }[];
+    };
+    readonly profileCredentials?: Readonly<Record<string, string>>;
     readonly gateway?: "litellm";
     readonly nAttempts: number;
     /** User-set cap on concurrent trials for a run riding a subscription
@@ -864,6 +887,12 @@ export function fromWire(wire: z.infer<typeof groupWireSchema>): RunGroup {
       modelProvider: target.model_provider,
       credentialSource: target.credential_source,
       judge: target.judge,
+      lineupDigest: target.lineup_digest,
+      seatSummary: target.seat_summary.map((seat) => ({
+        seatName: seat.seat_name, role: seat.role, cli: seat.cli, model: seat.model,
+        reasoning: seat.reasoning, harnessVersion: seat.harness_version, gateway: seat.gateway,
+        isScripted: seat.is_scripted,
+      })),
     })),
     children: wire.children.map((child) => ({
       taskId: child.task_id,
@@ -1068,6 +1097,7 @@ export async function fetchRunGroupLaneReadiness(
       description: lane.description,
       acceptsDrafts: lane.accepts_drafts,
       sizesBootDisk: lane.sizes_boot_disk,
+      supportsTeamHarness: lane.supports_team_harness,
       ready: lane.ready,
       canPrepare: lane.can_prepare,
       reason: lane.reason,
@@ -1230,6 +1260,8 @@ export function runBody(run: SubmitRunGroupInput["run"]) {
           })),
         }
       : {}),
+    ...(run.teamLineup ? { team_lineup: run.teamLineup } : {}),
+    ...(run.profileCredentials ? { profile_credentials: run.profileCredentials } : {}),
     ...(run.gateway ? { gateway: run.gateway } : {}),
     n_attempts: run.nAttempts,
     ...(run.maxConcurrency !== undefined

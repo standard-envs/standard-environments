@@ -160,6 +160,40 @@ def team_plan(
         raise typer.BadParameter(str(exc)) from exc
 
 
+@task_app.command("team-run")
+def team_run(
+    task: str = typer.Argument(..., help="Task org/name or immutable version UUID."),
+    experiment: Path = typer.Option(..., "--experiment", exists=True, dir_okay=False),
+    benchmark: str | None = typer.Option(None, "--benchmark"),
+    dataset: str | None = typer.Option(None, "--dataset"),
+    version: int | None = typer.Option(None, "--version", min=1),
+    sandbox: str = typer.Option("docker", "--sandbox"),
+    disk_gb: int | None = typer.Option(None, "--disk-gb"),
+    dry_run: bool = typer.Option(False, "--dry-run"),
+    task_dir: Path | None = typer.Option(None, "--task-dir", file_okay=False),
+    idempotency_key: str | None = typer.Option(None, "--idempotency-key"),
+) -> None:
+    """Preview or submit a team experiment against a benchmark."""
+    from ge_cli._team_run import run
+
+    try:
+        run(
+            task,
+            experiment,
+            benchmark,
+            dataset,
+            version,
+            sandbox,
+            disk_gb,
+            dry_run,
+            task_dir,
+            idempotency_key,
+        )
+    except (OSError, TypeError, ValueError, httpx.HTTPError) as exc:
+        typer.secho(f"error: {exc}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(code=2) from exc
+
+
 @task_app.command("init")
 def task_init(
     name: str = typer.Argument(..., help="Task name, as `org/name` or just `name`."),

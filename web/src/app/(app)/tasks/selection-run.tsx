@@ -207,7 +207,7 @@ export function SelectionRun({
           </p>
           {/* Another create's navigation would drop a launch started under it. */}
           <fieldset disabled={locked} className="contents">
-            <TeamSetup devUserId={devUserId} tasks={tasks}>
+            <TeamSetup devUserId={devUserId} tasks={tasks} source={customBenchmarkSource(step.benchmark.benchmarkId)} onLaunchingChange={setLaunching}>
               <BenchmarkRunLauncher
                 source={customBenchmarkSource(step.benchmark.benchmarkId)}
                 devUserId={devUserId}
