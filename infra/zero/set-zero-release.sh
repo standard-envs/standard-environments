@@ -10,6 +10,9 @@ bucket="${3:?${usage}}"
 image="${4:?${usage}}"
 commit="${5:?${usage}}"
 readonly TIMEOUT="${GE_ZERO_RELEASE_TIMEOUT_SECONDS:-600}"
+# The VM's shell parses it inside the SSH command, so it must be whole seconds and nothing else.
+[[ "${TIMEOUT}" =~ ^[1-9][0-9]*$ ]] \
+  || { echo "set-zero-release: GE_ZERO_RELEASE_TIMEOUT_SECONDS must be a whole number of seconds" >&2; exit 2; }
 readonly STORAGE="${GE_STORAGE_URL:-https://storage.googleapis.com}"
 # One-shot deadline for the storage write, so a stalled one cannot keep the stopped agent down.
 readonly REQUEST_SECONDS=30
@@ -40,8 +43,6 @@ on_vm() {
 request() { curl --max-time "${REQUEST_SECONDS}" "$@"; }
 
 # A command run on the VM under the swap lock, which waits up to TIMEOUT for it and then gives 75.
-# Review note (PR 4210, 2026-12-22), shown invalid: TIMEOUT comes only from the caller's own environment,
-# and that caller already runs sudo on the VM over its own SSH login, so no privilege is crossed (Code 14).
 locked() { on_vm "sudo flock -w ${TIMEOUT} -E 75 /run/ge-zero-swap.lock systemctl $1"; }
 
 # Run the agent stopped for the write again; its start pass reads zero.json. A failed restart leaves `stopped` set

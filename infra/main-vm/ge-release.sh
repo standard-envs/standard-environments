@@ -152,10 +152,11 @@ all_running() {
   done
 }
 
-# The line each HTTP service logs once it serves: uvicorn's lifespan end, and Next's on listening.
+# The line each HTTP service logs only once its socket listens: uvicorn's running line (ge_api.serve logs it
+# too), and Next's from its listening handler. A container that fails first exits, which ends its log stream.
 ready_line() {
   case "$1" in
-    api) echo "Application startup complete." ;;
+    api) echo "Uvicorn running on " ;;
     web) echo "Ready in " ;;
   esac
 }
@@ -173,8 +174,8 @@ logged() {
   return "${rc}"
 }
 
-# Whether one of container $1's processes listens on port $2, read once: plain uvicorn (a rollback image)
-# logs its ready line before it binds (uvicorn server.py startup), so the line alone proves no bind.
+# Whether one of container $1's processes holds a listener on port $2, read once after its ready line:
+# the old container shares the port, so only the pids show the listener is the new one's.
 binds() {
   local pids listeners
   pids="$(docker top "$1" -o pid)" || return 1

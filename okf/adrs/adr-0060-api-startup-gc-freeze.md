@@ -41,6 +41,9 @@ recorded `357` `gc_full_pass` events across API containers:
    In `uvicorn==0.52.3` (`uvicorn/server.py`, `Server.startup` lines `106–196` called by
    `Server._serve` lines `83–104`), `await self.lifespan.startup()` completes before `Server.startup`
    creates listeners and returns, and before `Server.main_loop()` serves requests.
+   Since 2026-12-22 (PR 4210), between `super().startup()` and the collect, it also writes uvicorn's
+   `Uvicorn running on` line (`_log_started_message`), which uvicorn skips for sockets passed in and
+   which `ge-release.sh` waits for before it swaps the api (`okf/runbooks/main-vm.md`).
 2. **Why `_GracefulServer.startup` instead of `_ports_lifespan`.**
    Pytest's root `conftest.py` (`pytest_collection_finish`) already calls `gc.freeze()` on
    ~1.03M collected objects so `forget_fastapi_callables` scans only per-test allocations.
