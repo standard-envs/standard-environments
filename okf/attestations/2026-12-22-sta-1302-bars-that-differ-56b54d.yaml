@@ -5,3 +5,16 @@
   status: pass
   method: "Reread the By task opening passage (3230-3240) and 'A measure with one value everywhere is not offered' (3667-3685) after the edit, against typicalTask in board-charts.ts, printed and tellsApart in chart-primitives.ts, ranking, alikeByTask, taskRange and byTask in board-cards.tsx, and flatNote and the scope switch in analyze-board.tsx. The rest of the note was not reread."
   details: "By task opens on a task whose bars print two values; measures left out are judged on the run groups drawn; the list's sentence and the kept All / Lineup switch."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1302-bars-that-differ"
+  at: "2026-12-22T14:36:56.561320Z"
+  kind: reread
+  status: pass
+  method: "Reread the lines on the Analyze guide's analyze-behaviour-p paragraph (151-152) against that paragraph and analyze-time-p in docs_seed/analyze.json; the rest of the note was not reread."
+  details: "The guide's opening-task and left-out-measure sentences."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1302-bars-that-differ"
+  at: "2026-12-22T14:36:59.147045Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because analyze-board.md changed. Searched it for By task, Ranked, typical, not offered, Failure signals, Time to first token and analyze.json: only its link to analyze-board.md and an unrelated line on converting a round. The note was not reread."
