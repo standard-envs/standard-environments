@@ -660,7 +660,7 @@ function Prose({
   );
 }
 
-/** A transcript's thought as the shared row, with its token figures. */
+/** A transcript's thought as the shared row, with its token and time figures. */
 function ReasoningRow({
   instanceId,
   step,

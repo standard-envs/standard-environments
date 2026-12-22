@@ -166,7 +166,9 @@ Its Agent traces section (`tasks-agent-traces`) explains that every role can upl
 to its own folders and that admins and devs can read only their own folders.
 It also says what a group row and each status
 show, that live updates refresh folder groups when a group is uploaded or deleted, and how the
-group page plays the lead lane or a picked lane. Its upload paragraph (`tasks-agent-traces-upload-p`,
+group page plays the lead lane or a picked lane, shows a step's thinking and a call's whole input,
+and loads no image from the thinking, as Read a trial's Transcript row says of a transcript.
+Its upload paragraph (`tasks-agent-traces-upload-p`,
 2026-12-05, STA-284-DROP) documents the upload drop zone's Target folder (owned folders only,
 New folder… / New folder name, blank-name refusal), optional Trace label, Choose trace files /
 Choose trace folder buttons, supported trace layouts, credential-filename, token-bearing

@@ -576,7 +576,7 @@ export interface StepFilter {
   readonly query?: string;
 }
 
-/** Everything a step shows or can open, lowercased, for the viewer's search. */
+/** A step's message, thinking, calls and results, lowercased, for the viewer's search. */
 function stepHaystack(step: DerivedStep): string {
   return [
     step.message,

@@ -1,6 +1,6 @@
 - note: "okf/architectures/docs-authoring.md"
   by: "claude/trace-args-full-inputs"
-  at: "2026-12-22T05:03:34.852754Z"
+  at: "2026-12-22T06:13:57.723273Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: Named only because docs_seed/tasks.json changed (two sentences added to the trace group page paragraph). Searched this note for 'trace group', 'trajectory viewer' and 'thinking' and found no statement about them; the note was not re-read."
+  method: "Dependency-only: Named because docs_seed/tasks.json and docs_seed/read-a-trial.json changed. Case-insensitive search of this note for 'trace group', 'group page', 'agent traces', 'trajectory viewer', 'trace lane', 'thinking', 'tool input', 'tool call' and 'Read a trial' matched lines 71,94,104,128,165,169,170,178,189,251. Read lines 103-108 and 165-183 against the changed guide paragraphs and added the thinking, whole-input and image facts to the Agent traces sentence. The rest of the note was not read."
