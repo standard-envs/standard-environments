@@ -390,7 +390,7 @@ job id alone, since Batch's `JobName` names the project by number and the stored
 (until 2026-12-13 it compared whole names and woke no run). It has the same per-deployment
 subscriptions and grants as the other two; `plugin_batch.tf` also gives `ge-dev-plugin-run`
 `batch.agentReporter`, `logging.logWriter` and `artifactregistry.reader`, so it can be a Batch VM's
-account, and lets the worker act as it (`iam.serviceAccountUser`). `ge-batch-events` (`infra/gcpbatch/batch_events.tf`) receives each Batch
+account, reads the `ge` repository that holds its image through a grant of its own (2026-12-22), and lets the worker act as it (`iam.serviceAccountUser`). `ge-batch-events` (`infra/gcpbatch/batch_events.tf`) receives each Batch
 job's `JOB_STATE_CHANGED` notification; the Batch service agent holds the publisher grant.
 `ge-run-events` (`infra/control-plane/dev/plugin_run.tf`) receives, through the
 `ge-run-events` log sink, the Cloud Audit `system_event` entry `/Jobs.RunJob` that ends an

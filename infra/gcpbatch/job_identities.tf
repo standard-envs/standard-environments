@@ -23,6 +23,10 @@ locals {
     for grant in setproduct(var.job_identity_canaries, local.runner_project_roles) :
     "${grant[0]}/${grant[1]}" => { job_id = grant[0], role = grant[1] }
   }
+  canary_image_reads = {
+    for grant in setproduct(var.job_identity_canaries, local.trial_image_repositories) :
+    "${grant[0]}/${grant[1]}" => { job_id = grant[0], repository = grant[1] }
+  }
 }
 
 resource "google_service_account" "canary_runner" {
@@ -37,6 +41,14 @@ resource "google_project_iam_member" "canary_runner_roles" {
   project  = var.project_id
   role     = each.value.role
   member   = "serviceAccount:${google_service_account.canary_runner[each.value.job_id].email}"
+}
+
+resource "google_artifact_registry_repository_iam_member" "canary_runner_reads_images" {
+  for_each   = local.canary_image_reads
+  location   = var.region
+  repository = each.value.repository
+  role       = "roles/artifactregistry.reader"
+  member     = "serviceAccount:${google_service_account.canary_runner[each.value.job_id].email}"
 }
 
 resource "google_service_account_iam_member" "worker_uses_canary_runner" {

@@ -137,7 +137,8 @@ objects in place.
 The Decision fixes the identity a job runs as: an account used for that job,
 attached to every phase VM, granted only its own folder and saved in the
 handle. It does not fix how the worker provisions that account. Each account
-needs the runner's project roles (`runner_project_roles` in `main.tf`) and its
+needs the runner's project roles (`runner_project_roles` in `main.tf`), a reader
+grant on each repository its images come from (`trial_image_repositories`) and its
 CAS grants. Two designs meet the Decision and await the principal's ruling on
 STA-325:
 
