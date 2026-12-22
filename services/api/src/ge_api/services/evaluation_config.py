@@ -1367,9 +1367,9 @@ def _record_only[**P](
 
 
 def _safe_team_text(value: object, *, max_len: int = 256) -> str | None:
-    """Return bounded non-empty text free of credential redaction markers."""
-    cleaned = _text(value)
-    if cleaned is None or len(cleaned) > max_len or _REDACTED_VALUE.search(cleaned):
+    """Return stripped, bounded non-empty text free of redaction markers."""
+    cleaned = value.strip() if isinstance(value, str) else ""
+    if not cleaned or len(cleaned) > max_len or _REDACTED_VALUE.search(cleaned):
         return None
     return cleaned
 
@@ -1382,7 +1382,7 @@ def _normalize_team_seats(raw: object) -> dict[str, dict[str, object]] | None:
     for raw_name in sorted(raw):
         seat_name = _safe_team_text(raw_name, max_len=128)
         entry = raw[raw_name]
-        if seat_name is None or not isinstance(entry, Mapping):
+        if seat_name is None or seat_name in seats or not isinstance(entry, Mapping):
             return None
         cli = _safe_team_text(entry.get("cli"), max_len=128)
         if cli is None:
@@ -1501,9 +1501,9 @@ def evaluate_configuration(
     )
     team_seat_doc: dict[str, dict[str, object]] | None = None
     if is_team:
-        raw_seats = (
-            team_seats if team_seats is not None else result_team_seats(trial_payload)
-        )
+        raw_seats = team_seats
+        if raw_seats is None:
+            raw_seats = result_team_seats(trial_payload, raw_keys=True)
         if not isinstance(raw_seats, Mapping) or not raw_seats:
             return UnrecordedReason.NO_MODEL_INFO
         team_seat_doc = _normalize_team_seats(raw_seats)

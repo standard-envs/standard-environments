@@ -272,12 +272,21 @@ def _seat_map(raw: object) -> dict[str, Mapping[str, Any]]:
     return {n: e for k, e in raw.items() if (n := _text(k)) and isinstance(e, Mapping)}
 
 
-def result_team_seats(payload: object) -> dict[str, Mapping[str, Any]]:
+def result_team_seats(
+    payload: object, *, raw_keys: bool = False
+) -> dict[str, Mapping[str, Any]]:
     """Return `agent_result.metadata.team.seats` when present as a seat mapping."""
     ar = payload.get("agent_result") if isinstance(payload, Mapping) else None
     meta = ar.get("metadata") if isinstance(ar, Mapping) else None
     team = meta.get("team") if isinstance(meta, Mapping) else None
-    return _seat_map(team.get("seats") if isinstance(team, Mapping) else None)
+    raw = team.get("seats") if isinstance(team, Mapping) else None
+    if raw_keys and isinstance(raw, Mapping):
+        return {
+            k: e
+            for k, e in raw.items()
+            if isinstance(k, str) and isinstance(e, Mapping)
+        }
+    return _seat_map(raw)
 
 
 def parse_team_evidence(
@@ -302,17 +311,14 @@ def parse_team_evidence(
         if md := _read_json(hub / "messages.json", trial_dir):
             inbound, senders, msg_present = _parse_messages(md[0])
         trajs = _discover_trajectories(trial_dir)
-
-    ended = _text(life_doc.get("ended"))
-    life_seats = _seat_map(life_doc.get("seats"))
+    ended, life_seats = _text(life_doc.get("ended")), _seat_map(life_doc.get("seats"))
     has_hub = bool(life_doc or msg_present or trajs)
     agents = _seat_map(usage_doc.get("agents"))
     usage_map = {s: u for s, e in agents.items() if (u := _parse_usage(e))}
     res_seats = result_team_seats(result_payload)
     planned = {n: s for k, s in (planned_seats or {}).items() if (n := _text(k))}
-    names = sorted({*planned, *life_seats, *usage_map, *res_seats, *trajs})
     members: list[TeamMemberEvidence] = []
-    for seat in names:
+    for seat in sorted({*planned, *life_seats, *usage_map, *res_seats, *trajs}):
         plan = planned.get(seat) or PlannedSeatSpec()
         life = life_seats.get(seat, {})
         res = res_seats.get(seat, {})

@@ -1205,6 +1205,31 @@ async def test_local_review_regression_guards(
     )
     assert not isinstance(omitted_model_eval, UnrecordedReason)
 
+    # Colliding normalized seat names ("agent1" vs " agent1 ") fail closed.
+    colliding_seats = evaluate_configuration(
+        _team_payload(
+            seats={
+                "agent1": {"cli": "codex", "model": "gpt-6-luna"},
+                " agent1 ": {"cli": "claude", "model": "claude-opus-5-5"},
+            }
+        ),
+        credential_source=CredentialSource.OWNER_KEYS,
+        judge_env={},
+    )
+    assert colliding_seats is UnrecordedReason.MODEL_IDENTITY_UNPROVEN
+    assert (
+        evaluate_configuration(
+            _team_payload(),
+            credential_source=CredentialSource.OWNER_KEYS,
+            judge_env={},
+            team_seats={
+                "agent1": {"cli": "codex", "model": "gpt-6-luna"},
+                " agent1 ": {"cli": "claude", "model": "claude-opus-5-5"},
+            },
+        )
+        is UnrecordedReason.MODEL_IDENTITY_UNPROVEN
+    )
+
     # score_projection._grade_status preserves "incomplete" even with a primary row.
     assert (
         score_projection._grade_status(
