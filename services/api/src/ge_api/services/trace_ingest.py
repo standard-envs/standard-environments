@@ -508,6 +508,9 @@ async def _record(
         )
         if row is None:
             raise WorkflowGone
+        # Review (PR 4293), shown invalid: "refuse a batch once the run has ended". An
+        # agent's last text can be written after its end is sent, so a late batch is
+        # stored and shown and `ended_at` stays, whether it came late or raced the end.
         # Another request with this number may have moved the row while this one wrote.
         advanced = row.last_batch == batch.batch - 1
         if advanced:

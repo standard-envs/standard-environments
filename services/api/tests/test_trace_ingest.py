@@ -697,12 +697,14 @@ async def test_only_a_reopening_batch_clears_the_end(
 ) -> None:
     """A late batch is kept under an ended run; a resumed session opens it again."""
     await _add(database, store, _batch(1, 1))
-    await trace_ingest.end_run(database, WORKFLOW, "r")  # type: ignore[arg-type]
+    ended = await trace_ingest.end_run(database, WORKFLOW, "r")  # type: ignore[arg-type]
     database.subjects.clear()
 
-    receipt = await _add(database, store, _batch(2, reopen=reopen))
+    receipt = await _add(database, store, _batch(2, 2, reopen=reopen))
 
     assert receipt.stored and database.run is not None and database.session is not None
+    assert (receipt.last_batch, receipt.last_step_id) == (2, 2)
+    assert database.run.last_event_at >= ended.ended_at
     assert (database.run.ended_at is None) is reopen
     assert (database.session.ended_at is None) is reopen
     assert (f"trace_folder:{WORKFLOW}" in database.subjects) is reopen
