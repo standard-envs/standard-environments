@@ -167,14 +167,33 @@ def family_p(row: Mapping[str, Any]) -> float:
     return float(row["p_t"] if row["p_t"] is not None else row["p_sign"])
 
 
+def _match_holm(row: dict[str, Any], family: int) -> None:
+    """Restate a family pair's interval and detectable gap at the level its Holm p was
+    judged at, so the interval excludes zero exactly when that p is under 0.05."""
+    if row["p_t"] is None:
+        # Equal differences are judged by the sign test and have no t interval.
+        row["ci_low"] = row["ci_high"] = row["mde"] = None
+        return
+    # The final adjusted p, not the pair's rank: an earlier pair can hold it back. A p
+    # that underflowed to 0 has no ratio and takes the family's largest multiplier.
+    factor = row["p_holm"] / row["p_t"] if row["p_t"] > 0 else family
+    df = row["n"] - 1
+    power = float(stats.t.ppf(POWER, df))
+    se = row["mde"] / (float(stats.t.ppf(0.975, df)) + power)
+    quantile = float(stats.t.isf(0.025 / factor, df))
+    row["ci_low"] = num(row["delta"] - quantile * se)
+    row["ci_high"] = num(row["delta"] + quantile * se)
+    row["mde"] = num((quantile + power) * se)
+
+
 def rasch(
     cells: Mapping[tuple[str, str], float],
     ids: Sequence[str],
     tasks: Sequence[str],
     ridge: float = 0.05,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    """Ridge-penalised fractional Rasch fit, P = sigmoid(ability - difficulty); returns
-    ability and difficulty with standard errors from the inverse penalised Hessian."""
+    """Ridge-penalised fractional Rasch fit, P = sigmoid(ability - difficulty): each
+    ability with its error against the groups' average, each difficulty with its own."""
     index = [
         (ids.index(c), tasks.index(t), min(max(v, 1e-3), 1 - 1e-3))
         for (c, t), v in cells.items()
@@ -206,18 +225,23 @@ def rasch(
         hessian[nc + j, nc + j] += w
         hessian[i, nc + j] -= w
         hessian[nc + j, i] -= w
-    se = np.sqrt(np.diag(np.linalg.inv(hessian)))
+    covariance = np.linalg.inv(hessian)
+    difficulty_se = np.sqrt(np.diag(covariance)[nc:])
+    # An ability's own error holds the scale's zero point, which every group shares; its
+    # distance from the average drops it. One group has no average to differ from.
+    centre = np.eye(nc) - 1 / nc
+    apart = np.sqrt(np.diag(centre @ covariance[:nc, :nc] @ centre))
     return (
         {
             c: {
                 "ability": num(ability[i]),
-                "se": num(se[i]),
+                "se": num(apart[i]) if nc > 1 else None,
                 "tasks": sum(1 for cell, _ in cells if cell == c),
             }
             for i, c in enumerate(ids)
         },
         {
-            t: {"difficulty": num(difficulty[j]), "se": num(se[nc + j])}
+            t: {"difficulty": num(difficulty[j]), "se": num(difficulty_se[j])}
             for j, t in enumerate(tasks)
         },
     )
@@ -554,6 +578,8 @@ def group_statistics(
     for (a, b), adjusted in zip(family, adjusted_p, strict=True):
         lookup[(a, b)]["p_holm"] = adjusted
         lookup[(b, a)]["p_holm"] = adjusted
+        _match_holm(lookup[(a, b)], len(family))
+        _match_holm(lookup[(b, a)], len(family))
     field = _field(members, shared, means, lookup, len(family), rng)
     tasks = _task_quality(members, shared, means, by_key["reward"])
     rated = [c for c in ids if means[c]]

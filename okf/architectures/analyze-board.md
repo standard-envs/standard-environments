@@ -1073,7 +1073,10 @@ ranks the one-resample loop gave (`_field` 0.098 s, now 0.018 s). A pair whose d
 1e-9, so float noise counts) stores `p_t` none and joins its Holm family, the tiers and the comparison
 verdicts (`comparison_verdicts._measure_rows`) with its exact sign test p (`family_p`: 2 / 2**n), so it
 decides from six tasks up, and the Gap card's explanation names that test; `irt_ability` carries each group's
-`tasks`, the scored tasks that place it.
+`tasks`, the scored tasks that place it, and `se`, the standard error of the group's distance from
+the average of all fitted groups, from the full inverse Hessian (`rasch`). Before STA-1231 (2026-12-22) `se` was the
+ability's own error, which also held the scale's zero point that every group shares. A board with one
+fitted group stores no `se`, and the card draws its ability with no bar. `irt_difficulty` keeps each difficulty's own error.
 STA-110 (2026-11-30) removed these statistics with the board cards they fed: the task correlation
 matrix (`task_corr`) and its duplicate-pair marks (`task_corr_marks`, built by `_pairs_correlation_p`,
 `_pair_shares` and `_duplicate_marks`), length bias (`length_bias`, and the `JUDGED` trial query that fed
@@ -1100,7 +1103,17 @@ historical model setups so owner rebuilds stored their compared set (a definitio
 Each configuration also lists `trial_ids`, every trial the board counts for that run
 group, its errored attempts included. A custom board adds `trial_runs`, the run and job of
 each of those trials, since a trial-set read returns no lineage; a public board has none.
-Gap intervals and the smallest detectable gap use the paired t distribution.
+Gap intervals and the smallest detectable gap use the paired t distribution. `pair` computes both
+at 95%, and `_match_holm` restates them for a pair in the Holm family (STA-1231, 2026-12-22): at 5%
+divided by `p_holm / p_t`, the multiplier behind the pair's final adjusted p, so the interval excludes
+zero exactly when `p_holm` is under 0.05. The pair's own rank would not do, since Holm can hold a pair back
+behind an earlier one. A family pair with no `p_t` (equal non-zero differences) stores no interval and no
+detectable gap. A pair outside the family keeps its 95% interval. The run comparison verdicts call
+`pair` themselves and keep the 95% interval (`comparison_verdicts.py`; STA-1236). On
+RandomBench's 16-group board of 2026-12-22, 21 of 120 pairs had a 95% interval excluding zero beside a
+Holm p of 0.05 or more. The document's `matched_intervals: true` marks a board built
+with both rules. It is in `BOARD_SECTIONS`, so `backfill_board_sections` has every group, dataset and model setup
+board without it rebuilt once, and until then the web keeps the older wording for that board (`isMatched`).
 Since STA-121 (ADR-0035) the registry's `ttft_p50_ms` and `ttft_p90_ms` rows (Efficiency and cost,
 unit `milliseconds`, lower is better, median across tasks) hold each trial's median and 90th
 percentile first-token delay from `gateway_ttft`, as `platform-gateway.md` describes. Only a trial of a
@@ -2757,7 +2770,8 @@ writes each output as JSON with repr floats, and `--module PATH` loads another r
 `analyze_statistics.py`, so two revisions compare byte for byte. `test_analyze_statistics_parity.py`
 holds eleven fixtures to digests recorded before the 2026-11-17 rewrites (floats to nine digits).
 STA-110 (2026-11-30) re-recorded them without the removed fields. The three-attempt fixture's rewards
-changed too, since the removed extra measures had drawn from its random stream; run on the old
+changed too, since the removed extra measures had drawn from its random stream. STA-1231 (2026-12-22)
+re-recorded only the `pairs` digests and each ability's `se`. In STA-110, run on the old
 fixtures, both builds wrote the same value for every kept key. The Rasch fit's `irt_ability` and `irt_difficulty` are compared by a
 relative tolerance instead, since L-BFGS-B stops at its default tolerance and lands on different
 digits per platform (a Linux run moved `irt_difficulty` on one fixture). `IRT_RTOL` is 1e-9, about
@@ -3407,7 +3421,8 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   the card says no task discriminates. A discrimination bar that is not significant for the
   group count is drawn grey, never hidden, as are the difficulty dots.
 - **Pairs and ranks say what they rest on (2026-11-03).** A paired test of equal non-zero
-  differences shows "all differences equal" instead of a p, a gap on fewer than five tasks shows its
+  differences shows "all differences equal" instead of a p and, on a board with `matched_intervals`, draws no
+  interval when the pair is in the Holm family, a gap on fewer than five tasks shows its
   n, a Rasch ability placed on fewer than five tasks shows "(n = k)" the same way, Trial outcomes counts attempts including those a retry replaced, and
   Failure signals add the attempt-level agent-failure rate beside the task average, over the attempts the stored
   measure counts (void and system failures left out, `analyze_queries.py`).

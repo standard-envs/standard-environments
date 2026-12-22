@@ -10,6 +10,8 @@ const STANDARD_RULE = ": the complete ones, or with fewer than three, the leadin
 
 /** Whether *m* was built under complete-rounds-only Analyze eligibility (STA-867). */
 export const isFullRounds = (m: Model): boolean => m.d.full_rounds === true;
+/** Whether the board's gap intervals match the Holm p and its Rasch errors are against the group average. */
+export const isMatched = (m: Model): boolean => m.d.matched_intervals === true;
 
 /** Whether *n* covers at least half of the *of* tasks or attempts a run group was scored on, so its figure may stand for it; none of 0 does:
     on 2026-12-22 (STA-1218) RandomBench drew 0.67 precision for all 16 groups from 3 of their 362 tasks. */
@@ -53,9 +55,9 @@ export const INFO: Record<string, [label: string | null, what: string | null, wh
   pass1: ["Pass rate at the line", "Share of scored attempts per task at or above the chosen line, averaged over tasks; failed attempts are left out. One attempt per task gets an exact Clopper-Pearson interval; repeated attempts get a bootstrap over tasks.", "Turns a fractional score into the yes or no a team acts on, with an interval that is honest at ten tasks."],
   cover: ["Coverage (Cover@τ)", "At the line τ picked, from 0 to 1, the share of tasks whose mean reward reaches τ.", "Moving τ up shows the whole distribution: a run group that stays high at a high line solves tasks fully, not just partly."],
   pass_at_k: ["pass@k and pass^k", "pass@k: chance that at least one of k attempts reaches the line (unbiased estimator). pass^k: chance that all k do.", "pass@k is the ceiling with retries; pass^k is what you can rely on every time. The gap between them is luck."],
-  ability: ["Rasch ability", "Ability θ from a fractional-response Rasch model: P(score) = sigmoid(θ − difficulty), fitted over every run group and task, ±1.96 standard errors. Whiskers can overlap for two run groups that differ; Gap on shared tasks compares a pair.", "Puts run groups on one scale that accounts for which tasks each one ran, so partial coverage compares fairly."],
+  ability: ["Rasch ability", "Ability θ from a fractional-response Rasch model: P(score) = sigmoid(θ − difficulty), fitted over every run group and task. The bar is ±1.96 standard errors of a run group's distance from the average of all run groups; a board with one run group draws no bar. Whiskers can overlap for two run groups that differ; Gap on shared tasks compares a pair.", "Puts run groups on one scale that accounts for which tasks each one ran, so partial coverage compares fairly."],
   omnibus: ["Omnibus tests", `Friedman rank test and repeated-measures ANOVA across the compared run groups on the tasks they all share${STANDARD_RULE}. Kendall's W is the effect size.`, "One test of whether any run group differs, before any pairwise claim; it controls false positives across many models."],
-  gap: ["Paired gap on shared tasks", "Mean per-task difference between two run groups, 95% paired t interval, Holm-adjusted p (paired t, or the exact sign test when every difference is equal), and the smallest gap a paired t test detects at 80% power (Miller 2024).", "Pairing removes task difficulty; the adjusted p and the detectable gap say whether a difference is real or noise."],
+  gap: ["Paired gap on shared tasks", "Mean per-task difference between two run groups, with a Holm-adjusted p (paired t, or the exact sign test when every difference is equal). The paired t interval is widened for the number of comparisons, so it excludes zero exactly when that p is below 0.05. The smallest gap a paired t test detects at 80% power (Miller 2024) is widened the same way. A pair outside the compared set keeps a 95% interval and its raw p. Equal differences have no interval.", "Pairing removes task difficulty; the adjusted p and the detectable gap say whether a difference is real or noise."],
   ranks: ["Rank intervals and tiers", "Each run group's rank in 4,000 bootstrap resamples of tasks (2.5th to 97.5th percentile), and tiers of run groups not significantly different from the tier leader after Holm adjustment.", "Ranks look precise but are not; the interval shows which places in a leaderboard are actually earned."],
   judge_dumbbell: ["Two graders, side by side", "Per run group: its mean reward from each of two graders, on the cases both graded, paired across this benchmark's groups by each task's case.", "Where two graders agree, either can stand in for the other; a long line marks a run group they score differently."],
   judge_stats: ["Grader agreement", "Pearson, Spearman and Kendall correlations between two graders' rewards, across run groups and across individual cases, and their mean absolute gap.", "Rank agreement says whether the two graders would order run groups the same way."],
@@ -77,6 +79,12 @@ export const INFO: Record<string, [label: string | null, what: string | null, wh
   judges_compared: ["Judges compared", "Every grade of these runs, counted and additional, by the judge its grading job named.", "Shows whether a score depends on which judge graded it, and how steady one judge is when it grades the same run again."],
   judge_missing: ["Not measurable yet", "Judge reliability checks this board cannot run yet and what each one needs.", "States what is missing so none of these checks is silently omitted."],
   snr: ["Signal-to-noise per task", "Spread of task means across run groups divided by the mean spread across reruns of that task.", "Below 1, reruns of one run group vary more than run groups differ: the task cannot rank them."],
+};
+
+/** What the two interval cards say on a board stored before `matched_intervals`, until its rebuild. */
+const UNMATCHED: Record<string, string> = {
+  ability: "Ability θ from a fractional-response Rasch model: P(score) = sigmoid(θ − difficulty), fitted over every run group and task, ±1.96 standard errors. Whiskers can overlap for two run groups that differ; Gap on shared tasks compares a pair.",
+  gap: "Mean per-task difference between two run groups, 95% paired t interval, Holm-adjusted p (paired t, or the exact sign test when every difference is equal), and the smallest gap a paired t test detects at 80% power (Miller 2024).",
 };
 
 /** Which way is better for statistics that are not registry metrics. */
@@ -326,7 +334,7 @@ export function meta(m: Model, key: string): { label: string; unit: string; dire
 /** The label, method and reason shown in a chart's (i) and tooltip. */
 export function whatWhy(m: Model, key: string): { label: string; what: string; why: string } {
   const i = INFO[key], r = m.reg[key];
-  const text = r?.method || i?.[1] || "";
+  const text = r?.method || (isMatched(m) ? undefined : UNMATCHED[key]) || i?.[1] || "";
   const what = isFullRounds(m)
     ? text.replace(STANDARD_RULE, "").replaceAll("compared run groups", m.d.group.kind === "model" ? setName(m, "") : "complete run groups")
     : m.d.group.kind === "model"

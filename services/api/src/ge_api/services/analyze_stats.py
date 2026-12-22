@@ -835,6 +835,7 @@ async def _document(
         "configurations": chosen["meta"],
         "metrics": [_described(m) for m in STORED_METRICS],
         "full_rounds": True,
+        "matched_intervals": True,
     }
     runs = chosen["runs"] if source.runs else []
     changes = (SCORED.get() or {}).get(board) if board is not None else None
@@ -2432,7 +2433,13 @@ async def mark_default_effort_pages(sessions: async_sessionmaker[AsyncSession]) 
 
 #: The sections the current build writes into every board document; a built board stored
 #: without one predates it, and `backfill_board_sections` has it rebuilt once.
-BOARD_SECTIONS = ("usage", "compared", "tool_names", "full_rounds")
+BOARD_SECTIONS = (
+    "usage",
+    "compared",
+    "tool_names",
+    "full_rounds",
+    "matched_intervals",
+)
 #: The fields the current build writes into every usage round, held to the same rule: a
 #: round without `retried` summed its retried attempts into its total.
 USAGE_ROUND_FIELDS = ("retried", "retried_tasks")
