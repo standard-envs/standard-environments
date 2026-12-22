@@ -30,6 +30,6 @@ permissions and save behavior consistent without loading another table. A datase
 SE Analyze workspace continues to list runs.
 
 A Standard group bar also offers `Create model group` (2026-12-22). One click switches the
-grouping and hands the shared controls a new draft, which opens once the setup summary shows
-the setup can change. The bar decides from what it already holds and reads no model setup,
-so a setup that turns out not writable opens no draft.
+grouping and asks the shared controls for a new draft, which opens once the setup summary shows
+the setup can change. The bar decides from what it already holds and reads no model setup, so
+it can offer the button for a setup that turns out not writable; no draft opens then.

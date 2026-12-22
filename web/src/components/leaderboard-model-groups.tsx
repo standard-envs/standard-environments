@@ -96,7 +96,7 @@ function useOpeningAudience({ benchmarkId, devUserId, ownerKind = "custom" }: Pr
   return decided ? opening : undefined;
 }
 
-/** A dataset's public setup is an admin's alone to change; every other setup follows its owner's access. */
+/** Only an admin changes a dataset's public setup; every other setup follows its owner's access. */
 function mayChangeAudience(ownerKind: GroupOwnerKind, audience: ModelGroupAudience, isAdmin = false) {
   return ownerKind !== "dataset" || audience !== "public" || isAdmin;
 }
@@ -120,7 +120,7 @@ export function useGroupingChoice(props: Props) {
   const takeCreateRequest = useCallback(/** Drop a request the model panel now holds. */ () => setCreateRequest(undefined), []);
   /** Switch to Model groups and ask its panel for a new group. */
   const startModelGroup = () => { chooseGrouping("models"); setCreateRequest(Date.now()); };
-  // No read decides this: the panel opens no draft when the setup turns out not writable.
+  // Offered without reading the setup: the panel opens no draft if the setup turns out not writable.
   const createModelGroup = mayChangeAudience(props.ownerKind ?? "custom", audience, props.isAdmin) ? startModelGroup : undefined;
   return { models, waiting, opening: opening?.audience ?? "custom", audience, chooseGrouping, createModelGroup, createRequest, takeCreateRequest };
 }
@@ -258,7 +258,7 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
   </section>;
 }
 
-/** A Standard bar's pending ask for a new model group: when it was clicked, and how to take it. */
+/** A Standard bar's pending request for a new model group: when it was clicked, and how to take it. */
 type CreateRequest = { createRequest?: number; onCreateTaken?: () => void };
 
 type ControlProps = Pick<Props, "benchmarkId" | "devUserId" | "canEdit" | "isAdmin" | "keepComparisonFocus"> & CreateRequest & {

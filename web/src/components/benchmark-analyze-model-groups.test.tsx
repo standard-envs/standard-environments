@@ -1212,7 +1212,7 @@ it("keeps a custom reader's model controls read-only even when the summary allow
   expect(screen.getByRole("button", { name: "Create model group" })).toBeDisabled();
 });
 
-/** An owner with no saved model group, whose editor choices answer too. */
+/** Set up an owner with no saved model group, and answer the editor's settings read. */
 function noModelGroups(audience: "custom" | "public" | null = null) {
   withSetup({ audience, settings: settings({ groups: [] }) });
   const answered = vi.mocked(fetchCustomBenchmarkJson).getMockImplementation()!;
@@ -1248,4 +1248,19 @@ it.each([
   await screen.findByRole("button", { name: "Create group" });
   expect(screen.getByRole("button", { name: "Standard" })).toHaveAttribute("aria-pressed", "true");
   expect(screen.queryByRole("button", { name: "Create model group" }) !== null).toBe(offered);
+});
+
+it("opens no second draft when Analyze draws the model panel again", async () => {
+  window.history.replaceState(null, "", "/?view=analyze");
+  noModelGroups();
+  const user = userEvent.setup();
+  mount("dataset");
+  await user.click(await screen.findByRole("button", { name: "Create model group" }));
+  await screen.findByRole("heading", { name: "Create model group" });
+  // Dataset SE Analyze takes the panel down and Metrics draws it again, with no Grouping switch between.
+  await user.click(screen.getByRole("tab", { name: "SE Analyze" }));
+  expect(screen.queryByRole("region", { name: "Manage model groups" })).not.toBeInTheDocument();
+  await user.click(screen.getByRole("tab", { name: "Metrics" }));
+  await screen.findByRole("region", { name: "Manage model groups" });
+  expect(screen.queryByRole("heading", { name: "Create model group" })).not.toBeInTheDocument();
 });
