@@ -95,7 +95,6 @@ from ge_api.services.trial_policy import (
 )
 from ge_api.services.visibility import job_evidence_allowed
 from ge_core.harbor.attempt_outcome import (
-    ATTEMPT_FAILURE_KEY,
     NO_ANSWER,
     REFUSAL,
     SCORE_REASON_KEY,
@@ -609,7 +608,8 @@ async def compute_family(
             "failure_class": class_of_failure(
                 trial.outcome_class,
                 trial.failure_reason,
-                (trial.harbor_payload or {}).get(ATTEMPT_FAILURE_KEY),
+                trial.harbor_payload,
+                trial.n_output_tokens,
                 regrade=trial.retry_of_trial_id is not None,
             ),
             "no_answer": (trial.harbor_payload or {}).get(SCORE_REASON_KEY)

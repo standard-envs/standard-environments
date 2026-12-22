@@ -23,7 +23,7 @@ from ge_api.services.board_inputs import (
     class_of_failure,
     retry_spend,
 )
-from ge_core.harbor.attempt_outcome import ATTEMPT_OUTCOME_KEY
+from ge_core.harbor.attempt_outcome import ATTEMPT_FAILURE_KEY, ATTEMPT_OUTCOME_KEY
 from ge_core.metering.payer import AttemptOutcome, Payer, payer_for
 
 
@@ -61,6 +61,22 @@ def test_agent_failure_value_truth_table():
     assert agent_failure_value("unscored", None) is None
 
 
+STARTED = {"started_at": "2026-12-22T00:00:00Z", "finished_at": None}
+
+
+def _payload(
+    phase: str, code: str, ran: Any = STARTED, steps: list[Any] | None = None
+) -> dict[str, Any]:
+    """A failed trial's payload as ingest stores it: the failure record, and the agent
+    window Harbor writes on the trial or, for a multi-step one, on each step."""
+    record = {"phase": phase, "code": code, "message": None, "retryable": True}
+    return {
+        ATTEMPT_FAILURE_KEY: record,
+        "agent_execution": ran,
+        "step_results": steps and [{"agent_execution": step} for step in steps],
+    }
+
+
 @pytest.mark.parametrize(
     ("phase", "code", "regrade", "expected"),
     [
@@ -71,7 +87,6 @@ def test_agent_failure_value_truth_table():
         ("agent", "task_image_build_failed", False, "system"),
         ("agent", "environment_image_unavailable", False, "system"),
         ("agent", "agent_environment_error", False, "agent"),
-        ("agent", "agent_no_model_calls", False, "agent"),
         # A regrade runs no agent, whatever phase it recorded.
         ("agent", "agent_environment_error", True, "grader"),
         ("agent", "task_image_build_failed", True, "grader"),
@@ -84,16 +99,46 @@ def test_a_failure_is_classed_by_what_the_attempt_recorded(
     phase: str, code: str, regrade: bool, expected: str
 ):
     """The recorded phase, code and regrade link decide whose failure it was."""
-    recorded = {"phase": phase, "code": code, "message": None, "retryable": True}
-    assert class_of_failure("failed", code, recorded, regrade=regrade) == expected
-    assert class_of_failure("scored", code, recorded, regrade=regrade) is None
+    recorded = _payload(phase, code)
+    assert class_of_failure("failed", code, recorded, 9, regrade=regrade) == expected
+    assert class_of_failure("scored", code, recorded, 9, regrade=regrade) is None
 
 
-@pytest.mark.parametrize("failure", [None, "text", {}])
-def test_a_failure_with_no_usable_record_stays_the_agents(failure: Any):
-    """An old or malformed payload names no phase, so the job's reason alone decides."""
-    assert class_of_failure("failed", None, failure) == "agent"
-    assert class_of_failure("failed", "runner_image_stale", failure) == "system"
+@pytest.mark.parametrize("payload", [None, "text", {}, {ATTEMPT_FAILURE_KEY: "text"}])
+def test_a_failure_with_no_usable_record_stays_the_agents(payload: Any):
+    """An old or malformed payload names no phase and no start, so the job's reason
+    alone decides."""
+    assert class_of_failure("failed", None, payload, None) == "agent"
+    assert class_of_failure("failed", "runner_image_stale", payload, None) == "system"
+
+
+@pytest.mark.parametrize(
+    ("ran", "steps", "output", "expected"),
+    [
+        # The agent never started: set-up failed before it, on every step.
+        (None, None, None, "system"),
+        (None, [None, None], None, "system"),
+        # It started and its recorded output is a counted 0.
+        (STARTED, None, 0, "system"),
+        (None, [STARTED, STARTED], 0, "system"),
+        # It started and no count was recorded: unknown stays the agent's.
+        (STARTED, None, None, "agent"),
+        (None, [STARTED, None], None, "agent"),
+        # It wrote something before it failed.
+        (STARTED, None, 1, "agent"),
+        (None, [STARTED, None], 1, "agent"),
+    ],
+)
+def test_an_agent_that_wrote_nothing_did_not_fail(
+    ran: Any, steps: list[Any] | None, output: int | None, expected: str
+):
+    """The agent's own failure needs an agent that started and did not report 0 tokens;
+    a grader's failure and a regrade stay the grader's whatever the agent did."""
+    payload = _payload("agent", "agent_environment_error", ran, steps)
+    assert class_of_failure("failed", None, payload, output) == expected
+    assert class_of_failure("failed", None, payload, output, regrade=True) == "grader"
+    grading = _payload("verifier", "verifier_not_scored", ran, steps)
+    assert class_of_failure("failed", None, grading, output) == "grader"
 
 
 @pytest.mark.parametrize(
@@ -107,9 +152,9 @@ def test_a_failure_with_no_usable_record_stays_the_agents(failure: Any):
 def test_an_image_failure_with_no_job_reason_is_classed_by_its_phase(code: str):
     """A job may record no reason (2 live rows), so the recorded code alone must say
     that no agent ran; in the verifier phase the image was the grader's."""
-    agent, verifier = ({"phase": p, "code": code} for p in ("agent", "verifier"))
-    assert class_of_failure("failed", None, agent) == "system"
-    assert class_of_failure("failed", None, verifier) == "grader"
+    agent, verifier = (_payload(phase, code) for phase in ("agent", "verifier"))
+    assert class_of_failure("failed", None, agent, 9) == "system"
+    assert class_of_failure("failed", None, verifier, 9) == "grader"
 
 
 def test_a_grading_failure_is_still_the_users_to_pay():
@@ -122,7 +167,13 @@ async def test_the_start_pass_queues_each_misclassed_family_once():
     """Families holding a failure stored under another class than its evidence gives are
     queued once each; one stored right, as after the pass, is left alone."""
 
-    def row(name: str, stored: str | None, phase: str, retry_of: UUID | None = None):
+    def row(
+        name: str,
+        stored: str | None,
+        phase: str,
+        retry_of: UUID | None = None,
+        output: int = 9,
+    ):
         """One failed outcome of family *name* beside its evidence."""
         return SimpleNamespace(
             task_org="org",
@@ -130,7 +181,8 @@ async def test_the_start_pass_queues_each_misclassed_family_once():
             failure_class=stored,
             failure_reason="agent_environment_error",
             retry_of_trial_id=retry_of,
-            failure={"phase": phase, "code": "agent_environment_error"},
+            harbor_payload=_payload(phase, "agent_environment_error"),
+            n_output_tokens=output,
         )
 
     rows = Rows(
@@ -141,6 +193,7 @@ async def test_the_start_pass_queues_each_misclassed_family_once():
             row("unclassed", None, "agent"),
             row("fixed", "grader", "verifier"),
             row("own", "agent", "agent"),
+            row("silent", "agent", "agent", output=0),
         ]
     )
     queued: list[tuple[str, str]] = []
@@ -164,8 +217,9 @@ async def test_the_start_pass_queues_each_misclassed_family_once():
         """One stub session."""
         yield Session()
 
-    assert await score_projection.queue_failure_classes(sessions) == 3  # type: ignore[arg-type]
-    assert queued == [("org", "grading"), ("org", "regrade"), ("org", "unclassed")]
+    assert await score_projection.queue_failure_classes(sessions) == 4  # type: ignore[arg-type]
+    families = ("grading", "regrade", "silent", "unclassed")
+    assert queued == [("org", name) for name in families]
 
 
 def test_retry_spend_sums_each_earlier_receipt_once_and_skips_unreadable_ones():

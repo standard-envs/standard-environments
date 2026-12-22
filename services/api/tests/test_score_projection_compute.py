@@ -528,6 +528,8 @@ def _failed(trial_id: UUID, phase: str, code: str, **fields: Any) -> SimpleNames
                 "message": None,
                 "retryable": True,
             },
+            "agent_execution": {"started_at": "2026-12-22T00:00:00Z"},
+            "step_results": None,
         },
         **fields,
     )
@@ -536,15 +538,22 @@ def _failed(trial_id: UUID, phase: str, code: str, **fields: Any) -> SimpleNames
 async def test_only_an_agents_own_failure_stores_the_agent_failure_measure(
     monkeypatch: pytest.MonkeyPatch,
 ):
-    """A failure while grading, a failed regrade and a task image that never built get
-    their own classes and no agent-failure row; the agent's own failure keeps its 1."""
+    """A failure while grading, a failed regrade, an unbuilt task image and an agent that
+    wrote nothing store no agent-failure row; the agent's own failure keeps its 1."""
     graded = _failed(A, "verifier", "verifier_not_scored")
     regrade = _failed(B, "agent", "agent_environment_error", retry_of_trial_id=A)
     image = _failed(C, "agent", "task_image_build_failed")
     own = _failed(D, "agent", "agent_environment_error")
-    run = await _compute(monkeypatch, [graded, regrade, image, own])
+    silent = _failed(UUID(int=5), "agent", "agent_environment_error", n_output_tokens=0)
+    run = await _compute(monkeypatch, [graded, regrade, image, own, silent])
     classes = {t: o["failure_class"] for t, o in run.projection.outcomes.items()}
-    assert classes == {A: "grader", B: "grader", C: "system", D: "agent"}
+    assert classes == {
+        A: "grader",
+        B: "grader",
+        C: "system",
+        D: "agent",
+        UUID(int=5): "system",
+    }
     stored = {
         trial: row["value"]
         for (trial, key), row in run.projection.metric_values.items()

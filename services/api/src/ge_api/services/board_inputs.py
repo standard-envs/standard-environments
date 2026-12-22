@@ -47,17 +47,33 @@ IMAGE_FAILURES = frozenset(
 )
 
 
+def agent_wrote_nothing(payload: Any, n_output_tokens: int | None) -> bool:
+    """Whether the agent never started or its recorded output is exactly 0 tokens; an
+    unrecorded count after a start, or a payload with no agent window, is unknown."""
+    if n_output_tokens is not None:
+        return n_output_tokens == 0
+    if not isinstance(payload, Mapping) or "agent_execution" not in payload:
+        return False
+    return not any(
+        isinstance(run, Mapping)
+        and (run.get("agent_execution") or {}).get("started_at")
+        for run in (payload, *(payload.get("step_results") or ()))
+    )
+
+
 def class_of_failure(
     outcome_class: str,
     failure_reason: str | None,
-    failure: Any = None,
+    payload: Any,
+    n_output_tokens: int | None,
     *,
     regrade: bool = False,
 ) -> str | None:
     """A failed trial's class, None for any other outcome: from its job's reason, its
-    recorded *failure* and whether it is a *regrade*, which runs no agent."""
+    Harbor *payload*, its output and whether it is a *regrade*, which runs no agent."""
     if outcome_class != "failed":
         return None
+    failure = payload.get(ATTEMPT_FAILURE_KEY) if isinstance(payload, Mapping) else None
     recorded = failure if isinstance(failure, Mapping) else {}
     # The payer rule calls whatever is not the platform's `agent`; statistics split it.
     if failure_class(failure_reason) == "system":
@@ -67,7 +83,11 @@ def class_of_failure(
     # (2026-12-22), so its trial is the run's one record and counts once.
     if regrade or recorded.get("phase") == "verifier":
         return "grader"
-    return "system" if recorded.get("code") in IMAGE_FAILURES else "agent"
+    if recorded.get("code") in IMAGE_FAILURES:
+        return "system"
+    # A quota, sign-in or network stop before the first token is not the agent's
+    # (STA-1222); a harness that crashes that early is indistinguishable and joins it.
+    return "system" if agent_wrote_nothing(payload, n_output_tokens) else "agent"
 
 
 def agent_failure_value(outcome_class: str, failure_class_: str | None) -> float | None:
@@ -143,7 +163,8 @@ async def misclassed_families(session: AsyncSession) -> list[tuple[str, str]]:
             TrialOutcome.failure_class,
             JobSubmission.failure_reason,
             JobSubmission.retry_of_trial_id,
-            Trial.harbor_payload[ATTEMPT_FAILURE_KEY].label("failure"),
+            Trial.harbor_payload,
+            Trial.n_output_tokens,
         )
         .join(Trial, Trial.trial_id == TrialOutcome.trial_id)
         .join(JobSubmission, JobSubmission.job_id == Trial.job_id)
@@ -157,7 +178,8 @@ async def misclassed_families(session: AsyncSession) -> list[tuple[str, str]]:
             != class_of_failure(
                 "failed",
                 row.failure_reason,
-                row.failure,
+                row.harbor_payload,
+                row.n_output_tokens,
                 regrade=row.retry_of_trial_id is not None,
             )
         }
