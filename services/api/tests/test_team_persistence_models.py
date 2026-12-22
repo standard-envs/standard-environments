@@ -294,14 +294,35 @@ def test_existing_tables_add_nullable_columns_and_checks_without_breaking_legacy
 def test_migration_upgrade_and_downgrade_ddl_and_lock_safety(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Upgrade creates 5 tables + NOT VALID checks; downgrade stays single-tx."""
+    """Migration DDL matches ORM Base.metadata, stays replay-safe, and rolls back."""
+    from ge_api.db.base import NAMING_CONVENTION
+    from ge_api.db.tables import Base
+
     module = _load_migration()
     assert module.down_revision == "09b73d1ee5c8"
     assert Path(API_ROOT / "migrations" / "HEAD").read_text().strip() == module.revision
 
+    # Scratch MetaData builds real Table objects from op.create_table() for ORM parity.
+    scratch = sa.MetaData(naming_convention=NAMING_CONVENTION)
+    sa.Table(
+        "run_group_targets",
+        scratch,
+        sa.Column("group_id", sa.Uuid(), primary_key=True),
+        sa.Column("ordinal", sa.Integer(), primary_key=True),
+    )
+    sa.Table(
+        "job_submissions", scratch, sa.Column("job_id", sa.Uuid(), primary_key=True)
+    )
+    sa.Table(
+        "user_credentials",
+        scratch,
+        sa.Column("credential_id", sa.Uuid(), primary_key=True),
+    )
+    sa.Table("trials", scratch, sa.Column("trial_id", sa.Uuid(), primary_key=True))
+
     created_tables: list[str] = []
-    created_indexes: list[tuple[str, str, list[str]]] = []
-    added_cols: list[tuple[str, str, bool]] = []
+    created_indexes: list[tuple[str, str, list[str], bool]] = []
+    added_cols: list[tuple[str, sa.Column[Any], bool]] = []
     created_checks: list[tuple[str, str, str, bool]] = []
     dropped_tables: list[str] = []
     dropped_checks: list[tuple[str, str, str]] = []
@@ -315,26 +336,28 @@ def test_migration_upgrade_and_downgrade_ddl_and_lock_safety(
         autocommit_calls.append("enter")
         yield
 
+    def _create_table(name: str, *items: Any, **kw: Any) -> sa.Table:
+        """Register each created table on *scratch* and enforce replay-safe DDL."""
+        assert kw.get("if_not_exists") is True, f"{name} missing if_not_exists=True"
+        created_tables.append(name)
+        return sa.Table(name, scratch, *items)
+
     fake_ctx = MagicMock()
     fake_ctx.autocommit_block.side_effect = _autocommit
 
-    monkeypatch.setattr(
-        alembic.op,
-        "create_table",
-        lambda name, *args, **kw: created_tables.append(name),
-    )
+    monkeypatch.setattr(alembic.op, "create_table", _create_table)
     monkeypatch.setattr(
         alembic.op,
         "create_index",
         lambda name, table, cols, **kw: created_indexes.append(
-            (name, table, list(cols))
+            (name, table, list(cols), bool(kw.get("if_not_exists")))
         ),
     )
     monkeypatch.setattr(
         alembic.op,
         "add_column",
         lambda table, col, **kw: added_cols.append(
-            (table, col.name, bool(col.nullable))
+            (table, col, bool(kw.get("if_not_exists")))
         ),
     )
     monkeypatch.setattr(
@@ -369,29 +392,79 @@ def test_migration_upgrade_and_downgrade_ddl_and_lock_safety(
         "job_seat_credentials",
         "trial_team_members",
     ]
+    # Diff every created table's columns, PKs, FKs, and CHECKs directly against ORM.
+    for table_name in created_tables:
+        mig_tbl = scratch.tables[table_name]
+        orm_tbl = Base.metadata.tables[table_name]
+        assert {c.name: bool(c.nullable) for c in mig_tbl.columns} == {
+            c.name: bool(c.nullable) for c in orm_tbl.columns
+        }, table_name
+        assert [c.name for c in mig_tbl.primary_key] == [
+            c.name for c in orm_tbl.primary_key
+        ], table_name
+        mig_fks = {
+            (
+                tuple(c.name for c in fk.columns),
+                tuple(f"{el.column.table.name}.{el.column.name}" for el in fk.elements),
+                (fk.ondelete or "").upper(),
+            )
+            for fk in mig_tbl.foreign_key_constraints
+        }
+        orm_fks = {
+            (
+                tuple(c.name for c in fk.columns),
+                tuple(f"{el.column.table.name}.{el.column.name}" for el in fk.elements),
+                (fk.ondelete or "").upper(),
+            )
+            for fk in orm_tbl.foreign_key_constraints
+        }
+        assert mig_fks == orm_fks, table_name
+        mig_checks = {
+            str(c.name): " ".join(str(c.sqltext).split())
+            for c in mig_tbl.constraints
+            if isinstance(c, sa.CheckConstraint)
+        }
+        orm_checks = {
+            str(c.name): " ".join(str(c.sqltext).split())
+            for c in orm_tbl.constraints
+            if isinstance(c, sa.CheckConstraint)
+        }
+        assert mig_checks == orm_checks, table_name
+
     assert created_indexes == [
         (
             "ix_job_seat_credentials_credential_id",
             "job_seat_credentials",
             ["credential_id"],
+            True,
         )
     ]
-    assert added_cols == [
-        ("run_group_targets", "lineup_digest", True),
-        ("run_group_targets", "lineup_label", True),
-        ("trials", "grader_task_digest", True),
-        ("trials", "rubric_revision", True),
-        ("trials", "grade_status", True),
-        ("trial_grades", "grader_task_digest", True),
-        ("trial_grades", "rubric_revision", True),
-    ]
+    # Diff every added column and existing-table CHECK directly against ORM tables.
+    assert len(added_cols) == 7
+    for table_name, col, if_not_exists in added_cols:
+        assert if_not_exists is True, f"{table_name}.{col.name}"
+        orm_col = Base.metadata.tables[table_name].columns[col.name]
+        assert bool(col.nullable) is True
+        assert bool(orm_col.nullable) is True
     assert len(created_checks) == 4
-    assert all(not_valid for _, _, _, not_valid in created_checks)
+    for name, table_name, cond, not_valid in created_checks:
+        assert not_valid is True
+        orm_checks = {
+            str(c.name): " ".join(str(c.sqltext).split())
+            for c in Base.metadata.tables[table_name].constraints
+            if isinstance(c, sa.CheckConstraint)
+        }
+        assert orm_checks[name] == " ".join(cond.split())
     assert len(autocommit_calls) == 1
-    assert executed == [
+    expected_drops = [
+        f"ALTER TABLE {table} DROP CONSTRAINT IF EXISTS {name}"
+        for name, table, _, _ in created_checks
+    ]
+    expected_validates = [
         f"ALTER TABLE {table} VALIDATE CONSTRAINT {name}"
         for name, table, _, _ in created_checks
     ]
+    assert executed == expected_drops + expected_validates
 
     autocommit_calls.clear()
     executed.clear()
@@ -408,4 +481,4 @@ def test_migration_upgrade_and_downgrade_ddl_and_lock_safety(
     assert {
         (name, table) for name, table, kind in dropped_checks if kind == "check"
     } == {(name, table) for name, table, _, _ in created_checks}
-    assert set(dropped_cols) == {(table, col) for table, col, _ in added_cols}
+    assert set(dropped_cols) == {(table, col.name) for table, col, _ in added_cols}

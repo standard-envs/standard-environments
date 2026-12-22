@@ -102,6 +102,7 @@ def upgrade() -> None:
         sa.CheckConstraint(
             "jsonb_typeof(options) = 'object'", name="options_is_object"
         ),
+        if_not_exists=True,
     )
 
     op.create_table(
@@ -129,6 +130,7 @@ def upgrade() -> None:
             "jsonb_typeof(effective_team) = 'object'",
             name="effective_team_is_object",
         ),
+        if_not_exists=True,
     )
 
     op.create_table(
@@ -176,6 +178,7 @@ def upgrade() -> None:
         sa.CheckConstraint(
             "jsonb_typeof(options) = 'object'", name="options_is_object"
         ),
+        if_not_exists=True,
     )
 
     op.create_table(
@@ -200,11 +203,13 @@ def upgrade() -> None:
             server_default=sa.func.now(),
         ),
         sa.CheckConstraint("length(btrim(seat_name)) > 0", name="seat_name_nonempty"),
+        if_not_exists=True,
     )
     op.create_index(
         "ix_job_seat_credentials_credential_id",
         "job_seat_credentials",
         ["credential_id"],
+        if_not_exists=True,
     )
 
     op.create_table(
@@ -271,25 +276,47 @@ def upgrade() -> None:
             "unpriced_requests IS NULL OR unpriced_requests >= 0",
             name="unpriced_requests_nonnegative",
         ),
+        if_not_exists=True,
     )
 
     op.add_column(
-        "run_group_targets", sa.Column("lineup_digest", sa.Text(), nullable=True)
+        "run_group_targets",
+        sa.Column("lineup_digest", sa.Text(), nullable=True),
+        if_not_exists=True,
     )
     op.add_column(
-        "run_group_targets", sa.Column("lineup_label", sa.Text(), nullable=True)
-    )
-    op.add_column("trials", sa.Column("grader_task_digest", sa.Text(), nullable=True))
-    op.add_column("trials", sa.Column("rubric_revision", sa.Text(), nullable=True))
-    op.add_column("trials", sa.Column("grade_status", sa.Text(), nullable=True))
-    op.add_column(
-        "trial_grades", sa.Column("grader_task_digest", sa.Text(), nullable=True)
+        "run_group_targets",
+        sa.Column("lineup_label", sa.Text(), nullable=True),
+        if_not_exists=True,
     )
     op.add_column(
-        "trial_grades", sa.Column("rubric_revision", sa.Text(), nullable=True)
+        "trials",
+        sa.Column("grader_task_digest", sa.Text(), nullable=True),
+        if_not_exists=True,
+    )
+    op.add_column(
+        "trials",
+        sa.Column("rubric_revision", sa.Text(), nullable=True),
+        if_not_exists=True,
+    )
+    op.add_column(
+        "trials",
+        sa.Column("grade_status", sa.Text(), nullable=True),
+        if_not_exists=True,
+    )
+    op.add_column(
+        "trial_grades",
+        sa.Column("grader_task_digest", sa.Text(), nullable=True),
+        if_not_exists=True,
+    )
+    op.add_column(
+        "trial_grades",
+        sa.Column("rubric_revision", sa.Text(), nullable=True),
+        if_not_exists=True,
     )
 
     for name, table, condition in _EXISTING_CHECKS:
+        op.execute(f"ALTER TABLE {table} DROP CONSTRAINT IF EXISTS {name}")
         op.create_check_constraint(
             op.f(name), table, condition, postgresql_not_valid=True
         )

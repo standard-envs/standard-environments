@@ -252,7 +252,7 @@ class Trial(Base):
     grader_task_digest: Mapped[str | None] = mapped_column(sa.Text)
     #: Explicit rubric revision identifier captured at grading ingest.
     rubric_revision: Mapped[str | None] = mapped_column(sa.Text)
-    #: Structured grading completeness state; null on legacy rows.
+    #: Verifier completeness at ingest; distinct from trial_grades.status.
     grade_status: Mapped[str | None] = mapped_column(sa.Text)
     #: `TrialResult.source` -- the dataset a trial came from, and the key
     #: `JobStats` aggregates on. Promoted so "this suite's results" is a filter.
