@@ -338,6 +338,11 @@ export function meta(m: Model, key: string): { label: string; unit: string; dire
   return { label: i?.[0] ?? key, unit: "fraction", direction: DIRECTION[key] ?? "higher" };
 }
 
+/** Failure signals: the agent failure rate and the registry's Reliability rows. */
+export const failSignals = (m: Model) => ["agent_failure", ...m.d.metrics.filter((r) => r.group === "Reliability").map((r) => r.key)];
+/** The unit a ranking's bars print a measure in: its own, but a percent for a failure signal's fraction. */
+export const barUnit = (m: Model, key: string) => (meta(m, key).unit === "fraction" && failSignals(m).includes(key) ? "percent" : meta(m, key).unit);
+
 /** The label, method and reason shown in a chart's (i) and tooltip. */
 export function whatWhy(m: Model, key: string): { label: string; what: string; why: string } {
   const i = INFO[key], r = m.reg[key];

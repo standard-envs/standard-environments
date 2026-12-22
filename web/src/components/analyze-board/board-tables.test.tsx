@@ -136,6 +136,13 @@ it("names each tool a run group called, busiest first, and its MCP servers apart
   expect(screen.getAllByRole("row").slice(1).map((r) => within(r).getAllByRole("cell")[0].textContent)).toEqual(["enterprise_matter"]);
 });
 
+it("orders tools on a model board by most model groups, not run groups", () => {
+  const base = stored as unknown as Board;
+  const w = view({ group: { ...base.group, kind: "model" }, tool_names: [{ config: view().m.order[0], kind: "tool", name: "read_file", class: "read", calls: 4, trials: 2, traced: 4, per_trial: 1 }] });
+  render(<ToolTable v={w} ids={w.m.order} />);
+  expect(within(screen.getByRole("group", { name: "Order" })).getAllByRole("button").map((b) => b.textContent)).toEqual(["Most calls per trial", "Most model groups"]);
+});
+
 it("compares two judges and a judge against itself, and names the run groups that carry them", () => {
   const v = view();
   const [a] = v.m.order;

@@ -8,7 +8,7 @@ import {
 import { stackFills } from "./board-theme";
 import { uprightFormat, type Built, type Fit, type View } from "./chart-primitives";
 import { CoverBars, PassBars, ReferenceJudgeBars, TaskBars } from "./board-bars";
-import { bad, coversHalf, failedBy, fewN, fmt, INFO, isFullRounds, isMatched, meta, mixesHarnesses, pIs, say, setName, type Model } from "./board-model";
+import { bad, barUnit, coversHalf, failedBy, failSignals, fewN, fmt, INFO, isFullRounds, isMatched, meta, mixesHarnesses, pIs, say, setName, type Model } from "./board-model";
 import { JudgesCompared, TaskTable, ToolTable, WeakTasks } from "./board-tables";
 import { TD, TH } from "./board-ui";
 import { cellCovers } from "./board-sector-charts";
@@ -60,8 +60,8 @@ const registry = (v: View, group: string, timed?: boolean) =>
 const taskChart = (v: View, c: CardState, _judge: BoardJudge | null, draw: (built: Built) => ReactNode) => <TaskBars v={v} metric={c.metric} draw={draw} />;
 /** A per-task table uses the same scoped rows as its chart. */
 const taskTable = (v: View, c: CardState) => <TaskTable v={v} metric={c.metric} ids={v.lineup} />;
-/** Failure signals: the agent failure rate and the registry's Reliability rows. */
-const FAIL = (v: View) => ["agent_failure", ...registry(v, "Reliability")];
+/** Failure signals, as a card reads its measures. */
+const FAIL = (v: View) => failSignals(v.m);
 /** The native answer-quality dimensions this board actually carries, including ties and zeros. */
 const agentMetrics = (v: View) => ["reward:precision", "reward:recall", "reward:f1"].filter((key) => v.m.has(key));
 /** Whether a run group's invented-claim rate rests on at least half of its scored attempts. */
@@ -112,15 +112,13 @@ function bestCount(v: View, count: (id: string) => number | undefined): string {
 /** The measures of a list no run group covers half of its scored tasks with, each with its best count. */
 const thinOf = (v: View, keys: (v: View) => string[]) =>
   keys(v).filter((k) => v.m.has(k) && !covered(v, k)).map((k): [string, string] => [k, bestCount(v, (id) => v.m.stored(k, id)?.n)]);
-/** The unit a ranking's bars print a measure in: its own, but a percent for a failure signal's fraction. */
-const barUnit = (v: View, k: string) => (meta(v.m, k).unit === "fraction" && FAIL(v).includes(k) ? "percent" : meta(v.m, k).unit);
 /** The value each run group's bar of a measure prints with room to spare, one per run group a ranking draws. */
 const printed = (v: View, k: string) => {
   const values = v.m.ids.flatMap((id) => { const x = v.m.row(k, id)?.value; return bad(x) ? [] : [x]; });
-  return values.map(uprightFormat(barUnit(v, k), values, Infinity, v.T.mono));
+  return values.map(uprightFormat(barUnit(v.m, k), values, Infinity, v.T.mono));
 };
 /** The one value a measure left out as flat has, as its bars would print it. */
-export const flatValue = (v: View, k: string) => printed(v, k)[0] ?? fmt(barUnit(v, k), v.m.peak(k));
+export const flatValue = (v: View, k: string) => printed(v, k)[0] ?? fmt(barUnit(v.m, k), v.m.peak(k));
 /** Whether two or more run groups' bars would all print one value, as RandomBench's 16 at 1.000 to 1.039 models used print 1.0 (2026-12-22). */
 const alike = (v: View, k: string) => { const all = printed(v, k); return all.length > 1 && new Set(all).size === 1; };
 /** A ranking card's measures: those it offers, those left out because every run group has or prints one value (`flat`) and those left
@@ -201,7 +199,7 @@ export const CARDS: Card[] = [
     detail: (v, k) => `Recorded for ${v.m.ids.filter((id) => v.m.stored(k, id)).length} of ${v.m.ids.length} run groups.`,
     upright: (v, c, fit) => {
       const rows = metricRows(v, c.metric, c.scope).map((r) => (c.metric === "agent_failure" ? withAttemptRate(v, r) : r));
-      return ranked(v, rows, c.metric, { upright: fit, unit: barUnit(v, c.metric) });
+      return ranked(v, rows, c.metric, { upright: fit, unit: barUnit(v.m, c.metric) });
     } },
 
   { sector: "significance", id: "s-omnibus", wide: true, info: "omnibus", title: "Is any run group different?",

@@ -139,7 +139,7 @@ export function ToolTable({ v, ids: lineup }: { v: View; ids: readonly string[] 
     <PagedTable key={kind} v={v} noun={kind === "tool" ? "tools" : "servers"} headers={headers} rows={rows} names={names}
       matchesAll={(q) => all.some((r) => r.kind === kind && v.m.order.includes(r.config) && r.name.toLowerCase().includes(q))}
       empty={ids.length ? noCalls : lineup.length ? "Traces were read for under half of these run groups' scored attempts." : "Add a run group to see its calls."}
-      sorts={[["peak", "Most calls per trial"], ["groups", "Most run groups"]]} />
+      sorts={[["peak", "Most calls per trial"], ["groups", say(v.m, "Most run groups")]]} />
     <NoValue v={v} ids={lineup.filter((id) => thin[id])} thin={thin} />
   </div>;
 }

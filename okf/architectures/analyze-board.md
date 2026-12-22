@@ -3413,7 +3413,8 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   is the card's own state, so a lineup or pass-line change keeps it, and a pick a rebuild drops falls back to All. An axis
   with no scored term shows no chip, All included, and draws the ring alone. `board-sector-charts.overallScores` builds All's bars from each run group's
   `m.row("reward", id)`, the Outcome card's figure, through the same `ranked(..., { upright: fit })`; a bar's hover gives
-  its "Scored tasks" as the run group's task count out of the board's.
+  its "Scored tasks" as the run group's task count out of the board's. Both print their measure in
+  `board-model.barUnit`'s unit, so a sector's failure rate is the percent Failure signals prints (2026-12-22, STA-1234).
   `board-sector-charts.termScores` builds the bars: each run group's reward cell on the term (its `cells` row with that
   `term` and key `reward`) goes through
   `ranked(v, rows, "reward", { upright: fit })`, where `fit(n, chars)` is the card's `rowFit` for the

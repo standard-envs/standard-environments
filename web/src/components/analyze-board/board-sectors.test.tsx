@@ -197,6 +197,22 @@ it("draws the measure the card's switch picks: a chip per term with a cell of it
   expect(bars()).toEqual([[b, 0.3], [a, 0.9]]);
 });
 
+it("prints a sector's failure rate as a percent, on its bars and in its hover, as Failure signals does", () => {
+  const v = view();
+  const [a, b] = v.m.order;
+  const [axis] = v.m.d.sectors!.axes;
+  axis.cells.push({ config: a, term: "s1", key: "agent_failure", mean: 0.004, n_tasks: 20, sd: null, lo: 0.001, hi: 0.009 },
+    { config: b, term: "s1", key: "agent_failure", mean: 0.073, n_tasks: 20, sd: null });
+  render(<SectorMix v={v} metric="agent_failure" scope="all" draw={draw} />);
+  fireEvent.click(chips()[1]);
+  const { opt } = handed.filter((h) => !isRing(h)).at(-1) as Built;
+  const [series] = opt.series as { label: { formatter: (p: { value: number }) => string } }[];
+  expect([0.004, 0.073].map((value) => series.label.formatter({ value }))).toEqual(["0.4%", "7.3%"]);
+  const hover = (opt.tooltip as { formatter: (p: { dataIndex: number }) => string }).formatter({ dataIndex: 0 });
+  expect(hover).toContain("0.4%");
+  expect(hover).toContain("0.1% to 0.9%");
+});
+
 it("gives a term no chip for a measure every run group recorded on under half of its scored tasks there", () => {
   const v = view(), [a, b] = v.m.order;
   const [axis] = v.m.d.sectors!.axes;
