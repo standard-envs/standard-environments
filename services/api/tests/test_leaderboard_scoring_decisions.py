@@ -332,7 +332,9 @@ async def test_score_samples_counts_judges_over_its_scored_rows_in_one_statement
             )
         )
     ).cte("samples")
-    judge_a = {"backend": "provider", "model": "judge-a", "effort": "high"}
+    judge_a = {"backend": "provider", "model": "judge-a", "effort": "high", "n": 1}
+    # Equal JSON to judge_a but spelled apart; its group's later sample comes out first.
+    later = {"n": 1.0, "effort": "high", "model": "judge-a", "backend": "provider"}
     judge_b = {"backend": "provider", "model": "judge-b", "effort": "low"}
     mean = 0.49783112891278186
 
@@ -361,9 +363,9 @@ async def test_score_samples_counts_judges_over_its_scored_rows_in_one_statement
 
     # SQL NULL and JSON null are two partitions; both read back as None.
     projection = [
-        row(TASK_ONE, judge_a, 2, 1),
+        row(TASK_ONE, later, 2, 2),
         row(TASK_ONE, judge_b, 1, 1),
-        row(TASK_TWO, judge_a, 2, 2),
+        row(TASK_TWO, judge_a, 2, 1),
         row(TASK_TWO, None, 1, 1),
         row(TASK_TWO, None, 1, 1),
     ]
@@ -377,7 +379,9 @@ async def test_score_samples_counts_judges_over_its_scored_rows_in_one_statement
     scored = await subject.score_samples(session, samples, [TASK_ONE, TASK_TWO])
 
     session.execute.assert_awaited_once()
-    assert scored[CONFIG_A].judges == [(judge_a, 2), (judge_b, 1), (None, 1), (None, 1)]
+    assert scored[CONFIG_A].judges == [(judge_b, 1), (judge_a, 2), (None, 1), (None, 1)]
+    named = [judge for judge, _ in scored[CONFIG_A].judges if judge == judge_a]
+    assert len(named) == 1 and named[0] is judge_a
     assert scored[CONFIG_A].mean_score == mean
     assert scored[CONFIG_A].attempts == {TASK_ONE: 2, TASK_TWO: 2}
     assert all(
