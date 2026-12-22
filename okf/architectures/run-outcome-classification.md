@@ -3002,15 +3002,16 @@ and `result.json` `agent_result.metadata.team.seats` via `ge_core.harbor.team_ev
 present. With hub/trace evidence observed, silent seats store `"unassigned"` (`assigned = false`,
 `assignment_count = 0`; else `"unknown"`), distinct from `"startup_failed"`, `"errored"`, `"timed_out"`,
 and `"completed"`. Usage prefers `usage.json` (Harbor input sum, failing closed to `null` if any present
-component is invalid; `cost_usd = null` when all requests are unpriced), falling back per token metric to
+component is invalid; `cost_usd = null` when all requests are unpriced and `usd` is 0/null), falling back per token metric to
 ATIF; trial fallback runs after placeholder-zero cleanup when all three token totals are absent.
 
 `results._reward_withheld` honors `reward_valid is False`: `_ingest_rewards` withholds scored rewards,
 `_ingest_criterion_results` suppresses scored criteria, and `Trial.grade_status = "withheld"`. Partial
-replays without an authoritative reward map preserve stored `Trial.grade_status` alongside stored rewards.
-`trial_policy.complete_grade` guards `Trial.grade_status` against `"withheld"`, `"incomplete"`, and
-`"errored"` (`IS DISTINCT FROM`, NULL-safe); `trial_policy.outcome_class` excludes `"withheld"` from
-`"scored"`. `score_projection.compute_family` projects withheld trials as unscored (`TrialGrade.status =
+replays without an authoritative reward map preserve stored `Trial.grade_status`, `grader_task_digest`,
+and `rubric_revision` alongside stored rewards. `trial_policy.complete_grade` guards `Trial.grade_status`
+against `"withheld"`, `"incomplete"`, and `"errored"` (`IS DISTINCT FROM`, NULL-safe);
+`trial_policy.outcome_class` excludes `"withheld"` and `"incomplete"` from `"scored"`.
+`score_projection.compute_family` projects withheld trials as unscored (`TrialGrade.status =
 "withheld"`, `counted = false`), preserves `"incomplete"` in `_grade_status`, and emits no empty-reward
 grade rows for non-withheld trials lacking rewards and a retry parent, while genuine `reward = 0.0` stays
 `grade_status = "complete"`, `score_reward = 0.0`, `solved = false`, `TrialGrade.status = "scored"`.

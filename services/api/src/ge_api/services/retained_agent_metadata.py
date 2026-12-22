@@ -20,9 +20,10 @@ from ge_cli_core.harbor.safe_read import (
 )
 from ge_cli_core.models.model_providers import effort_log_field
 from ge_cli_core.scrubber import scrub as shape_scrub
-from ge_cli_core.team import SEAT_PATH
+from ge_cli_core.team import SEAT_PATH, TEAM_HARNESS
 from ge_core.harbor.launch_options import provider_row_for_harness
 from ge_core.harbor.step_agents import agent_skipped
+from ge_core.harbor.team_evidence import result_team_seats
 from ge_core.harbor.trajectory_metrics import (
     complete_metrics,
     metric_number,
@@ -135,27 +136,42 @@ def _steps_without_agent(trial_dir: TaskPath) -> set[str]:
     return {name for name in names if isinstance(name, str)}
 
 
-def _team_seat_directories(agent_root: TaskPath) -> list[TaskPath]:
-    """Return sorted `agent/<seat>` dirs containing seat traces, bounded by cap."""
-    root_trace = agent_root / "trajectory.json"
-    if (
-        isinstance(root_trace, Path) and root_trace.is_symlink()
-    ) or root_trace.is_file():
+def _team_seat_directories(trial_dir: TaskPath, root: TaskPath) -> list[TaskPath]:
+    """Return sorted `agent/<seat>` dirs for expected/present team traces, bounded."""
+    rt = root / "trajectory.json"
+    if (isinstance(rt, Path) and rt.is_symlink()) or rt.is_file():
         return []
-    seats: list[TaskPath] = []
-    for count, entry in enumerate(_session_children(agent_root)):
+    names: set[str] = set()
+    is_team = False
+    try:
+        doc = json.loads(read_confined_text(trial_dir / "result.json", root=trial_dir))
+    except (OSError, ValueError, RecursionError, LookupError):
+        doc = None
+    if isinstance(doc, Mapping) and isinstance(info := doc.get("agent_info"), Mapping):
+        is_team = info.get("name") == TEAM_HARNESS
+        if is_team:
+            for k, e in result_team_seats(doc).items():
+                if SEAT_PATH.fullmatch(f"agent/{k}/trajectory.json") and e.get(
+                    "trajectory"
+                ):
+                    names.add(k)
+    for count, entry in enumerate(_session_children(root)):
         if count >= _MAX_RETAINED_STEP_ENTRIES:
             return []
-        if (isinstance(entry, Path) and entry.is_symlink()) or not entry.is_dir():
+        if not SEAT_PATH.fullmatch(f"agent/{entry.name}/trajectory.json"):
             continue
-        trace = entry / "trajectory.json"
-        if (
-            SEAT_PATH.fullmatch(f"agent/{entry.name}/trajectory.json")
-            and not (isinstance(trace, Path) and trace.is_symlink())
-            and trace.is_file()
-        ):
-            seats.append(entry)
-    return sorted(seats)
+        if isinstance(entry, Path) and entry.is_symlink():
+            if is_team and entry.name not in {"hub", "sessions"}:
+                names.add(entry.name)
+        elif entry.is_dir():
+            tr = entry / "trajectory.json"
+            if (isinstance(tr, Path) and tr.is_symlink()) or tr.is_file():
+                names.add(entry.name)
+    return (
+        []
+        if len(names) > _MAX_RETAINED_STEP_ENTRIES
+        else [root / n for n in sorted(names)]
+    )
 
 
 def _agent_directories(trial_dir: TaskPath) -> list[TaskPath]:
@@ -186,7 +202,7 @@ def _agent_directories(trial_dir: TaskPath) -> list[TaskPath]:
         return [root]
     if not root.is_dir():
         return []
-    team_seats = _team_seat_directories(root)
+    team_seats = _team_seat_directories(trial_dir, root)
     return team_seats if team_seats else [root]
 
 

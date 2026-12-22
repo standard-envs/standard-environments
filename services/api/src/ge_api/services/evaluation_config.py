@@ -62,6 +62,7 @@ from ge_core.harbor.provider_support import (
     recorded_gateway_channels,
 )
 from ge_core.harbor.source_approval import image_digest
+from ge_core.harbor.team_evidence import result_team_seats
 from ge_core.models.credential import (
     AGENT_CREDENTIAL_FILES,
     PROVIDER_CREDENTIAL_ENV_NAMES,
@@ -1373,14 +1374,6 @@ def _safe_team_text(value: object, *, max_len: int = 256) -> str | None:
     return cleaned
 
 
-def _opt_team_text(raw: object, *, max_len: int = 256) -> tuple[bool, str | None]:
-    """Return `(valid, value)` for an optional public-safe team text field."""
-    if raw is None:
-        return True, None
-    val = _safe_team_text(raw, max_len=max_len)
-    return (val is not None), val
-
-
 def _normalize_team_seats(raw: object) -> dict[str, dict[str, object]] | None:
     """Normalize a trusted team seat map into deterministic public-safe records."""
     if not isinstance(raw, Mapping) or not raw:
@@ -1395,9 +1388,7 @@ def _normalize_team_seats(raw: object) -> dict[str, dict[str, object]] | None:
         if cli is None:
             return None
         scripted = entry.get("is_scripted") is True or cli == "script"
-        ok_m, model = _opt_team_text(entry.get("model"))
-        if not ok_m:
-            return None
+        raw_m, raw_v = entry.get("model"), entry.get("harness_version")
         raw_r = next(
             (
                 entry[k]
@@ -1406,9 +1397,14 @@ def _normalize_team_seats(raw: object) -> dict[str, dict[str, object]] | None:
             ),
             None,
         )
-        ok_r, reasoning = _opt_team_text(raw_r, max_len=128)
-        ok_v, ver = _opt_team_text(entry.get("harness_version"), max_len=64)
-        if not ok_r or not ok_v:
+        model = _safe_team_text(raw_m) if raw_m is not None else None
+        reasoning = _safe_team_text(raw_r, max_len=128) if raw_r is not None else None
+        ver = _safe_team_text(raw_v, max_len=64) if raw_v is not None else None
+        if (
+            (raw_m is not None and model is None)
+            or (raw_r is not None and reasoning is None)
+            or (raw_v is not None and ver is None)
+        ):
             return None
         raw_opts = entry.get("options")
         opts: dict[str, object] = {}
@@ -1505,13 +1501,8 @@ def evaluate_configuration(
     )
     team_seat_doc: dict[str, dict[str, object]] | None = None
     if is_team:
-        ar = trial_payload.get("agent_result")
-        meta = ar.get("metadata") if isinstance(ar, Mapping) else None
-        team = meta.get("team") if isinstance(meta, Mapping) else None
         raw_seats = (
-            team_seats
-            if team_seats is not None
-            else (team.get("seats") if isinstance(team, Mapping) else None)
+            team_seats if team_seats is not None else result_team_seats(trial_payload)
         )
         if not isinstance(raw_seats, Mapping) or not raw_seats:
             return UnrecordedReason.NO_MODEL_INFO

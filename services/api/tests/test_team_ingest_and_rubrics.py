@@ -1070,7 +1070,7 @@ async def test_local_review_regression_guards(
     assert no_rev_session.trial_params["grader_task_digest"] == DIGEST_V1
     assert no_rev_session.trial_params["rubric_revision"] is None
 
-    # Partial replay without verifier_result preserves stored grade_status on conflict!
+    # Partial replay without verifier_result preserves grade_status and rubric cols!
     partial_replay = _team_payload(trial_id=A, rewards=None)
     partial_session = await _run_ingest(
         monkeypatch,
@@ -1078,14 +1078,83 @@ async def test_local_review_regression_guards(
         evidence=results._TrialEvidence(authority="batch_attested"),
     )
     assert "grade_status" not in partial_session.trial_update_columns
+    assert "grader_task_digest" not in partial_session.trial_update_columns
+    assert "rubric_revision" not in partial_session.trial_update_columns
 
-    # Authoritative reward map updates grade_status on conflict.
+    # Authoritative reward map updates grade_status and rubric cols on conflict.
     auth_session = await _run_ingest(
         monkeypatch,
         _team_payload(trial_id=A, rewards={"reward": 1.0}),
         evidence=results._TrialEvidence(authority="batch_attested"),
     )
     assert "grade_status" in auth_session.trial_update_columns
+    assert "grader_task_digest" in auth_session.trial_update_columns
+    assert "rubric_revision" in auth_session.trial_update_columns
+
+    # Missing or symlinked expected seat traces keep total_trajectories honest!
+    partial_team_dir = tmp_path / "team_missing_seat"
+    (partial_team_dir / "agent" / "orchestrator").mkdir(parents=True)
+    (partial_team_dir / "agent" / "orchestrator" / "trajectory.json").write_text(
+        json.dumps(
+            {
+                "agent": {
+                    "name": "claude-code",
+                    "version": "2.1.0",
+                    "model_name": "claude-opus-5-5",
+                },
+                "steps": [{"step_id": 1, "source": "agent", "message": "ok"}],
+                "final_metrics": {
+                    "total_prompt_tokens": 100,
+                    "total_cached_tokens": 20,
+                    "total_completion_tokens": 10,
+                    "total_cost_usd": 0.1,
+                },
+            }
+        )
+    )
+    # agent1 declared in result.json but missing on disk; agent2 is a symlinked trace.
+    outside_trace = tmp_path / "outside_trace.json"
+    outside_trace.write_text(json.dumps({"steps": []}))
+    (partial_team_dir / "agent" / "agent2").mkdir(parents=True)
+    (partial_team_dir / "agent" / "agent2" / "trajectory.json").symlink_to(
+        outside_trace
+    )
+    (partial_team_dir / "result.json").write_text(
+        json.dumps(
+            _team_payload(
+                seats={
+                    "orchestrator": {
+                        "cli": "claude",
+                        "model": "claude-opus-5-5",
+                        "trajectory": "orchestrator/trajectory.json",
+                    },
+                    "agent1": {
+                        "cli": "codex",
+                        "model": "gpt-6-luna",
+                        "trajectory": "agent1/trajectory.json",
+                    },
+                }
+            )
+        )
+    )
+    partial_summary, _, _ = retained_agent_metadata._collect_retained_agent_evidence(
+        partial_team_dir
+    )
+    assert partial_summary is not None
+    assert partial_summary["total_trajectories"] == 3
+    assert partial_summary["observed_trajectories"] == 1
+    assert retained_agent_metadata.collect_atif_final_metrics(partial_team_dir) is None
+
+    # trial_policy.outcome_class excludes both withheld and incomplete from scored.
+    oc_sql = str(
+        sa.select(
+            trial_policy.outcome_class(
+                Trial, errored=sa.literal(False), scored=sa.literal(True)
+            )
+        ).compile(dialect=postgresql.dialect())
+    )
+    assert "grade_status IS DISTINCT FROM" in oc_sql
+    assert oc_sql.count("grade_status IS DISTINCT FROM") >= 2
 
     # Harbor placeholder 0.0 cost clears before adopting priced hub usage.json cost.
     placeholder_payload = _team_payload(

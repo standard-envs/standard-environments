@@ -108,7 +108,14 @@ def outcome_class(
     return sa.case(
         (failed_attempt(trial), "failed"),
         (void_trial(trial, errored=errored), "void"),
-        (sa.and_(scored, trial.grade_status.is_distinct_from("withheld")), "scored"),
+        (
+            sa.and_(
+                scored,
+                trial.grade_status.is_distinct_from("withheld"),
+                trial.grade_status.is_distinct_from("incomplete"),
+            ),
+            "scored",
+        ),
         else_="unscored",
     )
 

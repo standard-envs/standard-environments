@@ -134,23 +134,28 @@ def _discover_trajectories(trial_dir: TaskPath) -> dict[str, TaskPath]:
         return {}
     dirs: list[TaskPath] = []
     if isinstance(root, ManifestPath):
-        if root.is_dir():
-            dirs = [e for e in root.iterdir_unordered() if e.is_dir()]
+        dirs = (
+            [e for e in root.iterdir_unordered() if e.is_dir()] if root.is_dir() else []
+        )
     else:
         assert isinstance(root, Path)
         try:
             with os.scandir(root) as it:
-                for d in it:
-                    if not d.is_symlink() and d.is_dir(follow_symlinks=False):
-                        dirs.append(root / d.name)
+                dirs = [
+                    root / d.name
+                    for d in it
+                    if not d.is_symlink() and d.is_dir(follow_symlinks=False)
+                ]
         except OSError:
             return {}
     out: dict[str, TaskPath] = {}
     for child in sorted(dirs):
         p = child / "trajectory.json"
-        if not SEAT_PATH.fullmatch(f"agent/{child.name}/trajectory.json"):
-            continue
-        if not (isinstance(p, Path) and p.is_symlink()) and p.is_file():
+        if (
+            SEAT_PATH.fullmatch(f"agent/{child.name}/trajectory.json")
+            and not (isinstance(p, Path) and p.is_symlink())
+            and p.is_file()
+        ):
             out[child.name] = p
     return out
 
@@ -159,15 +164,12 @@ def _parse_usage(entry: object) -> TeamUsageSummary | None:
     """Convert one `usage.json` total or agent entry into Harbor token semantics."""
     if not isinstance(entry, Mapping):
         return None
-    reqs, unpriced, raw = (
-        _int32(entry.get("requests")),
-        _int32(entry.get("unpriced")),
-        metric_number(entry.get("usd")),
-    )
+    r_reqs, r_unp = _count(entry.get("requests")), _count(entry.get("unpriced"))
+    reqs, unpriced = _int32(r_reqs), _int32(r_unp)
+    raw = metric_number(entry.get("usd"))
     usd = float(raw) if raw is not None else None
-    # All-unpriced requests with 0 USD mean no priced spend, never $0.00.
-    unpriced_all = bool(reqs and unpriced is not None and unpriced >= reqs and not usd)
-    cost = None if unpriced_all else usd
+    # Evaluate all-unpriced on 64-bit counts before int32 DB bounds; never store $0.00.
+    cost = None if r_reqs and r_unp is not None and r_unp >= r_reqs and not usd else usd
     tok = entry.get("tokens")
     n_in = n_cache = n_out = None
     if isinstance(tok, Mapping):
@@ -202,7 +204,6 @@ def _parse_messages(raw: object) -> tuple[dict[str, int], set[str], bool]:
 def _classify(
     life: Mapping[str, Any],
     res: Mapping[str, Any],
-    *,
     startup_err: str | None,
     ended: str | None,
     active: bool,
@@ -244,9 +245,11 @@ def _trajectory_facts(path: TaskPath, root: TaskPath) -> dict[str, Any] | None:
     doc, raw = loaded
     agent = doc.get("agent") if isinstance(doc.get("agent"), Mapping) else {}
     final = doc.get("final_metrics")
+    steps = doc.get("steps")
     n_steps = _int32(final.get("total_steps")) if isinstance(final, Mapping) else None
-    if n_steps is None and isinstance(steps := doc.get("steps"), list):
-        n_steps = _int32(len(steps))
+    n_steps = (
+        _int32(len(steps)) if n_steps is None and isinstance(steps, list) else n_steps
+    )
     m = trajectory_metrics(doc)
     raw_usd = metric_number(m.get("total_cost_usd"))
     return {
@@ -267,6 +270,14 @@ def _seat_map(raw: object) -> dict[str, Mapping[str, Any]]:
     if not isinstance(raw, Mapping):
         return {}
     return {n: e for k, e in raw.items() if (n := _text(k)) and isinstance(e, Mapping)}
+
+
+def result_team_seats(payload: object) -> dict[str, Mapping[str, Any]]:
+    """Return `agent_result.metadata.team.seats` when present as a seat mapping."""
+    ar = payload.get("agent_result") if isinstance(payload, Mapping) else None
+    meta = ar.get("metadata") if isinstance(ar, Mapping) else None
+    team = meta.get("team") if isinstance(meta, Mapping) else None
+    return _seat_map(team.get("seats") if isinstance(team, Mapping) else None)
 
 
 def parse_team_evidence(
@@ -293,59 +304,35 @@ def parse_team_evidence(
         trajs = _discover_trajectories(trial_dir)
 
     ended = _text(life_doc.get("ended"))
-    life_seats, has_hub = (
-        _seat_map(life_doc.get("seats")),
-        bool(life_doc or msg_present or trajs),
-    )
-    usage_map = {
-        s: u
-        for s, e in _seat_map(usage_doc.get("agents")).items()
-        if (u := _parse_usage(e))
-    }
-    res_seats: dict[str, Mapping[str, Any]] = {}
-    if isinstance(result_payload, Mapping):
-        ar = result_payload.get("agent_result")
-        meta = ar.get("metadata") if isinstance(ar, Mapping) else None
-        team = meta.get("team") if isinstance(meta, Mapping) else None
-        res_seats = _seat_map(team.get("seats") if isinstance(team, Mapping) else None)
+    life_seats = _seat_map(life_doc.get("seats"))
+    has_hub = bool(life_doc or msg_present or trajs)
+    agents = _seat_map(usage_doc.get("agents"))
+    usage_map = {s: u for s, e in agents.items() if (u := _parse_usage(e))}
+    res_seats = result_team_seats(result_payload)
     planned = {n: s for k, s in (planned_seats or {}).items() if (n := _text(k))}
-    names = sorted(
-        set(planned) | set(life_seats) | set(usage_map) | set(res_seats) | set(trajs)
-    )
+    names = sorted({*planned, *life_seats, *usage_map, *res_seats, *trajs})
     members: list[TeamMemberEvidence] = []
     for seat in names:
         plan = planned.get(seat) or PlannedSeatSpec()
-        life, res, u = (
-            life_seats.get(seat, {}),
-            res_seats.get(seat, {}),
-            usage_map.get(seat),
-        )
+        life = life_seats.get(seat, {})
+        res = res_seats.get(seat, {})
+        u = usage_map.get(seat)
+        us = u or TeamUsageSummary()
         t = (
             _trajectory_facts(trajs[seat], trial_dir)
-            if seat in trajs and trial_dir is not None
+            if trial_dir and seat in trajs
             else None
         )
         startup_err = _text(life.get("startup_error"), res.get("startup_error"))
         raw_asgn = life.get("assigned", res.get("assigned"))
         cnt = _int32(life.get("assignment_count"))
         cnt = _int32(res.get("assignment_count")) if cnt is None else cnt
-        if cnt is None and msg_present:
-            cnt = _int32(inbound.get(seat, 0))
+        cnt = _int32(inbound.get(seat, 0)) if cnt is None and msg_present else cnt
         n_steps = (
             t["steps"] if t and t["steps"] is not None else _int32(res.get("steps"))
         )
-        has_reqs = bool(u and (u.requests or 0) > 0)
-        active = bool(
-            (cnt or 0) > 0 or seat in senders or (n_steps or 0) > 0 or has_reqs or t
-        )
-        status = _classify(
-            life,
-            res,
-            startup_err=startup_err,
-            ended=ended,
-            active=active,
-            has_hub=has_hub,
-        )
+        active = bool(cnt or seat in senders or n_steps or us.requests or t)
+        status = _classify(life, res, startup_err, ended, active, has_hub)
         if isinstance(raw_asgn, bool):
             assigned: bool | None = raw_asgn
         elif status in ("unassigned", "startup_failed"):
@@ -356,33 +343,28 @@ def parse_team_evidence(
         tf = t or {}
         raw_ver = _text(tf.get("ver"), life.get("version"), res.get("version"))
         obs_ver = v if raw_ver and len(v := bare_version(raw_ver)) <= 64 else None
-        u_in = u.n_input_tokens if u else None
-        u_cache = u.n_cache_tokens if u else None
-        u_out = u.n_output_tokens if u else None
         members.append(
             TeamMemberEvidence(
-                seat_name=seat,
-                role=_text(plan.role, life.get("role"), res.get("role")),
-                planned_cli=plan.cli,
-                planned_model=plan.model,
-                planned_reasoning=plan.reasoning,
-                observed_cli=_text(tf.get("cli"), life.get("cli"), res.get("cli")),
-                observed_model=_text(
-                    tf.get("model"), life.get("model"), res.get("model")
-                ),
-                observed_version=obs_ver,
-                lifecycle_status=status,
-                assigned=assigned,
-                assignment_count=cnt,
-                startup_error=startup_err,
-                trajectory_path=f"agent/{seat}/trajectory.json" if t else None,
-                n_steps=n_steps,
-                n_input_tokens=tf.get("in") if u_in is None else u_in,
-                n_cache_tokens=tf.get("cache") if u_cache is None else u_cache,
-                n_output_tokens=tf.get("out") if u_out is None else u_out,
-                cost_usd=u.cost_usd if u else tf.get("usd"),
-                unpriced_requests=u.unpriced_requests if u else None,
-                trace_digest=tf.get("digest"),
+                seat,
+                _text(plan.role, life.get("role"), res.get("role")),
+                plan.cli,
+                plan.model,
+                plan.reasoning,
+                _text(tf.get("cli"), life.get("cli"), res.get("cli")),
+                _text(tf.get("model"), life.get("model"), res.get("model")),
+                obs_ver,
+                status,
+                assigned,
+                cnt,
+                startup_err,
+                f"agent/{seat}/trajectory.json" if t else None,
+                n_steps,
+                tf.get("in") if us.n_input_tokens is None else us.n_input_tokens,
+                tf.get("cache") if us.n_cache_tokens is None else us.n_cache_tokens,
+                tf.get("out") if us.n_output_tokens is None else us.n_output_tokens,
+                u.cost_usd if u else tf.get("usd"),
+                us.unpriced_requests,
+                tf.get("digest"),
             )
         )
     return TeamEvidence(
@@ -407,23 +389,23 @@ def merge_team_member_evidence(
             continue
         cur = by_seat.get(seat)
         by_seat[seat] = (
-            replace(
+            TeamMemberEvidence(
+                seat,
+                spec.role,
+                spec.cli,
+                spec.model,
+                spec.reasoning,
+                lifecycle_status="unassigned",
+                assigned=False,
+                assignment_count=0,
+            )
+            if cur is None
+            else replace(
                 cur,
                 role=spec.role or cur.role,
                 planned_cli=spec.cli or cur.planned_cli,
                 planned_model=spec.model or cur.planned_model,
                 planned_reasoning=spec.reasoning or cur.planned_reasoning,
-            )
-            if cur is not None
-            else TeamMemberEvidence(
-                seat_name=seat,
-                role=spec.role,
-                planned_cli=spec.cli,
-                planned_model=spec.model,
-                planned_reasoning=spec.reasoning,
-                lifecycle_status="unassigned",
-                assigned=False,
-                assignment_count=0,
             )
         )
     return tuple(by_seat[name] for name in sorted(by_seat))

@@ -593,3 +593,33 @@ def test_parse_team_evidence_bounds_int32_rejects_bad_tokens_and_handles_not_fet
     from ge_core.harbor.team_evidence import _read_json
 
     assert _read_json(_UnfetchedPath(), trial_dir) is None  # type: ignore[arg-type]
+
+    # Overflowing all-unpriced counts (1 << 40) with usd=0 still yield cost_usd=None.
+    overflow_dir = tmp_path / "trial__overflow"
+    _write_json(
+        overflow_dir / "agent" / "hub" / "usage.json",
+        {
+            "total": {
+                "requests": 1 << 40,
+                "unpriced": 1 << 40,
+                "usd": 0.0,
+                "tokens": {"input": 100, "output": 20},
+            },
+            "agents": {
+                "agent1": {
+                    "requests": 1 << 40,
+                    "unpriced": 1 << 40,
+                    "usd": 0.0,
+                    "tokens": {"input": 100, "output": 20},
+                }
+            },
+        },
+    )
+    overflow_parsed = parse_team_evidence(overflow_dir, None)
+    assert overflow_parsed.usage is not None
+    assert overflow_parsed.usage.cost_usd is None
+    assert overflow_parsed.usage.requests is None
+    assert overflow_parsed.usage.n_input_tokens == 100
+    assert overflow_parsed.members[0].cost_usd is None
+    assert overflow_parsed.members[0].unpriced_requests is None
+    assert overflow_parsed.members[0].n_input_tokens == 100

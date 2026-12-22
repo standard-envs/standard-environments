@@ -309,6 +309,7 @@ from ge_core.harbor.team_evidence import (
     TeamUsageSummary,
     merge_team_member_evidence,
     parse_team_evidence,
+    result_team_seats,
 )
 from ge_core.harbor.trajectory_metrics import (
     RETAINED_METRICS_KEY,
@@ -3207,7 +3208,11 @@ async def ingest_trial_result(
 
     preserve_on_conflict = {"credential_source", "owner_only"}
     if not grade_authoritative:
-        preserve_on_conflict.add("grade_status")
+        preserve_on_conflict |= {
+            "grade_status",
+            "grader_task_digest",
+            "rubric_revision",
+        }
     persisted_source = await session.scalar(
         pg_insert(Trial)
         .values(**values)
@@ -3272,14 +3277,10 @@ async def ingest_trial_result(
     if _context is None:
         await notify_leaderboard_pages(session, configs=context.labelled)
 
-    ar = scrubbed_trial.get("agent_result")
-    meta = ar.get("metadata") if isinstance(ar, Mapping) else None
-    team = meta.get("team") if isinstance(meta, Mapping) else None
-    has_seats = isinstance(team, Mapping) and bool(
-        team.get("seats") if isinstance(team.get("seats"), Mapping) else None
-    )
     # Review (PR 4320): keep stored TrialTeamMember rows on partial/hubless replay.
-    if evidence.team_members or (harness == TEAM_HARNESS and has_seats):
+    if evidence.team_members or (
+        harness == TEAM_HARNESS and bool(result_team_seats(scrubbed_trial))
+    ):
         specs = {
             r.seat_name: PlannedSeatSpec(r.role, r.cli, r.model, r.reasoning)
             for r in team_seat_rows
@@ -3538,24 +3539,19 @@ def _resolve_rubric_metadata(
 ) -> tuple[str | None, str | None]:
     """Resolve `(grader_task_digest, rubric_revision)` from lock then verifier."""
     v = trial_result.get("verifier_result")
-    v_map = v if isinstance(v, Mapping) else {}
-    raw_meta = v_map.get("metadata")
-    m_map = raw_meta if isinstance(raw_meta, Mapping) else {}
-    pay_dg = _digest(m_map.get("grader_task_digest") or v_map.get("grader_task_digest"))
-    digest = (
-        evidence.grader_task_digest
-        or (pay_dg if ok else None)
-        or (task_digest if harness == TEAM_HARNESS or grading_only else None)
-    )
-    if digest is not None and scrub(digest) != digest:
-        digest = None
-    cands: tuple[object, ...] = (evidence.rubric_revision,)
+    vm = v if isinstance(v, Mapping) else {}
+    mm = vm["metadata"] if isinstance(vm.get("metadata"), Mapping) else {}
+    pay_dg = _digest(mm.get("grader_task_digest") or vm.get("grader_task_digest"))
+    fallback_dg = task_digest if harness == TEAM_HARNESS or grading_only else None
+    digest = evidence.grader_task_digest or (pay_dg if ok else None) or fallback_dg
+    digest = digest if digest is not None and scrub(digest) == digest else None
+    cands: list[object] = [evidence.rubric_revision]
     if ok:
-        cands += (
-            m_map.get("rubric_revision"),
-            v_map.get("rubric_revision"),
+        cands += [
+            mm.get("rubric_revision"),
+            vm.get("rubric_revision"),
             trial_result.get("rubric_revision"),
-        )
+        ]
     rev = next(
         (scrub(c.strip()) for c in cands if isinstance(c, str) and c.strip()), None
     )
@@ -3583,14 +3579,13 @@ def _grade_status_and_authority(
     except ValueError:
         return "errored", True
     is_auth = has_map or isinstance(reward_errors, Mapping)
-    if isinstance(reward_errors, Mapping) and any(
-        not isinstance(o, Mapping)
-        or not (
-            normalize_reward_error_kind(o.get("kind")) == "aggregate" and d in numeric
-        )
-        for d, o in reward_errors.items()
-    ):
-        return "errored", True
+    if isinstance(reward_errors, Mapping):
+        for d, o in reward_errors.items():
+            if not isinstance(o, Mapping) or not (
+                normalize_reward_error_kind(o.get("kind")) == "aggregate"
+                and d in numeric
+            ):
+                return "errored", True
     if exception_type is not None and not numeric:
         return "errored", is_auth
     if PREFERRED_REWARD_DIMENSION in numeric:

@@ -16,6 +16,7 @@ from ge_api.services.retained_agent_metadata import atif_count, atif_number
 from ge_api.services.retained_metrics import combine_trial_summaries
 from ge_cli_core.team import TEAM_HARNESS
 from ge_core.harbor.step_agents import steps_with_agent
+from ge_core.harbor.team_evidence import result_team_seats
 from ge_core.harbor.trajectory_metrics import (
     RETAINED_METRICS_KEY,
     combine_summaries,
@@ -80,17 +81,13 @@ def harbor_inventory_matches(
         contexts = len(steps_with_agent(steps))
     else:
         contexts = 1
-        info, ar = record.get("agent_info"), record.get("agent_result")
-        if isinstance(info, Mapping) and info.get("name") == TEAM_HARNESS:
-            meta = ar.get("metadata") if isinstance(ar, Mapping) else None
-            team = meta.get("team") if isinstance(meta, Mapping) else None
-            seats = team.get("seats") if isinstance(team, Mapping) else None
-            if isinstance(seats, Mapping) and seats:
-                traced = sum(
-                    isinstance(e, Mapping) and bool(e.get("trajectory"))
-                    for e in seats.values()
-                )
-                contexts = traced or 1
+        info = record.get("agent_info")
+        if (
+            isinstance(info, Mapping)
+            and info.get("name") == TEAM_HARNESS
+            and (seats := result_team_seats(record))
+        ):
+            contexts = sum(bool(e.get("trajectory")) for e in seats.values()) or 1
     return contexts == retained.get("total_trajectories") and not retained.get(
         "missing_trajectory_inventory", False
     )

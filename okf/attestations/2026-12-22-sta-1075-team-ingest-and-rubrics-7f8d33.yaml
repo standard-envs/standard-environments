@@ -103,3 +103,10 @@
   status: pass
   method: "Read post-rebase Hosted team-harness section (lines 2967-2997) in full against team_evidence.py, results.py, retained_job_metrics.py, score_projection.py, trial_policy.py, evaluation_config.py, and trial_projection.py; earlier sections were not re-read."
   details: "Updated post-rebase Hosted team-harness section (lines 2967-2997) after PR #4320 round-1 redesign fixes (authoritative-replay grade_status preservation, explicit-only rubric_revision, retry-parent grade note, configuration document wording)."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "antigravity/sta-1075-team-ingest-and-rubrics"
+  at: "2026-12-22T07:58:47.037587Z"
+  kind: reread
+  status: pass
+  method: "Read post-rebase Hosted team-harness section (lines 2977-3008) in full against team_evidence.py, results.py, retained_agent_metadata.py, trial_policy.py, score_projection.py, evaluation_config.py, and trial_projection.py; earlier sections were not re-read."
+  details: "Updated post-rebase Hosted team-harness section (lines 2977-3008) after PR #4320 round-2 fixes (0/null USD condition on all-unpriced cost_usd=null, non-authoritative replay preserving grader_task_digest/rubric_revision, outcome_class excluding incomplete)."
