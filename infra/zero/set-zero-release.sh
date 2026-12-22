@@ -28,10 +28,12 @@ if [[ "${GE_RELEASE_READER:-}" == deployer ]]; then
 fi
 
 # One root command on the VM over IAP as the caller's own login; Deploy's deployer has no SSH (deploy.yml).
+# A connect deadline and a 60 s keepalive end a stalled session, while a live lock wait runs its whole length.
 on_vm() {
   env -u CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE -u GOOGLE_APPLICATION_CREDENTIALS \
     gcloud compute ssh "${instance}" --zone "${zone}" --tunnel-through-iap --quiet \
-    --ssh-flag=-oBatchMode=yes --command "$1" </dev/null
+    --ssh-flag=-oBatchMode=yes --ssh-flag=-oConnectTimeout=30 \
+    --ssh-flag=-oServerAliveInterval=15 --ssh-flag=-oServerAliveCountMax=4 --command "$1" </dev/null
 }
 
 # The storage write, ending at its deadline.
@@ -81,4 +83,4 @@ jq -cn --arg image "${image}" --arg commit "${commit}" --arg attempt "${attempt}
 want="running ${image} attempt ${attempt}"
 GE_RELEASE_WAIT_TOKEN="${token}" "${wait_report[@]}" "${reports}" \
   --timeout "${TIMEOUT}" --text "${want}" \
-  || { echo "set-zero-release: ${instance} did not report ${want} within ${TIMEOUT}s" >&2; exit 1; }
+  || { echo "set-zero-release: ${instance} did not report ${want}" >&2; exit 1; }

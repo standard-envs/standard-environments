@@ -238,7 +238,11 @@ STOP = "sudo flock -w 30 -E 75 /run/ge-release.lock systemctl stop ge-release"
 RESTART = "sudo flock -w 30 -E 75 /run/ge-release.lock systemctl restart ge-release"
 SSH = (
     "compute ssh ge-dev-main --zone us-east1-b --tunnel-through-iap --quiet"
-    " --ssh-flag=-oBatchMode=yes --command "
+    " --ssh-flag=-oBatchMode=yes"
+    " --ssh-flag=-oConnectTimeout=30"
+    " --ssh-flag=-oServerAliveInterval=15"
+    " --ssh-flag=-oServerAliveCountMax=4"
+    " --command "
 )
 
 
@@ -552,7 +556,10 @@ def test_no_report_within_the_timeout_fails(vm: VM) -> None:
     done = _run(vm, _release("2222222", "a"))
 
     assert done.returncode == 1
-    assert "ge-dev-main did not report 2222222 within 2s" in done.stderr
+    assert (
+        "no report within 2s\nset-release: ge-dev-main did not report 2222222\n"
+        in done.stderr
+    )
 
 
 def test_default_timeout_is_900_seconds(vm: VM, tmp_path: Path) -> None:
@@ -604,3 +611,17 @@ def test_a_release_that_is_not_json_or_none_is_refused_before_writing(
 
     assert done.returncode != 0
     assert vm.bucket.writes == []
+
+
+def test_every_ssh_call_has_a_connect_deadline_and_a_keepalive(vm: VM) -> None:
+    """A stalled IAP session must end, or a stop or restart holds the run with the
+    agent stopped; a live lock wait still runs its whole length (Code 11)."""
+    vm.set_state(_release("1111111", "b"), "1111111 healthy")
+    vm.bucket.next_report = "2222222 healthy"
+    done = _run(vm, _release("2222222", "a"))
+
+    assert done.returncode == 0, done.stderr
+    calls = (Path(vm.env["FAKE_VM"]) / "calls").read_text().splitlines()
+    ssh = [call for call in calls if call.startswith("compute ssh ")]
+    assert len(ssh) == 2
+    assert all(call.startswith(SSH) for call in ssh), ssh

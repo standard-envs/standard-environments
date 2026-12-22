@@ -28,7 +28,11 @@ STOP = f"{LOCK} systemctl stop ge-zero-release"
 RESTART = f"{LOCK} systemctl restart --no-block ge-zero-release"
 SSH = (
     "compute ssh ge-dev-zero --zone us-east1-b --tunnel-through-iap --quiet"
-    " --ssh-flag=-oBatchMode=yes --command "
+    " --ssh-flag=-oBatchMode=yes"
+    " --ssh-flag=-oConnectTimeout=30"
+    " --ssh-flag=-oServerAliveInterval=15"
+    " --ssh-flag=-oServerAliveCountMax=4"
+    " --command "
 )
 
 # Each call logs its credential overrides. `compute ssh` fails while $FAKE_VM/ssh-fails
@@ -57,13 +61,18 @@ case "$*" in
 esac
 """
 
-# release_report_wait.py's contract for `--text`: print the report once it arrives.
-# Its arguments go to $FAKE_VM/waits, one a line, and its token to $FAKE_VM/wait-token.
+# release_report_wait.py's `--text` contract: print the report once it arrives, or fail
+# at once with the stream's error while $FAKE_VM/stream-ends exists. Its arguments go to
+# $FAKE_VM/waits, one a line, and its token to $FAKE_VM/wait-token.
 FAKE_WAIT = """#!/usr/bin/env bash
 set -euo pipefail
 echo wait >>"$FAKE_VM/calls"
 printf '%s\\n' "$@" >"$FAKE_VM/waits"
 printf '%s' "$GE_RELEASE_WAIT_TOKEN" >"$FAKE_VM/wait-token"
+if [[ -f "$FAKE_VM/stream-ends" ]]; then
+  echo "the report stream ended: HTTP 403" >&2
+  exit 1
+fi
 echo "${*: -1}"
 """
 
@@ -228,6 +237,24 @@ def test_deploy_waits_for_this_attempts_running_report_until_the_deadline(
     assert (vm.root / "wait-token").read_text() == TOKEN
 
 
+def test_a_report_stream_that_ends_fails_with_its_error_and_claims_no_deadline(
+    vm: VM,
+) -> None:
+    """A refused grant ends the wait at once, so the run must not say it waited out
+    its deadline."""
+    (vm.root / "stream-ends").write_text("")
+
+    done = _run(vm)
+
+    assert done.returncode == 1
+    attempt = json.loads((vm.root / "zero.json").read_text())["attempt"]
+    want = f"running {IMAGE} attempt {attempt}"
+    assert done.stderr.endswith(
+        "the report stream ended: HTTP 403\n"
+        f"set-zero-release: ge-dev-zero did not report {want}\n"
+    ), done.stderr
+
+
 def test_a_storage_write_that_stalls_ends_at_its_deadline_and_restarts_the_agent(
     vm: VM,
 ) -> None:
@@ -379,3 +406,15 @@ def test_ssh_runs_as_the_callers_own_login_and_the_write_as_the_deployer(
         "ssh unset unset",
         "token /runner/deployer.json /runner/deployer.json",
     ]
+
+
+def test_every_ssh_call_has_a_connect_deadline_and_a_keepalive(vm: VM) -> None:
+    """A stalled IAP session must end, or a stop or restart holds the run with the
+    agent stopped; a live lock wait still runs its whole length (Code 11)."""
+    done = _run(vm)
+
+    assert done.returncode == 0, done.stderr
+    calls = (Path(vm.env["FAKE_VM"]) / "calls").read_text().splitlines()
+    ssh = [call for call in calls if call.startswith("compute ssh ")]
+    assert len(ssh) == 2
+    assert all(call.startswith(SSH) for call in ssh), ssh

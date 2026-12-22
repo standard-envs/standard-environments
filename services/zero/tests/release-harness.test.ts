@@ -424,7 +424,7 @@ test('a slot that is restarting is followed into its next start before its log i
     const result = spawnScript([script, '--wait-ready', 'blue'], zero.spawnEnv());
     assert.equal(result.status, 0, result.stderr);
     assert.match(zero.calls(), /^events --since \d+\.\d+ --filter container=ge-zero-zero-blue-1 --filter event=start \|/m);
-    assert.match(zero.calls(), /^logs --follow --since 2026-12-17T10:00:00.000000000Z ge-zero-zero-blue-1 \|/m);
+    assert.match(zero.calls(), /^logs --follow --since \d+\.\d+ ge-zero-zero-blue-1 \|/m);
   });
 
 test('a slot followed into its next start reads its log only for what is left of one readiness deadline',
@@ -463,6 +463,17 @@ test('a running slot that answers /keepalive is ready without reading its log',
     assert.equal(result.status, 0, result.stderr);
     assert.match(zero.curls(), /http:\/\/127\.0\.0\.1:14848\/keepalive$/m);
     assert.doesNotMatch(zero.calls(), /^logs --follow/m);
+  });
+
+test('a slot that stopped accepting is not ready on the listening line it logged before',
+  /** Verify a slot whose /keepalive fails reads its log only from that read on, not its start's stale line. */
+  t => {
+    const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
+    t.after(zero.clean);
+    writeFileSync(join(zero.directory, 'drained-zero-blue'), '');
+    const result = spawnScript([script, '--wait-ready', 'blue'], zero.spawnEnv());
+    assert.equal(result.status, 1, result.stderr);
+    assert.match(zero.calls(), /^logs --follow --since \d+\.\d+ ge-zero-zero-blue-1 \|/m);
   });
 
 test('a slot that never gets ready leaves its log in the journal for start.sh',
