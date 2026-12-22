@@ -7,6 +7,13 @@ from uuid import uuid4
 import pytest
 from harbor.models.agent.name import AgentName
 
+from ge_cli_core.native_projection_registry import (
+    HARNESS_LIVE_PROFILES,
+    HarnessLiveProfile,
+    LiveSource,
+    incremental_projector_for,
+    live_profile_for,
+)
 from ge_core.harbor.custom_agents import CUSTOM_AGENT_BINDINGS
 from ge_core.harbor.import_environment import local_litellm_model_cost_map
 from ge_core.live_trajectory import (
@@ -14,13 +21,6 @@ from ge_core.live_trajectory import (
     LiveStreamState,
     LiveTier,
     make_stream_ref,
-)
-from ge_core.native_projection_registry import (
-    HARNESS_LIVE_PROFILES,
-    HarnessLiveProfile,
-    LiveSource,
-    incremental_projector_for,
-    live_profile_for,
 )
 
 # Preload the shared dependency before comparing log names with real Harbor classes.
@@ -87,9 +87,9 @@ def test_incremental_rows_build_projectors_and_raw_rows_do_not() -> None:
 
 
 def test_codex_declares_both_its_rollout_and_its_agent_txt_projector() -> None:
-    from ge_core.codex_exec_projection import IncrementalCodexExecProjector
-    from ge_core.codex_projection import IncrementalCodexProjector
-    from ge_core.native_projection_registry import SAME_FILE_PROJECTED_AGENTS
+    from ge_cli_core.codex_exec_projection import IncrementalCodexExecProjector
+    from ge_cli_core.codex_projection import IncrementalCodexProjector
+    from ge_cli_core.native_projection_registry import SAME_FILE_PROJECTED_AGENTS
 
     codex = HARNESS_LIVE_PROFILES["codex"]
     assert codex.projector is IncrementalCodexProjector
@@ -127,8 +127,8 @@ def test_live_tier_is_one_type_shared_with_the_stream_meta() -> None:
 def test_every_agent_txt_harness_projects_through_a_projector() -> None:
     """The ask (414): every agent streams readable steps; raw is only for a
     harness that writes no agent log at all."""
-    from ge_core.native_projection_registry import HARNESS_LIVE_PROFILES
-    from ge_core.universal_projection import UniversalProjector
+    from ge_cli_core.native_projection_registry import HARNESS_LIVE_PROFILES
+    from ge_cli_core.universal_projection import UniversalProjector
 
     for name, profile in HARNESS_LIVE_PROFILES.items():
         if profile.source is LiveSource.NONE:
@@ -175,7 +175,7 @@ def test_every_agent_txt_harness_projects_through_a_projector() -> None:
 )
 def test_rows_name_the_log_file_the_cli_actually_writes(name: str, log_file: str):
     """Seen in retained trials: the file is not always `<agent>.txt`."""
-    from ge_core.native_projection_registry import agent_log_name
+    from ge_cli_core.native_projection_registry import agent_log_name
 
     assert live_profile_for(name).agent_log_name == log_file
     assert agent_log_name(name) == log_file
@@ -216,8 +216,8 @@ def test_universal_projectors_name_their_agent() -> None:
 def test_every_live_log_name_is_the_file_the_harbor_agent_writes() -> None:
     """An agent that declares its output file (`_OUTPUT_FILENAME` or `_EVENTS_FILENAME`)
     is tailed from that file; muse-code, fx, fx-dev, strands and eve once were not."""
+    from ge_cli_core.native_projection_registry import agent_log_name
     from ge_core.harbor.launch_options import _agent_class
-    from ge_core.native_projection_registry import agent_log_name
 
     wrong = {}
     for name in AgentFactory._AGENT_MAP:

@@ -1,8 +1,5 @@
 """A `~/.claude/projects` session file, whole or in pieces, gives the same ATIF steps.
-
-The fixtures are cut from real session files (2.1.354, a 2.1.296 subagent), every text
-and id invented.
-"""
+Fixtures are cut from real 2.1.354 and 2.1.296 files, with texts and ids invented."""
 
 from __future__ import annotations
 
@@ -61,6 +58,7 @@ RESULT = _line(
 
 
 def _whole(data: bytes, *, subagent: bool = False) -> SessionPiece:
+    """The file read in one go, as at session end."""
     return project_claude_session(data, subagent=subagent, force=True)
 
 
@@ -91,6 +89,7 @@ def _in_pieces(
 def test_a_file_fed_in_pieces_gives_the_whole_files_steps(
     path: Path, final: bool
 ) -> None:
+    """A cut at any line boundary, or inside a line, changes no step."""
     data, subagent = path.read_bytes(), path is SUBAGENT
     expected = _whole(data, subagent=subagent).steps
     boundaries = [i + 1 for i, byte in enumerate(data) if byte == ord("\n")]
@@ -102,6 +101,7 @@ def test_a_file_fed_in_pieces_gives_the_whole_files_steps(
 
 
 def test_the_whole_lead_file_gives_its_turns_tools_and_tokens() -> None:
+    """One step per turn, its results attached and its output tokens counted."""
     piece = _whole(LEAD.read_bytes())
 
     assert [step["source"] for step in piece.steps] == ["user", *["agent"] * 3]
@@ -129,6 +129,7 @@ def test_the_whole_lead_file_gives_its_turns_tools_and_tokens() -> None:
 
 
 def test_a_meta_line_the_cli_injected_is_not_a_step() -> None:
+    """An `isMeta` user line never shows as something a person typed."""
     rows = [json.loads(line) for line in LEAD.read_text().splitlines()]
     meta = next(row for row in rows if row.get("isMeta"))
     injected = meta["message"]["content"][0]["text"]
@@ -137,6 +138,7 @@ def test_a_meta_line_the_cli_injected_is_not_a_step() -> None:
 
 
 def test_sidechain_lines_belong_only_to_the_subagents_own_file() -> None:
+    """The same sidechain lines give nothing when read as the lead's file."""
     assert _whole(SUBAGENT.read_bytes(), subagent=True).steps
     assert _whole(SUBAGENT.read_bytes()).steps == []
 
@@ -158,6 +160,7 @@ def test_final_waits_for_the_text_line_of_a_split_answer() -> None:
 
 
 def test_a_finished_answer_is_held_until_final_says_the_turn_stopped() -> None:
+    """Without `final`, the newest turn waits for a later line to close it."""
     held = project_claude_session(PROMPT + ANSWER)
 
     assert [s["message"] for s in held.steps] == ["go"]
@@ -176,6 +179,7 @@ def test_a_finished_answer_is_held_until_final_says_the_turn_stopped() -> None:
     ids=["a tool turn", "no stop reason"],
 )
 def test_only_force_takes_an_unfinished_turn(unfinished: bytes) -> None:
+    """`final` leaves a turn that may still grow; session end takes it."""
     held = project_claude_session(PROMPT + unfinished, final=True)
     assert [s["source"] for s in held.steps] == ["user"]
     assert held.consumed == len(PROMPT)
@@ -187,6 +191,7 @@ def test_only_force_takes_an_unfinished_turn(unfinished: bytes) -> None:
 
 
 def test_force_takes_a_whole_last_line_with_no_newline_and_leaves_a_torn_one() -> None:
+    """At session end an unterminated line counts only if it is whole JSON."""
     whole_line = PROMPT + ANSWER.rstrip(b"\n")
     assert project_claude_session(whole_line).consumed == len(PROMPT)
     assert project_claude_session(whole_line, force=True).consumed == len(whole_line)
@@ -198,12 +203,20 @@ def test_force_takes_a_whole_last_line_with_no_newline_and_leaves_a_torn_one() -
 
 
 def test_an_api_errors_synthetic_model_does_not_name_the_session() -> None:
+    """The error's step stays `<synthetic>`; the session keeps its real model."""
     error = _assistant(
         {"type": "text", "text": "API Error"}, "stop_sequence", model="<synthetic>"
     )
     after = _assistant({"type": "text", "text": "ok"}, "end_turn", msg_id="msg-2")
 
-    assert _whole(PROMPT + error + after).model_name == "claude-opus-5-6"
+    piece = _whole(PROMPT + error + after)
+
+    assert piece.model_name == "claude-opus-5-6"
+    assert [s.get("model_name") for s in piece.steps] == [
+        None,
+        "<synthetic>",
+        "claude-opus-5-6",
+    ]
 
 
 @pytest.mark.parametrize(

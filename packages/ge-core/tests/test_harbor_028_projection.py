@@ -8,8 +8,8 @@ from unittest.mock import patch
 
 import pytest
 
-from ge_core.harness_shapes import HARNESS_SHAPES
-from ge_core.universal_projection import shaped
+from ge_cli_core.harness_shapes import HARNESS_SHAPES
+from ge_cli_core.universal_projection import shaped
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -382,7 +382,7 @@ def test_kiro_thought_chunks_join_separately_from_answer() -> None:
 
 def test_kiro_model_selector_uses_last_valid_string_from_fanned_options() -> None:
     """Kiro config options fan to a list; only the last string model is selected."""
-    from ge_core.universal_projection import resolve_path
+    from ge_cli_core.universal_projection import resolve_path
 
     event = json.loads(_lines("kiro-cli-stream.jsonl")[1])
     event["data"]["update"]["configOptions"] = [
@@ -404,7 +404,7 @@ def test_kiro_model_selector_uses_last_valid_string_from_fanned_options() -> Non
 
 def test_answered_bookkeeping_preserves_result_order_and_anonymous_single() -> None:
     """Earlier and anonymous results retain the pre-index flush-idle semantics."""
-    from ge_core.universal_projection import EventRule, EventShape
+    from ge_cli_core.universal_projection import EventRule, EventShape
 
     projector = shaped(
         EventShape(

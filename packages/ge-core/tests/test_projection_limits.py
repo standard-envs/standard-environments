@@ -8,12 +8,12 @@ from pathlib import Path
 import pytest
 
 from ge_cli_core import codex_projection
-from ge_core.claude_code_projection import IncrementalClaudeCodeProjector
-from ge_core.codex_exec_projection import IncrementalCodexExecProjector
-from ge_core.goose_projection import IncrementalGooseProjector
-from ge_core.grok_build_projection import IncrementalGrokBuildProjector
-from ge_core.harness_shapes import HARNESS_SHAPES
-from ge_core.universal_projection import shaped
+from ge_cli_core.claude_code_projection import IncrementalClaudeCodeProjector
+from ge_cli_core.codex_exec_projection import IncrementalCodexExecProjector
+from ge_cli_core.goose_projection import IncrementalGooseProjector
+from ge_cli_core.grok_build_projection import IncrementalGrokBuildProjector
+from ge_cli_core.harness_shapes import HARNESS_SHAPES
+from ge_cli_core.universal_projection import shaped
 
 FIXTURES = Path(__file__).parent / "fixtures"
 BIG = 3 * 1024 * 1024  # larger than every cap the projectors used to carry

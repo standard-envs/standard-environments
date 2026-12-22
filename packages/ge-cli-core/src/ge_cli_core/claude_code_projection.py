@@ -374,6 +374,8 @@ class ClaudeSessionProjector(IncrementalClaudeCodeProjector):
         self, message: dict[str, Any], steps: list[dict[str, Any]]
     ) -> None:
         """An API error's `<synthetic>` model never names the session's model."""
+        # Review (STA-1137): the step keeps `<synthetic>` on purpose. Harbor's saved
+        # trace and the stream view label it so, and the live view must match them.
         named = self.model_name
         super()._consume_assistant(message, steps)
         if message.get("model") == "<synthetic>":

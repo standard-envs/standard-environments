@@ -9,10 +9,11 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from ge_cli_core.grok_build_projection import _USD_TICKS_PER_DOLLAR, GrokUsage
-from ge_core.codex_projection import ProjectionState
-from ge_core.grok_build_projection import (
+from ge_cli_core.codex_projection import ProjectionState
+from ge_cli_core.grok_build_projection import (
+    _USD_TICKS_PER_DOLLAR,
     GrokBuildProjector,
+    GrokUsage,
     IncrementalGrokBuildProjector,
 )
 

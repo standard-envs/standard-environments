@@ -10,9 +10,9 @@ from pathlib import Path
 
 import pytest
 
-from ge_core import universal_projection
-from ge_core.harness_shapes import HARNESS_SHAPES
-from ge_core.universal_projection import UniversalProjector, _Event, shaped
+from ge_cli_core import universal_projection
+from ge_cli_core.harness_shapes import HARNESS_SHAPES
+from ge_cli_core.universal_projection import UniversalProjector, _Event, shaped
 
 FIXTURES = Path(__file__).parent / "fixtures"
 ANSI = re.compile(r"\x1b\[")

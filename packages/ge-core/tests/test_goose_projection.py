@@ -3,8 +3,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from ge_core.codex_projection import ProjectionState
-from ge_core.goose_projection import (
+from ge_cli_core.codex_projection import ProjectionState
+from ge_cli_core.goose_projection import (
     GooseProjector,
     IncrementalGooseProjector,
 )

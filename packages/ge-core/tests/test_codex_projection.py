@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from ge_core.codex_projection import (
+from ge_cli_core.codex_projection import (
     CodexProjector,
     IncrementalCodexProjector,
     ProjectionState,
