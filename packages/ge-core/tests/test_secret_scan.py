@@ -501,8 +501,10 @@ def test_a_credential_directly_after_a_letter_byte_is_found(secret: bytes) -> No
 
 
 def test_se_api_key_in_file_is_reported_once() -> None:
-    """Having se-api-key in both policy shapes and platform_key emits one finding."""
+    """The se-api-key policy row is active in upload searchers and emits one finding."""
     key = "".join(("ge", "-", "sk", "-", "0123456789ab", ".", "aB3_-" * 8, "xyz"))
+    in_upload = secret_scan._shape_in(key, secret_scan._UPLOAD_SEARCHERS)
+    assert in_upload, f"in_upload={in_upload}"
     payload = f"SE_API_KEY={key}\n".encode()
     findings: list[str] = []
     secret_scan.scan_file(
