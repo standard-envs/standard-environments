@@ -6,6 +6,7 @@ __pycache__/
 # Each clone's own link to its notes folder (ln -s FOLDER .notes); worktrees write there by absolute path.
 .notes
 .worktrees/
+/.hosted/
 .pnpm-store/
 .env
 

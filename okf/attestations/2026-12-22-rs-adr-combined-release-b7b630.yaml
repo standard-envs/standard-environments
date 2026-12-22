@@ -31,5 +31,5 @@
   at: "2026-12-22T14:06:54.100615Z"
   kind: reread
   status: pass
-  method: "Compared the revised first decision with main-vm.md on overlapping releases, the production-deploy concurrency group in deploy.yml and changed_since in deploy_decide.py. Selecting the pair at release start is the target design. No live release was run."
+  method: "Compared the revised first decision with main-vm.md on overlapping releases, the production-deploy concurrency group in deploy.yml and changed_since in deploy_decide.py. Selecting the pair at release start is the target design. No live release was run. The rest of the note was not re-read."
   details: "A newer run replaces a waiting run and includes changes since the last applied release."
