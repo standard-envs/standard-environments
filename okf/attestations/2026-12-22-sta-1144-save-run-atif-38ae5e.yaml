@@ -82,3 +82,10 @@
   status: pass
   method: "Read trace-data.md:645-692 and adr-0079:160-186 against run_save.py:455-585 (_requeue, _run_lock, settle_run_save, _save_run), _summary in the same file, settle_ask in se_key_access.py and drain_record_work in call_record_deletion.py. The rest of each note was not read again."
   details: "One worker saves a run at a time under an advisory lock, what a dropped lock connection does, and run.json names its folder."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1144-save-run-atif"
+  at: "2026-12-22T20:08:41.194803Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:680-696 against _run_lock and _save_run in run_save.py, control_lease.py (whole file), main.py:585-636, 1085-1255 and wind_down, and GatewayCallWork in gateway_routes.py. The rest was not read again."
+  details: "Says when two workers can save one run: a dropped control lease, or two deployments on one database."

@@ -748,15 +748,18 @@ existing `run.json`'s `session_batches` exit without writing; passes that see a 
 find the run or workflow deleted (locking `trace_folders` -> `trace_runs` -> `trace_sessions` in
 `delete_trace_folder` order) sweep the run folder or workflow prefix so nothing is left behind.
 
-Two control workers can overlap, for example during a deploy, so each save holds a Postgres
-advisory lock for its run (`_run_lock`) from before its first read until it ends, on errors and
-in that sweep too. The lock sits on its own autocommit connection, so no transaction stays open.
-A worker that finds it taken raises `RunBusy` without waiting: the ask stays for the usual
-backoff, and the drain goes on to its other asks, deletions included. If the lock's connection
-drops mid-save, Postgres frees the lock and another worker can save the run and delete the
-shared ask while the first still writes. The first worker's unlock then fails, so it queues a
-fresh ask before raising, and that save checks each file against its recorded `sha256` and
-writes again any that differs. Until then a file can differ from `run.json`.
+One control worker serves a deployment at a time (`control_lease.py`) and ends this drain before
+it gives the lease up, so an ordinary deploy has no two savers. Two can still save one run when
+the lease's connection drops during a save, or when two deployments use one database, as an ask
+names no deployment. So each save holds a Postgres advisory lock for its run (`_run_lock`) from
+before its first read until it ends, on errors and in that sweep too. The lock sits on its own
+autocommit connection, so no transaction stays open. A worker that finds it taken raises
+`RunBusy` without waiting: the ask stays for the usual backoff, and the drain goes on to its
+other asks, deletions included. If the lock's connection drops mid-save, Postgres frees the lock
+and another worker can save the run and delete the shared ask while the first still writes. The
+first worker's unlock then fails, so it queues a fresh ask before raising, and that save checks
+each file against its recorded `sha256` and writes again any that differs. Until then a file can
+differ from `run.json`.
 
 **Deletion (STA-1207).** Deleting a trace folder directly or through a hard delete of
 its owner's `users` row cascades the runs and sessions. A user delete blocked by
