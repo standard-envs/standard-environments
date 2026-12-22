@@ -4575,7 +4575,7 @@ visitor, three to an operator (four when the page holds their own runs) and six 
 account (two for keys, one for live shares, the total, the page, retry access). By-tasks sends
 eleven to a signed-in account: those five less the total, one statement that reads the build
 and the asked runs, the two that pin its plan (`plan_as`, below), and the three of
-`task_run_totals`. A budget test holds each route to these
+`task_run_totals` (four when the page holds a comparable import). A budget test holds each route to these
 counts, by-tasks over every task of its corpus, and the page orders by `runs._order_by` over
 the row's columns, the order `list_runs` uses.
 

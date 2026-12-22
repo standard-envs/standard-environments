@@ -2635,6 +2635,8 @@ for the viewer’s run and score subscriptions together. A manual click and
 Show all use the same wait once the expansion loads. The task can show graded
 rows in the meantime. When imports arrive, the table excludes their job IDs.
 A History button opens the expansion when the qualifying count is zero.
+Since 2026-12-22 (STA-1077) that count includes the owner's imports, and the usual rows carry
+them too; this expansion leaves out a usual row whose job the imported list already shows.
 It shows the execution version when known, the digest or unknown version
 otherwise, the earned points and the available points. Matching eligible
 configurations show pass@k. For private imports with no platform credential

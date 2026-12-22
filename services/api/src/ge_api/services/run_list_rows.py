@@ -76,8 +76,8 @@ from ge_api.services.task_access import public_benchmark
 from ge_api.services.trial_keys import drop_trial_keys, store_trial_keys
 from ge_api.services.trial_policy import (
     authoritative_trial,
-    completed_graded_run,
     counted_trial,
+    listed_graded_run,
 )
 from ge_api.services.visibility import job_evidence_allowed, public_task_trial_clause
 
@@ -575,7 +575,7 @@ def _facts(job_ids: Collection[UUID]) -> sa.Select[Any]:
                 JobSubmission.status,
             ).label("status_rank"),
             grouped.label("grouped"),
-            sa.and_(completed_graded_run(), ~replaced_by_retry()).label("graded"),
+            sa.and_(listed_graded_run(), ~replaced_by_retry()).label("graded"),
             JobSubmission.job_id.in_(run_live_checks()).label("live_check"),
             sa.func.array_remove(
                 array([sa.func.lower(field) for field in search_fields()]),

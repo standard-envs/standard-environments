@@ -303,13 +303,25 @@ def completed_graded_run(
     counted = sa.exists().where(*retained, complete).correlate(JobSubmission)
     # Review: this predicate feeds public rankings, deletion protection and the
     # platform grade count. Uploads have no platform attestation. Their owners
-    # see every result via history_rows, including ungraded and control attempts.
+    # see every result via listed_graded_run, including ungraded and control attempts.
     return sa.and_(
         status_matches,
         full_inventory,
         counted,
         JobSubmission.imported_history.is_(None),
     )
+
+
+def listed_graded_rules() -> tuple[sa.ColumnElement[bool], ...]:
+    """The rules a viewer's graded lists and counts admit a run by, no run meeting two:
+    a completed graded run, or any import. Neither says who may read the run."""
+    return completed_graded_run(), JobSubmission.imported_history.is_not(None)
+
+
+def listed_graded_run() -> sa.ColumnElement[bool]:
+    """Whether a viewer's graded lists admit a run; rankings, deletion protection and
+    public visibility keep `completed_graded_run`."""
+    return sa.or_(*listed_graded_rules())
 
 
 def _errored_reward(trial: type[Trial]) -> sa.ColumnElement[bool]:

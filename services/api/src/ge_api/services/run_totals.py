@@ -19,6 +19,7 @@ from ge_api.db.tables import (
     TrialOutcome,
 )
 from ge_api.schemas import RunConfigurationTotalRead, RunRead
+from ge_api.services.imported_runs import import_comparison, scored_import
 from ge_api.services.leaderboard_scoring import binary_pass_at_k
 from ge_api.services.run_visibility import job_visible_to
 from ge_api.services.runs import public_evaluation_configuration
@@ -118,6 +119,13 @@ async def _configuration_totals(
         if configuration is not None:
             tally = combined.setdefault((task_id, configuration.digest), _Tally())
             tally.add(trials, graded, successes, top, top_id)
+    return _total_reads(combined)
+
+
+def _total_reads(
+    combined: Mapping[tuple[UUID, str], _Tally],
+) -> dict[tuple[UUID, str], RunConfigurationTotalRead]:
+    """Each tally as its task version and digest's total, pass@k included."""
     return {
         key: RunConfigurationTotalRead(
             task_id=key[0],
@@ -136,6 +144,56 @@ async def _configuration_totals(
         )
         for key, tally in combined.items()
     }
+
+
+def _total_keys(row: RunRead) -> list[str]:
+    """The digests *row*'s totals are under: its configurations' and its import's."""
+    keys = [configuration.digest for configuration in row.evaluation_configurations]
+    if row.imported and row.imported.comparison:
+        keys.append(row.imported.comparison)
+    return keys
+
+
+async def _import_totals(
+    session: AsyncSession, principal: Principal, task_ids: Sequence[UUID]
+) -> dict[tuple[UUID, str], RunConfigurationTotalRead]:
+    """Totals per task version and import comparison over the viewer's scored imports,
+    which `eligible` leaves out as they carry no platform attestation."""
+    rows = await session.execute(
+        sa.select(
+            TrialOutcome.trial_id,
+            TrialOutcome.task_id,
+            # The trial's own digest, which the row's `comparison` is made from: the
+            # outcome's copy can lag it until the next projection.
+            Trial.evaluation_config_digest,
+            TrialOutcome.authoritative,
+            TrialOutcome.outcome_class,
+            TrialOutcome.score_reward,
+            TrialOutcome.solved,
+            TrialOutcome.display_reward,
+            JobSubmission.status,
+            JobSubmission.imported_history,
+        )
+        .join(Trial, Trial.trial_id == TrialOutcome.trial_id)
+        .join(JobSubmission, JobSubmission.job_id == TrialOutcome.job_id)
+        .where(
+            JobSubmission.task_id == sa.any_(uuid_array(task_ids)),
+            JobSubmission.task_id == TrialOutcome.task_id,
+            JobSubmission.imported_history.is_not(None),
+            JobSubmission.purged_at.is_(None),
+            job_visible_to(principal),
+            trial_visible_to(principal),
+        )
+    )
+    combined: dict[tuple[UUID, str], _Tally] = {}
+    for row in rows:
+        comparison = import_comparison(
+            row.imported_history, row.evaluation_config_digest
+        )
+        if comparison is not None and scored_import(row):
+            tally = combined.setdefault((row.task_id, comparison), _Tally())
+            tally.add(1, 1, int(row.solved), row.display_reward, row.trial_id)
+    return _total_reads(combined)
 
 
 async def _grade_counts(
@@ -184,14 +242,21 @@ async def task_run_totals(
         session, [task_id for task_id in pages if pages[task_id]]
     )
     totals = await _configuration_totals(session, principal, versions, families)
+    compared = {
+        row.task_id
+        for row in rows
+        if row.task_id is not None and row.imported and row.imported.comparison
+    }
+    if compared:
+        totals |= await _import_totals(session, principal, sorted(compared))
     grades = await _grade_counts(session, principal, trial_ids) if trial_ids else {}
     result: dict[UUID, TaskRunTotals] = {}
     for task_id, page in pages.items():
         keys = dict.fromkeys(
-            (row.task_id, configuration.digest)
+            (row.task_id, digest)
             for row in page
             if row.task_id is not None
-            for configuration in row.evaluation_configurations
+            for digest in _total_keys(row)
         )
         queued, stale = states.get(task_id, (False, False))
         result[task_id] = TaskRunTotals(

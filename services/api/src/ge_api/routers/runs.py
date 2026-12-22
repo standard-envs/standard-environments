@@ -138,7 +138,8 @@ def run_filters(
     graded_only: Annotated[
         bool,
         Query(
-            description="Only successful runs holding at least one counted graded trial"
+            description="Only successful runs holding at least one counted graded "
+            "trial, and the viewer's own imported runs"
         ),
     ] = False,
     agent: Annotated[
