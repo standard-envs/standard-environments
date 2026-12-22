@@ -179,6 +179,8 @@ async def _dispatcher(temporal: WorkflowEnvironment, request: ReconcileInput) ->
     )
 
 
+# Not `== 0`: the adopt-false test starts one timer after its signal. A run that ended
+# on its own has no signal, so this returns every tick it started and the test fails.
 def _ticks_after_last_signal(history: WorkflowHistory) -> int:
     """Timers a run started after its last signal: one per tick, whatever the clock."""
     ticks = 0
