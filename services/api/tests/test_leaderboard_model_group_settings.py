@@ -1175,6 +1175,9 @@ async def test_store_builds_and_stores_the_page_on_one_session(
     session = Session()
     assert await subject.store_model_group_settings(session, _settings_row()) is True
     assert subject.build_model_group_settings.await_args.args[1].id == SETTINGS
+    assert subject.build_model_group_settings.await_args.kwargs == {
+        "ask_reader_rebuild": True
+    }
     assert stored == [session]
 
 

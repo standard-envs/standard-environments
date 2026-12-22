@@ -29,7 +29,12 @@ from test_analyze_full_round import (
     _scored,
 )
 
-from ge_api.db.tables import AnalyzeReaderModelStats, CustomBenchmark
+from ge_api.db.tables import (
+    AnalyzeModelStats,
+    AnalyzeReaderModelStats,
+    CustomBenchmark,
+    LeaderboardModelSettings,
+)
 from ge_api.leaderboard_model_schemas import LeaderboardModelPage, LeaderboardModelRow
 from ge_api.services import (
     analyze_rebuild,
@@ -43,6 +48,7 @@ from ge_api.services.analyze_rebuild import RebuildPass
 from ge_api.services.benchmark_reader_totals import ORDINARY_AUDIENCE
 from ge_api.services.leaderboard_evidence_parts import restore_evidence
 from ge_api.services.leaderboard_model_groups import ReaderModelPage, _model_rows
+from ge_api.services.leaderboard_model_refresh import SetupBuildSnapshot
 from ge_api.services.leaderboard_totals import reader_folded_evidence
 from ge_api.services.stored_leaderboard import page_id_for
 
@@ -315,12 +321,14 @@ def _factory(*opened: Any) -> async_sessionmaker[AsyncSession]:
 
 
 def _built(monkeypatch: pytest.MonkeyPatch, built: Any) -> tuple[AsyncMock, AsyncMock]:
-    """Answer the readers' build with *built*; record the kept page, lock the setup."""
+    """Answer the readers' build with *built*; stub locks and page storage."""
     build = AsyncMock(return_value=built)
     keep = AsyncMock()
     monkeypatch.setattr(leaderboard_model_groups, "build_reader_model_page", build)
     monkeypatch.setattr(analyze_stats, "_keep_page", keep)
     monkeypatch.setattr(analyze_stats, "_trial_tasks", AsyncMock(return_value=set()))
+    monkeypatch.setattr(analyze_stats, "_share_benchmark", AsyncMock(return_value=True))
+    monkeypatch.setattr(analyze_stats, "lock_owners", AsyncMock())
     monkeypatch.setattr(analyze_stats, "lock_setup", AsyncMock())
     return build, keep
 
@@ -443,6 +451,220 @@ async def test_an_unfresh_stamp_under_the_lock_discards_without_retrying(
     assert passed == RebuildPass()
     assert write.added == []
     keep.assert_not_awaited()
+
+
+async def test_store_reader_model_pages_locks_benchmark_owner_then_setup(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Write phase takes key-share benchmark, owner lock, then setup lock in order."""
+    page = _model_page()
+    _build, _keep = _built(monkeypatch, ReaderModelPage(page, [T1]))
+    order: list[tuple[str, Any]] = []
+
+    async def share(session: Any, benchmark_id: UUID) -> bool:
+        """Record benchmark key-share before owner and setup locks."""
+        order.append(("share", benchmark_id))
+        return True
+
+    async def owners(session: Any, ids: Any) -> None:
+        """Record owner advisory lock before setup lock."""
+        order.append(("owners", list(ids)))
+
+    async def setup(session: Any, settings_id: UUID) -> None:
+        """Record setup advisory lock last."""
+        order.append(("setup", settings_id))
+
+    monkeypatch.setattr(analyze_stats, "_share_benchmark", share)
+    monkeypatch.setattr(analyze_stats, "lock_owners", owners)
+    monkeypatch.setattr(analyze_stats, "lock_setup", setup)
+    read = _Session([STAMP, (2, 1, BUILT)], {CustomBenchmark: BENCHMARK})
+    write = _Session([STAMP], {})
+
+    passed = await analyze_stats.store_reader_model_pages(
+        _factory(read, write), BENCHMARK_ID
+    )
+
+    assert passed == RebuildPass()
+    assert order == [
+        ("share", BENCHMARK_ID),
+        ("owners", [BENCHMARK_ID]),
+        ("setup", SETTINGS_ID),
+    ]
+
+
+async def test_store_reader_model_pages_exits_without_locking_when_benchmark_is_gone(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A deleted benchmark returns cleanly before taking owner or setup locks."""
+    _build, keep = _built(monkeypatch, ReaderModelPage(_model_page(), [T1]))
+    owners = AsyncMock()
+    setup = AsyncMock()
+    monkeypatch.setattr(
+        analyze_stats, "_share_benchmark", AsyncMock(return_value=False)
+    )
+    monkeypatch.setattr(analyze_stats, "lock_owners", owners)
+    monkeypatch.setattr(analyze_stats, "lock_setup", setup)
+    read = _Session([STAMP, None], {CustomBenchmark: BENCHMARK})
+    write = _Session([], {})
+
+    passed = await analyze_stats.store_reader_model_pages(
+        _factory(read, write), BENCHMARK_ID
+    )
+
+    assert passed == RebuildPass()
+    owners.assert_not_awaited()
+    setup.assert_not_awaited()
+    assert write.added == []
+    keep.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    (
+        "ask_opt_in",
+        "kind",
+        "verified",
+        "page_present",
+        "kept_present",
+        "moves_stamp",
+        "scalar_hit",
+        "expect_ask",
+    ),
+    [
+        (True, "benchmark", True, True, True, True, True, True),
+        (True, "benchmark", True, True, True, False, True, False),
+        (True, "benchmark", True, True, True, True, False, False),
+        (True, "benchmark", False, True, True, True, True, False),
+        (True, "benchmark", True, False, True, True, True, True),
+        (True, "benchmark", True, False, False, True, True, False),
+        (False, "benchmark", True, True, True, True, True, False),
+        (True, "dataset", True, True, True, True, True, False),
+    ],
+    ids=[
+        "external-moved-asks",
+        "external-unchanged-skips",
+        "external-no-reader-or-manifest-skips",
+        "external-stale-snapshot-skips",
+        "external-delete-existing-asks",
+        "external-delete-missing-skips",
+        "rebuild-default-never-self-asks",
+        "dataset-never-asks",
+    ],
+)
+async def test_build_model_setup_external_reader_rebuild_ask(
+    monkeypatch: pytest.MonkeyPatch,
+    ask_opt_in: bool,
+    kind: str,
+    verified: bool,
+    page_present: bool,
+    kept_present: bool,
+    moves_stamp: bool,
+    scalar_hit: bool,
+    expect_ask: bool,
+) -> None:
+    """External setup stores ask under lock_setup only when a benchmark stamp moved."""
+    owner_id = BENCHMARK_ID
+    settings = LeaderboardModelSettings(
+        id=SETTINGS_ID,
+        custom_benchmark_id=owner_id if kind == "benchmark" else None,
+        dataset_id=None if kind == "benchmark" else owner_id,
+        kind="benchmark" if kind == "benchmark" else "public",
+        definition={"follows_members": True},
+    )
+    kept = (
+        AnalyzeModelStats(
+            settings_id=SETTINGS_ID,
+            benchmark_id=owner_id,
+            computed_at=BUILT,
+            page={"items": []},
+        )
+        if kept_present
+        else None
+    )
+    later = datetime(2026, 12, 17, 7, 0, tzinfo=UTC)
+    events: list[str] = []
+    seen_sql: list[str] = []
+
+    async def lock_verify(_w: Any, _sid: UUID, _snap: Any) -> bool:
+        """Record lock_setup verification before any ask check."""
+        events.append("lock_setup")
+        return verified
+
+    async def store_board(_w: Any, row: Any, *_args: Any) -> None:
+        """Advance row.computed_at when the test exercises a moved stamp."""
+        if moves_stamp:
+            row.computed_at = later
+
+    asks = Mock(side_effect=lambda *_a, **_kw: events.append("ask"))
+    monkeypatch.setattr(analyze_stats, "lock_and_verify_setup", lock_verify)
+    monkeypatch.setattr(analyze_stats, "_keep_page", AsyncMock())
+    monkeypatch.setattr(analyze_stats, "_store_board", store_board)
+    monkeypatch.setattr(analyze_stats, "request_rebuilds", asks)
+    monkeypatch.setattr(
+        analyze_stats,
+        "_document",
+        AsyncMock(return_value=([], [], {}, None)),
+    )
+    monkeypatch.setattr(analyze_stats, "_trial_tasks", AsyncMock(return_value=set()))
+    monkeypatch.setattr(
+        analyze_stats, "normalize_public_task_ids", AsyncMock(return_value=[])
+    )
+    monkeypatch.setattr(analyze_stats, "is_live_public", Mock(return_value=False))
+    monkeypatch.setattr(analyze_stats, "private_group_scope", Mock())
+    monkeypatch.setattr(analyze_stats, "community_scope", Mock())
+    monkeypatch.setattr(analyze_stats, "counted_trials", Mock())
+
+    class _ReadWriteSession:
+        """Mock session tracking deletes and scalar predicate SQL."""
+
+        def __init__(self) -> None:
+            """Store optional owner benchmark and setup row."""
+            self.deleted: list[Any] = []
+
+        async def get(self, model: Any, _key: Any, **_kw: Any) -> Any:
+            """Return the seeded benchmark or AnalyzeModelStats row."""
+            if model is CustomBenchmark:
+                return BENCHMARK
+            return kept
+
+        async def delete(self, row: Any) -> None:
+            """Record a deleted setup row."""
+            self.deleted.append(row)
+
+        async def scalar(self, statement: Any) -> bool:
+            """Capture predicate SQL and return *scalar_hit*."""
+            seen_sql.append(_sql(statement))
+            return scalar_hit
+
+    session = cast(AsyncSession, _ReadWriteSession())
+    snapshot = SetupBuildSnapshot(kind, "digest", BUILT, BUILT, "md5")
+    viewer = SimpleNamespace(user_id="owner") if kind == "benchmark" else None
+    store = await analyze_stats.build_model_setup(
+        session,
+        settings,
+        cast(Any, viewer),
+        _model_page() if page_present else None,
+        [],
+        windows={},
+        snapshot=snapshot,
+        ask_reader_rebuild=ask_opt_in,
+    )
+
+    result = await store(session)
+
+    assert result is verified
+    if expect_ask:
+        assert events == ["lock_setup", "ask"]
+        asks.assert_called_once_with(
+            session, [("benchmark", owner_id)], cause="model_setup"
+        )
+        assert len(seen_sql) == 1
+        assert "analyze_reader_model_stats" in seen_sql[0]
+        if page_present:
+            assert "leaderboard_totals_audiences" in seen_sql[0]
+        else:
+            assert "leaderboard_totals_audiences" not in seen_sql[0]
+    else:
+        asks.assert_not_called()
 
 
 def test_unbuilt_reader_pages_pg_sql_correlates_inner_exists() -> None:
