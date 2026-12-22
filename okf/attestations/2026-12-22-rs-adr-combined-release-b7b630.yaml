@@ -26,3 +26,10 @@
   status: pass
   method: "Compared ADR-0083 with the five approved release decisions, the pre-push and migration rulings, ADR-0062 and the release triggers in ADR-0028. Checked the current single-head reader and worker gate. Reproduced the dependency example with an in-memory Alembic revision graph. No live release or database was tested."
   details: "Records the target combined release and one branch per repository."
+- note: "okf/adrs/adr-0083-combined-hosted-release.md"
+  by: "codex/rs-adr-combined-release"
+  at: "2026-12-22T14:06:54.100615Z"
+  kind: reread
+  status: pass
+  method: "Compared the revised first decision with main-vm.md on overlapping releases, the production-deploy concurrency group in deploy.yml and changed_since in deploy_decide.py. Selecting the pair at release start is the target design. No live release was run."
+  details: "A newer run replaces a waiting run and includes changes since the last applied release."
