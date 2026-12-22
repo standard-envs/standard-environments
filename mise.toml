@@ -30,6 +30,14 @@ cd "$GE_PRE_PUSH_ROOT"
 GE_PRE_PUSH_PYTHON="$python" exec "$@"
 """
 
+[tasks."hosted:checkout"]
+description = "Clone the optional private hosted repository into the gitignored .hosted/ workspace"
+run = "uv run python scripts/hosted_checkout.py checkout"
+
+[tasks."hosted:verify"]
+description = "Verify .hosted/ is gitignored, untracked and its own Git root"
+run = "uv run python scripts/hosted_checkout.py verify"
+
 [tasks."dev:tailnet"]
 description = "Build the optional userspace Tailscale transport for private CLI proxies"
 run = """
