@@ -717,6 +717,40 @@ async def stored_dataset_page(
     )
 
 
+def _union_coverage(coverages: Sequence[StoredCoverage]) -> StoredCoverage:
+    """Combine each row's effective page trials, runs and tasks for one check."""
+    return StoredCoverage(
+        trial_ids=tuple(
+            dict.fromkeys(
+                trial_id
+                for coverage in coverages
+                for trial_id in (
+                    coverage.trial_ids
+                    if coverage.page_trial_ids is None
+                    else coverage.page_trial_ids
+                )
+            )
+        ),
+        run_group_ids=tuple(
+            dict.fromkeys(
+                run_id for coverage in coverages for run_id in coverage.run_group_ids
+            )
+        ),
+        named_run_group_ids=tuple(
+            dict.fromkeys(
+                run_id
+                for coverage in coverages
+                for run_id in coverage.named_run_group_ids
+            )
+        ),
+        task_ids=tuple(
+            dict.fromkeys(
+                task_id for coverage in coverages for task_id in coverage.task_ids
+            )
+        ),
+    )
+
+
 async def stored_groups_summary(
     session: AsyncSession, benchmark: CustomBenchmark, principal: Principal
 ) -> LeaderboardGroupsSummary | None:
@@ -739,18 +773,21 @@ async def stored_groups_summary(
         )
     ).all()
     stored = {row.group_id: row for row in rows}
-    entries: list[LeaderboardComparisonGroup] = []
-    # Review finding (PR 1260, serial per-group visibility reads) does not hold here:
-    # production's largest benchmark saves 6 groups (1.8 on average, 2026-10-28).
+    selected: list[Any] = []
+    coverages: list[StoredCoverage] = []
     for group in groups:
         row = stored.get(group.group_id)
         if row is None or (coverage := coverage_of(row)) is None:
             return None
-        if not await viewer_may_read_stored_page(
-            session, principal, benchmark, coverage, include_history=True
-        ):
-            return None
-        entries.append(LeaderboardComparisonGroup.model_validate(row.group_summary))
+        selected.append(row)
+        coverages.append(coverage)
+    if not await viewer_may_read_stored_page(
+        session, principal, benchmark, _union_coverage(coverages), include_history=True
+    ):
+        return None
+    entries = [
+        LeaderboardComparisonGroup.model_validate(row.group_summary) for row in selected
+    ]
     boards = [row.board_id for row in stored.values()]
     marks = await marks_of(session, boards)
     if not all(serves_stored_page(why) for _, why in marks.values()):
