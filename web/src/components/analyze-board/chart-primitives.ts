@@ -386,8 +386,7 @@ export interface SectorSlice { key: string; name: string; tasks: number; color: 
 export function sectorSlices(v: View, axis: SectorAxis, definitions?: ReadonlyMap<string, string>): SectorSlice[] {
   const shades = RING_SHADES[isDark(v.T) ? "dark" : "light"];
   return [
-    ...axis.terms.map((t, i) => {
-      /** *t*'s slice in the grey of its place. */
+    ...axis.terms.map(/** *t*'s slice in the grey of its place. */ (t, i) => {
       // Shades cycle by place; a last slice that would meet the first in one shade takes the second.
       const meets = !axis.unlabelled && i > 0 && i === axis.terms.length - 1 && i % shades.length === 0;
       return { key: t.key, name: t.label, tasks: t.tasks, color: shades[meets ? 1 : i % shades.length], definition: definitions?.get(`${axis.axis}|${t.key}`) };
@@ -417,8 +416,7 @@ export function sectorPie(v: View, axis: SectorAxis, size: number, definitions?:
   let passed = 0;
   // A share printed on its slice takes whichever of the text colour and the darker of the page and panel reads better
   // on it, as the landing ring does; the dark page is darker than its panel, the light page lighter.
-  const data = slices.map((s) => {
-    /** One slice: named beside the ring where the name fits its side, else with its share on it. */
+  const data = slices.map(/** One slice: named beside the ring where the name fits its side, else with its share on it. */ (s) => {
     const side = passed + s.tasks / 2 < total / 2 ? 0 : 1, lines = wrapped(`${drawnText(s.name)} ${share(s.tasks)}`, room, 11, v.T.font, 600);
     passed += s.tasks;
     const slice = { name: s.name, value: s.tasks, definition: s.definition, itemStyle: { color: s.color } };

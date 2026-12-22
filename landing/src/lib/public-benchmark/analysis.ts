@@ -351,8 +351,7 @@ function pieOption(analysis: PublicAnalysis, axis: Axis, t: Tokens, pick: string
   // share and all. A shrunk ring also has no room along its curve, so there the names stand in a column at the box's edge, as in the app.
   const narrow = width / 2 - RING_NAME - RING_LEAD < size * RING_EDGE[1], stacked = [0, 0];
   let passed = 0;
-  const data = sectors.map((sector, index): Slice => {
-    /** One slice: named beside the ring where the name fits its side, else with its share on it. */
+  const data = sectors.map(/** One slice: named beside the ring where the name fits its side, else with its share on it. */ (sector, index): Slice => {
     // The pick is drawn as the slice's own outline, so it stays while another slice is hovered.
     const outline = sector.key === pick ? { borderColor: t.fg, borderWidth: 3 } : {};
     // Shades cycle by place; a last slice that would meet the first in one shade takes the second.
