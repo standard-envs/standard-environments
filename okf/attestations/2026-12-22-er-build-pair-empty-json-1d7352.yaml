@@ -2,6 +2,13 @@
   by: "grok/er-build-pair-empty-json"
   at: "2026-12-22T18:49:55.553983Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Read the checkout paragraph at main-vm.md lines 620-627 against build-images.yml: the three if lines 122, 135 and 144 stay needs.pending.outputs.pair != ''; lines 138, 139, 146 and 147 read fromJSON(needs.pending.outputs.pair || '{}') then .private.repository, .private.sha, .public.sha and .private.sha. The rest of the runbook was not read."
-  details: "An omitted pair reads fromJSON(needs.pending.outputs.pair || '{}') so a skipped checkout still parses."
+  details: "An omitted pair reads fromJSON(needs.pending.outputs.pair || '{}') so a skipped checkout still parses.\nRetraction: Paragraph reflowed after this reread, so it no longer matches the text it stamped."
+- note: "okf/runbooks/main-vm.md"
+  by: "grok/er-build-pair-empty-json"
+  at: "2026-12-22T18:53:53.753741Z"
+  kind: reread
+  status: pass
+  method: "Read main-vm.md lines 620-628 against build-images.yml lines 122, 135, 138, 139, 144, 146 and 147. The three ifs stay needs.pending.outputs.pair != ''. The four reads are fromJSON(needs.pending.outputs.pair || '{}') of .private.repository, .private.sha, .public.sha and .private.sha. The prose says a missing pair reads an empty JSON object. The rest of the runbook was not read."
+  details: "When no pair is set, the checkout and the verify step read an empty JSON object, so a skipped step still parses."
