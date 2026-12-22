@@ -1218,10 +1218,12 @@ delivery asks for no second Standard summary; a rebuild committed before that
 delivery waits for the next change. Analyze subscribes to the Model rows
 with the summary, so one ready can release both. On the Leaderboard tab,
 an unnamed Standard page subscribes after the summary answers. In
-Standard Analyze, a missing row can start the leaderboard subscription
-before the summary names a group, on a custom benchmark or a dataset
-(STA-1353). The stream keeps that subject through
-a group switch while Zero checks the next page. A visit has one such wait
+Standard Analyze, custom benchmarks and datasets request the leaderboard
+subject alongside the list after navigation is restored for the current revision
+(STA-1353, STA-1433). While Zero checks or supplies a page, a subscription
+keeps the subject without asking for the page or its evidence on a frame.
+A list or page refusal ends that extra subscription. A REST fallback listens
+on its own query key. A visit has one such wait
 for its page, and a later group that Analyze opens by itself gets one more
 (STA-1352). A manual choice skips the automatic group's stream wait even
 when Zero has yet to answer for that group. The usual catch-up still runs if

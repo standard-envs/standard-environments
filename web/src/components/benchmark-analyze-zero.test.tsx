@@ -1108,7 +1108,7 @@ it.each(["change", "late ready"])("keeps Standard coverage for a %s during the f
   await visit.finish();
 });
 
-it("keeps Standard coverage off a warm Zero page that supplies its own updates", async () => {
+it("keeps Standard coverage on a warm Zero page without repeating the board or list", async () => {
   installFakeEventSource();
   onTestFinished(/** Restore the browser stream. */ () => { vi.unstubAllGlobals(); });
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
@@ -1120,11 +1120,40 @@ it("keeps Standard coverage off a warm Zero page that supplies its own updates",
   await act(async () => markReady());
   await screen.findByRole("region", {name: "Lineup"});
   await screen.findByLabelText("Leaderboard group");
-  for (const stream of FakeSource.instances) expect(new URL(stream.url, location.href).searchParams.getAll("s")).not.toContain(`leaderboard:${FIRST}`);
+  expect(streamSubjects()).toContain(`leaderboard:${FIRST}`);
+  expect(FakeSource.instances).toHaveLength(2);
+  await act(async () => emitChange([`leaderboard:${FIRST}`]));
   expect(pageReads()).toHaveLength(0);
   expect(summaryReads()).toBe(1);
   expect(fetchAnalyzeBoardStatus).toHaveBeenCalledTimes(1);
   expect(fetchAnalyzeBoard).toHaveBeenCalledTimes(1);
+});
+
+it("keeps split evidence on Zero's updates and reads a manual fallback once without refreshing the list", async () => {
+  vi.useFakeTimers();
+  installFakeEventSource();
+  onTestFinished(/** Restore the clock and stream. */ () => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
+  const [first, second] = groupsSummary.groups;
+  window.history.replaceState(null, "", `/?view=analyze&leaderboard_group=${first.group_id}`);
+  synced.zero = pageReplica(/** The linked group alone has a stored page. */ args => args.groupId === first.group_id ? splitRow(args) : undefined);
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(/** Return the named group's complete page. */ async path =>
+    path.includes(`group_id=${second.group_id}`) ? {...groupPage, group_id: second.group_id} : groupsResponse(path));
+  mount("custom", createQueryClient(), undefined, true);
+  await deliver();
+  await deliver(markReady);
+  await deliver();
+  expect(pageReads()).toHaveLength(1);
+  expect(pageReads()[0][0]).toContain(`group_id=${first.group_id}`);
+  await deliver(() => emitChange([`leaderboard:${FIRST}`]));
+  expect([pageReads().length, summaryReads()]).toEqual([1, 1]);
+  const selector = screen.getByLabelText("Leaderboard group");
+  await deliver(() => fireEvent.change(selector, {target: {value: second.group_id}}));
+  await deliver();
+  expect(selector).toHaveValue(second.group_id);
+  expect(pageReads()[1][0]).toContain(`group_id=${second.group_id}`);
+  expect([pageReads().length, summaryReads()]).toEqual([2, 1]);
+  expect(streamSubjects()).toContain(`leaderboard:${FIRST}`);
 });
 
 /** A viewer who never gets the stored page learns of a refresh only from the REST page answering again. */

@@ -31,6 +31,7 @@ links:
   - "https://linear.app/standard-environments/issue/STA-1304"
   - "https://linear.app/standard-environments/issue/STA-1352"
   - "https://linear.app/standard-environments/issue/STA-1353"
+  - "https://linear.app/standard-environments/issue/STA-1433"
 ---
 
 # ADR-0049: Subscribe before the first cold leaderboard fallback
@@ -87,30 +88,60 @@ Dropping it while Zero checks the next group made the next ready frame
 repeat the page read. That second answer could refresh the summary, board
 status and board even when the selection and scores stayed the same.
 
-Once REST can answer for a missing row, Standard Analyze keeps listening
-while the summary picks a group and while Zero checks another group for
-the same owner. This applies to the current comparison after navigation
-is restored. A stored row, an access refusal or leaving the comparison
-ends that extra coverage. Refused reads keep their usual recovery rules.
+Standard Analyze now asks for the leaderboard subject with the group list
+(STA-1433). On custom benchmarks and datasets it keeps the subject while
+Zero checks or supplies a page. This applies to the current revision once
+navigation is restored. A list or page refusal or leaving Standard ends
+this extra subscription. Refused reads keep their usual recovery rules.
+
+When Zero supplies a page, its row drives updates to the page and its
+separate evidence. The subscription keeps the stream open for the next
+pick. If that group has no stored row, its REST query follows the same
+subject. A pick after admission needs no new ready frame. A pick before
+admission still starts promptly and can read twice to catch up.
 
 With no Zero URL, custom Analyze subscribes while the opening grouping
 choice is pending. A linked page still starts as soon as Standard opens.
 If it starts before coverage, the next ready frame still catches it up.
 
-Datasets follow the first two paragraphs too
-([STA-1353](https://linear.app/standard-environments/issue/STA-1353)). A dataset's
+The earlier change for datasets
+([STA-1353](https://linear.app/standard-environments/issue/STA-1353)) covered missing rows. A dataset's
 page always names its group, and the first group has no id until the list answers. So
 Zero was not asked for a row, the wait at the top of this record did not apply, and an
 opening that read the page over REST read it and the list twice. Now one ready covers
 both reads, with no added wait.
 
-When Zero holds the page of a later group the visit opens, the stream first asks for the
-leaderboard subject and reopens once without it when the row arrives. This record keeps
-the Leaderboard tab from subscribing early to avoid that reopening. In Analyze it is
-accepted for a dataset, because it costs little and spares every other reader the second
-reads. On a local stack it moved an administrator's first drawn board by a median of 9 ms
+Before STA-1433, when Zero supplied the later group a dataset opened, the stream
+reopened once without the leaderboard subject. The Leaderboard tab still avoids
+subscribing early. In Analyze the former reopening cost little on a local stack.
+It moved an administrator's first drawn board by a median of 9 ms
 on about 725 (95% interval 1 to 16, 135 paired visits). With 100 ms of network delay the
 median was 6 ms (-18 to 13, 55 pairs), which shows no difference.
+
+For STA-1433 we timed a link to the first group in local Chromium, from
+visit start until the first board heading appeared in the DOM. Each visit
+had a fresh query cache, a simulated replica, 16 ms HTTP responses and a
+35 ms stream handshake. Warm pages held the evidence in Zero. Cold pages
+had no stored row. We ran the custom page with separate evidence after
+the other four cases, using the same bundles and protocol.
+
+We alternated which version ran first, excluded one warm-up pair per case
+and kept all 40 measured pairs per case. The table gives the median change
+in milliseconds (new minus old) and a conservative 95% interval from the
+14th and 27th ordered differences. Each median stayed below the 10 ms limit.
+
+| First board | Median (ms) | 95% interval (ms) |
+| --- | ---: | ---: |
+| Custom warm | +0.55 | −0.5 to +1.7 |
+| Custom cold | −0.70 | −1.6 to +1.8 |
+| Dataset warm | −0.25 | −2.9 to +0.9 |
+| Dataset cold | −1.60 | −3.5 to +0.5 |
+| Custom with separate evidence | +0.05 | −1.0 to +1.0 |
+
+With separate evidence, picking an unstored group after admission took
+one page read and no list read, down from two of each. The opening still
+made two stream connections and read the page, list and board once each
+and board status twice.
 
 ## Standard Metrics on a custom benchmark (2026-12-22)
 
@@ -155,10 +186,10 @@ for no second list.
 
 That group's page gets a wait of its own
 ([STA-1352](https://linear.app/standard-environments/issue/STA-1352)). A visit had one
-wait, and the first group used it up before the page moved to the later one. When
-Zero holds a row for a custom benchmark's first group, the early subscription above does
-not start. If it holds none for the later group, that page was then requested together
-with the stream that first asks for its subject. The ready that followed read the page
+wait, and the first group used it up before the page moved to the later one. Before
+STA-1433, a stored first group on a custom benchmark ended the early subscription.
+When the later group had no stored row, the page request and the new subscription
+started together. The ready that followed read the page
 again, and that answer read the list, status and board again.
 The second read stays for a late ready, a change and a recovered stream.
 
