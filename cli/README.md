@@ -330,8 +330,9 @@ if the CLIs have different connections.
 Set `enabled` to `false` to pause this CLI in every project, even with an
 environment override. Leave the file in place and set it to `true` to resume.
 Each change to the file, even a seat or permissions change, discards unsent
-work through the time of that change. Removing the file restores project and
-environment lookup without that cutoff.
+work through the time of that change. A change to the file counts as a switch,
+so an open Antigravity session sends again after its next idle stop.
+Removing the file restores project and environment lookup without that cutoff.
 
 In a connected project, run `se workflow pull <run-id> --root <directory>` to save an
 ended run under `<directory>/<lane>/<folder>`; `se workflow done` prints `<run-id>`, which
