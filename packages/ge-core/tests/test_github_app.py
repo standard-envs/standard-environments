@@ -490,6 +490,17 @@ async def test_a_user_session_revokes_its_token_even_when_the_work_fails() -> No
     assert json.loads(revokes[0].content) == {"access_token": token}
 
 
+async def test_an_installation_token_is_ended_with_itself() -> None:
+    """GitHub ends the token that signs the call; one it does not end raises."""
+    seen: list[httpx.Request] = []
+    route = "DELETE /installation/token"
+    await github({route: (204, {})}, seen).revoke_installation_token("ghs_made")
+    (sent,) = seen
+    assert sent.headers["Authorization"] == "Bearer ghs_made"
+    with pytest.raises(httpx.HTTPStatusError):
+        await github({route: (500, {})}, seen).revoke_installation_token("ghs_made")
+
+
 async def _chunks(*parts: bytes):
     """*parts* as an async stream, the way the CAS hands a file over."""
     for part in parts:

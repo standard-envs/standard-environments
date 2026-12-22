@@ -5,10 +5,13 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import logging
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
+import httpx
 import sqlalchemy as sa
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.dialects.postgresql import insert
@@ -36,6 +39,8 @@ from ge_core.github_app import (
     Repository,
 )
 from ge_core.ports.meter import SpendRefused
+
+logger = logging.getLogger(__name__)
 
 
 class RefinementRefused(Exception):
@@ -112,6 +117,39 @@ class _Known:
     round: RefinementRound
 
 
+@dataclass(frozen=True)
+class _Admission:
+    """What the app has stored that lets a new job start."""
+
+    organization_id: UUID | None
+    #: The round the job joins, or None when it is the round's first.
+    started: RefinementRound | None
+    source: RepoSource
+    folder: str
+
+
+async def _look_ask_look[Seen, Answer](
+    session: AsyncSession,
+    github: GithubApp,
+    asked_for: str,
+    look: Callable[[], Awaitable[Seen]],
+    ask: Callable[[Seen], Awaitable[tuple[str, Answer]]],
+) -> tuple[Seen, Answer]:
+    """What *look* reads and GitHub answers to *ask*, with the token *ask* got. Rows
+    change while GitHub answers, so a second look decides; refused, the token ends."""
+    token, answer = await ask(await look())
+    try:
+        # A session gives back a row it read before for as long as anything holds it.
+        session.expire_all()
+        return await look(), answer
+    except Exception:
+        try:
+            await github.revoke_installation_token(token)
+        except httpx.HTTPError as exc:
+            logger.warning("GitHub did not end the token for %s: %s", asked_for, exc)
+        raise
+
+
 async def admit_job(
     session: AsyncSession, github: GithubApp, asked: JobAdmission
 ) -> AdmittedJob:
@@ -120,6 +158,44 @@ async def admit_job(
     known = await _known_job(session, asked.job_id)
     if known is not None:
         return _repeated(known, asked)
+
+    async def ask(seen: _Admission) -> tuple[str, dict[str, Any] | None]:
+        """Every new job asks GitHub, or a machine could start that can get no token;
+        a round's first job also asks what the round works on."""
+        token, repository = await _reading(seen.source, github)
+        if seen.started is not None:
+            return token, None
+        return token, await _new_round(github, asked, seen, token, repository)
+
+    seen, new_round = await _look_ask_look(
+        session,
+        github,
+        f"job {asked.job_id}",
+        lambda: _admission(session, asked),
+        ask,
+    )
+    if new_round is not None:
+        await _start_round(session, new_round)
+    await session.execute(
+        insert(RefinementJob)
+        .values(
+            job_id=asked.job_id,
+            round_id=asked.round_id,
+            organization_id=seen.organization_id,
+            machine_type=asked.machine_type,
+            may_write=asked.may_write,
+            key_sha256=asked.key_sha256,
+        )
+        .on_conflict_do_nothing(index_elements=["job_id"])
+    )
+    # Read back, since another request may have stored the round or the job first.
+    known = await _known_job(session, asked.job_id)
+    assert known is not None  # written above, or by the ask that got there first
+    return _repeated(known, asked)
+
+
+async def _admission(session: AsyncSession, asked: JobAdmission) -> _Admission:
+    """What *asked* rests on as stored now, or raise why the job may not start."""
     if not await parties_active(session, asked.user_id):
         raise RefinementRefused("user_inactive", "this account is not active")
     owned = await session.scalar(
@@ -142,40 +218,19 @@ async def admit_job(
         if started is None
         else _kept(session, started)
     )
-    # Every new job asks GitHub, or a machine could start that can get no token.
-    reading = await _reading(source, github)
-    if started is None:
-        await _start_round(session, github, asked, source, folder, reading)
-    await session.execute(
-        insert(RefinementJob)
-        .values(
-            job_id=asked.job_id,
-            round_id=asked.round_id,
-            organization_id=organization_id,
-            machine_type=asked.machine_type,
-            may_write=asked.may_write,
-            key_sha256=asked.key_sha256,
-        )
-        .on_conflict_do_nothing(index_elements=["job_id"])
-    )
-    # Read back, since another request may have stored the round or the job first.
-    known = await _known_job(session, asked.job_id)
-    assert known is not None  # written above, or by the ask that got there first
-    return _repeated(known, asked)
+    return _Admission(organization_id, started, source, folder)
 
 
-async def _start_round(
-    session: AsyncSession,
+async def _new_round(
     github: GithubApp,
     asked: JobAdmission,
-    source: RepoSource,
-    folder: str,
-    reading: tuple[str, Repository],
-) -> None:
-    """Fix the round on its workflow's linked repository, at the default branch's newest
-    commit; of two jobs starting it at once, the first one's stays."""
-    token, repository = reading
-    name = repository.full_name
+    seen: _Admission,
+    token: str,
+    repository: Repository,
+) -> dict[str, Any]:
+    """The round *asked* starts: on its workflow's linked repository, at the default
+    branch's newest commit."""
+    name, folder = repository.full_name, seen.folder
     try:
         commit = await github.head_commit(token, name, repository.default_branch)
         found = not folder or await _holds(github, token, name, commit, folder)
@@ -187,19 +242,24 @@ async def _start_round(
         raise RefinementRefused(
             "folder_missing", f"{name} has no folder {folder} at {commit[:12]}"
         )
+    return {
+        "round_id": asked.round_id,
+        "workflow_id": asked.workflow_id,
+        "user_id": asked.user_id,
+        "source_id": seen.source.source_id,
+        "github_repo_id": seen.source.github_repo_id,
+        "full_name": name,
+        "folder": folder,
+        "commit_sha": commit,
+    }
+
+
+async def _start_round(session: AsyncSession, new_round: dict[str, Any]) -> None:
+    """Store the round; of two jobs starting it at once, the first one's stays."""
     try:
         await session.execute(
             insert(RefinementRound)
-            .values(
-                round_id=asked.round_id,
-                workflow_id=asked.workflow_id,
-                user_id=asked.user_id,
-                source_id=source.source_id,
-                github_repo_id=source.github_repo_id,
-                full_name=name,
-                folder=folder,
-                commit_sha=commit,
-            )
+            .values(**new_round)
             .on_conflict_do_nothing(index_elements=["round_id"])
         )
     except IntegrityError as exc:
@@ -306,14 +366,19 @@ async def job_token(
 ) -> RepositoryToken:
     """A new token for the repository the job was admitted for, while it runs and its
     owner may still read, or for `write` push to, that repository on GitHub."""
-    known = await _job_for(session, job_id, key)
-    _check_running(known.job)
-    if access == "write":
-        _check_may_write(known)
-    if not await parties_active(session, known.round.user_id):
-        raise RefinementRefused("user_inactive", "this account is not active")
-    source, _ = await _kept(session, known.round)
-    return await _token(source, github, access)
+
+    async def look() -> RepoSource:
+        """The job's repository, while the job and its owner may still use it."""
+        known = await _job_for(session, job_id, key)
+        _check_running(known.job)
+        if access == "write":
+            _check_may_write(known)
+        if not await parties_active(session, known.round.user_id):
+            raise RefinementRefused("user_inactive", "this account is not active")
+        source, _ = await _kept(session, known.round)
+        return source
+
+    return await _fresh_token(session, github, f"job {job_id}", look, access)
 
 
 async def workflow_read_token(
@@ -321,10 +386,34 @@ async def workflow_read_token(
 ) -> RepositoryToken:
     """A read token for a workflow's linked repository, with no job: the service uses it
     to see the repository's visibility and whether the last round was merged."""
-    source, _ = await _linked(session, workflow_id)
-    if not await parties_active(session, source.owner_id):
-        raise RefinementRefused("user_inactive", "this account is not active")
-    return await _token(source, github, "read")
+
+    async def look() -> RepoSource:
+        """The linked repository, while its owner's account is active."""
+        source, _ = await _linked(session, workflow_id)
+        if not await parties_active(session, source.owner_id):
+            raise RefinementRefused("user_inactive", "this account is not active")
+        return source
+
+    return await _fresh_token(session, github, f"workflow {workflow_id}", look, "read")
+
+
+async def _fresh_token(
+    session: AsyncSession,
+    github: GithubApp,
+    asked_for: str,
+    look: Callable[[], Awaitable[RepoSource]],
+    access: Literal["read", "write"],
+) -> RepositoryToken:
+    """A new token for the repository *look* finds, given out only when it still does
+    after GitHub answered."""
+
+    async def ask(source: RepoSource) -> tuple[str, RepositoryToken]:
+        """GitHub's token, and the answer that carries it."""
+        made = await _token(source, github, access)
+        return made.token, made
+
+    _, made = await _look_ask_look(session, github, asked_for, look, ask)
+    return made
 
 
 async def finish_job(session: AsyncSession, job_id: UUID, key: str | None) -> None:

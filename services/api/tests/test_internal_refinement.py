@@ -98,15 +98,22 @@ class Store:
         self.rivals: list[Any] = []
         #: The foreign key a row deleted meanwhile breaks at this one's first write.
         self.broken: str | None = None
+        #: What this request has read by key: like a session, it is not read again.
+        self.loaded: dict[Any, Any] = {}
+
+    def expire_all(self) -> None:
+        """Forget what was read, so the next look sees what others committed."""
+        self.loaded.clear()
 
     def of(self, entity: type) -> list[Any]:
         """Each stored row of one table."""
         return [row for row in self.rows if isinstance(row, entity)]
 
     async def get(self, entity: type, key: Any) -> Any:
-        """The row with this primary key."""
+        """The row with this primary key, the one read before when there is one."""
         (column,) = sa.inspect(entity).primary_key
-        return next((r for r in self.of(entity) if getattr(r, column.key) == key), None)
+        stored = (r for r in self.of(entity) if getattr(r, column.key) == key)
+        return self.loaded.setdefault((entity, key), next(stored, None))
 
     async def scalar(self, statement: Any) -> Any:
         """The first value read."""
@@ -153,6 +160,9 @@ class GitHub:
         self.changed: dict[str, Any] = {}
         self.asked: list[str] = []
         self.permissions: list[Any] = []
+        #: The tokens handed back, and what others commit while GitHub is asked.
+        self.revoked: list[str] = []
+        self.meanwhile: Callable[[], None] | None = None
 
     def app(self) -> Any:
         """The App over a transport that also notes each request."""
@@ -164,6 +174,10 @@ class GitHub:
             """The recorded answer, with a write token told apart from a read one."""
             route = f"{request.method} {request.url.path}"
             self.asked.append(route)
+            if self.meanwhile is not None:
+                self.meanwhile = self.meanwhile()
+            if route == "DELETE /installation/token":
+                self.revoked.append(request.headers["authorization"])
             response = answer(request)
             if route == MINT and response.status_code == 201:
                 wanted = httpx.Response(200, content=request.content).json()
@@ -209,9 +223,9 @@ def inactive(monkeypatch: pytest.MonkeyPatch) -> set[str]:
     """The accounts that may no longer sign in; a test adds to it."""
     gone: set[str] = set()
 
-    async def active(_session: Any, *user_ids: str) -> bool:
-        """Whether none of these accounts is gone."""
-        return gone.isdisjoint(user_ids)
+    async def active(session: Store, *user_ids: str) -> bool:
+        """Whether none of these accounts is gone, as this request first read it."""
+        return session.loaded.setdefault(user_ids, gone.isdisjoint(user_ids))
 
     monkeypatch.setattr(refinement_jobs, "parties_active", active)
     return gone
@@ -237,7 +251,8 @@ def call(
         policy: Any = balance,
         **claims: Any,
     ) -> httpx.Response:
-        """The app's answer over the stored rows."""
+        """The app's answer over the stored rows, which it has not read yet."""
+        store.expire_all()
         app = FastAPI()
         app.include_router(internal_refinement.router)
         app.dependency_overrides[deps.get_session] = lambda: store
@@ -523,6 +538,121 @@ async def test_a_deleted_workflow_ends_push_tokens_and_unlinking_does_not(
     assert (await call(path, {"access": "read"}, **ask)).status_code == 200
 
 
+def _suspended(_store: Store, inactive: set[str]) -> None:
+    """An admin suspends the owner."""
+    inactive.add(OWNER)
+
+
+def _deleted(store: Store, _inactive: set[str]) -> None:
+    """The owner deletes the workflow, and its keys do the rest."""
+    store.rows = [
+        row
+        for row in store.rows
+        if not isinstance(row, WorkflowRepository)
+        and getattr(row, "folder_id", None) != WORKFLOW
+    ]
+    for round_ in store.of(RefinementRound):
+        round_.workflow_id = None
+
+
+def _unlinked(store: Store, _inactive: set[str]) -> None:
+    """The owner unlinks the workflow from its repository."""
+    store.rows.remove(store.of(WorkflowRepository)[0])
+
+
+def _disconnected(store: Store, inactive: set[str]) -> None:
+    """The owner disconnects the repository, and its keys do the rest."""
+    _unlinked(store, inactive)
+    store.rows = [
+        row
+        for row in store.rows
+        if not (isinstance(row, RepoSource) and row.source_id == SOURCE)
+    ]
+    for round_ in store.of(RefinementRound):
+        round_.source_id = None
+
+
+def _ended(store: Store, _inactive: set[str]) -> None:
+    """The service ends the job."""
+    store.of(RefinementJob)[0].ended_at = NOW
+
+
+SECOND_JOB = _asked(job_id=str(SECOND), key_sha256=_sha256(OTHER_KEY))
+JOB_TOKEN, FLOW_TOKEN = (
+    f"/jobs/{FIRST}/github-token",
+    f"/workflows/{WORKFLOW}/github-token",
+)
+READ, WRITE = {"access": "read"}, {"access": "write"}
+
+
+@pytest.mark.parametrize(
+    ("path", "body", "change", "refusal"),
+    [
+        ("/jobs", _asked(), _suspended, (403, "user_inactive")),
+        ("/jobs", _asked(), _deleted, (404, "workflow_missing")),
+        ("/jobs", _asked(), _disconnected, (409, "no_repository")),
+        ("/jobs", SECOND_JOB, _suspended, (403, "user_inactive")),
+        ("/jobs", SECOND_JOB, _deleted, (404, "workflow_missing")),
+        ("/jobs", SECOND_JOB, _disconnected, (409, "disconnected")),
+        (JOB_TOKEN, READ, _ended, (409, "job_ended")),
+        (JOB_TOKEN, READ, _suspended, (403, "user_inactive")),
+        (JOB_TOKEN, READ, _disconnected, (409, "disconnected")),
+        (JOB_TOKEN, WRITE, _ended, (409, "job_ended")),
+        (JOB_TOKEN, WRITE, _suspended, (403, "user_inactive")),
+        (JOB_TOKEN, WRITE, _disconnected, (409, "disconnected")),
+        (JOB_TOKEN, WRITE, _deleted, (409, "workflow_deleted")),
+        (FLOW_TOKEN, None, _suspended, (403, "user_inactive")),
+        (FLOW_TOKEN, None, _unlinked, (409, "no_repository")),
+        (FLOW_TOKEN, None, _disconnected, (409, "no_repository")),
+    ],
+)
+async def test_what_changes_while_github_answers_decides(
+    store, github, inactive, call, path, body, change, refusal
+):
+    """The caller hears what it would a moment later, nothing is recorded, and the
+    token GitHub just made is handed back to it."""
+    if body != _asked():
+        assert (await call("/jobs", _asked())).status_code == 200
+    jobs = len(store.of(RefinementJob))
+    github.meanwhile = lambda: change(store, inactive)
+    assert _code(await call(path, body)) == refusal
+    assert len(store.of(RefinementJob)) == jobs
+    made = "ghs_write" if body == WRITE else READ_TOKEN
+    assert github.revoked == [f"Bearer {made}"]
+
+
+async def test_a_token_github_does_not_take_back_is_still_not_given(
+    store, github, inactive, call, caplog
+):
+    """It ends by itself within the hour; the log names the job, never the token."""
+    await call("/jobs", _asked())
+    github.changed["DELETE /installation/token"] = (500, {})
+    github.meanwhile = lambda: _ended(store, inactive)
+    assert _code(await call(JOB_TOKEN, READ, account=JOB, key=KEY)) == (
+        409,
+        "job_ended",
+    )
+    assert github.asked.count("DELETE /installation/token") == 1
+    (line,) = (r.getMessage() for r in caplog.records if r.levelname == "WARNING")
+    assert str(FIRST) in line
+    assert READ_TOKEN not in line
+
+
+async def test_linking_elsewhere_while_github_answers_changes_the_next_round(
+    store, github, call
+):
+    """The round starts on the repository GitHub was asked about."""
+
+    def relink() -> None:
+        """The owner picks another repository."""
+        store.of(WorkflowRepository)[0].source_id = OTHER_SOURCE
+
+    github.meanwhile = relink
+    assert (await call("/jobs", _asked())).status_code == 200
+    assert store.of(RefinementRound)[0].source_id == SOURCE
+    assert github.revoked == []
+
+
 async def test_two_first_jobs_at_once_share_the_commit_that_was_stored(store, call):
     """The one that loses the race answers with the winner's commit, not its own."""
     store.rivals = [
@@ -561,6 +691,7 @@ async def test_a_token_is_for_the_repository_the_job_was_admitted_for(
         for sent in (READ_TOKEN, "ghs_write")
     ]
     assert {answer.headers["cache-control"] for answer in answers} == {"no-store"}
+    assert github.revoked == []
     assert [held.get("contents") for held in github.permissions] == [
         "read",
         "read",

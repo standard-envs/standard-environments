@@ -58,8 +58,10 @@ async def _service_only(caller: Caller) -> None:
 async def _job_key(
     caller: Caller, key: Annotated[str, Header(alias="x-refinement-job-key")] = ""
 ) -> str | None:
-    """The key a job must send, empty when it sent none; None for the service, which
-    may speak for any job."""
+    """The key a job must send, empty when it sent none; None for the service.
+
+    Review note (PR 4428): the service speaks for every job and owner by design, and
+    ADR-0089 decision 5 says so."""
     return None if caller is RefinementCaller.SERVICE else key
 
 

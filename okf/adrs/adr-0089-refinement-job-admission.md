@@ -73,12 +73,17 @@ another: every job's machine runs as the same Google account.
    | `POST /jobs/{id}/finish`: end a job | yes | its own |
    | `POST /workflows/{id}/github-token`: read token, no job | yes | no |
 
+   The service's account can act for every owner: it can start a job for any of them and
+   get tokens for the repository they linked. That access is on trust; no approval by the
+   owner is asked for here. The app does not start when both settings name one account.
 6. **Tokens are for one repository and never stored.** A job says whether it will read or
    write, and gets no more than that. A job admitted only to read never gets a token that
    can push, and no job does once the workflow is deleted; reading goes on until the job
    ends. Each request checks again that the job runs, that the account is active and still
    connects the repository, and that GitHub lets that person read it, or push to it for a
-   write token.
+   write token. Wherever the app waits for GitHub, for a job or a token, it reads its own
+   rows before and again after the answer; the second look decides, and when it refuses,
+   the app asks GitHub to end the token it just made.
 7. **A job that ends gets no more tokens.** The service says when a job has ended, also
    when its machine died. A job may say it itself. The first end stands. A token already
    given still works until GitHub ends it, an hour after it was made.

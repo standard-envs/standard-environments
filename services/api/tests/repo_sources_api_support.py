@@ -58,6 +58,7 @@ def github_app(overrides: dict | None = None) -> GithubApp:
             recorded("user_installation_repositories_page2"),
         ),
         "DELETE /applications/Iv23liTEST/token": (204, {}),
+        "DELETE /installation/token": (204, {}),
         f"POST /app/installations/{INSTALLATION}/access_tokens": (
             201,
             recorded("installation_access_token"),

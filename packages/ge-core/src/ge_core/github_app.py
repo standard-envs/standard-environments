@@ -392,6 +392,15 @@ class GithubApp:
             raise
         return WriteToken(token)
 
+    async def revoke_installation_token(self, token: str) -> None:
+        """End one of the App's own tokens now, not an hour after it was made; GitHub
+        ends the token the call is made with."""
+        response = await self._client.delete(
+            f"{API}/installation/token",
+            headers={**HEADERS, "Authorization": f"Bearer {token}"},
+        )
+        response.raise_for_status()
+
     async def _check_write_approved(self, installation_id: int) -> None:
         """Raise `GithubPermissionsNotApproved`, with GitHub's page for approving them,
         unless the installation holds every write permission."""
