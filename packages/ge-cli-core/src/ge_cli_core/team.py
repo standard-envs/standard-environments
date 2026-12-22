@@ -257,6 +257,16 @@ class _Grid:
         )
 
 
+def canonical_team_bytes(snapshot: dict[str, Any]) -> bytes:
+    """Encode a team identity with stable key ordering and the original CLI escaping."""
+    return json.dumps(snapshot, sort_keys=True, separators=(",", ":")).encode()
+
+
+def team_digest(snapshot: dict[str, Any]) -> str:
+    """Address a lineup or execution snapshot by its canonical JSON bytes."""
+    return "sha256:" + hashlib.sha256(canonical_team_bytes(snapshot)).hexdigest()
+
+
 class LineupPlan:
     """Count the union of explicit choices and a grid without expanding the grid."""
 
@@ -381,11 +391,7 @@ class LineupPlan:
             if self.bindings:
                 for name, binding in self.bindings.items():
                     identity[name]["selection"] = binding
-            raw = json.dumps(identity, sort_keys=True, separators=(",", ":")).encode()
-            yield (
-                "sha256:" + hashlib.sha256(raw).hexdigest(),
-                {**self.team, "members": resolved},
-            )
+            yield team_digest(identity), {**self.team, "members": resolved}
 
 
 def lineups(

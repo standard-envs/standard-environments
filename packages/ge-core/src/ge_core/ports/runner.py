@@ -23,11 +23,13 @@ from collections.abc import Awaitable, Callable
 from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, NamedTuple, Protocol, runtime_checkable
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple, Protocol, runtime_checkable
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from ge_cli_core.team import TEAM_HARNESS
+from ge_core.models.common import Digest
 from ge_core.models.credential import CredentialMaterial
 from ge_core.models.market import CredentialSource
 from ge_core.ports.gateway_route import GatewayRuntime
@@ -93,6 +95,41 @@ class RunHandle(BaseModel):
     launch_nonce: str | None = None
 
 
+class TeamExecutionIdentity(BaseModel):
+    """Public references to one approved operator revision and frozen target."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
+
+    schema_version: Literal[1]
+    harness: str
+    contract_id: UUID
+    task_digest: Digest
+    package_fingerprint: str = Field(pattern=r"^[a-f0-9]{64}$")
+    lineup_digest: Digest
+
+    @field_validator("schema_version", mode="before")
+    @classmethod
+    def _integer_version(cls, value: object) -> int:
+        """Keep booleans and floats from matching an integer literal."""
+        if type(value) is not int:
+            raise ValueError("expected an integer schema version")
+        return value
+
+    @field_validator("harness")
+    @classmethod
+    def _team_harness(cls, value: str) -> str:
+        """Reserve this contract for the registered team harness."""
+        if value != TEAM_HARNESS:
+            raise ValueError("expected the team harness")
+        return value
+
+
+class TeamExecutionDescriptor(TeamExecutionIdentity):
+    """A runner can identify the target without carrying commands or credentials."""
+
+    contract_digest: Digest
+
+
 class JobSpec(BaseModel):
     """What we hand Harbor.
 
@@ -147,6 +184,11 @@ class JobSpec(BaseModel):
     #: Saved task secrets by host variable (`TASK_SECRETS`), resolved at launch for
     #: the variables this job's tasks declare; delivered only into declaring sections.
     task_secrets: dict[str, str] = Field(default_factory=dict, repr=False)
+
+    #: Only the operator's public reference belongs on the runner port.
+    team_execution: TeamExecutionDescriptor | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
     @property
     def credential_source(self) -> CredentialSource:
