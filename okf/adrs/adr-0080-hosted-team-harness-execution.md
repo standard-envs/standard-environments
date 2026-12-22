@@ -142,8 +142,10 @@ The public interface defines the data and its validation. `JobSpec.team_executio
 carries the typed descriptor and disappears from serialized jobs when unset.
 The predicate recognizes typed contracts and descriptors. Neither a task tag
 nor a Harbor agent name establishes operator approval. Existing Bespoke
-`team-agent` routing is unchanged. The worker can pass an explicit descriptor
-to the sizing path. `POST /run-groups` and `POST /jobs` refuse a team launch today,
+`team-agent` routing is unchanged. The worker accepts an explicit descriptor for
+sizing and [seat credentials](adr-0082-team-credentials.md#worker-launch).
+A grader-only retry uses the source lineup to identify a team when its
+Harbor config omits the agents. `POST /run-groups` and `POST /jobs` refuse a team launch today,
 because `ExecutionLane.supports_team_harness` is false on every lane (STA-1076). On a
 lane that sets it, each route checks the stored `task.toml` with `authored_workflow`,
 the same validation the contract runs, then stores each job's lineup and seat keys.

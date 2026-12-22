@@ -857,6 +857,11 @@ def scrub_materials(spec: Any) -> list[str]:
             if isinstance(value, str) and has_credential_shape(value):
                 materials.append(value)
                 materials.extend(nested_secrets(value))
+    roles = getattr(spec, "team_roles", None)
+    if roles is not None:
+        for seat in roles.seats.values():
+            materials.extend(scrub_materials(seat))
+        return list(dict.fromkeys(materials))
     return materials
 
 

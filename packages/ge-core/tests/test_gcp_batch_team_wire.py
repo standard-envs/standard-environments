@@ -466,3 +466,79 @@ def test_unexpected_role_metadata_cannot_leak_in_vm_errors() -> None:
     with pytest.raises(PhaseSetupError) as caught:
         _load_secret_from_env({SECRET_ENV_NAME: raw})
     assert "marker-" not in str(caught.value)
+
+
+@pytest.mark.parametrize("gateway", [True, False])
+def test_hosted_job_dump_excludes_the_judge_as_well_as_seats(gateway: bool) -> None:
+    """The private phase codec still carries the judge that public job dumps omit."""
+    from ge_core.ports.gateway_route import GatewayRuntime
+
+    spec = _spec()
+    if gateway:
+        spec.judge_credential = None
+        spec.judge_gateway_runtime = GatewayRuntime(
+            key="marker-judge", base_url="https://gw.example"
+        )
+    assert (
+        "marker-judge"
+        in SecretPayload.for_phase(spec, BatchPhase.AGENT).model_dump_json()
+    )
+    assert "marker-" not in spec.model_dump_json()
+    assert "marker-" not in str(spec.model_dump())
+
+
+def test_local_channels_keep_seats_out_of_verifier_and_child(tmp_path: Path) -> None:
+    """Local channel construction only exposes the independent judge to the verifier."""
+    from ge_core.adapters.local_runner import LocalHarborRunner
+
+    spec = _spec()
+    runner = LocalHarborRunner(tmp_path, harbor_bin="true", environment="docker")
+    agent, verifier = runner._credential_channels(spec, tmp_path)
+    assert verifier.env["KEY"] == "marker-judge"
+    assert "marker-" not in str(agent.env)
+    assert "marker-lead" not in str(verifier.env)
+    assert "marker-worker" not in str(verifier.env)
+    assert spec.extra_env == {}
+    assert not list(tmp_path.rglob("*"))
+
+
+@pytest.mark.parametrize("mixed", [False, True])
+def test_seat_provenance_survives_private_phase_roundtrip(
+    tmp_path: Path, mixed: bool
+) -> None:
+    """A sign-in retains its tier with a keyed judge or a second, keyed seat."""
+    from ge_core.models.market import CredentialSource
+
+    spec = _spec()
+    assert spec.team_roles and spec.judge_credential
+    spec.judge_credential.source = CredentialSource.BYO_API_KEY
+    lead = spec.team_roles.seats["lead"].credential
+    assert lead
+    lead.source = CredentialSource.BYO_OAUTH
+    if not mixed:
+        spec.team_roles.seats["worker"] = spec.team_roles.seats["lead"].model_copy(
+            deep=True
+        )
+    manifest = Harness(tmp_path).runner._phase_manifest(
+        spec, BatchPhase.AGENT, _config(), [DIGEST], {}
+    )
+    payload = SecretPayload.for_phase(spec, BatchPhase.AGENT)
+    restored = _build_spec(
+        manifest,
+        _config(),
+        SecretPayload.model_validate_json(payload.model_dump_json()),
+    )
+    assert restored.credential_source is CredentialSource.BYO_OAUTH
+
+
+def test_script_only_provenance_uses_the_judge_when_present() -> None:
+    """Scripts alone establish no payment tier."""
+    from ge_core.models.market import CredentialSource
+
+    spec = _spec()
+    assert spec.team_roles and spec.judge_credential
+    spec.team_roles.seats.clear()
+    spec.judge_credential.source = CredentialSource.BYO_OAUTH
+    assert spec.credential_source is CredentialSource.BYO_OAUTH
+    spec.judge_credential = None
+    assert spec.credential_source is CredentialSource.UNKNOWN

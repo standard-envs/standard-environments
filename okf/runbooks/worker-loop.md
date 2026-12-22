@@ -195,7 +195,21 @@ When a held own-key quote expires by campaign fire, the worker can refresh it
 at launch. See the [gateway ceiling checks](../architectures/platform-gateway.md)
 for which siblings still count before a key is issued.
 
-It also leaves out every job of a paused run group (`run_groups.paused_at` set, added 2026-11-03), on every lane, so queued trials and retries wait while launched ones finish. A job claimed before the pause committed is handed back unlaunched, with its attempt restored (`defer_unstarted_launch`), by `_stopped_before_launch`: `claim_and_launch` runs it at each point it reads cancel intent, after the claim, after bundle materialisation and after runner preparation, so no await separates the last read from `runner.submit`; each run reads the pause first and cancel last, so a cancel committed during the pause lookup still seals the job unlaunched. The hand-back also clears the job's gateway route `token_id`, and its judge key's `judge_token_id` (STA-101), because a minted LiteLLM key lasts 16 days and a pause has no end; the resumed launch's `prepare` revokes each old alias and mints fresh keys. `resume_run_group` clears the column and asks for a dispatcher pass on its commit; nothing polls a paused group.
+On every lane, jobs and retries of a paused run group (`run_groups.paused_at`
+set, added 2026-11-03) wait while launched trials finish. If the pause lands
+after claim, `_stopped_before_launch` hands the job back unlaunched and
+`defer_unstarted_launch` restores its attempt. The worker checks after claim,
+bundle materialisation and runner preparation. It reads cancel intent last
+so a cancellation during the pause lookup still seals the job. For a team
+with an execution descriptor it checks again under the job lock before
+activating seats. It commits their keys immediately before submission.
+
+A minted LiteLLM key lasts 16 days and a pause has no end. Hand-back clears
+the job route's `token_id` and `judge_token_id` (STA-101). For a team agent
+job it also clears `token_id` and `minted_at` on open `seat/` routes in role
+order. This leaves the independent judge route alone. The next launch's
+`prepare` revokes the old aliases and mints fresh keys. `resume_run_group`
+clears the pause and requests dispatch on commit. Nothing polls a paused group.
 
 The runner selects the docker, gke or gcpbatch lane through configured adapters; the AWS
 Batch lane and its acquisition journal were retired on 2026-10-02

@@ -11,7 +11,7 @@ tags:
   - cloud-run
   - metering
   - lanes
-timestamp: "2026-10-11T17:37:40Z"
+timestamp: "2026-12-22"
 status: stable
 sources:
   - resource: "packages/ge-core/src/ge_core/config.py"
@@ -212,12 +212,12 @@ Each request keeps its own headers and cookies. The last lease closes the pool.
 The last stream releases its lease and an idle node disconnects after a minute.
 [ADR-0040](../adrs/adr-0040-cli-api-proxy.md) covers the boundary.
 
-Once worker materialization and a team-capable lane are enabled
-([ADR-0080](../adrs/adr-0080-hosted-team-harness-execution.md)), hosted team
-proxy grants (`ProxyUse.team_seat` and `ProxyUse.team_judge`, `kind="team"`)
-keep both private tailnet and public HTTPS proxy keys inside mediation at
-`/api/cli-proxy/<credential_id>` (inactive while `supports_team_harness` is
-`False`). Public proxy rows reject tokens not claiming `kind="team"` before
+The worker prepares a separate `kind="team"` grant for each proxy seat
+(`ProxyUse.team_seat`) and the proxy judge (`ProxyUse.team_judge`).
+Both private tailnet and public HTTPS proxy keys stay behind
+`/api/cli-proxy/<credential_id>`. All lanes still set `supports_team_harness`
+to `False` ([ADR-0080](../adrs/adr-0080-hosted-team-harness-execution.md)).
+Public proxy rows reject tokens not claiming `kind="team"` before
 reading the secret store; public team hops resolve via `public_address`, refuse
 non-public or mixed DNS answers, and pin the checked IP with `Host` and TLS SNI
 (`public_transport`). Each request is checked before and after upload against
@@ -2096,8 +2096,14 @@ A newer token stays untouched. If the cleanup write also fails, the worker
 logs the job ID and a key can remain live until alias recovery, the end of the
 job or expiry.
 
-Hosted launch does not call this method yet. Delivery of seat secrets remains
-outside this path.
+The descriptor-based worker launch uses the same activation code in its
+own transaction. It commits the judge work and the revocation check before
+taking BYOK seat credential locks. After runner preparation it locks the job,
+checks ownership and stop intent, activates seats and builds
+`JobSpec.team_roles`. Cancellation or failure before commit uses the cleanup
+above. Once committed, the routes belong to the job through submission.
+The [pause hand-back](../runbooks/worker-loop.md) clears the token and mint
+time on open seat routes so a later launch can replace an expired key.
 
 Seat keys end with their job. `job_owned_role` in
 `gateway_cleanup_predicates.py` names the roles a job owns: `judge` and any

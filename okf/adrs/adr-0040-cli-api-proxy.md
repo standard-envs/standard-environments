@@ -87,15 +87,14 @@ those records or replacing unknown prices with invented amounts.
 
 ## Hosted team proxy launch scope (2026-12-22, STA-1073)
 
-For hosted team execution once worker materialization (Slice 11) and a
-team-capable lane (`supports_team_harness`, [ADR-0080](adr-0080-hosted-team-harness-execution.md))
-are enabled, `ProxyUse.team_seat` and `ProxyUse.team_judge` build dedicated
-`ProxyUse(kind="team", ...)` grants from a frozen proxy binding, signing
+The worker uses `ProxyUse.team_seat` for a frozen seat binding and
+`ProxyUse.team_judge` for the independent judge's saved selectors and key.
+Both issue `ProxyUse(kind="team", ...)` grants. Each signature covers
 `job_id`, `workflow_run_id`, `role` (`agent` or `judge`), `seat` (for agents),
 one exact model slug, `channel`, and explicit `protocol` (`messages`,
 `responses`, `chat_completions`, `openai`, or native `gemini`, pairing
-`antigravity-cli` with `antigravity` and `gemini-cli` with `google`). No live
-launch path invokes these helpers yet (`supports_team_harness` remains `False`).
+`antigravity-cli` with `antigravity` and `gemini-cli` with `google`). Hosted execution remains disabled
+on every lane (`supports_team_harness` is `False`, [ADR-0080](adr-0080-hosted-team-harness-execution.md)).
 `ProxyUse.job` refuses `team-harness` jobs so team launches cannot fall back to
 a credential's full saved model list.
 

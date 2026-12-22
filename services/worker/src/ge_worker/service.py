@@ -75,6 +75,7 @@ from ge_api.db.tables import (
     JobSandboxImage,
     JobSeatCredential,
     JobSubmission,
+    JobTeamLineup,
     JobTeamSeat,
     PluginRunGatewayRoute,
     PreparationBuild,
@@ -97,7 +98,7 @@ from ge_api.services.access_looks import runs_spending
 from ge_api.services.activity import (
     maintain_activity_counts as fold_and_prune_activity_counts,
 )
-from ge_api.services.api_proxy import gateway_base
+from ge_api.services.api_proxy import ProxyUse, gateway_base
 from ge_api.services.campaign_reconcile import (
     has_pending_campaign_work,
     reconcile_campaigns,
@@ -122,6 +123,7 @@ from ge_api.services.credentials import (
     orphaned_secrets,
     raw_judge_credential_refusal,
     refresh_due_sign_ins,
+    resolve_for_run,
     resolve_gateway_api_key,
     resolve_job_credentials,
     resolve_task_secrets,
@@ -269,7 +271,7 @@ from ge_api.services.worker_wakes import worker_wakes
 from ge_api.services.workos_invitations import WorkOSInvitations
 from ge_api.settings import ApiSettings, get_api_settings, resolved_catalog_keys
 from ge_cli_core.models.credential import GATEWAY_KINDS
-from ge_cli_core.models.job_env import effort_selector
+from ge_cli_core.models.job_env import effort_selector, judge_provider_for_selector
 from ge_cli_core.models.model_providers import (
     litellm_byok_provider,
     own_key_judge_model,
@@ -280,7 +282,7 @@ from ge_cli_core.models.model_shapes import (
     is_self_hosted_model,
 )
 from ge_cli_core.models.platform_gateway_providers import gateway_provider_for_model
-from ge_cli_core.scrubber import Scrubber, nested_secrets
+from ge_cli_core.scrubber import Scrubber, nested_secrets, scrub_materials
 from ge_cli_core.scrubber import scrub as shape_scrub
 from ge_core.adapters.batch_plugin_jobs import JOB_PREFIX as PLUGIN_JOB_PREFIX
 from ge_core.adapters.cheaperinference_catalog import (
@@ -349,7 +351,7 @@ from ge_core.harbor.attempt_outcome import (
 from ge_core.harbor.batch_evidence import strict_tree_digest
 from ge_core.harbor.evidence import EvidenceCleanupResult
 from ge_core.harbor.local_image_staging import LocalImageUnavailable
-from ge_core.harbor.provider_support import proxy_launch
+from ge_core.harbor.provider_support import proxy_launch, team_cli_route
 from ge_core.harbor.regrade_policy import (
     recorded_trial_complete,
 )
@@ -413,6 +415,8 @@ from ge_core.ports.runner import (
     RunStatus,
     RuntimeState,
     TeamExecutionDescriptor,
+    TeamRolePayload,
+    TeamSeatPayload,
 )
 from ge_core.ports.secrets import EnumerableSecretStore
 from ge_core.ports.storage import ObjectStorage
@@ -1595,8 +1599,6 @@ class JobService:
         self, job_id: UUID, run_id: str
     ) -> dict[str, tuple[str, GatewayRuntime]]:
         """Return each BYOK seat's served model and runtime after committing its key."""
-        # Review (STA-1073): hosted lanes still refuse teams. Launch must wait for a
-        # runner that can deliver each key privately.
         async with self._sessionmaker() as session:
             job = await session.get(
                 JobSubmission, job_id, with_for_update={"key_share": True}
@@ -1604,68 +1606,248 @@ class JobService:
             if job is None:
                 raise store.StaleRun(f"job {job_id} vanished before activation")
             store.require_run(job, run_id)
-            seats = await session.scalars(
+            seats = await self._seat_grants(session, job_id)
+            async with self._team_gateway_activation(session, job, seats) as runtimes:
+                if runtimes:
+                    await session.commit()
+                return runtimes
+
+    @staticmethod
+    async def _seat_grants(
+        session: AsyncSession, job_id: UUID
+    ) -> list[JobSeatCredential]:
+        """Order model seats by the credentials activation will lock."""
+        return list(
+            await session.scalars(
                 sa.select(JobSeatCredential)
                 .where(JobSeatCredential.job_id == job_id)
                 .order_by(JobSeatCredential.credential_id, JobSeatCredential.seat_name)
             )
-            grants = {
-                seat_role(seat.seat_name): SeatActivation(seat)
-                for seat in seats
-                if seat.binding and seat.binding.get("route") == "byok"
-            }
-            if not grants:
-                return {}
-            lifecycle = self._services.gateway_route_lifecycle
-            if lifecycle is None or job.submitted_by is None:
-                raise PluginRunUnavailable(
-                    "team gateway routes need a gateway and submitter"
-                )
-            self._require_lane_reaches_gateway(job)
-            routes = {
-                route.role: route
-                for route in await session.scalars(
-                    sa.select(PluginRunGatewayRoute)
-                    .where(
-                        PluginRunGatewayRoute.run_id == job_id,
-                        PluginRunGatewayRoute.role.in_(tuple(grants)),
-                    )
-                    .order_by(PluginRunGatewayRoute.role)
-                    .with_for_update()
-                )
-            }
-            if routes.keys() != grants.keys():
-                raise PluginRunUnavailable("a seat's frozen gateway route is missing")
-            deps = GatewayActivation(
-                gateway=lifecycle,
-                byok_enabled=self._services.settings.cheaperinference_byok_enabled,
-                store=self._services.secrets,
-                catalogs=self._model_catalogs,
+        )
+
+    @contextlib.asynccontextmanager
+    async def _team_gateway_activation(
+        self,
+        session: AsyncSession,
+        job: JobSubmission,
+        seats: Sequence[JobSeatCredential],
+    ) -> AsyncIterator[dict[str, tuple[str, GatewayRuntime]]]:
+        """Revoke new keys if activation, payload construction or commit fails."""
+        job_id = job.job_id
+        grants = {
+            seat_role(seat.seat_name): SeatActivation(seat)
+            for seat in seats
+            if seat.binding and seat.binding.get("route") == "byok"
+        }
+        if not grants:
+            yield {}
+            return
+        lifecycle = self._services.gateway_route_lifecycle
+        if lifecycle is None or job.submitted_by is None:
+            raise PluginRunUnavailable(
+                "team gateway routes need a gateway and submitter"
             )
-            runtimes = {}
+        self._require_lane_reaches_gateway(job)
+        routes = {
+            route.role: route
+            for route in await session.scalars(
+                sa.select(PluginRunGatewayRoute)
+                .where(
+                    PluginRunGatewayRoute.run_id == job_id,
+                    PluginRunGatewayRoute.role.in_(tuple(grants)),
+                )
+                .order_by(PluginRunGatewayRoute.role)
+                .with_for_update()
+            )
+        }
+        if routes.keys() != grants.keys():
+            raise PluginRunUnavailable("a seat's frozen gateway route is missing")
+        deps = GatewayActivation(
+            gateway=lifecycle,
+            byok_enabled=self._services.settings.cheaperinference_byok_enabled,
+            store=self._services.secrets,
+            catalogs=self._model_catalogs,
+        )
+        runtimes = {}
+        try:
+            for role, seat in grants.items():
+                route = routes[role]
+                runtime = await activate_gateway(
+                    deps, session, route, payer=job.submitted_by, seat=seat
+                )
+                runtime = self._runtime_on_lane(job, runtime, current_gateway=True)
+                runtimes[seat.grant.seat_name] = (
+                    route.cli_model,
+                    replace(
+                        runtime,
+                        protocol=GatewayProtocol(route.protocol),
+                        model_pricing=_team_route_pricing(route),
+                    ),
+                )
+            yield runtimes
+        except BaseException:
             try:
-                for role, seat in grants.items():
-                    route = routes[role]
-                    runtime = await activate_gateway(
-                        deps, session, route, payer=job.submitted_by, seat=seat
-                    )
-                    runtime = self._runtime_on_lane(job, runtime, current_gateway=True)
-                    runtimes[seat.grant.seat_name] = (
-                        route.cli_model,
-                        replace(
-                            runtime,
-                            protocol=GatewayProtocol(route.protocol),
-                            model_pricing=_team_route_pricing(route),
-                        ),
-                    )
+                await undo_seat_activation(session, lifecycle, job_id, grants)
+            except Exception:  # noqa: BLE001 -- preserve the activation failure
+                logger.error("could not record seat key cleanup for job %s", job_id)
+            raise
+
+    async def _team_credentials(
+        self,
+        session: AsyncSession,
+        job: JobSubmission,
+        descriptor: TeamExecutionDescriptor | None,
+        bindings: Mapping[CredentialRole, UUID],
+    ) -> tuple[
+        list[JobSeatCredential], dict[str, TeamSeatPayload], CredentialMaterial | None
+    ]:
+        """Resolve each role separately after refreshing shared logins once."""
+        owner = job.submitted_by
+        if owner is None:
+            raise CredentialUnusable("team credentials require a submitter")
+        seats: list[JobSeatCredential] = []
+        roster: dict[str, JobTeamSeat] = {}
+        if descriptor is not None:
+            lineup = await session.get(JobTeamLineup, job.job_id)
+            roster = {
+                row.seat_name: row
+                for row in await session.scalars(
+                    sa.select(JobTeamSeat).where(JobTeamSeat.job_id == job.job_id)
+                )
+            }
+            seats = await self._seat_grants(session, job.job_id)
+            if (
+                lineup is None
+                or lineup.lineup_digest != descriptor.lineup_digest
+                or lineup.n_seats != descriptor.seat_count
+                or len(roster) != descriptor.seat_count
+                or {s.seat_name for s in seats}
+                != {name for name, row in roster.items() if not row.is_scripted}
+            ):
+                raise CredentialUnusable("team grants do not match the frozen lineup")
+
+        await self._refresh_bound_sign_ins(
+            session, job, bindings, owner, {s.credential_id for s in seats}
+        )
+        materials: dict[str, TeamSeatPayload] = {}
+        logins: dict[UUID, CredentialMaterial] = {}
+        for seat in seats:
+            key = await session.get(UserCredential, seat.credential_id)
+            binding = seat.binding
+            if not key or not binding or key.user_id != owner:
+                raise CredentialUnusable("team seat credential unavailable")
+            cli, route = team_cli_route(
+                roster[seat.seat_name].cli, key.provider, key.kind
+            )
+            if (
+                binding.get("harness") != cli.harness
+                or binding.get("version") != cli.version
+                or binding.get("provider") != key.provider.value
+                or binding.get("kind") != key.kind.value
+                or binding.get("route") != route.mode
+                or binding.get("protocol") != route.protocol
+                or not binding.get("model")
+            ):
+                raise CredentialUnusable(
+                    "team seat credential no longer matches its binding"
+                )
+            if route.mode == "byok":
+                continue
+            material = logins.get(key.credential_id)
+            if material is None:
+                material = await resolve_for_run(
+                    session,
+                    self._services.secrets,
+                    credential_id=key.credential_id,
+                    user_id=owner,
+                    harness=cli.harness,
+                    proxy_use=(
+                        ProxyUse.team_seat(job, seat.seat_name, binding)
+                        if route.mode == "proxy"
+                        else None
+                    ),
+                )
+                if route.mode == "login":
+                    logins[key.credential_id] = material
+            materials[seat.seat_name] = TeamSeatPayload(
+                credential=material.model_copy(deep=True)
+            )
+
+        judge_id = bindings.get(CredentialRole.JUDGE)
+        if judge_id is None:
+            return seats, materials, None
+        judge = await session.get(UserCredential, judge_id)
+        provider = judge_provider_for_selector(_judge_selector(job))
+        if (
+            judge is None
+            or provider is None
+            or not provider.harness
+            or provider.credential_provider is not judge.provider
+        ):
+            raise CredentialUnusable(
+                "team judge credential no longer matches its selector"
+            )
+        cli, route = team_cli_route(provider.harness, judge.provider, judge.kind)
+        use = None
+        if judge.kind is CredentialKind.API_PROXY:
+            env = {row.name: row.value for row in job.env}
+            model = env.get("REWARDKIT_MODEL", "").removeprefix(
+                f"{judge.provider.value}/"
+            )
+            use = ProxyUse.team_judge(
+                job,
+                {
+                    "kind": judge.kind.value,
+                    "provider": judge.provider.value,
+                    "harness": cli.harness,
+                    "route": route.mode,
+                    "protocol": route.protocol,
+                    "model": model,
+                },
+            )
+        judge_material = await resolve_for_run(
+            session,
+            self._services.secrets,
+            credential_id=judge_id,
+            user_id=owner,
+            harness=cli.harness,
+            proxy_use=use,
+        )
+        return seats, materials, judge_material
+
+    async def _commit_team_seats(
+        self,
+        session: AsyncSession,
+        job: JobSubmission,
+        run_id: str,
+        spec: JobSpec,
+        seats: Sequence[JobSeatCredential],
+        materials: dict[str, TeamSeatPayload],
+    ) -> bool:
+        """Mint after runner preparation and commit the private grants together."""
+        descriptor = spec.team_execution
+        assert descriptor is not None
+        await self._require_launch_owner(session, job, run_id, lock=True)
+        if await self._stopped_before_launch(session, job):
+            return False
+        try:
+            async with self._team_gateway_activation(session, job, seats) as runtimes:
+                for name, (_, runtime) in runtimes.items():
+                    materials[name] = TeamSeatPayload(gateway_runtime=runtime)
+                spec.team_roles = TeamRolePayload(
+                    schema_version=1,
+                    job_id=job.job_id,
+                    contract_digest=descriptor.contract_digest,
+                    seats=materials,
+                )
+                job.credential_source = spec.credential_source
                 await session.commit()
-            except BaseException:
-                try:
-                    await undo_seat_activation(session, lifecycle, job_id, grants)
-                except Exception:  # noqa: BLE001 -- preserve the activation failure
-                    logger.error("could not record seat key cleanup for job %s", job_id)
-                raise
-            return runtimes
+        except BaseException:
+            # A failed activation cannot leave a revoked token in a later nack's commit.
+            await session.rollback()
+            await session.refresh(job)
+            raise
+        return True
 
     async def _launch_gateway_runtimes(
         self,
@@ -2728,12 +2910,15 @@ class JobService:
         job: JobSubmission,
         bindings: Mapping[CredentialRole, UUID],
         user_id: str,
+        seat_ids: Collection[UUID] = (),
     ) -> None:
         """Refresh bound sign-ins unless another native creator owns their rotation."""
         rows = list(
             await session.scalars(
                 sa.select(UserCredential).where(
-                    UserCredential.credential_id.in_(bindings.values()),
+                    UserCredential.credential_id.in_(
+                        set(bindings.values()).union(seat_ids)
+                    ),
                     UserCredential.user_id == user_id,
                 )
             )
@@ -2947,6 +3132,23 @@ class JobService:
         # long as the job waited. The vault is the only path to it: reading
         # `~/.codex/auth.json` from the runner would ignore whose job this is
         # and record provenance that is a guess (SPEC 5.3c, ticket 101).
+        source = job.source_agent_job_id
+        team_job = runs_team(job.harbor_job_config)
+        if source is not None:
+            # CAS regrades have no agents. Read the source identity, never its grants.
+            team_job = team_job or await session.get(JobTeamLineup, source) is not None
+            team_execution = None
+        if (source is None and team_job != (team_execution is not None)) or (
+            team_job and (job.gateway_route is not None or job.litellm_key is not None)
+        ):
+            await self._nack(
+                session,
+                job,
+                error="team launch does not match the approved execution",
+                failure_reason="credential_configuration",
+                failure_retryable=False,
+            )
+            return job
         if not await _bind_queued_proxy(session, job, self._release_queued_proxy):
             await self._nack(
                 session,
@@ -2956,11 +3158,26 @@ class JobService:
                 failure_retryable=True,
             )
             return job
-        bindings = {b.role: b.credential_id for b in job.credentials}
+        bindings = {
+            b.role: b.credential_id
+            for b in job.credentials
+            if not team_job or b.role is CredentialRole.JUDGE
+        }
         # A judge on a saved API key reaches it through the gateway, so the key stays
         # out of the job's spec; the route below reads it to write the gateway's entry.
         task_default_env: dict[str, str] = {}
-        if CredentialRole.JUDGE in bindings:
+        if team_job and bool(_judge_selector(job)) != (
+            CredentialRole.JUDGE in bindings
+        ):
+            await self._nack(
+                session,
+                job,
+                error="team judge needs both its selector and credential",
+                failure_reason="credential_configuration",
+                failure_retryable=False,
+            )
+            return job
+        if not team_job and CredentialRole.JUDGE in bindings:
             try:
                 task_default_env = await self._resolve_judge_selectors(
                     session, job, bindings
@@ -3040,7 +3257,41 @@ class JobService:
                     return job
 
         credentials: dict[CredentialRole, CredentialMaterial] = {}
-        if bindings and job.submitted_by is not None:
+        seat_grants: list[JobSeatCredential] = []
+        seat_materials: dict[str, TeamSeatPayload] = {}
+        if team_job:
+            try:
+                (
+                    seat_grants,
+                    seat_materials,
+                    judge_material,
+                ) = await self._team_credentials(session, job, team_execution, bindings)
+                if judge_material is not None:
+                    credentials[CredentialRole.JUDGE] = judge_material
+            except (
+                CredentialUnusable,
+                CredentialForbidden,
+                CredentialNotFound,
+                ValueError,
+            ):
+                await self._nack(
+                    session,
+                    job,
+                    error="team credential unavailable or incompatible",
+                    failure_reason="credential_unusable",
+                    failure_retryable=False,
+                )
+                return job
+            except store.StaleRun:
+                raise
+            except Exception as exc:  # noqa: BLE001 -- vault errors can contain material
+                await self._nack(
+                    session,
+                    job,
+                    error=f"team credentials unavailable: {type(exc).__name__}",
+                )
+                return job
+        elif bindings and job.submitted_by is not None:
             try:
                 await self._refresh_bound_sign_ins(
                     session, job, bindings, job.submitted_by
@@ -3161,7 +3412,9 @@ class JobService:
             transient = isinstance(exc, LiteLlmProxyError) and not isinstance(
                 exc, LiteLlmProxyContractError
             )
-            error = f"gateway route unusable: {type(exc).__name__}: {exc}"
+            error = f"gateway route unusable: {type(exc).__name__}"
+            if not team_job:
+                error += f": {exc}"
             if transient:
                 assert isinstance(exc, LiteLlmProxyError)
                 status_code = exc.status_code
@@ -3199,6 +3452,7 @@ class JobService:
             job.job_id,
             job,
             team_execution=team_execution,
+            team_regrade=team_job and source is not None,
             # Rows name tasks by reference; only the local lane needs host paths.
             harbor_job_config=(
                 job.harbor_job_config
@@ -3231,9 +3485,15 @@ class JobService:
             model_route=model_route,
             task_secrets=task_secrets,
         )
-        # Persist the exact tier selected for this process before external IO;
-        # terminal ingest must not re-derive provenance from mutable metadata.
-        job.credential_source = spec.credential_source
+
+        def launch_error(exc: Exception) -> str:
+            """Scrub team runner diagnostics against the private phase inputs."""
+            return Scrubber(scrub_materials(spec))(str(exc)) if team_job else str(exc)
+
+        # Terminal ingest uses the committed tier. A hosted team records it
+        # with its seat grants once the worker has activated the gateway keys.
+        if team_execution is None:
+            job.credential_source = spec.credential_source
         await session.commit()
         try:
             if self._placement_observer(job, runner) is not None:
@@ -3258,9 +3518,12 @@ class JobService:
                 )
                 await session.commit()
                 return job
-            await self._capture_log_redaction_context(
-                session, job, spec, task_secret_ids
-            )
+            # Finish the registry check before activation takes credential row locks.
+            injection_ids = set(task_secret_ids)
+            injection_ids.update(s.credential_id for s in seat_grants)
+            if team_job and gateway_judge_credential is not None:
+                injection_ids.add(gateway_judge_credential)
+            await self._capture_log_redaction_context(session, job, spec, injection_ids)
             await session.commit()
             if await self._stopped_before_launch(session, job):
                 return job
@@ -3268,6 +3531,10 @@ class JobService:
             runner = await self._prepared_launch_runner(job, session)
             # Policy identity can await, so recheck stop intent before handoff.
             if await self._stopped_before_launch(session, job):
+                return job
+            if team_execution is not None and not await self._commit_team_seats(
+                session, job, run_id, spec, seat_grants, seat_materials
+            ):
                 return job
             # Batch can still park an unstarted trial on its next status look.
             # Local Docker has no reservation and continues once submit begins.
@@ -3306,7 +3573,7 @@ class JobService:
             await store.defer_unstarted_launch(
                 session,
                 job,
-                error=str(exc),
+                error=launch_error(exc),
                 retry_in_seconds=int(PREPARATION_RETRY_SECONDS),
             )
             return job
@@ -3315,7 +3582,7 @@ class JobService:
             await store.fail_unstarted_launch(
                 session,
                 job,
-                error=str(exc),
+                error=launch_error(exc),
                 failure_reason="runner_image_preparation_failed",
                 failure_retryable=False,
                 failure_stage=retry_failure_stage(job),
@@ -3326,7 +3593,7 @@ class JobService:
             await store.fail_unstarted_launch(
                 session,
                 job,
-                error=str(exc),
+                error=launch_error(exc),
                 failure_reason="environment_configuration",
                 failure_retryable=False,
                 failure_stage=retry_failure_stage(job),
@@ -3336,7 +3603,7 @@ class JobService:
             await self._nack(
                 session,
                 job,
-                error=str(exc),
+                error=launch_error(exc),
                 failure_reason="environment_configuration",
                 failure_retryable=False,
                 unstarted_inputs=unstarted_inputs,
@@ -3347,7 +3614,7 @@ class JobService:
             await store.fail_unstarted_launch(
                 session,
                 job,
-                error=str(exc),
+                error=launch_error(exc),
                 failure_reason="environment_image_unavailable",
                 failure_retryable=False,
                 failure_stage=retry_failure_stage(job),
@@ -3391,11 +3658,16 @@ class JobService:
             return job
         except Exception as exc:  # noqa: BLE001 -- a launch failure is a nack
             job.terminalization_attempts = 0
-            logger.exception("failed to launch job %s", job.job_id)
+            if team_job:
+                logger.error("failed to launch team job %s", job.job_id)
+                detail = f"team launch failed: {type(exc).__name__}"
+            else:
+                logger.exception("failed to launch job %s", job.job_id)
+                detail = f"{type(exc).__name__}: {exc}"
             await self._nack(
                 session,
                 job,
-                error=f"{type(exc).__name__}: {exc}",
+                error=detail,
                 unstarted_inputs=unstarted_inputs,
             )
             return job
@@ -4857,6 +5129,21 @@ class JobService:
             )
             .values(token_id=None, judge_token_id=None)
         )
+        if runs_team(job.harbor_job_config) and job.source_agent_job_id is None:
+            # A leftover mint time also makes a seat look like an expired adoption.
+            for route in await session.scalars(
+                sa.select(PluginRunGatewayRoute)
+                .where(
+                    PluginRunGatewayRoute.run_id == job.job_id,
+                    PluginRunGatewayRoute.role.startswith(SEAT_ROLE_PREFIX),
+                    PluginRunGatewayRoute.ended_at.is_(None),
+                    PluginRunGatewayRoute.released_at.is_(None),
+                )
+                .order_by(PluginRunGatewayRoute.role)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            ):
+                route.token_id = route.minted_at = None
         # Review finding shown invalid: a resume landing before this hand-back commits
         # is never stranded: this commit wakes the dispatcher, whose pass re-reads the
         # cleared pause.
@@ -5198,7 +5485,11 @@ class JobService:
         )
         secret_owner_id = secret_owner_id or route_credential_id
         source = job.credential_source or CredentialSource.UNKNOWN
-        if secret_owner_id is None and job.gateway_route is None:
+        if (
+            secret_owner_id is None
+            and job.gateway_route is None
+            and not runs_team(job.harbor_job_config)
+        ):
             return source, shape_scrub, None
 
         secrets = await self._run_redaction_secrets(session, job)
@@ -6487,6 +6778,7 @@ class JobService:
         if (
             not task_secret_ids
             and not spec.task_secrets
+            and spec.team_roles is None
             and spec.credential is None
             and spec.judge_credential is None
             and spec.litellm_key is None
@@ -6572,7 +6864,11 @@ class JobService:
             job.gateway_route is not None
             and job.gateway_route.credential_id is not None
         )
-        if not has_bound and job.gateway_route is None:
+        if (
+            not has_bound
+            and job.gateway_route is None
+            and not runs_team(job.harbor_job_config)
+        ):
             return shape_scrub
         try:
             secrets = await self._run_redaction_secrets(session, job)

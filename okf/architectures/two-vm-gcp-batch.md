@@ -21,6 +21,9 @@ sources:
   - resource: "packages/ge-core/src/ge_core/live/watcher.py"
   - resource: "packages/ge-core/src/ge_core/live/publisher.py"
   - resource: "packages/ge-core/src/ge_core/live/native_tail.py"
+  - resource: "packages/ge-cli-core/src/ge_cli_core/file_scrub.py"
+  - resource: "packages/ge-cli-core/src/ge_cli_core/scrubber.py"
+  - resource: "packages/ge-core/tests/test_live_team_redaction.py"
   - resource: "packages/ge-core/src/ge_core/gcp_batch/objects.py"
   - resource: "services/api/src/ge_api/services/runner_handles.py"
   - resource: "services/api/src/ge_api/services/run_purge.py"
@@ -1005,9 +1008,12 @@ The pinned `watchfiles==1.2.0` private `RustNotify` guard accepts only `Recommen
 and immediately closes any fallback ([fallback source](https://github.com/samuelcolvin/watchfiles/blob/v1.2.0/src/lib.rs#L205-L225),
 [backend representation](https://github.com/samuelcolvin/watchfiles/blob/v1.2.0/src/lib.rs#L330-L332)). The
 scrubber comes from the VM's own secret payload (`scrub_materials(spec)`, including
-`task_secrets` values meeting the scrubber's length/variety floor and nested tokens), the VM never seals (the API
-builds the final document when the stream closes, below), and the grader
-phase publishes nothing. Since 2026-09-23 the live modules reach the VM in the
+seat and judge credentials, signed proxy tokens, virtual keys, task secrets
+and nested tokens that meet the scrubber's length and variety thresholds).
+Raw agent and verifier output keeps possible credential prefixes behind the
+committed cursor until the next write or final drain. The API builds the final
+document when the stream closes. The grader phase publishes nothing.
+Since 2026-09-23 the live modules reach the VM in the
 ge-core wheel the worker ships with the job, and since STA-1137 the projectors reach
 it in the standardenvs-core wheel shipped beside it, so a VM publishes with the
 launching worker's own live code. The native watcher dependency is in the
@@ -1384,14 +1390,15 @@ preserve the same descriptor
 when a worker recovers a preparation hold. Earlier workers refuse schema
 10. Other jobs still write schema 9 and omit the optional field.
 
-`JobSpec.team_roles` is excluded from job dumps. The agent's
+The worker excludes private channels from team job dumps, including
+the judge on a regrade. The agent's
 `SecretPayload.team_roles` carries version 1, the job UUID, the contract
 digest and a map keyed by seat name. Each entry holds either a credential
 with a nonempty environment or a gateway runtime. Scripted seats need no
 entry. Encoding and VM reconstruction require matching job and contract,
 no more entries than seats and no shared agent credential, gateway runtime
-or LiteLLM key. The descriptor carries a count. Checking names against
-the full roster still requires the private contract.
+or LiteLLM key. The worker checks names against the stored roster before
+activation. The descriptor alone carries only a count.
 
 The judge uses `judge_credential` and `judge_gateway_runtime`. For a team
 regrade, the worker omits the seat map and agent channels when it

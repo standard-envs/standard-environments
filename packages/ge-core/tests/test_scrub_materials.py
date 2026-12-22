@@ -17,13 +17,14 @@ from ge_cli_core.scrubber import (
     credential_shape_in,
     nested_secrets,
     scrub_materials,
+    scrub_structure,
     shape_label,
 )
 from ge_core.gcp_batch.manifest import SecretPayload
 from ge_core.models.credential import CredentialMaterial
 from ge_core.models.market import CredentialSource
 from ge_core.ports.gateway_route import GatewayRuntime
-from ge_core.ports.runner import JobSpec
+from ge_core.ports.runner import JobSpec, TeamRolePayload, TeamSeatPayload
 
 _PADDING = ("log line without a secret in it " * 9_000)[: 256 * 1024]
 
@@ -433,3 +434,48 @@ def test_scrub_materials_collects_opaque_task_secrets_and_nested_tokens() -> Non
         assert nested not in scrubbed
         assert "[redacted:credential]" in scrubbed
         assert "beside short aaaaaaaa" in scrubbed
+
+
+def test_team_materials_mask_nested_output_and_errors() -> None:
+    """Mask the shared login, seat grants and independent judge after transport."""
+    login, virtual, proxy, judge = _opaque(4)
+    blob = json.dumps({"tokens": {"access_token": login}})
+    shared = TeamSeatPayload(
+        credential=CredentialMaterial(env={"CODEX_AUTH_JSON": blob})
+    )
+    roles = TeamRolePayload(
+        job_id=uuid4(),
+        schema_version=1,
+        contract_digest="sha256:" + "b" * 64,
+        seats={
+            "lead": shared,
+            "later": shared,
+            "paid": TeamSeatPayload(
+                gateway_runtime=GatewayRuntime(
+                    key=virtual, base_url="https://gw.example"
+                )
+            ),
+            "writer": TeamSeatPayload(
+                credential=CredentialMaterial(env={"OPENAI_API_KEY": proxy})
+            ),
+        },
+    )
+    verifier = CredentialMaterial(env={"ANTHROPIC_API_KEY": judge})
+    spec = JobSpec(
+        job_id=roles.job_id,
+        harbor_job_config={},
+        team_roles=roles,
+        judge_credential=verifier,
+    )
+    payload = SecretPayload(team_roles=roles, judge_credential=verifier)
+    for carrier in (spec, SecretPayload.model_validate_json(payload.model_dump_json())):
+        materials = scrub_materials(carrier)
+        assert sorted(materials) == sorted([blob, login, virtual, proxy, judge])
+        scrub = Scrubber(materials)
+        output = {"steps": [{virtual: [login, proxy]}, {"message": judge}], "count": 4}
+        masked = scrub_structure(output, scrub)
+        assert masked["count"] == 4
+        assert json.dumps(masked).count("[redacted:") == 4
+        for secret in (login, virtual, proxy, judge):
+            assert secret not in json.dumps(masked)
+            assert secret not in scrub(str(RuntimeError(f"launch failed for {secret}")))
