@@ -5,3 +5,17 @@
   status: pass
   method: "Read the changed sentence against run-groups-table.tsx, where the detail and lineage sections skip the read error alert when its text equals the recheck notice. The rest of the note was not re-read."
   details: "A failed recheck of a run group or its execution lineage shows its message once."
+- note: "okf/architectures/docs-authoring.md"
+  by: "grok/sta-1298"
+  at: "2026-12-22T14:16:21.961648Z"
+  kind: reread
+  status: pass
+  method: "Read lines 66-76 against runs.json block runs-group-task-access, which says a failed check shows its message once and the message is gone when the group is opened again after the read succeeds. The rest of the note was not re-read."
+  details: "The Runs guide says a failed workbench recheck shows its message once."
+- note: "okf/architectures/run-submission.md"
+  by: "grok/sta-1298"
+  at: "2026-12-22T14:16:35.592626Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for workbench recheck, shows its message once, shows that message once, and failed check shows. No match. The note was not read."
+  details: "The impact check names run-submission.md because run-groups-table.tsx changed. No claim in it describes the recheck alert."

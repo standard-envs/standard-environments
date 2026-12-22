@@ -70,6 +70,7 @@ Since STA-1236 its `runs-comparison-verdict` paragraph says how a comparison's v
 It also explains when comparison verdicts update in an open Runs tab or Analyze issue list.
 Quickstart, Review and Retry and rerun direct readers to those scoped surfaces.
 Read a trial and Retry and rerun explain the replacement workbench action and its access recheck.
+The Runs guide says a failed workbench recheck shows its message once, and that the message is gone when the group is opened again after the read succeeds.
 The Workbench guide explains when a batched rubric with separate evidence files needs a CLI judge and why its source stays read-only.
 The Settings detail guides sit in tab order by `position`: `settings-credentials` 0, `settings-api-keys` 1, `settings-repositories` 2,
 `settings-billing-organizations` 3 (the Organizations tab, STA-65), `settings-organizations` 4 (Task orgs), `settings-plugins` 5 and `settings-admin` 6.
