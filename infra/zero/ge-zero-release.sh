@@ -15,7 +15,7 @@ pubsub="${GE_PUBSUB_URL:-https://pubsub.googleapis.com}"
 retry="${GE_ZERO_RELEASE_RETRY_SECONDS:-30}"
 # One-shot deadline for a slot to log that it listens: the start_period its healthcheck gave it.
 ready_seconds="${GE_ZERO_READY_SECONDS:-600}"
-# One-shot deadlines for each request, and for a held pull past the server's own hold (unmeasured).
+# One-shot deadlines for each request, and for a held pull, meant to outlast the server's own hold (unmeasured).
 request_seconds=30 pull_seconds=120
 nft_bin="${GE_NFT_BIN:-$(command -v nft 2>/dev/null || echo /usr/sbin/nft)}"
 lock_file="${GE_ZERO_LOCK_FILE:-$([ "$config_dir" = /etc/ge-zero ] && echo /run/ge-zero-swap.lock || echo "${config_dir%/*}/ge-zero-swap.lock")}"
@@ -347,12 +347,12 @@ compose_with_images() {
   GE_ZERO_BLUE_IMAGE="$blue_img" GE_ZERO_GREEN_IMAGE="$green_img" compose "$@"
 }
 
-# Wait until a slot's zero-cache answers, else logs that it listens; its log stream ends if the container exits
-# (moby monitor.go Reset). A slot that is not running waits for Docker's next start of it, so a restart in flight is followed too.
+# Wait until a slot's zero-cache answers, else logs that it listens (its stream ends if the container exits, moby monitor.go
+# Reset); a slot not running first waits for Docker's next start of it, both within one ready_seconds deadline.
 slot_ready() {
-  local name since started rc=1 fd
+  local name since started rc=1 fd end left
   name="$(slot_container "$1")"
-  since="$(date +%s.%N)"
+  since="$(date +%s.%N)" end=$(($(date +%s) + ready_seconds))
   if [ "$(docker inspect -f '{{.State.Status}}' "$name" 2>/dev/null)" != running ]; then
     read -r _ < <(exec timeout "$ready_seconds" docker events --since "$since" --filter "container=$name" --filter event=start) || rc=2
     kill "$!" 2>/dev/null
@@ -363,10 +363,12 @@ slot_ready() {
   # Review note (local review, 2026-12-19), shown invalid: the 5 s read is a one-shot deadline (CLAUDE.md
   # Code 11), not a cap; it bounds one read under the swap lock, as serves and REQUEST_SECONDS do in ge-release.sh.
   request 5 -fsS -o /dev/null "http://127.0.0.1:$(slot_port "$1")/keepalive" 2>/dev/null && return 0
+  # What the start and that read left of the deadline, at least 1 s, since timeout 0 never ends.
+  left=$((end - $(date +%s))); [ "$left" -gt 0 ] || left=1
   # Opened by exec so $! names the stream, which grep leaves running once it has the line.
   # Review note (PR 4210, 2026-12-21), shown invalid: the pinned @rocicorp/zero 1.12.0 logs this line,
   # `${this.id} listening at` (http-service.js:52) with id `zero-dispatcher` (zero-dispatcher.js:11).
-  exec {fd}< <(exec timeout "$ready_seconds" docker logs --follow --since "${started#* }" "$name" 2>&1)
+  exec {fd}< <(exec timeout "$left" docker logs --follow --since "${started#* }" "$name" 2>&1)
   grep -qF 'zero-dispatcher listening' <&"$fd" && rc=0
   exec {fd}<&-
   kill "$!" 2>/dev/null
@@ -806,7 +808,10 @@ case "${1:-}" in
   --slot-up) state="$(slot_state "${2:?slot required}")" || exit 2; [ -n "$state" ]; exit $? ;;
   --clear-redirect) rollback_redirect legacy; exit $? ;;
   --redirect) with_swap_lock apply_redirect "$(slot_port "${2:?slot required}")"; exit $? ;;
-  --wait-ready) slot_ready "${2:?slot required}"; exit $? ;;
+  # start.sh's readiness wait: a slot that fails it leaves its log in the journal, as wait_healthy does.
+  --wait-ready) slot_ready "${2:?slot required}" && exit 0
+    echo "ge-zero-release: zero-$2 is not ready; log of $(slot_container "$2"):" >&2
+    docker logs "$(slot_container "$2")" >&2; exit 1 ;;
   --once) apply_once; exit 0 ;;
 esac
 # The start pass applies what was written while this agent was down; after it, each write wakes one pass.

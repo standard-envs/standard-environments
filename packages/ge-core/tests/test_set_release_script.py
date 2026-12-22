@@ -233,7 +233,7 @@ def _run(vm: VM, release: str, timeout: int = 30) -> subprocess.CompletedProcess
     )
 
 
-# Each wait on the pass lock ends at the script's report deadline (30 s here).
+# Each wait on the pass lock takes up to the script's report deadline (30 s here).
 STOP = "sudo flock -w 30 -E 75 /run/ge-release.lock systemctl stop ge-release"
 RESTART = "sudo flock -w 30 -E 75 /run/ge-release.lock systemctl restart ge-release"
 SSH = (

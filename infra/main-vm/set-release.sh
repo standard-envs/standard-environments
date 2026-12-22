@@ -43,7 +43,7 @@ on_vm() {
 # Every storage request, ending at its deadline.
 request() { curl --max-time "${REQUEST_SECONDS}" "$@"; }
 
-# A command run on the VM under the pass lock, whose wait ends at this script's report deadline with 75.
+# A command run on the VM under the pass lock, which waits up to TIMEOUT for it and then gives 75.
 locked() { on_vm "sudo flock -w ${TIMEOUT} -E 75 /run/ge-release.lock systemctl $1"; }
 
 # Run the agent stopped for the write again; its start pass reads release.json itself. A failed restart

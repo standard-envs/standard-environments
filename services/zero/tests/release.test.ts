@@ -127,7 +127,7 @@ test('a swap whose restart policy cannot be set never starts the standby',
     zero.failUpdate();
     assert.equal(zero.run().status, 0);
     assert.deepEqual(zero.runningContainers(), {'zero-blue': OLD});
-    assert.doesNotMatch(zero.calls(), /up --detach zero-green/);
+    assert.doesNotMatch(zero.calls(), /up --detach(?: --wait)? zero-green/);
     assert.match(zero.reports(), /could not start/);
   });
 

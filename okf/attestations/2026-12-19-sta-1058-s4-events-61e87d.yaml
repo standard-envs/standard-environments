@@ -117,3 +117,73 @@
   status: pass
   method: "Reread only the sentences this round changed, against release_events.tf:60-85 at this head (topic release_reports for_each release_readers named ge-dev-<vm>-release-reports :62-66; publisher grant per topic to that VM's own member :68-73; subscription on that VM's topic, no vm filter :77-85), main_vm.tf:258 and zero.tf:148 (each VM's ge-release-report-topic names its own topic): ADR-0011 lines 126-131, live-events.md lines 1636-1640, main-vm.md the two sentences naming the report topic (lines 102 and 162). The rest of each note was not re-read this round."
   details: "The single shared report topic ge-dev-release-reports is replaced by one topic per VM, ge-dev-main-release-reports and ge-dev-zero-release-reports, each published only by that VM's account, so neither VM can send the other's report (PR 4210 review, 2026-12-21)."
+- note: "okf/adrs/adr-0011-main-vm-hosting.md"
+  by: "agent1/sta-1058-s4-events"
+  at: "2026-12-22T02:46:23.388090Z"
+  kind: reread
+  status: pass
+  method: "Reread every sentence this PR adds to these notes about deadlines, readiness, reports and cleanup (the PR's added lines against the merge base, read this session), against the code at this head: ge-zero-release.sh slot_ready :349-376 (one end=date+ready_seconds for the start-event wait and the log wait, left at least 1 s), the --wait-ready dispatch (log of the slot on failure), cleanup_stale_standby :632-650 and the retry arm :772; set-zero-release.sh :12-20 and :60-72 (request curl --max-time 30 for the zero.json write, one token for the write and the waiter); set-release.sh :44-47 (lock wait flock -w TIMEOUT, separate from the report wait); ge-release.sh healthy_within :181-193 (lone answering container skips the log), HEALTH_TIMEOUT :12. Sentences on other topics in these notes were not re-read."
+  details: "Round on bec1443a3: lock and report waits each take up to TIMEOUT on their own (not one shared deadline); the pull deadline is meant to outlast Pub/Sub's unmeasured hold, not shown longer; Zero's report names the attempt; both set scripts' storage writes carry a 30 s deadline; Zero's readiness waits share one GE_ZERO_READY_SECONDS deadline; healthy no longer claims a log line for a lone answering container; the health retry ends at GE_HEALTH_TIMEOUT_SECONDS; a failed standby pull ends the swap before any standby starts and a standby that cannot be stopped stays in /run/ge-zero-stale-standby for the retry pass; the deployer, not the operator, reads where Zero's reports arrive."
+- note: "okf/architectures/live-events.md"
+  by: "agent1/sta-1058-s4-events"
+  at: "2026-12-22T02:46:23.388090Z"
+  kind: reread
+  status: pass
+  method: "Reread every sentence this PR adds to these notes about deadlines, readiness, reports and cleanup (the PR's added lines against the merge base, read this session), against the code at this head: ge-zero-release.sh slot_ready :349-376 (one end=date+ready_seconds for the start-event wait and the log wait, left at least 1 s), the --wait-ready dispatch (log of the slot on failure), cleanup_stale_standby :632-650 and the retry arm :772; set-zero-release.sh :12-20 and :60-72 (request curl --max-time 30 for the zero.json write, one token for the write and the waiter); set-release.sh :44-47 (lock wait flock -w TIMEOUT, separate from the report wait); ge-release.sh healthy_within :181-193 (lone answering container skips the log), HEALTH_TIMEOUT :12. Sentences on other topics in these notes were not re-read."
+  details: "Round on bec1443a3: lock and report waits each take up to TIMEOUT on their own (not one shared deadline); the pull deadline is meant to outlast Pub/Sub's unmeasured hold, not shown longer; Zero's report names the attempt; both set scripts' storage writes carry a 30 s deadline; Zero's readiness waits share one GE_ZERO_READY_SECONDS deadline; healthy no longer claims a log line for a lone answering container; the health retry ends at GE_HEALTH_TIMEOUT_SECONDS; a failed standby pull ends the swap before any standby starts and a standby that cannot be stopped stays in /run/ge-zero-stale-standby for the retry pass; the deployer, not the operator, reads where Zero's reports arrive."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent1/sta-1058-s4-events"
+  at: "2026-12-22T02:46:23.388090Z"
+  kind: reread
+  status: pass
+  method: "Reread every sentence this PR adds to these notes about deadlines, readiness, reports and cleanup (the PR's added lines against the merge base, read this session), against the code at this head: ge-zero-release.sh slot_ready :349-376 (one end=date+ready_seconds for the start-event wait and the log wait, left at least 1 s), the --wait-ready dispatch (log of the slot on failure), cleanup_stale_standby :632-650 and the retry arm :772; set-zero-release.sh :12-20 and :60-72 (request curl --max-time 30 for the zero.json write, one token for the write and the waiter); set-release.sh :44-47 (lock wait flock -w TIMEOUT, separate from the report wait); ge-release.sh healthy_within :181-193 (lone answering container skips the log), HEALTH_TIMEOUT :12. Sentences on other topics in these notes were not re-read."
+  details: "Round on bec1443a3: lock and report waits each take up to TIMEOUT on their own (not one shared deadline); the pull deadline is meant to outlast Pub/Sub's unmeasured hold, not shown longer; Zero's report names the attempt; both set scripts' storage writes carry a 30 s deadline; Zero's readiness waits share one GE_ZERO_READY_SECONDS deadline; healthy no longer claims a log line for a lone answering container; the health retry ends at GE_HEALTH_TIMEOUT_SECONDS; a failed standby pull ends the swap before any standby starts and a standby that cannot be stopped stays in /run/ge-zero-stale-standby for the retry pass; the deployer, not the operator, reads where Zero's reports arrive."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "agent1/sta-1058-s4-events"
+  at: "2026-12-22T02:46:23.388090Z"
+  kind: reread
+  status: pass
+  method: "Reread every sentence this PR adds to these notes about deadlines, readiness, reports and cleanup (the PR's added lines against the merge base, read this session), against the code at this head: ge-zero-release.sh slot_ready :349-376 (one end=date+ready_seconds for the start-event wait and the log wait, left at least 1 s), the --wait-ready dispatch (log of the slot on failure), cleanup_stale_standby :632-650 and the retry arm :772; set-zero-release.sh :12-20 and :60-72 (request curl --max-time 30 for the zero.json write, one token for the write and the waiter); set-release.sh :44-47 (lock wait flock -w TIMEOUT, separate from the report wait); ge-release.sh healthy_within :181-193 (lone answering container skips the log), HEALTH_TIMEOUT :12. Sentences on other topics in these notes were not re-read."
+  details: "Round on bec1443a3: lock and report waits each take up to TIMEOUT on their own (not one shared deadline); the pull deadline is meant to outlast Pub/Sub's unmeasured hold, not shown longer; Zero's report names the attempt; both set scripts' storage writes carry a 30 s deadline; Zero's readiness waits share one GE_ZERO_READY_SECONDS deadline; healthy no longer claims a log line for a lone answering container; the health retry ends at GE_HEALTH_TIMEOUT_SECONDS; a failed standby pull ends the swap before any standby starts and a standby that cannot be stopped stays in /run/ge-zero-stale-standby for the retry pass; the deployer, not the operator, reads where Zero's reports arrive."
+- note: "okf/runbooks/main-vm.md"
+  by: "agent1/sta-1058-s4-events"
+  at: "2026-12-22T02:46:23.388090Z"
+  kind: reread
+  status: pass
+  method: "Reread every sentence this PR adds to these notes about deadlines, readiness, reports and cleanup (the PR's added lines against the merge base, read this session), against the code at this head: ge-zero-release.sh slot_ready :349-376 (one end=date+ready_seconds for the start-event wait and the log wait, left at least 1 s), the --wait-ready dispatch (log of the slot on failure), cleanup_stale_standby :632-650 and the retry arm :772; set-zero-release.sh :12-20 and :60-72 (request curl --max-time 30 for the zero.json write, one token for the write and the waiter); set-release.sh :44-47 (lock wait flock -w TIMEOUT, separate from the report wait); ge-release.sh healthy_within :181-193 (lone answering container skips the log), HEALTH_TIMEOUT :12. Sentences on other topics in these notes were not re-read."
+  details: "Round on bec1443a3: lock and report waits each take up to TIMEOUT on their own (not one shared deadline); the pull deadline is meant to outlast Pub/Sub's unmeasured hold, not shown longer; Zero's report names the attempt; both set scripts' storage writes carry a 30 s deadline; Zero's readiness waits share one GE_ZERO_READY_SECONDS deadline; healthy no longer claims a log line for a lone answering container; the health retry ends at GE_HEALTH_TIMEOUT_SECONDS; a failed standby pull ends the swap before any standby starts and a standby that cannot be stopped stays in /run/ge-zero-stale-standby for the retry pass; the deployer, not the operator, reads where Zero's reports arrive."
+- note: "okf/adrs/adr-0011-main-vm-hosting.md"
+  by: "agent1/sta-1058-s4-events"
+  at: "2026-12-22T02:51:28.046469Z"
+  kind: reread
+  status: pass
+  method: "Re-record after the checker's mistake 17: read in this command ge-zero-release.sh:766-774 (line 772, a non-empty stale marker or pending-retire sets retry_pass=1) and :632-650 (cleanup_stale_standby tears the recorded standby down on that retry pass), which the README and zero-display-sync cleanup sentences rest on. The rest of the 02:46 record's method stands: the PR's added deadline, readiness, report and cleanup sentences in these notes were reread against slot_ready :349-376, set-zero-release.sh :12-20 and :60-72, set-release.sh :44-47 and ge-release.sh :12 and :181-193 at this head; sentences on other topics were not re-read."
+  details: "Same changes as the 02:46 record; this record adds the read of the retry arm the earlier method named."
+- note: "okf/architectures/live-events.md"
+  by: "agent1/sta-1058-s4-events"
+  at: "2026-12-22T02:51:28.046469Z"
+  kind: reread
+  status: pass
+  method: "Re-record after the checker's mistake 17: read in this command ge-zero-release.sh:766-774 (line 772, a non-empty stale marker or pending-retire sets retry_pass=1) and :632-650 (cleanup_stale_standby tears the recorded standby down on that retry pass), which the README and zero-display-sync cleanup sentences rest on. The rest of the 02:46 record's method stands: the PR's added deadline, readiness, report and cleanup sentences in these notes were reread against slot_ready :349-376, set-zero-release.sh :12-20 and :60-72, set-release.sh :44-47 and ge-release.sh :12 and :181-193 at this head; sentences on other topics were not re-read."
+  details: "Same changes as the 02:46 record; this record adds the read of the retry arm the earlier method named."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent1/sta-1058-s4-events"
+  at: "2026-12-22T02:51:28.046469Z"
+  kind: reread
+  status: pass
+  method: "Re-record after the checker's mistake 17: read in this command ge-zero-release.sh:766-774 (line 772, a non-empty stale marker or pending-retire sets retry_pass=1) and :632-650 (cleanup_stale_standby tears the recorded standby down on that retry pass), which the README and zero-display-sync cleanup sentences rest on. The rest of the 02:46 record's method stands: the PR's added deadline, readiness, report and cleanup sentences in these notes were reread against slot_ready :349-376, set-zero-release.sh :12-20 and :60-72, set-release.sh :44-47 and ge-release.sh :12 and :181-193 at this head; sentences on other topics were not re-read."
+  details: "Same changes as the 02:46 record; this record adds the read of the retry arm the earlier method named."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "agent1/sta-1058-s4-events"
+  at: "2026-12-22T02:51:28.046469Z"
+  kind: reread
+  status: pass
+  method: "Re-record after the checker's mistake 17: read in this command ge-zero-release.sh:766-774 (line 772, a non-empty stale marker or pending-retire sets retry_pass=1) and :632-650 (cleanup_stale_standby tears the recorded standby down on that retry pass), which the README and zero-display-sync cleanup sentences rest on. The rest of the 02:46 record's method stands: the PR's added deadline, readiness, report and cleanup sentences in these notes were reread against slot_ready :349-376, set-zero-release.sh :12-20 and :60-72, set-release.sh :44-47 and ge-release.sh :12 and :181-193 at this head; sentences on other topics were not re-read."
+  details: "Same changes as the 02:46 record; this record adds the read of the retry arm the earlier method named."
+- note: "okf/runbooks/main-vm.md"
+  by: "agent1/sta-1058-s4-events"
+  at: "2026-12-22T02:51:28.046469Z"
+  kind: reread
+  status: pass
+  method: "Re-record after the checker's mistake 17: read in this command ge-zero-release.sh:766-774 (line 772, a non-empty stale marker or pending-retire sets retry_pass=1) and :632-650 (cleanup_stale_standby tears the recorded standby down on that retry pass), which the README and zero-display-sync cleanup sentences rest on. The rest of the 02:46 record's method stands: the PR's added deadline, readiness, report and cleanup sentences in these notes were reread against slot_ready :349-376, set-zero-release.sh :12-20 and :60-72, set-release.sh :44-47 and ge-release.sh :12 and :181-193 at this head; sentences on other topics were not re-read."
+  details: "Same changes as the 02:46 record; this record adds the read of the retry arm the earlier method named."
