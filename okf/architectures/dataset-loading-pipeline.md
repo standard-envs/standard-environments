@@ -1163,7 +1163,7 @@ pending or running job's config names.
 
 Dataset activities check `Principal(user_id=..., role=...).is_admin`, which is true for `admin` and `dev`, so a dev can request the same publication steps the owner can.
 
-Outside `local`, only the owner starts a dataset pipeline: classification spends the owner's taxonomy OpenRouter key. `POST /dataset-pipelines/{id}/runs` answers 403 for anyone else, and the orchestrator's activity context refuses a queued run whose requester is not the owner (`dataset_requester_not_owner`).
+Outside `local`, only the owner starts a dataset pipeline: classification spends the owner's taxonomy OpenRouter key, or the owner's saved key behind the gateway settings ([ADR-0087](../adrs/adr-0087-classification-through-the-gateway.md)). `POST /dataset-pipelines/{id}/runs` answers 403 for anyone else, and the orchestrator's activity context refuses a queued run whose requester is not the owner (`dataset_requester_not_owner`).
 
 
 ## Runner preparation (2026-10-01)

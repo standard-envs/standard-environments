@@ -485,7 +485,8 @@ starts with its vendor (said once) come before the first example, that the no-li
 an installation without a gateway and directs readers with an invalid gateway port to the site operator,
 and that the section keeps calls as records only while recording
 is on. LiteLLM sends that 401 for an SE key minted blocked (2026-11-21), and no gateway source
-sends it, so only its row is checked. Its "Prompt caching on Claude calls" part (`settings-api-keys-call-models-cache`,
+sends it, so only its row is checked. Its example for a decisions model (`settings-api-keys-call-models-curl-decisions`,
+2026-12-22) is held to the route and the body fields the taxonomy classifier sends. Its "Prompt caching on Claude calls" part (`settings-api-keys-call-models-cache`,
 2026-11-20) lists the conditions `fill_end_marker` applies; no test holds that text to the
 hook. The Credentials lines open the section
 through the `ui.openGuide` action.

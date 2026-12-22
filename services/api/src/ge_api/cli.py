@@ -126,7 +126,9 @@ from ge_api.services.controlled_taxonomy_rollout import (
     ControlledTaxonomyRolloutRefused,
     OpenRouterKeyMetadata,
     TaxonomyExit,
+    TaxonomyRouteNotConfigured,
     fetch_openrouter_key_metadata,
+    taxonomy_openrouter_route,
 )
 from ge_api.services.controlled_taxonomy_rollout import (
     taxonomy_fallback as _taxonomy_fallback,
@@ -3170,9 +3172,13 @@ async def _run_controlled_taxonomy_backfill_operation(
     if principal is None:
         return 2
     settings = get_api_settings()
-    key = settings.taxonomy_openrouter_api_key
-    if key is None:
-        print("GE_API_TAXONOMY_OPENROUTER_API_KEY is required", file=sys.stderr)
+    try:
+        # Provider mode's budget is the raw key's own balance, which OpenRouter answers.
+        secret, gateway_url = taxonomy_openrouter_route(
+            settings, gateway=args.budget_mode == "application"
+        )
+    except TaxonomyRouteNotConfigured as exc:
+        print(f"{exc} is required", file=sys.stderr)
         return 2
     if (
         args.max_tasks < 1
@@ -3186,7 +3192,6 @@ async def _run_controlled_taxonomy_backfill_operation(
         print("invalid controlled taxonomy limits or mode", file=sys.stderr)
         return 2
     core = get_settings()
-    secret = key.get_secret_value()
     try:
         commit_sha = _taxonomy_commit_sha(args.commit_sha)
     except (
@@ -3221,6 +3226,7 @@ async def _run_controlled_taxonomy_backfill_operation(
                 settings=settings,
                 core=core,
                 secret=secret,
+                gateway_url=gateway_url,
                 commit_sha=commit_sha,
                 lease=locked,
                 storage=build_object_storage(core),

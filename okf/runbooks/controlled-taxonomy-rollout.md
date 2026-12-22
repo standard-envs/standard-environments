@@ -48,6 +48,10 @@ OpenAI's safety filter refused biology tasks sent through the former
 `.env` and `~/.config/ge/orchestrator.env`; keep key values out of logs and shell
 arguments. This mode does not require another key or a provider-side cap.
 Run from a separate merged checkout, leaving `~/ge-release` to the dataset worker.
+When `GE_API_TAXONOMY_GATEWAY_URL` and `GE_API_TAXONOMY_GATEWAY_KEY` are both set, this
+mode calls Jev through our gateway instead of on the OpenRouter key; with only one set it
+exits `2` and names the other. A budget ledger is tied to the key it was opened with, so
+a ledger opened on the OpenRouter key is refused after the move and a new one is needed.
 
 Pass the same `--budget-ledger` and `--total-cost-usd 10` to every stage. Each stage
 keeps its own `--report-json` and `--max-cost-usd`; request-level costs in the shared
@@ -136,7 +140,8 @@ Obtain the deployed web and API revisions from their deployment providers and
 append them to `provenance.txt`. They must contain the merged commit before any
 live acceptance result is retained.
 
-Use a dedicated `GE_API_TAXONOMY_OPENROUTER_API_KEY` with a non-null hard spend
+This mode ignores the gateway settings, because its budget is the OpenRouter key's own
+balance. Use a dedicated `GE_API_TAXONOMY_OPENROUTER_API_KEY` with a non-null hard spend
 limit. Each dry run, canary, current, historical, and correction stage has its
 own `--max-cost-usd`. Before starting each stage, set the dedicated key's hard
 limit so its reported remaining allowance is no greater than that stage's

@@ -59,6 +59,7 @@ async def run_application_taxonomy_rollout(
     settings: ApiSettings,
     core: Settings,
     secret: str,
+    gateway_url: str | None = None,
     commit_sha: str,
     lease: _TaxonomyRolloutLease,
     storage: ObjectStorage,
@@ -221,7 +222,9 @@ async def run_application_taxonomy_rollout(
     exit_status = TaxonomyExit.INCOMPLETE
     async with httpx.AsyncClient() as client:
         primary = BudgetedTaxonomyClassifier(
-            OpenRouterJevTaxonomyClassifier(client, api_key=secret),
+            OpenRouterJevTaxonomyClassifier(
+                client, api_key=secret, gateway_url=gateway_url
+            ),
             budget,
             route=OPENROUTER_JEV_MODEL,
             paid=True,

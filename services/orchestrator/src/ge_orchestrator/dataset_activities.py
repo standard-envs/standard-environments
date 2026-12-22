@@ -33,6 +33,10 @@ from ge_api.db.tables import (
     User,
 )
 from ge_api.db.tables.dataset_pipelines import run_write_rule
+from ge_api.services.controlled_taxonomy_rollout import (
+    TaxonomyRouteNotConfigured,
+    taxonomy_openrouter_route,
+)
 from ge_api.services.dataset_admission import (
     AdmissionReport,
     AdmissionReportCorrupt,
@@ -534,9 +538,13 @@ class DatasetActivities:
         self._taxonomy_subscription: SubscriptionTaxonomyClassifier | None = None
 
     def _taxonomy_fallback_route(
-        self, client: httpx.AsyncClient, secret: str, limiter: InFlightLimiter
+        self,
+        client: httpx.AsyncClient,
+        secret: str,
+        limiter: InFlightLimiter,
+        gateway_url: str | None = None,
     ) -> TaxonomyClassifier | None:
-        # `none` keeps Jev's own answer; subscription builds no OpenRouter fallback.
+        """`none` keeps Jev's own answer; subscription builds no OpenRouter fallback."""
         settings = self._settings
         if settings.taxonomy_fallback_transport == "none":
             return None
@@ -544,6 +552,7 @@ class DatasetActivities:
             return OpenRouterStructuredTaxonomyClassifier(
                 client,
                 api_key=secret,
+                gateway_url=gateway_url,
                 limiter=limiter,
                 max_attempts=TAXONOMY_REQUEST_ATTEMPTS,
             )
@@ -1056,23 +1065,23 @@ class DatasetActivities:
                         tally=tally,
                     )
                 else:
-                    key = self._settings.taxonomy_openrouter_api_key
-                    if key is None:
+                    try:
+                        secret, gateway_url = taxonomy_openrouter_route(self._settings)
+                    except TaxonomyRouteNotConfigured as exc:
                         raise ApplicationError(
-                            "taxonomy_classifier_not_configured: set "
-                            "GE_API_TAXONOMY_OPENROUTER_API_KEY for the dataset worker",
+                            f"taxonomy_classifier_not_configured: set {exc} "
+                            "for the dataset worker",
                             type="taxonomy_classifier_not_configured",
                             non_retryable=True,
                         ) from None
                     async with httpx.AsyncClient() as client:
-                        secret = key.get_secret_value()
                         if self._taxonomy_limiter is None:
                             self._taxonomy_limiter = InFlightLimiter(
                                 self._settings.taxonomy_openrouter_max_in_flight
                             )
                         limiter = self._taxonomy_limiter
                         fallback = self._taxonomy_fallback_route(
-                            client, secret, limiter
+                            client, secret, limiter, gateway_url
                         )
                         report = await build_report(
                             context.envelope_root,
@@ -1080,6 +1089,7 @@ class DatasetActivities:
                             OpenRouterJevTaxonomyClassifier(
                                 client,
                                 api_key=secret,
+                                gateway_url=gateway_url,
                                 limiter=limiter,
                                 max_attempts=TAXONOMY_REQUEST_ATTEMPTS,
                             ),

@@ -158,7 +158,9 @@ credentials. The runtime facade authenticates to the private origin with its
 own service account while preserving the job virtual key for LiteLLM. Its
 allowlist contains text inference, embeddings, Anthropic messages, Responses,
 and model discovery; management, UI, documentation, key, user, team, budget,
-and spend routes are rejected before any upstream request.
+and spend routes are rejected before any upstream request. Since 2026-12-22 one more
+route, LiteLLM's decisions route, is served after a saved key's name only
+([ADR-0087](adr-0087-classification-through-the-gateway.md)).
 
 This amendment is implemented and locally verified only. A protected plan,
 apply, and live negative-route checks remain required before calling the live

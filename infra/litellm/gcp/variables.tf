@@ -31,7 +31,7 @@ variable "catalog_sync_image" {
   }
 }
 
-# Built from facade source sha256:e280d995469dce953821d9cb4b7313ae90c0ede7ae8edc819ff4063240bde43a
+# Built from facade source sha256:f048042d5d48186e26f5501b642d353ce737e89afb6eba38ebd070710ccaa26f
 # Built by scripts/build_gateway_runtime_image.py; verified by cli/tests/test_gateway_runtime_pin.py.
 variable "runtime_proxy_image" {
   description = "Digest-pinned public inference facade image."
@@ -39,7 +39,7 @@ variable "runtime_proxy_image" {
   # Review 2026-11-17: the pin test checks only the source sha above, because builds are not
   # reproducible. A re-pin checks the digest by hand: both values come from one build run,
   # and `gcloud artifacts docker images describe` must find the digest in the registry.
-  default = "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/gateway-runtime@sha256:74f01eb93bd47f661f2bdf1f55afcdd9b9c029cf1115d7af2898f51d67c82bdc"
+  default = "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/gateway-runtime@sha256:800c58af90c6ce943900aea5942ed7b249053d210b0935fd4b395aa7beac3ea7"
   validation {
     condition     = can(regex("^[a-z0-9-]+-docker\\.pkg\\.dev/.+@sha256:[0-9a-f]{64}$", var.runtime_proxy_image))
     error_message = "runtime_proxy_image must be an Artifact Registry digest."

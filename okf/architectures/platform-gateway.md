@@ -1653,7 +1653,11 @@ answers 401. It strips the known route suffix (`/v1/messages`, `/v1/chat/complet
 `/v1/responses`, ...), reads the name, a trailing level from `URL_REASONING_LEVELS`, and the model in
 between (it may hold slashes), and sends them as `x-ge-saved-key`, `x-ge-model` and `x-ge-reasoning`
 with the internal LiteLLM key `sk-ge-se-<hash>` derived from the SE key. The body and the response
-pass unchanged. It holds no database and no secrets. It runs the image pinned in
+pass unchanged. A named address serves every route a job key has and one more, `POST /v1/systemone`
+(`_NAMED_ONLY_EXACT`, 2026-12-22, [ADR-0087](../adrs/adr-0087-classification-through-the-gateway.md)):
+LiteLLM's route for decisions models such as OpenRouter's Jev, which OpenRouter refuses on chat. Without
+`/k/<name>` it is 404, so a job's key gains nothing. The dataset worker classifies through it when its
+two gateway settings are set. The front door holds no database and no secrets. It runs the image pinned in
 `infra/litellm/gcp/variables.tf`, and `test_gateway_runtime_pin` fails when the facade's source differs
 from what that image was built from. #1677 and #1724 changed the facade without a new image, and
 after #1724's release on 2026-11-10 production answered every `/k/` path 404.
@@ -1676,7 +1680,8 @@ next call on every instance (p50 1.01 ms on local Postgres, 2026-11-10). It sets
 row). It also sets the cache markers that the hook's `CACHE_RULES` row for the credential's `api_base`
 gives that model (Prompt caching, above). A level from the URL is sent as one `reasoning_effort`, which LiteLLM's model map turns into each
 provider's own field, after the body's own thinking and effort fields are cleared; a model missing from
-LiteLLM's map loses the level (`drop_params`). A call that names no saved key, or one its owner does not
+LiteLLM's map loses the level (`drop_params`), and so does every `/v1/systemone` call (local check
+2026-12-22). A call that names no saved key, or one its owner does not
 have, is 403; a call naming no model is 400. A retired credential is blanked to `ge-revoked` and never
 deleted, since a missing one makes LiteLLM fall back to the gateway's own provider key.
 
