@@ -33,3 +33,9 @@
   status: pass
   method: "Read Dataset imports and guide update sections against the admin guide, dataset imports screen, resume route and status schema. Other guide topics were outside scope."
   details: "Split the operator steps by run state and clarify launch and retry identifiers."
+- note: "okf/architectures/capacity-model.md"
+  by: "codex/sta-1112"
+  at: "2026-12-22T03:27:20.319644Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for ge-dataset-publish, DatasetRetryWorkflow, dataset worker and dataset queue. No matches. Did not reread the capacity model. Only queue documentation changed."
