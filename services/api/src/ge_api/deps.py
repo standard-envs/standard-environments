@@ -61,7 +61,7 @@ from ge_core.adapters.model_catalogs import (
     ModelCatalogService,
     build_model_catalog_service,
 )
-from ge_core.config import IdentityBackend, Settings, get_settings
+from ge_core.config import IdentityBackend, Settings, StorageBackend, get_settings
 from ge_core.gcp_batch.objects import (
     CreateOnlyObjectStore,
     GcsNamedObjectStore,
@@ -166,15 +166,18 @@ async def get_workflow_trace_store(request: Request) -> CreateOnlyObjectStore:
         return cast(CreateOnlyObjectStore, cached)
     settings = get_services(request).settings
     storage = settings.storage
-    store: CreateOnlyObjectStore = (
-        GcsNamedObjectStore(
-            storage.bucket,
-            project=storage.project,
-            http_pool_size=storage.http_pool_size,
-        )
-        if storage.bucket and storage.project
-        else LocalNamedObjectStore(settings.data_dir / "workflow-traces")
-    )
+    store: CreateOnlyObjectStore
+    match storage.backend:
+        case StorageBackend.LOCAL:
+            store = LocalNamedObjectStore(settings.data_dir / "workflow-traces")
+        case StorageBackend.GCS:
+            assert storage.bucket is not None
+            assert storage.project is not None
+            store = GcsNamedObjectStore(
+                storage.bucket,
+                project=storage.project,
+                http_pool_size=storage.http_pool_size,
+            )
     request.app.state.workflow_trace_store = store
     return store
 

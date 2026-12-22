@@ -422,6 +422,12 @@ of a session records that total as one zero-charge ingress event keyed by the se
 ([transfer metering](../adrs/adr-0048-per-user-transfer-metering.md)). A session nobody ends,
 and batches after that first end, add no event.
 
+**Load.** The target, no measurable change in read p95 with 50 sessions each sending a batch a
+second, is not met. Measured on 2026-12-22 with the API held to two cores: with no batches, p95
+was 14 to 24 ms for a user's own `/tasks`, 25 to 35 ms for forks and 43 to 61 ms for the run page;
+at 10 batches a second in total 31, 33 and 74 ms; at 50 a second 293, 401 and 448 ms. The main cost
+is the event loop's work for each batch (key check, database steps, framework), not masking.
+
 ## Live updates
 
 `services/live_changes.py` registers three kinds:

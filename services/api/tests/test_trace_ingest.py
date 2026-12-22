@@ -33,6 +33,7 @@ from ge_api.services.trace_ingest import (
     WorkflowGone,
     run_folder,
 )
+from ge_core.config import Settings, StorageBackend
 from ge_core.gcp_batch.objects import LocalNamedObjectStore
 from ge_core.live_relay import LiveRelayReader, workflow_run_prefix
 from ge_core.live_trajectory import LiveStepBatch
@@ -647,3 +648,38 @@ async def test_a_batch_masking_makes_too_large_to_read_is_refused(
 
     assert (over.status_code, held) == (413, (None, []))
     assert fits.status_code == 200
+
+
+@pytest.mark.parametrize("backend", list(StorageBackend))
+async def test_the_storage_backend_alone_picks_where_batches_go(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, backend: StorageBackend
+) -> None:
+    """A local app with a bucket configured still writes no batch to that bucket."""
+    settings = Settings(
+        data_dir=tmp_path,
+        storage={
+            "backend": backend,
+            "bucket": "cas",
+            "project": "p",
+            "signing_service_account": "signer",
+        },
+    )
+    opened: list[str] = []
+
+    def cloud(bucket: str, **_options: object) -> LocalNamedObjectStore:
+        """Record the bucket a cloud store was asked for."""
+        opened.append(bucket)
+        return LocalNamedObjectStore(tmp_path / "cloud")
+
+    monkeypatch.setattr(deps, "GcsNamedObjectStore", cloud)
+    monkeypatch.setattr(
+        deps, "get_services", lambda _request: SimpleNamespace(settings=settings)
+    )
+    request: Any = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
+
+    store = await deps.get_workflow_trace_store(request)
+    await store.write_new("a", b"1")
+
+    in_cloud = backend is StorageBackend.GCS
+    assert opened == (["cas"] if in_cloud else [])
+    assert (tmp_path / "workflow-traces" / "a").exists() is not in_cloud
