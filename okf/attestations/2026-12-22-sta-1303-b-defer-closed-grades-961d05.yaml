@@ -33,3 +33,17 @@
   status: unknown
   method: "Dependency-only: named because okf/datasets/custom-benchmarks.md changed. Searched the whole 57-line note for task.grade, task grades, FourRowScroll, leaderboard-table, browser find, find bar, closed details, Details panel, Details opens, evidence component, inline evidence and details: no hits (its tags line mentions evidence generally). The note was not otherwise read."
   details: "STA-1303-B changes only frontend leaderboard Details rendering."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "agent10/sta-1303-b"
+  at: "2026-12-22T15:02:46.147095Z"
+  kind: reread
+  status: pass
+  method: "Re-read the updated Details paragraph on b5c44df (custom-benchmarks.md lines 1890-1898) against web/src/components/leaderboard-table.tsx:170-194 and shared callers custom-benchmark-leaderboard.tsx:98,119, leaderboard-model-groups.tsx:266, leaderboard-model-group-editor.tsx:174; checked Library Standard benchmark-leaderboard.tsx:39,79 uses separate CompleteSnapshotLeaderboard with no Details. Confirmed dataset Model parity from out/head-parity-checked.json has runs=0. Rest of note not re-read."
+  details: "Clarifies shared Evidence callers exclude Library Standard; custom Standard/incomplete, Model groups on custom and datasets, dataset Model mode and editor Preview; closed Details removes grades and no hidden search index."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent10/sta-1303-b"
+  at: "2026-12-22T15:02:48.917471Z"
+  kind: reread
+  status: pass
+  method: "Re-read updated lines 249-251 on b5c44df against docs_seed/custom-benchmarks.json custom-benchmarks-tabs-table and docs_seed/benchmarks.json benchmarks-leaderboard-first-page (Model groups only; Library Standard uses separate snapshot table). Rest of note not re-read."
+  details: "Guides now say open Details for task grades and trial links (plus run links on custom), expand before browser Find, closing removes grades; no implementation detail."
