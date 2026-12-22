@@ -110,3 +110,10 @@
   status: pass
   method: "Read trace-data.md:751-769 against _stream_session_atif, _run_lock, settle_run_save and _save_run in run_save.py. The rest was not read again."
   details: "A save checks its lock's connection before it closes an ATIF file and before run.json."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1144-save-run-atif"
+  at: "2026-12-22T22:00:00.546323Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:726-744 against _AbortableTextWriter and _AtomicTextWriter in gcp_batch/objects.py and _stream_session_atif in run_save.py. The rest was not read again."
+  details: "A close that fails cancels the cloud upload, and an abort sends none of the text still held."

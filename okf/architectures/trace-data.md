@@ -732,9 +732,9 @@ the value's SHA-256 plus `.sha256` instead, and `run.json` keeps the real id and
 On re-saves after late batches or a
 resume, any session already listed in `run.json` with the same `batches` count whose ATIF file
 streams to the recorded `sha256` is reused without reopening a writer. Stream writes (`open_write(..., atomic=True)`)
-commit atomically on clean close and abort on error (temp+replace locally;
-`TextIOWrapper.detach()` + `BlobWriter.terminate()` on GCS), leaving `atomic=False` unchanged
-for `plugin_exec`. A session whose ATIF cannot be built (no steps, missing or oversized batch,
+commit atomically on clean close and abort on error, a failed close included (temp+replace
+locally; `BlobWriter.terminate()` on GCS, which sends none of the text still held), leaving
+`atomic=False` unchanged for `plugin_exec`. A session whose ATIF cannot be built (no steps, missing or oversized batch,
 or validation error) aborts cleanly and is listed in `without_atif` while sibling sessions still
 save. `run.json` is written last via a version-checked write (`read_versioned`/`write_versioned`;
 GCS checks the object's generation, a local disk compares the hash under a lock on the folder)
