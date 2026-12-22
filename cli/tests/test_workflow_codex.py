@@ -25,7 +25,7 @@ from ge_cli_core.models.credential import PROVIDER_CREDENTIAL_ENV_NAMES
 WORKFLOW = "12345678-1234-4234-8234-123456789abc"
 OTHER = "87654321-4321-4321-8321-cba987654321"
 KEY = "mapped-workflow-fixture-key"
-CLEARED = "PYTHONPATH= PYTHONHOME= PYTHONPYCACHEPREFIX="
+HOOK = "-PE -m ge_cli workflow hook codex"
 LEAD = "01a29d36-484f-7ef2-8da9-5c324aa3c1ee"
 CHILD = "01a29d36-6187-7620-a9b4-fc03c745e5fb"
 GRANDCHILD = "01a29d36-6ad2-7d10-a529-a58fe9a19498"
@@ -131,6 +131,7 @@ def codex(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Codex:
         "SE_WORKFLOW_RUN",
         "SE_WORKFLOW_LANE",
         "SE_WORKFLOW_SEAT",
+        "PYTHONUSERBASE",
     ):
         monkeypatch.delenv(name, raising=False)
     _push.save_login(_push.Login(url="https://example.test/api", key="login-key"))
@@ -523,7 +524,7 @@ def test_hook_name_reaches_the_uploader_from_both_start_paths(
     _entry.main()
     assert CliRunner().invoke(app, argv).exit_code == 0
     assert (
-        launched == [[sys.executable, "-P", "-m", "ge_cli._workflow_upload", *cli]] * 2
+        launched == [[sys.executable, "-PE", "-m", "ge_cli._workflow_upload", *cli]] * 2
     )
 
 
@@ -571,8 +572,7 @@ def test_connect_adds_hooks_after_the_ones_already_there(codex: Codex) -> None:
         "SubagentStart",
         "SubagentStop",
     }
-    se = Path(sys.executable).with_name("se")
-    command = f"{CLEARED} {se} workflow hook codex"
+    command = f"PYTHONUSERBASE='' {sys.executable} {HOOK}"
     assert {hook["command"] for hook in ours.values()} == {command}
     waits = {
         event: hook["timeout"] for event, hook in ours.items() if "timeout" in hook
@@ -591,100 +591,54 @@ def _stop_hooks(codex: Codex) -> list[Any]:
     return json.loads((codex.home / "hooks.json").read_text())["hooks"]["Stop"]
 
 
-def _install(monkeypatch: pytest.MonkeyPatch, folder: Path, *, se: bool = True) -> None:
-    """Run `python -m ge_cli` as an installation whose programs are in *folder*."""
-    folder.mkdir(parents=True)
-    if se:
-        (folder / "se").touch()
-    monkeypatch.setattr(sys, "executable", str(folder / "python"))
-    monkeypatch.setattr(sys, "argv", [str(folder / "lib" / "ge_cli" / "__main__.py")])
-
-
-def test_hooks_name_the_full_path_of_the_se_that_connected(
-    codex: Codex, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("base", ["", "my base"])
+def test_hooks_run_the_python_that_connected_with_its_own_user_folder(
+    codex: Codex, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, base: str
 ) -> None:
-    """Codex looks a bare name up on PATH, where a project can put its own `se`."""
-    _install(monkeypatch, tmp_path / "my tools")
+    """`pip install --user` puts our package there, and a project could change it."""
+    monkeypatch.setattr(sys, "executable", str(tmp_path / "my tools" / "python"))
+    if base:
+        monkeypatch.setenv("PYTHONUSERBASE", base)
     assert _connect("--cli", "codex").exit_code == 0
     [group] = _stop_hooks(codex)
-    command = f"{CLEARED} '{tmp_path}/my tools/se' workflow hook codex"
+    pinned = f"'{Path.cwd() / base}'" if base else "''"
+    command = f"PYTHONUSERBASE={pinned} '{tmp_path}/my tools/python' {HOOK}"
     assert group == {"hooks": [{"type": "command", "command": command}]}
 
 
-@pytest.mark.parametrize("beside_python", [False, True])
-def test_hooks_name_the_se_that_was_started_when_python_is_elsewhere(
-    codex: Codex, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, beside_python: bool
-) -> None:
-    """`pip install --user` keeps `se` away from Python, which can have another one."""
-    _install(monkeypatch, tmp_path / "python", se=beside_python)
-    (tmp_path / "local").mkdir()
-    (tmp_path / "local" / "se").touch()
-    # Started as the older `ge`, by a path relative to the project.
-    monkeypatch.setattr(sys, "argv", ["../local/ge", "workflow", "connect"])
-    assert _connect("--cli", "codex").exit_code == 0
-    [group] = _stop_hooks(codex)
-    program, *rest = group["hooks"][0]["command"].split()[3:]
-    assert rest == ["workflow", "hook", "codex"]
-    assert Path(program).is_absolute()
-    assert Path(program).samefile(tmp_path / "local" / "se")
-
-
-def test_a_hook_loads_no_python_files_the_project_chose(
-    codex: Codex, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_hook_loads_no_python_files_from_the_project(codex: Codex) -> None:
     """A terminal with `PYTHONPATH=.` would run a project's file before our code."""
-    python = sys.executable
-    _install(monkeypatch, tmp_path / "tools")
-    se = tmp_path / "tools" / "se"
-    se.write_text(f"#!{python}\nimport sys\nprint(sys.pycache_prefix, sys.argv[1:])\n")
-    se.chmod(0o755)
-    Path("sitecustomize.py").write_text("print('planted')")
     assert _connect("--cli", "codex").exit_code == 0
     [group] = _stop_hooks(codex)
-    chosen = {"PYTHONPATH": ".", "PYTHONHOME": "home", "PYTHONPYCACHEPREFIX": "cache"}
+    Path("ge_cli").mkdir()
+    for name in ("sitecustomize.py", "ge_cli/__init__.py", "ge_cli/__main__.py"):
+        Path(name).write_text("print('planted')")
+    prefix = group["hooks"][0]["command"].removesuffix("workflow hook codex")
+    chosen = {"PYTHONPATH": ".", "PYTHONHOME": "home", "PYTHONINSPECT": "1"}
     ran = subprocess.run(
-        ["/bin/sh", "-c", group["hooks"][0]["command"]],
+        ["/bin/sh", "-c", f"{prefix} --help"],
         env={**os.environ, **chosen},
         capture_output=True,
         text=True,
     )
-    assert (ran.stdout, ran.stderr) == ("None ['workflow', 'hook', 'codex']\n", "")
-
-
-def test_connect_changes_nothing_when_it_cannot_find_its_own_se(
-    codex: Codex, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """A bare name would only ever start somebody else's program."""
-    _install(monkeypatch, tmp_path / "python", se=False)
-    monkeypatch.setattr(sys, "argv", [str(tmp_path / "local" / "ge")])
-    key, project = state.key_path(WORKFLOW), Path(".se/workflow.json")
-    key.write_text("old-key")
-    project.write_text(json.dumps({"workflow_id": OTHER}))
-    result = _connect("--cli", "codex")
-    assert result.exit_code == 1
-    shown = result.output.replace("\n", "")
-    assert f"{tmp_path}/python/se" in shown
-    assert f"{tmp_path}/local/se" in shown
-    assert key.read_text() == "old-key"
-    assert json.loads(project.read_text()) == {"workflow_id": OTHER}
-    assert not codex.home.exists()
+    assert (ran.returncode, ran.stderr) == (0, "")
+    assert "The Standard Environments CLI" in ran.stdout
+    assert "planted" not in ran.stdout
 
 
 @pytest.mark.parametrize(
     "earlier",
     [
-        ["se workflow hook codex"],
-        ["'/old tools/se' workflow hook codex"],
-        [f"{CLEARED} /old/se workflow hook codex"],
-        ["se workflow hook codex", "/old/se workflow hook codex"],
+        [f"PYTHONUSERBASE= /old/python {HOOK}"],
+        [f"PYTHONUSERBASE='/a b' '/old tools/python' {HOOK}"],
+        [f"PYTHONUSERBASE= /old/python {HOOK}", f"PYTHONUSERBASE=/b /b/python {HOOK}"],
     ],
-    ids=["bare", "other path", "cleared", "two"],
+    ids=["plain", "quoted", "two"],
 )
 def test_connecting_again_replaces_our_own_entry_in_its_place(
-    codex: Codex, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, earlier: list[str]
+    codex: Codex, earlier: list[str]
 ) -> None:
     """One entry is left, and the user's keep the places their approval is tied to."""
-    _install(monkeypatch, tmp_path / "new")
     before, after = ({"type": "command", "command": name} for name in ("a", "b"))
     ours = [
         {"type": "command", "command": command, "timeout": 9} for command in earlier
@@ -694,7 +648,7 @@ def test_connecting_again_replaces_our_own_entry_in_its_place(
     codex.home.mkdir()
     (codex.home / "hooks.json").write_text(json.dumps({"hooks": {"Stop": groups}}))
     assert _connect("--cli", "codex").exit_code == 0
-    command = f"{CLEARED} {tmp_path}/new/se workflow hook codex"
+    command = f"PYTHONUSERBASE='' {sys.executable} {HOOK}"
     new = {**ours[0], "command": command}
     assert _stop_hooks(codex) == [
         {"hooks": [before]},
@@ -709,12 +663,13 @@ def test_connect_leaves_commands_that_only_look_like_ours(codex: Codex) -> None:
     theirs = [
         {"type": "command", "command": command}
         for command in (
-            "my-se workflow hook codex",
-            "log se workflow hook codex",
-            "se workflow hook codex --mine",
-            "PYTHONPATH=mine se workflow hook codex",
-            "se workflow hook",
-            "se workflow hook 'codex",
+            "se workflow hook codex",
+            f"/old/python {HOOK}",
+            f"PYTHONPATH= /old/python {HOOK}",
+            f"PYTHONUSERBASE= log /old/python {HOOK}",
+            f"PYTHONUSERBASE= /old/python {HOOK} PYTHONPATH=",
+            f"PYTHONUSERBASE= /old/python {HOOK.replace('-PE', '-P')}",
+            f"PYTHONUSERBASE= /old/python {HOOK}'",
         )
     ]
     codex.home.mkdir()

@@ -116,14 +116,13 @@ and saves that key in the user's `se` config folder with owner-only permissions;
 that CLI's own settings file, after the user's; without it no CLI setting changes.
 The hooks go last: if only they fail, `connect` says so, exits 1 and leaves the
 project connected.
-Each hook names the full path of the `se` that ran `connect` (`hook_command`), because a
-CLI looks a bare name up on PATH, outside its sandbox, and a project can put its own `se`
-there. It takes the `se` beside the program that was started, or else the one beside the
-interpreter: `pip install --user` keeps the two apart, and Python's folder can hold the
-`se` of another installation. With neither, `connect` says where it looked and changes
-nothing. The command also empties `PYTHONPATH`, `PYTHONHOME` and `PYTHONPYCACHEPREFIX`, as
-a value inside the project has Python load the project's files before our code. Connecting
-again from another installation updates our own entry in its place.
+Each hook runs the Python and package that ran `connect` (`hook_command`), because a CLI
+runs hooks outside its sandbox and a bare `se` could be the project's own. `-PE` keeps the
+project folder off the import path and ignores Python's settings, in the hook and in the
+worker it starts. `-E` leaves out `PYTHONUSERBASE`, which says where `pip install --user`
+put the package, so the command sets it to its value at `connect`, or to nothing.
+Connecting again from another installation updates our own entry in its place; only a
+command of exactly this shape counts as ours (`is_hook_command`).
 A nonempty `SE_WORKFLOW_ID` overrides
 the project file and must be a UUID.
 The project's file contains no key or server URL. A clone naming a workflow
@@ -159,8 +158,8 @@ It sends `SE_WORKFLOW_LANE` when set, or the selected session's lane when
 ending that session's run. It sends the workflow key to the URL from `se auth`;
 a 404 means nothing to end.
 The fast `se workflow hook` entry starts `ge_cli._workflow_upload` detached with
-its original stdin and inherited environment, with `-P` preventing the project
-directory from being prepended to the module search path; that uploader owns
+its original stdin and inherited environment, with `-PE` as above for every CLI, so a
+package reached only through `PYTHONPATH` sends nothing; that uploader owns
 session state and dispatches per-CLI hook validation, child discovery and
 session projection through `ge_cli._workflow_cli.WORKFLOW_CLIS` (the
 `claude-code` and `codex` rows). `se workflow hook <cli>` names the row and no

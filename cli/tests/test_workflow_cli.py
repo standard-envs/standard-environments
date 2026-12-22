@@ -189,7 +189,7 @@ def test_hook_launches_detached_uploader_with_inherited_stdin(monkeypatch):
     _entry.launch_hook()
     assert calls == [
         (
-            ([sys.executable, "-P", "-m", "ge_cli._workflow_upload"],),
+            ([sys.executable, "-PE", "-m", "ge_cli._workflow_upload"],),
             {
                 "stdin": None,
                 "stdout": subprocess.DEVNULL,
@@ -214,35 +214,49 @@ def test_hook_swallows_spawn_failure(monkeypatch):
     _entry.launch_hook()
 
 
+def _installed_se(folder: Path, uploader: str) -> list[str]:
+    """Install our entry point with a stand-in *uploader*; the start of its command."""
+    import shutil
+    import sys
+
+    from ge_cli import _entry
+
+    name = f"python{sys.version_info.major}.{sys.version_info.minor}"
+    package = folder / "lib" / name / "site-packages" / "ge_cli"
+    package.mkdir(parents=True)
+    (package / "__init__.py").write_text("")
+    shutil.copyfile(_entry.__file__, package / "_entry.py")
+    (package / "_workflow_upload.py").write_text(uploader)
+    base = Path(sys.executable).resolve()
+    (folder / "pyvenv.cfg").write_text(f"home = {base.parent}\n")
+    (folder / "bin").mkdir()
+    (folder / "bin" / "python").symlink_to(base)
+    se = Path(sys.executable).with_name("se")
+    return [str(folder / "bin" / "python"), "-PE", str(se), "workflow", "hook"]
+
+
 def test_hook_passes_large_payload_unchanged_to_detached_child(tmp_path):
     """A payload larger than a pipe buffer is consumed by the uploader itself."""
     import os
     import select
     import subprocess
-    import sys
 
-    module_dir = tmp_path / "modules"
-    module_dir.mkdir()
     capture = tmp_path / "capture"
     signal = tmp_path / "signal"
     os.mkfifo(signal)
-    (tmp_path / "sitecustomize.py").write_text(
-        f"import ge_cli\nge_cli.__path__.insert(0, {str(module_dir)!r})\n"
-    )
-    (module_dir / "_workflow_upload.py").write_text(
+    command = _installed_se(
+        tmp_path / "installed",
         "import os, sys\n"
         f"open({str(capture)!r}, 'wb').write(sys.stdin.buffer.read())\n"
         f"fd = os.open({str(signal)!r}, os.O_WRONLY)\n"
-        "os.write(fd, b'1')\nos.close(fd)\n"
+        "os.write(fd, b'1')\nos.close(fd)\n",
     )
     reader = os.open(signal, os.O_RDONLY | os.O_NONBLOCK)
     try:
         payload = b'{"resume":"' + b"x" * 200000 + b'"}'
-        env = {**os.environ, "PYTHONPATH": str(tmp_path)}
         result = subprocess.run(
-            [str(Path(sys.executable).parent / "se"), "workflow", "hook"],
+            command,
             input=payload,
-            env=env,
             capture_output=True,
             timeout=10,
         )
@@ -569,18 +583,10 @@ def test_hook_does_not_import_a_project_shadow_package(tmp_path):
     """The detached child imports its uploader from the trusted environment."""
     import os
     import select
-    import shutil
     import subprocess
-    import sys
-
-    from ge_cli import _entry
 
     project = tmp_path / "project"
     project.mkdir()
-    trusted = tmp_path / "trusted" / "ge_cli"
-    trusted.mkdir(parents=True)
-    (trusted / "__init__.py").write_text("")
-    shutil.copyfile(_entry.__file__, trusted / "_entry.py")
     signal = tmp_path / "signal"
     os.mkfifo(signal)
     uploader = (
@@ -588,7 +594,7 @@ def test_hook_does_not_import_a_project_shadow_package(tmp_path):
         f"fd = os.open({str(signal)!r}, os.O_WRONLY)\n"
         "os.write(fd, b'1')\nos.close(fd)\n"
     )
-    (trusted / "_workflow_upload.py").write_text(uploader)
+    command = _installed_se(tmp_path / "installed", uploader)
     shadow = project / "ge_cli"
     shadow.mkdir()
     marker = tmp_path / "shadow-executed"
@@ -599,9 +605,9 @@ def test_hook_does_not_import_a_project_shadow_package(tmp_path):
     reader = os.open(signal, os.O_RDONLY | os.O_NONBLOCK)
     try:
         result = subprocess.run(
-            [str(Path(sys.executable).parent / "se"), "workflow", "hook"],
+            command,
             cwd=project,
-            env={**os.environ, "PYTHONPATH": str(trusted.parent)},
+            env={**os.environ, "PYTHONPATH": str(project)},
             input=b"{}",
             capture_output=True,
             timeout=10,

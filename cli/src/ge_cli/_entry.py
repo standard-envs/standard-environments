@@ -13,7 +13,7 @@ def launch_hook(cli: str | None = None) -> None:
         subprocess.Popen(
             [
                 sys.executable,
-                "-P",
+                "-PE",
                 "-m",
                 "ge_cli._workflow_upload",
                 *([cli] if cli else []),

@@ -84,34 +84,29 @@ class WorkflowCli:
     approval: str = ""
 
 
-#: Emptied for each hook, which Python reads as unset. With a value such as `.`, Python
-#: loads the project's own files before our code, outside the CLI's sandbox.
-_CLEARED = ("PYTHONPATH=", "PYTHONHOME=", "PYTHONPYCACHEPREFIX=")
+#: Our own package, without Python settings (`-E`) or the folder a hook runs in (`-P`):
+#: a project can have either load its files outside the CLI's sandbox.
+_RUN = ["-PE", "-m", "ge_cli", "workflow", "hook"]
 
 
 def hook_command(cli: str) -> str:
-    """The command a CLI runs at each event: this installation's `se` by full path, as
-    a project can put its own `se` on PATH and hooks run outside the CLI's sandbox."""
-    # Review #4352 (5017042063, 5018185236): an `se` inside the project is not refused,
-    # though whoever can write there can change it. The README tells users, and Code
-    # rule 14 reserves that new refusal for the principal.
-    started = Path(sys.argv[0]).absolute()
-    places = [path.with_name("se") for path in (started, Path(sys.executable))]
-    for se in places:
-        if se.is_file():
-            return " ".join((*_CLEARED, shlex.quote(str(se)), "workflow hook", cli))
-    raise ValueError(f"no `se` found at {places[0]} or {places[1]}")
+    """The command a CLI runs at each event: the Python and package running now."""
+    # `-E` leaves out PYTHONUSERBASE, so it is pinned. Review #4352 (5017042063,
+    # 5018185236): an installation inside the project is not refused, though whoever can
+    # write there can change it. The README tells users, and Code rule 14 reserves that
+    # new refusal for the principal.
+    base = os.environ.get("PYTHONUSERBASE")
+    pinned = shlex.quote(str(Path(base).absolute()) if base else "")
+    return f"PYTHONUSERBASE={pinned} {shlex.join([sys.executable, *_RUN, cli])}"
 
 
 def is_hook_command(command: Any, cli: str) -> bool:
     """Whether *command* is one `hook_command` wrote, from any installation."""
     try:
-        program, *arguments = [
-            word for word in shlex.split(command) if word not in _CLEARED
-        ]
+        base, _, *arguments = shlex.split(command)
     except (AttributeError, TypeError, ValueError):
         return False
-    return Path(program).name == "se" and arguments == ["workflow", "hook", cli]
+    return base.startswith("PYTHONUSERBASE=") and arguments == [*_RUN, cli]
 
 
 def _claude_accept_hook(event: dict[str, Any]) -> AcceptedHook | None:
