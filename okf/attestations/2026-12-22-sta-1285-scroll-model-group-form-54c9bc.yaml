@@ -1,0 +1,64 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1285-scroll-model-group-form"
+  at: "2026-12-22T08:00:19.870072Z"
+  kind: reread
+  status: unknown
+  method: "Read docs-authoring.md:87 and custom-benchmarks.md:2050-2052 in full. Checked the editor paragraph against leaderboard-model-group-editor.tsx:65-66 (mount-only scroll effect), :120 (removed alert, no ref) and :121 (section with ref and scroll-mt-24); against leaderboard-model-groups.tsx:319, :325, :340, :347 and :369 (remount writers and the editor key), :329-336 (list refresh, writes no editing state) and :362 (ModelGroupManager keyed by audience). Tests: leaderboard-model-groups.test.tsx typing and newer-settings cases. Not read: the rest of either note."
+  details: "docs-authoring: the Create model group sentence now says the form it opens scrolls into view. custom-benchmarks: the editor paragraph says its section scrolls into view once when its choices arrive; typing, a list refresh and newer settings do not scroll it again; opening a draft, replacing an open one and Reload remount it and scroll once.\nRetraction: Retracted: the rebase onto origin/main 8e928372b moved the cited lines (docs-authoring.md :87 is now :88; the custom-benchmarks.md paragraph is now :2056-2058). The re-read after this record replaces it."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-1285-scroll-model-group-form"
+  at: "2026-12-22T08:00:19.870072Z"
+  kind: reread
+  status: unknown
+  method: "Read docs-authoring.md:87 and custom-benchmarks.md:2050-2052 in full. Checked the editor paragraph against leaderboard-model-group-editor.tsx:65-66 (mount-only scroll effect), :120 (removed alert, no ref) and :121 (section with ref and scroll-mt-24); against leaderboard-model-groups.tsx:319, :325, :340, :347 and :369 (remount writers and the editor key), :329-336 (list refresh, writes no editing state) and :362 (ModelGroupManager keyed by audience). Tests: leaderboard-model-groups.test.tsx typing and newer-settings cases. Not read: the rest of either note."
+  details: "docs-authoring: the Create model group sentence now says the form it opens scrolls into view. custom-benchmarks: the editor paragraph says its section scrolls into view once when its choices arrive; typing, a list refresh and newer settings do not scroll it again; opening a draft, replacing an open one and Reload remount it and scroll once.\nRetraction: Retracted: the rebase onto origin/main 8e928372b moved the cited lines (docs-authoring.md :87 is now :88; the custom-benchmarks.md paragraph is now :2056-2058). The re-read after this record replaces it."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1285-scroll-model-group-form"
+  at: "2026-12-22T08:00:22.764080Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because custom-benchmarks.md changed; not re-read. Searched each with rg -i for Create model group, Model group editor, Model group tasks, model-group-editor, ModelGroupEditor, opening an editor, editor opens, scroll, remount, draft opens and Reload model group. analyze-board.md: :1913 (when a draft opens) and :2011 (a remount of its own board) are not about the editor; its eight scroll matches are bar frames. benchmark-builder.md and the RandomBench README: no match. Not read: the rest of these notes."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/sta-1285-scroll-model-group-form"
+  at: "2026-12-22T08:00:22.764080Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because custom-benchmarks.md changed; not re-read. Searched each with rg -i for Create model group, Model group editor, Model group tasks, model-group-editor, ModelGroupEditor, opening an editor, editor opens, scroll, remount, draft opens and Reload model group. analyze-board.md: :1913 (when a draft opens) and :2011 (a remount of its own board) are not about the editor; its eight scroll matches are bar frames. benchmark-builder.md and the RandomBench README: no match. Not read: the rest of these notes."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "claude/sta-1285-scroll-model-group-form"
+  at: "2026-12-22T08:00:22.764080Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because custom-benchmarks.md changed; not re-read. Searched each with rg -i for Create model group, Model group editor, Model group tasks, model-group-editor, ModelGroupEditor, opening an editor, editor opens, scroll, remount, draft opens and Reload model group. analyze-board.md: :1913 (when a draft opens) and :2011 (a remount of its own board) are not about the editor; its eight scroll matches are bar frames. benchmark-builder.md and the RandomBench README: no match. Not read: the rest of these notes."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1285-scroll-model-group-form"
+  at: "2026-12-22T08:13:33.637614Z"
+  kind: reread
+  status: pass
+  method: "Re-read after the rebase onto origin/main 8e928372b, which moved the sentence from :87 to :88: docs-authoring.md:88 in full (lines 86-90 read in this command). Checked it against leaderboard-model-group-editor.tsx (the mount-only scroll effect, and the section with its ref and scroll-mt-24 class at its return) and leaderboard-model-groups.tsx (openDraft sets a new editor key, and the render keys the editor by audience and editing key). Not read: the rest of this note."
+  details: "The Create model group sentence says the form it opens scrolls into view (STA-1285)."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-1285-scroll-model-group-form"
+  at: "2026-12-22T08:13:36.452073Z"
+  kind: reread
+  status: pass
+  method: "Re-read after the rebase onto origin/main 8e928372b, which moved the paragraph from :2050-2052 to :2056-2058: custom-benchmarks.md:2056-2058 in full. Checked the editor claims against leaderboard-model-group-editor.tsx (the mount-only scroll effect and the section with its ref and scroll-mt-24 class) and leaderboard-model-groups.tsx: openDraft and reloadEditor set a new editor key, so open, replace and Reload remount the editor; typing, a list refresh and newer settings leave the key unchanged; closeEditor unmounts it. Not read: the rest of this note."
+  details: "The editor paragraph says the section scrolls into view once when its choices arrive; typing, a list refresh and newer settings do not scroll it again; opening a draft, replacing an open one and Reload remount it and scroll once."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1285-scroll-model-group-form"
+  at: "2026-12-22T08:13:59.397435Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because custom-benchmarks.md changed; not re-read. Re-searched after the rebase onto origin/main 8e928372b, which changed this note (the earlier hits at :1913 and :2011 are now :1916 and :2024), with rg -i for Create model group, Model group editor, Model group tasks, model-group-editor, ModelGroupEditor, opening an editor, editor opens, scroll, remount, draft opens and Reload model group. :1916 (the Standard editor's Create model group, who is offered it and when a draft opens, per ADR-0063) and :2024 (a board asked again on a remount) are not about the editor's scroll; the eight scroll lines (:3221-:3329) are bar frames. Not read: the rest of this note."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/sta-1285-scroll-model-group-form"
+  at: "2026-12-22T08:14:03.006672Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because custom-benchmarks.md changed; not re-read. Searched with rg -i for Create model group, Model group editor, Model group tasks, model-group-editor, ModelGroupEditor, opening an editor, editor opens, scroll, remount, draft opens and Reload model group in this command, with no match. Not read: the rest of this note."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "claude/sta-1285-scroll-model-group-form"
+  at: "2026-12-22T08:14:06.006749Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because custom-benchmarks.md changed; not re-read. Searched with rg -i for Create model group, Model group editor, Model group tasks, model-group-editor, ModelGroupEditor, opening an editor, editor opens, scroll, remount, draft opens and Reload model group in this command, with no match. Not read: the rest of this note."

@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider, QueryObserver } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, it, onTestFinished, vi } from "vitest";
 import { roundWire } from "@/data/custom-benchmark-rounds.test-support";
 import { modelGroupKey } from "@/data/leaderboard-model-groups";
 import { qaEvidenceChoicesKey } from "@/data/task-qa-client";
@@ -331,6 +331,46 @@ it("keeps management behind one control that is closed with groups, open without
   fireEvent.click(screen.getByRole("button", { name: "Edit Reliable model" }));
   expect(await screen.findByRole("region", { name: "Model group editor" })).toBeInTheDocument();
   expect(toggle).toBeDisabled(); expect(toggle).toHaveAttribute("aria-expanded", "true");
+});
+
+/** Spy on the form's one scroll, restored when the test ends. */
+function spyScroll() {
+  const scrolled = vi.fn(function (this: Element) { return this; });
+  Object.defineProperty(Element.prototype, "scrollIntoView", { configurable: true, value: scrolled });
+  onTestFinished(() => void delete (Element.prototype as Partial<Element>).scrollIntoView);
+  return scrolled;
+}
+
+it("scrolls a newly opened model group form into view once", /** A form below a long list would otherwise open out of view. */ async () => {
+  const scrolled = spyScroll();
+  modelUrl(); mount();
+  await openEditor("Create model group");
+  expect(scrolled).toHaveBeenCalledTimes(1);
+  expect(scrolled.mock.contexts[0]).toBe(screen.getByRole("region", { name: "Model group editor" }));
+  expect(scrolled).toHaveBeenCalledWith({ block: "start" });
+});
+
+it("does not scroll the form again when its name is typed", /** Typing edits the open draft; it does not open a new one. */ async () => {
+  const scrolled = spyScroll();
+  modelUrl(); mount();
+  await openEditor("Create model group");
+  expect(scrolled).toHaveBeenCalledTimes(1);
+  fireEvent.change(screen.getByRole("textbox", { name: "Group name" }), { target: { value: "Renamed model" } });
+  expect(scrolled).toHaveBeenCalledTimes(1);
+});
+
+it("does not scroll the form again when newer settings arrive while it is open", /** A refreshed read updates the choices under the draft, not its opening. */ async () => {
+  const scrolled = spyScroll();
+  let version = "v1";
+  modelUrl();
+  const { fetch, client } = mount((url) => url.includes("/settings") ? settings({ version }) : page());
+  const settingsReads = () => fetch.mock.calls.filter(/** Count settings reads, not summary reads. */ ([url]) => String(url).includes("/settings")).length;
+  await openEditor("Create model group");
+  expect(scrolled).toHaveBeenCalledTimes(1);
+  const before = settingsReads(); version = "v2";
+  await act(/** Deliver owner-scoped settings invalidation. */ async () => { await client.invalidateQueries({ queryKey: modelGroupKey("custom", "owner", ID, "custom") }); });
+  await waitFor(/** Wait for the newer settings read to land. */ () => expect(settingsReads()).toBeGreaterThan(before));
+  expect(scrolled).toHaveBeenCalledTimes(1);
 });
 
 it("opens the management panel by default when the setup has no group yet", /** Give a first-time user the Create action without an extra click. */ async () => {
