@@ -619,3 +619,19 @@ def test_multiple_switches_before_first_wake_keep_earlier_running_call_private(
     agy.write("USER_INPUT", "safe question", 320)
     agy.hook("PostInvocation")
     assert agy.messages() == ["safe question"]
+
+
+def test_stale_terminal_settings_cannot_redirect_antigravity(
+    agy: FixtureSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A shared server's inherited settings cannot redirect this project's run."""
+    monkeypatch.setenv("SE_WORKFLOW_ID", "87654321-4321-4321-8321-cba987654321")
+    monkeypatch.setenv("SE_WORKFLOW_RUN", "another-project-run")
+    monkeypatch.setenv("SE_WORKFLOW_LANE", "another-project-lane")
+    monkeypatch.setenv("SE_WORKFLOW_SEAT", "another-project-seat")
+    agy.write("USER_INPUT", "made-up question", 90)
+    agy.write("PLANNER_RESPONSE", "made-up answer", 91)
+    agy.hook("PostInvocation")
+    assert agy.messages() == ["made-up question", "made-up answer"]
+    [batch] = agy.batches
+    assert (batch["run"], batch["seat"], "lane" in batch) == (SESSION, None, False)

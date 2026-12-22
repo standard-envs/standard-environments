@@ -231,7 +231,9 @@ conversation's transcript under `~/.gemini/antigravity-cli/brain`; only named
 files are read and links below the chosen root are refused. Children use the
 root conversation as their displayed parent. The log has no reliable call ID
 on its GENERIC results, so results are independent steps. Stop flushes but
-does not end the run. Without a named run, a new conversation starts a new run.
+does not end the run. A new lead conversation starts a new run. Antigravity hooks
+ignore the four `SE_WORKFLOW_` variables. `status` still reads `SE_WORKFLOW_ID`;
+`done` reads that ID, `SE_WORKFLOW_RUN` and `SE_WORKFLOW_LANE`.
 A switch while work is open holds that session until its own idle Stop, even
 when the Stop arrives while tracing is off. The worker saves the idle boundary,
 held state and switch count with the byte cursor, and saves off-period idle

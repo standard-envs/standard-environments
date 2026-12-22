@@ -293,8 +293,8 @@ have a saved key for, the project sends sessions there unless you run
 `se workflow off` stops tracing for this project for your user. Work done
 while it is off is never sent.
 Connect again to resume. The uploader excludes work recorded while tracing is off.
-Antigravity keeps steps already sent and drops the rest of a turn that spans a
-switch. If an uploaded lead session ends while tracing
+Antigravity keeps steps already sent and drops steps while a crossing turn is
+held. If an uploaded lead session ends while tracing
 is off, its next hook after reconnect sends the end unless the session resumes.
 Without another hook, end the run on the run page. A wholly private session
 sends nothing.
@@ -381,7 +381,14 @@ Run `se workflow connect <workflow-id> --cli antigravity` to add workflow hooks 
 `~/.gemini/config/hooks.json`, keeping your existing hooks. Trust the project in
 Antigravity, then work in `agy`. The worker reads only the named transcript in the
 Antigravity folder. Tool results with no recorded call link appear separately, and
-subagents show under the session you started. Without a named run, `/clear` starts
-a new run; resume continues the existing session. A Stop does not end the run: use
-`se workflow done` or **End run** on the page. If work spans a tracing switch, sending waits until Antigravity reports that
-session idle; an idle stop while tracing is off also counts.
+subagents show under the session you started. `/clear` starts a new run; resume
+continues the existing session. A Stop does not end the run: use
+`se workflow done` or **End run** on the page. If work spans a tracing switch,
+sending waits until Antigravity reports that session idle; an idle stop while
+tracing is off also counts.
+
+Antigravity hooks ignore `SE_WORKFLOW_ID`, `SE_WORKFLOW_RUN`, `SE_WORKFLOW_LANE`
+and `SE_WORKFLOW_SEAT`. They use the project file and one run per lead session.
+`se workflow status` still reads `SE_WORKFLOW_ID`; `se workflow done` reads
+`SE_WORKFLOW_ID`, `SE_WORKFLOW_RUN` and `SE_WORKFLOW_LANE`. Unset those overrides
+before checking or ending an Antigravity run.

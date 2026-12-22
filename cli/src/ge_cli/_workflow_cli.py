@@ -585,6 +585,8 @@ ANTIGRAVITY = WorkflowCli(
     accept_hook=_antigravity_accept_hook,
     read_group=_antigravity_read_group,
     project_session=project_antigravity_session,
+    # Shared-server hook environments have not been verified across terminals.
+    terminal_settings=False,
     add_hooks=_antigravity_add_hooks,
     approval="Trust the workspace in Antigravity to allow the workflow hooks to run.",
     note_wake=_antigravity_note_wake,

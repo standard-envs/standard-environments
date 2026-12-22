@@ -122,7 +122,7 @@ and trace-to-skill without slowing the single-process API.
    its own named hooks and transcript reader; Grok and Pi are separate work.
    The client keeps per-project off periods in private user state. It excludes
    lead and subagent messages written while off, including their tool results.
-   Antigravity retains steps sent before a switch and drops the unsent remainder.
+   Antigravity retains steps sent before a switch and drops steps while held.
    It records the acknowledged byte offset and interval together so reconnecting
    and retrying preserve those exclusions.
 5. **Where a run starts and stops (decided for STA-1139, STA-1140, STA-1143).**
@@ -132,6 +132,7 @@ and trace-to-skill without slowing the single-process API.
      from its own process in a terminal, such as `codex --no-daemon`. Its shared background
      process gives hooks another terminal's variables, so there these and `SE_WORKFLOW_ID`
      are ignored (STA-1146).
+     Antigravity shared-server variable inheritance has not been established.
    - Without `SE_WORKFLOW_RUN`, one session is one run and ends when the lead session
      ends.
    - A crashed run stays open showing `last_event_at` and is closed manually via the
