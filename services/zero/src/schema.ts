@@ -89,6 +89,7 @@ const computeCharges = table('computeCharges').from('compute_charges').columns({
 // Named columns only: the salt, hash and secret stay behind REST.
 const apiKeys = table('apiKeys').from('api_keys').columns({
   prefix: string(), userId: string().from('user_id'), label: string().optional(),
+  workflowId: string().from('workflow_id').optional(),
   createdAt: number().from('created_at'), lastUsedAt: number().from('last_used_at').optional(),
   expiresAt: number().from('expires_at').optional(), revokedAt: number().from('revoked_at').optional(),
 }).primaryKey('prefix');

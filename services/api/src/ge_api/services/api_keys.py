@@ -7,12 +7,13 @@ import hashlib
 import hmac
 import secrets
 from datetime import UTC, datetime, timedelta
+from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from ge_api.db.tables import User
+from ge_api.db.tables import TraceFolder, User
 from ge_api.db.tables.gateway_routes import SeKeyAccess
 from ge_api.db.tables.identity import ApiKey, ApiKeyEvent
 from ge_api.services.identity import DatabasePrincipalRepository
@@ -52,12 +53,14 @@ def _key_row(
     *,
     label: str | None,
     expires_at: datetime | None,
+    workflow_id: UUID | None = None,
 ) -> ApiKey:
     """*user_id*'s row for *secret* under a fresh prefix; a prefix collision retries
     with another row, and each caller keeps its own transaction and audit."""
     return ApiKey(
         prefix=_generate_prefix(),
         user_id=user_id,
+        workflow_id=workflow_id,
         salt=salt,
         key_hash=_hash(secret, salt),
         label=label,
@@ -81,6 +84,10 @@ class ApiKeyRefused(RuntimeError):
 
 class ApiKeyLimited(ApiKeyRefused):
     """Self-service issuance refused by the hourly rate."""
+
+
+class ApiKeyWorkflowNotFound(Exception):
+    """The named workflow does not exist or is not owned by the caller."""
 
 
 def _live_key_at(now: datetime | sa.ColumnElement[datetime]) -> sa.ColumnElement[bool]:
@@ -210,6 +217,24 @@ def _event(prefix: str, user_id: str, action: str, actor: str) -> ApiKeyEvent:
     return ApiKeyEvent(prefix=prefix, user_id=user_id, action=action, actor=actor)
 
 
+async def _require_owned_workflow(
+    session: AsyncSession,
+    user_id: str,
+    workflow_id: UUID,
+) -> None:
+    """Lock *workflow_id* FOR KEY SHARE and verify *user_id* owns it."""
+    stmt = (
+        sa.select(TraceFolder.folder_id)
+        .where(
+            TraceFolder.folder_id == workflow_id,
+            TraceFolder.owner_id == user_id,
+        )
+        .with_for_update(read=True, key_share=True)
+    )
+    if await session.scalar(stmt) is None:
+        raise ApiKeyWorkflowNotFound("Workflow not found")
+
+
 async def list_own_keys_with_gateway_access(
     session: AsyncSession, user_id: str
 ) -> list[tuple[ApiKey, bool]]:
@@ -237,12 +262,15 @@ async def issue_own_key(
     key_prefix: str,
     label: str,
     expires_in_days: int | None,
+    workflow_id: UUID | None = None,
 ) -> tuple[ApiKey, str]:
     """Issue a key for its owner from Settings: rate-limited and audited.
 
     A per-user advisory lock serializes one user's creates, so the count holds."""
     if await DatabasePrincipalRepository.locked_principal(session, user_id) is None:
         raise ApiKeyRefused(f"{user_id!r} cannot authenticate")
+    if workflow_id is not None:
+        await _require_owned_workflow(session, user_id, workflow_id)
     await session.execute(
         sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:scope, 0))"),
         {"scope": f"ge:api-key-issue:{user_id}"},
@@ -264,7 +292,14 @@ async def issue_own_key(
         now + timedelta(days=expires_in_days) if expires_in_days is not None else None
     )
     for _ in range(_PREFIX_ATTEMPTS):
-        row = _key_row(user_id, secret, salt, label=label, expires_at=expires_at)
+        row = _key_row(
+            user_id,
+            secret,
+            salt,
+            label=label,
+            expires_at=expires_at,
+            workflow_id=workflow_id,
+        )
         try:
             async with session.begin_nested():
                 session.add(row)

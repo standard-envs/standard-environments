@@ -110,6 +110,7 @@ from ge_api.services.analyses import analysis_facts
 from ge_api.services.api_keys import (
     ApiKeyLimited,
     ApiKeyRefused,
+    ApiKeyWorkflowNotFound,
     issue_own_key,
     list_own_keys_with_gateway_access,
     revoke_own_key,
@@ -1118,6 +1119,7 @@ def _key_read(
         prefix=row.prefix,
         starts_with=f"{key_prefix}{row.prefix}",
         label=row.label,
+        workflow_id=row.workflow_id,
         created_at=row.created_at,
         last_used_at=row.last_used_at,
         expires_at=row.expires_at,
@@ -1174,7 +1176,12 @@ async def create_api_key(
             key_prefix=services.settings.identity.api_key_prefix,
             label=body.label,
             expires_in_days=body.expires_in_days,
+            workflow_id=body.workflow_id,
         )
+    except ApiKeyWorkflowNotFound as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
+        ) from exc
     except ApiKeyLimited as exc:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=str(exc)

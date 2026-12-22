@@ -51,6 +51,7 @@ related:
   - "okf/architectures/security-threat-model.md"
   - "okf/adrs/adr-0010-invite-only-hosted-dev.md"
   - "okf/adrs/adr-0011-main-vm-hosting.md"
+  - "okf/adrs/adr-0079-live-agent-tracing.md"
 depends_on:
   - "okf/runbooks/workos-auth-foundation.md"
 ---
@@ -118,6 +119,18 @@ available for CLI identity lookup. This applies to existing keys as well as new 
    "How to use a key" button opens the guide (2026-11-14, #1795). How to call a model with a key is
    written once, in the guide's Call models section. Key creation omits the gateway
    address when the configured URL has an invalid explicit port.
+
+8. **Optional workflow mapping (2026-12-22, STA-1138, ADR-0079).** `POST /settings/api-keys`
+   accepts an optional `workflow_id` referencing a `trace_folders.folder_id` owned by the
+   caller (verified under `FOR KEY SHARE`; unowned or missing ids return 404). A key maps
+   to at most one workflow, set only at creation, while a workflow may have multiple keys.
+   Deleting the workflow clears `api_keys.workflow_id` via `ON DELETE SET NULL` and leaves
+   the key active as an ordinary SE key. `GET /settings/api-keys` returns rows selected by
+   `_live_key_at` (`services/api/src/ge_api/services/api_keys.py:93-98, 240-255`):
+   `revoked_at IS NULL` and (`expires_at IS NULL` or `expires_at > now`). Zero's
+   `apiKeys.own` query (`services/zero/src/queries.ts:809-812`, `schema.ts:90-95`)
+   includes owner rows with `workflow_id`, including revoked and expired rows, so workflow
+   views filter by `workflow_id` without a separate folder key route.
 
 ## Alternatives considered
 
