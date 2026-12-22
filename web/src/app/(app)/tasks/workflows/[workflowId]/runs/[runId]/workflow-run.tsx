@@ -21,7 +21,7 @@ import {
 } from "@/data/workflow-runs-client";
 import { useIdentity } from "@/lib/identity";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
-import { formatRelative, formatViewerDate } from "@/lib/utils";
+import { formatRelative, formatUsd, formatViewerDate } from "@/lib/utils";
 import { ModuleHost, type ModuleHostProps } from "@/modules/host";
 
 /** Props for the client workflow run view. */
@@ -252,6 +252,9 @@ function WorkflowRunBody({
           {run.data.step_count === 1 ? "1 step" : `${run.data.step_count} steps`}
           {run.data.total_tokens !== null
             ? ` · ${run.data.total_tokens.toLocaleString()} tokens`
+            : ""}
+          {run.data.estimated_cost_usd !== null
+            ? ` · estimated ${formatUsd(run.data.estimated_cost_usd)}`
             : ""}
           {" · "}
           {run.data.ended_at

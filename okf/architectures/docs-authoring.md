@@ -203,11 +203,13 @@ Its conversion paragraph (`tasks-agent-traces-conversion-p`, STA-283) explains o
 per-lane conversion, D4 credential masking, ATIF-optional native retention, raw upload
 deletion, and failed-group reasons.
 Its Live workflow runs subsection (`tasks-agent-traces-live-run`, STA-1214) covers opening
-`/tasks/workflows/<workflowId>/runs/<runId>`, header details and load/error states,
+`/tasks/workflows/<workflowId>/runs/<runId>`, header details including the run's
+estimated cost (left out when a step's model has no price, STA-1308) and load/error states,
 selecting a session or subagent with `?session=` links, completed-step arrival, collapsed
 prompts behind `+ context`, and stream reconnection from the last received step.
 Its runs list and bounds paragraphs (`tasks-agent-traces-runs-p` and
-`tasks-agent-traces-run-bounds-p`, STA-1143) cover the lane-grouped runs list, Show more
+`tasks-agent-traces-run-bounds-p`, STA-1143) cover the lane-grouped runs list, each run's
+estimated cost (left out when a step's model has no price, STA-1308), Show more
 paging, live updates without timers, the owner-only End run confirmation (closing the run
 here without stopping the agent; later steps are saved and the run stays ended), and the
 CLI's `SE_WORKFLOW_RUN`, `SE_WORKFLOW_LANE`, and `se workflow done` behavior.
