@@ -562,6 +562,30 @@ async def test_a_cost_the_client_sends_wins(
     assert row is not None and row.estimated_cost_usd == pytest.approx(0.42)
 
 
+async def test_step_cost_usd_wins_over_estimate_and_bad_values_fall_back(
+    database: Database, store: LocalNamedObjectStore
+) -> None:
+    """A finite non-negative step metrics.cost_usd wins; bad values fall back."""
+    logged = _priced_step(1, "gemini-4-neon")
+    logged["metrics"]["cost_usd"] = 0.37
+    await _add(
+        database,
+        store,
+        SessionBatch(run="r", cli="pi", session="s", batch=1, steps=[logged]),
+    )
+    row = database.session
+    assert row is not None and row.estimated_cost_usd == pytest.approx(0.37)
+
+    explicit_zero = _priced_step(2, "gemini-4-neon")
+    explicit_zero["metrics"]["cost_usd"] = 0
+    assert trace_ingest._step_cost(explicit_zero) == 0.0
+
+    for bad in (-0.1, float("nan"), float("inf"), "0.5", True, 10**400):
+        bad_step = _priced_step(3, "claude-sonnet-5-6")
+        bad_step["metrics"]["cost_usd"] = bad
+        assert trace_ingest._step_cost(bad_step) == pytest.approx(2.0)
+
+
 async def test_a_crash_before_the_row_takes_steps_from_the_stored_object(
     database: Database, store: LocalNamedObjectStore
 ) -> None:

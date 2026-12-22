@@ -31,6 +31,7 @@ from ge_cli_core.harbor.safe_read import (
     read_confined_text,
     resolve_chosen_root,
 )
+from ge_cli_core.pi_session import project_pi_session
 from ge_cli_core.trace_layout import _raw_codex_parent
 
 if TYPE_CHECKING:
@@ -625,6 +626,199 @@ ANTIGRAVITY = WorkflowCli(
     reset_saved=reset_antigravity_saved,
 )
 
+_PI_EXTENSION_MARKER = "// Managed by se workflow connect --cli pi."
+_PI_EXTENSION = """import { spawn } from "node:child_process";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+
+type SessionContext = {
+  cwd: string;
+  sessionManager: {
+    getSessionFile(): string | undefined;
+    getSessionId(): string;
+  };
+};
+
+function send(event: string, reason: string | undefined, ctx: SessionContext): void {
+  const file = ctx.sessionManager.getSessionFile();
+  if (!file) return;
+  if (typeof ctx.cwd !== "string" || !ctx.cwd) return;
+  const payload: {
+    event: string;
+    session_id: string;
+    session_file: string;
+    reason?: string;
+  } = {
+    event,
+    session_id: ctx.sessionManager.getSessionId(),
+    session_file: file,
+  };
+  if (typeof reason === "string") payload.reason = reason;
+  try {
+    const child = spawn(__PI_COMMAND__, {
+      cwd: ctx.cwd,
+      shell: true,
+      detached: true,
+      stdio: ["pipe", "ignore", "ignore"],
+    });
+    child.on("error", () => {});
+    if (child.stdin) {
+      child.stdin.on("error", () => {});
+      child.stdin.end(JSON.stringify(payload));
+    }
+    child.unref();
+  } catch {
+    // A missing se command must never break the session.
+  }
+}
+
+export default function seWorkflow(pi: ExtensionAPI): void {
+  pi.on("session_start", (event, ctx) => send("session_start", event.reason, ctx));
+  pi.on("turn_end", (_event, ctx) => send("turn_end", undefined, ctx));
+  pi.on("session_shutdown", (event, ctx) =>
+    send("session_shutdown", event.reason, ctx),
+  );
+}
+"""
+
+
+def _pi_expand_tilde(raw: str) -> Path:
+    """Expand only '~' and '~/' as Pi's normalizePath does, before resolving."""
+    if raw == "~":
+        return Path.home()
+    if raw.startswith("~/"):
+        return Path.home() / raw[2:]
+    return Path(raw)
+
+
+def _pi_agent_home() -> Path:
+    """The Pi agent folder as the user spells it."""
+    configured = os.environ.get("PI_CODING_AGENT_DIR")
+    return (
+        _pi_expand_tilde(configured).absolute()
+        if configured
+        else (Path.home() / ".pi" / "agent").absolute()
+    )
+
+
+def _pi_session_root() -> Path:
+    """The Pi session folder as the user spells it, before resolving it."""
+    configured = os.environ.get("PI_CODING_AGENT_SESSION_DIR")
+    return (
+        _pi_expand_tilde(configured).absolute()
+        if configured
+        else _pi_agent_home() / "sessions"
+    )
+
+
+def _pi_accept_hook(event: dict[str, Any]) -> AcceptedHook | None:
+    """Validate a Pi extension envelope and confine its named session file."""
+    kind, name, raw_path = (
+        event.get("event"),
+        event.get("session_id"),
+        event.get("session_file"),
+    )
+    reason = event.get("reason")
+    if not (
+        isinstance(kind, str)
+        and kind in ("session_start", "turn_end", "session_shutdown")
+        and isinstance(name, str)
+        and name
+        and isinstance(raw_path, str)
+    ):
+        return None
+    if reason is not None and not isinstance(reason, str):
+        return None
+    if any(char in name for char in ("/", "\\", "\x00")):
+        return None
+    chosen = _pi_session_root()
+    root = resolve_chosen_root(chosen)
+    path = Path(raw_path)
+    try:
+        relative = path.relative_to(chosen)
+    except ValueError:
+        try:
+            relative = path.relative_to(root)
+        except ValueError:
+            return None
+    if ".." in relative.parts or len(relative.parts) not in (1, 2):
+        return None
+    if len(relative.parts) == 2:
+        folder, filename = relative.parts
+        if not (folder.startswith("--") and folder.endswith("--") and len(folder) > 4):
+            return None
+        if (root / folder).is_symlink():
+            return None
+    else:
+        [filename] = relative.parts
+    prefix = f"_{name}.jsonl"
+    if not filename.endswith(prefix) or not filename.removesuffix(prefix):
+        return None
+    resolved = root / relative
+    if resolved.is_symlink():
+        return None
+    if kind == "session_start":
+        wake_kind = "SessionStart"
+        resume = reason in ("resume", "reload") or (
+            reason == "startup" and resolved.is_file()
+        )
+    elif kind == "turn_end":
+        wake_kind, resume = "Stop", False
+    else:
+        wake_kind, resume = "SessionEnd", False
+    return AcceptedHook(
+        root=root,
+        file=resolved,
+        session_id=name,
+        wake={"kind": wake_kind, "resume": resume, "agent": None},
+    )
+
+
+def _pi_read_group(
+    lead: Session, target: Destination, load_session: SessionLoader
+) -> list[tuple[Session, bytes]]:
+    """Read only the lead's own named Pi session file, never a sibling."""
+    del target, load_session
+    try:
+        data = lead.read()
+    except (
+        FileNotFoundError,
+        ConfinedReadRefusedError,
+        NotADirectoryError,
+        IsADirectoryError,
+    ):
+        return []
+    return [(lead, data)]
+
+
+def _pi_add_hooks() -> tuple[Path, str]:
+    """Install our one Pi extension file and leave every other file alone."""
+    path = _pi_agent_home() / "extensions" / "se-workflow.ts"
+    if path.exists():
+        existing = path.read_text()
+        if _PI_EXTENSION_MARKER not in existing:
+            raise ValueError(
+                f"{path} already exists and is not an se workflow extension"
+            )
+    content = (
+        _PI_EXTENSION_MARKER
+        + "\n"
+        + _PI_EXTENSION.replace("__PI_COMMAND__", json.dumps(hook_command("pi")))
+    )
+    return path, content
+
+
+PI = WorkflowCli(
+    name="pi",
+    accept_hook=_pi_accept_hook,
+    read_group=_pi_read_group,
+    project_session=project_pi_session,
+    add_hooks=_pi_add_hooks,
+    approval=(
+        "Start Pi again, or run /reload in an open session, to load the extension. "
+        "There is no separate approval prompt."
+    ),
+)
+
 WORKFLOW_CLIS: dict[str, WorkflowCli] = {
-    row.name: row for row in (CLAUDE_CODE, CODEX, ANTIGRAVITY)
+    row.name: row for row in (CLAUDE_CODE, CODEX, ANTIGRAVITY, PI)
 }

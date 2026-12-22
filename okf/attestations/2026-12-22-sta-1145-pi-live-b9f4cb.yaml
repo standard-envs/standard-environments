@@ -1,0 +1,14 @@
+- note: "okf/architectures/trace-data.md"
+  by: "agent/sta-1145-pi-live"
+  at: "2026-12-22T16:51:49.250862Z"
+  kind: reread
+  status: pass
+  method: "Re-read trace-data.md:164-180 and 210-238 at b04b76bac against _workflow_cli.py hook_command, _pi_session_root, _pi_accept_hook, _pi_read_group, _pi_add_hooks and PI, pi_session.py, _workflow.py connect and hook. The rest of the note was not read again."
+  details: "Pi extension, hook command and guide wording, named session file read, fork history skip, usage metric names and lifecycle."
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "agent/sta-1145-pi-live"
+  at: "2026-12-22T16:51:54.452601Z"
+  kind: reread
+  status: pass
+  method: "Re-read adr-0079-live-agent-tracing.md:100-140 at b04b76bac against _workflow_cli.py Pi row and extension install, pi_session.py, _workflow.py connect and hook. Pi connects through one extension under Pi's own extensions folder loaded without a separate approval prompt; the rest of the note was not read again."
+  details: "Pi joins Codex and Antigravity in the STA-1145 paragraph."

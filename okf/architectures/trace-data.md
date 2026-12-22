@@ -25,6 +25,7 @@ sources:
   - resource: "packages/ge-cli-core/src/ge_cli_core/claude_code_projection.py"
   - resource: "packages/ge-cli-core/src/ge_cli_core/codex_session.py"
   - resource: "packages/ge-cli-core/src/ge_cli_core/antigravity_session.py"
+  - resource: "packages/ge-cli-core/src/ge_cli_core/pi_session.py"
   - resource: "services/api/src/ge_api/db/session.py"
   - resource: "services/api/src/ge_api/db/tables/traces.py"
   - resource: "services/api/src/ge_api/db/tables/uploads.py"
@@ -59,9 +60,11 @@ covers:
   - "cli/tests/test_workflow_cli_rows.py"
   - "cli/tests/test_workflow_upload.py"
   - "cli/tests/test_workflow_codex.py"
+  - "cli/tests/test_workflow_pi.py"
   - "packages/ge-core/tests/test_trace_layout.py"
   - "packages/ge-cli-core/tests/test_claude_session_projection.py"
   - "packages/ge-cli-core/tests/test_codex_session_projection.py"
+  - "packages/ge-cli-core/tests/test_pi_session_projection.py"
   - "services/api/tests/test_traces.py"
   - "services/api/tests/test_trace_ingest.py"
   - "services/api/tests/test_workflow_reads.py"
@@ -168,7 +171,7 @@ its original stdin and inherited environment, with `-PE` as above for every CLI,
 package reached only through `PYTHONPATH` sends nothing; that uploader owns
 session state and dispatches per-CLI hook validation, child discovery and
 session projection through `ge_cli._workflow_cli.WORKFLOW_CLIS` (the
-`claude-code`, `codex` and `antigravity` rows). `se workflow hook <cli>` names
+`claude-code`, `codex`, `antigravity` and `pi` rows). `se workflow hook <cli>` names
 the row and no name means `claude-code`; the fast entry does not import that registry.
 
 For Claude Code, each worker records the hook event before trying the lead's
@@ -257,6 +260,23 @@ retained idle history and resets privacy and carried state to offset zero;
 history repair discards old session state and old-generation idle stops before
 transferring new idle wakes. A whole-second timestamp that overlaps a switch is
 private; a fractional timestamp is treated as an instant.
+
+For Pi, `connect --cli pi` writes one extension file under Pi's own `extensions`
+folder, leaving other extensions and its settings alone. The extension runs the
+hook command connect wrote, keeping the Python, `se` package and user package
+folder used by connect, detached with only the event, session id and session file;
+`turn_end` reads the completed turn. The worker reads only the named session file
+under `$PI_CODING_AGENT_SESSION_DIR` or the agent folder's `sessions`, never
+through a link. A clone or fork header names its parent file, and records dated
+before that header are copied parent history and are skipped. `session_shutdown`
+ends the run, a resume or `--continue` reopens it, and Pi has no built-in
+sub-agent event. If a turn crosses a tracing switch, replies and tool results are
+skipped until the next prompt; a queued prompt or reply whose `message.timestamp`
+and outer record sit in different periods is skipped with its turn. Pi usage is
+sent in the metric names the server prices, with reasoning tokens under
+`extra.reasoning_tokens` (already inside `output`), the one-hour cache-write
+subset under `extra.cache_creation`, and positive finite `usage.cost.total`
+under `metrics.cost_usd` (leaving zero or missing costs to server estimation).
 
 The worker resolves the configured Claude home once and accepts paths under
 either spelling. It refuses links below that root. When an enabled hook
@@ -647,7 +667,7 @@ rest on those two sources. A user step costs nothing. One step whose model or us
 no price, or a total that is not finite, clears the session's figure, and a session that stored a batch while it had no
 figure stays empty. A run has no total while any session has stored a batch and has no
 figure; a session with no batch yet does not blank it. A cost the client sends is stored
-as sent.
+as sent, including a finite non-negative `metrics.cost_usd` on an agent step.
 `GET /workflows/{workflow_id}/runs/{run_id}` orders sessions by `(started_at ASC, session_id ASC)`,
 resolves `parent_session_id` from `(cli, parent_cli_session_id)` in the same run (ignoring self-links
 and leaving it null when the parent has not arrived), and omits `se_key_prefix`.
