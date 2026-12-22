@@ -305,6 +305,10 @@ def _init_hosted_repo(
         "        body += f'depends_on = {dep!r}\\n'\n"
         "    body += f'branch_labels = (\"hosted_{idx}\",)\\n'\n"
         "    (vers / f'{idx:04d}_{rev}.py').write_text(body)\n"
+        f"consumed = {{x for _r, d, dep in {revs_literal} for x in (d, dep) if x}}\n"
+        f"eff = sorted(r for r in ('aaaa1111aaaa', *(r for r, _, _ in {revs_literal})) "
+        "if r not in consumed)\n"
+        "(mig / 'HEAD').write_text(''.join(f'{h}\\n' for h in eff), encoding='utf-8')\n"
         "print(json.dumps({'core_commit': args.core_sha, "
         "'private_commit': args.private_commit}))\n",
         encoding="utf-8",
@@ -878,3 +882,36 @@ def test_resolve_hosted_pair_refuses_head_mismatch_when_clean(tmp_path: Path) ->
 
     with pytest.raises(SystemExit, match="expected --hosted-sha"):
         module.resolve_hosted_pair(hosted, first_sha, "production", allow_dirty=False)
+
+
+def test_staged_alembic_head_leaves_staged_tree_unchanged(tmp_path: Path) -> None:
+    """Reading staged_alembic_head reads HEAD without writing __pycache__."""
+    mod = _load()
+    migrations = tmp_path / "migrations"
+    versions = migrations / "versions"
+    versions.mkdir(parents=True)
+    (migrations / "env.py").write_text("# env\n", encoding="utf-8")
+    (versions / "0001_core.py").write_text(
+        'revision = "aaaa1111aaaa"\ndown_revision = None\n', encoding="utf-8"
+    )
+    (versions / "0002_hosted.py").write_text(
+        'revision = "bbbb2222bbbb"\ndown_revision = None\n'
+        'branch_labels = ("hosted",)\n',
+        encoding="utf-8",
+    )
+    (migrations / "HEAD").write_text("bbbb2222bbbb\naaaa1111aaaa\n", encoding="utf-8")
+
+    before_paths = sorted(
+        p.relative_to(migrations).as_posix() for p in migrations.rglob("*")
+    )
+    before_digest = mod._directory_digest(migrations)
+
+    head = mod.staged_alembic_head(migrations)
+
+    after_paths = sorted(
+        p.relative_to(migrations).as_posix() for p in migrations.rglob("*")
+    )
+    after_digest = mod._directory_digest(migrations)
+    assert head == "aaaa1111aaaa,bbbb2222bbbb"
+    assert after_paths == before_paths
+    assert after_digest == before_digest

@@ -40,7 +40,6 @@ from pathlib import Path
 from typing import Any
 
 import httpx
-from alembic.script import ScriptDirectory
 from build_batch_runner_image import (
     DirtyCheckout,
     _refuse_if_dirty,
@@ -303,12 +302,15 @@ def _patch_hosted_wheels(stage: Path) -> None:
 
 
 def staged_alembic_head(migrations_dir: Path) -> str:
-    """Return sorted effective Alembic heads (with depends_on) joined by commas."""
-    scripts = ScriptDirectory(str(migrations_dir))
-    with scripts._catch_revision_errors():
-        heads = sorted(scripts.get_heads(consider_depends_on=True))
+    """Return sorted effective Alembic heads from the assembled HEAD file."""
+    head_file = migrations_dir / "HEAD"
+    heads = sorted(
+        line.strip()
+        for line in head_file.read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    )
     if not heads:
-        raise ValueError(f"no Alembic heads found in {migrations_dir}")
+        raise ValueError(f"no Alembic heads found in {head_file}")
     return ",".join(heads)
 
 

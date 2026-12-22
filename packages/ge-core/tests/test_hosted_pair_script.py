@@ -340,3 +340,55 @@ def test_public_pre_push_hook_preserves_manifest_after_run_gate_unlinks_it(
         ["run", "--project", str(core.resolve()), "--frozen", "mypy"],
         ["run", "--project", str(core.resolve()), "--frozen", "pytest"],
     ]
+
+
+def test_public_side_treats_hosted_image_plugins_as_hosted_coupled(
+    tmp_path: Path,
+) -> None:
+    """Changing scripts/hosted_image_plugins.py alone triggers the private suite."""
+    core = tmp_path / "core"
+    _init_repo(core, {"scripts/hosted_image_plugins.py": "x = 1\n"})
+    hosted = core / ".hosted"
+    _init_repo(hosted, {"pyproject.toml": "[project]\nname='hosted'\n"})
+
+    paths_file = tmp_path / "paths.json"
+    paths_file.write_text(
+        json.dumps(
+            {
+                "version": 2,
+                "groups": [
+                    {"sha": "a" * 40, "paths": ["scripts/hosted_image_plugins.py"]}
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    bin_dir = tmp_path / "bin"
+    log = tmp_path / "uv.jsonl"
+    _write_recording_uv(bin_dir, log)
+
+    res = subprocess.run(
+        [
+            sys.executable,
+            str(RUNNER),
+            "--side",
+            "public",
+            "--paths-file",
+            str(paths_file),
+        ],
+        cwd=core,
+        text=True,
+        capture_output=True,
+        env=_runner_env(
+            bin_dir, {"SE_CORE_DIR": str(core), "SE_HOSTED_DIR": str(hosted)}
+        ),
+        check=False,
+    )
+    assert res.returncode == 0, res.stderr
+    assert log.exists(), f"private suite was skipped: {res.stdout}"
+    calls = [json.loads(line) for line in log.read_text().splitlines()]
+    assert [c["argv"] for c in calls] == [
+        ["run", "--project", str(hosted.resolve()), "ruff", "check", "."],
+        ["run", "--project", str(core.resolve()), "--frozen", "mypy"],
+        ["run", "--project", str(core.resolve()), "--frozen", "pytest"],
+    ]

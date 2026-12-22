@@ -29,6 +29,7 @@ HOSTED_COUPLED_PREFIXES: tuple[str, ...] = (
     "services/zero/",
     "web/",
     "scripts/build_hosted_image.py",
+    "scripts/hosted_image_plugins.py",
     "scripts/test_hosted_pair.py",
     "images/control-plane/Dockerfile",
     "images/web/Dockerfile",

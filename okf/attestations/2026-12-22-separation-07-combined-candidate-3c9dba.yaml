@@ -75,3 +75,17 @@
   status: pass
   method: "Re-read updated lines 308-317 after local-review fix against .githooks/pre-push, scripts/test_hosted_pair.py and CLAUDE.md Git rule 17; 5 tests in test_hosted_pair_script.py pass; rest of runbook not re-read."
   details: "Updated pre-push handoff description to reflect snapshotting test_paths_file into pair_paths_file before run_gate unlinks it."
+- note: "okf/runbooks/main-vm.md"
+  by: "agent9/separation/07-combined-candidate"
+  at: "2026-12-22T20:46:14.080920Z"
+  kind: reread
+  status: pass
+  method: "Re-read updated lines 120-128 and 620-635 after agent1 review fix against scripts/build_hosted_image.py, images/control-plane/Dockerfile and .github/workflows/build-images.yml; 12 tests in test_build_hosted_image_paired.py pass; rest of runbook not re-read."
+  details: "Updated alembic_head wording to reflect reading the assembled HEAD file without importing staged migrations."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "agent9/separation/07-combined-candidate"
+  at: "2026-12-22T20:46:16.619050Z"
+  kind: reread
+  status: pass
+  method: "Re-read updated lines 308-317 after agent1 review fix against .githooks/pre-push, scripts/test_hosted_pair.py and CLAUDE.md Git rule 17; 4 tests in test_hosted_pair_script.py pass; rest of runbook not re-read."
+  details: "Added note that the .hosted handoff runs only from a checkout with .hosted/ so worktrees without .hosted/ skip the private suite."
