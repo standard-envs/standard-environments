@@ -406,9 +406,12 @@ one extension to `~/.pi/agent/extensions/se-workflow.ts` (or
 `$PI_CODING_AGENT_DIR/extensions/se-workflow.ts`). Without `--cli`, `connect`
 leaves Pi alone, and other extensions and Pi's settings stay as they are. Pi
 loads the extension when it starts: start Pi again or run `/reload` in an open
-session to load it. There is no separate approval prompt. The extension starts
-`se workflow hook pi` detached at session start, after each model or tool turn,
-and at shutdown, so finished replies reach the run page about a second later. A
+session to load it. There is no separate approval prompt. The extension names the
+full path of the `se` that ran `connect`; run connect again to update it after
+moving installations. Anyone who can write to a project can change a `se` installed
+inside it. The extension starts that `se` with `workflow hook pi` detached at
+session start, after each model or tool turn, and at shutdown, so finished
+replies reach the run page about a second later. A
 long command shows once it finishes. Quitting or `/new` sends the last steps and
 ends the run; resuming or `--continue` reopens it. A fork or clone does not
 resend records copied from the parent before its new session header. The four

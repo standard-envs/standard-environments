@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import os
+import shlex
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -197,6 +199,22 @@ class Pi:
         upload(event, cli="pi")
 
 
+def _answer_check(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Stand in for the server that `connect` asks about the workflow and its key."""
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        """Reply to the check for the workflow named in the path."""
+        workflow = request.url.path.rsplit("/", 1)[-1]
+        assert (request.method, workflow) == ("GET", WORKFLOW)
+        return httpx.Response(
+            200, json={"workflow_id": WORKFLOW, "name": "made-up workflow"}
+        )
+
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(answer))
+    )
+
+
 @pytest.fixture
 def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     """Connect a scratch project with Pi's scratch home and session folders."""
@@ -222,6 +240,7 @@ def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         key.parent.mkdir(parents=True, exist_ok=True)
         key.write_text(KEY)
     monkeypatch.setattr(time, "sleep", lambda seconds: None)
+    _answer_check(monkeypatch)
     return folder
 
 
@@ -239,7 +258,13 @@ def sent(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, dict[str, Any], str
     counts: dict[tuple[str, str], int] = {}
 
     def accept(request: httpx.Request) -> httpx.Response:
-        """Accept batches and ends as the platform does."""
+        """Accept connect checks, batches and ends as the platform does."""
+        if request.method == "GET":
+            workflow = request.url.path.rsplit("/", 1)[-1]
+            assert workflow == WORKFLOW
+            return httpx.Response(
+                200, json={"workflow_id": WORKFLOW, "name": "made-up workflow"}
+            )
         body = json.loads(request.content)
         route = request.url.path.split("/")[-1]
         workflow = request.url.path.split("/")[-2]
@@ -317,7 +342,8 @@ def test_extension_text_registers_three_handlers_and_skips_no_session(
     assert content.count("pi.on(") == 3
     for event in ("session_start", "turn_end", "session_shutdown"):
         assert f'pi.on("{event}"' in content
-    assert 'spawn("se", ["workflow", "hook", "pi"]' in content
+    assert '"workflow", "hook", "pi"' in content
+    assert 'spawn("se"' not in content
     assert "detached: true" in content
     assert "getSessionFile()" in content
     assert "if (!file) return;" in content
@@ -325,6 +351,56 @@ def test_extension_text_registers_three_handlers_and_skips_no_session(
     assert "session_id: ctx.sessionManager.getSessionId()" in content
     assert "reason?: string" in content
     assert "await" not in content
+
+
+def test_installed_extension_uses_the_connect_installation(
+    pi: Pi, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The extension runs the full path of the se that ran connect, never PATH."""
+    from ge_cli import _workflow_cli
+
+    started = tmp_path / "local" / "se"
+    started.parent.mkdir(parents=True)
+    started.touch()
+    monkeypatch.setattr(
+        _workflow_cli.sys, "argv", [str(started), "workflow", "connect"]
+    )
+    monkeypatch.setattr(
+        _workflow_cli.sys, "executable", str(tmp_path / "python" / "python")
+    )
+    path, content = _workflow_cli.WORKFLOW_CLIS["pi"].add_hooks()
+    assert path == pi.home / "extensions" / "se-workflow.ts"
+    assert f"spawn({json.dumps(str(started))}" in content
+    assert '"workflow", "hook", "pi"' in content
+    assert 'spawn("se"' not in content
+
+
+@pytest.mark.parametrize(
+    "prefix",
+    ["PYTHONPATH= {se}", "/usr/bin/env -u PYTHONPATH {se}"],
+    ids=["assignment", "env"],
+)
+def test_installed_extension_carries_hook_command_prefixes(
+    pi: Pi,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    prefix: str,
+) -> None:
+    """A hook_command prefix becomes env or argv rather than a program name."""
+    from ge_cli import _workflow_cli
+
+    se = tmp_path / "install" / "se"
+    se.parent.mkdir(parents=True)
+    se.touch()
+    command = prefix.format(se=shlex.quote(str(se))) + " workflow hook pi"
+    monkeypatch.setattr(_workflow_cli, "hook_command", lambda cli: command)
+    _, content = _workflow_cli.WORKFLOW_CLIS["pi"].add_hooks()
+    assert json.dumps(str(se)) in content
+    assert "spawn(\n" not in content
+    if prefix.startswith("PYTHONPATH="):
+        assert '"PYTHONPATH": ""' in content
+    else:
+        assert f"spawn({json.dumps('/usr/bin/env')}" in content
 
 
 def test_connect_installs_only_our_extension_and_is_idempotent(
@@ -392,7 +468,8 @@ def test_connect_refuses_a_foreign_file_at_our_extension_path(
     project_file = project / ".se" / "workflow.json"
     project_file.write_text(json.dumps({"workflow_id": OTHER}))
     state.key_path(WORKFLOW).write_text("old-key")
-    state.set_off(project, off=True)
+    with state.tracing_switch(project, off=True):
+        pass
 
     result = _connect("--cli", "pi")
 
@@ -404,24 +481,27 @@ def test_connect_refuses_a_foreign_file_at_our_extension_path(
     assert state.off_periods(project).off
 
 
-def test_connect_that_cannot_write_the_extension_leaves_the_project_as_it_was(
+def test_connect_says_when_only_the_extension_failed(
     pi: Pi, project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A refused extension write leaves the project connected as it was."""
+    """The project is connected and the extension is not, and the message says both."""
     project_file = project / ".se" / "workflow.json"
     project_file.write_text(json.dumps({"workflow_id": OTHER}))
-    state.set_off(project, off=True)
+    replace = os.replace
 
-    def refuse(source: Path, target: Path) -> None:
+    def refuse(source: str, target: Path) -> None:
         """Fail as a folder the user cannot write to does."""
-        raise PermissionError(13, "Permission denied", str(target))
+        if Path(target).name == "se-workflow.ts":
+            raise PermissionError(13, "Permission denied", str(target))
+        replace(source, target)
 
     with monkeypatch.context() as locked:
-        locked.setattr("ge_cli._workflow.os.replace", refuse)
+        locked.setattr(os, "replace", refuse)
         result = _connect("--cli", "pi")
     assert result.exit_code == 1
-    assert json.loads(project_file.read_text()) == {"workflow_id": OTHER}
-    assert state.off_periods(project).off
+    assert f"Connected workflow made-up workflow ({WORKFLOW})" in result.output
+    assert "pi hooks were not added" in result.output
+    assert json.loads(project_file.read_text()) == {"workflow_id": WORKFLOW}
     assert not (pi.home / "extensions" / "se-workflow.ts").exists()
 
 
@@ -698,7 +778,8 @@ def test_off_period_records_are_not_sent_after_reconnect(
     """A turn written while off is omitted after reconnect; later turns send."""
     now = [EPOCH + 10]
     monkeypatch.setattr(time, "time", lambda: now[0])
-    state.set_off(Path.cwd(), off=True)
+    with state.tracing_switch(Path.cwd(), off=True):
+        pass
     path = pi.file()
 
     def stamp(offset: float) -> str:

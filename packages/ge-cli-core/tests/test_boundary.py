@@ -23,6 +23,7 @@ _DECLARED = (
 )
 #: Every module the package ships; a module added or lost fails here until listed.
 _MODULES = (
+    "ge_cli_core.antigravity_session",
     "ge_cli_core.bounded_tar",
     "ge_cli_core.claude_code_projection",
     "ge_cli_core.codex_exec_projection",
