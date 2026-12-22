@@ -152,3 +152,10 @@
   status: unknown
   method: "Dependency-only: searched each body, frontmatter left out, for /internal/, proxy.ts, matcher, write token, refinement service, refinement_job and admit_launch, and read every matching line. None says anything this change makes untrue. The notes were not read otherwise."
   details: "STA-1381 adds the refinement_rounds and refinement_jobs tables, four POST routes under /internal/refinement with their web relay, and the settings GE_API_REFINEMENT_SERVICE_ACCOUNT and GE_API_REFINEMENT_JOB_ACCOUNT (empty by default)."
+- note: "okf/adrs/adr-0089-refinement-job-admission.md"
+  by: "claude/sta-1381-job-admission"
+  at: "2026-12-22T20:49:56.620645Z"
+  kind: reread
+  status: pass
+  method: "Re-read decisions 1, 4 and 7 and the consequences against finish_job, _job_for, job_token and _check_running in refinement_jobs.py. What the service will do is from STA-1371's text; that code does not exist yet."
+  details: "Says what ends a job whose end nobody reports, and which ticket does it."

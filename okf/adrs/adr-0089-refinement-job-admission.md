@@ -49,7 +49,7 @@ another: every job's machine runs as the same Google account.
 ## Decision
 
 1. **The app admits each job.** The service names a job, its round, the person, the
-   workflow, the machine type and the hash of a new random key. The app checks that the
+   workflow, the machine type and the hash of a new key. The app checks that the
    account is active, that it owns the workflow, and that its organization may launch
    ([ADR-0046](adr-0046-prepaid-launch-gate.md)). A refusal records nothing.
 2. **The app chooses the repository and commit.** The service never names either. A
@@ -75,9 +75,9 @@ another: every job's machine runs as the same Google account.
    write, and gets no more than that. Each request checks again that the job runs, that
    the account is active and still connects the repository, and that GitHub lets that
    person read it, or push to it for a write token.
-7. **A job that ends gets no more tokens.** A job says when it finishes. For a job whose
-   machine died, the service says it. The first end stands. A token already given still
-   works until GitHub ends it, an hour after it was made.
+7. **A job that ends gets no more tokens.** The service says when a job has ended, also
+   when its machine died. A job may say it itself. The first end stands. A token already
+   given still works until GitHub ends it, an hour after it was made.
 8. **These routes face the internet.** The API listens only inside its own machine, so the
    web app passes on these four routes and no other. No session guards them. The check of
    the Google identity is the only door: Google's signature, its expiry, the app's own
@@ -97,8 +97,13 @@ another: every job's machine runs as the same Google account.
 
 ## Consequences
 
-- The service must end every job, also one that died or never started. Until it does, that
-  job's key can still get tokens.
+- Nothing in the app ends a job by itself, and there is no time limit. Until finish is
+  called, the job counts as running, and its key can get tokens while the account is
+  active and the repository connected.
+- [STA-1371](https://linear.app/standard-environments/issue/STA-1371) makes the service
+  call finish for every job when the cloud reports its end: finished, failed, out of time,
+  machine lost or never started. The cloud sends no report for a job it refused to take,
+  so the service must also call finish when it had admitted a job that was then refused.
 - An empty balance stops the next job, never one that runs.
 - `web/src/proxy.ts` lists the same four routes, since they carry no session. A route added
   later needs a line there, in the relay and in the table above.

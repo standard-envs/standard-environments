@@ -62,7 +62,7 @@ class JobAdmission(BaseModel):
     user_id: Annotated[str, Field(min_length=1)]
     workflow_id: UUID
     machine_type: Annotated[str, Field(min_length=1)]
-    #: The SHA-256 of a random key the service hands to this job alone.
+    #: The SHA-256 of a key the service hands to this job alone.
     key_sha256: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 
 
