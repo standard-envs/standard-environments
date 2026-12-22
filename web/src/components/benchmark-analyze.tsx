@@ -449,10 +449,10 @@ function modelFallbackReason(settings: { error: Error | null; data?: { groups: u
   return statusError && boardNotFound(statusError) ? unavailable(statusError.message) : null;
 }
 
-/** A board run group's counted trials as Export reads them, compared under its model row, each
-    trial under its run and job on a custom board; *computedAt* re-reads them after a recalculation. */
+/** A board run group's counted trials as Export reads them, under its model row, with a custom board's run
+    and job and a mark on each a retry replaced; *computedAt* re-reads them after a recalculation. */
 function boardTrials(userId: string | null, c: BoardConfiguration, computedAt: string) {
-  const id = boardRowId(c), trialIds = [...(c.trial_ids ?? [])].sort();
+  const id = boardRowId(c), trialIds = [...(c.trial_ids ?? [])].sort(), replaced = new Set(c.replaced);
   // Two groups of one model share every other field, so a model group's name keeps them apart.
   const comparison = { model: c.model, model_provider: c.provider, reasoning_effort: c.effort, harness: c.harness, harness_version: c.harness_version, ...(c.name ? { model_group: c.name } : {}) };
   // Review (2026-10-27), no board kind in the key: a custom and a public row alias only with one
@@ -462,8 +462,11 @@ function boardTrials(userId: string | null, c: BoardConfiguration, computedAt: s
     queryFn: async ({ signal }: { signal: AbortSignal }): Promise<MetricsReport> => {
       const metrics = await fetchTrialSetObservability(id, trialIds, signal);
       return { ...metrics, executions: metrics.executions.map((entry) => {
-        const run = entry.trial_id ? c.trial_runs?.[entry.trial_id] : undefined;
-        return { ...entry, comparison, ...(run ? { lineage: { ...entry.lineage, run_group_id: run[0], job_id: run[1] } } : {}) };
+        const run = entry.trial_id ? c.trial_runs?.[entry.trial_id] : undefined, retried = !!entry.trial_id && replaced.has(entry.trial_id);
+        // A public board names no run, so its replaced attempt carries the mark under empty ids. Review
+        // finding (this drops the entry's own ids) does not hold: a trial-set read sets no lineage.
+        const [run_group_id, job_id] = run ?? ["", ""];
+        return { ...entry, comparison, ...(run || retried ? { lineage: { ...entry.lineage, run_group_id, job_id, ...(retried ? { is_current: false } : {}) } } : {}) };
       }) };
     } };
 }

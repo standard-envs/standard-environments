@@ -1876,6 +1876,8 @@ async def test_document_full_rounds_marker_held_updates_parts_and_backfill_predi
         rows = params[found[2]]
         assert {row["config_aggregate"] for row in rows} == {"median"}
         assert {"wall_seconds", "agent_execution_seconds"} <= {r["key"] for r in rows}
+    unnamed = "$.configurations[*] ? (!(exists(@.replaced)))"
+    assert unnamed in group_ds_params.values()
     assert "analyze_model_stats" in captured_sql[1][0]
     assert "analyze_dataset_model_stats" in captured_sql[2][0]
 

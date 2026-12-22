@@ -64,6 +64,7 @@ from ge_api.schemas import (
     LeaderboardComparisonGroup,
 )
 from ge_api.services import analyze_queries as q
+from ge_api.services.agent_receipts import replaced_attempts
 from ge_api.services.analyze_cells import (
     BoardInputs,
     board_inputs,
@@ -620,6 +621,40 @@ async def _failed_attempts(
     ]
 
 
+async def _add_attempts(
+    session: AsyncSession, source: BoardSource, chosen: dict[str, Any]
+) -> None:
+    """Add to a selection the attempts its rows errored on, then those its counted runs
+    replaced on a retry, each under that run and named in its row's `replaced`."""
+    for key, trial, run in await _failed_attempts(session, source, chosen):
+        chosen["configs"].append(key)
+        chosen["trials"].append(trial)
+        chosen["trial_runs"].append(run)
+    earlier: dict[str, list[tuple[str, str]]] = defaultdict(list)
+    if chosen["trials"]:
+        for trial, attempt, job in await session.execute(
+            replaced_attempts(chosen["trials"], source.counted)
+        ):
+            earlier[str(trial)].append((str(attempt), str(job)))
+    counted = list(
+        zip(chosen["configs"], chosen["trials"], chosen["trial_runs"], strict=True)
+    )
+    held = {(key, trial) for key, trial, _ in counted}
+    replaced: dict[str, list[str]] = defaultdict(list)
+    for key, trial, run in counted:
+        for attempt, job in earlier[trial]:
+            # Two runs may share an earlier attempt; a group counts it once.
+            if (key, attempt) in held:
+                continue
+            held.add((key, attempt))
+            replaced[key].append(attempt)
+            chosen["configs"].append(key)
+            chosen["trials"].append(attempt)
+            chosen["trial_runs"].append([run[0], job])
+    for meta in chosen["meta"]:
+        meta["replaced"] = sorted(replaced[meta["key"]])
+
+
 def _described(m: MetricRow) -> dict[str, Any]:
     """What the board stores about one metric: its label, unit, direction and method."""
     return {
@@ -822,13 +857,9 @@ async def _document(
     with pass_lap("selection"):
         chosen = _selection(items, windows)
     samples = len(chosen["trials"])
-    # The leaderboard samples only graded attempts; the outcome tables count failures.
+    # The leaderboard samples only graded attempts; the outcome tables count every one.
     with pass_lap("selection"):
-        failed = await _failed_attempts(session, source, chosen)
-    for key, trial, pool in failed:
-        chosen["configs"].append(key)
-        chosen["trials"].append(trial)
-        chosen["trial_runs"].append(pool)
+        await _add_attempts(session, source, chosen)
     trials = chosen["trials"]
     inputs = board_inputs(chosen, samples, source.runs)
     counted = list(zip(chosen["configs"], trials, chosen["trial_runs"], strict=True))
@@ -997,7 +1028,7 @@ async def page_selection(
     items: Sequence[BenchmarkLeaderboardRow],
 ) -> dict[str, Any]:
     """`_document`'s selection over *viewer*'s page *items*, with the attempts the rows
-    failed on, so a task a row only failed on is still a counted task."""
+    failed on or replaced, so a task a row only failed on is still a counted task."""
     source = BoardSource(
         private_group_scope(benchmark.benchmark_id, benchmark.owner_id, viewer),
         runs=True,
@@ -1006,9 +1037,7 @@ async def page_selection(
         else counted_trials(viewer),
     )
     chosen = _selection(items, await _group_windows(session, settings_id))
-    for key, trial, _ in await _failed_attempts(session, source, chosen):
-        chosen["configs"].append(key)
-        chosen["trials"].append(trial)
+    await _add_attempts(session, source, chosen)
     return chosen
 
 
@@ -2463,14 +2492,17 @@ USAGE_ROUND_FIELDS = ("retried", "retried_tasks")
 #: The fields the current build writes into every frontier row; a board whose rows lack
 #: `complete` predates the 2026-11-06 complete-groups-only rule and is rebuilt once.
 FRONTIER_FIELDS = ("complete",)
+#: The field the current build writes into every configuration; a board without it left
+#: out the attempts a retry replaced (STA-1226), and is rebuilt once.
+CONFIGURATION_FIELDS = ("replaced",)
 #: The key the current build writes into every stored page; a group page without it may
 #: list tasks and evidence in id order, and is rebuilt once.
 SAVED_ORDER = "saved_order"
 
 
 async def backfill_board_sections(sessions: async_sessionmaker[AsyncSession]) -> int:
-    """Mark each built board (a model setup's too) missing a section, round or frontier
-    field, `MEDIAN_KEYS` median, or a page's `task_keys` or `SAVED_ORDER`; a count."""
+    """Mark each built board (a model setup's too) missing a section, round, frontier or
+    configuration field, `MEDIAN_KEYS` median, or page `task_keys` or `SAVED_ORDER`."""
     # Group, dataset and model setup boards get these sections; a judge board's never.
     # Review finding (PR 1371, batch or cap these rebuilds) does not hold: on production
     # (read-only, 2026-11-01) the pass finds 15 boards of 9 owners, once, and this repo
@@ -2492,6 +2524,9 @@ async def backfill_board_sections(sessions: async_sessionmaker[AsyncSession]) ->
     # A board stored while the registry gave one of these its mean holds that figure and
     # no sector `value`; a rebuilt one names every median, so each is marked once.
     medians = [{"key": key, "config_aggregate": "median"} for key in MEDIAN_KEYS]
+    # Read-only on production (2026-12-22): 14 boards, each once.
+    unnamed = " || ".join(f"!(exists(@.{field}))" for field in CONFIGURATION_FIELDS)
+    unlisted = sa.cast(f"$.configurations[*] ? ({unnamed})", JSONPATH)
     old = (
         AnalyzeBoardPart.part == BOARD_PART,
         sa.or_(
@@ -2499,6 +2534,7 @@ async def backfill_board_sections(sessions: async_sessionmaker[AsyncSession]) ->
             sa.func.jsonb_path_exists(AnalyzeBoardPart.content, unfielded),
             sa.func.jsonb_path_exists(AnalyzeBoardPart.content, unflagged),
             sa.not_(AnalyzeBoardPart.content["metrics"].contains(medians)),
+            sa.func.jsonb_path_exists(AnalyzeBoardPart.content, unlisted),
             # A board built before its configurations, trials and cells were stored.
             # One naming none stores no rows (4 on production, 2026-11-04): skipped.
             sa.and_(

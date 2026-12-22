@@ -29,6 +29,7 @@ from ge_api.db.tables import (
     TrialOutcome,
 )
 from ge_api.schemas import JudgeSelectorsRead
+from ge_api.services.agent_receipts import held_by_a_round
 from ge_api.services.analyze_cells import config_keys
 from ge_api.services.evaluation_config import (
     TASK_DEFAULT,
@@ -389,15 +390,18 @@ async def _legacy_root_source_jobs(
 async def visible_grades(
     session: AsyncSession, principal: Principal, trial_ids: Sequence[UUID]
 ) -> Sequence[Any]:
-    """Every grade of the trials' runs *principal* may read, null rewards included, in
-    submission order, in one statement: roots, grades and access share a snapshot."""
+    """Every grade of the trials' runs *principal* may read, null rewards included, but
+    of no run a retry replaced, in one statement: roots, grades and access agree."""
     if not trial_ids:
         return []
     # Join distinct roots instead of `= ANY(array(roots))`, which PG estimated at
     # 10 rows and nested-looped against every visible trial (STA-949).
     roots_query = (
         sa.select(TrialOutcome.root_trial_id)
-        .where(TrialOutcome.trial_id == sa.any_(uuid_array(list(trial_ids))))
+        .where(
+            TrialOutcome.trial_id == sa.any_(uuid_array(list(trial_ids))),
+            held_by_a_round(),
+        )
         .distinct()
     )
     if principal.is_admin:

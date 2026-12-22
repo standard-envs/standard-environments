@@ -7,6 +7,7 @@ import * as identityStore from "@/lib/identity-store";
 import { BenchmarkAnalyze } from "./benchmark-analyze";
 import { deleteAnalysis, fetchAnalyses, fetchAnalysisFile, fetchAnalysis, fetchAnalysisLaunchOptions, launchAnalysis, launchComparison, launchOptionsKey, previewAnalysisDeletion, type Analysis } from "@/data/analyses-client";
 import { buildExport } from "@/data/analysis-export";
+import { summarize } from "@/data/analysis-stats";
 import { fetchRunGroup, fetchRunGroups } from "@/data/run-groups-client";
 import { CustomBenchmarkRequestError, fetchCustomBenchmarkJson } from "@/data/custom-benchmarks-client";
 import { fetchAnalyzeBoard } from "@/data/analyze-board";
@@ -366,6 +367,25 @@ it("exports a run group's counted trials under the run and job the stored board 
   // The board counts a complete row's included attempts; the fixture's rows include all of theirs.
   expect(executions.map((e) => [e.trial_id, e.lineage?.run_group_id, e.lineage?.job_id]).sort())
     .toEqual(xhigh.evidence.filter((item) => item.included).map((item) => [item.trial_id, item.group_id, item.job_id]).sort());
+});
+
+it.each([["custom", true], ["dataset", false]] as const)("marks an attempt a retry replaced in the Export of a %s board, so its statistics leave it out", async (kind, named) => {
+  Object.assign(URL, { createObjectURL: vi.fn(() => "blob:export"), revokeObjectURL: vi.fn() });
+  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  const early = BOARD_READ.board.configurations.map((c) => c.trial_ids[0]);
+  vi.mocked(fetchAnalyzeBoard).mockResolvedValue({ ...BOARD_READ, board: { ...BOARD_READ.board, configurations: BOARD_READ.board.configurations.map(({ trial_runs, ...c }, i) => (
+    { ...c, replaced: [early[i]], ...(named ? { trial_runs } : {}) })) } } as never);
+  const user = userEvent.setup();
+  window.history.replaceState(null, "", `/?view=analyze&${kind === "custom" ? "compare" : "lineup"}=${encodeURIComponent(XHIGH_ROW)}`);
+  mount(kind);
+  await user.click(await screen.findByRole("button", { name: "Export CSV (1)" }));
+  await waitFor(() => expect(buildExport).toHaveBeenCalled());
+  const executions = vi.mocked(buildExport).mock.calls.at(-1)![0].flatMap((report) => report.executions);
+  expect(executions.length).toBeGreaterThan(1);
+  expect(executions.filter((e) => e.lineage?.is_current === false).map((e) => e.trial_id)).toEqual(early.filter((id) => executions.some((e) => e.trial_id === id)));
+  expect(executions.filter((e) => e.lineage?.is_current === false)).toHaveLength(1);
+  const [exported] = summarize(executions).configurations;
+  expect([exported.runs, exported.retried]).toEqual([executions.length - 1, 1]);
 });
 
 it("exports only the lineup's run groups of a custom benchmark, adding criterion text only when asked", async () => {
