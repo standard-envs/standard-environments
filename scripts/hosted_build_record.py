@@ -17,6 +17,15 @@ from typing import Any
 _WORKFLOW = ".github/workflows/build-images.yml"
 _NAME = "hosted-image-build"
 _FILE = f"{_NAME}.json"
+_HISTORY_ERRORS = (
+    KeyError,
+    TypeError,
+    ValueError,
+    OSError,
+    RuntimeError,
+    zipfile.BadZipFile,
+    subprocess.SubprocessError,
+)
 
 
 def _read(
@@ -118,15 +127,7 @@ def previous_build(repository: str) -> list[Any]:
         if candidate is None:
             raise ValueError("missing or expired Build artifact")
         return _record(repository, *candidate)["images"]
-    except (
-        KeyError,
-        TypeError,
-        ValueError,
-        OSError,
-        RuntimeError,
-        zipfile.BadZipFile,
-        subprocess.SubprocessError,
-    ) as exc:
+    except _HISTORY_ERRORS as exc:
         print(
             f"Hosted image record unavailable, building on misses: {exc}",
             file=sys.stderr,
@@ -189,16 +190,25 @@ def _checked(repository: str, sha: str, *, private: bool) -> dict[str, Any] | No
     return {"repository": repository, "sha": sha, "check_run_id": run_id}
 
 
-def _previous_private(repository: str, hosted: str) -> dict[str, Any] | None:
-    """Find the last verified private revision even across legacy or invalid records."""
-    for artifact, run in _artifacts(repository):
-        try:
-            pair = _record(repository, artifact, run).get("pair")
-        except (ValueError, KeyError, TypeError, zipfile.BadZipFile):
-            print("Skipping an invalid Build record.", file=sys.stderr)
-            continue
-        if pair and _source_valid(pair.get("private"), hosted):
-            return pair["private"]
+def _previous_private(
+    repository: str, hosted: str, *, current_checked: bool
+) -> dict[str, Any] | None:
+    """Rebuild the checked tip if previous Build records cannot be read."""
+    try:
+        for artifact, run in _artifacts(repository):
+            try:
+                pair = _record(repository, artifact, run).get("pair")
+            except (ValueError, KeyError, TypeError, zipfile.BadZipFile):
+                print("Skipping an invalid Build record.", file=sys.stderr)
+                continue
+            if pair and _source_valid(pair.get("private"), hosted):
+                return pair["private"]
+    except _HISTORY_ERRORS:
+        # Review: unreadable history cannot tell a first build from a paired one.
+        # Without a checked tip, continuing could drop private code from the images.
+        if not current_checked:
+            raise
+        print("Build history unavailable, building the checked tip.", file=sys.stderr)
     return None
 
 
@@ -215,9 +225,9 @@ def resolve_pair() -> dict[str, Any]:
     )
     if not _source_valid(public, repository):
         raise ValueError("public main has no successful CI push for this SHA")
-    prior = _previous_private(repository, hosted)
     ref = json.loads(_read(hosted, "git/ref/heads/main", private=True, paginate=False))
     private = _checked(hosted, ref["object"]["sha"], private=True)
+    prior = _previous_private(repository, hosted, current_checked=private is not None)
     if not private:
         print(
             "No successful hosted marker for main, retaining the previous selection.",

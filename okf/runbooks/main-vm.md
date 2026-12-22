@@ -611,8 +611,11 @@ public tip. The App reads the hosted main SHA and its CI jobs. The latest matchi
 `ci.yml` push to main qualifies when its current attempt's `merged` job succeeds,
 even if the workflow is still dispatching Build. A missing, pending or failed
 marker keeps the hosted SHA and check ID from the newest verified paired Build.
-Before the first such record, an unchecked tip leaves the public build unchanged.
-With no App ID, Build uses the public diff alone.
+If the history lookup succeeds and finds no prior pair, an unchecked tip does
+not trigger a hosted-only build. Public changes can proceed without a pair.
+If the lookup fails, Build uses a currently checked hosted tip and treats it as
+changed. Without a successful marker, that lookup failure stops Build because
+a previous pair might exist. With no App ID, Build uses the public diff alone.
 
 The first checked pair or a change to its hosted SHA starts a build even if the
 public diff is empty. Beast checks out both full SHAs, verifies the independent

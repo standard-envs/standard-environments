@@ -292,6 +292,7 @@ def _resolve(
     dispatch=None,
     invalid_newer=False,
     prior_pair=None,
+    unavailable=None,
 ):
     """Run the selector with Actions reads replaced by recorded response shapes."""
     import subprocess
@@ -352,6 +353,8 @@ def _resolve(
             assert argv[0].endswith("retry_network.sh")
         else:
             assert env["GH_TOKEN"] == "public"
+        if path.split("?")[0] == f"repos/owner/ge/actions/{unavailable}":
+            raise subprocess.CalledProcessError(1, argv)
         if path == "repos/owner/ge/actions/artifacts/39/zip":
             return subprocess.CompletedProcess(argv, 0, b"corrupt")
         if path == "repos/owner/ge/actions/artifacts/38/zip":
@@ -648,3 +651,32 @@ def test_bad_latest_image_cache_still_rebuilds(monkeypatch):
 
     monkeypatch.setattr(module, "_api", api)
     assert module.previous_build("owner/ge") == []
+
+
+@pytest.mark.parametrize("unavailable", ["artifacts", "runs/14", "artifacts/38/zip"])
+def test_checked_tip_rebuilds_with_unreadable_history(
+    tmp_path, monkeypatch, unavailable
+):
+    """A successful current marker suffices when prior Build evidence is unavailable."""
+    selection = _resolve(
+        tmp_path, monkeypatch, marker="success", unavailable=unavailable
+    )
+    assert selection["private_changed"] is True
+    assert selection["pair"]["private"] == {
+        "repository": "owner/cloud",
+        "sha": "d" * 40,
+        "check_run_id": 31,
+    }
+
+
+@pytest.mark.parametrize("marker", [None, "failure"])
+@pytest.mark.parametrize("unavailable", ["artifacts", "runs/14", "artifacts/38/zip"])
+def test_unchecked_tip_and_unreadable_history_cannot_drop_private_code(
+    tmp_path, monkeypatch, marker, unavailable
+):
+    """An outage cannot establish that this is the first paired build."""
+    import subprocess
+
+    with pytest.raises(subprocess.CalledProcessError):
+        _resolve(tmp_path, monkeypatch, marker=marker, unavailable=unavailable)
+    assert not (tmp_path / "selection.json").exists()
