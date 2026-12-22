@@ -105,11 +105,11 @@ async def test_contributor_fast_path_sql_shape_aliases_and_guards(
     assert set(out) == {tid}
     assert session.execute.call_count == 1
     sql = _sql(session.execute.call_args.args[0])
-    direct_join = (
-        "LEFT OUTER JOIN trials "
-        "ON trials.trial_id = anon_1.trial_id AND anon_1.permitted"
+    direct_join_pat = (
+        r"LEFT OUTER JOIN trials ON trials\.trial_id = (\w+)\.trial_id "
+        r"AND \1\.permitted"
     )
-    assert direct_join in sql
+    assert re.search(direct_join_pat, sql) is not None
     assert "run_group_jobs" in sql
     assert "run_groups" in sql
     assert "run_group_jobs.job_id = trials.job_id" in sql
@@ -231,11 +231,11 @@ async def test_partial_with_null_discards_first_read_entirely_on_withdrawal() ->
 
     stage1_sql = _sql(session.execute.call_args_list[0].args[0])
     stage2_sql = _sql(session.execute.call_args_list[1].args[0])
-    direct_join = (
-        "LEFT OUTER JOIN trials "
-        "ON trials.trial_id = anon_1.trial_id AND anon_1.permitted"
+    direct_join_pat = (
+        r"LEFT OUTER JOIN trials ON trials\.trial_id = (\w+)\.trial_id "
+        r"AND \1\.permitted"
     )
-    assert direct_join in stage1_sql
+    assert re.search(direct_join_pat, stage1_sql) is not None
     assert "WITH RECURSIVE" not in stage1_sql
     # Stage 2 runs whole-batch scoped fallback with authority, privacy, lineage, org.
     assert "AS permitted" not in stage2_sql
