@@ -1139,6 +1139,41 @@ it("reads only the saved pick's key on open and sends no catalog search", async 
   expect(search).not.toHaveBeenCalled();
 });
 
+/** A saved key that is gone leaves the pick's model listed under the caller's other key, unmarked.
+ *  Breaks caught: that row doing nothing because its model is the saved one (Codex, PR 4424). */
+it("moves a gateway pick whose key is gone onto the same model under another key", async () => {
+  const user = userEvent.setup();
+  const gone = {
+    agent: "langgraph",
+    model: "anthropic/claude-haiku-5-5",
+    pickedModel: "anthropic/claude-haiku-5-5",
+    credentialId: SPARE_KEY_ID,
+    agentOptions: {},
+  };
+  vi.spyOn(pluginsApi, "fetchPluginSettings").mockResolvedValue([{
+    ...UNSET, plugin: "alert-triage", title: "Alert triage", launch: "admins", clis: ["langgraph"],
+    roles: [{ role: "triage", clis: ["langgraph"], ...gone, gateway: "litellm" }],
+  }]);
+  const save = vi.spyOn(pluginsApi, "savePluginSettings").mockImplementation(async () => UNSET);
+  vi.spyOn(api, "fetchCredentials").mockResolvedValue([ANTHROPIC_KEY]);
+  vi.spyOn(api, "fetchCredentialModels").mockResolvedValue(ANTHROPIC_LISTING);
+  stubAgentRoster({ items: [LANGGRAPH_ROSTER] });
+  nav.go("/settings?section=plugins&plugin=alert-triage");
+  renderPage();
+
+  const saved = await screen.findByRole("group", { name: "How the triage role runs" });
+  const { choices } = await openPicker(user, within(saved));
+  const row = await choices.findByRole("option", { name: /^anthropic\/claude-haiku-5-5 .*anthropic_api_key_main/ });
+  expect(row).toHaveAttribute("aria-selected", "false");
+  expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+  await user.click(row);
+  expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+  await user.click(screen.getByRole("button", { name: "Save" }));
+
+  await waitFor(() => expect(save).toHaveBeenCalledTimes(1));
+  expect(save.mock.calls[0]![1]).toMatchObject({ rolePicks: { triage: { credentialId: ANTHROPIC_KEY_ID, model: "anthropic/claude-haiku-5-5" } } });
+});
+
 /** A stored langgraph card carries either the whole key list or the first page and a total. */
 function serveLanggraphCard(key: Credential, choices: string[], listing: Record<string, unknown>[] | number, userId = "dev-admin") {
   const card = {

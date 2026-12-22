@@ -657,7 +657,9 @@ export function OpenRouterModelCombobox({
 
   /** Takes a row: a drop-down closes, and the picker's own box is emptied and refocused. */
   function select(option: OpenRouterModelOption) {
-    onSelect(option);
+    // In a drop-down, taking the row it marks changes nothing, as with a select. `holdsPick`
+    // decides, so a row under another sign-in is taken (Codex, PR 4424).
+    if (!host || !holdsPick(option)) onSelect(option);
     if (host) {
       host.close();
       return;

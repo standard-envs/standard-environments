@@ -1791,7 +1791,6 @@ export function AgentSelector({
                 notOffered={notOfferedPick}
                 lead={lead}
                 onSelect={(option: OpenRouterModelOption) => {
-                  if (option.providerModelId === target.providerModelId) return;
                   if (searchable && !option.credentialId) {
                     setLiveModels((current) => ({
                       ...current,
