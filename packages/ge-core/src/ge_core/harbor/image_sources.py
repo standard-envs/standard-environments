@@ -14,7 +14,7 @@ from bisect import bisect_left
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from itertools import chain
 from pathlib import Path
 from typing import Any
@@ -960,6 +960,38 @@ def inspect_image_sources(root: TaskPath) -> ImageSources | None:
         raise
     except (OSError, UnicodeError, ValueError, TypeError, yaml.YAMLError) as exc:
         raise ImageSourceError(f"invalid image source declaration: {exc}") from exc
+
+
+def inspect_team_sources(root: TaskPath) -> ImageSources:
+    """Select the hosted contract's one environment recipe and independent verifier."""
+    from ge_core.harbor.team_contract import TaskImageBuild
+
+    build = TaskImageBuild()
+    sources = inspect_image_sources(root)
+    if sources is None:
+        raise ImageSourceError("hosted team requires on_demand image sources")
+    recipes = sources.ordered("environment")
+    if (
+        len(recipes) != 1
+        or recipes[0].service != "main"
+        or recipes[0].context != (root / build.context).resolve()
+        or recipes[0].dockerfile != (root / build.dockerfile).resolve()
+        or recipes[0].platform not in (None, build.platform)
+        or any(key.startswith("environment/") for key in sources.image_services)
+    ):
+        raise ImageSourceError(
+            "hosted team requires one linux/amd64 environment/Dockerfile"
+        )
+    verifier = sources.ordered("tests")
+    if any(r.role != "tests" for r in verifier) or (
+        not any(r.service == "main" for r in verifier)
+        and "tests/main" not in sources.image_services
+    ):
+        raise ImageSourceError("hosted team requires an independent verifier image")
+    return replace(
+        sources,
+        recipes=(replace(recipes[0], platform=build.platform), *verifier),
+    )
 
 
 def executed_build_roles(

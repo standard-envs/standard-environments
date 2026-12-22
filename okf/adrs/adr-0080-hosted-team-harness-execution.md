@@ -19,6 +19,13 @@ sources:
   - "packages/ge-core/tests/test_gcp_batch_team_wire.py"
   - "services/api/src/ge_api/services/run_group_lanes.py"
   - "services/api/src/ge_api/services/team_submission.py"
+  - "packages/ge-core/src/ge_core/harbor/image_sources.py"
+  - "packages/ge-core/src/ge_core/harbor/source_approval.py"
+  - "packages/ge-core/src/ge_core/harbor/image_build.py"
+  - "packages/ge-core/tests/test_hosted_team_images.py"
+  - "services/api/src/ge_api/services/bundles.py"
+  - "services/api/src/ge_api/services/jobs.py"
+  - "services/api/tests/test_hosted_team_image_admission.py"
 related:
   - "okf/adrs/adr-0062-public-core-private-hosted-boundary.md"
   - "okf/adrs/adr-0063-team-evaluations.md"
@@ -85,6 +92,20 @@ Use one-shot deadlines for expiry. Stop writers and seal the evidence
 before Harbor grades in an isolated verifier container on the same VM.
 Tear down attempt resources on completion, failure or cancellation. A retry
 uses the same frozen inputs with fresh state.
+
+## Source approval for one attempt
+
+The descriptor's `task_digest` identifies the stored archive. The API and
+VM compare it with the selected archive digest and check the package stamp
+in `task.toml` against `package_fingerprint`. A different archive needs a
+new descriptor even when the Dockerfiles and image pins stay the same.
+
+Use the version's [source approvals](../architectures/source-image-approval.md)
+for both roles. The verifier must have its own recipe or image and cannot
+depend on the task image. Keep verifier-only dependencies out of the task
+build policy. The [image preparation helper](../architectures/two-vm-gcp-batch.md#hosted-team-image-preparation)
+returns the local Docker image ID for the hub and members and keeps the
+verifier pins separate. Submission and execution remain disabled.
 
 ## Capacity for one attempt
 

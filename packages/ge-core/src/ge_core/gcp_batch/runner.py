@@ -23,8 +23,15 @@ import stat
 import subprocess
 import sys
 import tomllib
-from collections.abc import Awaitable, Callable, Collection, Iterable, Mapping
-from contextlib import nullcontext, suppress
+from collections.abc import (
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Collection,
+    Iterable,
+    Mapping,
+)
+from contextlib import asynccontextmanager, nullcontext, suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from functools import partial
@@ -100,6 +107,7 @@ from ge_core.ports.model_gateway import ModelRoute
 from ge_core.ports.runner import JobSpec, RunHandle, RunStatus
 from ge_core.ports.storage import ObjectStorage
 from ge_core.source_token_channel import PullToken, SourceTokenChannel
+from ge_core.thread_work import joined
 
 logger = logging.getLogger(__name__)
 
@@ -1197,6 +1205,65 @@ class ImageDigestCollector(Protocol):
     def __call__(
         self, job_dir: Path, staged: Iterable[str], /, *, job_id: UUID | None = None
     ) -> dict[str, str]: ...
+
+
+@dataclass(frozen=True)
+class HostedTeamImage:
+    """One daemon ID for the hub and roster, with separate verifier inputs."""
+
+    image_id: str
+    verifier_images: dict[str, str]
+
+
+@asynccontextmanager
+async def hosted_team_image(
+    manifest: PhaseManifest,
+    task_cas: ObjectStorage,
+    work: Path,
+    *,
+    timeout: float,
+    source_build_gcp_registry_host: str | None = None,
+) -> AsyncIterator[HostedTeamImage]:
+    """Prepare one attempt's image without starting the hosted operator or a trial."""
+    from ge_core.harbor.image_build import TaskImageBuilder, make_task_image_builder
+    from ge_core.harbor.source_approval import approved_team_images
+
+    team = manifest.team_execution
+    if team is None or manifest.source_build_protocol != 3:
+        raise PhaseSetupError(
+            "hosted team image requires a descriptor and source-build protocol 3"
+        )
+    (digest,) = manifest.task_archive_digests
+    root = await materialise_bundle(task_cas, digest, work / "bundles")
+    approved = await asyncio.to_thread(
+        approved_team_images, root, digest, team, manifest.images
+    )
+    job = str(manifest.job_id)
+    builder = await make_task_image_builder(
+        TaskImageBuilder,
+        approved,
+        "environment",
+        work / "runner" / job / "image-build-environment.jsonl",
+        state=work / "runner" / ".image-builds" / job,
+        registry_hosts=(source_build_gcp_registry_host,)
+        if source_build_gcp_registry_host
+        else (),
+        gcp_registry_host=source_build_gcp_registry_host,
+    )
+    completed = False
+    try:
+        await builder.build(timeout)
+        yield HostedTeamImage(
+            builder.local_image_id("environment/main"), approved.verifier_images
+        )
+        completed = True
+    finally:
+        try:
+            await joined(asyncio.create_task(builder.close()))
+        except Exception:
+            if completed:
+                raise
+            logger.exception("hosted team image cleanup failed during error handling")
 
 
 async def run_phase(

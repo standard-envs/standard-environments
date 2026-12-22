@@ -38,6 +38,7 @@ from ge_core.harbor.local_image_staging import (
 )
 from ge_core.harbor.provider_liveness import docker_client_environment
 from ge_core.harbor.source_approval import (
+    ApprovedTeamImages,
     approved_mirrors,
     approved_source_images,
     build_source_policy,
@@ -55,6 +56,7 @@ from ge_core.harbor.source_network import (
     read_build_network_policy,
     registry_fetch_policy,
 )
+from ge_core.models.common import DIGEST_PATTERN
 from ge_core.models.sandbox_images import CENTRAL_REGISTRY_PLATFORM
 from ge_core.thread_work import shielded_thread
 
@@ -265,7 +267,7 @@ class TaskImageBuildSetupError(RuntimeError):
 class TaskImageBuilder:
     def __init__(
         self,
-        sources: ImageSources,
+        sources: ImageSources | ApprovedTeamImages,
         role: str,
         evidence: Path,
         state: Path | None = None,
@@ -276,15 +278,23 @@ class TaskImageBuilder:
         gcp_registry_host: str | None = None,
         registry_token_path: str | None = None,
     ) -> None:
-        self.sources, self.role = sources, role
-        if sources.task_root is None:
+        """Prepare an isolated builder with the selected source pins."""
+        self.sources = (
+            sources.sources if isinstance(sources, ApprovedTeamImages) else sources
+        )
+        self.role = role
+        root = self.sources.task_root
+        if root is None:
             raise TaskImageBuildError(f"{role}: source approval has no task bundle")
         try:
-            policy = read_build_network_policy(sources.task_root)
+            policy = read_build_network_policy(root)
             self.offline_runs = policy.mode == "none"
-            if self.offline_runs and any(r.frontend for r in sources.recipes):
+            if self.offline_runs and any(r.frontend for r in self.sources.recipes):
                 raise ImageSourceError("offline builds cannot use external frontends")
-            self.approved = approved_source_images(sources.task_root, sources)
+            self.approved = approved_source_images(root, self.sources)
+            if isinstance(sources, ApprovedTeamImages):
+                registry_images = sources.task_images
+                self.approved = {ref: self.approved[ref] for ref in registry_images}
             self.registry_images = approved_mirrors(
                 self.approved,
                 self.approved if registry_images is None else registry_images,
@@ -322,6 +332,7 @@ class TaskImageBuilder:
         try:
             self.evidence = evidence
             self.images: dict[str, str] = {}
+            self.image_ids: dict[str, str] = {}
             self.layouts: dict[str, Path] = {}
             self.layout_keys: frozenset[str] = frozenset()
             self.release_task: asyncio.Future[None] | None = None
@@ -879,6 +890,7 @@ class TaskImageBuilder:
         image_id = (
             await self.command("image", "inspect", "--format", "{{.Id}}", tag)
         ).strip()
+        self.image_ids[recipe.key] = image_id
         self.record(
             recipe=recipe.key,
             status="built",
@@ -886,6 +898,13 @@ class TaskImageBuilder:
             image_id=image_id,
             duration_seconds=time.monotonic() - started,
         )
+
+    def local_image_id(self, key: str) -> str:
+        """Return the daemon's immutable ID, retaining the build tag for cleanup."""
+        image_id = self.image_ids[key]
+        if not re.fullmatch(DIGEST_PATTERN, image_id):
+            raise TaskImageBuildError(f"{key}: invalid local Docker image ID")
+        return image_id
 
     async def close(self) -> None:
         release = getattr(self, "release_task", None)
