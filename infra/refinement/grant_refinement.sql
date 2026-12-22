@@ -1,7 +1,6 @@
 \set ON_ERROR_STOP on
--- Closes the refinement database to everyone but the service and its jobs, and gives them one way
--- to make a person's own role and schema. Run by hand (README.md); a second run changes nothing.
--- left_open: databases, comma separated, that it is agreed the two logins could also connect to.
+-- Closes the refinement database to all but the service and its jobs, and gives them one way to make
+-- a person's role and schema. Run by hand (README.md, left_open too); a second run changes nothing.
 \if :{?left_open} \else \set left_open '' \endif
 BEGIN;
 -- psql variables do not reach inside DO blocks, so they travel as settings of this transaction.

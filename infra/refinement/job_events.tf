@@ -18,6 +18,8 @@ resource "google_pubsub_subscription" "service" {
   expiration_policy {
     ttl = ""
   }
+  # Review note, finding shown invalid: signing needs no grant here. Pub/Sub's agent holds
+  # getOpenIdToken through roles/pubsub.serviceAgent on the project (read live 2026-12-22).
   push_config {
     push_endpoint = "${google_cloud_run_v2_service.refinement.uri}/events/jobs"
     oidc_token {
