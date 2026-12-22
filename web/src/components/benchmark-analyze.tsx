@@ -365,12 +365,12 @@ function BenchmarkAnalysesList({ source, userId, onDeleted }: {
   const query = useInfiniteQuery({
     queryKey,
     initialPageParam: undefined as string | undefined,
-    queryFn: ({ pageParam, signal }) => fetchBenchmarkAnalyses(source, { limit: BENCHMARK_ANALYSES_PAGE + 1, cursor: pageParam }, signal),
-    getNextPageParam: (lastPage) => lastPage.length > BENCHMARK_ANALYSES_PAGE ? analysisCursor(lastPage[BENCHMARK_ANALYSES_PAGE - 1]) : undefined,
+    queryFn: /** Fetch one extra report to detect another page. */ ({ pageParam, signal }) => fetchBenchmarkAnalyses(source, { limit: BENCHMARK_ANALYSES_PAGE + 1, cursor: pageParam }, signal),
+    getNextPageParam: /** Resume after the last displayed report. */ (lastPage) => lastPage.length > BENCHMARK_ANALYSES_PAGE ? analysisCursor(lastPage[BENCHMARK_ANALYSES_PAGE - 1]) : undefined,
     enabled,
   });
   const history = maskRefusedQueryResult(client, queryKey, query);
-  const analyses = useMemo(() => {
+  const analyses = useMemo(/** Keep the first occurrence across page boundaries. */ () => {
     const seen = new Set<string>();
     const items: Analysis[] = [];
     for (const page of history.data?.pages ?? []) {
@@ -386,11 +386,11 @@ function BenchmarkAnalysesList({ source, userId, onDeleted }: {
     ...subjects,
     ...analyses.filter((entry) => entry.status === "queued").map((entry) => liveSubject.analysis(entry.analysisId)),
   ], queryKey);
-  return <details className="rounded-lg border border-border-soft p-3" onToggle={(event) => setOpen(event.currentTarget.open)}>
+  return <details className="rounded-lg border border-border-soft p-3" onToggle={/** Read history only while expanded. */ (event) => setOpen(event.currentTarget.open)}>
     <summary className={`cursor-pointer list-none ${buttonVariants({ size: "sm" })}`}>All analyses of this benchmark</summary>
     {history.error ? <p role="alert" className="mt-2 text-sm text-err">{history.error.message}</p> : null}
-    {open && history.isPending ? <p role="status" className="mt-2 text-muted">Loading analyses…</p> : null}
-    {open && history.isSuccess && !analyses.length ? <p className="mt-2 text-muted">No analyses yet.</p> : null}
+    {open && history.isPending ? <p role="status" className="mt-2 text-accent">Loading analyses…</p> : null}
+    {open && history.isSuccess && history.data && !analyses.length ? <p className="mt-2 text-warn">No analyses yet.</p> : null}
     {open && analyses.length > 0 ? <div className="mt-2 overflow-x-auto"><table className="w-full text-left text-sm">
       <thead><tr className="text-xs text-muted"><th className="pr-3">Started</th><th className="pr-3">Target</th><th className="pr-3">Plugin</th><th className="pr-3">Model</th><th className="pr-3">Status</th><th /></tr></thead>
       <tbody>{analyses.map((a) => <tr key={a.analysisId} className="border-t border-border-soft">
@@ -402,7 +402,7 @@ function BenchmarkAnalysesList({ source, userId, onDeleted }: {
         <td className="whitespace-nowrap py-1"><span className="inline-flex items-center gap-2"><Link className={buttonVariants({ size: "sm" })} href={`/benchmarks/analyses/${a.analysisId}`}>Open</Link><AnalysisDeleteMenu analysis={a} onDeleted={onDeleted} /></span></td>
       </tr>)}</tbody>
     </table></div> : null}
-    {open && history.data && history.hasNextPage ? <div className="mt-2"><Button size="sm" disabled={history.isFetchingNextPage} onClick={() => void history.fetchNextPage()}>{history.isFetchingNextPage ? "Loading…" : "Load more"}</Button></div> : null}
+    {open && history.data && history.hasNextPage ? <div className="mt-2"><Button size="sm" disabled={history.isFetchingNextPage} onClick={/** Append the next page of reports. */ () => void history.fetchNextPage()}>{history.isFetchingNextPage ? "Loading…" : "Load more"}</Button></div> : null}
   </details>;
 }
 

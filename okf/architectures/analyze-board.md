@@ -1988,9 +1988,10 @@ keeps that order for each overlapping history. The row still matches the entire
 job and trial selection before offering a report. For a 400, 403, 404, 413 or
 422 response or a report schema error, each active row retries separately.
 Server outages do not trigger this retry. Comparisons and paged benchmark history keep their own requests.
-On custom benchmarks and datasets, opening the benchmark history list enables
-its read (STA-1288, ADR-0049). Closing the list pauses reads. A 401, 403 or 404
-on that query hides its cached reports until a successful read.
+On custom benchmarks and datasets, SE Analyze shows the collapsed benchmark
+history list even when there are no reports (STA-1288, ADR-0049). Opening it
+enables the read. Closing it pauses reads. A 401, 403 or 404 hides cached
+reports and the empty notice until a successful read.
 
 An open SE Analyze report follows its row in the viewer's setup across edits to other
 groups. Its report files stay selected across a sibling edit or evidence reorder and resume

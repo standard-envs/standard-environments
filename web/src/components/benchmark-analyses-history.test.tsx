@@ -1,8 +1,9 @@
 import { FIRST, mount, openAnalyze } from "./benchmark-analyze.test-support";
+import { QueryClient } from "@tanstack/react-query";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
-import { deleteAnalysis, fetchBenchmarkAnalyses, previewAnalysisDeletion, type Analysis } from "@/data/analyses-client";
+import { benchmarkAnalysesKey, deleteAnalysis, fetchBenchmarkAnalyses, previewAnalysisDeletion, type Analysis } from "@/data/analyses-client";
 import { PRESETS, setIdentity } from "@/lib/identity-store";
 import { emitChange, installFakeEventSource, markReady, streamSubjects } from "@/lib/live-events.test-support";
 
@@ -190,9 +191,11 @@ it.each(["custom", "dataset"] as const)("reads %s benchmark history only while e
 
   const user = userEvent.setup();
   const summary = screen.getByText("All analyses of this benchmark");
+  expect(summary.closest("details")!.open).toBe(false);
   await user.click(summary);
   await act(async () => { markReady(); });
-  expect(await screen.findByText("No analyses yet.")).toBeVisible();
+  expect(await screen.findByText("No analyses yet.")).toHaveClass("text-warn");
+  expect(screen.getByText("No analyses yet.")).toBeVisible();
   expect(fetchBenchmarkAnalyses).toHaveBeenCalledTimes(1);
 
   await user.click(summary);
@@ -207,7 +210,8 @@ it.each(["custom", "dataset"] as const)("reads %s benchmark history only while e
 it("hides cached history on refusal and recovers on Refresh", async () => {
   const entry = saved({ analysisId: FIRST });
   vi.mocked(fetchBenchmarkAnalyses).mockResolvedValue([entry]);
-  mount("custom");
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  mount("custom", client, PRESETS.contributor);
   await openAnalyze();
   const user = userEvent.setup();
   const summary = screen.getByText("All analyses of this benchmark");
@@ -219,6 +223,11 @@ it("hides cached history on refusal and recovers on Refresh", async () => {
   await user.click(refresh);
   expect(await history.findByRole("alert")).toHaveTextContent("Access denied");
   expect(history.queryByRole("link")).toBeNull();
+  const key = benchmarkAnalysesKey(PRESETS.contributor.userId, { kind: "custom", id: FIRST });
+  act(() => { client.setQueryData(key, { pages: [[entry]], pageParams: [undefined] }); });
+  await waitFor(() => expect(history.queryByRole("alert")).toBeNull());
+  expect(history.queryByRole("link")).toBeNull();
+  expect(history.queryByText("No analyses yet.")).toBeNull();
   await user.click(refresh);
   expect(await history.findByRole("link", { name: "Open" })).toHaveAttribute("href", `/benchmarks/analyses/${FIRST}`);
 });
