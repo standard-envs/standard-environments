@@ -282,8 +282,9 @@ def connect(
         try:
             _replace_settings(*_INSTALLERS[name]())
         except (OSError, ValueError) as exc:
+            saved = "defaults saved" if all_projects else "the project is connected"
             typer.secho(
-                f"error: connected, but the {name} hooks were not added: {exc}",
+                f"error: {saved}, but the {name} hooks were not added: {exc}",
                 fg=typer.colors.RED,
                 err=True,
             )
