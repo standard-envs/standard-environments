@@ -1216,7 +1216,9 @@ before the summary names a group, on a custom benchmark or a dataset
 (STA-1353). The stream keeps that subject through
 a group switch while Zero checks the next page. A visit has one such wait
 for its page, and a later group that Analyze opens by itself gets one more
-(STA-1352). A group picked by hand gets none. See
+(STA-1352). A manual choice skips the automatic group's stream wait even
+when Zero has yet to answer for that group. The usual catch-up still runs if
+the page starts before coverage (STA-1304). See
 [ADR-0049](../adrs/adr-0049-leaderboard-first-read.md).
 
 Run scores uses the same wait for `scores` and `user_runs:<viewer>` together. A task's
