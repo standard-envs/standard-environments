@@ -1,6 +1,6 @@
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { rowFit } from "./chart-primitives";
+import { empty, rowFit, type View } from "./chart-primitives";
 import { type ChartHub, EChart } from "./echart";
 
 // A stand-in for each chart ECharts would draw: its handlers and the actions sent to it.
@@ -154,10 +154,29 @@ it("gives screen readers each chart's data, or the reason it has none, under its
   render(<><EChart {...props} label="By task" built={{ h: 100, opt: { series: [] } }} />
     <EChart {...props} label="Every task" built={{ h: 100, opt: {}, empty: "No graded trials in this group" }} /></>);
   /** The aria option a chart was last drawn with. */
-  const aria = (i: number) => (charts[i].setOption.mock.calls.at(-1)![0] as { aria: { enabled: boolean; label: { general?: { withoutTitle: string }; description?: string } } }).aria;
+  const aria = (i: number) => (charts[i].setOption.mock.calls.at(-1)![0] as { aria: { enabled: boolean; label: { general?: { withoutTitle: string } } } }).aria;
   expect(aria(0).enabled).toBe(true);
   expect(aria(0).label.general?.withoutTitle).toMatch(/^By task/);
-  expect(aria(1).label.description).toBe("Every task. No graded trials in this group");
+  expect(screen.getByRole("img", { name: "Every task. No graded trials in this group" })).toBeTruthy();
+});
+
+it("says why a chart has nothing to draw in page text, which a narrow card wraps, and draws no chart", () => {
+  const why = "None of these run groups reran every task. Run groups that did: Sonnet 5.5 high, Luna 6 high";
+  const v = { m: { d: { group: { kind: "run" } } }, T: { ink: "#000", muted: "#666", rule: "#ccc", panel: "#fff", font: "sans-serif" } } as unknown as View;
+  render(<EChart built={empty(v, why)} hub={new Set()} onPick={() => undefined} label="pass@k" configOf={() => null} labelOf={(key) => key} />);
+  expect(screen.getByRole("img", { name: `pass@k. ${why}` }).textContent).toBe(why);
+  expect(charts).toHaveLength(0);
+});
+
+it("drops its chart while it has nothing to draw, and starts a fresh one when it has again", () => {
+  const props = { hub: new Set() as ChartHub, onPick: () => undefined, label: "bars", configOf: () => null, labelOf: (key: string) => key };
+  const { rerender } = render(<EChart {...props} built={{ h: 100, opt: {} }} />);
+  rerender(<EChart {...props} built={{ h: 100, opt: {}, empty: "Add a run group" }} />);
+  expect(props.hub.size).toBe(0);
+  rerender(<EChart {...props} built={{ h: 100, opt: { series: [] } }} />);
+  expect(props.hub.size).toBe(1);
+  expect(charts).toHaveLength(2);
+  expect(charts[1].setOption.mock.calls.at(-1)![0]).toMatchObject({ series: [] });
 });
 
 it("picks a run group named in a legend, as its line and axis names do, and keeps its line drawn", () => {

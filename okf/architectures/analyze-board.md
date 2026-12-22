@@ -3203,8 +3203,8 @@ and the `Head to head and significance`, `Grader agreement` and `Tasks` sections
 stay mounted inside the `<details>` so `DocsProvider.showInApp` opens the ancestor `<details>`,
 which a `MutationObserver` on its `open` attribute syncs into React state, and clicking a folded
 sector's jump link under the lineup opens the fold as well. Output speed is drawn in the Time and speed sector.
-Each chart gives screen readers its data, or the
-reason it has none, under its card title (ECharts `aria`), and a grader-pair card's (i)
+Each chart gives screen readers its data (ECharts `aria`), or the
+reason it has none, under its card title, and a grader-pair card's (i)
 explains the card, since the pair it shows has no description of its own. A frontier card with nothing to
 plot says why. An empty lineup offers Show all when another group can be plotted and
 asks for a group otherwise. Values all zero or missing say a log axis needs a value above zero, and a
@@ -3238,6 +3238,10 @@ labels stay at their bars, and a chart with a right-hand column is drawn unchang
 wide as its longest line plus 12 px, wraps its names in a 100 px column, and scrolls sideways in its card when wider
 than it. Below 640 px a card's (i) box spans the card's header. Upright bars, rings and scatters with a value on both
 axes (reward against cost or time, difficulty against discrimination) are drawn as before.
+
+A chart with nothing to draw is not drawn. `EChart` prints the reason (`Built.empty`) as page text, in a space at least
+as tall as the chart, with lines of at most 520 px that wrap to a narrower card. Until 2026-12-22 (STA-1291) it was
+canvas text in a box 520 px wide, which a phone's card cut at both ends.
 
 ## Rules that hide or relabel results
 
@@ -3399,8 +3403,8 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   the ranked cards do. A run group with no cell for the term has no bar, and a lineup member
   without one is named under the chart. An empty chart in place of the bars (an empty Lineup) flexes beside the ring
   and, since 2026-11-14, takes the row's width when stacked, as the ring's column does; its wrapper had been 0 px wide
-  on a phone, so the notice never drew. Beside the ring in a row under about 880 px (the ring's 320 + 40 + the notice's 520 px
-  text width) that notice is still clipped. `rowFit`'s `notice` option keeps the ring at 28% of the row beside that notice; with
+  on a phone, so the notice never drew. Beside the ring its words wrap within the remaining width (STA-1291). `rowFit`'s `notice`
+  option keeps the ring at 28% of the row beside that notice; with
   nothing built (no term has a score) the row stacks and the ring stands alone at up to 472 px, as on the public page.
   A bar prints its value alone, even over fewer of the
   term's tasks than the chip's count, and every bar's hover card has a Scored tasks line, "n of N". `n_tasks` counts reward cells, which come only from scored
