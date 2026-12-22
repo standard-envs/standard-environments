@@ -28,6 +28,7 @@ links:
   - "https://linear.app/standard-environments/issue/STA-1229"
   - "https://linear.app/standard-environments/issue/STA-1288"
   - "https://linear.app/standard-environments/issue/STA-1240"
+  - "https://linear.app/standard-environments/issue/STA-1304"
 ---
 
 # ADR-0049: Subscribe before the first cold leaderboard fallback
@@ -75,6 +76,24 @@ navigation is restored, alongside the named page's startup. They do not wait for
 Zero's page answer. Analyze starts them only once Model groups is neither
 deciding nor on screen (`standardComparisonEnabled`), so a delayed opening
 choice reads no Standard summary or page.
+
+## Changing the Standard group in custom Analyze (2026-12-22)
+
+The leaderboard subject names the benchmark. Changing groups changes the
+page query key, but the stream can keep listening to the same subject.
+Dropping it while Zero checks the next group made the next ready frame
+repeat the page read. That second answer could refresh the summary, board
+status and board even when the selection and scores stayed the same.
+
+Once REST can answer for a missing row, Standard Analyze keeps listening
+while the summary picks a group and while Zero checks another group for
+the same owner. This applies to the current comparison after navigation
+is restored. A stored row, an access refusal or leaving the comparison
+ends that extra coverage. Refused reads keep their usual recovery rules.
+
+With no Zero URL, custom Analyze subscribes while the opening grouping
+choice is pending. A linked page still starts as soon as Standard opens.
+If it starts before coverage, the next ready frame still catches it up.
 
 ## Standard Metrics on a custom benchmark (2026-12-22)
 

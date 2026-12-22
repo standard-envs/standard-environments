@@ -108,8 +108,6 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   // The first read waits for a stream that hears the definition, so its ready asks for no second read (ADR-0049).
   // Review finding (a warm board's selector waits for the ready) shown invalid: the definition re-read
   // runs with or without a Zero row, while the table continues to paint from Zero.
-  // Review finding (a Standard page with no group waits two readies) shown invalid: subscribing the page
-  // earlier would reopen the stream on the warm Zero path; the extra wait has its own 1 s deadline.
   const readSummary = useLeaderboardRestEnabled({ key: hashKey(summaryKey), subject: groupsSubject,
     scope: hashKey(summaryScope), enabled: enabled && navigationRestored, eligible: summaryWake && live.freshAfter === 0, hasRow: false });
   const summaryRead = useBenchmarkQuery<Awaited<ReturnType<typeof owner.summary>>>({
@@ -335,8 +333,15 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   }, [unsettledFullPage, restQuery.isFetching, restQuery.data, restQuery.error, fullScope]);
   useReadRefusedAgain(pageRefused && restEnabled, restQuery, live.row);
   useRestFollowsStoredRow(restKey, needsFullPage ? {...live, page: undefined} : live, revision, !unsettledFullPage && !pageRefused);
+  // Once Standard Analyze needs REST, keep hearing the owner's changes while the summary picks
+  // a group or Zero checks the next one. Dropping coverage here would force a catch-up read.
+  const [coveredOwner, setCoveredOwner] = useState<string>();
+  const coverSelection = completeEvidence && summaryWake && !summaryRefused && !pageRefused && !live.row
+    && (live.fallbackReady || coveredOwner === ownerScope);
+  const nextOwner = coverSelection ? ownerScope : undefined;
+  if (nextOwner !== coveredOwner) setCoveredOwner(nextOwner);
   useLiveSubjects([
-    restEnabled && (revision === null ? !live.row : !!restQuery.data?.building) && leaderboardSubject,
+    (coverSelection || (restEnabled && (revision === null ? !live.row : !!restQuery.data?.building))) && leaderboardSubject,
   ], restKey);
   // Review finding (Zero's page shows over a refused key) shown invalid: a REST answer for any page
   // of the scope lifts its refusal, and REST does not re-read a key while Zero has its page.

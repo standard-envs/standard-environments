@@ -1,0 +1,36 @@
+- note: "okf/adrs/adr-0049-leaderboard-first-read.md"
+  by: "codex/sta-1304-standard-analyze-reads"
+  at: "2026-12-22T16:36:46.385150Z"
+  kind: reread
+  status: pass
+  method: "Compared the changed leaderboard subscription paragraphs with useLeaderboardComparison, BenchmarkAnalyze, the Zero fallback and LiveEvents ready handling. Checked custom setup before the choice, missing and stored rows, summary selection, refusal and ordinary catch-up. Did not recheck unrelated sections."
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-1304-standard-analyze-reads"
+  at: "2026-12-22T16:36:46.385150Z"
+  kind: reread
+  status: pass
+  method: "Compared the changed leaderboard subscription paragraphs with useLeaderboardComparison, BenchmarkAnalyze, the Zero fallback and LiveEvents ready handling. Checked custom setup before the choice, missing and stored rows, summary selection, refusal and ordinary catch-up. Did not recheck unrelated sections."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-1304-standard-analyze-reads"
+  at: "2026-12-22T16:36:46.385150Z"
+  kind: reread
+  status: pass
+  method: "Compared the changed leaderboard subscription paragraphs with useLeaderboardComparison, BenchmarkAnalyze, the Zero fallback and LiveEvents ready handling. Checked custom setup before the choice, missing and stored rows, summary selection, refusal and ordinary catch-up. Did not recheck unrelated sections."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/sta-1304-standard-analyze-reads"
+  at: "2026-12-22T16:38:12.667191Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for live-events, zero-display-sync, leaderboard, BenchmarkAnalyze, Standard Analyze and comparison group. Did not reread the full notes or verify documentation delivery, campaigns or the historical Zero measurements."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1304-standard-analyze-reads"
+  at: "2026-12-22T16:38:12.667191Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for live-events, zero-display-sync, leaderboard, BenchmarkAnalyze, Standard Analyze and comparison group. Did not reread the full notes or verify documentation delivery, campaigns or the historical Zero measurements."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "codex/sta-1304-standard-analyze-reads"
+  at: "2026-12-22T16:38:12.667191Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for live-events, zero-display-sync, leaderboard, BenchmarkAnalyze, Standard Analyze and comparison group. Did not reread the full notes or verify documentation delivery, campaigns or the historical Zero measurements."
