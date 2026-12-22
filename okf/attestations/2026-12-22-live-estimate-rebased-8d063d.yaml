@@ -52,12 +52,12 @@
   at: "2026-12-22T10:27:27.847035Z"
   kind: reread
   status: pass
-  method: "re-read the Live workflow runs subsection, lines 191-197, against the edited guide block"
+  method: "re-read the Live workflow runs subsection, lines 191-197, against the edited guide block; the rest of the note was not re-read"
   details: "sessions paragraph now names the estimated cost in the transcript header"
 - note: "okf/architectures/trace-data.md"
   by: "grok/live-estimate-rebased"
   at: "2026-12-22T10:44:00.001939Z"
   kind: reread
   status: pass
-  method: "re-read the Cost section at lines 390-404 against the round-1 edits in trace_ingest and cost.py"
+  method: "re-read the Cost section at lines 390-404 against the round-1 edits in trace_ingest and cost.py; the rest of the note was not re-read"
   details: "anthropic slash form priced; a non-finite total clears the figure"
