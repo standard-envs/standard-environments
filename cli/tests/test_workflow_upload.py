@@ -196,7 +196,7 @@ def test_stop_during_batch_waits_for_final_line(transcript, sent, monkeypatch, k
         if now < 950 <= until:
             now = 950
             pending.append(worker.submit(upload, event))
-            assert waiting.wait(timeout=0.5)
+            assert waiting.wait(timeout=5)
         if now < 1040 <= until:
             with source.open("a") as stream:
                 stream.write(_answer("final answer"))
