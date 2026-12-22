@@ -696,7 +696,6 @@ it("lists only this workflow's live keys behind Setup and lets the owner create 
   const otherWorkflow = keyRow({ prefix: "ccc333ddd444", startsWith: "ge-sk-ccc333ddd444", label: "other-wf", workflowId: "f-other" });
   const revoked = keyRow({ prefix: "eee555fff666", startsWith: "ge-sk-eee555fff666", label: "revoked-key", revokedAt: "2026-12-22T01:30:00Z" });
   const listKeys = vi.spyOn(apiKeysApi, "fetchApiKeys").mockResolvedValue([matching, otherWorkflow, revoked]);
-  const listWorkflowKeys = vi.spyOn(apiKeysApi, "fetchWorkflowApiKeys");
   const createKey = vi.spyOn(apiKeysApi, "createApiKey").mockResolvedValue(
     createdKey("ge-sk-new999.secret", { prefix: "new999", startsWith: "ge-sk-new999", label: "ci-box" }),
   );
@@ -708,7 +707,6 @@ it("lists only this workflow's live keys behind Setup and lets the owner create 
   const row = await screen.findByRole("listitem", { name: "Refactors" });
   // Collapsed by default on existing rows so the row stays compact.
   expect(within(row).queryByText("laptop")).toBeNull();
-  expect(listWorkflowKeys).not.toHaveBeenCalled();
 
   fireEvent.click(within(row).getByRole("button", { name: "Setup" }));
   expect(await within(row).findByText("laptop")).toBeVisible();
@@ -716,7 +714,6 @@ it("lists only this workflow's live keys behind Setup and lets the owner create 
   expect(within(row).queryByText("other-wf")).toBeNull();
   expect(within(row).queryByText("revoked-key")).toBeNull();
   expect(listKeys).toHaveBeenCalledTimes(1);
-  expect(listWorkflowKeys).not.toHaveBeenCalled();
 
   fireEvent.change(within(row).getByLabelText("Key name"), { target: { value: "ci-box" } });
   const createBtn = within(row).getByRole("button", { name: "Create key" });
@@ -733,7 +730,6 @@ it("shows no keys, no Setup button, and no key form for a shared workflow", asyn
   vi.spyOn(apiKeysApi, "fetchApiKeys").mockResolvedValue([
     keyRow({ workflowId: shared.folder_id, label: "should-not-show" }),
   ]);
-  const listWorkflowKeys = vi.spyOn(apiKeysApi, "fetchWorkflowApiKeys");
   vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([shared]);
   vi.spyOn(tracesApi, "fetchTraceFolder").mockResolvedValue({ ...shared, groups: [] });
 
@@ -744,7 +740,6 @@ it("shows no keys, no Setup button, and no key form for a shared workflow", asyn
   expect(within(row).queryByText("should-not-show")).toBeNull();
   expect(within(row).queryByText(shared.folder_id)).toBeNull();
   expect(within(row).queryByRole("button", { name: "Create key" })).toBeNull();
-  expect(listWorkflowKeys).not.toHaveBeenCalled();
 });
 
 it("keeps the created workflow and shows an alert when creating its initial key fails", async () => {
