@@ -137,7 +137,16 @@ describe("proxy matcher", () => {
     ["/api/internal/gateway/record-switch", false],
     ["/api/internal/gateway/record-switchx", true],
     ["/api/internal/gateway/other", true],
-  ] as const)("exempts only the exact gateway relays, which bring their own token and no session: %s", async (url, matched) => {
+    ["/api/internal/refinement/jobs", false],
+    ["/api/internal/refinement/jobs/0b9c7a52-6d0e-4a55-9d0c-2f6f0d1f7f10/github-token", false],
+    ["/api/internal/refinement/jobs/0b9c7a52-6d0e-4a55-9d0c-2f6f0d1f7f10/finish", false],
+    ["/api/internal/refinement/workflows/0b9c7a52-6d0e-4a55-9d0c-2f6f0d1f7f10/github-token", false],
+    ["/api/internal/refinement/jobs/0b9c7a52-6d0e-4a55-9d0c-2f6f0d1f7f10", true],
+    ["/api/internal/refinement/jobs/0b9c7a52-6d0e-4a55-9d0c-2f6f0d1f7f10/other", true],
+    ["/api/internal/refinement/gateway/saved-keys", true],
+    ["/api/internal/refinement", true],
+    ["/api/internal/refinementx/jobs", true],
+  ] as const)("exempts only the relays that bring their own token and no session: %s", async (url, matched) => {
     const { config } = await import("./proxy");
     expect(unstable_doesMiddlewareMatch({ config, url })).toBe(matched);
   });

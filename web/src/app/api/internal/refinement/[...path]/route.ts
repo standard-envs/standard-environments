@@ -1,0 +1,33 @@
+import { authConfiguration } from "@/lib/auth-config";
+import { readBoundedBody } from "@/lib/request-limits";
+
+export const dynamic = "force-dynamic";
+
+/** What names the caller and its job; no cookie or other header goes to the API. */
+const FORWARDED_HEADERS = ["authorization", "x-refinement-job-key"] as const;
+
+/** The API routes this passes on, each a POST; nothing else under the API's /internal is reachable here. */
+const ROUTES = /^(?:jobs|jobs\/[0-9a-f-]{36}\/(?:github-token|finish)|workflows\/[0-9a-f-]{36}\/github-token)$/;
+
+/** Relay one refinement service call to the API, which checks its Google identity, and return the API's answer. */
+export async function POST(request: Request, context: { params: Promise<{ path: string[] }> }): Promise<Response> {
+  const path = (await context.params).path.join("/");
+  if (!ROUTES.test(path)) return new Response(null, { status: 404 });
+  const body = await readBoundedBody(request);
+  if (body === null) return new Response(null, { status: 413 });
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  for (const name of FORWARDED_HEADERS) {
+    const value = request.headers.get(name);
+    if (value !== null) headers[name] = value;
+  }
+  try {
+    const response = await fetch(`${authConfiguration().upstream}/internal/refinement/${path}`, {
+      method: "POST", headers, body: body as BodyInit, cache: "no-store", signal: request.signal, redirect: "error",
+    });
+    const type = response.headers.get("content-type");
+    // An answer can hold a token, so nothing on the way may keep it.
+    return new Response(response.body, { status: response.status, headers: { "Cache-Control": "no-store", ...(type && { "Content-Type": type }) } });
+  } catch {
+    return new Response(null, { status: 503 });
+  }
+}

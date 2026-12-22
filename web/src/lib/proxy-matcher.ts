@@ -12,6 +12,7 @@ export const CORE_PROXY_EXCLUSIONS = [
   "api/github/review-runners$",
   "api/github/repo-sources$",
   "api/internal/gateway/(?:saved-keys|record-switch)$",
+  "api/internal/refinement/(?:jobs|jobs/[0-9a-f-]{36}/(?:github-token|finish)|workflows/[0-9a-f-]{36}/github-token)$",
   "api/cli-proxy/[0-9a-f-]{36}/v1/[a-z_/]+$",
   "api/cli-proxy/[0-9a-f-]{36}/v1beta/models/[a-zA-Z0-9][a-zA-Z0-9._-]*:(?:generateContent|streamGenerateContent|countTokens)$",
   "api/ge/(?:harnesses/versions|mcp-catalog/servers|bundles|docs/images|docs/videos|skill-overlays|rounds/[^/]+/analyses|analyses|workflows/[^/]+/batches|uploads/[^/]+/files/\\d+|sandbox-setups|sandbox-setups/[^/]+/revisions)$",
