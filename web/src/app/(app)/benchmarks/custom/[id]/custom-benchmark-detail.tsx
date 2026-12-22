@@ -633,7 +633,7 @@ function CustomBenchmarkDetailView({
           {view === "scores" ? (
             <CustomBenchmarkRounds benchmarkId={benchmarkId} devUserId={identity.userId} />
           ) : null}
-          {view === "analyze" ? <BenchmarkAnalyze source={source} hasPrompts={hasPrompts} canEdit={settingsEditable} canRefine={qaMine && !qaAccess.closed} keepComparisonFocus={keepComparisonFocus} /> : null}
+          {view === "analyze" ? <BenchmarkAnalyze source={source} hasPrompts={hasPrompts} canEdit={settingsEditable} canRefine={qaMine && !qaAccess.closed} keepComparisonFocus={keepComparisonFocus} shared={published && !archived} /> : null}
           {/* Tasks stays mounted once read: its table holds the only copy of an unsaved order. */}
           <div hidden={view !== "tasks"}>
             {/* An archive or field save in flight holds the table and the launcher too. */}

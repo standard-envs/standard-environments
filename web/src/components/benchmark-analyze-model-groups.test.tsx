@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { BOARD_READ, BOARD_STATUS, FIRST, groupsResponse, mount, OWNED_GROUPS_PATH } from "./benchmark-analyze.test-support";
+import { BOARD_READ, BOARD_STATUS, FIRST, groupsResponse, mount, OWNED_GROUPS_PATH, synced } from "./benchmark-analyze.test-support";
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient } from "@tanstack/react-query";
@@ -83,6 +83,30 @@ it("opens Metrics on the setup's board once the benchmark has a saved model grou
   expect(screen.getByRole("button", { name: "Model groups" })).toHaveAttribute("aria-pressed", "true");
   expect(screen.queryByLabelText("Leaderboard group")).not.toBeInTheDocument();
   expect(await screen.findByText(/when this setup's scores last changed/)).toBeInTheDocument();
+});
+
+it("draws a published benchmark's saved setup from its shared answer, reading no status or board even on a report event", async () => {
+  const { reads } = modelRowsResponses();
+  installFakeEventSource();
+  onTestFinished(/** Restore EventSource outside these live-reader cases. */ () => { vi.unstubAllGlobals(); });
+  remember("custom", "models");
+  window.history.replaceState(null, "", "/?view=analyze");
+  synced.shared = { status: { board_id: BOARD_STATUS.board_id, judge_board_id: null, computed_at: BOARD_STATUS.computed_at, scores_updating: false, scores_stale: false,
+    regrades: BOARD_STATUS.regrades, run_in_progress: false, building: false, judging: null, invented_claims: null },
+    parts: [{ part: '["board"]', digest: "g1", content: BOARD_READ.board }], judgeParts: [] };
+  mount("custom", new QueryClient({ defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } } }), undefined, true, false, true);
+  await waitFor(/** Wait for the subjects the page's reads hold on. */ () => expect(streamSubjects()).toEqual(expect.arrayContaining([RECIPIENT_DEFINITION, `leaderboard:${FIRST}`])));
+  await act(/** Acknowledge the stream before the reads it holds start. */ async () => markReady());
+  await waitFor(/** The model page starts once its summary answers. */ () => expect(reads.pages).toHaveLength(1));
+  expect(await screen.findByRole("region", { name: "Lineup" })).toBeInTheDocument();
+  expect(synced.sharedReads).toContain(true);
+  await waitFor(/** The board's status read holds on the benchmark's reports. */ () => expect(streamSubjects()).toContain(`benchmark_analyses:${FIRST}`));
+  await act(/** Deliver a report filed on the benchmark, then yield to the work it starts. */ async () => {
+    emitChange([`benchmark_analyses:${FIRST}`]);
+    await new Promise(/** Yield one task. */ (resolve) => setTimeout(resolve));
+  });
+  expect(fetchAnalyzeBoardStatus).not.toHaveBeenCalled();
+  expect(fetchAnalyzeBoard).not.toHaveBeenCalled();
 });
 
 /** Opens Model groups with its summary read held back, before any Standard read; returns what lets the summary answer. */

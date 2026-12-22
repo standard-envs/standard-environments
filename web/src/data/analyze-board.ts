@@ -170,6 +170,8 @@ const statusSchema = z.object({
   // A group saved or published whose first board is not built yet: only its mark is stored.
   building: z.boolean().default(false),
 });
+/** A shared selection's answer still owed: the API checked no status and read no board. */
+const pendingSchema = z.strictObject({ kind: z.literal("pending") });
 const setupStatusSchema = statusSchema.or(z.strictObject({ kind: z.literal("refused"), detail: z.string() }));
 const responseSchema = statusSchema.omit({ regrades: true, judging: true, invented_claims: true, replicated: true, building: true }).extend({ board: boardSchema, judge: judgeSchema.nullable() });
 
@@ -177,12 +179,15 @@ export type Board = z.infer<typeof boardSchema>;
 export type BoardJudge = z.infer<typeof judgeSchema>;
 export type BoardRead = z.infer<typeof responseSchema>;
 export type BoardStatus = z.infer<typeof statusSchema>;
+export type BoardPending = z.infer<typeof pendingSchema>;
 export type BoardMetric = Board["metrics"][number];
 export type BoardConfiguration = Board["configurations"][number];
 
 /** Where a stored board lives on a custom benchmark or a public dataset: one leaderboard group partition
     (a dataset's groups each have one), or one saved model setup's board over its groups. */
-export type BoardSource = { kind: "custom" | "dataset"; id: string } & ({ groupId: string; partitionId: string | null } | { settingsId: string });
+export type BoardSource = { kind: "custom" | "dataset"; id: string;
+  /** A published live custom benchmark, whose selections may have one answer stored for every signed-in reader. */
+  shared?: boolean } & ({ groupId: string; partitionId: string | null } | { settingsId: string });
 
 /** The part of a board's query keys that names it within its benchmark or dataset. */
 export const boardSourceKey = (source: BoardSource): readonly (string | null)[] =>
@@ -195,6 +200,7 @@ export const analyzeBoardKey = (userId: string, sourceId: string) => ["analyze-b
 async function boardJson(source: BoardSource, route: "" | "/status" | "/new-trials", signal: AbortSignal): Promise<unknown> {
   const params = new URLSearchParams("settingsId" in source ? { settings_id: source.settingsId } : { group_id: source.groupId });
   if (route === "/status" && "settingsId" in source) params.set("include_refusal", "true");
+  if (route === "/status" && source.kind === "custom" && source.shared) params.set("include_pending", "true");
   if ("partitionId" in source && source.partitionId) params.set("partition_id", source.partitionId);
   if (source.kind === "dataset") return datasetJson(`/datasets/${encodeURIComponent(source.id)}/analyze${route}?${params}`, signal);
   return fetchCustomBenchmarkJson(`/custom-benchmarks/${source.id}/analyze${route}?${params}`, { signal });
@@ -205,9 +211,10 @@ export async function fetchAnalyzeBoard(source: BoardSource, signal: AbortSignal
   return responseSchema.parse(await boardJson(source, "", signal));
 }
 
-/** Read the board's status, keeping the source's refusal error for an unavailable setup. */
-export async function fetchAnalyzeBoardStatus(source: BoardSource, signal: AbortSignal): Promise<BoardStatus> {
-  const status = ("settingsId" in source ? setupStatusSchema : statusSchema).parse(await boardJson(source, "/status", signal));
+/** Read the board's status, keeping the source's refusal error for an unavailable setup; a shared source may read pending. */
+export async function fetchAnalyzeBoardStatus(source: BoardSource, signal: AbortSignal): Promise<BoardStatus | BoardPending> {
+  const status = ("settingsId" in source ? setupStatusSchema : statusSchema).or(pendingSchema).parse(await boardJson(source, "/status", signal));
+  if ("kind" in status && status.kind === "pending") return status;
   if ("kind" in status) {
     const RequestError = source.kind === "dataset" ? DatasetRequestError : CustomBenchmarkRequestError;
     throw new RequestError(status.detail, 404);
@@ -266,6 +273,12 @@ export function assembleBoard(parts: readonly Omit<BoardPart, "digest">[]): Reco
   return document;
 }
 
+/** A replicated grant's stored status as a status read, or undefined when it does not parse; Zero serves its parts. */
+export const sharedStatus = (stored: unknown): BoardStatus | undefined => {
+  const parsed = statusSchema.safeParse(stored && typeof stored === "object" ? { ...stored, replicated: true } : stored);
+  return parsed.success ? parsed.data : undefined;
+};
+
 /** The board statistics a status read counts for its viewer, which no stored part holds; a field the
     read left out is left out here too, so it never blanks the board's own. */
 export const viewerStats = ({ regrades, judging, invented_claims }: BoardStatus) => ({
@@ -274,7 +287,7 @@ export const viewerStats = ({ regrades, judging, invented_claims }: BoardStatus)
 /** A board and judge pairing assembled from their replicated parts, with the viewer's regrade
     counts from the status read, checked as the REST read is. */
 export function boardFromParts(status: BoardStatus, board: readonly BoardPart[], judge: readonly BoardPart[] | null): BoardRead | undefined {
-  if (status.building || !isBuilt(board)) return undefined;
+  if (status.building || !isBuilt(board) || (judge && !isBuilt(judge))) return undefined;
   const document = assembleBoard(board);
   return responseSchema.parse({
     ...status,
