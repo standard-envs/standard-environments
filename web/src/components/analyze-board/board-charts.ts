@@ -385,16 +385,11 @@ export function stacked(v: View, parts: Part[], o: { scope: string; sortKey?: st
 
 /** The scatters' name column in pixels: a name's line, its swatch with the gap after it, and the space its guide line crosses. */
 const NAME_LINE = 15, NAME_SWATCH = 15, NAME_LEAD = 22;
-/** A scatter up to *upTo* px wide, as on a phone, cuts its names at *cut* px so its plot keeps its room; hover shows them whole. */
-const NARROW = { upTo: 480, cut: 100 };
-/** The column right of a scatter's plot that names *ids*, each cut at *cut* px: the plot's margin and each name's place. */
-function nameColumn(v: View, ids: string[], cut: number): Option {
+/** How wide each of *ids*' names prints in a scatter's column, in pixels, before any cut. */
+function nameWidths(v: View, ids: string[]): number[] {
   const pen = measurePen();
   if (pen) pen.font = `600 12px ${v.T.font}`;
-  const widths = ids.map((id) => (pen ? pen.measureText(v.m.label[id]).width : v.m.label[id].length * CHAR_PX));
-  const room = Math.ceil(Math.min(cut, Math.max(...widths))) + NAME_SWATCH;
-  return { grid: { right: room + NAME_LEAD }, series: ids.map((id, i) => ({ id, labelLayout: { dx: -room },
-    label: { width: widths[i] > cut ? cut + NAME_SWATCH : undefined, overflow: "truncate" } })) };
+  return ids.map((id) => (pen ? pen.measureText(v.m.label[id]).width : v.m.label[id].length * CHAR_PX));
 }
 
 /** Reward against a cost on a log axis, with the frontier of run groups nothing beats. */
@@ -422,14 +417,16 @@ export function frontierScatter(v: View, field: "cost" | "wall", flag: "cost_fro
     : o.scope === "lineup" ? "No frontier: no complete run group in the lineup to rank." : "No frontier yet: no complete run group to rank.");
   /** Run group *id*'s stored reward row. */
   const rw = (id: string) => v.m.row("reward", id);
-  const series: Option[] = rows.map((r) => ({
+  const widths = nameWidths(v, rows.map((r) => r.config)), room = Math.ceil(Math.min(NAME_WIDTH, Math.max(...widths))) + NAME_SWATCH;
+  const series: Option[] = rows.map((r, i) => ({
     // A label layout is a series option; on the chart option ECharts ignores it. It moves names apart only when it also sets
     // their x or y, so every name stands in one column at the right, by reward, with a line to its dot.
-    labelLayout: { x: "100%", align: "left", verticalAlign: "middle", moveOverlap: "shiftY" },
+    labelLayout: { x: "100%", dx: -room, align: "left", verticalAlign: "middle", moveOverlap: "shiftY" },
     labelLine: { show: true, length2: 8, lineStyle: { color: v.colorOf(r.config) ?? v.T.grey, width: 1, opacity: 0.7 } },
     type: "scatter", id: r.config, name: v.m.label[r.config], z: 3, symbol: v.m.cfg[r.config].complete ? "circle" : "emptyCircle", symbolSize: hot(v, r.config) ? 13 : 9,
     itemStyle: { color: v.colorOf(r.config) ?? v.T.dot, borderColor: v.T.panel, borderWidth: 1.4 }, emphasis: { scale: 1.4, itemStyle: { borderColor: v.T.ink } },
-    label: { show: true, position: "right", lineHeight: NAME_LINE, formatter: () => nameMarkup(v, r.config), rich: richNames(v) },
+    label: { show: true, position: "right", lineHeight: NAME_LINE, formatter: () => nameMarkup(v, r.config), rich: richNames(v),
+      ...(widths[i] > NAME_WIDTH ? { width: NAME_WIDTH + NAME_SWATCH, overflow: "truncate" } : {}) },
     data: [{ value: [r[field], r.reward], name: v.m.label[r.config], cfg: r.config }],
   }));
   series.unshift({
@@ -446,11 +443,8 @@ export function frontierScatter(v: View, field: "cost" | "wall", flag: "cost_fro
     },
   });
   series.push({ type: "line", name: "Frontier", silent: true, z: 2, step: "end", symbol: "none", lineStyle: { color: v.T.ink, width: 1.6, type: [6, 4] }, data: front.map((r) => [r[field], r.reward]) });
-  const ids = rows.map((r) => r.config);
   return { h: Math.max(440, (rows.length + 1) * NAME_LINE), skipped, missing, key, note, opt: { ...base(v),
-    grid: { left: 20, top: 34, bottom: 36, containLabel: true },
-    // The entry with no query is what a widened chart goes back to; without it the narrow cut stays.
-    media: [{ query: { maxWidth: NARROW.upTo }, option: nameColumn(v, ids, NARROW.cut) }, { option: nameColumn(v, ids, NAME_WIDTH) }],
+    grid: { left: 20, right: room + NAME_LEAD, top: 34, bottom: 36, containLabel: true },
     // The reward axis fits the points, a tenth past each, so five groups between 0.62 and 0.73 do not share one band.
     xAxis: fittedLogAxis(v, o.unit, o.xName, rows.map((r) => r[field]!)), yAxis: valueAxis(v, "fraction", { min: (e) => Math.max(0, Math.floor(e.min * 10) / 10 - 0.1),
       max: (e) => Math.min(1, Math.ceil(e.max * 10) / 10 + 0.1), name: "Mean reward", nameEnd: true }),

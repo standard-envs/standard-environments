@@ -38,11 +38,10 @@ const SCATTERS = ["c-frontier", "t-frontier"].map((id) => CARDS.find((c) => c.id
 const scatter = (card: (typeof SCATTERS)[number], v: View) => card.build!(v, { scope: "all", metric: "", tau: "0.5" }, null);
 interface Place { text: string; x: number; y: number }
 
-/** What ECharts draws of *built* after taking each of *widths* in turn: every text, dot and guide line, in pixels. */
-function drawn(built: Built, ...widths: number[]) {
-  const chart = echarts.init(null, null, { renderer: "svg", ssr: true, width: widths[0], height: built.h });
+/** What ECharts draws of *built* at *width*: every text, dot and guide line, in pixels. */
+function drawn(built: Built, width: number) {
+  const chart = echarts.init(null, null, { renderer: "svg", ssr: true, width, height: built.h });
   chart.setOption({ ...built.opt, animation: false });
-  for (const width of widths.slice(1)) chart.resize({ width, height: built.h });
   const svg = new DOMParser().parseFromString(chart.renderToSVGString(), "image/svg+xml");
   chart.dispose();
   /** The numbers in one attribute of *el*. */
@@ -85,17 +84,14 @@ it("prints a name holding braces whole, since the column is drawn as rich text",
   expect(texts.map((t) => t.text)).toContain("｛odd｝ 4 high");
 });
 
-it("cuts long names on a narrow chart alone, and takes them back when the card widens", () => {
-  // Between the two cuts: every name is over a narrow chart's 100 px and under the 180 px every chart cuts at.
-  const v = view(GROUPS.map(([name, ...at]) => [`${name}-preview-b`, ...at]));
-  for (const card of SCATTERS) {
-    const built = scatter(card, v), wide = drawn(built, 647);
-    expect(names(v, wide.texts).filter((t) => t.text.endsWith("..."))).toEqual([]);
-    const narrow = names(v, drawn(built, 311).texts);
-    expect(narrow).toHaveLength(16);
-    expect(narrow.filter((t) => !t.text.endsWith("...")).map((t) => t.text)).toEqual([]);
-    expect(collisions(narrow)).toEqual([]);
-    expect(drawn(built, 647, 311, 647)).toEqual(wide);
+it("prints names whole on a phone, since groups of one model differ only at the end, and cuts one only past 180 px", () => {
+  const v = view(GROUPS.map(([name, ...at]) => [`${name}-preview-b`, ...at])), long = view(GROUPS.map(([name, ...at]) => [`${name}-with-a-release-name-past-the-cut`, ...at]));
+  for (const card of SCATTERS) for (const width of [647, 311]) {
+    const whole = names(v, drawn(scatter(card, v), width).texts), { texts, dots } = drawn(scatter(card, long), width), cut = names(long, texts);
+    expect(whole.map((t) => t.text).sort()).toEqual(Object.values(v.m.label).sort());
+    expect(collisions(whole)).toEqual([]);
+    expect(cut.filter((t) => t.text.endsWith("..."))).toHaveLength(16);
+    expect(Math.min(...cut.map((t) => t.x))).toBeGreaterThan(Math.max(...dots.map((d) => d.at[0])));
   }
 });
 

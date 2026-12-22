@@ -1067,11 +1067,10 @@ it("names every point on the cost frontier, in a column right of the plot the da
   const { opt } = frontierScatter(v, "cost", "cost_frontier", { scope: "all", unit: "usd", xName: "Cost" });
   const points = (opt.series as Option[]).filter((s) => s.type === "scatter");
   expect(points.map((s) => (s.label as { show: boolean }).show)).toEqual([true, true]);
-  expect(points.map((s) => (s.labelLayout as { x: string }).x)).toEqual(["100%", "100%"]);
-  // On a wide chart the plot stops short of the column, and a short name takes no fixed width.
-  const { option } = (opt.media as { query?: unknown; option: { grid: { right: number }; series: { labelLayout: { dx: number }; label: { width?: number } }[] } }[]).find((m) => !m.query)!;
-  expect(option.series.every((s) => option.grid.right > -s.labelLayout.dx)).toBe(true);
-  expect(option.series.map((s) => s.label.width)).toEqual([undefined, undefined]);
+  // The plot stops short of the column, and a short name takes no fixed width.
+  const right = (opt.grid as { right: number }).right;
+  expect(points.map((s) => { const at = s.labelLayout as { x: string; dx: number }; return at.x === "100%" && right > -at.dx; })).toEqual([true, true]);
+  expect(points.map((s) => (s.label as { width?: number }).width)).toEqual([undefined, undefined]);
 });
 
 it("says a tied rank is tied, and that its chance of first counts the ties", () => {
