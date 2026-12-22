@@ -97,8 +97,9 @@ function uprightWidthPx(line1: string, line2: string, font: string): number {
 const SIZED = new Set(["count", "fraction", "percent", "reward"]);
 // Review finding (a whole count should stay whole beside a fraction) does not hold: one chart prints one form (STA-1234),
 // and no count card on RandomBench mixes values under 1 with values of 10 or more.
-/** The decimals a chart of *values* in *unit* prints each in: those `fmt` gives its finest nonzero one. */
-const sharedPlaces = (unit: string, values: number[]) => Math.max(0, ...values.filter(Boolean).map((x) => fmt(unit, x).match(/\.(\d+)/)?.[1].length ?? 0));
+/** The decimals a chart of *values* in *unit* prints each in: those `fmt` gives its finest nonzero one, or a zero when all are. */
+const sharedPlaces = (unit: string, values: number[]) => Math.max(0, ...(values.some(Boolean) ? values.filter(Boolean) : values)
+  .map((x) => fmt(unit, x).match(/\.(\d+)/)?.[1].length ?? 0));
 /** *value* to *places* decimals in a unit `SIZED` holds. */
 const sized = (unit: string, value: number, places: number) => (unit === "percent" ? `${(value * 100).toFixed(places)}%` : value.toFixed(places));
 /** *unit*'s formatter for one chart of *values*: every value in one form, a missing one as a dash. */

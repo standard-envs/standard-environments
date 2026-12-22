@@ -2073,9 +2073,9 @@ it("judges a Failure signals rate by the percent its bars print, and lists it as
   const rates = (a: number, b: number) => patched({
     configs: [...stored.configs.filter((r) => r.key !== "tool_error_rate"), configRow("tool_error_rate", "c0", a), configRow("tool_error_rate", "c1", b)],
     cells: [...stored.cells, taskCell("tool_error_rate", "c0", t0, a), taskCell("tool_error_rate", "c1", t1, b)] });
-  // As fractions 0.0003 and 0.0004 print apart; the bars draw percents, where both read 0.0%.
-  const tiny = rates(0.0003, 0.0004), differ = rates(0.012, 0.014);
+  // As fractions 0.0006 and 0.0007 print apart; the bars draw percents, where both read 0.1%.
+  const tiny = rates(0.0006, 0.0007), differ = rates(0.012, 0.014);
   expect([card.list!(tiny, null).includes("tool_error_rate"), card.flat!(tiny).includes("tool_error_rate")]).toEqual([false, true]);
-  expect(flatValue(tiny, "tool_error_rate")).toBe("0.0%");
+  expect(flatValue(tiny, "tool_error_rate")).toBe("0.1%");
   expect([card.list!(differ, null).includes("tool_error_rate"), card.flat!(differ).includes("tool_error_rate")]).toEqual([true, false]);
 });
