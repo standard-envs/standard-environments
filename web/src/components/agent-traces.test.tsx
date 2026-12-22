@@ -663,9 +663,11 @@ it("creates a workflow, shows its id, one-time key, terminal commands, and Claud
   const terminal = within(panel).getByLabelText("Your terminal commands");
   expect(terminal.textContent).toContain(`se auth --url ${expectedApi}`);
   expect(terminal.textContent).toContain(`se workflow connect ${created.folder_id}`);
-  expect(within(panel).getByText(/same key/i)).toBeVisible();
+  expect(within(panel).getByText(/1\. Paste this into Claude Code/)).toBeVisible();
+  expect(within(panel).getByText(/2\. Run these in your own terminal.*key in both/i)).toBeVisible();
 
   const prompt = within(panel).getByLabelText("Claude Code setup prompt");
+  expect(Boolean(prompt.compareDocumentPosition(terminal) & Node.DOCUMENT_POSITION_FOLLOWING)).toBe(true);
   expect(prompt.textContent).toContain("uv tool install standardenvs");
   expect(prompt.textContent).toContain("claude plugin marketplace add standard-envs/live-traces");
   expect(prompt.textContent).toContain("claude plugin install live-traces");
@@ -673,6 +675,9 @@ it("creates a workflow, shows its id, one-time key, terminal commands, and Claud
   expect(prompt.textContent).not.toContain(secret);
   expect(prompt.textContent).toMatch(/do not ask/i);
   expect(prompt.textContent).toMatch(/restart claude code/i);
+
+  const closeBtn = within(panel).getByRole("button", { name: "Close" });
+  expect(closeBtn).toBeDisabled();
 
   fireEvent.click(within(panel).getByRole("button", { name: "Copy id" }));
   fireEvent.click(within(panel).getByRole("button", { name: "Copy key" }));
@@ -683,6 +688,7 @@ it("creates a workflow, shows its id, one-time key, terminal commands, and Claud
 
   fireEvent.click(within(panel).getByRole("button", { name: "I have copied it" }));
   expect(within(panel).queryByText(secret)).toBeNull();
+  expect(closeBtn).toBeEnabled();
 });
 
 it("lists only this workflow's live keys behind Setup and lets the owner create another", async () => {

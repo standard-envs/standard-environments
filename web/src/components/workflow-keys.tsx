@@ -271,7 +271,7 @@ export function WorkflowSetupPanel({
         </code>
         <CopyButton text={workflow.folder_id} label="Copy id" />
         {onClose ? (
-          <Button type="button" size="sm" className="ml-auto" onClick={onClose}>
+          <Button type="button" size="sm" className="ml-auto" disabled={shownKey !== null} onClick={onClose}>
             Close
           </Button>
         ) : null}
@@ -283,22 +283,7 @@ export function WorkflowSetupPanel({
       <div className="space-y-1">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="font-mono text-[11px] text-muted">
-            Run these in your own terminal, inside your project. Enter the same key in both:
-          </span>
-          <CopyButton text={terminalCommands} label="Copy commands" />
-        </div>
-        <pre
-          aria-label="Your terminal commands"
-          className="whitespace-pre-wrap break-all rounded bg-elev p-2 font-mono text-[11.5px]"
-        >
-          {terminalCommands}
-        </pre>
-      </div>
-
-      <div className="space-y-1">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <span className="font-mono text-[11px] text-muted">
-            Paste this into Claude Code (never contains your key):
+            1. Paste this into Claude Code. It installs the tools and never contains your key.
           </span>
           <CopyButton text={setupPrompt} label="Copy prompt" />
         </div>
@@ -307,6 +292,21 @@ export function WorkflowSetupPanel({
           className="whitespace-pre-wrap break-words rounded bg-elev p-2 font-mono text-[11.5px]"
         >
           {setupPrompt}
+        </pre>
+      </div>
+
+      <div className="space-y-1">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="font-mono text-[11px] text-muted">
+            2. Run these in your own terminal, inside your project. Enter the key in both:
+          </span>
+          <CopyButton text={terminalCommands} label="Copy commands" />
+        </div>
+        <pre
+          aria-label="Your terminal commands"
+          className="whitespace-pre-wrap break-all rounded bg-elev p-2 font-mono text-[11.5px]"
+        >
+          {terminalCommands}
         </pre>
       </div>
 

@@ -545,13 +545,14 @@ accounts (`capabilitiesFor(identity).canWrite`), creating a workflow also calls
 failed key creation keeps the workflow and shows the error so the owner can
 retry. Each owned workflow row hides its copyable workflow id, live keys
 (filtered from `useApiKeys(userId)` by `workflowId`, with no extra request per
-row), inline key-creation form, terminal connect commands (derived from
-`window.location.origin` + `API_BASE_URL`), and install-only Claude Code setup
-prompt (running `uv tool install standardenvs`, `claude plugin marketplace add
+row), inline key-creation form, step 1 install-only Claude Code setup prompt (running
+`uv tool install standardenvs`, `claude plugin marketplace add
 standard-envs/live-traces`, and `claude plugin install live-traces`, never
-containing or asking for the key) behind a `Setup` toggle; the panel opens
-automatically right after creation. Shared rows show no `Setup` toggle,
-workflow id, or keys. Live runs do not arrive until STA-1139 and STA-1208 ship.
+containing or asking for the key), and step 2 terminal connect commands
+(derived from `window.location.origin` + `API_BASE_URL`) behind a `Setup`
+toggle; the panel opens automatically right after creation, with `Close`
+disabled while a one-time key is unacknowledged. Shared rows show no `Setup`
+toggle, workflow id, or keys.
 The target workflow selector includes only workflows the caller owns (`owner_id === userId`)
 plus a "New workflow…" option (or a direct "New workflow name" field when the caller owns
 none), keeping shared workflows read-only; a blank new workflow name shows an inline alert
