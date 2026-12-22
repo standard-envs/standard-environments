@@ -23,9 +23,9 @@ def _row(task, axis, term, primary=True):
     return SimpleNamespace(task=task, axis=axis, term_key=term, is_primary=primary)
 
 
-def _board(sizes, reward):
+def _board(sizes, reward, configs=("cA", "cB")):
     """Tasks split across domains by *sizes*, each with a capability primary, and
-    reward cells from ``reward(config, domain_index, j)`` for two run groups."""
+    reward cells from ``reward(config, domain_index, j)`` for each of *configs*."""
     rows, cells, tasks = [], [], []
     for d, size in enumerate(sizes):
         for j in range(size):
@@ -35,7 +35,7 @@ def _board(sizes, reward):
                 _row(task, "domain", DOMAINS[d]),
                 _row(task, "capability", CAPABILITIES[j % 2]),
             ]
-            for config in ("cA", "cB"):
+            for config in configs:
                 cells.append(
                     {
                         "config": config,
@@ -117,6 +117,89 @@ def test_a_sector_whose_winner_is_not_the_overall_winner_is_a_reversal():
     assert ranks[DOMAINS[0]]["tau"] == pytest.approx(
         scipy_stats.kendalltau([0, 1], [1, 0]).statistic
     )
+
+
+def _first_rank(sizes, reward, configs=("cA", "cB")):
+    """The first domain's rank row on a board of *configs*, cA leading overall."""
+    rows, cells, tasks = _board(sizes, reward, configs)
+    out = board_sectors(rows, cells, tasks, configs, configs, tasks)
+    [domain] = [a for a in out["axes"] if a["axis"] == "domain"]
+    assert domain["overall_order"][0] == "cA"
+    [row] = [r for r in domain["ranks"] if r["term"] == DOMAINS[0]]
+    return row
+
+
+def test_a_sector_led_by_noise_names_its_leader_and_is_no_reversal():
+    """cB wins six of the first sector's ten tasks and cA the other four: cB has the top
+    mean there, by no more than chance."""
+
+    def reward(config, d, j):
+        """One winner per task in the first sector; cA ahead in the other three."""
+        if d == 0:
+            return float((config == "cB") == (j < 6))
+        return 0.9 if config == "cA" else 0.5
+
+    row = _first_rank([10, 10, 10, 10], reward)
+    assert row["order"] == ["cB", "cA"]
+    assert row["leaders"] == ["cB"]
+    assert row["reversal"] is False
+
+
+@pytest.mark.parametrize(("odd", "holds"), [(-0.6, True), (-0.45, False)])
+def test_a_lead_is_corrected_for_the_other_leads_tested_on_its_axis(odd, holds):
+    """cB's lead in the first domain has p 0.07: it holds as its axis's one test, though
+    a capability is tested too, and not beside two more domains cB leads by noise."""
+    lead = [0.4] * 7 + [-0.25] * 3
+
+    def reward(config, d, j):
+        """cB's gap over cA, split evenly about 0.5: cB leads the even tasks by noise,
+        cA the odd ones, and *odd* sets who leads the second and third domains."""
+        gap = lead[j]
+        if d and j % 2:
+            gap = odd if d < 3 else -0.6
+        elif d:
+            gap = 0.5 if d < 3 else -0.5
+        return 0.5 + (gap if config == "cB" else -gap) / 2
+
+    row = _first_rank([10] * 5, reward)
+    assert row["leaders"] == ["cB"]
+    assert row["reversal"] is holds
+
+
+@pytest.mark.parametrize(("lucky", "holds"), [(True, False), (False, True)])
+def test_groups_tied_for_a_sectors_lead_must_each_be_really_ahead(lucky, holds):
+    """cB and cC tie for the first sector's lead: cC's, when it comes from two tasks
+    alone, is chance, so the sector has no different leader."""
+
+    def reward(config, d, j):
+        """cB steadily ahead of cA in the first sector, cC level with cB on the mean."""
+        if d:
+            return 0.9 if config == "cA" else 0.3
+        if config == "cC" and lucky:
+            return 1.0 if j < 2 else 0.5
+        return 0.5 if config == "cA" else 0.6
+
+    row = _first_rank([10, 10, 10, 10], reward, ("cA", "cB", "cC"))
+    assert row["leaders"] == ["cB", "cC"]
+    assert row["reversal"] is holds
+
+
+@pytest.mark.parametrize(("swings", "holds"), [(True, False), (False, True)])
+def test_every_group_tied_for_the_overall_lead_must_be_really_beaten(swings, holds):
+    """cA and cC tie overall: cB beats cA steadily in the first sector, and cC only by
+    chance when cC wins half of its tasks outright."""
+
+    def reward(config, d, j):
+        """cB ahead in the first sector only; cC has cA's mean there and elsewhere."""
+        if d:
+            return 0.25 if config == "cB" else 1.0
+        if config == "cC" and swings:
+            return float(j % 2)
+        return 0.65 if config == "cB" else 0.5
+
+    row = _first_rank([10, 10, 10, 10], reward, ("cA", "cB", "cC"))
+    assert row["leaders"] == ["cB"]
+    assert row["reversal"] is holds
 
 
 def test_a_sector_where_the_groups_tie_is_no_reversal_and_has_no_tau():

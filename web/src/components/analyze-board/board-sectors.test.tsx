@@ -46,7 +46,7 @@ function view({ axes = true, scores = true } = {}): View {
     cells: scores ? [{ config: a, term: "s1", key: "reward", mean: 0.8, n_tasks: 20, sd: 0.1, lo: 0.75, hi: 0.85 }, { config: b, term: "s1", key: "reward", mean: 0.6, n_tasks: 20, sd: 0.1 },
       { config: a, term: "s2", key: "reward", mean: 0.3, n_tasks: 8, sd: 0.1 }, { config: b, term: "s2", key: "reward", mean: 0.7, n_tasks: 8, sd: 0.1 }] : [],
     marks: [{ config: a, term: "s2", diff: -0.4, p: 0.001, q: 0.002, mark: "weak" as const, contrasts: 2 }, { config: a, term: "s1", diff: 0.1, p: 0.4, q: 0.4, mark: null, contrasts: 2 }],
-    ranks: [{ term: "s1", order: [a, b], shared: 20, tau: 1, reversal: false }, { term: "s2", order: [b, a], shared: 8, tau: -1, reversal: true }],
+    ranks: [{ term: "s1", order: [a, b], shared: 20, tau: 1, leaders: [a], reversal: false }, { term: "s2", order: [b, a], shared: 8, tau: -1, leaders: [b], reversal: true }],
     balanced: [{ config: a, micro: 0.67, macro: 0.55, sectors: 2 }, { config: b, micro: 0.63, macro: 0.65, sectors: 2 }],
   });
   const sectors = { gate: { ok: true, tasks: 33, labelled: 31, sectors: 2, min_tasks: 30, min_sectors: 3, thin: 5 }, axes: axes ? [axis("domain"), axis("capability")] : [],
@@ -88,6 +88,13 @@ it("orders the sectors whose order disagrees with the overall first", () => {
   const v = view();
   render(<SectorRanks v={v} />);
   expect(rows().map((r) => [r[0], r[3], r[4]])).toEqual([["Second sector", "-1.00", "yes"], ["First sector", "1.00", ""]]);
+});
+
+it("says no answer yet, not yes, for a leader stored before leads were tested", () => {
+  const v = view();
+  const axes = v.m.d.sectors!.axes.map((x) => ({ ...x, ranks: x.ranks.map((r) => ({ ...r, leaders: undefined })) }));
+  render(<SectorRanks v={{ ...v, m: buildModel({ ...v.m.d, sectors: { ...v.m.d.sectors!, axes } } as Board) }} />);
+  expect(rows().map((r) => [r[0], r[4]])).toEqual([["Second sector", "–"], ["First sector", "–"]]);
 });
 
 it("puts the sector-balanced score beside the task-weighted one", () => {

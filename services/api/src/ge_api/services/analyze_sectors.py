@@ -13,7 +13,12 @@ from typing import Any
 import numpy as np
 from scipy import stats as scipy_stats
 
-from ge_api.services.analyze_statistics import RESAMPLES, benjamini_hochberg
+from ge_api.services.analyze_statistics import (
+    RESAMPLES,
+    benjamini_hochberg,
+    family_p,
+    pair,
+)
 from ge_api.services.metric_registry import MEDIAN_KEYS
 from ge_core.task_taxonomy import TAXONOMY_REGISTRY, TaxonomyAxis
 
@@ -22,7 +27,8 @@ THIN = 5
 #: The section shows when this many tasks carry a domain and `GATE_SECTORS` domains
 #: hold `THIN` or more; 4 of 14 stored group boards qualified (2026-11-03).
 GATE_TASKS, GATE_SECTORS = 30, 3
-#: The false discovery rate under which a sector is marked strong or weak.
+#: The false discovery rate under which a sector is marked strong or weak, or another
+#: leader there is taken as real.
 MARK_Q = 0.10
 #: The measures a sector figure is given for, where the board holds them.
 KEYS = (
@@ -181,7 +187,9 @@ def _axis(
     overall = {c: value(c, "reward", common) for c in compared}
     totals = {c: float(overall[c].mean()) if len(overall[c]) else 0.0 for c in compared}
     ranked_all = sorted(compared, key=lambda c: -totals[c])
+    top = _leaders(totals) if totals else set()
     ranks: list[dict[str, Any]] = []
+    leads: list[tuple[dict[str, Any], float]] = []
     balanced: dict[str, list[float]] = defaultdict(list)
     for term in terms:
         shared = [
@@ -199,15 +207,26 @@ def _axis(
         tau = scipy_stats.kendalltau(
             [totals[c] for c in compared], [means[c] for c in compared]
         ).statistic
-        ranks.append(
-            {
-                "term": term,
-                "order": order_s,
-                "shared": len(shared),
-                "tau": None if np.isnan(tau) else float(tau),
-                "reversal": _leaders(totals).isdisjoint(_leaders(means)),
-            }
-        )
+        best = _leaders(means)
+        row = {
+            "term": term,
+            "order": order_s,
+            "shared": len(shared),
+            "tau": None if np.isnan(tau) else float(tau),
+            "leaders": [c for c in compared if c in best],
+            "reversal": False,
+        }
+        ranks.append(row)
+        if top.isdisjoint(best):
+            on = {c: {t: cells[(c, t, "reward")] for t in shared} for c in best | top}
+            # Among tied leaders the weakest pair counts, so each is really ahead.
+            tested = [pair(a, b, on) for a in best for b in top]
+            leads.append((row, max(family_p(r) for r in tested if r)))
+    # Not a bootstrap: on RandomBench (16 groups), rewards shuffled so no lead was real,
+    # a paired one said yes on 83% of 400 boards and this t test on 9% (2026-12-22).
+    held = benjamini_hochberg([p for _, p in leads]) if leads else []
+    for (row, _), q in zip(leads, held, strict=True):
+        row["reversal"] = q < MARK_Q
     return {
         "axis": str(axis),
         "primaries": primaries,
