@@ -71,12 +71,20 @@ def run_migrations_offline() -> None:
 
 
 def _targets_head() -> bool:
-    """Use revision transactions for the release runner's fixed head target."""
+    """Use revision transactions for the release runner's fixed head(s) target."""
     try:
         destination = context.get_revision_argument()
     except KeyError:
         return False
-    return isinstance(destination, str) and destination == context.get_head_revision()
+    raw_heads = context.get_head_revisions()
+    if not raw_heads:
+        return False
+    heads = frozenset((raw_heads,) if isinstance(raw_heads, str) else raw_heads)
+    if isinstance(destination, str):
+        return {destination} == heads
+    if isinstance(destination, tuple):
+        return frozenset(destination) == heads
+    return False
 
 
 def run_migrations_online() -> None:

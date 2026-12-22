@@ -251,7 +251,7 @@ def main() -> int:
         return 2
     print(f"as {user}")
     env = {**os.environ, "GE_API_DATABASE_URL": alembic_url(url)}
-    for command in (["alembic", "upgrade", "head"], ["alembic", "current"]):
+    for command in (["alembic", "upgrade", "heads"], ["alembic", "current"]):
         completed = subprocess.run(command, env=env, check=False)
         if completed.returncode != 0:
             return completed.returncode

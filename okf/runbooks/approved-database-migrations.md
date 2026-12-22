@@ -125,9 +125,22 @@ after success, with its own schema check. Failed or unknown schema records
 still hold deployment, including manual rollbacks.
 
 The job exchanges GitHub's OIDC token for the dedicated Cloud SQL
-migrator identity. The job starts the pinned Cloud SQL Auth Proxy, installs the
-locked API environment, runs `scripts/migrate.py`, and requires
-`migrations_report.py` to report the repository head with zero pending
+migrator identity. When `pending` selects a paired hosted SHA from Build's
+`hosted-image-build` record (and checks private `migrations/versions/`,
+`ge_hosted/features.toml`, or `hosted_web/**/zero/**` changes alongside public
+changes), `migrate` checks out `.hosted` using the same read-only GitHub App
+steps as Build (`actions/create-github-app-token`, `persist-credentials: false`,
+`scripts/hosted_checkout.py verify`), verifies `require-migration-head.sh`
+against both repositories (public behind-main plus CI; hosted behind-main
+without a duplicate CI query since Build already qualified the pair), records
+`{public_commit, private_commit}` on the `task=database-migration` Deployment
+payload, and stages the two-chain tree via `.hosted/scripts/assemble_migrations.py`
+before upgrading (and removes `.hosted` under `always()`). When no hosted pair
+is recorded, the workflow runs public-only as before. The job starts the pinned
+Cloud SQL Auth Proxy, installs the locked API environment, runs `scripts/migrate.py`
+(`alembic upgrade heads`, with `env.py`'s `_targets_head()` matching
+`context.get_head_revisions()`), and requires `migrations_report.py` to report
+the effective head(s) (`head <rev>` or `heads <r1>,<r2>`) with zero pending
 migrations. After Alembic, `scripts/migrate.py` also converges Zero's publication to `services/zero/publication.json` (`ge_api.db.zero_publication`); that step is skipped when the publication does not exist, and any failure prints a `::warning` annotation and never fails the job, so the next migrate run retries. The `migrate` job queues alone (`production-migrate`) and an in-progress
 migration is never cancelled; a newer migration replacing a waiting one covers it. It no
 longer shares Deploy's queue, where a Deploy joining could cancel the newer release's waiting

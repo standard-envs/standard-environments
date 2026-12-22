@@ -5,6 +5,7 @@ import shutil
 import subprocess
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
@@ -14,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[3]
 WORKFLOW = ROOT / ".github/workflows/migrate-database.yml"
 
 
-def workflow() -> dict[str, object]:
+def workflow() -> dict[str, Any]:
     return yaml.load(WORKFLOW.read_text(), Loader=yaml.BaseLoader)
 
 
@@ -192,7 +193,9 @@ def test_migration_pins_proxy_and_verifies_repository_head() -> None:
     ("tail", "verified"),
     [
         ("295 migrations, head d34b2c464a82, 0 pending", True),
+        ("553 migrations, heads b6f2c8d41a90,e71d462b0f5c, 0 pending", True),
         ("295 migrations, head d34b2c464a82, 1 pending", False),
+        ("553 migrations, heads b6f2c8d41a90,e71d462b0f5c, 1 pending", False),
         ("295 migrations, head d34b2c464a82", False),
     ],
 )
@@ -633,7 +636,7 @@ def test_the_build_preflight_runs_first_for_a_release_and_a_tick() -> None:
     ],
 )
 def test_the_release_preflight_refuses_an_off_main_or_unbuilt_commit(
-    tmp_path: Path, answers: dict[str, str], refusal: str
+    tmp_path: Path, answers: dict[str, Any], refusal: str
 ) -> None:
     """An off-main tag, or a commit with no successful Build images run or
     whose build job failed, is refused whether or not it carries a migration."""
@@ -786,3 +789,102 @@ def test_deploy_and_the_preflight_read_one_set_of_pending_arguments() -> None:
         assert '"${args[@]}" --head' in run
         assert "newest-state" not in run
         assert "!= success" not in run
+
+
+def test_hosted_only_migration_triggers_migrate_while_hosted_docs_skip(
+    tmp_path: Path, main: Path
+) -> None:
+    """When public has no migration diff, a hosted migration or Zero change migrates."""
+    api = tmp_path / "api"
+    api.mkdir()
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    (bin_dir / "gh").write_text(FAKE_GH)
+    (bin_dir / "gh").chmod(0o755)
+    script = main / "infra" / "main-vm" / "last-release.sh"
+    script.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(LAST_RELEASE, script)
+    helper = main / "scripts" / "retry_network.sh"
+    helper.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(ROOT / "scripts" / "retry_network.sh", helper)
+    hosted_old = "1" * 40
+    hosted_new = "2" * 40
+    listed = [
+        {
+            "id": 1,
+            "sha": _sha(main, "applied"),
+            "environment": "production",
+            "task": "database-migration",
+            "payload": {
+                "public_commit": _sha(main, "applied"),
+                "private_commit": hosted_old,
+            },
+        }
+    ]
+    (api / f"{REPO.replace('/', '_')}_deployments.json").write_text(json.dumps(listed))
+    statuses = f"{REPO}/deployments/1/statuses".replace("/", "_")
+    (api / f"{statuses}.json").write_text(json.dumps([{"state": "success"}]))
+    hosted_compare = (
+        "repos_standard-envs_standard-environments-cloud_compare_"
+        f"{hosted_old}...{hosted_new}.json"
+    )
+    (check,) = [
+        s for s in workflow()["jobs"]["pending"]["steps"] if s.get("id") == "check"
+    ]
+
+    def run_check(hosted_files: list[str]) -> str:
+        """Run pending check with stubbed hosted compare files."""
+        (api / hosted_compare).write_text(
+            json.dumps({"files": [{"filename": f} for f in hosted_files]})
+        )
+        output = tmp_path / "output"
+        output.write_text("")
+        done = subprocess.run(
+            ["bash", "-c", check["run"]],
+            cwd=main,
+            env={
+                **os.environ,
+                "PATH": f"{bin_dir}:{os.environ['PATH']}",
+                "FAKE_API": str(api),
+                "GITHUB_REPOSITORY": "davidbzyk/general-environments",
+                "GITHUB_OUTPUT": str(output),
+                "TESTED_SHA": _sha(main, "docs"),
+                "HOSTED_MIGRATION_SHA": hosted_new,
+                "HOSTED_REPOSITORY": "standard-envs/standard-environments-cloud",
+                "HOSTED_GH_TOKEN": "tok-hosted",
+            },
+            capture_output=True,
+            text=True,
+        )
+        assert done.returncode == 0, done.stderr
+        return output.read_text().strip()
+
+    assert run_check(["docs/migrations.md"]) == "migrate=false"
+    assert run_check(["migrations/versions/20261222_new.py"]) == "migrate=true"
+    assert run_check(["hosted_web/features/x/zero/publication.ts"]) == "migrate=true"
+
+
+def test_migrate_hosted_checkout_and_assembly_match_build_contract() -> None:
+    """Paired migrate matches RS-04's App token, checkout, verify, assemble, cleanup."""
+    steps = {
+        step.get("name", step.get("uses")): step
+        for step in workflow()["jobs"]["migrate"]["steps"]
+    }
+    reader = steps["Authorize checkout of the selected hosted revision"]
+    assert reader["uses"] == (
+        "actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc"
+    )
+    assert reader["with"]["app-id"] == "${{ vars.HOSTED_READER_APP_ID }}"
+    assert reader["with"]["private-key"] == "${{ secrets.HOSTED_READER_PRIVATE_KEY }}"
+    assert reader["with"]["permission-contents"] == "read"
+    checkout = steps["Check out the hosted revision"]
+    assert checkout["with"]["path"] == ".hosted"
+    assert checkout["with"]["persist-credentials"] == "false"
+    verify = steps["Verify both checkout roots and revisions"]
+    assert "python3 scripts/hosted_checkout.py verify" in verify["run"]
+    assemble = steps["Assemble combined migrations"]
+    assert "scripts.assemble_migrations" in assemble["run"]
+    assert "--core-sha" in assemble["run"]
+    cleanup = steps["Remove the hosted checkout"]
+    assert "always()" in cleanup["if"]
+    assert 'rm -rf -- "${GITHUB_WORKSPACE:?}/.hosted"' in cleanup["run"]

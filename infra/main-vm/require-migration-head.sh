@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Refuse a Migrate run unless $MIGRATION_SHA passed CI on main and holds main's migrations:
-# main itself, or a commit main has moved past with no migration since.
-# Usage: require-migration-head.sh (reads MIGRATION_SHA and GITHUB_REPOSITORY)
+# main itself, or a commit main has moved past with no migration since. When paired with
+# $HOSTED_MIGRATION_SHA, also require it to hold the hosted repository's migrations.
+# Usage: require-migration-head.sh (reads MIGRATION_SHA, GITHUB_REPOSITORY, and optional
+# HOSTED_MIGRATION_SHA, HOSTED_REPOSITORY, HOSTED_GH_TOKEN)
 set -euo pipefail
 
 # Every read goes through the helper, which retries a transient network failure (STA-198).
@@ -53,4 +55,36 @@ conclusion="$("$retry_network" gh api --method GET \
 if [ "$conclusion" != success ]; then
   echo "CI on ${sha} ended '${conclusion}', not success" >&2
   exit 1
+fi
+
+hosted_sha="${HOSTED_MIGRATION_SHA:-}"
+if [ -n "$hosted_sha" ]; then
+  # Build's recorded pair already qualified hosted_sha on private CI's merged job; this
+  # guard only verifies hosted_sha still holds private main's migrations and features.
+  hosted_repo="repos/${HOSTED_REPOSITORY:?}"
+  hosted_token="${HOSTED_GH_TOKEN:?}"
+  hosted_main="$(GH_TOKEN="$hosted_token" "$retry_network" gh api "${hosted_repo}/git/ref/heads/main" --jq .object.sha)"
+  hosted_schema() {
+    local versions features
+    versions="$(GH_TOKEN="$hosted_token" "$retry_network" gh api "${hosted_repo}/contents/migrations?ref=$1" \
+      --jq '.[] | select(.name == "versions") | .sha')" || return 1
+    features="$(GH_TOKEN="$hosted_token" "$retry_network" gh api "${hosted_repo}/contents/ge_hosted?ref=$1" \
+      --jq '.[] | select(.name == "features.toml") | .sha')" || return 1
+    [ -n "$versions" ] || return 1
+    printf '%s %s\n' "$versions" "$features"
+  }
+  if [ "$hosted_sha" != "$hosted_main" ]; then
+    hosted_status="$(GH_TOKEN="$hosted_token" "$retry_network" gh api "${hosted_repo}/compare/${hosted_sha}...${hosted_main}" --jq .status)"
+    if [ "$hosted_status" != ahead ]; then
+      echo "hosted ${hosted_sha} is not behind main (${hosted_main}): ${hosted_status}" >&2
+      exit 1
+    fi
+    hosted_ours="$(hosted_schema "$hosted_sha")"
+    hosted_mains="$(hosted_schema "$hosted_main")"
+    if [ "$hosted_ours" != "$hosted_mains" ]; then
+      echo "hosted main (${hosted_main}) has migrations ${hosted_sha} lacks; release a commit that has them" >&2
+      exit 1
+    fi
+    echo "hosted main moved to ${hosted_main} with no migration since ${hosted_sha}; migrating ${hosted_sha}"
+  fi
 fi

@@ -9,6 +9,7 @@ import asyncio
 import importlib.util
 import os
 import sys
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -45,30 +46,56 @@ def _migration(script: Script) -> Migration:
 
 
 def chain(scripts: ScriptDirectory) -> list[Migration]:
-    """Base to head in Alembic's order; raises unless exactly one head exists."""
+    """Base to heads in Alembic's order; raises if any branch has multiple tips."""
     heads = scripts.get_heads()
-    if len(heads) != 1:
-        names = ", ".join(
-            f"{h} ({Path(scripts.get_revision(h).path).name})" for h in heads
-        )
-        raise ValueError(f"expected one head, found {len(heads)}: {names or 'none'}")
+    if not heads:
+        raise ValueError("expected one head, found 0: none")
+    by_branch: dict[frozenset[str], list[str]] = {}
+    for head in heads:
+        rev = scripts.get_revision(head)
+        assert rev is not None
+        by_branch.setdefault(frozenset(rev.branch_labels), []).append(head)
+    for branch_heads in by_branch.values():
+        if len(branch_heads) > 1:
+            names = ", ".join(
+                f"{h} ({Path(scripts.get_revision(h).path).name})" for h in branch_heads
+            )
+            raise ValueError(
+                f"expected one head per branch, found {len(branch_heads)}: {names}"
+            )
     walked = list(scripts.walk_revisions("base", "heads"))
     return [_migration(s) for s in reversed(walked)]
 
 
-def applied_revisions(scripts: ScriptDirectory, current: str | None) -> set[str]:
-    """`current` and every ancestor of it; empty when the database has no revision."""
+def effective_heads(scripts: ScriptDirectory) -> tuple[str, ...]:
+    """Sorted effective heads matching what `alembic upgrade heads` writes."""
+    return tuple(sorted(scripts.get_heads(consider_depends_on=True)))
+
+
+def applied_revisions(
+    scripts: ScriptDirectory, current: str | Sequence[str] | None
+) -> set[str]:
+    """`current` revision(s) and every ancestor; empty when database has none."""
     if current is None:
         return set()
-    try:
-        return {s.revision for s in scripts.iterate_revisions(current, "base")}
-    except ResolutionError as exc:
-        raise ValueError(
-            f"database revision {current} is not in the migration chain"
-        ) from exc
+    targets = (current,) if isinstance(current, str) else tuple(current)
+    applied: set[str] = set()
+    for rev in targets:
+        try:
+            applied.update(s.revision for s in scripts.iterate_revisions(rev, "base"))
+        except ResolutionError as exc:
+            raise ValueError(
+                f"database revision {rev} is not in the migration chain"
+            ) from exc
+    return applied
 
 
-def render(ordered: list[Migration], applied: set[str] | None) -> str:
+def render(
+    ordered: list[Migration],
+    applied: set[str] | None,
+    heads: Sequence[str] | None = None,
+) -> str:
+    """Format the ordered migrations and summary tail with effective head(s)."""
     lines = []
     pending = 0
     for i, m in enumerate(ordered, start=1):
@@ -79,7 +106,9 @@ def render(ordered: list[Migration], applied: set[str] | None) -> str:
         else:
             state, pending = "PENDING", pending + 1
         lines.append(f"{i:>3}  {state:<8} {m.revision:<14} {m.file:<52} {m.summary}")
-    tail = f"{len(ordered)} migrations, head {ordered[-1].revision}"
+    shown = tuple(heads) if heads is not None else (ordered[-1].revision,)
+    head_text = f"head {shown[0]}" if len(shown) == 1 else f"heads {','.join(shown)}"
+    tail = f"{len(ordered)} migrations, {head_text}"
     if applied is not None:
         tail += f", {pending} pending"
     return "\n".join([*lines, tail])
@@ -96,8 +125,8 @@ def _migrate_module():
     return module
 
 
-async def _in_process_revision(url: str, instance: str) -> str | None:
-    """The revision read over the app's own Cloud SQL connection, as the URL's user."""
+async def _in_process_revisions(url: str, instance: str) -> tuple[str, ...] | None:
+    """All `alembic_version` rows over in-process Cloud SQL, or None if absent."""
     from ge_api.db import cloud_sql
     from ge_api.settings import get_api_settings
 
@@ -107,17 +136,16 @@ async def _in_process_revision(url: str, instance: str) -> str | None:
     try:
         if not await conn.fetchval("select to_regclass('public.alembic_version')"):
             return None
-        revision = await conn.fetchval("select version_num from alembic_version")
-        return None if revision is None else str(revision)
+        rows = await conn.fetch("select version_num from alembic_version")
+        return tuple(sorted(str(row[0]) for row in rows if row[0] is not None))
     finally:
         await conn.close()
 
 
-def database_revision(url: str, instance: str | None = None) -> str | None:
-    """`alembic_version.version_num`, or None when the table does not exist yet;
-    read in-process when `instance` names the Cloud SQL instance behind the URL."""
+def database_revisions(url: str, instance: str | None = None) -> tuple[str, ...] | None:
+    """Sorted `alembic_version.version_num` rows, or None when the table is absent."""
     if instance:
-        return asyncio.run(_in_process_revision(url, instance))
+        return asyncio.run(_in_process_revisions(url, instance))
     parsed = make_url(
         url
     )  # a sync engine here: asyncpg has no greenlet outside asyncio
@@ -128,12 +156,18 @@ def database_revision(url: str, instance: str | None = None) -> str | None:
         with engine.connect() as conn:
             if not sa.inspect(conn).has_table("alembic_version"):
                 return None
-            row = conn.execute(
+            rows = conn.execute(
                 sa.text("select version_num from alembic_version")
-            ).first()
-            return None if row is None else str(row[0])
+            ).scalars()
+            return tuple(sorted(str(r) for r in rows if r is not None))
     finally:
         engine.dispose()
+
+
+def database_revision(url: str, instance: str | None = None) -> str | None:
+    """Comma-joined database revisions for callers expecting one string or None."""
+    revisions = database_revisions(url, instance)
+    return ",".join(revisions) if revisions else None
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -169,13 +203,14 @@ def main(argv: list[str] | None = None) -> int:
             # Only the runtime URL means in-process Cloud SQL; --url is read as written.
             runtime = source == migrate.RUNTIME_SOURCE
             instance = migrate.in_process_instance(url) if runtime else None
-            current = database_revision(migrate.alembic_url(url), instance)
+            current = database_revisions(migrate.alembic_url(url), instance)
             applied = applied_revisions(scripts, current)
-            print(f"database ({source}): {current or 'no alembic_version table'}")
+            shown_db = ", ".join(current) if current else "no alembic_version table"
+            print(f"database ({source}): {shown_db}")
         except ValueError as exc:
             print(str(exc), file=sys.stderr)
             return 2
-    print(render(ordered, applied))
+    print(render(ordered, applied, heads=effective_heads(scripts)))
     return 0
 
 

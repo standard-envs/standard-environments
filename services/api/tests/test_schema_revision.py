@@ -12,17 +12,24 @@ from alembic.script import ScriptDirectory
 from alembic.util import CommandError
 
 from ge_api.db import schema_revision
-from ge_api.db.schema_revision import alembic_head
+from ge_api.db.schema_revision import alembic_head, alembic_heads
 
 REPO = Path(__file__).resolve().parents[3]
 
 
-def _revision(versions: Path, revision: str, parent: str | None) -> None:
+def _revision(
+    versions: Path,
+    revision: str,
+    parent: str | None,
+    *,
+    branch_labels: tuple[str, ...] | None = None,
+    depends_on: str | None = None,
+) -> None:
     """One migration file shaped like the ones `alembic revision` writes."""
     versions.mkdir(parents=True, exist_ok=True)
     (versions / f"{revision}.py").write_text(
         f'"""{revision}."""\n\nrevision = "{revision}"\ndown_revision = {parent!r}\n'
-        "branch_labels = None\ndepends_on = None\n\n\n"
+        f"branch_labels = {branch_labels!r}\ndepends_on = {depends_on!r}\n\n\n"
         "def upgrade() -> None:\n    pass\n\n\ndef downgrade() -> None:\n    pass\n"
     )
 
@@ -144,9 +151,51 @@ def test_the_image_ships_the_migrations_where_the_schema_gate_finds_them(
     monkeypatch.setattr(
         schema_revision, "__file__", str(tmp_path / "site" / "ge_api" / "db" / "m.py")
     )
-    alembic_head.cache_clear()
+    alembic_heads.cache_clear()
     try:
         expected = ScriptDirectory(str(REPO / "services/api/migrations"))
         assert alembic_head() == expected.get_current_head()
+        assert alembic_heads() == (expected.get_current_head(),)
     finally:
-        alembic_head.cache_clear()
+        alembic_heads.cache_clear()
+
+
+def test_alembic_heads_returns_effective_head_set_for_two_chains_and_collapse(
+    tmp_path: Path,
+) -> None:
+    """Effective heads return two tips, or one when hosted depends on current tip."""
+    two = tmp_path / "two"
+    _revision(two / "versions", "a1", None)
+    _revision(two / "versions", "a2", "a1")
+    _revision(two / "versions", "b1", None, branch_labels=("hosted",), depends_on="a1")
+    _revision(two / "versions", "b2", "b1")
+    assert alembic_heads(two) == ("a2", "b2")
+    with pytest.raises(CommandError, match="Multiple head revisions"):
+        alembic_head(two)
+
+    collapsed = tmp_path / "collapsed"
+    _revision(collapsed / "versions", "a1", None)
+    _revision(collapsed / "versions", "a2", "a1")
+    _revision(
+        collapsed / "versions", "b1", None, branch_labels=("hosted",), depends_on="a2"
+    )
+    _revision(collapsed / "versions", "b2", "b1")
+    assert alembic_heads(collapsed) == ("b2",)
+    assert alembic_head(collapsed) == "b2"
+
+
+def test_the_module_cli_prints_comma_joined_effective_heads(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """`python -m ge_api.db.schema_revision` prints sorted comma-joined heads."""
+    _revision(tmp_path / "versions", "a1", None)
+    _revision(tmp_path / "versions", "a2", "a1")
+    _revision(
+        tmp_path / "versions", "b1", None, branch_labels=("hosted",), depends_on="a1"
+    )
+    monkeypatch.setattr(sys, "argv", ["schema_revision", str(tmp_path)])
+    monkeypatch.delitem(sys.modules, "ge_api.db.schema_revision")
+
+    runpy.run_module("ge_api.db.schema_revision", run_name="__main__")
+
+    assert capsys.readouterr().out.strip() == "a2,b1"

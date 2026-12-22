@@ -443,14 +443,17 @@ covers:
 # Run Submission and Durable Run Groups
 
 At startup, the worker's `assert_database_schema_current` checks that `alembic_version`
-contains exactly the head of the migration scripts the code ships with: `alembic_head()` in
-`services/api/src/ge_api/db/schema_revision.py` reads each script's `revision` and
-`down_revision` from `services/api/migrations` as literals, never running a script or
-following a symbolic link (a link refuses the read), and
-Alembic's `RevisionMap` names the head. The control-plane image stages those scripts under `/app`.
-More than one head refuses to start. `services/api/migrations/HEAD` repeats the head, and
-`test_the_head_file_names_the_scripts_head` keeps it equal, so two migration PRs made off
-one head conflict on that line instead of both merging (2026-11-07, Q3); the code never reads it.
+contains the exact effective head set of the migration scripts the code ships with:
+`alembic_heads()` in `services/api/src/ge_api/db/schema_revision.py` reads each script's
+`revision`, `down_revision`, `depends_on` and `branch_labels` from `services/api/migrations`
+as literals, never running a script or following a symbolic link (a link refuses the read),
+and Alembic's `RevisionMap.get_revisions("heads")` names the effective heads matching
+`alembic upgrade heads` (one revision on the public chain alone or when the `hosted` branch
+depends on the current public tip; two revisions otherwise, ADR-0083). The control-plane
+image stages those scripts under `/app`. `services/api/migrations/HEAD` repeats the public
+head, and `test_the_head_file_names_the_scripts_head` keeps it equal, so two public
+migration PRs made off one head conflict on that line instead of both merging (2026-11-07,
+Q3); the code never reads it.
 Since 2026-11-15 the pre-push hook runs that test for every new or changed file under
 `migrations/versions/` (`SHARED_GUARD_INPUTS`). Before then the hook never selected it for a
 revision, because no test names one. #1907 added `c7d2e5a19f43` without moving the file and

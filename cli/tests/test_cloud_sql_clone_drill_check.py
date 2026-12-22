@@ -30,12 +30,12 @@ class FakeConn:
 
     def __init__(
         self,
-        alembic: str | Exception | None,
+        alembic: str | tuple[str, ...] | Exception | None,
         grant: Exception | None = None,
         tables: dict[str, datetime | None] | None = None,
         schemas: tuple[str, ...] = ("public",),
     ) -> None:
-        """*alembic* is public's version or error; *schemas* hold alembic_version."""
+        """*alembic* is public's version(s) or error; *schemas* hold alembic_version."""
         self.alembic = alembic
         self.grant = grant
         self.tables = tables if tables is not None else {"runs": None}
@@ -66,10 +66,19 @@ class FakeConn:
         return None
 
     async def fetch(self, query: str, *args: Any) -> list[tuple[Any, ...]]:
-        """Row sets: alembic_version schemas, databases, sizes, created_at tables.
-        Any query naming alembic_version gets *schemas*, so discovery reads audit."""
-        # Review (#3406), shown invalid: app() runs no such query, but a return to
-        # schema discovery would read audit first here and fail the public-only test.
+        """Row sets: alembic_version rows/schemas, databases, sizes, created_at."""
+        # Review (#3406), shown invalid: app() runs no schema discovery; if it did,
+        # reading audit first would fail the public-only test.
+        if "version_num" in query:
+            if '"public".alembic_version' not in query:
+                raise asyncpg.UndefinedTableError("not the app's alembic_version")
+            if isinstance(self.alembic, Exception):
+                raise self.alembic
+            if self.alembic is None:
+                return []
+            if isinstance(self.alembic, tuple):
+                return [(rev,) for rev in sorted(self.alembic)]
+            return [(self.alembic,)]
         if "alembic_version" in query:
             return [(schema,) for schema in self.schemas]
         if "pg_database" in query:
@@ -286,6 +295,17 @@ async def test_the_app_head_is_read_from_public_only(
     await drill.main(["app", "proj", "acct", APP_CLONE, POINT])
     assert json.loads(capsys.readouterr().out)["alembic_version"] == HEAD
     assert edges["connector"].opened == 1
+
+
+async def test_two_alembic_version_rows_are_joined_in_sorted_order(
+    edges: dict[str, Any], capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Both effective heads in public.alembic_version are reported as one field."""
+    edges["conns"] = [FakeConn(("e71d462b0f5c", "b6f2c8d41a90"))]
+    await drill.main(["app", "proj", "acct", APP_CLONE, POINT])
+    printed = json.loads(capsys.readouterr().out)
+    assert printed["alembic_version"] == "b6f2c8d41a90,e71d462b0f5c"
+    assert "alembic_versions" not in printed
 
 
 async def test_a_gateway_value_under_another_key_exits_non_zero(

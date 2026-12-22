@@ -6,7 +6,7 @@ import asyncpg
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from ge_api.db.schema_revision import alembic_head
+from ge_api.db.schema_revision import alembic_heads
 
 
 class WorkerFailFast(RuntimeError):
@@ -17,7 +17,9 @@ class DatabaseSchemaMismatch(WorkerFailFast):
     """The database migration heads do not match this worker build."""
 
     def __init__(self, database_revisions: tuple[str, ...]) -> None:
-        self.code_revision = alembic_head()
+        """Record expected effective heads beside the revisions found in Postgres."""
+        self.code_revisions = alembic_heads()
+        self.code_revision = ", ".join(self.code_revisions)
         self.database_revisions = database_revisions
         actual = ", ".join(database_revisions) or "none"
         super().__init__(
@@ -59,5 +61,5 @@ async def assert_database_schema_current(
             )
     except sa.exc.SQLAlchemyError as exc:
         raise DatabaseSchemaUnreadable(exc) from None
-    if revisions != (alembic_head(),):
+    if revisions != alembic_heads():
         raise DatabaseSchemaMismatch(revisions)
