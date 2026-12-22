@@ -134,6 +134,8 @@ function roleOf(e: ExecutionMetrics): Role {
   if (e.lineage?.is_current === false) return { kind: "retried" };
   // A regrade counts by its own outcome: past the replaced attempts above, the board's list (`authoritative_trial` in
   // trial_policy.py) holds no grade a complete regrade replaced, so nothing here picks between two grades of a run.
+  // Review finding (a partly graded regrade counts beside its scored original) does not hold: a board lists a scored trial only
+  // with a complete grade from a succeeded job, which is what replaces the original, and a failed or void regrade never counts.
   if (e.outcome === "failed") {
     const failure = e.detail?.failure_class;
     // A void trial records no failed attempt, and the boards count it in no rate.
