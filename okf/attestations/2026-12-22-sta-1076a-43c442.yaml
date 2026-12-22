@@ -46,3 +46,15 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched for team-plans, team lineup, team-harness and trial preview; read surrounding matches only, not the full notes."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1076-team-preview-compute-cost"
+  at: "2026-12-22T08:06:05.870657Z"
+  kind: reread
+  status: pass
+  method: "Checked the team preview pricing paragraph against price_plans and OpenRouterPriceIndex for session release, request scope and duplicate handling. Other sections were not reread."
+- note: "okf/architectures/platform-gateway.md"
+  by: "codex/sta-1076-team-preview-compute-cost"
+  at: "2026-12-22T08:06:08.774476Z"
+  kind: reread
+  status: pass
+  method: "Checked own-key price matching against ProviderUpstream, OpenRouterModelIndex and ModelCatalogService for freshness, normalization and ambiguity. Other sections were not reread."

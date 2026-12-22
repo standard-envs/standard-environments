@@ -1120,8 +1120,11 @@ An own-key row is an API-key `ModelProvider` with no harness and an upstream row
   only the launch's own-key admission and the roster's own-key routes call; a native listing
   never fetches OpenRouter's catalog).
   Anthropic and OpenAI list no prices (probe `models-listing-fields.json`), so both take
-  OpenRouter's. Matching makes version separators and a trailing date uniform and requires
-  exactly one match in the namespace; an unmatched model remains selectable without a price.
+  OpenRouter's. Own-key listings and team previews index a fresh snapshot by namespace
+  and model name. Names compare case-insensitively, with version separators normalized
+  and trailing release dates removed.
+  Distinct priced IDs with the same normalized name in that namespace are ambiguous.
+  An ambiguous or unmatched model remains selectable without a borrowed price.
   A static price past its 30-day window counts as missing: it takes OpenRouter's fresh price,
   and a listing that was stale only for expired prices reads fresh once every one is replaced.
 - **Registration checks.** Only gateway-only keys list their catalog at save time; Anthropic

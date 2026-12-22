@@ -50,6 +50,7 @@ from ge_cli_core.team import (
     command_inputs,
     workflow,
 )
+from ge_core.adapters.model_catalogs import OpenRouterPriceIndex
 from ge_core.gcp_batch.machine_types import machine_shape
 from ge_core.gcp_batch.shape import (
     InvalidHostKernelMin,
@@ -379,6 +380,19 @@ async def price_plans(
                 )
         await session.close()
 
+    if public is not None:
+        gateway_lists["openrouter"] = public.models
+    direct: dict[tuple[str, str], ModelPrice] = {}
+    for provider_id, models in gateway_lists.items():
+        for item in models or ():
+            if item.available and item.price is not None:
+                direct.setdefault((provider_id, item.provider_model_id), item.price)
+    borrowed = None
+    if public is not None and any(
+        provider is not CredentialProvider.OPENROUTER for provider in keys.values()
+    ):
+        borrowed = OpenRouterPriceIndex(public)
+
     def rate(
         route: _PriceRoute | None, credential_id: UUID | None
     ) -> ModelPrice | None:
@@ -387,29 +401,15 @@ async def price_plans(
             return None
         provider, model_id = route
         if credential_id is not None:
-            if (
-                keys.get(credential_id) is not provider.credential_provider
-                or public is None
-            ):
+            if keys.get(credential_id) is not provider.credential_provider:
                 return None
             if provider.id != "openrouter":
-                return catalogs.openrouter_price_for(provider.id, model_id, public)
+                if borrowed is None:
+                    return None
+                return catalogs.openrouter_price_for(provider.id, model_id, borrowed)
         elif provider.id not in platform_ids:
             return None
-        if provider.id == "openrouter":
-            models = public.models if public is not None else ()
-        else:
-            models = gateway_lists.get(provider.id) or ()
-        return next(
-            (
-                item.price
-                for item in models
-                if item.provider_model_id == model_id
-                and item.available
-                and item.price is not None
-            ),
-            None,
-        )
+        return direct.get((provider.id, model_id))
 
     def quote(name: str, model: str | None, price: ModelPrice | None) -> PricePreview:
         """Keep the selected display name separate from the catalog ID."""

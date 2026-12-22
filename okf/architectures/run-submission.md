@@ -5643,8 +5643,9 @@ snapshot, using the exact OpenRouter ID or a unique match in the provider's
 registered public namespace. A missing match leaves the rate unavailable.
 Unknown, authored-only, scripted and OAuth seats count as unpriced. Rates are
 per million tokens. The route releases the database session after reading
-credential metadata and again after catalog snapshots, before routing seats and
-assembling their prices.
+credential metadata and again after catalog snapshots. It indexes rates once per
+request for the seats and judge. Exact matches use the first available priced row.
+Borrowed rates use the last priced row per public ID before checking uniqueness.
 The endpoint accepts named seat choices and an optional judge for the selection. Each exported experiment
 includes that judge's reviewed selectors under `[judge.env]` and its optional
 saved `credential_id` under `[judge]`. The CLI shows the same judge in full and
