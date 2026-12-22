@@ -402,7 +402,7 @@ async def test_a_queued_job_held_for_hours_runs_no_timer_and_no_step() -> None:
             history = (await handle.fetch_history()).to_json()
             row.phase = Phase.LAUNCH
             await handle.signal("wake")
-            assert await _await_result(env, handle) == "done"
+            assert await handle.result() == "done"
     assert held == ["bind", "mark_waiting"]
     assert "timerStartedEventAttributes" not in history
 
@@ -481,11 +481,11 @@ async def test_another_writers_wake_rearms_a_wait_rows_backoff() -> None:
                 id=f"job-{uuid4()}",
                 task_queue=queue,
             )
-            await row.armed.wait()
+            await asyncio.wait_for(row.armed.wait(), timeout=60)
             row.armed.clear()
             await env.sleep(timedelta(seconds=30))
             await handle.signal("wake")
-            await row.armed.wait()
+            await asyncio.wait_for(row.armed.wait(), timeout=60)
             waker = asyncio.create_task(_due_waker(env, handle, row))
             try:
                 assert await _await_result(env, handle) == "done"
@@ -564,7 +564,7 @@ async def test_each_wake_in_poll_runs_one_poll_and_wakes_during_it_run_one_more(
             await handle.signal("wake")
             await handle.signal("wake")
             release.set()
-            assert await _await_result(env, handle) == "done"
+            assert await handle.result() == "done"
     assert row.calls.count("poll_once") == 3
 
 
