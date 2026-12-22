@@ -1192,24 +1192,27 @@ it("draws a term's bars upright as the public page does: best first from the lef
   const [bars] = built.opt.series as { type: string; barWidth: number; barMaxWidth?: number; label: { position: string }; data: { cfg: string; itemStyle: { color: string; borderRadius: number[] } }[] }[];
   expect([bars.type, bars.barWidth, bars.barMaxWidth, bars.label.position]).toEqual(["bar", 48, undefined, "top"]);
   expect(bars.data.map((d) => [d.cfg, d.itemStyle.color, d.itemStyle.borderRadius])).toEqual([[b, PALETTE[5], [3, 3, 0, 0]], [a, PALETTE[3], [3, 3, 0, 0]]]);
-  // Two 64 px slots, the plot's 8 px sides and the first names' lean: the chart is as wide as its bars need, as tall as the row.
+  // Two 64 px slots, the plot's 8 px sides and the first names' lean: the chart is as wide as its bars need, and as tall as
+  // the means' 26 px, the 240 px plot and the names: a 10 px margin, cos 20 deg of 77 px and sin 20 deg of two 13 px lines.
   const fit = rowFit(2, 1440, { chars: [11, 11] });
-  expect([built.w, built.h, built.fit]).toEqual([2 * 64 + 16 + fit.lean, 472, fit]);
+  expect([built.w, built.h, built.fit]).toEqual([2 * 64 + 16 + fit.lean, 358, fit]);
   // The plot starts past the lean, and the names are held inside the canvas rather than inside the plot.
   const grid = built.opt.grid as { left: number; containLabel?: boolean; outerBoundsMode: string };
   expect([grid.left, grid.containLabel, grid.outerBoundsMode]).toEqual([8 + fit.lean, undefined, "auto"]);
 });
 
-it("grows the upright chart for a name too long for the row, so the plot keeps its least height under the means", () => {
+it("gives every upright chart the same 240 px plot whatever its names' length, no taller than the ring beside it", /** Fails if short names leave the bars a taller plot than long ones, or the plot stands taller than the ring drawn in its row. */ () => {
   const [a, b] = stored.configurations.map((c) => c.key);
   const v = withTerm([{ config: a, mean: 0.5, n_tasks: 6 }, { config: b, mean: 0.9, n_tasks: 6 }]);
   /** The term's upright chart with run group *a*'s model named *model*. */
   const named = (model: string) => termBars({ ...v, m: buildModel({ ...v.m.d, configurations: v.m.d.configurations.map((c) => (c.key === a ? { ...c, model } : c)) }) });
-  // A short model name fits the 472 px row.
-  expect(named("opus-5-5").h).toBe(472);
-  // An 80 character model name grows the chart so 200 px of plot stay above its two-line rotated label.
+  // Past the means' 26 px and the names (a 10 px margin, cos 20 deg of the longest line's 7 px a character and sin 20 deg of
+  // its two 13 px lines), 240 px are left for the plot.
   const lean = Math.PI / 9;
-  expect(named("x".repeat(80)).h).toBe(Math.ceil(26 + 200 + 10 + Math.cos(lean) * (80 * 7 + 6 + 9) + Math.sin(lean) * 7 + 13));
+  for (const chars of [20, 40, 80])
+    expect(named("x".repeat(chars)).h, `${chars} characters`).toBe(Math.ceil(26 + 240 + 10 + Math.cos(lean) * chars * 7 + Math.sin(lean) * 26));
+  // The ring is drawn to 88% of its box, at a 360 px phone's 294 px row and up.
+  for (const width of [294, 324, 680, 1131, 1374, 1854]) expect(rowFit(16, width).ring * 0.88, `${width} px`).toBeGreaterThan(240);
 });
 
 it("opens an upright chart's hover card whole: left of the pointer beside the ring, centred on stacked bars, confined when they scroll", () => {
@@ -1409,8 +1412,8 @@ it("measures upright two-line label widths with canvas measureText so wide glyph
     const built = ranked(v, [{ config: a.key, value: 1 }, { config: b.key, value: 2 }], "cost_usd", { unit: "usd", upright: wide });
     const lean = Math.PI / 9;
     const expectedPx = wideModel.length * 14;
-    const expectedH = Math.ceil(26 + 200 + 10 + Math.cos(lean) * (expectedPx + 6 + 9) + Math.sin(lean) * 7 + 13);
-    const expectedLean = Math.max(0, Math.ceil(Math.sin(lean) * (expectedPx + 6 + 9) + Math.cos(lean) * 7 - 64 * 0.5 - 8));
+    const expectedH = Math.ceil(26 + 240 + 10 + Math.cos(lean) * expectedPx + Math.sin(lean) * 26);
+    const expectedLean = Math.max(0, Math.ceil(Math.sin(lean) * expectedPx + Math.cos(lean) * 13 - 64 * 0.5 - 8));
     expect(fonts.some((f) => f.startsWith("600 12px "))).toBe(true);
     expect(fonts.some((f) => f.startsWith("400 10.5px "))).toBe(true);
     expect(built.h).toBe(expectedH);

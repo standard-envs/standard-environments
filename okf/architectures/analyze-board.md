@@ -3107,7 +3107,7 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   row's width with a `ResizeObserver` before paint and lays it out from the fit: ring and
   bars side by side, 40 px apart (`ROW_GAP`), when the row holds the ring's 320 px least
   twice plus the gap (680 px); stacked, ring over bars, below that. Beside the bars the ring is
-  28% of the row (`RING_SHARE`), held to 320 to 472 px (`UPRIGHT_HEIGHT`, the row's height), at any
+  28% of the row (`RING_SHARE`), held to 320 to 472 px (`RING_MIN`, `RING_MAX`), at any
   run group count. Stacked, it is the row's width or 472 px. A run group's slot is the
   room for bars (the row less the ring and the gap when side by side, the whole row
   when stacked or without a ring axis) less the plot's 16 px sides, split by `n`, held to 40
@@ -3196,13 +3196,16 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   same upright form, but the two share no code): best first from the left, the
   mean above each bar (below one under zero, which hangs from the line), each run group's
   whole name hanging under it, leaning to read up (`NAME_LEAN`, 20 degrees off vertical, so ECharts
-  rotates it 70; never cut) and ending
-  at its swatch (`nameMarkup(v, id, true)` puts the swatch after the name, with the `nu` and
-  `bu` styles' gap on the name's far side), so the swatches make one row under the axis, a 0 to 1 axis with
-  dotted lines every 0.25 and no tick labels, in a 472 px chart whose name band is what the
-  longest name needs, about cos 20 degrees of its length; a name long enough to leave the plot under 200 px makes the
-  chart taller instead (`PLOT_MIN`; `nameReach` counts about 7 px a character plus 15 for the gap and swatch, a 14 px
-  line and the 10 px margin). A leaning name reaches left of its bar by about sin 20 degrees of its length, so `rowFit`
+  rotates it 70; never cut) on two lines with no swatch, the model over its muted harness and reasoning
+  (`uprightMarkup`), a 0 to 1 axis with
+  dotted lines every 0.25 and no tick labels. Since 2026-12-22 (STA-1035) every upright chart on the board has the same
+  240 px plot (`PLOT_HEIGHT`, the public page's least plot) at every width, and the chart is that plus the 26 px the means
+  use and the band the longest name needs: the 10 px margin, cos 20 degrees of its length and sin 20 degrees of its two 13 px
+  lines (`nameDrop`). Until then the chart was 472 px tall and the plot took what the names left, 343 px beside a ring drawn
+  339 px across on RandomBench at 1440 px and 285 px across at 390 px. The ring is drawn across 88% of its box
+  (`RING_RADIUS`), so stacked in a row under about 273 px, on a page under about 340 px wide, it is still drawn under 240 px.
+  A leaning name reaches left of its bar by sin 20 degrees of its length, at about 7 px a character, and cos 20 degrees of
+  one 13 px line, since the tick sits between its two lines (`nameReach`), so `rowFit`
   takes each name's length, left to right, and widens the bars by `lean`, what the first names reach past the plot's
   8 px side. The lean comes out of the bars' room in every layout, never the ring's: beside the ring that room is the row
   less the ring and the gap, and stacked or with no ring it is the whole row. `rowFit` takes the widest slot, from 64 px

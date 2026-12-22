@@ -136,8 +136,8 @@ it("gives the bars the widest slot whose bars and lean fit their room in every l
   /** *n* names of 10 characters, but one of *long* characters at *at*, left to right. */
   const names = (n: number, at: number, long: number) => Array.from({ length: n }, (_, i) => (i === at ? long : 10));
   /** How far names *chars* long lean past the plot's 8 px left side at *slot* px slots: each reaches left of its tick sin 20 deg
-      of its run (7 px a character plus 15 px) and cos 20 deg of half its 14 px line, and tick i sits (i + 0.5) slots in. */
-  const leanAt = (chars: number[], slot: number) => Math.max(0, Math.ceil(Math.max(0, ...chars.map((c, i) => Math.sin(Math.PI / 9) * (c * 7 + 15) + Math.cos(Math.PI / 9) * 7 - slot * (i + 0.5))) - 8));
+      of its run (7 px a character) and cos 20 deg of one of its two 13 px lines, and tick i sits (i + 0.5) slots in. */
+  const leanAt = (chars: number[], slot: number) => Math.max(0, Math.ceil(Math.max(0, ...chars.map((c, i) => Math.sin(Math.PI / 9) * c * 7 + Math.cos(Math.PI / 9) * 13 - slot * (i + 0.5))) - 8));
   let checked = 0, stacked = 0;
   for (const width of [390, 600, 700, 800, 1024, 1376, 1920]) for (const ringed of [true, false]) for (const n of [1, 3, 5, 8, 10, 12, 15, 20, 30]) for (const [at, long] of [[0, 10], [0, 60], [2, 80], [4, 120]]) {
     const chars = names(n, at, long);
@@ -159,16 +159,27 @@ it("reserves a leaning name's reach left of the bars out of the bars' room, neve
   // A 31 character name first reaches sin 20 deg of its 232 px plus cos 20 deg of half its line left of its tick: 86 px,
   // past the first half slot and the plot's 8 px side by 46 px at 64 px slots, and by 57 px at 43 px slots.
   const long = [31, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20];
-  expect(rowFit(11, 1374, { chars: long })).toMatchObject({ slot: 64, bar: 48, lean: 46, chart: 11 * 64 + 16 + 46, bars: 766, ring: 385, scrolls: false });
+  expect(rowFit(11, 1374, { chars: long })).toMatchObject({ slot: 64, bar: 48, lean: 47, chart: 11 * 64 + 16 + 47, bars: 767, ring: 385, scrolls: false });
   const twenty = [31, 31, ...Array(18).fill(20)];
   expect(rowFit(20, 1374)).toMatchObject({ slot: 46, ring: 385, scrolls: false });
   expect(rowFit(20, 1374, { chars: twenty })).toMatchObject({ slot: 43, lean: 57, chart: 20 * 43 + 16 + 57, bars: 933, ring: 385, scrolls: false });
   // Stacked on a phone the bars keep the row's width and scroll; a name that ends past the first slots adds nothing.
-  expect(rowFit(11, 390, { chars: long })).toMatchObject({ beside: false, slot: 40, lean: 58, bars: 390, ring: 390, scrolls: true });
+  expect(rowFit(11, 390, { chars: long })).toMatchObject({ beside: false, slot: 40, lean: 59, bars: 390, ring: 390, scrolls: true });
   expect(rowFit(11, 1374, { chars: [6, 6, 6, 6, 6, 6, 6, 6, 6, 6, 31] })).toMatchObject({ lean: 0, chart: 11 * 64 + 16 });
-  // Neighbouring names lie slot x cos 20 deg apart across their lines: past their 14 px line by 20 px or more at every fit.
+  // Neighbouring names lie slot x cos 20 deg apart across their lines: past their two 13 px lines by 11 px or more at every fit.
   for (const [n, width] of [[11, 1374], [15, 1374], [20, 1374], [11, 390], [30, 390]])
-    expect(rowFit(n, width).slot * Math.cos(Math.PI / 9) - 14).toBeGreaterThan(20);
+    expect(rowFit(n, width).slot * Math.cos(Math.PI / 9) - 26).toBeGreaterThan(11);
+});
+
+it("keeps the whole of a first name's two lines inside the chart's left edge, with under 1 px to spare", /** Fails if the lean leaves out a printed line or counts anything that is not drawn. */ () => {
+  // Turned 70 deg about its tick, half a slot into the plot, a name's far corner is sin 20 deg of its run (7 px a character)
+  // and cos 20 deg of one 13 px line to the left.
+  for (let chars = 12; chars <= 80; chars++) {
+    const fit = rowFit(11, 1374, { chars: [chars, ...Array(10).fill(10)] });
+    const corner = 8 + fit.lean + fit.slot / 2 - Math.sin(Math.PI / 9) * chars * 7 - Math.cos(Math.PI / 9) * 13;
+    expect(corner, `${chars} characters`).toBeGreaterThanOrEqual(0);
+    expect(corner, `${chars} characters`).toBeLessThan(1);
+  }
 });
 
 it("keeps the ring's size beside the bars however far a long name leans, the bars scrolling instead", /** Fails if a long first name shrinks or stacks the ring: its lean must come out of the bars' room, which then scrolls. */ () => {
