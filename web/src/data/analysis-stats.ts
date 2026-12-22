@@ -140,6 +140,8 @@ function roleOf(e: ExecutionMetrics): Role {
     if (failure === null) return { kind: "ungraded" };
     // Review finding (a failed row with no failure_class scores 0) does not hold: when the API sends none, `failureOf` in
     // run-observability.ts fills in the job's class, else the agent's, so the field is never missing here.
+    // Review finding (a failed regrade of class `agent` scores 0 beside its original) does not hold: a board lists only trials,
+    // `graded_trial_of` needs the job's `retry_of_trial_id`, and `class_of_failure` then returns only system or grader.
     return failure === "system" || failure === "grader" ? { kind: failure } : { kind: "counted", reward: 0, solved: false };
   }
   if (e.outcome === "scored" && e.reward != null) return { kind: "counted", reward: e.reward, solved: e.solved ?? null };
@@ -158,6 +160,8 @@ function rounds(executions: readonly ExecutionMetrics[]): { e: ExecutionMetrics;
       const role = roleOf(e);
       if (role.kind === "retried") return [];
       const runs = places.get(e.task_id) ?? places.set(e.task_id, new Map()).get(e.task_id)!;
+      // Review finding (key by `execution_id`, as two rows can share a trial id) does not hold: a listed trial's
+      // `execution_id` is its trial id (run-observability.ts), so either key gives the same places.
       const run = e.detail?.graded_trial_of ?? e.trial_id ?? e.execution_id;
       const order = runs.get(run) ?? runs.set(run, runs.size).get(run)!;
       if (role.kind !== "counted") return [];
