@@ -152,3 +152,10 @@
   status: pass
   method: "On b35c20707, read the analyze-metrics-opening-group sentence against that block in analyze.json. Other sentences were not re-read."
   details: "STA-1240: the paragraph also says when Metrics waits to know the group."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/STA-1240"
+  at: "2026-12-22T13:45:42.714871Z"
+  kind: reread
+  status: pass
+  method: "On 0f0aa6bf2, read the viewer check paragraph from its first line to the sentence on viewer_sees_no_extra_run against viewer_reads_all, _visible_runs and boards_viewer_reads in stored_leaderboard.py. Of main's STA-1292 sentences only the callers that pass include_history were checked, by search and diff. The rest of the note was not re-read."
+  details: "STA-1240 rebased onto STA-1292: that paragraph was merged by hand, keeping main's public history sentences and this PR's sentence on boards_viewer_reads."
