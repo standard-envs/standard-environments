@@ -117,8 +117,15 @@ async def admit_job(
         organization_id = await admit_launch(session, user_id=asked.user_id)
     except SpendRefused as exc:
         raise RefinementRefused(BALANCE_EXHAUSTED, str(exc)) from exc
+    source, folder = await (
+        _linked(session, asked.workflow_id)
+        if started is None
+        else _kept(session, started)
+    )
+    # Every new job asks GitHub, or a machine could start that can get no token.
+    reading = await _reading(source, github)
     if started is None:
-        await _start_round(session, github, asked)
+        await _start_round(session, github, asked, source, folder, reading)
     await session.execute(
         insert(RefinementJob)
         .values(
@@ -137,12 +144,16 @@ async def admit_job(
 
 
 async def _start_round(
-    session: AsyncSession, github: GithubApp, asked: JobAdmission
+    session: AsyncSession,
+    github: GithubApp,
+    asked: JobAdmission,
+    source: RepoSource,
+    folder: str,
+    reading: tuple[str, Repository],
 ) -> None:
     """Fix the round on its workflow's linked repository, at the default branch's newest
     commit; of two jobs starting it at once, the first one's stays."""
-    source, folder = await _linked(session, asked.workflow_id)
-    token, repository = await _reading(source, github)
+    token, repository = reading
     name = repository.full_name
     try:
         commit = await github.head_commit(token, name, repository.default_branch)
@@ -184,14 +195,9 @@ async def _holds(
 
 
 def _check_round(started: RefinementRound, asked: JobAdmission) -> None:
-    """Refuse a job that names another workflow's or account's round, or one whose
-    repository was disconnected, since the job could get no token."""
+    """Refuse a job that names another workflow's or account's round."""
     if (started.user_id, started.workflow_id) != (asked.user_id, asked.workflow_id):
         raise RefinementRefused("round_taken", "this round belongs to another workflow")
-    if started.source_id is None:
-        raise RefinementRefused(
-            "disconnected", f"{started.full_name} is no longer connected"
-        )
 
 
 def _repeated(known: _Known, asked: JobAdmission) -> AdmittedJob:
@@ -261,15 +267,7 @@ async def job_token(
     _check_running(known.job)
     if not await parties_active(session, known.round.user_id):
         raise RefinementRefused("user_inactive", "this account is not active")
-    source = (
-        await session.get(RepoSource, known.round.source_id)
-        if known.round.source_id is not None
-        else None
-    )
-    if source is None:
-        raise RefinementRefused(
-            "disconnected", f"{known.round.full_name} is no longer connected"
-        )
+    source, _ = await _kept(session, known.round)
     return await _token(source, github, access)
 
 
@@ -312,6 +310,22 @@ async def _linked(session: AsyncSession, workflow_id: UUID) -> tuple[RepoSource,
             "no_repository", "this workflow is not linked to a repository"
         )
     return row[0], row[1]
+
+
+async def _kept(
+    session: AsyncSession, started: RefinementRound
+) -> tuple[RepoSource, str]:
+    """The repository and folder a round was started on, while it is connected."""
+    source = (
+        await session.get(RepoSource, started.source_id)
+        if started.source_id is not None
+        else None
+    )
+    if source is None:
+        raise RefinementRefused(
+            "disconnected", f"{started.full_name} is no longer connected"
+        )
+    return source, started.folder
 
 
 async def _reading(source: RepoSource, github: GithubApp) -> tuple[str, Repository]:

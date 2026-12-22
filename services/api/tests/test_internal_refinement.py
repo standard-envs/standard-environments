@@ -401,6 +401,48 @@ async def test_no_new_job_joins_a_round_whose_repository_was_disconnected(store,
     assert (await call("/jobs", _asked())).json() == first.json()
 
 
+@pytest.mark.parametrize(
+    ("changed", "status", "told"),
+    [
+        (
+            {PERMISSION: (200, recorded("collaborator_permission_none"))},
+            403,
+            {
+                "code": "no-access",
+                "message": "the owner no longer has access to davidbzyk/Ollama "
+                "on GitHub",
+            },
+        ),
+        (
+            {MINT: (404, recorded("installation_not_found"))},
+            409,
+            {
+                "code": "disconnected",
+                "message": f"the GitHub App is no longer installed ({INSTALLATION})",
+            },
+        ),
+        ({MINT: (500, {})}, 502, "GitHub did not answer"),
+    ],
+    ids=["access-lost", "app-uninstalled", "github-down"],
+)
+async def test_a_later_job_of_a_round_asks_github_like_the_first(
+    store, github, call, changed, status, told
+):
+    """A job that could get no token never starts a machine, though our own row still
+    says connected; the job already admitted repeats its answer and asks nobody."""
+    first = await call("/jobs", _asked())
+    before = [dict(vars(row)) for row in store.rows]
+    github.changed = changed
+    second = _asked(job_id=str(SECOND), key_sha256=_sha256(OTHER_KEY))
+    refused = await call("/jobs", second)
+    assert refused.status_code == status
+    assert refused.json()["detail"] == told
+    assert [dict(vars(row)) for row in store.rows] == before
+    github.asked.clear()
+    assert (await call("/jobs", _asked())).json() == first.json()
+    assert github.asked == []
+
+
 async def test_two_first_jobs_at_once_share_the_commit_that_was_stored(store, call):
     """The one that loses the race answers with the winner's commit, not its own."""
     store.rivals = [
@@ -421,8 +463,8 @@ async def test_two_first_jobs_at_once_share_the_commit_that_was_stored(store, ca
 async def test_a_token_is_for_the_repository_the_job_was_admitted_for(
     store, github, call
 ):
-    """Linking the workflow to another repository does not move a running job, and a
-    job that only reads never gets a token that can push."""
+    """Linking the workflow to another repository moves neither a running job nor the
+    round's next one, and a job that only reads never gets a token that can push."""
     await call("/jobs", _asked())
     (link,) = store.of(WorkflowRepository)
     link.source_id = OTHER_SOURCE
@@ -444,6 +486,8 @@ async def test_a_token_is_for_the_repository_the_job_was_admitted_for(
         "read",
         "write",
     ]
+    second = _asked(job_id=str(SECOND), key_sha256=_sha256(OTHER_KEY))
+    assert (await call("/jobs", second)).json()["repository_id"] == OLLAMA
     assert f"GET /repositories/{OLLAMA}" in github.asked
     assert "GET /repositories/5" not in github.asked
 
