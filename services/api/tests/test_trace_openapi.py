@@ -35,7 +35,6 @@ def test_trace_routes_are_registered_in_openapi() -> None:
     assert operations == {
         ("get", "/trace-folders"),
         ("get", "/trace-folders/{folder_id}"),
-        ("get", "/trace-folders/{folder_id}/api-keys"),
         ("get", "/trace-groups/{group_id}"),
         ("get", "/trace-lanes/{lane_id}/display"),
         ("post", "/trace-folders"),

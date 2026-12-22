@@ -111,7 +111,6 @@ from ge_api.services.api_keys import (
     ApiKeyLimited,
     ApiKeyRefused,
     ApiKeyWorkflowNotFound,
-    api_key_read,
     issue_own_key,
     list_own_keys_with_gateway_access,
     revoke_own_key,
@@ -1116,7 +1115,17 @@ def _key_read(
     row: ApiKey, key_prefix: str, *, reaches_models: bool = False
 ) -> ApiKeyRead:
     """One key for Settings, its visible start built from the deployment's prefix."""
-    return api_key_read(row, key_prefix, reaches_models=reaches_models)
+    return ApiKeyRead(
+        prefix=row.prefix,
+        starts_with=f"{key_prefix}{row.prefix}",
+        label=row.label,
+        workflow_id=row.workflow_id,
+        created_at=row.created_at,
+        last_used_at=row.last_used_at,
+        expires_at=row.expires_at,
+        revoked_at=row.revoked_at,
+        reaches_models=reaches_models,
+    )
 
 
 @router.get(

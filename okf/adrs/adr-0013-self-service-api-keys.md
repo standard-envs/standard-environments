@@ -125,10 +125,9 @@ available for CLI identity lookup. This applies to existing keys as well as new 
    caller (verified under `FOR KEY SHARE`; unowned or missing ids return 404). A key maps
    to at most one workflow, set only at creation, while a workflow may have multiple keys.
    Deleting the workflow clears `api_keys.workflow_id` via `ON DELETE SET NULL` and leaves
-   the key active as an ordinary SE key. `ApiKeyRead` includes `workflow_id`, and
-   `GET /trace-folders/{folder_id}/api-keys` lists a workflow's live keys for its owner
-   over a browser session only (`deps.require_session`, 403 for API keys, 404 for
-   non-owners).
+   the key active as an ordinary SE key. `ApiKeyRead` (`GET /settings/api-keys`) and
+   Zero's `api_keys` publication include `workflow_id`, so workflow views filter the
+   owner's live keys by `workflow_id` without a separate folder key route.
 
 ## Alternatives considered
 

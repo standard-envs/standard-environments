@@ -67,9 +67,9 @@ function fromWire(wire: z.infer<typeof apiKeyWireSchema>): ApiKey {
   };
 }
 
-/** One JSON request; a refusal throws `SettingsRequestError` with the API's detail. */
-async function apiJsonRequest(path: string, init: RequestInit): Promise<unknown> {
-  const result = await fetch(`${API_BASE_URL}${path}`, init);
+/** One call under `/settings`; a refusal throws `SettingsRequestError` with the API's detail. */
+async function settingsRequest(path: string, init: RequestInit): Promise<unknown> {
+  const result = await fetch(`${API_BASE_URL}/settings${path}`, init);
   const payload: unknown = result.status === 204 ? null : await result.json().catch(() => null);
   if (!result.ok) {
     const detail = z.object({ detail: z.unknown() }).safeParse(payload);
@@ -81,11 +81,6 @@ async function apiJsonRequest(path: string, init: RequestInit): Promise<unknown>
   return payload;
 }
 
-/** One call under `/settings`; a refusal throws `SettingsRequestError` with the API's detail. */
-function settingsRequest(path: string, init: RequestInit): Promise<unknown> {
-  return apiJsonRequest(`/settings${path}`, init);
-}
-
 /** One call under `/settings/api-keys`. */
 function apiKeysRequest(path: string, init: RequestInit): Promise<unknown> {
   return settingsRequest(`/api-keys${path}`, init);
@@ -94,12 +89,6 @@ function apiKeysRequest(path: string, init: RequestInit): Promise<unknown> {
 /** The caller's live keys: the API leaves out revoked and expired ones. */
 export async function fetchApiKeys(signal?: AbortSignal): Promise<ApiKey[]> {
   return z.array(apiKeyWireSchema).parse(await apiKeysRequest("", { signal })).map(fromWire);
-}
-
-/** The owner's live keys mapped to one workflow trace folder, newest first. */
-export async function fetchWorkflowApiKeys(folderId: string, signal?: AbortSignal): Promise<ApiKey[]> {
-  const payload = await apiJsonRequest(`/trace-folders/${encodeURIComponent(folderId)}/api-keys`, { signal });
-  return z.array(apiKeyWireSchema).parse(payload).map(fromWire);
 }
 
 /** Creates a key; the response is the only time its secret is shown. */

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { createApiKey, fetchApiKeys, fetchWorkflowApiKeys } from "./api-keys-client";
+import { createApiKey, fetchApiKeys } from "./api-keys-client";
 
 /** A fetch response stub with the given JSON body and status. */
 function jsonResponse(payload: unknown, status = 200): Response {
@@ -64,7 +64,7 @@ describe("api-keys-client reaches_models", /** Check reaches_models on both key 
     expect(created.apiKey.workflowId).toBeNull();
   });
 
-  it("maps workflow_id on createApiKey and fetchWorkflowApiKeys", /** Send and read optional workflow_id on key routes. */ async () => {
+  it("maps workflow_id on createApiKey and fetchApiKeys", /** Send and read optional workflow_id on Settings key routes. */ async () => {
     const workflowId = "11111111-1111-1111-1111-111111111111";
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(
@@ -81,12 +81,13 @@ describe("api-keys-client reaches_models", /** Check reaches_models on both key 
       .mockResolvedValueOnce(
         jsonResponse([
           { ...BASE_WIRE, prefix: "aaaaaaaaaaaa", workflow_id: workflowId },
+          { ...BASE_WIRE, prefix: "bbbbbbbbbbbb", workflow_id: null },
         ]),
       );
     vi.stubGlobal("fetch", fetchMock);
 
     const created = await createApiKey("wf-laptop", 30, workflowId);
-    const listed = await fetchWorkflowApiKeys(workflowId);
+    const listed = await fetchApiKeys();
 
     expect(created.apiKey.workflowId).toBe(workflowId);
     expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toEqual({
@@ -94,9 +95,9 @@ describe("api-keys-client reaches_models", /** Check reaches_models on both key 
       expires_in_days: 30,
       workflow_id: workflowId,
     });
-    expect(fetchMock.mock.calls[1][0]).toContain(`/trace-folders/${workflowId}/api-keys`);
     expect(listed.map(/** Pair prefix and workflowId. */ (key) => [key.prefix, key.workflowId])).toEqual([
       ["aaaaaaaaaaaa", workflowId],
+      ["bbbbbbbbbbbb", null],
     ]);
   });
 });

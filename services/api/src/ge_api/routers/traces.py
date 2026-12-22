@@ -12,14 +12,8 @@ from fastapi import APIRouter, HTTPException, Response, status
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from ge_api.db.tables import TraceGroupStatus, TraceLane, TraceSource
-from ge_api.deps import CoreServices, CurrentUser, DbSession, SessionUser, Storage
-from ge_api.schemas import ApiKeyRead
+from ge_api.deps import CurrentUser, DbSession, Storage
 from ge_api.services import traces as trace_service
-from ge_api.services.api_keys import (
-    ApiKeyWorkflowNotFound,
-    api_key_read,
-    list_workflow_keys_with_gateway_access,
-)
 
 router = APIRouter(tags=["traces"])
 
@@ -235,33 +229,6 @@ async def get_trace_folder(
         **TraceFolderRead.model_validate(folder).model_dump(),
         groups=[TraceGroupRead.model_validate(group) for group in groups],
     )
-
-
-@router.get(
-    "/trace-folders/{folder_id}/api-keys",
-    response_model=list[ApiKeyRead],
-    summary="Your live API keys mapped to this workflow, newest first",
-)
-async def list_workflow_api_keys(
-    principal: SessionUser,
-    session: DbSession,
-    services: CoreServices,
-    folder_id: UUID,
-) -> list[ApiKeyRead]:
-    """Browser-session, owner-only live keys mapped to *folder_id*."""
-    try:
-        rows = await list_workflow_keys_with_gateway_access(
-            session, principal.user_id, folder_id
-        )
-    except ApiKeyWorkflowNotFound as exc:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)
-        ) from exc
-    key_prefix = services.settings.identity.api_key_prefix
-    return [
-        api_key_read(row, key_prefix, reaches_models=reaches_models)
-        for row, reaches_models in rows
-    ]
 
 
 @router.get("/trace-groups/{group_id}", response_model=TraceGroupDetailRead)

@@ -63921,54 +63921,6 @@
         ]
       }
     },
-    "/trace-folders/{folder_id}/api-keys": {
-      "get": {
-        "description": "Browser-session, owner-only live keys mapped to *folder_id*.",
-        "operationId": "listWorkflowApiKeys",
-        "parameters": [
-          {
-            "in": "path",
-            "name": "folder_id",
-            "required": true,
-            "schema": {
-              "format": "uuid",
-              "title": "Folder Id",
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "items": {
-                    "$ref": "#/components/schemas/ApiKeyRead"
-                  },
-                  "title": "Response Listworkflowapikeys",
-                  "type": "array"
-                }
-              }
-            },
-            "description": "Successful Response"
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/HTTPValidationError"
-                }
-              }
-            },
-            "description": "Validation Error"
-          }
-        },
-        "summary": "Your live API keys mapped to this workflow, newest first",
-        "tags": [
-          "traces"
-        ]
-      }
-    },
     "/trace-folders/{folder_id}/shares": {
       "post": {
         "description": "Grant a reader access to a folder owned by the caller.",

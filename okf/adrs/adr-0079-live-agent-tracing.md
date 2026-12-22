@@ -15,7 +15,6 @@ sources:
   - "services/api/src/ge_api/db/tables/identity.py"
   - "services/api/src/ge_api/services/api_keys.py"
   - "services/api/src/ge_api/routers/settings.py"
-  - "services/api/src/ge_api/routers/traces.py"
   - "services/api/src/ge_api/schemas.py"
   - "services/zero/src/schema.ts"
 related:
@@ -34,7 +33,7 @@ links:
 ## Status
 
 Accepted (2026-12-21; amended 2026-12-22). Built across the STA-1104 ticket sequence:
-only the `api_keys.workflow_id` mapping and key listing routes land in STA-1138; the
+only the `api_keys.workflow_id` mapping and Zero/Settings read exposure land in STA-1138; the
 remaining components described below are decided design to be implemented and updated
 here by their tickets (STA-1136, STA-1137, STA-1139, STA-1140 through STA-1148,
 STA-1206 through STA-1209).
@@ -72,9 +71,9 @@ and trace-to-skill without slowing the single-process API.
      SE key.
    - A workflow key remains a normal SE key so the same key covers gateway model calls
      and STA-1147 can match gateway cost (`gateway_key_runs`) by session id.
-   - `ApiKeyRead` (REST `GET /settings/api-keys`, `POST /settings/api-keys`, and the
-     owner-only browser-session route `GET /trace-folders/{folder_id}/api-keys`) and
-     Zero's `api_keys` publication expose `workflow_id`.
+   - `ApiKeyRead` (REST `GET /settings/api-keys` and `POST /settings/api-keys`) and
+     Zero's `api_keys` publication expose `workflow_id`; workflow views filter the
+     owner's live keys by `workflow_id` instead of adding a per-folder key route.
 3. **Runs and sessions (decided for STA-1139).** Live runs cannot use `trace_groups`
    (which allows one lead per group and requires a finished upload digest). Two tables
    hold live runs:
@@ -178,9 +177,11 @@ and trace-to-skill without slowing the single-process API.
 - **Parsing transcripts on the API server or storing batches in the gateway-calls
   bucket.** Rejected: parsing on the single uvicorn process risks blocking interactive
   requests, and the gateway-calls bucket expires objects after 30 days.
-- **Listing workflow keys on `GET /trace-folders/{folder_id}`.** Rejected: folder detail
-  is readable by sharees and API-key callers (`se traces ls`), whereas ADR-0013 restricts
-  API key listing to the owner's browser session.
+- **Listing workflow keys on `GET /trace-folders/{folder_id}` or a per-folder route.**
+  Rejected: folder detail is readable by sharees and API-key callers (`se traces ls`),
+  whereas ADR-0013 restricts API key listing to the owner's browser session, and the
+  owner's live `api_keys` rows (with `workflow_id`) are already replicated through Zero
+  and served by `GET /settings/api-keys`.
 
 ## Consequences
 

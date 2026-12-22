@@ -18,7 +18,6 @@ from sqlalchemy.schema import CreateIndex, CreateTable
 from ge_api import deps
 from ge_api.db.tables.identity import ApiKey, ApiKeyEvent
 from ge_api.routers import settings as settings_router
-from ge_api.routers import traces as traces_router
 from ge_api.services import api_keys as api_key_service
 from ge_core.ports.identity import Principal, Role
 
@@ -79,10 +78,9 @@ def _app(
     *,
     durable_keys: bool = True,
 ) -> FastAPI:
-    """Mount settings and traces routers with overridden auth and mocked session."""
+    """Mount the settings router with overridden auth and mocked session."""
     app = FastAPI()
     app.include_router(settings_router.router)
-    app.include_router(traces_router.router)
     app.dependency_overrides[deps.get_current_user] = lambda: principal
     app.dependency_overrides[deps.get_session] = lambda: session
     app.dependency_overrides[deps.get_services] = _services
@@ -274,7 +272,8 @@ async def test_list_own_api_keys_includes_workflow_id() -> None:
     """GET /settings/api-keys returns each key's workflow_id or null."""
     session = AsyncMock(spec=AsyncSession)
     rows = [
-        (_key("aaa111", label="wf-key", workflow_id=WORKFLOW_ID), True),
+        (_key("aaa111", label="wf-laptop", workflow_id=WORKFLOW_ID), True),
+        (_key("ccc333", label="wf-desktop", workflow_id=WORKFLOW_ID), False),
         (_key("bbb222", label="plain-key", workflow_id=None), False),
     ]
     session.execute = AsyncMock(return_value=SimpleNamespace(all=lambda: rows))
@@ -289,76 +288,18 @@ async def test_list_own_api_keys_includes_workflow_id() -> None:
         for item in response.json()
     ] == [
         ("aaa111", str(WORKFLOW_ID), True),
+        ("ccc333", str(WORKFLOW_ID), False),
         ("bbb222", None, False),
     ]
 
 
-async def test_list_workflow_api_keys_returns_multiple_keys_for_owner() -> None:
-    """GET /trace-folders/{id}/api-keys checks ownership and filters by workflow."""
-    session = AsyncMock(spec=AsyncSession)
-    executed_sql: list[str] = []
-    rows = [
-        (_key("aaa111", label="laptop", workflow_id=WORKFLOW_ID), True),
-        (_key("ccc333", label="desktop", workflow_id=WORKFLOW_ID), False),
-    ]
-
-    async def _scalar(statement: sa.ClauseElement) -> object:
-        """Return folder_id for owner verification."""
-        executed_sql.append(_sql(statement))
-        return WORKFLOW_ID
-
-    async def _execute(statement: sa.ClauseElement) -> SimpleNamespace:
-        """Return the workflow's live keys."""
-        executed_sql.append(_sql(statement))
-        return SimpleNamespace(all=lambda: rows)
-
-    session.scalar = AsyncMock(side_effect=_scalar)
-    session.execute = AsyncMock(side_effect=_execute)
-    app = _app(OWNER, session)
-
-    async with _client(app) as client:
-        response = await client.get(f"/trace-folders/{WORKFLOW_ID}/api-keys")
-
-    assert response.status_code == 200
-    assert [item["prefix"] for item in response.json()] == ["aaa111", "ccc333"]
-    assert all(item["workflow_id"] == str(WORKFLOW_ID) for item in response.json())
-    assert len(executed_sql) == 2
-    assert "FROM trace_folders" in executed_sql[0]
-    assert f"trace_folders.folder_id = '{WORKFLOW_ID}'" in executed_sql[0]
-    assert f"trace_folders.owner_id = '{OWNER.user_id}'" in executed_sql[0]
-    assert f"api_keys.user_id = '{OWNER.user_id}'" in executed_sql[1]
-    assert f"api_keys.workflow_id = '{WORKFLOW_ID}'" in executed_sql[1]
-    assert "api_keys.revoked_at IS NULL" in executed_sql[1]
-    assert "api_keys.expires_at IS NULL OR api_keys.expires_at >" in executed_sql[1]
-
-
-@pytest.mark.parametrize("caller", [SHAREE, STRANGER, ADMIN_OWNER])
-async def test_list_workflow_api_keys_returns_404_for_non_owner(
-    caller: Principal,
-) -> None:
-    """Sharees, strangers, and non-owning admins get 404 on workflow keys."""
-    session = AsyncMock(spec=AsyncSession)
-    session.scalar = AsyncMock(return_value=None)
-    session.execute = AsyncMock()
-    app = _app(caller, session)
-
-    async with _client(app) as client:
-        response = await client.get(f"/trace-folders/{WORKFLOW_ID}/api-keys")
-
-    assert response.status_code == 404
-    session.execute.assert_not_awaited()
-
-
-async def test_workflow_api_keys_routes_refuse_api_key_bearer() -> None:
-    """Both creating and listing workflow keys require a browser session (403)."""
+async def test_create_workflow_api_key_refuses_api_key_bearer() -> None:
+    """Creating a workflow-mapped key requires a browser session (403)."""
     session = AsyncMock(spec=AsyncSession)
     app = _app(OWNER, session)
     headers = {"Authorization": "Bearer ge-sk-abc123.secret"}
 
     async with _client(app) as client:
-        list_resp = await client.get(
-            f"/trace-folders/{WORKFLOW_ID}/api-keys", headers=headers
-        )
         create_resp = await client.post(
             "/settings/api-keys",
             json={
@@ -369,7 +310,6 @@ async def test_workflow_api_keys_routes_refuse_api_key_bearer() -> None:
             headers=headers,
         )
 
-    assert list_resp.status_code == 403
     assert create_resp.status_code == 403
 
 
@@ -392,8 +332,8 @@ def test_api_keys_table_ddl_has_on_delete_set_null_and_partial_index() -> None:
     )
 
 
-def test_checked_in_openapi_includes_workflow_id_and_workflow_keys_route() -> None:
-    """Committed openapi.json exposes workflow_id on key schemas and workflow route."""
+def test_checked_in_openapi_includes_workflow_id() -> None:
+    """Committed openapi.json exposes workflow_id without a per-folder list route."""
     import json
     from pathlib import Path
 
@@ -401,4 +341,4 @@ def test_checked_in_openapi_includes_workflow_id_and_workflow_keys_route() -> No
     schemas = doc["components"]["schemas"]
     assert "workflow_id" in schemas["ApiKeyCreate"]["properties"]
     assert "workflow_id" in schemas["ApiKeyRead"]["properties"]
-    assert "get" in doc["paths"]["/trace-folders/{folder_id}/api-keys"]
+    assert "/trace-folders/{folder_id}/api-keys" not in doc["paths"]

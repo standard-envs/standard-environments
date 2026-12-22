@@ -443,7 +443,6 @@
     {"method":"GET","path":"/trace-folders/{folder_id}","tag":"traces","summary":"Get Trace Folder","kind":"page-read","files":["src/data/traces-client.ts"]},
     {"method":"PATCH","path":"/trace-folders/{folder_id}","tag":"traces","summary":"Rename Trace Folder","kind":"write","files":["src/data/traces-client.ts"]},
     {"method":"DELETE","path":"/trace-folders/{folder_id}","tag":"traces","summary":"Delete Trace Folder","kind":"write","files":["src/data/traces-client.ts"]},
-    {"method":"GET","path":"/trace-folders/{folder_id}/api-keys","tag":"traces","summary":"Your live API keys mapped to this workflow, newest first","kind":"page-read","files":["src/data/api-keys-client.ts"]},
     {"method":"POST","path":"/trace-folders/{folder_id}/shares","tag":"traces","summary":"Share Trace Folder","kind":"write","files":[]},
     {"method":"DELETE","path":"/trace-folders/{folder_id}/shares/{user_id}","tag":"traces","summary":"Unshare Trace Folder","kind":"write","files":[]},
     {"method":"GET","path":"/trace-groups/{group_id}","tag":"traces","summary":"Get Trace Group","kind":"page-read","files":["src/data/traces-client.ts"]},
@@ -485,8 +484,8 @@
   ],
   "unresolved": [
     {"file":"src/data/analyses-client.ts","text":"`/analyses/launch-options${query}`"},
+    {"file":"src/data/api-keys-client.ts","text":"`${API_BASE_URL}/settings${path}`"},
     {"file":"src/data/api-keys-client.ts","text":"`/api-keys${path}`"},
-    {"file":"src/data/api-keys-client.ts","text":"`/settings${path}`"},
     {"file":"src/data/authoring-client.ts","text":"`/drafts/${draft.draft_id}/files/instruction.md`"},
     {"file":"src/data/authoring-client.ts","text":"`/drafts/${workspace.draftId}/files/instruction.md`"},
     {"file":"src/data/client.ts","text":"`${API_BASE_URL}/agents/openrouter/models${suffix ? `?${suffix}` : \"\"}`"},
