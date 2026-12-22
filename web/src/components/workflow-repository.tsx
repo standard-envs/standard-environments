@@ -26,8 +26,10 @@ export function WorkflowRepository({ workflowId, userId, repository, owned }: {
   const [picking, setPicking] = useState(false);
   const client = useQueryClient();
   const change = useMutation({
+    /** Save the picked link, or remove the link when nothing is picked. */
     mutationFn: (pick: Pick | null) =>
       pick ? linkWorkflowRepository(workflowId, pick.sourceId, pick.folder) : unlinkWorkflowRepository(workflowId),
+    /** Close the picker and read the workflow again. */
     onSuccess: () => {
       setPicking(false);
       return client.invalidateQueries({ queryKey: traceKeys.folder(userId, workflowId) });
@@ -55,7 +57,7 @@ export function WorkflowRepository({ workflowId, userId, repository, owned }: {
           </button>
         ) : null}
         {owned && repository ? (
-          <button type="button" className="button-secondary" disabled={change.isPending} onClick={() => change.mutate(null)}>
+          <button type="button" className="button-secondary" disabled={change.isPending} onClick={/** Remove the link. */ () => change.mutate(null)}>
             Unlink
           </button>
         ) : null}
@@ -85,6 +87,7 @@ function RepositoryPicker({ userId, linkedSourceId, saving, onPick }: {
   const sources = useRepoSources();
   const tree = useQuery({
     queryKey: ["repo-source-tree", userId, sourceId],
+    /** Read the files at the default branch's newest commit. */
     queryFn: ({ signal }) => fetchRepoTree(sourceId, signal),
     enabled: sourceId !== "",
   });
@@ -110,11 +113,11 @@ function RepositoryPicker({ userId, linkedSourceId, saving, onPick }: {
         <select
           id={selectId}
           value={sourceId}
-          onChange={(event) => setSourceId(event.target.value)}
+          onChange={/** Show the folders of the chosen repository. */ (event) => setSourceId(event.target.value)}
           className="rounded border border-border bg-elev px-2 py-1"
         >
           <option value="" disabled>Choose a repository</option>
-          {sources.data.map((source) => (
+          {sources.data.map(/** Offer one connected repository. */ (source) => (
             <option key={source.source_id} value={source.source_id}>{source.full_name}</option>
           ))}
         </select>
@@ -122,7 +125,7 @@ function RepositoryPicker({ userId, linkedSourceId, saving, onPick }: {
           type="button"
           className="button-secondary"
           disabled={sourceId === "" || saving}
-          onClick={() => onPick({ sourceId, folder: "" })}
+          onClick={/** Link all of the repository. */ () => onPick({ sourceId, folder: "" })}
         >
           Use the whole repository
         </button>
@@ -134,7 +137,7 @@ function RepositoryPicker({ userId, linkedSourceId, saving, onPick }: {
           GitHub lists only part of a repository this large, so no folder can be picked. You can use the whole repository.
         </p>
       ) : tree.data ? (
-        <SourcePaths key={sourceId} tree={tree.data} onSelectFolder={(folder) => saving || onPick({ sourceId, folder })} />
+        <SourcePaths key={sourceId} tree={tree.data} onSelectFolder={/** Link this folder, unless a link is already being saved. */ (folder) => saving || onPick({ sourceId, folder })} />
       ) : null}
     </div>
   );

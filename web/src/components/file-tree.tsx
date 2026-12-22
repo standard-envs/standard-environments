@@ -171,7 +171,7 @@ export function FileTree({
                     type="button"
                     className="button-secondary"
                     aria-label={`Use folder ${entry.path}`}
-                    onClick={() => onSelectDirectory(entry.path)}
+                    onClick={/** Pick this folder. */ () => onSelectDirectory(entry.path)}
                   >
                     Use folder
                   </button>

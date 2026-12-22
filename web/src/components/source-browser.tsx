@@ -77,7 +77,7 @@ function FlatPaths({ paths, path, onSelect, onSelectFolder }: {
   return (
     <div className="space-y-1 p-3 text-xs">
       <p>Showing full paths because this page has deeply nested folders.</p>
-      {folders && <PageSteps page={currentPage} total={rows.length} unit="folders" previous="Previous folders" next="Next folders" onPage={setPage} />}
+      {folders && <PageSteps page={currentPage} total={rows.length} unit="folders above these files" previous="Previous folders" next="Next folders" onPage={setPage} />}
       {rows.slice(start, start + PAGE_SIZE).map(/** Render a selectable full path when nesting exceeds the tree budget. */ (entry) => <button key={entry} title={entry}
         aria-current={path === entry ? "true" : undefined}
         className="block w-full break-all text-left font-mono"

@@ -138,7 +138,7 @@ it("pages the folders above deeply nested files, and starts again when the searc
   const { writes, row } = renderWorkflow({ refinement: { repository: LINK }, tree: [200, { ...TREE, paths, sizes: {} }] });
   const workflow = within(await row());
   await user.click(await workflow.findByRole("button", { name: "Change" }));
-  expect(await workflow.findByText("1–500 of 2000 folders")).toBeInTheDocument();
+  expect(await workflow.findByText("1–500 of 2000 folders above these files")).toBeInTheDocument();
   expect(workflow.getAllByTitle(/^r\d/)).toHaveLength(500);
   expect(workflow.queryByTitle("r125")).toBeNull();
   const next = workflow.getByRole("button", { name: "Next folders" });
@@ -148,7 +148,7 @@ it("pages the folders above deeply nested files, and starts again when the searc
   expect(workflow.getByTitle("r499/a/b/c")).toBeInTheDocument();
   expect(next).toBeDisabled();
   await user.type(workflow.getByLabelText("Search source paths"), "k");
-  expect(workflow.getByText("1–500 of 2000 folders")).toBeInTheDocument();
+  expect(workflow.getByText("1–500 of 2000 folders above these files")).toBeInTheDocument();
   await user.click(workflow.getByRole("button", { name: "Next folders" }));
   await user.click(workflow.getByTitle("r125"));
   await waitFor(() => expect(writes).toEqual([["PUT", `/workflows/${WORKFLOW}/repository`, { source_id: EVALS, folder: "r125" }]]));
