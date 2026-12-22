@@ -821,7 +821,8 @@ so a Mac release and a merge's never overwrite each other (the loser exits with
 "another release was written"). Before the write it stops `ge-release` over IAP SSH as your own
 login (in Deploy, beast's), with `sudo flock -w <deadline> -E 75 /run/ge-release.lock systemctl stop
 ge-release`, which waits for a pass under way up to the script's report deadline
-(`GE_RELEASE_TIMEOUT_SECONDS`, 900 s), as the restart's wait on that lock does. A pass still holding
+(`GE_RELEASE_TIMEOUT_SECONDS`, 900 s), as the restart's wait on that lock and the report wait each
+do on their own, so one run can take several times 900 s. A pass still holding
 the lock then leaves the agent running: flock exits 75, the script says so, writes and waits, and
 does not restart it (2026-12-19). After the write, whatever it answered, it restarts an agent it
 stopped, whose
@@ -842,8 +843,9 @@ when the report stream itself ends, as on a refused grant (2026-12-18). On Deplo
 before the new one, and each apply can wait up to the api and worker stop graces (150 s each).
 A Deploy that changes `compose.yaml` still applies twice. The report reads:
 
-- `<commit> healthy`: within 120 s the API and the web each logged that it serves, and the API's
-  `/health/ready` (Postgres and object storage) and the web's `/health` answered `"status":"ok"`. Every Compose service was running on both
+- `<commit> healthy`: within 120 s the API's `/health/ready` (Postgres and object storage) and the
+  web's `/health` answered `"status":"ok"`; a service running more than one container, as during a
+  swap, or a lone one that did not answer at once, first logged that each of its containers serves. Every Compose service was running on both
   sides of the 30 s settle window. The container names, restart counts and states matched
   the snapshot taken after `compose up`. The watcher then prunes unused images from the
   20 GB boot disk. A rollback pulls by digest.

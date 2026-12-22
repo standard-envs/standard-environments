@@ -1816,10 +1816,10 @@ authorization and durable evidence rules.
   topic, `ge-dev-main-release-reports` or `ge-dev-zero-release-reports`, which only that VM's
   account may publish to, so neither can send the other's report (2026-12-21). A report Pub/Sub refuses is sent again. The main VM keeps
   it in `release.owed` until a pass sends it (one it cannot write there is published once without being kept),
-  and Zero's next pass publishes what it runs. Every `curl` in both agents and `set-release.sh`
+  and Zero's next pass publishes what it runs. Every `curl` in both agents and both set scripts
   goes through one `request` function per script that adds a one-shot deadline (`--max-time`):
-  30 s for each request, so none can hold a stop that waits on the lock without end, and 120 s for
-  a held pull, longer than Pub/Sub's hold (unmeasured), whose timeout (curl's 28) counts as an
+  30 s for each request (5 s for Zero's `/keepalive` read), so none can hold a stop that waits on the lock without end, and 120 s for
+  a held pull, meant to outlast Pub/Sub's hold, which is unmeasured, whose timeout (curl's 28) counts as an
   empty answer and is asked again at once (2026-12-21). In Deploy (`GE_RELEASE_READER=deployer`),
   `infra/main-vm/set-release.sh` and `infra/zero/set-zero-release.sh` wait on Deploy's own
   subscription to that VM's reports; a hand release waits on none, since only Deploy may read it
@@ -1828,8 +1828,8 @@ authorization and durable evidence rules.
   generation or the attempt, or until the stream itself fails (a refused grant), which ends the
   wait at once with its error. Since 2026-12-18 both scripts first stop the agent over IAP SSH
   under its lock (`/run/ge-release.lock`, held by each main VM pass, or Zero's swap lock), write,
-  then restart it, so its start pass reads the object itself. Each wait on that lock ends at the
-  script's report deadline (`flock -w`, exit 75); a pass still holding it leaves the agent running,
+  then restart it, so its start pass reads the object itself. Each wait on that lock, and the report
+  wait after them, takes up to the script's report deadline on its own (`flock -w`, exit 75); a pass still holding it leaves the agent running,
   so the script writes and waits without a restart (2026-12-19). A failed restart is tried once more
   as the script exits, and Zero's is queued, since its agent starts after `ge-zero.service`, whose
   start takes the swap lock. The VM's containers share its
@@ -1837,11 +1837,12 @@ authorization and durable evidence rules.
   (an SSH call that failed or a lock wait that reached the deadline: the script warns and goes on)
   or for a write made outside the two scripts. A swap waits for the new container's ready line in
   `docker logs --follow`, which ends when the container exits, in place of a listener probe or
-  a Docker healthcheck; Zero's first waits for Docker's start event when the slot is not running. A container already running is first read once: the
+  a Docker healthcheck; Zero's first waits for Docker's start event when the slot is not running,
+  and that wait and the log wait share one deadline (`GE_ZERO_READY_SECONDS`, 600 s). A container already running is first read once: the
   main VM's service health check when the service runs one container, and Zero's
   `127.0.0.1:<slot port>/keepalive`. An answer means it serves, so its log, which Docker rotates,
   is followed only for a start that has not answered yet. The main VM then reads `/health/ready`,
-  retrying a failed read every 2 s until the release deadline.
+  retrying a failed read every 2 s until the health deadline (`GE_HEALTH_TIMEOUT_SECONDS`, 120 s).
 - `infra/temporal/config.yaml` sets Temporal's `dynamicConfigClient.pollInterval` to
   60 s, and `infra/temporal/provision.sh` installs that configuration. The provisioner
   also retries port and cluster-health checks every 2 s during one startup. Harbor's

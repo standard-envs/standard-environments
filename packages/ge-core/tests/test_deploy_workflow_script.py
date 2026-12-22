@@ -1732,6 +1732,10 @@ ZERO_VM_METADATA = [
 ZERO_REPORTS = "projects/p/subscriptions/ge-dev-zero-release-reports"
 
 
+# The media upload of zero.json to the release bucket, as set-zero-release.sh makes it.
+UPLOAD = "/upload/storage/v1/b/ge-main-vm-release/o?uploadType=media&name=zero.json"
+
+
 def _release_zero_first(
     tmp_path: Path,
     payload: dict[str, str],
@@ -1763,10 +1767,20 @@ def _release_zero_first(
         f"  'compute instances describe ge-dev-zero '*) echo {zero_described!r} ;;\n"
         f"  'compute instances describe '*) echo {described!r} ;;\n"
         "  'auth print-access-token') echo ya29.deployer ;;\n"
-        f"  'storage cp -'*) cat > {tmp_path}/gcloud.stdin ;;\n"
         "esac\n"
     )
     (bin_dir / "gcloud").chmod(0o755)
+    # set-zero-release.sh writes zero.json with curl: keep its args, body and headers.
+    (bin_dir / "curl").write_text(
+        f'#!/bin/bash\necho "curl $*" >> {tmp_path}/gcloud.args\nprev=""\n'
+        'for a in "$@"; do\n'
+        f'  [ "$a" = @- ] && cat > {tmp_path}/gcloud.stdin\n'
+        '  [ "$prev" = -H ] && [ "${a#@}" != "$a" ] \\\n'
+        f'    && cat "${{a#@}}" >> {tmp_path}/headers\n'
+        '  prev="$a"\n'
+        "done\n"
+    )
+    (bin_dir / "curl").chmod(0o755)
     # The waiter's contract: print the report equal to --text, else fail.
     later_line = (
         f'reports+=("{later} attempt $(jq -r .attempt {tmp_path}/gcloud.stdin)")\n'
@@ -1855,7 +1869,8 @@ def test_the_web_waits_until_the_zero_vm_runs_the_releases_image(
     attempt = written.pop("attempt")  # a rerun is a new attempt the agent retries
     assert attempt
     assert written == {"image": image, "commit": "c" * 40}
-    assert "storage cp - gs://ge-main-vm-release/zero.json" in args
+    assert "--max-time 30 " in args and UPLOAD in args
+    assert (tmp_path / "headers").read_text() == "Authorization: Bearer ya29.deployer\n"
     # The Zero VM's own metadata names its report subscription; the token goes in env.
     assert "compute instances describe ge-dev-zero --zone us-east1-b" in args
     assert (
@@ -1897,7 +1912,7 @@ def test_a_forward_release_without_a_zero_image_holds_the_web(tmp_path: Path) ->
         tmp_path, {"control_plane": f"{REGISTRY}/control-plane@{DIGEST}", "zero": ""}
     )
 
-    assert status != 0 and "storage cp" not in args
+    assert status != 0 and UPLOAD not in args
     assert "::error title=Zero not released::" in out
 
 
@@ -1909,7 +1924,7 @@ def test_a_zero_image_from_another_registry_holds_the_web(tmp_path: Path) -> Non
         {"control_plane": f"{REGISTRY}/control-plane@{DIGEST}", "zero": elsewhere},
     )
 
-    assert status != 0 and "storage cp" not in args
+    assert status != 0 and UPLOAD not in args
 
 
 def test_a_main_vm_that_names_no_zero_vm_holds_the_web(tmp_path: Path) -> None:
@@ -1923,7 +1938,7 @@ def test_a_main_vm_that_names_no_zero_vm_holds_the_web(tmp_path: Path) -> None:
         metadata=[],
     )
 
-    assert status != 0 and "storage cp" not in args
+    assert status != 0 and UPLOAD not in args
     assert "ge-zero-instance" in out
 
 
@@ -1939,7 +1954,7 @@ def test_a_zero_key_with_no_value_reads_as_zero_off(tmp_path: Path) -> None:
     )
 
     assert status == 0, out
-    assert "storage cp" not in args
+    assert UPLOAD not in args
 
 
 def test_a_zero_vm_whose_metadata_names_no_report_subscription_holds_the_web(
@@ -1955,7 +1970,7 @@ def test_a_zero_vm_whose_metadata_names_no_report_subscription_holds_the_web(
         zero_metadata=[],
     )
 
-    assert status != 0 and "storage cp" not in args
+    assert status != 0 and UPLOAD not in args
     assert "names no ge-release-reports; apply Terraform" in out
 
 
@@ -1971,7 +1986,7 @@ def test_with_zero_off_the_web_releases_alone(tmp_path: Path, zero: str) -> None
         ],
     )
 
-    assert status == 0 and "storage cp" not in args
+    assert status == 0 and UPLOAD not in args
 
 
 @pytest.mark.parametrize("filename", ["build-images.yml", "deploy.yml"])

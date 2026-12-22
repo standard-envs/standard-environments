@@ -27,7 +27,7 @@ readonly LOCK="${GE_RELEASE_LOCK:-/run/ge-release.lock}"
 # One-shot deadline for each request but a held pull, so none a pass makes under LOCK holds
 # set-release.sh's stop without end; 30 s is the Zero agent's value (ge-zero-release.sh).
 readonly REQUEST_SECONDS=30
-# A held pull's deadline, past the server's own hold (unmeasured); a pull it ends counts as an empty answer.
+# A held pull's deadline, meant to outlast the server's own hold (unmeasured); a pull it ends counts as an empty answer.
 readonly PULL_SECONDS=120
 # Written by startup.sh at boot: the deployer can write the release object and nothing
 # else, so the registry, instance, endpoint and bucket come from here.

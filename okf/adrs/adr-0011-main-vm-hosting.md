@@ -109,8 +109,8 @@ nightly window this ADR first set.
    Since 2026-12-17 (STA-1058) the bucket's notification announces each write on the
    `ge-dev-release-changes` topic (`release_events.tf`). Each VM holds a Pub/Sub pull on its
    own subscription, filtered to its object, and reads the object at start and once per write
-   with its own read-only identity. Every `curl` both agents and `set-release.sh` make has a one-shot
-   deadline (the set scripts' `gcloud` calls have none); a held pull's is 120 s, longer than Pub/Sub's hold, which is unmeasured, and a pull it
+   with its own read-only identity. Every `curl` both agents and both set scripts make, the set
+   scripts' storage writes included, has a one-shot deadline (their `gcloud` calls have none); a held pull's is 120 s, meant to outlast Pub/Sub's hold, which is unmeasured, and a pull it
    ends counts as an empty answer and is asked again at once (2026-12-21). A pass runs again after
    30 s unless it reached a finished outcome, and a failed pull waits the same 30 s. The main VM keeps the generation of its last
    healthy apply with the `release.conf` and `compose.yaml` it ran with, so a restart with both
@@ -119,15 +119,17 @@ nightly window this ADR first set.
    a wake from the subscription. Since 2026-12-18 `set-release.sh` and `set-zero-release.sh`,
    which Deploy and hand releases both run, therefore stop the agent over IAP SSH as the caller's
    own login (beast's in Deploy, since the deployer has no SSH) once its pass under way ends,
-   write, and restart it, so its start pass reads the object itself. Each wait on that lock ends at
-   the script's report deadline (2026-12-19): a pass still holding it leaves the agent running, and
+   write, and restart it, so its start pass reads the object itself. Each wait on that lock takes up
+   to the script's report deadline on its own, as the report wait after it does, so a run can take
+   several times that deadline (2026-12-19): a pass still holding it leaves the agent running, and
    the script writes and waits without restarting it. A restart that fails is tried
    once more as the script exits, and Zero's is queued (`--no-block`), since its agent starts after
    `ge-zero.service`, whose start takes the same swap lock. A taken wake can hold back a
    release only where the agent was not stopped, after an SSH call that failed or a lock wait that
    reached the deadline, where the script warns and goes on rather than failing the release
    (CLAUDE.md Code 14); a write made outside the two scripts also rests on the wake.
-   The VM publishes the outcome, naming the generation it applied, to its own topic
+   Each VM publishes its outcome, the main VM naming the generation it applied and Zero the attempt
+   it ran, to its own topic
    (`ge-dev-<vm>-release-reports`), which only that VM's account may publish to, so neither VM can
    send the other's report (2026-12-21). A report Pub/Sub refused goes again on the
    next pass, and the main VM keeps it in `release.owed` until then, or publishes it once without
