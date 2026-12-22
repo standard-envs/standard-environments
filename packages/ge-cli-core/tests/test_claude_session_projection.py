@@ -100,6 +100,39 @@ def test_a_file_fed_in_pieces_gives_the_whole_files_steps(
     assert _in_pieces(data, every_line, subagent=subagent, final=final) == expected
 
 
+def test_reply_keeps_its_first_time_across_uploads() -> None:
+    """The first tool result arrives between blocks of the same assistant reply."""
+    data = LEAD.read_bytes()
+    cut = len(b"".join(data.splitlines(keepends=True)[:7]))
+    whole = _whole(data).steps
+    assert [step["timestamp"] for step in whole] == [
+        "2026-12-01T10:00:00.000Z",
+        "2026-12-01T10:00:02.000Z",
+        "2026-12-01T10:00:22.000Z",
+        "2026-12-01T10:00:35.000Z",
+    ]
+    assert _in_pieces(data, [cut], subagent=False, final=True) == whole
+
+
+@pytest.mark.parametrize("first", ["2026-12-01T10:00:04.000Z", None, 42])
+def test_earliest_dated_block_wins_and_the_next_reply_starts_undated(
+    first: object,
+) -> None:
+    """Both the platform stream and session reader keep times local to a message."""
+    earlier = "2026-12-01T10:00:03.000Z"
+    lines = [
+        json.dumps({**json.loads(THOUGHT), "timestamp": first}),
+        json.dumps({**json.loads(ANSWER), "timestamp": earlier}),
+        _assistant(
+            {"type": "text", "text": "next"}, "end_turn", msg_id="msg-2"
+        ).decode(),
+    ]
+    stream = IncrementalClaudeCodeProjector().feed(lines, finalize=True)
+    session = _whole("\n".join(lines).encode())
+    for projection in (stream, session):
+        assert [step["timestamp"] for step in projection.steps] == [earlier, None]
+
+
 def test_the_whole_lead_file_gives_its_turns_tools_and_tokens() -> None:
     """One step per turn, its results attached and its output tokens counted."""
     piece = _whole(LEAD.read_bytes())

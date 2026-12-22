@@ -1,0 +1,21 @@
+- note: "okf/architectures/trace-data.md"
+  by: "codex/step-times"
+  at: "2026-12-22T17:38:54.741030Z"
+  kind: reread
+  status: pass
+  method: "Compared the Claude session timing text with assistant input, turn flushing, excluded lines and native tail arrival stamping. Did not review unrelated sections."
+  details: "A Claude reply keeps the earliest assistant timestamp across blocks."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/step-times"
+  at: "2026-12-22T17:38:57.257368Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for workflow guide text, Claude reply timing, step duration and projector references. Did not read either note in full."
+  details: "An added CLI guide paragraph and a change inside the existing projector leave guide bindings and packaging intact."
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "codex/step-times"
+  at: "2026-12-22T17:38:57.257368Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for workflow guide text, Claude reply timing, step duration and projector references. Did not read either note in full."
+  details: "An added CLI guide paragraph and a change inside the existing projector leave guide bindings and packaging intact."

@@ -129,6 +129,29 @@ def test_reply_waits_for_its_tool_result() -> None:
     assert rest.consumed == len(log.data) - waiting.consumed
 
 
+def test_codex_reply_time_comes_from_the_message_or_call() -> None:
+    """Tool output and closing usage records can be later than the reply."""
+    log = Log().meta().message("developer", "instructions")
+    log.second = 1
+    log.prompt("look")
+    log.second = 2
+    log.call("c1")
+    log.second = 3
+    log.result("c1", "output").close()
+    log.second = 4
+    log.message("assistant", "done")
+    log.second = 5
+    log.close()
+
+    steps = project_codex_session(log.data).steps
+    assert [(step["source"], step["timestamp"]) for step in steps] == [
+        ("system", "2026-12-22T00:00:00.000Z"),
+        ("user", "2026-12-22T00:00:01.000Z"),
+        ("agent", "2026-12-22T00:00:02.000Z"),
+        ("agent", "2026-12-22T00:00:04.000Z"),
+    ]
+
+
 def test_names_the_model_and_version() -> None:
     """The first piece names both; a later piece without them claims neither."""
     log = Log().meta().prompt("one")
