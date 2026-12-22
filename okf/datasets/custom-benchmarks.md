@@ -2630,6 +2630,10 @@ matching jobs and trials; model and harness drill-down affect only that chat.
 
 The task expansion reads the owner's imported attempts from
 `GET /runs/imported/{task_id}` alongside the usual Zero or REST rows.
+On a visible cold expansion, only the imported history waits up to one second
+for the viewer’s run and score subscriptions together. A manual click and
+Show all use the same wait once the expansion loads. The task can show graded
+rows in the meantime. When imports arrive, the table excludes their job IDs.
 A History button opens the expansion when the qualifying count is zero.
 It shows the execution version when known, the digest or unknown version
 otherwise, the earned points and the available points. Matching eligible

@@ -15,6 +15,7 @@ import { createTaskRunPageLoader, type TaskRunPageLoader } from "@/data/task-run
 import { ScoresStatus } from "@/components/scores-status";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { ZERO_PENDING } from "@/lib/zero-connection";
+import { useScoreReadEnabled } from "@/lib/zero-leaderboard-page";
 import { useZeroRunsByFamily } from "@/lib/zero-reads";
 
 const GRADED_RUN_PAGE_SIZE = 20;
@@ -213,12 +214,12 @@ function TaskRunExpansionBody({
   const sentinel = useRef<HTMLDivElement>(null);
   const scrollKey = ["runs", "task-scroll", devUserId, taskId];
   const historyKey = ["runs", "imported", devUserId, taskId];
+  const historyEnabled = useScoreReadEnabled(historyKey, devUserId, active && includeHistory);
   const history = useQuery({
     queryKey: historyKey,
-    enabled: active && includeHistory,
+    enabled: historyEnabled,
     queryFn: ({ signal }) => fetchImportedAttempts(taskId, signal),
   });
-  useLiveSubjects(active && includeHistory ? [liveSubject.userRuns(devUserId), liveSubject.scores] : [], historyKey);
   const replica = useZeroRunsByFamily(family, active);
   // A row this bundle cannot parse leaves the family to REST, as the Runs list's window does.
   const folded = useMemo(() => {

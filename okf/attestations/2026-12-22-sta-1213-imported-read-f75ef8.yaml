@@ -1,0 +1,56 @@
+- note: "okf/adrs/adr-0049-leaderboard-first-read.md"
+  by: "codex/sta-1213-imported-read"
+  at: "2026-12-22T03:44:39.471791Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0049, the live first-read section and the custom benchmark expansion, Run scores and private history paragraphs against useScoreReadEnabled, TaskRunExpansionBody, useCustomBenchmarkRounds and LiveEvents.whenSubjectsSettle. Other sections were not reread."
+  details: "Both cold reads follow the same viewer and score subjects. The family table loads independently of imported history."
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-1213-imported-read"
+  at: "2026-12-22T03:44:39.471791Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0049, the live first-read section and the custom benchmark expansion, Run scores and private history paragraphs against useScoreReadEnabled, TaskRunExpansionBody, useCustomBenchmarkRounds and LiveEvents.whenSubjectsSettle. Other sections were not reread."
+  details: "Both cold reads follow the same viewer and score subjects. The family table loads independently of imported history."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-1213-imported-read"
+  at: "2026-12-22T03:44:39.471791Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0049, the live first-read section and the custom benchmark expansion, Run scores and private history paragraphs against useScoreReadEnabled, TaskRunExpansionBody, useCustomBenchmarkRounds and LiveEvents.whenSubjectsSettle. Other sections were not reread."
+  details: "Both cold reads follow the same viewer and score subjects. The family table loads independently of imported history."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/sta-1213-imported-read"
+  at: "2026-12-22T03:50:05.853046Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these dependent notes for imported attempts, imported history, task-graded-runs, useCustomBenchmarkRounds, custom-benchmarks.json and custom-benchmarks-import-history. No matches. Did not reread the notes."
+  details: "The guide paragraph describes the wait before fetching private imports. Guide targets, the builder and Analyze are unchanged."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-1213-imported-read"
+  at: "2026-12-22T03:50:05.853046Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these dependent notes for imported attempts, imported history, task-graded-runs, useCustomBenchmarkRounds, custom-benchmarks.json and custom-benchmarks-import-history. No matches. Did not reread the notes."
+  details: "The guide paragraph describes the wait before fetching private imports. Guide targets, the builder and Analyze are unchanged."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/sta-1213-imported-read"
+  at: "2026-12-22T03:50:05.853046Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these dependent notes for imported attempts, imported history, task-graded-runs, useCustomBenchmarkRounds, custom-benchmarks.json and custom-benchmarks-import-history. No matches. Did not reread the notes."
+  details: "The guide paragraph describes the wait before fetching private imports. Guide targets, the builder and Analyze are unchanged."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1213-imported-read"
+  at: "2026-12-22T03:50:05.853046Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these dependent notes for imported attempts, imported history, task-graded-runs, useCustomBenchmarkRounds, custom-benchmarks.json and custom-benchmarks-import-history. No matches. Did not reread the notes."
+  details: "The guide paragraph describes the wait before fetching private imports. Guide targets, the builder and Analyze are unchanged."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "codex/sta-1213-imported-read"
+  at: "2026-12-22T03:50:05.853046Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these dependent notes for imported attempts, imported history, task-graded-runs, useCustomBenchmarkRounds, custom-benchmarks.json and custom-benchmarks-import-history. No matches. Did not reread the notes."
+  details: "The guide paragraph describes the wait before fetching private imports. Guide targets, the builder and Analyze are unchanged."

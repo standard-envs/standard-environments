@@ -1,7 +1,7 @@
 ---
 type: adr
 title: "ADR-0049: Subscribe before the first cold leaderboard fallback"
-description: "Visible cold reads can wait up to one second for live subscriptions. This covers leaderboard pages missing from Zero, comparison summaries, Analyze model rows and Run scores."
+description: "Visible cold reads can wait up to one second for live subscriptions. This covers leaderboard pages missing from Zero, comparison summaries, Analyze model rows, Run scores and imported task history."
 resource: "web/src/lib/zero-leaderboard-page.ts"
 tags: [adr, leaderboard, zero, live-events]
 status: stable
@@ -13,6 +13,7 @@ sources:
   - "web/src/components/leaderboard-model-groups.tsx"
   - "web/src/components/benchmark-analyze.tsx"
   - "web/src/data/custom-benchmarks-hooks.ts"
+  - "web/src/components/task-graded-runs.tsx"
 related:
   - "okf/architectures/live-events.md"
   - "okf/architectures/zero-display-sync.md"
@@ -20,6 +21,7 @@ links:
   - "https://linear.app/standard-environments/issue/STA-901"
   - "https://linear.app/standard-environments/issue/STA-860"
   - "https://linear.app/standard-environments/issue/STA-1131"
+  - "https://linear.app/standard-environments/issue/STA-1213"
 ---
 
 # ADR-0049: Subscribe before the first cold leaderboard fallback
@@ -82,3 +84,12 @@ already listening for one subject may still need to open a replacement for the
 other. Waiting for that stream lets the first read cover changes committed
 before it started listening. Starting the read earlier meant that `ready`
 queued a second read even when nothing changed.
+
+## Imported task history (2026-12-22)
+
+On RandomBench, the first two tasks opened by Show all each fetched imported
+history twice on three consecutive pages. In each pair, the second request
+followed stream readiness without a change event. Each newly opened custom
+task now uses the Run scores wait for its own cold history read. This can
+delay imported attempts by up to one second. The family table still starts
+as soon as the task opens or a bulk expansion comes into view or gets focus.
