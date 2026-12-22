@@ -29,13 +29,15 @@ const VIEWER = ['audience:public', 'audience:signed_in', 'user:viewer', 'bench:o
 /** A board's document parts, and one evidence part the board query never carries. */
 const PARTS = ['["columns"]', '["stale"]'];
 const EVIDENCE = '["pageEvidence","page","cell"]';
+/** A run group's compact cell values, which a page asks for apart from the document. */
+const VALUES = '["task_values", "c1"]';
 
 /** An in-memory replica of the board part and key tables under the schema's own names, every board holding the same parts. */
 function replica(): {db: Database; delegate: QueryDelegate} {
   const db = new Database(silent, ':memory:');
   db.exec('CREATE TABLE "analyzeBoardParts" ("boardId" TEXT, "part" TEXT, "digest" TEXT, "content" TEXT, PRIMARY KEY ("boardId", "part"))');
   db.exec('CREATE TABLE "analyzeBoardKeys" ("boardId" TEXT, "key" TEXT, PRIMARY KEY ("boardId", "key"))');
-  for (const id of EVERY) for (const part of [...PARTS, EVIDENCE]) db.prepare('INSERT INTO "analyzeBoardParts" VALUES (?, ?, ?, ?)').run(id, part, 'd', '{}');
+  for (const id of EVERY) for (const part of [...PARTS, EVIDENCE, VALUES]) db.prepare('INSERT INTO "analyzeBoardParts" VALUES (?, ?, ?, ?)').run(id, part, 'd', '{}');
   for (const [id, keys] of Object.entries(HELD)) for (const key of keys) db.prepare('INSERT INTO "analyzeBoardKeys" VALUES (?, ?)').run(id, key);
   return {db, delegate: new QueryDelegate(silent, db, schema)};
 }
@@ -80,6 +82,13 @@ test('a board\'s parts follow its key rows as they change', async () => {
 test('a held key gives no evidence part', async () => {
   const {delegate} = replica();
   assert.equal((await parts(delegate, OPEN, VIEWER)).includes(EVIDENCE), false);
+});
+
+/** An open tab from before the values were stored is given exactly the parts it was given then. */
+test('a held key gives no values part, and still every task field part', async () => {
+  const {db, delegate} = replica();
+  db.prepare('INSERT INTO "analyzeBoardParts" VALUES (?, ?, ?, ?)').run(OPEN, '["task_field", "a/t1"]', 'd', '{}');
+  assert.deepEqual(await parts(delegate, OPEN, VIEWER), [...PARTS, '["task_field", "a/t1"]'].sort());
 });
 
 /** A viewer holding two of a board's keys is given one key row, so no part comes twice. */

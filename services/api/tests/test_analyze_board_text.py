@@ -1,6 +1,7 @@
 """The Analyze board REST read splices its parts' stored text, parsing only the parts
 this viewer's read changes, so no large board is decoded on the event loop."""
 
+import copy
 import json
 from types import SimpleNamespace
 from typing import Any
@@ -8,7 +9,16 @@ from unittest.mock import AsyncMock
 from uuid import uuid4
 
 from ge_api.services import analyze_stats
-from ge_api.services.analyze_parts import MARK, assemble, assemble_text, split
+from ge_api.services.analyze_parts import (
+    BOARD_PART,
+    FIRST_VIEW,
+    MARK,
+    assemble,
+    assemble_text,
+    document_parts,
+    split,
+    store_parts,
+)
 
 HIDDEN = 'acmé/say "hi"'
 CASE = 'cas é "x"'
@@ -324,3 +334,160 @@ async def test_a_benchmark_read_names_its_public_history_and_a_dataset_read_does
         "wide",
     ]
     assert HIDDEN not in _strings(aliased)
+
+
+def _measured(config: str, task: str, key: str, mean: float, **row: Any) -> Any:
+    """A cell of one measure, its range its mean unless *row* says otherwise."""
+    cell = {"config": config, "task": task, "key": key, "mean": mean, "n": 1}
+    return cell | {"lo": mean, "hi": mean, "sd": None} | row
+
+
+def _measured_document() -> dict[str, Any]:
+    """Two run groups over three tasks: c2 has no reward on t3 and no wall time."""
+    return {
+        "cells": [
+            _measured("c1", "a/t1", "cost_usd", 2.0),
+            _measured("c1", "a/t3", "cost_usd", 4.0),
+            _measured("c2", "a/t2", "cost_usd", 8.0),
+            _measured("c2", "a/t3", "cost_usd", 1.0),
+            _measured("c1", "a/t1", "reward", 0.5, n=2, lo=0.25, hi=0.75),
+            _measured("c1", "a/t2", "reward", 0.25),
+            _measured("c1", "a/t3", "reward", 0.5, lo=None, hi=None),
+            _measured("c2", "a/t1", "reward", 0.125, n=3, lo=None, hi=None),
+            _measured("c2", "a/t2", "reward", 0.625),
+            _measured("c1", "a/t2", "wall_seconds", 30.0),
+        ],
+        "task_field": [{"task": "a/t1", "key": "reward", "median": 0.5}],
+        "tool_names": [{"config": "c1", "name": "bash", "calls": 3}],
+        "tasks": [],
+        "configs": [{"config": "c1"}, {"config": "c2"}],
+    }
+
+
+def _named(document: dict[str, Any]) -> dict[str, Any]:
+    """The document's parts by name."""
+    return {part.part: part for part in split(document)}
+
+
+def test_every_cells_mean_and_n_is_in_its_groups_values_part() -> None:
+    """A values part holds one place per task its group ran, None where a measure has
+    no cell, and neither the document nor its REST text shows any of it."""
+    document = _measured_document()
+    parts = _named(document)
+    values = {
+        json.loads(name)[1]: part.content
+        for name, part in parts.items()
+        if name.startswith('["task_values"')
+    }
+    assert values["c2"] == {
+        "tasks": ["a/t1", "a/t2", "a/t3"],
+        "mean": {"cost_usd": [None, 8.0, 1.0], "reward": [0.125, 0.625, None]},
+        "n": {"cost_usd": [None, 1, 1], "reward": [3, 1, None]},
+    }
+    held = {
+        (config, task, key, mean, own["n"][key][at])
+        for config, own in values.items()
+        for key, means in own["mean"].items()
+        for at, (task, mean) in enumerate(zip(own["tasks"], means, strict=True))
+        if mean is not None
+    }
+    assert held == {
+        (c["config"], c["task"], c["key"], c["mean"], c["n"]) for c in document["cells"]
+    }
+    assembled = assemble([(name, part.content) for name, part in parts.items()])
+    ordered = sorted(document["cells"], key=lambda c: (c["config"], c["task"]))
+    assert assembled == document | {"cells": ordered}
+    assert _loads(assemble_text(_texts(document), _as_is, dict)) == assembled
+
+
+def test_the_board_part_holds_what_the_first_view_reads_from_cells() -> None:
+    """Each measure's count and range, a missing bound read as the mean, and how many of
+    a group's reward tasks have each frontier card's measure."""
+    parts = _named(_measured_document())
+    view = parts[BOARD_PART].content[FIRST_VIEW]
+    assert view["cell_range"] == {
+        "cost_usd": {"n": 4, "low": 1.0, "high": 8.0},
+        "reward": {"n": 5, "low": 0.125, "high": 0.75},
+        "wall_seconds": {"n": 1, "low": 30.0, "high": 30.0},
+    }
+    # c2 has a cost on t3 and no reward there, so that task is not counted.
+    assert view["frontier_tasks"] == {
+        "c1": {"reward": 3, "cost": 2, "wall": 1},
+        "c2": {"reward": 2, "cost": 1, "wall": 0},
+    }
+    assert view["task_values"] == {
+        config: parts[json.dumps(["task_values", config])].digest
+        for config in ("c1", "c2")
+    }
+
+
+def test_a_changed_cell_moves_its_values_part_its_digest_and_the_board() -> None:
+    """One group's new mean rewrites its values part and the board part, and leaves the
+    other group's values as stored."""
+    before = _measured_document()
+    after = copy.deepcopy(before)
+    after["cells"][5]["mean"] = 0.375
+    old, new = _named(before), _named(after)
+    moved = {name for name in new if new[name].digest != old[name].digest}
+    assert moved == {
+        json.dumps(["cells", "c1", "a/t2"]),
+        json.dumps(["task_values", "c1"]),
+        BOARD_PART,
+    }
+    was, now = (p[BOARD_PART].content[FIRST_VIEW] for p in (old, new))
+    assert was["task_values"]["c1"] != now["task_values"]["c1"]
+    assert was["task_values"]["c2"] == now["task_values"]["c2"]
+
+
+def test_a_later_loaded_row_moves_the_board_part() -> None:
+    """A task field or tool row the page loads after its first view changes the board
+    part, so a page holding only that part sees that something moved."""
+    before = _measured_document()
+    old = _named(before)[BOARD_PART].digest
+    for section, field in (("task_field", "median"), ("tool_names", "calls")):
+        after = copy.deepcopy(before)
+        after[section][0][field] = 9
+        assert _named(after)[BOARD_PART].digest != old, section
+
+
+def test_a_document_without_cells_is_split_as_before() -> None:
+    """A judge pairing has no cells, so it gains no values part and no board key; a
+    board whose cells are empty still gets the key its rebuild mark looks for."""
+    assert [(p.part, p.content) for p in split({"pairs": [1]})] == [
+        (BOARD_PART, {"pairs": [1]})
+    ]
+    (empty,) = split({"cells": []})
+    assert empty.content[FIRST_VIEW]["cell_range"] == {}
+
+
+async def test_a_rebuild_deletes_the_values_of_a_group_it_no_longer_has() -> None:
+    """The stored values parts are among those a rebuild compares, so one the new
+    document lacks is deleted, whichever release wrote it."""
+    gone = json.dumps(["task_values", "c9"])
+    document = _measured_document()
+    stored = {p.part: p.digest for p in split(document)} | {gone: "old"}
+    statements: list[Any] = []
+
+    class _Session:
+        """Answers the stored digests and records each write."""
+
+        async def execute(self, statement: Any) -> Any:
+            """The digests the statement's filters let through, or a recorded write."""
+            if statement.is_select:
+                sql = str(statement.compile(compile_kwargs={"literal_binds": True}))
+                assert "task_values" not in sql
+                rows = list(stored.items())
+                return SimpleNamespace(tuples=lambda: SimpleNamespace(all=lambda: rows))
+            statements.append(statement)
+            return None
+
+    assert await store_parts(_Session(), uuid4(), document) == 1  # type: ignore[arg-type]
+    (deleted,) = statements
+    assert deleted.is_delete and [gone] in deleted.compile().params.values()
+
+
+def test_a_document_read_asks_for_no_values_part() -> None:
+    """The one query behind the REST, pairing and listing reads leaves values out."""
+    query = document_parts([uuid4()], (), analyze_stats.AnalyzeBoardPart.content)
+    sql = str(query.compile(compile_kwargs={"literal_binds": True}))
+    assert "NOT LIKE '[\"task/_values\"' || '%' ESCAPE '/'" in sql

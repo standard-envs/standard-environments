@@ -32,6 +32,7 @@ export const modelPageArgs = z.object({settingsId: z.uuid()}).strict();
 const modelSelection = z.object({settingsId: z.uuid(), owner: z.enum(['benchmark', 'dataset'])}).strict();
 export const pageSelection = z.union([leaderboardPageArgs, datasetPageArgs, modelSelection]);
 const PAGE_EVIDENCE = 'pageEvidence';
+const TASK_VALUES = 'task_values';
 /** One row's evidence, named by its board and the page version; `page` is what the reader's REST read names, and no key match reads it. */
 export const evidenceArgs = z.object({page: pageSelection, pageId: z.uuid(), boardId: z.uuid(), part: z.string()}).strict()
   .refine(({pageId, part}) => {
@@ -472,6 +473,9 @@ function keyJoins(driver: string | null | undefined): (key?: string) => KeyJoin 
   return /** The join of one key check, or none to leave the planner to pick. */ key => driver === undefined ? undefined
     : {flip: key !== undefined && key === driver};
 }
+/** A board's document parts: never its page evidence, nor the values parts that repeat its cells (ADR-0089). */
+const documentParts = (parts: typeof zql.analyzeBoardParts) => parts
+  .where('part', 'NOT LIKE', `["${PAGE_EVIDENCE}"%`).where('part', 'NOT LIKE', `["${TASK_VALUES}"%`);
 // Every root ends in a match on `ctx.keys`, or on the token's own `ctx.userId` (`viewer.generation`), bar `people.names`, `datasetPipelines` and
 // `datasets.rounds`, open to any signed-in account. The People directory matches `ownerKey` when the server has keys. A tab's fresh token asks again when its stored list changes.
 export const coreQueryDefinitions = {
@@ -500,7 +504,7 @@ export const coreQueryDefinitions = {
       const keys = ctx.keys;
       const rows = zql.analyzeBoardKeys.where('boardId', args.boardId);
       return (keys ? rows.where('key', 'IN', keys) : rows)
-        .related('parts', /** The document's parts, never its evidence. */ parts => parts.where('part', 'NOT LIKE', `["${PAGE_EVIDENCE}"%`))
+        .related('parts', documentParts)
         .one();
     }),
     // A public benchmark's shared answer (ADR-0061): the stored status with its main and judge parts under one row,
@@ -511,8 +515,8 @@ export const coreQueryDefinitions = {
       chosen = 'settingsId' in args ? chosen.where('settingsId', args.settingsId)
         : chosen.where('groupId', args.groupId).where(/** The named partition, or the group's default when none is named. */ ({cmp}) => args.partitionId ? cmp('partitionId', args.partitionId) : cmp('isDefault', true));
       return (keys ? chosen.where('key', 'IN', keys) : chosen)
-        .related('parts', /** The main board's document parts, never its evidence. */ parts => parts.where('part', 'NOT LIKE', `["${PAGE_EVIDENCE}"%`))
-        .related('judgeParts', /** The judge pairing's document parts, never its evidence. */ parts => parts.where('part', 'NOT LIKE', `["${PAGE_EVIDENCE}"%`))
+        .related('parts', documentParts)
+        .related('judgeParts', documentParts)
         .one();
     }),
     // A public selection with no shared answer: `waiting` while its partition is built; it carries no parts.

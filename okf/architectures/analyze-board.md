@@ -1027,7 +1027,9 @@ the same query also marks a board whose stored
 as `value`, and no `value` on its sector cells. A rebuilt board names them all, so it is marked once.
 Since 2026-12-22 (STA-1225) `BOARD_SECTIONS` includes `tested_leaders`, so a board whose sector
 leaders were never tested rebuilds once, and `shuffled_marks` (STA-1281), so a board whose
-marks and sector intervals came from a bootstrap does too. The
+marks and sector intervals came from a bootstrap does too. Since 2026-12-22 (STA-1392) it includes
+`first_view`, which is in the stored `["board"]` part only, so each board stored before it rebuilds
+once (the last key added to every board marked 32, production logs, 2026-12-22). The
 control worker's own start, not this step, asks the refresh (kind `listing`) of each public
 listing missing a part's digest or stored under an older shape of the public models, figure precision, complete-rounds rule (`full_rounds` in `public_benchmarks._SHAPE_DIGEST`) or run cell wording (`LABELS_VERSION`)
 (`ask_unsourced_listings`; `okf/datasets/custom-benchmarks.md`), so no older release's
@@ -1811,6 +1813,24 @@ publication delete cascades to. The parts are:
   the task correlation matrix. The STA-110 migration deleted every such part, so
   `assemble` (`analyze_parts.py`) and the web's `assembleBoard` read no `["stats", …]` part.
 - `["board"]`: everything else, configurations, statistics and pairs included.
+
+Since 2026-12-22 (STA-1392, [ADR-0089](../adrs/adr-0089-analyze-first-view-parts.md)) `split`
+also stores, for a document that has `cells`, what a page needs to open without them. No page
+reads it yet.
+
+- `["task_values", <config>]` holds `{tasks, mean, n}`: the run group's tasks sorted by key,
+  then per measure one mean and one count for each of those tasks, null where it has no cell.
+- `first_view`, a key of `["board"]`, holds `cell_range` (per measure the number of cells, `n`,
+  and the `low` and `high` over their `lo` and `hi`, a missing bound read as the cell's mean),
+  `frontier_tasks` (per run group its tasks with a reward, `reward`, and how many of those have
+  a cost and a wall time, `cost` and `wall`, from `FRONTIER_MEASURES`), `task_values` (each
+  values part's digest by run group) and `later` (one digest over the names and digests of the
+  values, `task_field` and `tool_names` parts, so `["board"]` changes when one of them does).
+
+Neither is part of the document. `document_parts` leaves the values parts out of every
+document read, and `assemble` and `assemble_text` drop both. `_stored_digests` does list the values
+parts, so a rebuild deletes one its document no longer gives, and a worker from before this
+change deletes them all. A judge pairing has no `cells` and stores neither.
 
 Leaderboard evidence lives beside those document parts as `["pageEvidence", <page_id>,
 <row identity>]`. The refresh replaces only this namespace and a document refresh leaves
@@ -2977,7 +2997,7 @@ from its stored answer (ADR-0061, Delivery). The rule, in `analyze_stats.py`:
 
 Since STA-1034-P2Z Zero publishes both tables. `analyzeBoards.publicSelection`
 (`services/zero/src/queries.ts`) returns a selection's grant under one of the viewer's
-keys with its main and judge document parts and no evidence parts, and
+keys with its main and judge document parts and no evidence or `["task_values", …]` parts, and
 `analyzeBoards.publicState` returns the same selection's non-grant row; each picks the
 setup, the named partition or else the `is_default` row, never a board id. The page's
 rule, in `web/src`:
@@ -3017,7 +3037,8 @@ rule, in `web/src`:
 
 ## Delivery through Zero
 
-Zero publishes `analyze_board_parts` (`analyzeBoards.parts`, one board's parts) and, since
+Zero publishes `analyze_board_parts` (`analyzeBoards.parts`, one board's parts, its page
+evidence and `["task_values", …]` parts left out) and, since
 2026-11-30 (STA-74), `analyze_board_keys` (`board_id, key`, revision `e3a9c7d1f254`); a
 published benchmark's shared answer comes from `public_analyze_boards` instead (Stored
 public benchmark status, above). The
@@ -3682,7 +3703,10 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
     one key per family, so a history version is named only while no other covered version of its
     family is aliased.
   - `drain_public_asks` (`board_keys.py`) registers a board's new `public_inputs` ids and asks
-    again before it answers, so a grant is written only after its watches are registered. The
+    again before it answers, so a grant is written only after its watches are registered. Once
+    its write commits it logs `public Analyze grants added boards=<n>`, the boards it granted
+    that held no grant when it wrote, a first grant included. The line gives no time since the
+    withdrawal, which nothing stores. The
     member branch of `public_inputs` now covers Model setups' boards too. A board registered before
     STA-1039 gains those watches at its next ask.
   - Migration `20261217_public_analyze_status` captures `custom_benchmarks`,
