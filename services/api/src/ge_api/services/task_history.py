@@ -76,12 +76,32 @@ class Attempt:
     manifest: bytes
 
 
+def _regrade_source(lock: dict[str, Any]) -> dict[str, Any]:
+    """Only a regrade depends on a previously imported trial."""
+    origin = _object(lock.get("source_trial"))
+    return origin if origin.get("action") == "regrade" else {}
+
+
+async def _document(storage: ObjectStorage, entry: LayerEntry | None) -> Any:
+    """Verify each selected document against its listed digest."""
+    if not entry or not entry.digest or entry.size is None:
+        return None
+    if entry.size > MAX_DETAILS_BYTES:
+        raise ValueError("history metadata exceeds the Harbor details reader budget")
+    raw = await storage.get_prefix(entry.digest, entry.size + 1)
+    if len(raw) != entry.size or digest_bytes(raw) != entry.digest:
+        raise ValueError("history document changed")
+    return json.loads(raw)
+
+
 async def read_attempt(
     storage: ObjectStorage,
     entries: Sequence[LayerEntry],
     job: str,
     name: str,
     siblings: tuple[str, ...],
+    *,
+    lock: dict[str, Any] | None = None,
 ) -> Attempt:
     """Read only result, lineage, usage and rubric metadata, leaving traces in CAS."""
     files = _tree(entries, f"jobs/{job}/")
@@ -95,25 +115,14 @@ async def read_attempt(
     ]
 
     async def document(path: str) -> Any:
-        """Verify each selected document against its listed digest."""
-        entry = by_path.get(path)
-        if not entry or not entry.digest or entry.size is None:
-            return None
-        if entry.size > MAX_DETAILS_BYTES:
-            raise ValueError(
-                "history metadata exceeds the Harbor details reader budget"
-            )
-        raw = await storage.get_prefix(entry.digest, entry.size + 1)
-        if len(raw) != entry.size or digest_bytes(raw) != entry.digest:
-            raise ValueError("history document changed")
-        return json.loads(raw)
+        """Read a file relative to this trial."""
+        return await _document(storage, by_path.get(path))
 
     result = _object(await document("result.json"))
-    lock = _object(await document("lock.json"))
-    origin = _object(lock.get("source_trial"))
-    parent = (
-        str(UUID(origin["trial_id"])) if origin.get("action") == "regrade" else None
-    )
+    if lock is None:
+        lock = _object(await document("lock.json"))
+    origin = _regrade_source(lock)
+    parent = str(UUID(origin["trial_id"])) if origin else None
     source = str(UUID(str(result["id"]))) if result.get("id") else fingerprint
     grader = _object(lock.get("task")).get("digest")
     executed = _object(origin.get("task")).get("digest") if parent else grader
@@ -397,10 +406,32 @@ async def import_history(
         .order_by(Task.task_id)
         .with_for_update()
     )
-    deferred = []
+    jobs = job_trials(e.path for e in entries if e.digest)
+    locks = {e.path: e for e in entries if e.digest and e.path.endswith("/lock.json")}
+    deferred: list[tuple[str, str]] = []
 
-    async def save(attempt: Attempt) -> None:
-        """Rollback a malformed projection before advancing to another trial."""
+    async def process(job: str, name: str, *, defer_grades: bool) -> None:
+        """Keep only paths until originals are saved. Read each result once."""
+        try:
+            lock = _object(
+                await _document(storage, locks.get(f"jobs/{job}/{name}/lock.json"))
+            )
+            if defer_grades and _regrade_source(lock):
+                deferred.append((job, name))
+                return
+            attempt = await read_attempt(
+                storage, entries, job, name, jobs[job], lock=lock
+            )
+        except (
+            ValueError,
+            TypeError,
+            KeyError,
+            AttributeError,
+            OverflowError,
+            RecursionError,
+        ):
+            counts["incomplete"] += 1
+            return
         try:
             async with session.begin_nested():
                 outcome = await _project(
@@ -410,26 +441,11 @@ async def import_history(
         except ValueError:
             counts["conflicting"] += 1
 
-    for job, names in job_trials(e.path for e in entries if e.digest).items():
+    for job, names in jobs.items():
         for name in names:
-            try:
-                attempt = await read_attempt(storage, entries, job, name, names)
-            except (
-                ValueError,
-                TypeError,
-                KeyError,
-                AttributeError,
-                OverflowError,
-                RecursionError,
-            ):
-                counts["incomplete"] += 1
-                continue
-            if attempt.provenance["parent"]:
-                deferred.append(attempt)
-            else:
-                await save(attempt)
-    for grade in deferred:
-        await save(grade)
+            await process(job, name, defer_grades=True)
+    for job, name in deferred:
+        await process(job, name, defer_grades=False)
     return counts
 
 
