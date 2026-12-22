@@ -169,16 +169,18 @@ async def test_jev_request_shape_and_probability_parsing() -> None:
     ],
 )
 @pytest.mark.parametrize("tail", ["", "/", "/v1", "/v1/"])
+@pytest.mark.parametrize("name", ["main_open_router", "v1"])
 async def test_a_gateway_address_takes_the_same_body_on_the_gateways_route(
     classifier_type: type[
         OpenRouterJevTaxonomyClassifier | OpenRouterStructuredTaxonomyClassifier
     ],
     path: str,
+    name: str,
     tail: str,
 ) -> None:
     """The gateway changes a call's address and key, never its body.
 
-    Settings shows an OpenRouter key's address ending in `/v1`, so that works too."""
+    Settings shows the address ending in `/v1`, which a saved key may also be named."""
     seen: list[httpx.Request] = []
 
     def respond(request: httpx.Request) -> httpx.Response:
@@ -186,7 +188,7 @@ async def test_a_gateway_address_takes_the_same_body_on_the_gateways_route(
         seen.append(request)
         return httpx.Response(400)
 
-    named = "https://gateway.example/k/main_open_router"
+    named = f"https://gateway.example/k/{name}"
     async with _client(respond) as http:
         await classifier_type(http, api_key=API_KEY).classify(_evidence())
         await classifier_type(

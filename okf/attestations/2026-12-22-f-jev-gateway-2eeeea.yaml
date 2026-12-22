@@ -75,3 +75,10 @@
   status: pass
   method: "Read the list of the two places paid classifier calls go, and the paragraph after it, against taxonomy_openrouter_route and _OpenRouterTaxonomyClassifier.__init__ at this head; Settings' /v1 form is saved_key_route's client_env for an OpenRouter key. The rest of the note was not re-read for this record."
   details: "The gateway address may end in /v1, as Settings shows it for an OpenRouter key."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/F-jev-gateway"
+  at: "2026-12-22T20:36:58.901815Z"
+  kind: reread
+  status: pass
+  method: "Read the list of the two places paid classifier calls go, and the paragraph after it, against taxonomy_openrouter_route and _OpenRouterTaxonomyClassifier.__init__ at this head; the front door's _named_parts reads /k/v1/v1/systemone as the key v1. The rest of the note was not re-read against the code."
+  details: "An extra /v1 is dropped only after the saved key's name, so a key named v1 keeps its name."

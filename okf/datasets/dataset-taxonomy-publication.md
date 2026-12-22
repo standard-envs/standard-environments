@@ -243,7 +243,8 @@ The paid classifier calls go to one of two places (`taxonomy_openrouter_route`, 
   that saved key's owner) are set. The saved key pays, and each call is kept in its owner's
   call records while recording is on. Jev goes to the address's `/v1/systemone` and the chat
   fallback to its `/v1/chat/completions`. The request body is the same. The address may
-  end in `/v1`, as Settings shows it for an OpenRouter key.
+  have `/v1` after the key's name, as Settings shows it for an OpenRouter key; a saved key
+  that is itself named `v1` keeps its name.
 
 With only one of the two set, no call is made and the error names the missing one. The
 dataset worker and the backfill's `application` mode follow these settings. The backfill's

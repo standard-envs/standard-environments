@@ -7,6 +7,7 @@ import contextlib
 import json
 import math
 import random
+import re
 from collections.abc import Awaitable, Callable, Mapping
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -251,9 +252,10 @@ class _OpenRouterTaxonomyClassifier:
         self._http = http
         self._api_key = api_key
         # A gateway address is our front door's, so its route replaces OpenRouter's own;
-        # Settings shows that address with the `/v1` the route brings itself.
+        # Settings may show that route's `/v1` on it, always after `/k/<name>`.
         self._url = (
-            f"{gateway_url.rstrip('/').removesuffix('/v1')}{self._gateway_path}"
+            re.sub(r"(/k/[^/]+.*)/v1$", r"\1", gateway_url.rstrip("/"))
+            + self._gateway_path
             if gateway_url
             else f"{base_url.rstrip('/')}{self._path}"
         )
