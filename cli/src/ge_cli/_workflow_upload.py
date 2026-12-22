@@ -164,11 +164,11 @@ def _flush(lead: Session, target: Destination) -> None:
 
 def _take_wakes(folder: Path, lead: Session) -> bool:
     """Coalesce the burst and save lifecycle changes before removing its wakes."""
-    if not any(folder.glob("*.wake")):
-        return False
-    # One batching window per hook burst, including delayed Claude writes.
-    time.sleep(1)
     wakes = sorted(folder.glob("*.wake"))
+    if not wakes:
+        return False
+    # Give later wakes a full second too. Claude can write after Stop.
+    time.sleep(1)
     stopped = set(lead.row.get("stopped", []))
     for wake in wakes:
         event = json.loads(wake.read_text())

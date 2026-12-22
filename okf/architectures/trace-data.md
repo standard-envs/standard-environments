@@ -110,7 +110,10 @@ session state.
 For Claude Code, each child records the hook event before trying the lead's
 waiter lock. One waiter can block on the send lock. It releases the waiter
 lock before collecting the events, so a hook arriving during an upload can
-start the next send. The worker batches events for one second. Each send
+start the next send. The worker lists pending events, waits one second for
+Claude to finish writing, then consumes the listed events. A stop arriving
+during the wait gets another full second before its final read. If the waiter
+dies, its pending event stays on disk for the next hook. Each send
 reads the lead file and `agent-*.jsonl` under both `<session>/subagents/`
 and its `workflows/wf_*/` directories. A sidecar's `toolUseId` identifies
 the spawning Agent or Task call. Without a match the parent is the lead.

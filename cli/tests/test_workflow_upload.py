@@ -162,6 +162,64 @@ def sent(monkeypatch):
     return requests
 
 
+@pytest.mark.parametrize("kind", ["Stop", "SessionEnd", "SubagentStop"])
+def test_stop_during_batch_waits_for_final_line(transcript, sent, monkeypatch, kind):
+    """A stop at 950 ms must catch the last line at 1040 ms without another hook."""
+    import fcntl
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    from ge_cli._workflow_upload import upload
+
+    transcript.write_text(_line("user", "question"))
+    source = transcript
+    event = _event(transcript, kind)
+    if kind == "SubagentStop":
+        source = transcript.with_suffix("") / "subagents" / "agent-child.jsonl"
+        source.parent.mkdir(parents=True)
+        event.update(agent_id="child", agent_transcript_path=str(source))
+
+    now = 0
+    waiting = Event()
+    flock = fcntl.flock
+
+    def lock(handle, operation):
+        """Signal once the late hook has recorded its wake and reached the send lock."""
+        if operation == fcntl.LOCK_EX and now == 950:
+            waiting.set()
+        return flock(handle, operation)
+
+    def advance(seconds):
+        """Deliver the stop and the delayed write as the batching clock advances."""
+        nonlocal now
+        until = now + seconds * 1000
+        if now < 950 <= until:
+            now = 950
+            pending.append(worker.submit(upload, event))
+            assert waiting.wait(timeout=0.5)
+        if now < 1040 <= until:
+            with source.open("a") as stream:
+                stream.write(_answer("final answer"))
+        now = until
+
+    monkeypatch.setattr(fcntl, "flock", lock)
+    monkeypatch.setattr(time, "sleep", advance)
+    pending = []
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        upload(_event(transcript, "PostToolUse"))
+        for waiter in pending:
+            waiter.result()
+    assert [step["message"] for _, body in sent for step in body.get("steps", [])] == [
+        "question",
+        "final answer",
+    ]
+    assert [route for route, _ in sent] == ["batches", "batches"] + (
+        [] if kind == "Stop" else ["end"]
+    )
+    if kind == "SubagentStop":
+        assert sent[1][1]["session"] == sent[2][1]["session"] == "child"
+
+
 def test_fifty_wakes_have_one_sender_and_one_waiter(transcript, monkeypatch):
     """Blocked sends leave one successor to drain every step and the final end."""
     import fcntl
