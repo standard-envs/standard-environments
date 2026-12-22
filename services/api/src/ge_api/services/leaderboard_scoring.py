@@ -136,49 +136,59 @@ async def score_samples(
     # response cap without a recorded incident (PR body "Rules this sets for users").
     # Every sample feeds pass@k and evidence; each read holds a per-principal admission
     # slot.
+    scored_rows = (
+        sa.select(
+            indexed,
+            per_config.c.rounds,
+            per_config.c.covered_tasks,
+            next_round.c.next_round_covered_tasks,
+            included.label("included"),
+            sa.func.avg(sa.case((included, indexed.c.reward)))
+            .over(partition_by=indexed.c.config_key)
+            .label("mean_score"),
+            sa.func.count()
+            .filter(full_marks)
+            .over(partition_by=(indexed.c.config_key, indexed.c.task_key))
+            .label("task_successes"),
+        )
+        .join(per_config, per_config.c.config_key == indexed.c.config_key)
+        .join(next_round, next_round.c.config_key == indexed.c.config_key)
+        .order_by(
+            indexed.c.config_key,
+            sa.func.array_position(keys, indexed.c.task_key),
+            indexed.c.sample_round,
+        )
+    ).subquery("leaderboard_scored")
+    # Every kept sample feeds pass@k, so the row discloses each one's judge. Its windows
+    # sit outside the scoring select, leaving the float mean's own sort as it was.
+    by_judge = (scored_rows.c.config_key, scored_rows.c.judge)
     rows = (
         await session.execute(
             sa.select(
-                indexed,
-                per_config.c.rounds,
-                per_config.c.covered_tasks,
-                next_round.c.next_round_covered_tasks,
-                included.label("included"),
-                sa.func.avg(sa.case((included, indexed.c.reward)))
-                .over(partition_by=indexed.c.config_key)
-                .label("mean_score"),
-                sa.func.count()
-                .filter(full_marks)
-                .over(partition_by=(indexed.c.config_key, indexed.c.task_key))
-                .label("task_successes"),
-            )
-            .join(per_config, per_config.c.config_key == indexed.c.config_key)
-            .join(next_round, next_round.c.config_key == indexed.c.config_key)
-            .order_by(
-                indexed.c.config_key,
-                sa.func.array_position(keys, indexed.c.task_key),
-                indexed.c.sample_round,
+                scored_rows,
+                sa.func.count().over(partition_by=by_judge).label("judge_count"),
+                sa.func.row_number()
+                .over(
+                    partition_by=by_judge,
+                    order_by=(scored_rows.c.sample_rank, scored_rows.c.match_order),
+                )
+                .label("judge_position"),
+            ).order_by(
+                scored_rows.c.config_key,
+                sa.func.array_position(keys, scored_rows.c.task_key),
+                scored_rows.c.sample_round,
             )
         )
     ).all()
-    # Every kept sample feeds pass@k, so the row discloses each one's judge.
-    judged = sa.select(indexed.c.config_key, indexed.c.judge).subquery(
-        "leaderboard_judged"
-    )
-    # Review finding (PR 1140, a projection between the two reads raises KeyError) is
-    # invalid: `judges` is a defaultdict, so a dropped key reads as no judges, and the
-    # status read first already marks that read "updating" until the next poll.
     judges: dict[str, list[tuple[Any, int]]] = defaultdict(list)
-    for config_key, judge, count in await session.execute(
-        sa.select(judged.c.config_key, judged.c.judge, sa.func.count()).group_by(
-            judged.c.config_key, judged.c.judge
-        )
-    ):
-        judges[config_key].append((judge, int(count)))
     scored: dict[str, ScoredConfiguration] = {}
     for row in rows:
         data = dict(row._mapping)
         key = data["config_key"]
+        # A judge group's earliest sample names it, so equal JSON reads back one way.
+        if data.pop("judge_position") == 1:
+            judges[key].append((data["judge"], int(data["judge_count"])))
+        del data["judge_count"]
         if key not in scored:
             scored[key] = ScoredConfiguration(
                 rounds=int(data["rounds"]),

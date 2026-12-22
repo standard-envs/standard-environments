@@ -1,0 +1,7 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-1290-one-score-statement"
+  at: "2026-12-22T10:42:42.863189Z"
+  kind: reread
+  status: pass
+  method: "Re-read the score_samples passage (custom-benchmarks.md lines 2503-2509) against leaderboard_scoring.score_samples lines 132-205 in this working tree: scoring select as subquery leaderboard_scored, outer count and row_number windows partitioned by (config_key, judge), row_number ordered by (sample_rank, match_order), one session.execute, judges from judge_position == 1. The rest of the note was not re-read."
+  details: "STA-1290: score_samples counts judges per configuration in its one statement through outer windows over the scoring select; the separate GROUP BY judge read is removed."

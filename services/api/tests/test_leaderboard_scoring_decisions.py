@@ -1,6 +1,7 @@
 """Leaderboard scoring keeps rank ties and per-digest effort evidence."""
 
 from types import SimpleNamespace
+from typing import Any
 from unittest.mock import AsyncMock
 from uuid import UUID
 
@@ -62,7 +63,7 @@ async def test_effort_levels_are_batched_and_kept_with_their_configurations(
     first = "sha256:" + "a" * 64
     second = "sha256:" + "b" * 64
     third = "sha256:" + "c" * 64
-    config = {
+    config: dict[str, Any] = {
         "model_provider": "anthropic",
         "model_name": "model",
         "model_quantization": None,
@@ -133,7 +134,7 @@ async def test_score_samples_groups_task_counts_and_judges_by_configuration(
         sa.column("solved"),
         sa.column("judge"),
     ).cte("samples")
-    config = {
+    config: dict[str, Any] = {
         "model_provider": "anthropic",
         "model_name": "model",
         "model_quantization": None,
@@ -143,6 +144,8 @@ async def test_score_samples_groups_task_counts_and_judges_by_configuration(
         "agent_options": {},
     }
     digest = "sha256:" + "a" * 64
+    judge_a = {"backend": "provider", "model": "judge-a", "effort": "high"}
+    judge_b = {"backend": "provider", "model": "judge-b", "effort": "low"}
     base = {
         "rounds": 1,
         "covered_tasks": 2,
@@ -162,6 +165,9 @@ async def test_score_samples_groups_task_counts_and_judges_by_configuration(
                 "reward": 0.2,
                 "included": True,
                 "sample_round": 1,
+                "judge": judge_a,
+                "judge_count": 3,
+                "judge_position": 1,
             }
         ),
         SimpleNamespace(
@@ -174,6 +180,9 @@ async def test_score_samples_groups_task_counts_and_judges_by_configuration(
                 "reward": 1.0,
                 "included": False,
                 "sample_round": 2,
+                "judge": judge_a,
+                "judge_count": 3,
+                "judge_position": 2,
             }
         ),
         SimpleNamespace(
@@ -186,6 +195,9 @@ async def test_score_samples_groups_task_counts_and_judges_by_configuration(
                 "reward": 0.6,
                 "included": True,
                 "sample_round": 1,
+                "judge": judge_a,
+                "judge_count": 3,
+                "judge_position": 3,
             }
         ),
         SimpleNamespace(
@@ -203,17 +215,15 @@ async def test_score_samples_groups_task_counts_and_judges_by_configuration(
                 "task_samples": 1,
                 "task_successes": 1,
                 "reward": 1.0,
+                "judge": judge_b,
+                "judge_count": 1,
+                "judge_position": 1,
             }
         ),
     ]
-    judge_a = {"backend": "provider", "model": "judge-a", "effort": "high"}
-    judge_b = {"backend": "provider", "model": "judge-b", "effort": "low"}
     session = SimpleNamespace(
         execute=AsyncMock(
-            side_effect=[
-                SimpleNamespace(all=Mock(return_value=projection)),
-                [(CONFIG_A, judge_a, 3), (CONFIG_B, judge_b, 1)],
-            ]
+            return_value=SimpleNamespace(all=Mock(return_value=projection))
         )
     )
     observed = AsyncMock(return_value={digest: ("high",), CONFIG_B: ("low",)})
@@ -282,3 +292,115 @@ def test_the_same_judge_is_one_judge_with_its_counts_summed() -> None:
         "judge-a": 5,
         "judge-b": 2,
     }
+
+
+def _names(clauses: Any) -> list[str]:
+    """Each ORDER BY or PARTITION BY term's column name, a function as name(column)."""
+    names = []
+    for clause in getattr(clauses, "clauses", clauses):
+        if hasattr(clause, "clauses"):
+            names.append(f"{clause.name}({_names([[*clause.clauses][-1]])[0]})")
+        else:
+            names.append(clause.name)
+    return names
+
+
+@pytest.mark.asyncio
+async def test_score_samples_counts_judges_over_its_scored_rows_in_one_statement(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Judge counts come from windows over the scored rows in their one statement, so
+    the mean's window keeps its own sort and its float sum."""
+    from unittest.mock import Mock
+
+    import sqlalchemy as sa
+
+    samples = sa.select(
+        *(
+            sa.column(name)
+            for name in (
+                "config_key",
+                "task_key",
+                "sample_rank",
+                "match_order",
+                "root_trial_id",
+                "reward",
+                "solved",
+                "judge",
+                "config_digest",
+                "config",
+            )
+        )
+    ).cte("samples")
+    judge_a = {"backend": "provider", "model": "judge-a", "effort": "high"}
+    judge_b = {"backend": "provider", "model": "judge-b", "effort": "low"}
+    mean = 0.49783112891278186
+
+    def row(task: str, judge: object, count: int, position: int) -> SimpleNamespace:
+        """One scored row as the statement returns it, with its judge window columns."""
+        return SimpleNamespace(
+            _mapping={
+                "config_key": CONFIG_A,
+                "task_key": task,
+                "task_samples": 2,
+                "task_successes": 1,
+                "rounds": 1,
+                "covered_tasks": 2,
+                "next_round_covered_tasks": 0,
+                "mean_score": mean,
+                "reward": 0.5,
+                "included": True,
+                "sample_round": 1,
+                "config_digest": None,
+                "config": {},
+                "judge": judge,
+                "judge_count": count,
+                "judge_position": position,
+            }
+        )
+
+    # SQL NULL and JSON null are two partitions; both read back as None.
+    projection = [
+        row(TASK_ONE, judge_a, 2, 1),
+        row(TASK_ONE, judge_b, 1, 1),
+        row(TASK_TWO, judge_a, 2, 2),
+        row(TASK_TWO, None, 1, 1),
+        row(TASK_TWO, None, 1, 1),
+    ]
+    session = SimpleNamespace(
+        execute=AsyncMock(
+            return_value=SimpleNamespace(all=Mock(return_value=projection))
+        )
+    )
+    monkeypatch.setattr(subject, "observed_efforts", AsyncMock(return_value={}))
+
+    scored = await subject.score_samples(session, samples, [TASK_ONE, TASK_TWO])
+
+    session.execute.assert_awaited_once()
+    assert scored[CONFIG_A].judges == [(judge_a, 2), (judge_b, 1), (None, 1), (None, 1)]
+    assert scored[CONFIG_A].mean_score == mean
+    assert scored[CONFIG_A].attempts == {TASK_ONE: 2, TASK_TWO: 2}
+    assert all(
+        "judge_count" not in sample and "judge_position" not in sample
+        for sample in scored[CONFIG_A].samples
+    )
+    statement = session.execute.await_args.args[0]
+    outer = statement.selected_columns
+    count, position = outer.judge_count.element, outer.judge_position.element
+    assert (count.element.name, position.element.name) == ("count", "row_number")
+    assert _names(count.partition_by) == _names(position.partition_by)
+    assert _names(count.partition_by) == ["config_key", "judge"]
+    assert count.order_by is None
+    assert _names(position.order_by) == ["sample_rank", "match_order"]
+    order = ["config_key", "array_position(task_key)", "sample_round"]
+    assert _names(statement._order_by_clauses) == order
+    (scoring,) = statement.get_final_froms()
+    inner = scoring.element
+    assert {"mean_score", "task_successes", "judge"} <= set(
+        inner.selected_columns.keys()
+    )
+    assert not {"judge_count", "judge_position"} & set(inner.selected_columns.keys())
+    assert _names(inner.selected_columns.mean_score.element.partition_by) == [
+        "config_key"
+    ]
+    assert _names(inner._order_by_clauses) == order
