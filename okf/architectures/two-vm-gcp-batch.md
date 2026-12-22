@@ -1398,7 +1398,10 @@ and 51,200 MiB before host reserve.
 
 `sized_for` tries an extra 2,048 MiB once, then retries without that reserve.
 A named CPU type sets a floor. An unsupported base family, an oversized
-request or a GPU request yields no hosted shape. The worker's
+request or a GPU request yields no hosted shape. For task declarations,
+count the task environment and the effective verifier of each pass. A step
+can override a root GPU verifier with a CPU environment. An explicit GPU
+request in the sandbox settings still rules out a CPU shape. The worker's
 [quota calculation](../runbooks/worker-loop.md) fits the selected host to
 each candidate. A GPU-led group keeps this trial on its own CPU host.
 

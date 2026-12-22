@@ -106,3 +106,9 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched titles, hosted_team_shape, team_execution, TeamExecutionDescriptor and team-harness. Did not reread these notes. The changes add offline sizing and explicit worker inputs without enabling hosted execution."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/sta-1072-team-vm-resource-demand"
+  at: "2026-12-22T05:20:16.874975Z"
+  kind: reread
+  status: pass
+  method: "Read the revised hosted sizing section against declared_task, effective verifier passes, hosted_team_shape and the sandbox GPU check in _submit_shape. Harbor resolved CPU overrides and GPU inheritance in an offline probe. No whole-note or hosted verification."

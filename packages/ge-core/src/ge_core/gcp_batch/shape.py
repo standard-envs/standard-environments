@@ -268,7 +268,7 @@ def declared_task(task_toml: bytes | str | Mapping[str, Any]) -> DeclaredTask:
         verifier_storage_mib=max(size(e, "storage_mb") for e in passes),
         verifier_cpus=verifier_cpus,
         verifier_memory_mib=verifier_memory,
-        requires_gpu=any(number(e.get("gpus")) for e in (env, *verifier_envs)),
+        requires_gpu=any(number(e.get("gpus")) for e in (env, *passes)),
         task_cpus=size(env, "cpus"),
         task_memory_mib=size(env, "memory_mb"),
         grader_cpus=0 if unsized else verifier_cpus,

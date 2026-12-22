@@ -365,3 +365,27 @@ async def test_shared_compose_and_operator_requests_add_once(
     need = await h.runner.launch_need(_attempt(h, _contract(resources)))
     assert need is not None
     assert (need.cpus, need.memory_mib) == (27, 51712)
+
+
+@pytest.mark.parametrize(
+    "step,needs_gpu",
+    [
+        (b'[steps.verifier]\nenvironment_mode = "shared"\n', False),
+        (b"[steps.verifier.environment]\ncpus = 1\nmemory_mb = 2048\n", False),
+        (b"", True),
+        (
+            b'[steps.verifier]\nenvironment_mode = "shared"\n[[steps]]\nname = "two"\n',
+            True,
+        ),
+    ],
+)
+def test_gpu_demand_tracks_effective_verifier_passes(
+    step: bytes, needs_gpu: bool
+) -> None:
+    """Step overrides can leave a root GPU verifier unused by every pass."""
+    task = TASK + b'gpus = 1\n[[steps]]\nname = "one"\n' + step
+    if needs_gpu:
+        with pytest.raises(ValueError, match="GPU"):
+            _shape(toml=task)
+    else:
+        assert _shape(toml=task).machine_type == "e2-standard-32"
