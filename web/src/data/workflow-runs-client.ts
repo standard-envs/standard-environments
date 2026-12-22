@@ -13,7 +13,7 @@ import { retryableStatus } from "@/lib/stream-backoff";
 
 const finiteNonnegative = z.number().finite().nonnegative();
 
-/** Contract shape for one workflow run (`plans/contract.md`, sections 6 and 13). */
+/** Wire shape for one workflow run (ADR-0078). */
 export const workflowRunSchema = z.object({
   run_id: z.string().min(1),
   workflow_id: z.string().min(1),
@@ -130,7 +130,7 @@ function parseWorkflowFrame(
   const rawFrame = parseSseLines(lines);
   if (!rawFrame) throw protocolError();
   const { eventName, eventId, data } = rawFrame;
-  // Contract ruling 12.6: step ids never restart, so ignore any reset/restart frame.
+  // Step ids never restart for workflow sessions, so ignore reset/restart frames.
   if (eventName === "reset" || eventName === "restarted") return { type: "ignored" };
   let payload: unknown;
   try {
