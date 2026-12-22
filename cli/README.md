@@ -336,16 +336,18 @@ Run `se workflow connect <workflow-id> --cli codex` to connect the project and a
 eight hooks to `~/.codex/hooks.json` (or `$CODEX_HOME/hooks.json`). Your own hooks
 stay as they are and ours go after them. Without `--cli`, `connect` leaves your Codex
 settings alone. Codex runs a new hook only after you approve it: open Codex in the
-project, run `/hooks` and trust the eight that run `se workflow hook codex`. Codex ties
-approval to a hook's place in the list, so approve again if you add or remove a hook
-above ours.
+project and, when it asks or under `/hooks`, trust the eight that run
+`se workflow hook codex`. Approving during a session, or resuming an older one, sends
+that session from its start. Codex ties approval to a hook's place in the list, so
+approve again if you add or remove a hook above ours.
 
 The hooks run at session start, at each prompt, after each tool result and model reply,
 at each stop, when a sub-agent starts or stops, and at session end. Finished replies
 reach the run page about a second later. Sub-agents show under the agent that started
 them while they work. A long command shows once it finishes. After an interrupt, the
-last reply is sent at your next prompt or when you quit. Going back to an earlier message keeps the steps
-already sent and adds the new ones after them. The end can arrive about a minute after
+last reply is sent at your next prompt or when you quit. Going back to an earlier message ends the
+run until your next prompt, keeps the steps already sent and adds the new ones after
+them. The end can arrive about a minute after
 you quit. If a run stays open after `/clear`, end it on the run page.
 
 `SE_WORKFLOW_ID`, `SE_WORKFLOW_RUN`, `SE_WORKFLOW_LANE` and `SE_WORKFLOW_SEAT` have no

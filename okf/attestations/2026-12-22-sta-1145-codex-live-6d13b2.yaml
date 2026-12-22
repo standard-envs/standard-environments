@@ -19,3 +19,10 @@
   status: pass
   method: "Read trace-data.md:81-175, adr-0079:90-140 and adr-0030:78-92 against _entry.py, _workflow.py connect and hook, _workflow_cli.py, _workflow_upload.py, _workflow_state.py connection and codex_session.py. The rest of each note was not read."
   details: "Codex hook install, the hook's CLI name, the logs read for a Codex lead and its sub-agents, and the terminal settings Codex ignores."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1145-codex-live"
+  at: "2026-12-22T10:24:12.331733Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because docs_seed/cli.json gained one paragraph, cli-workflow-codex. Searched the note for cli-workflow, se workflow, CODEX_HOME, hooks.json and live workflow: the only hits are the Codex sign-in steps at lines 368, 371 and 383, which this does not touch. The note was not read in full."
+  details: "No change: one guide paragraph."

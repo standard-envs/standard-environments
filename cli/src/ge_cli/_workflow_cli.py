@@ -368,8 +368,9 @@ CODEX = WorkflowCli(
     terminal_settings=False,
     add_hooks=_codex_add_hooks,
     approval=(
-        "Codex sends nothing until you approve the hooks: open Codex in this project, "
-        "run /hooks and trust the eight that run `se workflow hook codex`."
+        "Codex sends nothing until you approve the hooks: open Codex in this project "
+        "and, when it asks or under /hooks, trust the eight that run "
+        "`se workflow hook codex`."
     ),
 )
 
