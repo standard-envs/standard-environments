@@ -506,7 +506,7 @@ async def test_unapproved_write_permissions_say_so(github, call):
         f"/jobs/{FIRST}/github-token", {"access": "write"}, account=JOB, key=KEY
     )
     assert _code(answer) == (409, "permissions_not_approved")
-    assert "https://github.com/" in answer.json()["detail"]["message"]
+    assert answer.json()["detail"]["message"].endswith(f" at {held['html_url']}")
 
 
 @pytest.mark.parametrize(
