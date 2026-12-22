@@ -9,10 +9,13 @@ import math
 import re
 import tomllib
 from collections.abc import Mapping
-from dataclasses import dataclass
-from typing import Any
+from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING, Any
 
 from ge_cli_core.task_layout import IMAGE_POLICY_ON_DEMAND
+
+if TYPE_CHECKING:
+    from ge_core.ports.runner import TeamExecutionDescriptor, TeamResourceRequest
 
 #: Longest a Batch task RUNs (cloud.google.com/batch/quotas, read 2026-10-29): 14 days,
 #: 7 for FLEX_START and for A3 with NO_RESERVATION.
@@ -142,6 +145,11 @@ class DeclaredTask:
     compose_cpus: int = 0
     compose_memory_mib: int = 0
     host_kernel_min: str | None = None
+    task_storage_mib: int = 0
+    verifier_storage_mib: int = 0
+    verifier_cpus: int = 0
+    verifier_memory_mib: int = 0
+    requires_gpu: bool = False
 
 
 def declared_task(task_toml: bytes | str | Mapping[str, Any]) -> DeclaredTask:
@@ -253,11 +261,18 @@ def declared_task(task_toml: bytes | str | Mapping[str, Any]) -> DeclaredTask:
     # leaves the grader undeclared and its VM at the configured type.
     unsized = any(not (size(e, "cpus") and size(e, "memory_mb")) for e in passes)
 
+    verifier_cpus = max(size(e, "cpus") for e in passes)
+    verifier_memory = max(size(e, "memory_mb") for e in passes)
     return DeclaredTask(
+        task_storage_mib=size(env, "storage_mb"),
+        verifier_storage_mib=max(size(e, "storage_mb") for e in passes),
+        verifier_cpus=verifier_cpus,
+        verifier_memory_mib=verifier_memory,
+        requires_gpu=any(number(e.get("gpus")) for e in (env, *verifier_envs)),
         task_cpus=size(env, "cpus"),
         task_memory_mib=size(env, "memory_mb"),
-        grader_cpus=0 if unsized else max(size(e, "cpus") for e in passes),
-        grader_memory_mib=0 if unsized else max(size(e, "memory_mb") for e in passes),
+        grader_cpus=0 if unsized else verifier_cpus,
+        grader_memory_mib=0 if unsized else verifier_memory,
         builds_verifier=builds_verifier,
         cpus=largest("cpus"),
         memory_mib=largest("memory_mb"),
@@ -413,11 +428,12 @@ def run_seconds(
     short_ceiling: bool = False,
     graded_in_place: bool = False,
     waves: int = 1,
+    extra_seconds: int = 0,
 ) -> int:
     """The `maxRunDuration` for *phase*: `phase_seconds` for each wave, >= *floor*.
 
     A phase needing more than Google's ceiling raises ValueError."""
-    wanted = waves * phase_seconds(
+    wanted = extra_seconds + waves * phase_seconds(
         phase, task, multipliers=multipliers, graded_in_place=graded_in_place
     )
     # No estate or per-user cap below Batch's own: long declared runs are the
@@ -432,17 +448,24 @@ def run_seconds(
 
 
 def boot_disk_gb(
-    task: DeclaredTask, image_bytes: int, *, default: int, cap: int
+    task: DeclaredTask,
+    image_bytes: int,
+    *,
+    default: int,
+    cap: int,
+    peak_storage_mib: int | None = None,
 ) -> int:
-    """Images x2 (x4 if the VM builds the verifier) + storage x2 + 20 GB held to *cap*,
-    raised to *default*; ValueError if images + storage once + 20 GB passes *cap*."""
+    """Images, OS and storage up to the estate cap, raised to the disk floor.
+    A simultaneous peak includes copies already and must fit in full."""
     factor = (
         BOOT_DISK_BUILT_VERIFIER_FACTOR
         if task.builds_verifier
         else BOOT_DISK_IMAGE_FACTOR
     )
     images = factor * image_bytes / GIB
-    storage = task.storage_mib / 1024
+    storage = (
+        task.storage_mib if peak_storage_mib is None else peak_storage_mib
+    ) / 1024
     # Review finding shown invalid: a disk short of the doubled need still launches. The
     # refusal counts storage once so a task sized to fit its storage runs, and a copy
     # that then fills the disk fails the run as `artifact_collection_failed`.
@@ -456,6 +479,8 @@ def boot_disk_gb(
     # A named disk past the cap is refused in `_boot_disk_reasons`, and a configured
     # default past it reaches every task (placement uses it when nothing is derived),
     # so the fix is a settings check, not this clamp.
+    if peak_storage_mib is not None:
+        return max(default, needed)
     wanted = math.ceil(images + BOOT_DISK_STORAGE_FACTOR * storage + BOOT_DISK_OS_GIB)
     return max(default, min(wanted, cap))
 
@@ -567,8 +592,8 @@ class LaunchNeed:
     trials: int = 1
     declared: bool = False
     reserve: bool = False
-    #: The type the job named, which its need never sizes below, or keeps for a GPU
-    #: shape; None sizes it on each type its group places on.
+    #: A named type or a hosted team's sized VM. A group fits this floor to each
+    #: candidate, or sizes a need without a floor on the candidate itself.
     floor: str | None = None
     #: None until derived: a fit then counts the placement's own disk.
     boot_disk_gb: int | None = None
@@ -596,6 +621,108 @@ class LaunchNeed:
             reserve=self.reserve,
             floor=self.floor is not None,
         )
+
+
+@dataclass(frozen=True)
+class HostedTeamShape:
+    """One VM, one quota need and one in-place deadline for a frozen attempt."""
+
+    machine_type: str
+    need: LaunchNeed
+    seconds: int
+
+
+def hosted_team_shape(
+    task: DeclaredTask,
+    team: TeamExecutionDescriptor,
+    *,
+    machine_type: str,
+    image_bytes: int,
+    disk_floor: int,
+    disk_cap: int,
+    seconds_floor: int,
+    named: bool = False,
+    gpu: bool = False,
+    short_ceiling: bool = False,
+    multipliers: Mapping[str, Any] | None = None,
+) -> HostedTeamShape:
+    """Size the simultaneous peaks of one trial, trying host reserve once.
+    A family that fits the limits alone can still run without that reserve."""
+    if gpu or task.requires_gpu:
+        raise ValueError("hosted team demand cannot be fitted to a GPU shape")
+    resources = team.resources
+    containers = team.seat_count + 1
+    cpus = task.task_cpus or DEFAULT_TEAM_CONTAINER_CPUS
+    memory = task.task_memory_mib or DEFAULT_TEAM_CONTAINER_MEMORY_MIB
+    writable = containers * task.task_storage_mib
+    collected = BOOT_DISK_STORAGE_FACTOR * writable
+    overlap = bool(resources and resources.verifier_overlap)
+    verifier_cpu = task.verifier_cpus
+    verifier_memory = task.verifier_memory_mib
+    verifier_disk = task.verifier_storage_mib
+
+    def phase(
+        cpu: int, mib: int, storage: int, requests: tuple[TeamResourceRequest, ...]
+    ) -> tuple[int, int, int]:
+        """Add operators, replicas and retained files live during this phase."""
+        for request in requests:
+            cpu += request.cpus * request.replicas
+            mib += request.memory_mib * request.replicas
+            storage += request.storage_mib * request.replicas
+        return cpu, mib, storage
+
+    # One shared Compose stack includes the hub's declared main limits.
+    play_cpu = containers * cpus + max(0, task.compose_cpus - task.task_cpus)
+    play_memory = containers * memory + max(
+        0, task.compose_memory_mib - task.task_memory_mib
+    )
+    peaks = (
+        phase(cpus, memory, writable, resources.setup if resources else ()),
+        phase(
+            play_cpu + (verifier_cpu if overlap else 0),
+            play_memory + (verifier_memory if overlap else 0),
+            writable + (verifier_disk if overlap else 0),
+            resources.play if resources else (),
+        ),
+        phase(cpus, memory, collected, resources.seal if resources else ()),
+        phase(
+            verifier_cpu,
+            verifier_memory,
+            collected + verifier_disk,
+            resources.verification if resources else (),
+        ),
+        phase(0, 0, collected, resources.cleanup if resources else ()),
+    )
+    peak_cpu, peak_memory, peak_disk = map(max, zip(*peaks, strict=True))
+    disk = boot_disk_gb(
+        task, image_bytes, default=disk_floor, cap=disk_cap, peak_storage_mib=peak_disk
+    )
+    seconds = run_seconds(
+        "agent",
+        task,
+        floor=seconds_floor,
+        multipliers=multipliers,
+        graded_in_place=True,
+        short_ceiling=short_ceiling,
+        extra_seconds=resources.setup_sec + resources.seal_sec if resources else 0,
+    )
+    need = LaunchNeed(
+        cpus=peak_cpu,
+        memory_mib=peak_memory,
+        declared=True,
+        reserve=True,
+        floor=machine_type if named else None,
+        own_type=machine_type,
+        boot_disk_gb=disk,
+    )
+    sized = need.sized(machine_type)
+    if sized is None:
+        raise ValueError(
+            f"no supported type for {machine_type} holds the hosted team's "
+            f"{peak_cpu} vCPUs and {peak_memory} MiB"
+        )
+    # Quota and fallbacks fit this host even when it equals the estate default.
+    return HostedTeamShape(sized, replace(need, floor=sized), seconds)
 
 
 def sized_from_peak(

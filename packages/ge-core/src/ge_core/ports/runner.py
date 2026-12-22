@@ -23,10 +23,18 @@ from collections.abc import Awaitable, Callable
 from datetime import datetime
 from enum import StrEnum
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, NamedTuple, Protocol, runtime_checkable
+from typing import (
+    TYPE_CHECKING,
+    Annotated,
+    Any,
+    Literal,
+    NamedTuple,
+    Protocol,
+    runtime_checkable,
+)
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, field_validator
 
 from ge_cli_core.team import TEAM_HARNESS
 from ge_core.models.common import Digest
@@ -95,6 +103,35 @@ class RunHandle(BaseModel):
     launch_nonce: str | None = None
 
 
+_Amount = Annotated[int, Field(strict=True, ge=0)]
+
+
+class TeamResourceRequest(BaseModel):
+    """One operator service or retained dataset, per replica in a concurrent set."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
+
+    cpus: _Amount = 0
+    memory_mib: _Amount = 0
+    storage_mib: _Amount = 0
+    replicas: int = Field(default=1, strict=True, gt=0)
+
+
+class TeamResources(BaseModel):
+    """Additional operator requests live in each phase of one hosted attempt."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid", hide_input_in_errors=True)
+
+    setup: tuple[TeamResourceRequest, ...] = ()
+    play: tuple[TeamResourceRequest, ...] = ()
+    seal: tuple[TeamResourceRequest, ...] = ()
+    verification: tuple[TeamResourceRequest, ...] = ()
+    cleanup: tuple[TeamResourceRequest, ...] = ()
+    verifier_overlap: StrictBool = False
+    setup_sec: _Amount = 0
+    seal_sec: _Amount = 0
+
+
 class TeamExecutionIdentity(BaseModel):
     """Public references to one approved operator revision and frozen target."""
 
@@ -106,6 +143,9 @@ class TeamExecutionIdentity(BaseModel):
     task_digest: Digest
     package_fingerprint: str = Field(pattern=r"^[a-f0-9]{64}$")
     lineup_digest: Digest
+    resources: TeamResources | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
     @field_validator("schema_version", mode="before")
     @classmethod
@@ -128,6 +168,7 @@ class TeamExecutionDescriptor(TeamExecutionIdentity):
     """A runner can identify the target without carrying commands or credentials."""
 
     contract_digest: Digest
+    seat_count: int = Field(strict=True, gt=0)
 
 
 class JobSpec(BaseModel):

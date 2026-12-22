@@ -11,6 +11,8 @@ sources:
   - "packages/ge-core/src/ge_core/ports/runner.py"
   - "packages/ge-cli-core/src/ge_cli_core/team.py"
   - "packages/ge-core/tests/test_team_contract.py"
+  - "packages/ge-core/src/ge_core/gcp_batch/shape.py"
+  - "packages/ge-core/tests/test_gcp_batch_team_shape.py"
 related:
   - "okf/adrs/adr-0062-public-core-private-hosted-boundary.md"
   - "okf/adrs/adr-0063-team-evaluations.md"
@@ -78,11 +80,26 @@ before Harbor grades in an isolated verifier container on the same VM.
 Tear down attempt resources on completion, failure or cancellation. A retry
 uses the same frozen inputs with fresh state.
 
+## Capacity for one attempt
+
+Derive the public seat count from the frozen roster. The operator can also
+bind numeric resource requests to the contract. Each phase lists its own
+concurrent services, replica counts and storage, including files retained
+from earlier phases. The contract digest covers these requests. The lineup
+digest still identifies the effective roster and its selections.
+
+Use [one sizing calculation](../architectures/two-vm-gcp-batch.md#hosted-team-sizing)
+for preflight and Batch placement. Fit the peak of each resource independently.
+The VM must hold the declared workload even when the host reserve will not fit.
+Keep setup, play, seal and isolated verification on one deadline.
+
 ## Implementation boundary
 
 The public interface defines the data and its validation. `JobSpec.team_execution`
 carries the typed descriptor and disappears from serialized jobs when unset.
 The predicate recognizes typed contracts and descriptors. Neither a task tag
 nor a Harbor agent name establishes operator approval. Existing Bespoke
-`team-agent` routing is unchanged. Admission, manifest delivery, the operator
-runtime and Batch launch remain separate work.
+`team-agent` routing is unchanged. The worker can pass an explicit descriptor
+to the sizing path. Admission and stored job bindings remain separate work.
+Batch refuses a fresh hosted team submission before writing a manifest or
+secret. Launch awaits manifest delivery and the private operator runtime.

@@ -62,7 +62,7 @@ from ge_core.gcp_batch.handle import (
     secret_id_for,
     tree_location,
 )
-from ge_core.gcp_batch.machine_types import fit_to, launch_type
+from ge_core.gcp_batch.machine_types import fit_to, launch_type, launched_on
 from ge_core.gcp_batch.manifest import (
     AGENT_DISK_PEAK,
     BUILT_AT_LABEL,
@@ -121,6 +121,7 @@ from ge_core.gcp_batch.shape import (
     at_once_of,
     declared_task,
     grader_boot_disk_gb,
+    hosted_team_shape,
     measured_boot_disk_gb,
     parse_host_kernel_min,
     parse_kernel_version,
@@ -143,6 +144,7 @@ from ge_core.harbor.evidence import LOCAL_JOBS_SUBDIR, EvidenceCleanupResult
 from ge_core.harbor.guarded_environment import CONTAINER_CPUS_ENV, CONTAINER_MEMORY_ENV
 from ge_core.harbor.image_sources import EXECUTED_COMPOSE_FILE
 from ge_core.harbor.lane_reservation import LANE_RESERVATION_KEY
+from ge_core.harbor.team_contract import is_team_harness_contract
 from ge_core.harbor.team_environment import is_team_job_config, team_sizing_inputs
 from ge_core.layer_manifest import manifest_logical_bytes, read_layer_manifest
 from ge_core.metering.shapes import machine_shape
@@ -2805,6 +2807,9 @@ class GcpBatchRunner:
         if existing is not None:
             return self._run_handle(existing, RunStatus.RUNNING)
 
+        if is_team_harness_contract(spec.team_execution):
+            raise GcpBatchRefused("hosted team execution is not enabled")
+
         # The worker map enrolls new UUIDs. The rollout installs Terraform's
         # output in that map before controlled submission (ADR-0036).
         runner_service_account = s.canary_runner_service_accounts.get(spec.job_id)
@@ -3183,6 +3188,8 @@ class GcpBatchRunner:
         """The handle's VM type, boot image, disk, provisioning and run limits, one
         rule for a fresh run and a regrade; a task the estate cannot hold is refused."""
         s = self._settings
+        if is_team_harness_contract(spec.team_execution) and kwargs.get("gpus"):
+            raise GcpBatchRefused("hosted team demand cannot be fitted to a GPU shape")
         machine_type, requested, gpu_shapes = self._shapes(kwargs)
         # The type the agent asks for first, a regrade's grader-only child having none.
         own_type = gpu_shapes.get("agent", [machine_type])[0] if agent_runs else None
@@ -3246,7 +3253,7 @@ class GcpBatchRunner:
             need=replace(
                 derived.agent_need,
                 boot_disk_gb=boot_disk_gb,
-                own_type=own_type,
+                own_type=derived.agent_need.own_type or own_type,
                 own_gpu_types=own_gpu_types,
                 floor=named_gpu or derived.agent_need.floor,
             ),
@@ -3268,8 +3275,21 @@ class GcpBatchRunner:
 
         A task needing more than Batch or the estate allows is refused here."""
         clients = await self._c()
+        team = (
+            spec.team_execution
+            if is_team_harness_contract(spec.team_execution)
+            else None
+        )
         if clients.tree_cas is None:
+            if team is not None:
+                raise GcpBatchRefused("hosted team sizing requires task files")
             return _DerivedShape(read=False)
+        if team is not None and (
+            not agent_runs
+            or digests != [team.task_digest]
+            or trial_count(spec.harbor_job_config) != 1
+        ):
+            raise GcpBatchRefused("hosted team sizing requires one matching trial")
         s = self._settings
         declared = DeclaredTask()
         read = True
@@ -3291,10 +3311,17 @@ class GcpBatchRunner:
                     task = await asyncio.to_thread(_with_compose, task, files)
             except InvalidHostKernelMin as exc:
                 raise GcpBatchRefused(str(exc)) from exc
-            except (FileNotFoundError, ValueError):
+            except (FileNotFoundError, ValueError) as exc:
+                if team is not None:
+                    raise GcpBatchRefused("hosted team task unreadable") from exc
                 logger.warning("task %s unreadable; default VM shape kept", digest)
                 read = False
                 continue
+            if team is not None:
+                if task is None:
+                    raise GcpBatchRefused("hosted team sizing requires task.toml")
+                declared = task
+                break
             if task is not None:
                 host_kernel_min = _max_kernel_min(host_kernel_min, task.host_kernel_min)
                 declared = DeclaredTask(
@@ -3323,6 +3350,42 @@ class GcpBatchRunner:
         base = _cpu_machine_type(kwargs) or s.machine_type
         # A CPU type the launch names is also the floor: tasks raise it, never lower it.
         floor = _cpu_machine_type(kwargs) if _job_named_machine_type(kwargs) else None
+        if team is not None:
+            image_bytes, images_read = await _image_sizes(
+                clients, images, require_reader=True
+            )
+            if not images_read:
+                raise GcpBatchRefused("hosted team image size unavailable")
+            try:
+                sized = hosted_team_shape(
+                    declared,
+                    team,
+                    machine_type=floor or s.machine_type,
+                    named=floor is not None,
+                    gpu=bool(gpu_phases)
+                    or (_job_named_machine_type(kwargs) and floor is None),
+                    image_bytes=image_bytes,
+                    disk_floor=int(kwargs.get("disk_gb") or s.boot_disk_gb),
+                    disk_cap=s.boot_disk_gb_max,
+                    seconds_floor=s.max_run_seconds,
+                    short_ceiling=provisioning_model == "FLEX_START",
+                    multipliers=spec.harbor_job_config,
+                )
+            except ValueError as exc:
+                raise GcpBatchRefused(str(exc)) from None
+            placement = kwargs.get("placement_machine_type")
+            fitted = (
+                launched_on(sized.need, placement) if placement else sized.machine_type
+            )
+            if fitted is None:
+                raise GcpBatchRefused(f"hosted team does not fit on {placement}")
+            return _DerivedShape(
+                machine_type=fitted,
+                boot_disk_gb=sized.need.boot_disk_gb,
+                run_seconds={BatchPhase.AGENT.value: sized.seconds},
+                agent_need=sized.need,
+                host_kernel_min=declared.host_kernel_min,
+            )
         team_job = is_team_job_config(spec.harbor_job_config)
         in_place = bool(kwargs.get(GRADED_IN_PLACE)) or team_job
         trials = trial_count(spec.harbor_job_config)
@@ -3428,21 +3491,8 @@ class GcpBatchRunner:
                 limits = ContainerLimits(cpus=cpus, memory_mib=memory_mib)
         # A named type counts as sized too, so fallbacks and group shapes must hold it.
         machine = agent if agent != base or floor else None
-        image_bytes = 0
-        # One remote behind several local aliases (`frozen_images`) is stored once.
-        # Shared base layers count per image: that only adds disk, and a refusal waits
-        # for `boot_disk_gb_max` (500 GB); the largest set measured is 72 GiB, f7b5d84f.
-        for reference in sorted(set(images.values())):
-            counter = getattr(clients.images, "compressed_bytes_for", None)
-            try:
-                size = await counter(reference) if counter else 0
-            except Exception:  # noqa: BLE001 -- an unreadable size keeps the default disk
-                logger.warning("image size of %s unreadable", reference)
-                read = False
-                continue
-            # A registry that cannot say (a timeout, a non-200) leaves the disk a guess.
-            read = read and size is not None
-            image_bytes += size or 0
+        image_bytes, images_read = await _image_sizes(clients, images)
+        read = read and images_read
         # The configured type, not a named GPU one, sets the ceiling: no job names an A3
         # type (0 of 8,168) and the longest task declares 24 h (checked 2026-10-29).
         short = provisioning_model == "FLEX_START" or (
@@ -4868,6 +4918,29 @@ class _SizedSiblingObserver:
 
 #: The Compose file Harbor starts beside `main`; a `.yml` beside it is never run.
 _ENVIRONMENT_COMPOSE = f"environment/{EXECUTED_COMPOSE_FILE}"
+
+
+async def _image_sizes(
+    clients: GcpBatchClients, images: Mapping[str, str], *, require_reader: bool = False
+) -> tuple[int, bool]:
+    """Sum distinct compressed images and report whether each size was read."""
+    read = True
+    image_bytes = 0
+    counter = getattr(clients.images, "compressed_bytes_for", None)
+    if not counter:
+        return 0, not images or not require_reader
+    # Aliases share one remote image. Different images count shared layers separately.
+    for reference in sorted(set(images.values())):
+        try:
+            size = await counter(reference)
+        except Exception:  # noqa: BLE001 -- an unreadable size keeps the default disk
+            logger.warning("image size of %s unreadable", reference)
+            read = False
+            continue
+        # A registry that cannot say (a timeout, a non-200) leaves the disk a guess.
+        read = read and size is not None
+        image_bytes += size or 0
+    return image_bytes, read
 
 
 async def _read_task_files(

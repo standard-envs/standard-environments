@@ -25,7 +25,11 @@ from ge_cli_core.team import (
     team_digest,
 )
 from ge_core.models.common import Digest
-from ge_core.ports.runner import TeamExecutionDescriptor, TeamExecutionIdentity
+from ge_core.ports.runner import (
+    TeamExecutionDescriptor,
+    TeamExecutionIdentity,
+    TeamResources,
+)
 
 
 class _Frozen(BaseModel):
@@ -133,10 +137,16 @@ class TeamExecutionContract(TeamExecutionIdentity):
         """Serialize the whole attempt independently of mapping insertion order."""
         return canonical_team_bytes(self.model_dump(mode="json"))
 
+    @property
+    def seat_count(self) -> int:
+        """Count every provisioned member independently of activation."""
+        return len(self.seats)
+
     def descriptor(self) -> TeamExecutionDescriptor:
         """Bind the public references to the full effective roster and policy."""
         return TeamExecutionDescriptor(
             **self.model_dump(include=set(TeamExecutionIdentity.model_fields)),
+            seat_count=self.seat_count,
             contract_digest=team_digest(self.model_dump(mode="json")),
         )
 
@@ -153,6 +163,7 @@ def team_execution_contracts(
     contract_id: UUID,
     task_digest: Digest,
     package_fingerprint: str,
+    resources: TeamResources | None = None,
 ) -> Iterator[TeamExecutionContract]:
     """Freeze the planner's distinct targets without expanding rounds or the grid."""
     workflow = _Workflow.model_validate(team)
@@ -176,6 +187,7 @@ def team_execution_contracts(
             task_digest=task_digest,
             package_fingerprint=package_fingerprint,
             lineup_digest=digest,
+            resources=resources,
             seats=seats,
             can_message=workflow.can_message,
             ends_when=workflow.ends_when,
