@@ -230,6 +230,7 @@ def find_next_prompt(
     if cli.prompt_time is None:
         return len(data), False
     base, pos = lead.row["offset"], 0
+    pending: int | None = None
     for raw in data.splitlines(keepends=True):
         if not raw.endswith(b"\n"):
             break
@@ -240,11 +241,14 @@ def find_next_prompt(
         if isinstance(event, dict):
             ts = cli.prompt_time(event, lead.row, base + pos, base + pos + len(raw))
             if ts == "pending":
-                break
-            if ts is not None and ts >= done_at:
-                return pos, True
+                if pending is None:
+                    pending = pos
+            elif ts is not None:
+                if ts >= done_at:
+                    return (pending if pending is not None else pos), True
+                pending = None
         pos += len(raw)
-    return pos, False
+    return (pending if pending is not None else pos), False
 
 
 def _claude_prompt_time(event: dict[str, Any], *_rest: Any) -> float | None:

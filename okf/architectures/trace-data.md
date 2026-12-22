@@ -485,8 +485,9 @@ running `on_ended`, so leftover Grok results clear only at CLI session end) and
 clears on permanent 401/403/413/422 refusal. After `done` on an unnamed run,
 each flush scans complete lead records up to the first prompt dated at or
 after `done_at`. Group reads and retries stop at that checked byte position
-even before the prompt hook arrives. A Grok user record waits for its hook
-timestamp. The next run starts once the uploader sees the prompt and a
+even before the prompt hook arrives. For the run boundary, an undated Grok
+prompt waits for its hook or takes the time of the next dated prompt in
+the unread records. The next run starts once the uploader sees the prompt and a
 `new_work_events` wake at or after `done_at` (any wake for Antigravity and Pi).
 `WorkflowCli.prompt_time` identifies prompts (Claude slash commands included,
 skipping `tool_result`, `isMeta`, `isCompactSummary`,

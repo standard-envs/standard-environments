@@ -54,3 +54,10 @@
   status: pass
   method: "Reread lines 345-375 against _cut_and_flush, Session.read, find_next_prompt and _grok_prompt_time. Did not reread the rest of the note."
   details: "After done the checked prefix bounds the old run even before the prompt wake. Grok waits for its hook timestamp."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1140-run-cut"
+  at: "2026-12-22T20:25:09.552756Z"
+  kind: reread
+  status: pass
+  method: "Read lines 351-371 against find_next_prompt and _grok_prompt_time. Did not reread unrelated sections."
+  details: "For the run boundary an undated Grok prompt can use the next dated prompt in the unread records."

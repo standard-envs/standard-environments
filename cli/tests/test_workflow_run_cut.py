@@ -2059,6 +2059,45 @@ def test_grok_waits_for_next_prompt_timestamp_after_done(
     ]
 
 
+def test_grok_lost_prompt_hook_after_done_uses_next_prompt_time(
+    env: tuple[Path, _FakePlatform], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A third prompt releases the second even if its hook never arrived."""
+    from ge_cli._workflow_upload import upload
+
+    root, platform = env
+    now = 1_766_450_000.0
+    monkeypatch.setattr(time, "time", lambda: now)
+    path = _grok_log(root, "lost")
+    upload(_grok_event("user_prompt_submit", "lost", now - 5), cli="grok")
+    path.write_text(_grok_rec("user", [{"type": "text", "text": "first"}]))
+    upload(_grok_event("pre_tool_use", "lost", now - 3, path), cli="grok")
+    monkeypatch.setenv("GROK_SESSION_ID", "lost")
+    assert CliRunner().invoke(app, ["workflow", "done"]).exit_code == 0
+    with path.open("a") as handle:
+        handle.write(_grok_rec("assistant", [{"type": "text", "text": "closing"}]))
+        handle.write(_grok_rec("user", [{"type": "text", "text": "second"}]))
+        handle.write(_grok_rec("assistant", [{"type": "text", "text": "reply two"}]))
+    upload(_grok_event("stop", "lost", now + 1, path, reason="end_turn"), cli="grok")
+    upload(_grok_event("user_prompt_submit", "lost", now + 2, path), cli="grok")
+    with path.open("a") as handle:
+        handle.write(_grok_rec("user", [{"type": "text", "text": "third"}]))
+        handle.write(_grok_rec("assistant", [{"type": "text", "text": "reply three"}]))
+    upload(_grok_event("stop", "lost", now + 3, path, reason="end_turn"), cli="grok")
+    assert [
+        (b["run"], s["step_id"], s["message"])
+        for b in platform.batches
+        for s in b["steps"]
+    ] == [
+        ("lost", 1, "first"),
+        ("lost", 2, "closing"),
+        ("lost-2", 1, "second"),
+        ("lost-2", 2, "reply two"),
+        ("lost-2", 3, "third"),
+        ("lost-2", 4, "reply three"),
+    ]
+
+
 def test_grok_done_cuts_run_using_hook_prompt_time_and_selects_run(
     env: tuple[Path, _FakePlatform], monkeypatch: pytest.MonkeyPatch
 ) -> None:
