@@ -17,6 +17,8 @@ permissions:
   contents: read
 
 jobs:
+  # Review finding declined (PR 4443, timeout-minutes): CLAUDE.md Code rule 12 forbids
+  # caps without a dated incident, enforced by cli/tests/test_ci_timeout_guard.py.
   build:
     if: github.ref == 'refs/heads/main' && github.actor_id == '130847618'
     runs-on: [self-hosted, beast]
@@ -27,6 +29,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # Review finding declined (PR 4443, shell: bash): GitHub Actions runs Linux steps
+      # under `bash -e {0}` by default (same as build-images.yml and deploy.yml:424 on beast).
       - name: Build and push se-sandbox-shell for linux/amd64
         id: build
         env:
