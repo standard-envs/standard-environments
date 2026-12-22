@@ -2638,9 +2638,9 @@ On a visible cold expansion, only the imported history waits up to one second
 for the viewer’s run and score subscriptions together. A manual click and
 Show all use the same wait once the expansion loads. The task can show graded
 rows in the meantime. When imports arrive, the table excludes their job IDs.
-Graded trials uses one numeric control on both benchmark pages. A zero
-opens the expansion if the member has visible runs. A zero without runs
-is plain text. Show all still opens only positive graded counts.
+Graded trials uses one control on both benchmark pages. A zero or a dash
+for an unknown count opens the list if the member has visible runs. Both
+are plain text without runs. Show all opens only positive graded counts.
 Since 2026-12-22 (STA-1077) that count includes the owner's imports, and the usual rows carry
 them too; this expansion leaves out a usual row whose job the imported list already shows.
 It shows the execution version when known, the digest or unknown version

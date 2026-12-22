@@ -1957,6 +1957,19 @@ it("keeps asking for every version on later pages", async () => {
 });
 
 /** Custom batch expansion uses trial counts without substituting job counts. */
+it("opens a visible run from an unknown graded count without reporting zero", async () => {
+  const item = { ...member(1), runCount: 1, gradedTrialCount: undefined };
+  serve([item]);
+  vi.spyOn(runsApi, "fetchTaskRunBatch").mockResolvedValue(
+    new Map([[item.task.id, { items: [gradedRun(item.task.id)], ...NO_RUN_TOTALS, hasMore: false, limit: 20, offset: 0 }]]),
+  );
+  renderDetail();
+  const toggle = await screen.findByRole("button", { name: "Runs, graded trial count unknown" });
+  expect(toggle).toHaveTextContent(/^—$/);
+  await userEvent.setup().click(toggle);
+  expect(await screen.findByRole("table", { name: "Graded runs" })).toBeVisible();
+});
+
 it("batches custom trial counts independently of zero or unknown job counts", async () => {
   const first = { ...member(1), runCount: 0, gradedTrialCount: 5 };
   serve([first, { ...member(2), runCount: 7, gradedTrialCount: 0 }, { ...member(3), runCount: 7, gradedTrialCount: undefined }]);

@@ -110,3 +110,24 @@
   status: pass
   method: "Compared the graded count control, version mapping, member count refresh and guide passages applicable to this change with the task tables, run reader, run list builder and docs seeds. Other sections were not reread."
   details: "The count uses one numeric control. The run reader preserves an unknown execution version. Rebuilding the run list queues refreshed counts for imported families."
+- note: "okf/adrs/adr-0049-leaderboard-first-read.md"
+  by: "codex/sta-1070-unify-graded"
+  at: "2026-12-22T06:46:03.230664Z"
+  kind: reread
+  status: pass
+  method: "Compared the task control and the in-app guide with the count and run fields, manual expansion and Show all on the two member pages. Other sections were not reread."
+  details: "The control displays a dash if the graded count is missing. A visible run makes the dash or zero clickable. Bulk expansion still requires a positive count."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-1070-unify-graded"
+  at: "2026-12-22T06:46:03.230664Z"
+  kind: reread
+  status: pass
+  method: "Compared the task control and the in-app guide with the count and run fields, manual expansion and Show all on the two member pages. Other sections were not reread."
+  details: "The control displays a dash if the graded count is missing. A visible run makes the dash or zero clickable. Bulk expansion still requires a positive count."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1070-unify-graded"
+  at: "2026-12-22T06:46:03.230664Z"
+  kind: reread
+  status: pass
+  method: "Compared the task control and the in-app guide with the count and run fields, manual expansion and Show all on the two member pages. Other sections were not reread."
+  details: "The control displays a dash if the graded count is missing. A visible run makes the dash or zero clickable. Bulk expansion still requires a positive count."
