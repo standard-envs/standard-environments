@@ -8,7 +8,7 @@ tags:
   - billing
   - compute-usage
   - organizations
-timestamp: "2026-12-08T18:00:00Z"
+timestamp: "2026-12-22T00:00:00Z"
 status: stable
 sources:
   - "packages/ge-core/src/ge_core/metering/charges.py"
@@ -17,6 +17,7 @@ sources:
   - "services/api/src/ge_api/routers/charges.py"
   - "services/zero/src/queries.ts"
 related:
+  - "okf/adrs/adr-0090-sandboxes.md"
   - "okf/adrs/adr-0044-live-in-flight-charges.md"
   - "okf/adrs/adr-0048-per-user-transfer-metering.md"
   - "okf/architectures/compute-usage-metering.md"
@@ -54,6 +55,11 @@ would still send it to the browser.
 2. **Charges have their own tables, with no cost in them.** Nobody but the platform owner is
    sent our cost, the markup, a price per second, the machine, its region, or when it started
    and stopped.
+   One exception covers sandboxes ([ADR-0090](adr-0090-sandboxes.md)). A person who may open a
+   sandbox is sent its size, its hourly price running and stopped, which of the two is being
+   charged and since when, when it started, stopped and ended, how long it has been stopped,
+   and the compute charges posted for it so far. Our cost, the markup, the machine type and
+   the region are still never sent.
 3. **A charge uses the rate fixed when the run launched**, times the seconds it ran, in whole
    cents. Runs launched before 2026-12-08 are left out, because they carry an older markup.
    For currently running attempts ([ADR-0044](adr-0044-live-in-flight-charges.md)), the server
@@ -85,3 +91,6 @@ would still send it to the browser.
 - The owner's "at the markup" amount and an account's charge can differ, so the owner's reads
   also carry the charge.
 - A new column on either table reaches accounts once it is published, so none may hold a cost.
+- Sandbox rows a person can read hold the two hourly prices, the times and the posted compute
+  charges, and never cost, markup, machine type or region. The prices are the ones the sandbox
+  launched at.

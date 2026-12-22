@@ -1,0 +1,7 @@
+- note: "okf/adrs/adr-0090-sandboxes.md"
+  by: "codex/sta-1152-sandboxes"
+  at: "2026-12-22T22:40:51.197893Z"
+  kind: reread
+  status: pass
+  method: "Read the full ADR against the approved STA-1152 design, sandbox draft, corrections, ADR-0083, existing harness manifest and sidebar metadata. The ADR records a target; sandbox implementation and live behavior were not tested."
+  details: "Records the approved sandbox decision and later delivery."

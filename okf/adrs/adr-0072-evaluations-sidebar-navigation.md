@@ -17,6 +17,7 @@ sources:
   - "web/src/lib/docs-targets.ts"
   - "web/src/lib/docs-context.tsx"
 related:
+  - "okf/adrs/adr-0090-sandboxes.md"
   - "okf/architectures/ui-lab-consoles.md"
   - "okf/architectures/organizations.md"
   - "okf/architectures/trace-data.md"
@@ -45,6 +46,7 @@ Keep the `/tasks` route and convert it into a `WorkspaceHeader` + left-sidebar +
    - **Tasks** (`?section=tasks`) — shows the authored-task count badge and consolidates **Tasks** (default), **Drafts** (`?tab=drafts`), **Forks** (`?tab=forks`), and conditional **My organization** tasks (`?tab=organization`) into a `role="tablist"` sub-tab bar inside the pane.
    - **Evals** (`?section=evals`) — no count badge; remains blank for future eval management.
    - **Workflows** (`?section=workflows`) — shows **Agent traces** (`AgentTraces`) without a count badge for every signed-in user. The API checks folder access independently of plugin settings ([STA-1136](https://linear.app/standard-environments/issue/STA-1136)).
+   A server may add sections below the four ([ADR-0090](adr-0090-sandboxes.md)).
 2. **Category-aligned placement and scoped reads**:
    - Split `OrganizationWork` (`web/src/app/(app)/tasks/organization-work.tsx`) around one shared `useSharedOrganization` hook so `BenchmarksPane` reads teammates' benchmarks into `OrganizationBenchmarksCard` (under **My benchmarks**) and `OrganizationTasks` reads teammates' tasks (under **Tasks**), preserving zero reads for accounts not in a shared organization.
    - Scope section-specific queries (`useSharedBenchmarks`, `useOrganizationBenchmarks`, `useDraftList`, `usePersonNames`, `OrganizationTasks`, `AgentTraces`) to their owning section while keeping header/sidebar counts on the shared shell.

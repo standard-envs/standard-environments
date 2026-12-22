@@ -1,0 +1,139 @@
+---
+type: adr
+title: "ADR-0090: Sandboxes"
+description: "Offer sandbox machines through an optional server capability and a shared configuration format."
+resource: "packages/ge-cli-core/src/ge_cli_core/harness_package.py"
+tags: [adr, sandboxes, configuration, hosting]
+status: stable
+timestamp: "2026-12-22"
+sources:
+  - "packages/ge-cli-core/src/ge_cli_core/harness_package.py"
+  - "web/src/app/(app)/tasks/tasks-sections.ts"
+related:
+  - "okf/adrs/adr-0020-accounts-see-charges-not-cost.md"
+  - "okf/adrs/adr-0072-evaluations-sidebar-navigation.md"
+  - "okf/adrs/adr-0083-combined-hosted-release.md"
+links:
+  - "https://linear.app/standard-environments/issue/STA-1152"
+---
+
+# ADR-0090: Sandboxes
+
+Accepted on 2026-12-22 in [STA-1152](https://linear.app/standard-environments/issue/STA-1152). This records the target design; later tickets implement it.
+
+## Context
+
+A sandbox is a machine started for one piece of work from a repository's Dockerfile.
+Servers may offer sandboxes without making them a requirement for every installation.
+
+## Decision
+
+### Optional capability
+
+A server that does not offer sandboxes has no `/sandboxes` routes and shows no sidebar
+entry for them. A host image is maintained by the service, and a customer's image is
+baked once and reused at each launch. Each sandbox has a host disk made from the shared
+host image and a Docker disk made from the setup's image.
+
+### Configuration
+
+Read `[sandbox]` in `se.toml` on its own, like `[harness]`, so it works beside `[tasks]`
+and `[team]`. It holds secret names, never values. A launch may override size, expiry,
+prompt, repository, branch, secrets, MCP servers, network and `privileged`. `stop_after`
+defaults to one hour when nothing names it.
+
+`privileged` is true when nothing names it. The container then starts with Docker's
+`--privileged`, so root in the container can use the whole machine. With `false` it has
+Docker's normal limits. The choice is fixed for the life of the sandbox. No wall between
+customers rests on it, because each sandbox has its own machine.
+
+```toml
+[sandbox]
+name = "my-team"
+dockerfile = "path/to/Dockerfile"
+size = "large"                # micro | small | medium | large | xl
+disk_gb = 100
+stop_after = "24h"            # default "1h"
+repo = "owner/name"           # optional: the repository the sandbox clones
+branch = "main"               # optional
+on_timeout = "stop"           # stop | delete
+privileged = true             # default true | false: Docker's normal limits
+
+[sandbox.start]
+command = "start {name} {repo} {prompt}"  # the prompt is passed only when the command names it
+prompt = "/start {prompt}"
+
+[sandbox.finish]
+when = "signal"               # signal (default): se-done, or the expiry | exit: the start command ended | time: only the expiry
+command = ""                  # runs inside before files are saved
+save = ["run.json", "logs/"]
+
+[sandbox.access]
+secrets = ["GITHUB", "DEEPSEEK_API_KEY"]
+mcp = ["linear"]
+tailnet = "home"
+network = "open"              # open | list | off
+hosts = []                    # used when network = "list"
+```
+
+### Lifecycle and access
+
+Match Docker's sandbox behavior where there is a choice, so an existing workflow can
+move across with familiar behavior. At its time limit, a person's sandbox is stopped
+and kept by default; a trigger's or schedule's sandbox is saved and deleted by default,
+as is a sandbox whose `finish.when` is `"time"`.
+The configuration, API and `create --on-timeout` can choose the timeout action.
+
+`stop` keeps the sandbox; `rm` and Delete end it. The lifecycle distinguishes
+`stopping`, `stopped` and `ended`. The TTL clock stands still while stopped: stopping
+clears `expires_at`, and a successful start sets a fresh running interval, subject to
+the available balance. A person's SSH or command connection starts a stopped sandbox;
+service connections, browser terminals and ports do not. Opened ports are accessible
+to signed-in people only, rather than publicly, to restrict access.
+
+If saving has not succeeded when its retention deadline arrives, the machine is
+stopped and kept for recovery; if stopping itself fails, it is deleted. Keeping it
+allows a person to reconnect and retry the save.
+
+### CLI
+
+`se sandbox` uses the names and meanings of Docker's `sbx` commands so existing
+workflows remain familiar. These include `create`, `run`, `ls`, `inspect`, `exec`,
+`ttl`, `stop`, `attach`, `rm` and `setup ssh`, as well as commands for secrets,
+ports, schedules, MCP, templates and copying files. `check`, `build`, `files`, `ssh`
+and `resume` are also available; `check` is local and needs no server. `ttl` shows time
+left or adds time without shortening it. Stop and resume come with STA-1186, and attach
+after it. Commands that need a server print "This server does not
+run sandboxes." when the server has no `/sandboxes` route.
+
+### Sidebar
+
+A server may add sections below the four Evaluations sections in
+[ADR-0072](adr-0072-evaluations-sidebar-navigation.md). With no additional sections,
+the page is unchanged.
+
+### Charge so far
+
+A sandbox page may show its posted compute charges plus an estimate for the charge
+in progress, calculated from the row it already holds. A one-shot timer may refresh the
+figure after one minute and be set again while a charge runs, including while the sandbox
+is stopped. It stops once the sandbox ends. The timer reads no server state. The charges
+page retains its existing refresh behavior. [ADR-0020](adr-0020-accounts-see-charges-not-cost.md)
+defines the sandbox information sent to an authorized viewer.
+
+### Release placement
+
+[ADR-0083](adr-0083-combined-hosted-release.md) places infrastructure and deployments
+in the public repository and hosted implementation in the private repository. The target
+public release builds, migrates and deploys the two repositories together. Each repository owns
+an Alembic migration chain with one tip; dependencies can change the effective heads.
+The gateway has its own small image and is deployed by the public release after the main
+application. The release workflow assembles the publication from both repositories,
+migrates before deployment and deploys the gateway when its image changes.
+
+## Alternatives considered
+
+- Put the fields in `[harness]` or `[tasks]`: this mixes running a machine with grading a task.
+- Use a separate `sandbox.toml`: this adds another file to find.
+- Ask for a settings flag before using the server: the missing route already says whether
+  the capability is present.
