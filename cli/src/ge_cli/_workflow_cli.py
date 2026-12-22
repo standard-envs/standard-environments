@@ -131,6 +131,12 @@ class WorkflowCli:
     on_ended: Callable[[Session], None] | None = None
     #: Hook payload key carrying the workspace dir when the hook runs elsewhere.
     cwd_key: str | None = None
+    #: Env vars a CLI sets in tool shells to identify its current lead session.
+    session_env_vars: tuple[str, ...] = ()
+    #: Wake kinds announcing a new prompt after `done`; empty cuts on prompt records.
+    new_work_events: frozenset[str] = frozenset({"UserPromptSubmit"})
+    #: Return the UTC epoch timestamp of a genuine user-prompt record, or None.
+    prompt_time: Callable[[dict[str, Any]], float | None] | None = None
 
 
 #: Our own package, without Python settings (`-E`) or the folder a hook runs in (`-P`):
@@ -164,6 +170,78 @@ def _claude_home() -> Path:
     return Path(
         os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude"
     ).absolute()
+
+
+_CLAUDE_NON_PROMPT = (
+    "<local-command-caveat>",
+    "<local-command-stdout>",
+    "<local-command-stderr>",
+    "<task-notification>",
+)
+
+
+def _record_timestamp(value: object) -> float | None:
+    """Parse an aware ISO-8601 timestamp into UTC epoch seconds, or None."""
+    if not isinstance(value, str):
+        return None
+    try:
+        instant = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return instant.timestamp() if instant.tzinfo is not None else None
+
+
+def _content_text(content: object, block_types: tuple[str, ...]) -> str:
+    """Join text from a string or typed content-block list."""
+    if isinstance(content, str):
+        return content.strip()
+    if not isinstance(content, list):
+        return ""
+    return "\n\n".join(
+        b["text"]
+        for b in content
+        if isinstance(b, dict)
+        and b.get("type") in block_types
+        and isinstance(b.get("text"), str)
+    ).strip()
+
+
+def find_next_prompt(cli: WorkflowCli, data: bytes, done_at: float) -> int | None:
+    """Return the byte start of the first prompt record at or after *done_at*."""
+    if cli.prompt_time is None:
+        return None
+    pos = 0
+    for raw in data.splitlines(keepends=True):
+        if not raw.endswith(b"\n"):
+            break
+        try:
+            event = json.loads(raw)
+        except ValueError:
+            event = None
+        if isinstance(event, dict):
+            ts = cli.prompt_time(event)
+            if ts is not None and ts >= done_at:
+                return pos
+        pos += len(raw)
+    return None
+
+
+def _claude_prompt_time(event: dict[str, Any]) -> float | None:
+    """Return the timestamp of a genuine Claude prompt, including slash commands."""
+    if (
+        event.get("type") != "user"
+        or event.get("isMeta")
+        or event.get("isCompactSummary")
+        or event.get("isVisibleInTranscriptOnly")
+    ):
+        return None
+    message = event.get("message")
+    text = _content_text(
+        message.get("content") if isinstance(message, dict) else None, ("text",)
+    )
+    if not text or text.startswith(_CLAUDE_NON_PROMPT):
+        return None
+    return _record_timestamp(event.get("timestamp"))
 
 
 def _claude_accept_hook(event: dict[str, Any]) -> AcceptedHook | None:
@@ -284,17 +362,19 @@ def _claude_read_group(
     lead: Session, target: Destination, load_session: SessionLoader
 ) -> list[tuple[Session, bytes]]:
     """Collect unread bytes from the lead and both Claude subagent layouts."""
+    excluded = set(lead.row.get("exclude_children", ()))
     folder = lead.file.with_suffix("") / "subagents"
     files = {lead.row["session"]: lead}
     for pattern in ("agent-*.jsonl", "workflows/wf_*/agent-*.jsonl"):
         for path in folder.glob(pattern):
             name = path.stem.removeprefix("agent-")
-            if name and name not in files:
+            if name and name not in files and name not in excluded:
                 files[name] = load_session(lead.root, path, name)
 
     group: list[tuple[Session, bytes]] = []
     calls: dict[str, str] = {}
     own: dict[str, str | None] = {}
+    max_offset = lead.row.get("_cut_limit")
     for name, session in files.items():
         try:
             data = session.read()
@@ -302,6 +382,8 @@ def _claude_read_group(
             if session is lead:
                 raise
             continue
+        if session is lead and isinstance(max_offset, int):
+            data = data[: max(0, max_offset - session.row["offset"])]
         if session is lead and lead.unread and "fork_at" in lead.row:
             end = _claude_copy_end(lead.row["fork_at"], data)
             if end is None:
@@ -327,7 +409,7 @@ def _claude_read_group(
         if not child.started:
             parent = calls.get(own[child.row["session"]] or "")
             if parent is None:
-                if (
+                if isinstance(max_offset, int) or (
                     not lead.row.get("ending")
                     and child.row["session"] not in lead.row["stopped"]
                 ):
@@ -346,6 +428,8 @@ CLAUDE_CODE = WorkflowCli(
     project_session=project_claude_session,
     note_wake=_claude_note_wake,
     peek_wake=_claude_note_wake,
+    session_env_vars=("CLAUDE_CODE_SESSION_ID",),
+    prompt_time=_claude_prompt_time,
 )
 
 
@@ -426,15 +510,33 @@ def _codex_parent(data: bytes) -> str | None:
     return parent if isinstance(parent, str) else ""
 
 
+def _codex_prompt_time(event: dict[str, Any]) -> float | None:
+    """Return the timestamp of a genuine Codex user-message record."""
+    payload = event.get("payload")
+    if (
+        event.get("type") != "response_item"
+        or not isinstance(payload, dict)
+        or payload.get("type") != "message"
+        or payload.get("role") != "user"
+    ):
+        return None
+    if not _content_text(payload.get("content"), ("input_text", "text")):
+        return None
+    return _record_timestamp(event.get("timestamp"))
+
+
 def _codex_read_group(
     lead: Session, target: Destination, load_session: SessionLoader
 ) -> list[tuple[Session, bytes]]:
     """Collect unread bytes from each log a hook has named for this lead. A rewind
     starts another file of later records, read as the rest of the same log."""
     del target
+    excluded = set(lead.row.get("exclude_children", ()))
     group: list[tuple[Session, bytes]] = []
     for name, logs in lead.row.get("files", {}).items():
         child = name != lead.row["session"]
+        if child and name in excluded:
+            continue
         *earlier, file = (lead.root / log for log in logs)
         session = load_session(lead.root, file, name) if child else lead
         session.file, session.earlier = file, tuple(earlier)
@@ -532,6 +634,8 @@ CODEX = WorkflowCli(
         "and, when it asks or under /hooks, trust each one that ends "
         "in `workflow hook codex`."
     ),
+    session_env_vars=("CODEX_THREAD_ID",),
+    prompt_time=_codex_prompt_time,
 )
 
 

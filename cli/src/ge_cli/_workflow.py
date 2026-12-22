@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from pathlib import Path
 from typing import Annotated
 from uuid import UUID
@@ -389,6 +390,8 @@ def _status(connection: state.Connection, *, cli: str | None = None) -> None:
         if sent and sent[1].get("last_sent_at")
         else "Last batch: none"
     )
+    if ended_run := state.ended_named_run(project, workflow_id):
+        typer.echo(f"Run: {ended_run} (ended; set a new SE_WORKFLOW_RUN for new work)")
     if error:
         message = str(error[1]["last_error"].get("message") or "upload failed")
         message = scrub(auth.redact(message)) if auth.key else "upload failed"
@@ -454,25 +457,17 @@ def pull(
 
 @app.command()
 def done(cli: str | None = None) -> None:
-    """End the named run, or this project's most recently sent run."""
+    """End the named run, the calling session's run, or the sole open run."""
     try:
         connection, auth = _single_connection(cli)
         project, workflow_id = connection.project, connection.workflow
-        rows = state.sessions(project, workflow_id)
-        if cli is not None:
-            rows = [row for row in rows if row[1].get("cli") == cli]
-        sent = [row for row in rows if row[1].get("last_sent_at") and row[1].get("run")]
-        latest = max(sent, key=lambda row: str(row[1]["last_sent_at"]), default=None)
-        named_run = state.run_name()
-        run = named_run or (latest[1]["run"] if latest else None)
-        if not run:
-            raise _push.PushRefused("no run to end")
-        lane = state.lane_name() or (
-            latest[1].get("lane") if latest and not named_run else None
+        done_at = time.time()
+        target = state.select_run_to_end(
+            project, workflow_id, cli=cli, clis=WORKFLOW_CLIS
         )
-        body = {"run": run}
-        if lane:
-            body["lane"] = lane
+        body = {"run": target.run}
+        if target.lane:
+            body["lane"] = target.lane
         url = connection.endpoint(auth)
         with _push.client() as client:
             response = client.post(
@@ -481,11 +476,17 @@ def done(cli: str | None = None) -> None:
                 json=body,
             )
         if response.status_code == 404:
+            if target.leads and state.record_run_done(
+                target, done_at, reached_server=False
+            ):
+                typer.echo(auth.redact(f"Ended run {target.run}"))
+                return
             typer.echo("No run to end")
             return
         if response.status_code != 200:
             message = f"platform refused end ({response.status_code})"
             raise _push.PushRefused(message)
+        state.record_run_done(target, done_at, reached_server=True)
         try:
             returned_run_id = UUID(response.json().get("run_id"))
         except (AttributeError, TypeError, ValueError):
@@ -496,7 +497,7 @@ def done(cli: str | None = None) -> None:
     except (_push.PushRefused, OSError) as exc:
         typer.secho(f"error: {exc}", fg=typer.colors.RED, err=True)
         raise typer.Exit(1) from exc
-    typer.echo(auth.redact(f"Ended run {run}"))
+    typer.echo(auth.redact(f"Ended run {target.run}"))
     if returned_run_id is not None:
         pull_cmd = f"se workflow pull {returned_run_id}"
         if cli is not None:

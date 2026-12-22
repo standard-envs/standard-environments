@@ -390,16 +390,20 @@ splits between steps. If one step is too large, status gives its ID and size.
 A malformed batch or oversized step pauses that session.
 Other sessions can still upload and the run can end.
 
-By default the lead session and its subagents share a run. Ending the lead
-flushes their remaining turns and ends that run. Resuming reopens it. A fork
-(`--fork-session` or `/branch`) is a session of its own and sends only its own turns,
-not those copied from its parent, even if the parent was never traced. If the fork's
-start hook did not run, the copied turns are sent too. Set
-`SE_WORKFLOW_RUN` to group sessions under one run and optionally set
-`SE_WORKFLOW_SEAT` to name a seat and `SE_WORKFLOW_LANE` to select a lane.
-Blank run and lane values count as unset. Run `se workflow done` to end the
-named run. Without a run name, it ends this project's most recently sent run.
-Reusing a run name joins the existing run, so choose a new name for each run.
+A run is one piece of work, cut by `se workflow done`. If nobody runs `done`,
+the lead session and its subagents share one run that ends with the lead and
+reopens on resume. After `done`, the rest of that turn arrives as late batches
+(leaving the run ended), subagents already running stay with the run that
+started them, resuming keeps the run closed, and the next prompt starts a new
+run (`<session>-2`, …) from batch 1, step 1, and 0 tokens. After `/clear`, a new
+session starts a new run. Set `SE_WORKFLOW_RUN` to group sessions under one run
+(including across `/clear`), with optional `SE_WORKFLOW_SEAT` and
+`SE_WORKFLOW_LANE`. Blank run and lane values count as unset. `se workflow done`
+ends `SE_WORKFLOW_RUN`, or the calling session's current run
+(`CLAUDE_CODE_SESSION_ID` / `CODEX_THREAD_ID`), or in a plain terminal the
+project's sole open run (refusing and listing open runs when more than one is
+open). After `done` on a named run, later batches still send without reopening
+it and `status` tells you to set a new `SE_WORKFLOW_RUN` for new work.
 
 #### Codex
 
@@ -530,10 +534,7 @@ results are kept whole and never labelled cut on that flag.
 
 Grok hooks inherit the terminal's `SE_WORKFLOW_ID`, `SE_WORKFLOW_RUN`,
 `SE_WORKFLOW_LANE` and `SE_WORKFLOW_SEAT` variables. `--continue` resumes with the same
-session ID and reopens the run. A fork (`--fork` or `/fork`) sends only its own turns, not
-those copied from its parent, even if the parent was never traced. If Grok's record of
-the parent or the parent's transcript is missing, the copied turns are sent too. The
-worker reads only the transcript Grok names under
+session ID and reopens the run. The worker reads only the transcript Grok names under
 `agent-host/projects/<project>/agent-transcripts/<session>/<session>.jsonl` inside your
 Grok home, never through a link. Grok's transcript lines carry no timestamps, token
 counts, model name or CLI version: token counts are omitted (so Grok sessions show no

@@ -9,7 +9,7 @@ import os
 import sys
 import tempfile
 import time
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from itertools import pairwise
@@ -431,21 +431,196 @@ def workflow_headers(key: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {key}"}
 
 
-def sessions(project: Path, workflow_id: str) -> list[tuple[Path, dict[str, Any]]]:
-    """Read this project's persisted sessions for the connected workflow."""
+def _project_rows(
+    folder: str, project: Path, workflow_id: str
+) -> list[tuple[Path, dict[str, Any]]]:
+    """Read this project's persisted JSON rows in *folder* for *workflow_id*."""
+    resolved = str(project.resolve())
     result = []
-    for path in (home() / "sessions").glob("*.json"):
+    for path in (home() / folder).glob("*.json"):
         try:
-            state = json.loads(path.read_text())
+            row = json.loads(path.read_text())
         except (OSError, ValueError):
             continue
         if (
-            isinstance(state, dict)
-            and state.get("project") == str(project.resolve())
-            and state.get("workflow_id") == workflow_id
+            isinstance(row, dict)
+            and row.get("project") == resolved
+            and row.get("workflow_id") == workflow_id
         ):
-            result.append((path, state))
+            result.append((path, row))
     return result
+
+
+def sessions(project: Path, workflow_id: str) -> list[tuple[Path, dict[str, Any]]]:
+    """Read this project's persisted sessions for the connected workflow."""
+    return _project_rows("sessions", project, workflow_id)
+
+
+def digest(*names: str) -> str:
+    """Keep user-provided names out of private workflow state paths."""
+    return hashlib.sha256(json.dumps(names).encode()).hexdigest()
+
+
+def lead_path(
+    workflow_id: str, lane: str, cli: str, session_id: str, *, named_run: str = ""
+) -> Path:
+    """Return the per-CLI-session lead routing record path."""
+    key = digest(workflow_id, lane, named_run or session_id, cli, session_id)
+    return home() / "leads" / f"{key}.json"
+
+
+def lead_folder(path: Path) -> Path:
+    """Return the lock and wake directory shared by a lead and its Run 1 checkpoint."""
+    return home() / "sessions" / path.stem
+
+
+def leads(project: Path, workflow_id: str) -> list[tuple[Path, dict[str, Any]]]:
+    """Read this project's lead routing records for the connected workflow."""
+    return _project_rows("leads", project, workflow_id)
+
+
+@dataclass(frozen=True, slots=True)
+class EndTarget:
+    """The single run selected by `se workflow done` and its local lead records."""
+
+    run: str
+    lane: str | None
+    named: bool
+    leads: list[tuple[Path, dict[str, Any]]]
+
+
+def _lane_key(lane: object) -> str:
+    """Normalize an empty or missing lane name to the server default."""
+    return lane if isinstance(lane, str) and lane else "default"
+
+
+def _pick_group(
+    groups: dict[tuple[str, str], list[tuple[Path, dict[str, Any]]]], wanted_lane: str
+) -> EndTarget:
+    """Require a single run group, returning its EndTarget or refusing with a list."""
+    if not groups:
+        raise _push.PushRefused("no run to end")
+    if len(groups) > 1:
+        lines = ["more than one open run; set SE_WORKFLOW_RUN to choose one:"]
+        for (lane, run), items in sorted(groups.items()):
+            clis = sorted({str(r.get("cli") or "unknown") for _, r in items})
+            lines.append(f"  - {run} ({', '.join(clis)}, lane {lane})")
+        raise _push.PushRefused("\n".join(lines))
+    (lane_k, run), items = next(iter(groups.items()))
+    return EndTarget(
+        run=run,
+        lane=wanted_lane or (None if lane_k == "default" else lane_k),
+        named=any(bool(r.get("named")) for _, r in items),
+        leads=items,
+    )
+
+
+def select_run_to_end(
+    project: Path,
+    workflow_id: str,
+    *,
+    cli: str | None = None,
+    clis: Mapping[str, WorkflowCli],
+) -> EndTarget:
+    """Pick the run to end by name, calling session, or sole open run."""
+    wanted_lane = lane_name()
+    lead_rows = [
+        item
+        for item in leads(project, workflow_id)
+        if (cli is None or item[1].get("cli") == cli)
+        and (not wanted_lane or _lane_key(item[1].get("lane")) == wanted_lane)
+    ]
+    if named_run := run_name():
+        target_lane = _lane_key(wanted_lane)
+        matched = [
+            item
+            for item in lead_rows
+            if item[1].get("run") == named_run
+            and _lane_key(item[1].get("lane")) == target_lane
+        ]
+        return EndTarget(named_run, wanted_lane or None, True, matched)
+
+    rows = [clis[cli]] if cli and cli in clis else list(clis.values())
+    env_matches = []
+    for row in rows:
+        for var in row.session_env_vars:
+            if value := os.environ.get(var, "").strip():
+                env_matches.append((row.name, value))
+                break
+    if env_matches:
+        by_run: dict[tuple[str, str], list[tuple[Path, dict[str, Any]]]] = {}
+        for cname, sid in env_matches:
+            for item in lead_rows:
+                meta = item[1]
+                if meta.get("cli") == cname and meta.get("session") == sid:
+                    key = (_lane_key(meta.get("lane")), str(meta["run"]))
+                    by_run.setdefault(key, []).append(item)
+        if len(by_run) > 1:
+            by_run = {
+                k: v
+                for k, v in by_run.items()
+                if any(not r.get("done") and not r.get("ended") for _, r in v)
+            } or by_run
+        if by_run:
+            return _pick_group(by_run, wanted_lane)
+        if len(env_matches) == 1:
+            return EndTarget(env_matches[0][1], wanted_lane or None, False, [])
+
+    open_groups: dict[tuple[str, str], list[tuple[Path, dict[str, Any]]]] = {}
+    for path, meta in lead_rows:
+        run = meta.get("run")
+        if (
+            isinstance(run, str)
+            and run
+            and not meta.get("done")
+            and not meta.get("ended")
+        ):
+            open_groups.setdefault((_lane_key(meta.get("lane")), run), []).append(
+                (path, meta)
+            )
+    return _pick_group(open_groups, wanted_lane)
+
+
+def record_run_done(target: EndTarget, done_at: float, *, reached_server: bool) -> bool:
+    """Mark matched leads as cut by `done` under each lead's send lock."""
+    import fcntl
+
+    recorded = False
+    for path, _ in target.leads:
+        folder = lead_folder(path)
+        folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+        with (folder / "send").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            try:
+                meta = json.loads(path.read_text())
+            except (OSError, ValueError):
+                continue
+            if not isinstance(meta, dict) or meta.get("run") != target.run:
+                continue
+            if not meta.get("done"):
+                meta.update(done=True, done_at=done_at)
+            if reached_server:
+                meta["end_pending"] = False
+                recorded = True
+            elif not meta.get("named") and not meta.get("ended"):
+                meta["end_pending"] = True
+                recorded = True
+            write_state(path, meta)
+    return recorded
+
+
+def ended_named_run(project: Path, workflow_id: str) -> str | None:
+    """Return the active `SE_WORKFLOW_RUN` name when local state marks it ended."""
+    named = run_name()
+    target_lane = _lane_key(lane_name())
+    if named and any(
+        meta.get("run") == named
+        and _lane_key(meta.get("lane")) == target_lane
+        and meta.get("done")
+        for _, meta in leads(project, workflow_id)
+    ):
+        return named
+    return None
 
 
 def write_state(path: Path, state: dict[str, Any]) -> None:

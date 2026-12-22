@@ -147,17 +147,19 @@ def test_done_uses_last_sent_session_and_workflow_key(tmp_path, monkeypatch):
         == 0
     )
     _push.save_login(_push.Login(url="https://example.test/api/ge", key="login-secret"))
-    for name, date, run in [
-        ("old", "2026-01-01T00:00:00Z", "old"),
-        ("new", "2026-02-01T00:00:00Z", "new"),
+    for name, run, ended in [
+        ("old", "old", True),
+        ("new", "new", False),
     ]:
         _workflow_state.write_state(
-            _workflow_state.home() / "sessions" / f"{name}.json",
+            _workflow_state.home() / "leads" / f"{name}.json",
             {
                 "project": str(project),
                 "workflow_id": WORKFLOW_ID,
+                "cli": "claude-code",
+                "session": name,
                 "run": run,
-                "last_sent_at": date,
+                "ended": ended,
             },
         )
     requests = []
@@ -590,13 +592,14 @@ def test_done_sends_lane_for_latest_session(tmp_path, monkeypatch):
     )
     _push.save_login(_push.Login(url="https://example.test", key="login"))
     _workflow_state.write_state(
-        _workflow_state.home() / "sessions" / "session.json",
+        _workflow_state.home() / "leads" / "session.json",
         {
             "project": str(tmp_path),
             "workflow_id": WORKFLOW_ID,
+            "cli": "claude-code",
+            "session": "latest",
             "run": "latest",
             "lane": "builder",
-            "last_sent_at": "2026-01-01T00:00:00Z",
         },
     )
     requests = []
@@ -994,12 +997,13 @@ def test_connect_done_and_uploader_refuse_malformed_or_plain_http_urls(
         == 0
     )
     _workflow_state.write_state(
-        _workflow_state.home() / "sessions" / "s.json",
+        _workflow_state.home() / "leads" / "s.json",
         {
             "project": str(project),
             "workflow_id": WORKFLOW_ID,
+            "cli": "claude-code",
+            "session": "r1",
             "run": "r1",
-            "last_sent_at": "2026-01-01T00:00:00Z",
         },
     )
     _push.save_login(_push.Login(url="http://example.com/api/ge", key="login"))

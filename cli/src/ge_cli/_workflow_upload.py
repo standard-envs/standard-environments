@@ -2,24 +2,30 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import math
 import sys
 import time
 from contextlib import suppress
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 if TYPE_CHECKING:
     from ge_cli._workflow_batches import Destination, Session
-    from ge_cli._workflow_cli import WorkflowCli
+    from ge_cli._workflow_cli import AcceptedHook, WorkflowCli
+
+_PERMANENT_REFUSALS = frozenset({401, 403, 413, 422})
 
 
-def _digest(*names: str) -> str:
-    """Keep user-provided names out of the private state paths."""
-    return hashlib.sha256(json.dumps(names).encode()).hexdigest()
+def _run_dict(meta: dict[str, Any]) -> dict[str, str]:
+    """Build the API run/lane payload dictionary from a lead routing record."""
+    run = {"run": str(meta["run"])}
+    lane = meta.get("lane")
+    if isinstance(lane, str) and lane and lane != "default":
+        run["lane"] = lane
+    return run
 
 
 def _session(
@@ -31,12 +37,16 @@ def _session(
     run: dict[str, str],
     name: str,
     seat: str | None = None,
+    *,
+    start_offset: int = 0,
 ) -> Session:
     """Load the checkpoint for this workflow, lane, run, CLI and session."""
     from ge_cli import _workflow_state as state
     from ge_cli._workflow_batches import Session
 
-    identity = _digest(workflow, run.get("lane", "default"), run["run"], cli.name, name)
+    identity = state.digest(
+        workflow, run.get("lane", "default"), run["run"], cli.name, name
+    )
     path = state.home() / "sessions" / f"{identity}.json"
     try:
         row = json.loads(path.read_text())
@@ -68,15 +78,158 @@ def _parents_first(group: list[tuple[Session, bytes]]) -> list[tuple[Session, by
     return ordered
 
 
-def _flush(lead: Session, target: Destination, batches: list[list[str]]) -> None:
-    """Flush every file, and the replies whose calls are in *batches*, before ending
-    the lead's session or implicit run."""
+def _load_meta(
+    path: Path,
+    adapter: WorkflowCli,
+    accepted: AcceptedHook,
+    project: Path,
+    workflow: str,
+    lane: str,
+    named_run: str,
+) -> dict[str, Any]:
+    """Load or initialize the per-CLI-session lead routing record."""
+    try:
+        meta = json.loads(path.read_text())
+    except (FileNotFoundError, ValueError):
+        meta = dict(
+            project=str(project),
+            workflow_id=workflow,
+            lane=lane,
+            cli=adapter.name,
+            session=accepted.session_id,
+            run=named_run or accepted.session_id,
+            seq=1,
+            named=bool(named_run),
+            root=str(accepted.root),
+            file=str(accepted.file),
+        )
+    if accepted.file != accepted.root:
+        meta["file"] = str(accepted.file)
+    meta["root"] = str(accepted.root)
+    return meta
+
+
+def _send_one(
+    active: Session,
+    target: Destination,
+    data: bytes,
+    *,
+    boundary: int | None,
+    force: bool,
+    batches: list[list[str]],
+    end_child: bool,
+    end_on_force: bool = True,
+    max_offset: int | None = None,
+) -> tuple[bool, bool]:
+    """Send one session's unread bytes and optionally end it."""
+    finished = False
+    with active.record_refusal():
+        active.send(target, data, final_at=boundary, force=force, max_offset=max_offset, batches=batches)
+        finished = boundary is not None and active.row["offset"] >= boundary
+    ended = False
+    if end_child and active.started and (finished or (force and end_on_force)):
+        with active.record_refusal():
+            active.end(target)
+            active.save(ended=True)
+            ended = True
+    return finished, ended
+
+
+def _flush_end_pending(
+    meta_path: Path, meta: dict[str, Any], lead: Session, target: Destination
+) -> None:
+    """Send a deferred `done` end once batch 1 lands, or clear on permanent refusal."""
     from ge_cli import _workflow_state as state
     from ge_cli._workflow_batches import UploadFailed
 
-    row = lead.row
-    force = row.get("ending", False)
-    named = bool(state.run_name())
+    if not meta.get("end_pending"):
+        return
+    err = lead.row.get("last_error")
+    if lead.row["last_batch"] == 0:
+        if isinstance(err, dict) and err.get("status") in _PERMANENT_REFUSALS:
+            meta["end_pending"] = False
+            state.write_state(meta_path, meta)
+        return
+    try:
+        lead.end(target, whole_run=True)
+    except UploadFailed as exc:
+        lead.error(exc)
+        if exc.status not in _PERMANENT_REFUSALS:
+            raise
+    meta["end_pending"] = False
+    state.write_state(meta_path, meta)
+
+
+def _flush_prior_children(
+    meta_path: Path, meta: dict[str, Any], target: Destination, *, force: bool
+) -> None:
+    """Flush subagents that started in an earlier cut run into their own run."""
+    from ge_cli import _workflow_state as state
+    from ge_cli._workflow_batches import UploadFailed
+    from ge_cli_core.harbor.safe_read import ConfinedReadRefusedError
+
+    active_children: dict[str, dict[str, Any]] = meta.get("active_children", {})
+    if not active_children:
+        return
+    stopped, root, changed = meta.get("prior_stopped", {}), Path(meta["root"]), False
+    for name, info in list(active_children.items()):
+        if info.get("ended"):
+            continue
+        prior_run = _run_dict({"run": info["run"], "lane": meta.get("lane")})
+        logs = info.get("files") or []
+        *earlier, file = [root / rel for rel in logs] if logs else [Path(info["file"])]
+        child = _session(
+            target.cli,
+            root,
+            file,
+            target.project,
+            meta["workflow_id"],
+            prior_run,
+            name,
+            target.seat,
+        )
+        child.earlier = tuple(earlier)
+        try:
+            data = child.read()
+        except (FileNotFoundError, ConfinedReadRefusedError, NotADirectoryError):
+            continue
+        if name in stopped and stopped[name] is None:
+            stopped[name], changed = child.row["offset"] + len(data), True
+        try:
+            finished, ended = _send_one(
+                child,
+                replace(target, run=prior_run),
+                data,
+                boundary=stopped.get(name),
+                force=force,
+                end_child=True,
+            )
+        except UploadFailed:
+            break
+        if ended:
+            info["ended"] = True
+        if finished or ended:
+            stopped.pop(name, None)
+            changed = True
+    if changed:
+        state.write_state(meta_path, meta)
+
+
+def _flush(
+    meta_path: Path,
+    meta: dict[str, Any],
+    lead: Session,
+    target: Destination,
+    *,
+    batches: list[list[str]],
+    max_offset: int | None = None,
+) -> list[tuple[Session, bytes]] | None:
+    """Flush one run's lead and subagent group; return the group on success."""
+    from ge_cli import _workflow_state as state
+    from ge_cli._workflow_batches import UploadFailed
+
+    row, named = lead.row, bool(meta.get("named"))
+    ending = bool(row.get("ending"))
 
     def load_session(root: Path, file: Path, name: str) -> Session:
         """Load a sibling session under this workflow, run and CLI."""
@@ -91,61 +244,169 @@ def _flush(lead: Session, target: Destination, batches: list[list[str]]) -> None
             target.seat,
         )
 
-    group = _parents_first(target.cli.read_group(lead, target, load_session))
-    rows = {active.row["session"]: active.row for active, _ in group}
-    stopped = dict(row["stopped"])
-    # Snapshot after the wait. Later hooks can complete this turn or start another.
+    if max_offset is not None:
+        row["_cut_limit"] = max_offset
+    try:
+        group = target.cli.read_group(lead, target, load_session)
+    finally:
+        row.pop("_cut_limit", None)
+
+    stopped = dict(row.get("stopped", {}))
     for active, data in group:
         name = active.row["session"]
-        if name in stopped and stopped[name] is None:
+        if (
+            (max_offset is None or active is not lead)
+            and name in stopped
+            and stopped[name] is None
+        ):
             stopped[name] = active.row["offset"] + len(data)
-    if stopped != row["stopped"]:
+    if stopped != row.get("stopped", {}):
         lead.save(stopped=stopped.copy())
     try:
         for active, data in group:
             name = active.row["session"]
-            boundary = stopped.get(name)
-            finished = False
-            with active.record_refusal():
-                data = active.reset_history(target, data)
-                parent = active.row.get("parent_session")
-                turns = (rows.get(parent, {}).get("carried") or {}).get("turns")
-                if turns is None and parent and target.periods.boundaries:
-                    # No hook named its log, or its first batch was refused.
-                    turns = []
-                active.parent_turns = turns
-                if target.cli.prepare_read is not None:
-                    data = target.cli.prepare_read(lead, active, target, data)
-                active.send(
-                    target, data, final_at=boundary, force=force, batches=batches
-                )
-                finished = boundary is not None and active.row["offset"] >= boundary
-            if (
-                active is not lead
-                and active.started
-                and (finished or (force and named))
-            ):
-                with active.record_refusal():
-                    active.end(target)
+            if target.cli.prepare_read is not None:
+                data = target.cli.prepare_read(lead, active, target, data)
+            cut_lead = max_offset is not None and active is lead
+            finished, _ = _send_one(
+                active,
+                target,
+                data,
+                boundary=None if cut_lead else stopped.get(name),
+                force=True if cut_lead else ending,
+                batches=batches,
+                end_child=active is not lead,
+                end_on_force=named,
+                max_offset=max_offset if cut_lead else None,
+            )
             if finished:
-                stopped.pop(name)
-        if force and (lead.started or (not named and any(s.started for s, _ in group))):
+                stopped.pop(name, None)
+        _flush_end_pending(meta_path, meta, lead, target)
+        if (
+            max_offset is None
+            and ending
+            and not meta.get("done")
+            and (lead.started or (not named and any(s.started for s, _ in group)))
+        ):
             with lead.record_refusal():
                 lead.end(target, whole_run=not named)
                 lead.save(ended=True, ending=False)
-        elif force and target.cli.on_ended is not None:
+                if not named:
+                    meta["ended"] = True
+                    state.write_state(meta_path, meta)
+        elif max_offset is None and ending and target.cli.on_ended is not None:
             target.cli.on_ended(lead)
     except UploadFailed:
-        return
-    if force or stopped != row["stopped"]:
-        lead.save(ending=False, stopped=stopped)
+        return None
+    if (max_offset is None and ending) or stopped != row.get("stopped", {}):
+        lead.save(ending=False if max_offset is None else ending, stopped=stopped)
+    return group
+
+
+def _cut_and_flush(
+    meta_path: Path, meta: dict[str, Any], lead: Session, target: Destination, batches: list[list[str]]
+) -> None:
+    """Flush prior children, cut at the next prompt after `done`, then flush."""
+    from ge_cli import _workflow_state as state
+    from ge_cli._workflow_cli import find_next_prompt
+    from ge_cli_core.harbor.safe_read import ConfinedReadRefusedError
+
+    _flush_prior_children(meta_path, meta, target, force=bool(lead.row.get("ending")))
+    done_at = meta.get("done_at")
+    if (
+        meta.get("done")
+        and isinstance(done_at, (int, float))
+        and not meta.get("named")
+        and (
+            float(meta.get("last_prompt_at") or 0.0) >= float(done_at)
+            or not target.cli.new_work_events
+        )
+    ):
+        if logs := meta.get("files", {}).get(lead.row["session"]):
+            *earlier, current = (lead.root / rel for rel in logs)
+            lead.file, lead.earlier = current, tuple(earlier)
+        try:
+            lead_data = lead.read()
+        except (FileNotFoundError, ConfinedReadRefusedError, NotADirectoryError):
+            lead_data = b""
+        rel_split = find_next_prompt(target.cli, lead_data, float(done_at))
+        if rel_split is not None:
+            split_at = lead.row["offset"] + rel_split
+            group = _flush(meta_path, meta, lead, target, batches=batches, max_offset=split_at)
+            if group is None:
+                return
+            err = lead.row.get("last_error")
+            perm_zero = (
+                lead.row["last_batch"] == 0
+                and isinstance(err, dict)
+                and err.get("status") in _PERMANENT_REFUSALS
+            )
+            if not perm_zero and (
+                lead.row["offset"] < split_at or lead.row.get("pending")
+            ):
+                return
+            active_children: dict[str, dict[str, Any]] = meta.setdefault(
+                "active_children", {}
+            )
+            lead_files = meta.get("files", {})
+            for active, _ in group:
+                if active is not lead:
+                    cname = active.row["session"]
+                    active_children.setdefault(
+                        cname,
+                        {
+                            "run": meta["run"],
+                            "file": str(active.file),
+                            "files": list(lead_files.get(cname, [])),
+                            "ended": bool(active.row.get("ended")),
+                        },
+                    )
+            lead_sid = meta["session"]
+            meta.update(
+                seq=int(meta.get("seq", 1)) + 1,
+                done=False,
+                done_at=None,
+                ended=False,
+                end_pending=False,
+            )
+            meta["run"] = f"{lead_sid}-{meta['seq']}"
+            new_lead = _session(
+                target.cli,
+                lead.root,
+                lead.file,
+                target.project,
+                meta["workflow_id"],
+                _run_dict(meta),
+                lead_sid,
+                target.seat,
+                start_offset=split_at,
+            )
+            new_lead.earlier = lead.earlier
+            new_lead.save(
+                files={lead_sid: list(lead_files[lead_sid])}
+                if lead_sid in lead_files
+                else {},
+                stopped={lead_sid: None}
+                if lead_sid in lead.row.get("stopped", {})
+                else {},
+                ending=bool(lead.row.get("ending")),
+                exclude_children=sorted(active_children),
+            )
+            state.write_state(meta_path, meta)
+            lead, target = new_lead, replace(target, run=_run_dict(meta))
+    _flush(meta_path, meta, lead, target, batches=batches)
 
 
 def _take_wakes(
-    folder: Path, lead: Session, adapter: WorkflowCli
+    folder: Path,
+    meta_path: Path,
+    meta: dict[str, Any],
+    lead: Session,
+    adapter: WorkflowCli,
 ) -> list[list[str]] | None:
-    """Coalesce the burst and save lifecycle changes before removing its wakes.
-    Return the calls of each finished reply, or None when nothing is to be sent."""
+    """Coalesce the burst and save lifecycle changes before removing its wakes."""
+    from ge_cli import _workflow_state as state
+
     wakes = sorted(folder.glob("*.wake"))
     if not wakes:
         return None
@@ -159,6 +420,8 @@ def _take_wakes(
     after_events = [json.loads(wake.read_text()) for wake in after]
     batches = [event["calls"] for event in after_events if event.get("calls")]
     stopped = lead.row.get("stopped", {}).copy()
+    active_children = meta.get("active_children", {})
+    prior_stopped = meta.setdefault("prior_stopped", {})
     send = False
     for wake in wakes:
         event = json.loads(wake.read_text())
@@ -166,14 +429,30 @@ def _take_wakes(
         kind = event["kind"]
         if adapter.note_wake is not None:
             adapter.note_wake(lead, event)
+        if event.get("file") and event["file"] != event.get("root"):
+            meta["file"] = event["file"]
         for name, file in event.get("files", {}).items():
-            files = lead.row.setdefault("files", {}).setdefault(name, [])
-            if file not in files:
-                files.append(file)
-        if (kind == "SessionStart" and event["resume"]) or (
-            kind == "UserPromptSubmit" and lead.row.get("ended")
+            mfiles = meta.setdefault("files", {}).setdefault(name, [])
+            if file not in mfiles:
+                mfiles.append(file)
+            if name in active_children:
+                pfiles = active_children[name].setdefault("files", [])
+                if file not in pfiles:
+                    pfiles.append(file)
+            else:
+                lfiles = lead.row.setdefault("files", {}).setdefault(name, [])
+                if file not in lfiles:
+                    lfiles.append(file)
+        if kind in adapter.new_work_events:
+            meta["last_prompt_at"] = max(
+                float(meta.get("last_prompt_at") or 0.0), float(event.get("at") or 0.0)
+            )
+        if not meta.get("done") and (
+            (kind == "SessionStart" and event["resume"])
+            or (kind == "UserPromptSubmit" and lead.row.get("ended"))
         ):
             lead.row.update(reopen=True, ending=False, ended=False)
+            meta["ended"] = False
         elif kind == "SessionEnd":
             lead.row["ending"] = True
         elif kind == "Stop":
@@ -185,7 +464,13 @@ def _take_wakes(
         for wake, event in zip(after, after_events, strict=True):
             if wake not in seen:
                 adapter.peek_wake(lead, event)
-    lead.save(stopped=stopped)
+            if event["agent"] in active_children:
+                if not active_children[event["agent"]].get("ended"):
+                    prior_stopped[event["agent"]] = None
+            else:
+                stopped[event["agent"]] = None
+    lead.save(stopped=stopped, exclude_children=sorted(active_children))
+    state.write_state(meta_path, meta)
     for wake in wakes:
         wake.unlink()
     return batches if send else None
@@ -193,9 +478,12 @@ def _take_wakes(
 
 def _enqueue(
     adapter: WorkflowCli,
-    lead: Session,
-    wake_payload: dict[str, Any],
-    run: dict[str, str],
+    meta_path: Path,
+    accepted: AcceptedHook,
+    project: Path,
+    workflow: str,
+    lane: str,
+    named_run: str,
     *,
     local: bool,
     wait: bool = False,
@@ -208,9 +496,18 @@ def _enqueue(
     from ge_cli import _workflow_state as state
     from ge_cli._workflow_batches import Destination, UploadFailed
 
-    folder = lead.path.with_suffix("")
+    folder = state.lead_folder(meta_path)
     wake = folder / f"{time.time_ns()}-{uuid4()}.wake"
-    state.write_state(wake, {**wake_payload, "local": local})
+    state.write_state(
+        wake,
+        {
+            **accepted.wake,
+            "local": local,
+            "at": time.time(),
+            "file": str(accepted.file),
+            "root": str(accepted.root),
+        },
+    )
     with (folder / "send").open("a") as sender:
         if wait:
             fcntl.flock(sender, fcntl.LOCK_EX)
@@ -225,20 +522,25 @@ def _enqueue(
         project = Path.cwd() if project_cwd is None else project_cwd
         settings = state.Settings.read(adapter)
         connection = state.connection(project, settings)
-        resolved, workflow = connection.project, connection.workflow
-        if workflow != lead.row["workflow_id"]:
+        resolved, current_workflow = connection.project, connection.workflow
+        if current_workflow != workflow:
             return
+        meta = _load_meta(
+            meta_path, adapter, accepted, resolved, workflow, lane, named_run
+        )
+        run = _run_dict(meta)
+        lead_file = Path(meta["file"])
         lead = _session(
             adapter,
-            lead.root,
-            lead.file,
+            accepted.root,
+            lead_file,
             resolved,
             workflow,
             run,
-            lead.row["session"],
+            accepted.session_id,
             settings.seat,
         )
-        batches = _take_wakes(folder, lead, adapter)
+        batches = _take_wakes(folder, meta_path, meta, lead, adapter)
         if batches is None:
             return
         latest = state.Settings.read(adapter)
@@ -273,7 +575,7 @@ def _enqueue(
                 adapter,
                 settings.seat,
             )
-            _flush(lead, target, batches)
+            _cut_and_flush(meta_path, meta, lead, target, batches)
 
 
 def _build_scrubber(*keys: str) -> Any:
@@ -345,16 +647,19 @@ def upload(
         and adapter.record_off_hook is None
     ):
         return
-    run = {"run": state.run_name() or accepted.session_id}
-    if lane := state.lane_name():
-        run["lane"] = lane
+    lane = state.lane_name() or "default"
+    named_run = state.run_name()
+    meta_path = state.lead_path(
+        workflow, lane, adapter.name, accepted.session_id, named_run=named_run
+    )
+    meta = _load_meta(meta_path, adapter, accepted, project, workflow, lane, named_run)
     lead = _session(
         adapter,
         accepted.root,
-        accepted.file,
+        Path(meta["file"]),
         project,
         workflow,
-        run,
+        _run_dict(meta),
         accepted.session_id,
         settings.seat,
     )
@@ -378,9 +683,12 @@ def upload(
             return
     _enqueue(
         adapter,
-        lead,
-        accepted.wake,
-        run,
+        meta_path,
+        accepted,
+        project,
+        workflow,
+        lane,
+        named_run,
         local=off,
         wait=wait,
         project_cwd=project_cwd,

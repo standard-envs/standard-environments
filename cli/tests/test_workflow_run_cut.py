@@ -1,0 +1,1343 @@
+"""Run cutting via se workflow done, session selection, subagents, and recovery."""
+
+from __future__ import annotations
+
+import json
+import time
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+import httpx
+import pytest
+from typer.testing import CliRunner
+
+from ge_cli import _push
+from ge_cli import _workflow_state as state
+from ge_cli.main import app
+from ge_cli_core.claude_code_projection import SessionPiece, TracingPeriods
+from ge_cli_core.models.credential import PROVIDER_CREDENTIAL_ENV_NAMES
+
+WORKFLOW = "12345678-1234-4234-8234-123456789abc"
+KEY = "mapped-workflow-fixture-key"
+URL = "https://example.test/api"
+
+
+def _now_iso() -> str:
+    """Return the current UTC instant in ISO-8601 format, matching production logs."""
+    return datetime.now(UTC).isoformat()
+
+
+def _line(kind: str, content: Any, **extra: Any) -> str:
+    """Encode a Claude Code JSONL record with a real UTC timestamp."""
+    message = {"role": kind, "content": content}
+    for key in ("id", "model", "stop_reason", "usage"):
+        if key in extra:
+            message[key] = extra.pop(key)
+    timestamp = extra.pop("timestamp", _now_iso())
+    return (
+        json.dumps(
+            {
+                "type": kind,
+                "timestamp": timestamp,
+                "message": message,
+                "version": "2.1.354",
+                **extra,
+            }
+        )
+        + "\n"
+    )
+
+
+def _assistant(
+    msg_id: str,
+    content: list[dict[str, Any]],
+    *,
+    input_tokens: int = 5,
+    output_tokens: int = 3,
+    stop_reason: str = "end_turn",
+) -> str:
+    """Build a Claude assistant JSONL record with countable usage."""
+    return _line(
+        "assistant",
+        content,
+        id=msg_id,
+        model="claude-opus-5-6",
+        stop_reason=stop_reason,
+        usage={"input_tokens": input_tokens, "output_tokens": output_tokens},
+    )
+
+
+def _event(path: Path, name: str, **extra: Any) -> dict[str, Any]:
+    """Build a Claude Code hook payload."""
+    return dict(
+        session_id=path.stem,
+        transcript_path=str(path),
+        cwd=str(Path.cwd()),
+        hook_event_name=name,
+        **extra,
+    )
+
+
+def _codex_user(text: str, ts: str | None = None) -> str:
+    """Build a Codex user message JSONL record."""
+    return (
+        json.dumps(
+            {
+                "timestamp": ts or _now_iso(),
+                "type": "response_item",
+                "payload": {
+                    "type": "message",
+                    "role": "user",
+                    "content": [{"type": "input_text", "text": text}],
+                },
+            }
+        )
+        + "\n"
+    )
+
+
+def _codex_assistant(
+    text: str,
+    *,
+    input_tokens: int = 6,
+    output_tokens: int = 4,
+    ts: str | None = None,
+) -> str:
+    """Build a Codex assistant reply plus its closing token_count record."""
+    stamp = ts or _now_iso()
+    reply = {
+        "timestamp": stamp,
+        "type": "response_item",
+        "payload": {
+            "type": "message",
+            "role": "assistant",
+            "content": [{"type": "output_text", "text": text}],
+        },
+    }
+    usage = {
+        "timestamp": stamp,
+        "type": "event_msg",
+        "payload": {
+            "type": "token_count",
+            "info": {
+                "last_token_usage": {
+                    "input_tokens": input_tokens,
+                    "output_tokens": output_tokens,
+                }
+            },
+        },
+    }
+    return json.dumps(reply) + "\n" + json.dumps(usage) + "\n"
+
+
+def _codex_event(
+    path: Path, session_id: str, kind: str, **extra: Any
+) -> dict[str, Any]:
+    """Build a Codex hook payload."""
+    return dict(
+        session_id=session_id,
+        transcript_path=str(path),
+        cwd=str(Path.cwd()),
+        hook_event_name=kind,
+        **extra,
+    )
+
+
+class _FakePlatform:
+    """Minimal in-memory platform matching contract sections 4 and 5."""
+
+    def __init__(self) -> None:
+        self.batches: list[dict[str, Any]] = []
+        self.ends: list[dict[str, Any]] = []
+        self.runs: dict[tuple[str, str], dict[str, Any]] = {}
+        self.sessions: dict[tuple[str, str, str, str], tuple[int, int]] = {}
+        self.next_batch_status: list[int | Exception] = []
+        self.next_end_status: list[int] = []
+
+    def handle(self, request: httpx.Request) -> httpx.Response:
+        """Serve POST /batches and POST /end."""
+        body = json.loads(request.content)
+        lane = body.get("lane", "default")
+        run = body["run"]
+        if request.url.path.endswith("/end"):
+            self.ends.append(body)
+            if self.next_end_status:
+                code = self.next_end_status.pop(0)
+                if code != 200:
+                    return httpx.Response(code, json={"detail": "refused"})
+            key = (lane, run)
+            if key not in self.runs:
+                return httpx.Response(404, json={"detail": "not found"})
+            if "session" not in body:
+                self.runs[key]["ended"] = True
+            return httpx.Response(
+                200,
+                json={
+                    "run_id": self.runs[key]["id"],
+                    "ended_at": "2026-12-22T14:00:00Z",
+                },
+            )
+
+        self.batches.append(body)
+        if self.next_batch_status:
+            outcome = self.next_batch_status.pop(0)
+            if isinstance(outcome, Exception):
+                raise outcome
+            if outcome != 200:
+                return httpx.Response(outcome, json={"detail": "refused"})
+
+        skey = (lane, run, body["cli"], body["session"])
+        last_batch, last_step = self.sessions.get(skey, (0, 0))
+        if body["batch"] <= last_batch:
+            return httpx.Response(
+                200,
+                json={
+                    "run_id": self.runs[(lane, run)]["id"],
+                    "session_id": str(uuid4()),
+                    "stored": False,
+                    "last_batch": last_batch,
+                    "last_step_id": last_step,
+                },
+            )
+        if body["batch"] != last_batch + 1:
+            return httpx.Response(
+                409,
+                json={
+                    "detail": {
+                        "code": "batch_gap",
+                        "message": "gap",
+                        "last_batch": last_batch,
+                        "last_step_id": last_step,
+                    }
+                },
+            )
+        steps = body["steps"]
+        if steps and steps[0]["step_id"] != last_step + 1:
+            return httpx.Response(
+                409,
+                json={
+                    "detail": {
+                        "code": "step_gap",
+                        "message": "gap",
+                        "last_batch": last_batch,
+                        "last_step_id": last_step,
+                    }
+                },
+            )
+        rkey = (lane, run)
+        if rkey not in self.runs:
+            self.runs[rkey] = {"id": str(uuid4()), "ended": False}
+        if body.get("reopen"):
+            self.runs[rkey]["ended"] = False
+        new_step = steps[-1]["step_id"] if steps else last_step
+        self.sessions[skey] = (body["batch"], new_step)
+        return httpx.Response(
+            200,
+            json={
+                "run_id": self.runs[rkey]["id"],
+                "session_id": str(uuid4()),
+                "stored": True,
+                "last_batch": body["batch"],
+                "last_step_id": new_step,
+            },
+        )
+
+
+@pytest.fixture
+def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, _FakePlatform]:
+    """Connect an isolated project wired to an in-memory platform."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("SE_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setenv("SE_WORKFLOW_ID", WORKFLOW)
+    for name in (
+        *PROVIDER_CREDENTIAL_ENV_NAMES,
+        "CLAUDE_CONFIG_DIR",
+        "CODEX_HOME",
+        "CLAUDE_CODE_SESSION_ID",
+        "CODEX_THREAD_ID",
+        "SE_WORKFLOW_RUN",
+        "SE_WORKFLOW_LANE",
+        "SE_WORKFLOW_SEAT",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    _push.save_login(_push.Login(url=URL, key="login-key-never-sent"))
+    key = state.key_path(WORKFLOW)
+    key.parent.mkdir(parents=True)
+    key.write_text(KEY)
+    monkeypatch.setattr(time, "sleep", lambda _seconds: None)
+    platform = _FakePlatform()
+    monkeypatch.setattr(
+        _push,
+        "client",
+        lambda: httpx.Client(transport=httpx.MockTransport(platform.handle)),
+    )
+    return tmp_path, platform
+
+
+def _claude_log(root: Path, session_id: str | None = None) -> Path:
+    """Create a Claude Code lead transcript path inside the isolated HOME."""
+    sid = session_id or str(uuid4())
+    path = root / ".claude" / "projects" / "-project" / f"{sid}.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def _codex_log(root: Path, session_id: str | None = None) -> tuple[Path, str]:
+    """Create a Codex lead transcript path inside the isolated HOME."""
+    sid = session_id or str(uuid4())
+    path = (
+        root
+        / ".codex"
+        / "sessions"
+        / "2026"
+        / "12"
+        / "22"
+        / f"rollout-2026-12-22T01-00-00-{sid}.jsonl"
+    )
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path, sid
+
+
+def test_done_cuts_run_and_next_prompt_starts_fresh_run(
+    env: tuple[Path, _FakePlatform], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two jobs in one Claude session separated by done produce two distinct runs."""
+    from ge_cli._workflow_upload import upload
+
+    root, platform = env
+    path = _claude_log(root)
+    runner = CliRunner()
+
+    # Job 1 starts and calls `se workflow done`.
+    path.write_text(
+        _line("user", "job one")
+        + _assistant(
+            "m1",
+            [
+                {
+                    "type": "tool_use",
+                    "id": "c1",
+                    "name": "Bash",
+                    "input": {"cmd": "done"},
+                }
+            ],
+            input_tokens=10,
+            output_tokens=5,
+            stop_reason="tool_use",
+        )
+    )
+    upload(_event(path, "UserPromptSubmit", prompt="job one"))
+
+    # Agent calls `se workflow done` inside the tool call.
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", path.stem)
+    result = runner.invoke(app, ["workflow", "done"])
+    assert result.exit_code == 0, result.output
+    assert platform.runs[("default", path.stem)]["ended"] is True
+
+    # Rest of Job 1's turn lands after done (tool result + closing message).
+    with path.open("a") as handle:
+        handle.write(
+            _line(
+                "user",
+                [{"type": "tool_result", "tool_use_id": "c1", "content": "Ended"}],
+            )
+            + _assistant(
+                "m2",
+                [{"type": "text", "text": "Job one finished."}],
+                input_tokens=4,
+                output_tokens=2,
+            )
+        )
+    upload(_event(path, "PostToolUse"))
+    upload(_event(path, "Stop"))
+
+    # Run 1 received the closing turn as late batches and stayed ended.
+    run1_batches = [b for b in platform.batches if b["run"] == path.stem]
+    assert run1_batches
+    assert all(not b["reopen"] for b in run1_batches)
+    assert platform.runs[("default", path.stem)]["ended"] is True
+    run1_messages = [s["message"] for b in run1_batches for s in b["steps"]]
+    assert "job one" in run1_messages
+    assert "Job one finished." in run1_messages
+
+    # Job 2 starts on the next UserPromptSubmit.
+    with path.open("a") as handle:
+        handle.write(
+            _line("user", "job two")
+            + _assistant(
+                "m3",
+                [{"type": "text", "text": "Job two answer."}],
+                input_tokens=7,
+                output_tokens=3,
+            )
+        )
+    upload(_event(path, "UserPromptSubmit", prompt="job two"))
+    upload(_event(path, "Stop"))
+
+    run2_names = {b["run"] for b in platform.batches if b["run"] != path.stem}
+    assert len(run2_names) == 1
+    run2 = next(iter(run2_names))
+    run2_batches = [b for b in platform.batches if b["run"] == run2]
+    assert run2_batches[0]["batch"] == 1
+    run2_steps = [s for b in run2_batches for s in b["steps"]]
+    assert [s["step_id"] for s in run2_steps] == [1, 2]
+    assert run2_steps[0]["message"] == "job two"
+    assert run2_steps[1]["message"] == "Job two answer."
+    # Tokens start from 0 for Run 2 (only Job 2's 7+3 = 10, nothing from Run 1).
+    assert run2_batches[-1]["total_tokens"] == 10
+
+    # Second `done` ends Run 2, not Run 1.
+    result2 = runner.invoke(app, ["workflow", "done"])
+    assert result2.exit_code == 0, result2.output
+    assert platform.ends[-1]["run"] == run2
+    assert platform.runs[("default", run2)]["ended"] is True
+
+
+def test_codex_done_cuts_run_and_next_prompt_starts_fresh_run(
+    env: tuple[Path, _FakePlatform], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Codex uses CODEX_THREAD_ID for done and cuts cleanly on the next prompt."""
+    from ge_cli._workflow_upload import upload
+
+    root, platform = env
+    path, sid = _codex_log(root)
+    runner = CliRunner()
+
+    path.write_text(_codex_user("first codex job") + _codex_assistant("done call"))
+    upload(_codex_event(path, sid, "Stop"), cli="codex")
+
+    monkeypatch.setenv("CODEX_THREAD_ID", sid)
+    result = runner.invoke(app, ["workflow", "done"])
+    assert result.exit_code == 0, result.output
+    assert platform.ends[-1]["run"] == sid
+
+    with path.open("a") as handle:
+        handle.write(
+            _codex_user("second codex job")
+            + _codex_assistant("second reply", input_tokens=11, output_tokens=4)
+        )
+    upload(
+        _codex_event(path, sid, "UserPromptSubmit", prompt="second codex job"),
+        cli="codex",
+    )
+    upload(_codex_event(path, sid, "Stop"), cli="codex")
+
+    run2_batches = [b for b in platform.batches if b["run"] != sid]
+    assert run2_batches
+    assert run2_batches[0]["batch"] == 1
+    steps = [s for b in run2_batches for s in b["steps"]]
+    assert [s["step_id"] for s in steps] == [1, 2]
+    assert steps[0]["message"] == "second codex job"
+    assert run2_batches[-1]["total_tokens"] == 15
+
+
+def test_done_and_next_prompt_in_one_burst(
+    env: tuple[Path, _FakePlatform], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Closing turn and next prompt arriving in one coalesced burst split cleanly."""
+    from ge_cli._workflow_upload import upload
+
+    root, platform = env
+    path = _claude_log(root)
+    runner = CliRunner()
+
+    path.write_text(
+        _line("user", "job one")
+        + _assistant(
+            "m1",
+            [
+                {
+                    "type": "tool_use",
+                    "id": "c1",
+                    "name": "Bash",
+                    "input": {"cmd": "done"},
+                }
+            ],
+            stop_reason="tool_use",
+        )
+    )
+    upload(_event(path, "UserPromptSubmit", prompt="job one"))
+
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", path.stem)
+    assert runner.invoke(app, ["workflow", "done"]).exit_code == 0
+
+    # Append closing turn AND Job 2 before any hook runs (single burst).
+    with path.open("a") as handle:
+        handle.write(
+            _line(
+                "user",
+                [{"type": "tool_result", "tool_use_id": "c1", "content": "Ended"}],
+            )
+            + _assistant("m2", [{"type": "text", "text": "Closing note."}])
+            + _line("user", "burst job two")
+            + _assistant("m3", [{"type": "text", "text": "Burst answer."}])
+        )
+    upload(_event(path, "UserPromptSubmit", prompt="burst job two"))
+    upload(_event(path, "Stop"))
+
+    run1_msgs = [
+        s["message"]
+        for b in platform.batches
+        if b["run"] == path.stem
+        for s in b["steps"]
+    ]
+    run2_batches = [b for b in platform.batches if b["run"] != path.stem]
+    run2_msgs = [s["message"] for b in run2_batches for s in b["steps"]]
+    assert "Closing note." in run1_msgs
+    assert "burst job two" not in run1_msgs
+    assert run2_batches[0]["batch"] == 1
+    assert [s["step_id"] for b in run2_batches for s in b["steps"]] == [1, 2]
+    assert run2_msgs == ["burst job two", "Burst answer."]
+
+
+def test_non_prompt_user_records_between_done_and_next_prompt_do_not_cut(
+    env: tuple[Path, _FakePlatform], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Meta, compaction, command output, task notice, and tool_result do not cut."""
+    from ge_cli._workflow_upload import upload
+
+    root, platform = env
+    path = _claude_log(root)
+    runner = CliRunner()
+
+    path.write_text(
+        _line("user", "job one")
+        + _assistant(
+            "m1",
+            [
+                {
+                    "type": "tool_use",
+                    "id": "c1",
+                    "name": "Bash",
+                    "input": {"cmd": "done"},
+                }
+            ],
+            stop_reason="tool_use",
+        )
+    )
+    upload(_event(path, "UserPromptSubmit", prompt="job one"))
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", path.stem)
+    assert runner.invoke(app, ["workflow", "done"]).exit_code == 0
+
+    # Tool result, meta record, compaction summary, command output, task notification.
+    with path.open("a") as handle:
+        handle.write(
+            _line(
+                "user",
+                [{"type": "tool_result", "tool_use_id": "c1", "content": "Ended"}],
+            )
+            + _line("user", "meta note", isMeta=True)
+            + _line("user", "compaction summary", isCompactSummary=True)
+            + _line("user", "<local-command-stdout>ok</local-command-stdout>")
+            + _line("user", "<task-notification>subagent done</task-notification>")
+            + _assistant("m2", [{"type": "text", "text": "All done."}])
+        )
+    upload(_event(path, "PostToolUse"))
+    upload(_event(path, "Stop"))
+
+    # Still only Run 1; none of those records started a second run.
+    assert {b["run"] for b in platform.batches} == {path.stem}
+
+    # Now a real prompt arrives with UserPromptSubmit -> cuts cleanly here.
+    with path.open("a") as handle:
+        handle.write(
+            _line("user", "real job two")
+            + _assistant("m3", [{"type": "text", "text": "Fresh answer."}])
+        )
+    upload(_event(path, "UserPromptSubmit", prompt="real job two"))
+    upload(_event(path, "Stop"))
+
+    run2_batches = [b for b in platform.batches if b["run"] != path.stem]
+    assert run2_batches
+    run2_steps = [s for b in run2_batches for s in b["steps"]]
+    assert [s["step_id"] for s in run2_steps] == [1, 2]
+    assert run2_steps[0]["message"] == "real job two"
+    assert run2_steps[1]["message"] == "Fresh answer."
+
+
+def test_prompt_typed_during_closing_turn_neither_loses_nor_doubles_steps(
+    env: tuple[Path, _FakePlatform], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Prompt typed while Run 1's closing turn still writes keeps both turns intact."""
+    from ge_cli._workflow_upload import upload
+
+    root, platform = env
+    path = _claude_log(root)
+    runner = CliRunner()
+
+    path.write_text(
+        _line("user", "job one")
+        + _assistant(
+            "m1",
+            [
+                {
+                    "type": "tool_use",
+                    "id": "c1",
+                    "name": "Bash",
+                    "input": {"cmd": "done"},
+                }
+            ],
+            stop_reason="tool_use",
+        )
+    )
+    upload(_event(path, "UserPromptSubmit", prompt="job one"))
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", path.stem)
+    assert runner.invoke(app, ["workflow", "done"]).exit_code == 0
+
+    # Tool result lands, user types Prompt 2 BEFORE the closing assistant message lands.
+    with path.open("a") as handle:
+        handle.write(
+            _line(
+                "user",
+                [{"type": "tool_result", "tool_use_id": "c1", "content": "Ended"}],
+            )
+        )
+    upload(_event(path, "UserPromptSubmit", prompt="early job two"))
+
+    # Closing assistant reply lands next, followed by Stop.
+    with path.open("a") as handle:
+        handle.write(
+            _assistant("m2", [{"type": "text", "text": "Closing turn reply."}])
+        )
+    upload(_event(path, "Stop"))
+
+    # Closing turn must land in Run 1, never in Run 2.
+    assert {b["run"] for b in platform.batches} == {path.stem}
+    run1_msgs = [s["message"] for b in platform.batches for s in b["steps"]]
+    assert "Closing turn reply." in run1_msgs
+
+    # Now Prompt 2 and its reply are written to the transcript -> cut happens here.
+    with path.open("a") as handle:
+        handle.write(
+            _line("user", "early job two")
+            + _assistant("m3", [{"type": "text", "text": "Second job reply."}])
+        )
+    upload(_event(path, "Stop"))
+
+    run2_batches = [b for b in platform.batches if b["run"] != path.stem]
+    assert run2_batches
+    run2_msgs = [s["message"] for b in run2_batches for s in b["steps"]]
+    assert run2_msgs == ["early job two", "Second job reply."]
+    # No step lost or doubled across both runs.
+    all_msgs = [s["message"] for b in platform.batches for s in b["steps"]]
+    assert all_msgs.count("Closing turn reply.") == 1
+    assert all_msgs.count("early job two") == 1
+    assert all_msgs.count("Second job reply.") == 1
+
+
+def test_two_terminals_done_selection_and_ambiguous_listing(
+    env: tuple[Path, _FakePlatform], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Session env ends its run; plain terminal ends 1 open or refuses >1 and lists."""
+    from ge_cli._workflow_upload import upload
+
+    root, platform = env
+    p1 = _claude_log(root, "session-one")
+    p2 = _claude_log(root, "session-two")
+    runner = CliRunner()
+
+    p1.write_text(
+        _line("user", "t1") + _assistant("m1", [{"type": "text", "text": "r1"}])
+    )
+    p2.write_text(
+        _line("user", "t2") + _assistant("m2", [{"type": "text", "text": "r2"}])
+    )
+    upload(_event(p1, "Stop"))
+    upload(_event(p2, "Stop"))
+
+    # Plain terminal with 2 open runs refuses, ends none, and lists both.
+    res_ambig = runner.invoke(app, ["workflow", "done"])
+    assert res_ambig.exit_code == 1
+    assert "session-one" in res_ambig.output
+    assert "session-two" in res_ambig.output
+    assert platform.ends == []
+
+    # Terminal 1 with CLAUDE_CODE_SESSION_ID ends only session-one.
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "session-one")
+    res1 = runner.invoke(app, ["workflow", "done"])
+    assert res1.exit_code == 0, res1.output
+    assert [e["run"] for e in platform.ends] == ["session-one"]
+
+    # Now only session-two is open: a plain terminal ends it cleanly.
+    monkeypatch.delenv("CLAUDE_CODE_SESSION_ID")
+    res2 = runner.invoke(app, ["workflow", "done"])
+    assert res2.exit_code == 0, res2.output
+    assert [e["run"] for e in platform.ends] == ["session-one", "session-two"]
+
+
+def test_subagent_across_cut_stays_with_run1_and_new_subagent_joins_run2(
+    env: tuple[Path, _FakePlatform], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A subagent still working at the cut stays in Run 1; a new one joins Run 2."""
+    from ge_cli._workflow_upload import upload
+
+    root, platform = env
+    path = _claude_log(root)
+    sub_dir = path.with_suffix("") / "subagents"
+    sub_dir.mkdir(parents=True)
+    runner = CliRunner()
+
+    # Run 1 spawns subagent a1 and calls done while a1 is still working.
+    path.write_text(
+        _line("user", "job one")
+        + _assistant(
+            "m1",
+            [
+                {"type": "tool_use", "id": "spawn-1", "name": "Agent", "input": {}},
+                {"type": "tool_use", "id": "c-done", "name": "Bash", "input": {}},
+            ],
+            stop_reason="tool_use",
+        )
+    )
+    a1 = sub_dir / "agent-a1.jsonl"
+    (sub_dir / "agent-a1.meta.json").write_text(json.dumps({"toolUseId": "spawn-1"}))
+    a1.write_text(
+        _line("user", "sub1 start")
+        + _assistant("sa1", [{"type": "text", "text": "sub1 part1"}])
+    )
+    upload(_event(path, "UserPromptSubmit", prompt="job one"))
+
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", path.stem)
+    assert runner.invoke(app, ["workflow", "done"]).exit_code == 0
+
+    # Job 2 starts and spawns a2 while a1 appends its final turn and stops.
+    with path.open("a") as handle:
+        handle.write(
+            _line(
+                "user",
+                [
+                    {"type": "tool_result", "tool_use_id": "spawn-1", "content": "ok"},
+                    {
+                        "type": "tool_result",
+                        "tool_use_id": "c-done",
+                        "content": "Ended",
+                    },
+                ],
+            )
+            + _assistant("m2", [{"type": "text", "text": "done 1"}])
+            + _line("user", "job two")
+            + _assistant(
+                "m3",
+                [{"type": "tool_use", "id": "spawn-2", "name": "Agent", "input": {}}],
+                stop_reason="tool_use",
+            )
+        )
+    with a1.open("a") as handle:
+        handle.write(_assistant("sa2", [{"type": "text", "text": "sub1 final"}]))
+    a2 = sub_dir / "agent-a2.jsonl"
+    (sub_dir / "agent-a2.meta.json").write_text(json.dumps({"toolUseId": "spawn-2"}))
+    a2.write_text(
+        _line("user", "sub2 start")
+        + _assistant("sb1", [{"type": "text", "text": "sub2 reply"}])
+    )
+
+    upload(_event(path, "UserPromptSubmit", prompt="job two"))
+    upload(_event(path, "SubagentStop", agent_id="a1"))
+    upload(_event(path, "SubagentStop", agent_id="a2"))
+    upload(_event(path, "Stop"))
+
+    a1_batches = [b for b in platform.batches if b["session"] == "a1"]
+    a2_batches = [b for b in platform.batches if b["session"] == "a2"]
+    assert a1_batches and all(b["run"] == path.stem for b in a1_batches)
+    assert "sub1 final" in [s["message"] for b in a1_batches for s in b["steps"]]
+    assert a2_batches and all(b["run"] != path.stem for b in a2_batches)
+    assert a2_batches[0]["batch"] == 1
+    assert [s["step_id"] for b in a2_batches for s in b["steps"]] == [1, 2]
+    assert any(
+        e.get("session") == "a1" and e["run"] == path.stem for e in platform.ends
+    )
+
+
+def test_resume_after_plain_close_reopens_but_after_done_stays_closed(
+    env: tuple[Path, _FakePlatform], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Plain SessionEnd reopens on resume; done stays closed and next prompt cuts."""
+    from ge_cli._workflow_upload import upload
+
+    root, platform = env
+    path = _claude_log(root)
+    runner = CliRunner()
+
+    path.write_text(
+        _line("user", "part one") + _assistant("m1", [{"type": "text", "text": "r1"}])
+    )
+    upload(_event(path, "SessionEnd"))
+    assert platform.runs[("default", path.stem)]["ended"] is True
+
+    # Resume after plain close reopens Run 1.
+    with path.open("a") as handle:
+        handle.write(
+            _line("user", "part two")
+            + _assistant("m2", [{"type": "text", "text": "r2"}])
+        )
+    upload(_event(path, "SessionStart", source="resume"))
+    upload(_event(path, "Stop"))
+    assert platform.runs[("default", path.stem)]["ended"] is False
+
+    # Now cut with done, then close and resume.
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", path.stem)
+    assert runner.invoke(app, ["workflow", "done"]).exit_code == 0
+    upload(_event(path, "SessionEnd"))
+    upload(_event(path, "SessionStart", source="resume"))
+    assert platform.runs[("default", path.stem)]["ended"] is True
+    assert all(
+        not b["reopen"]
+        for b in platform.batches[platform.batches.index(platform.batches[-1]) :]
+    )
+
+    # Next prompt after resumed done session starts Run 2.
+    with path.open("a") as handle:
+        handle.write(
+            _line("user", "after resume")
+            + _assistant("m3", [{"type": "text", "text": "r3"}])
+        )
+    upload(_event(path, "UserPromptSubmit", prompt="after resume"))
+    upload(_event(path, "Stop"))
+    assert platform.runs[("default", path.stem)]["ended"] is True
+    run2_batches = [b for b in platform.batches if b["run"] != path.stem]
+    assert run2_batches and run2_batches[0]["batch"] == 1
+    assert [s["message"] for b in run2_batches for s in b["steps"]] == [
+        "after resume",
+        "r3",
+    ]
+
+
+def test_lost_reply_at_cut_and_start_offset_rewind(
+    env: tuple[Path, _FakePlatform], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Lost reply right before or after the cut recovers without replaying Run 1."""
+    from ge_cli._workflow_upload import upload
+
+    root, platform = env
+    path = _claude_log(root)
+    runner = CliRunner()
+
+    path.write_text(
+        _line("user", "job one") + _assistant("m1", [{"type": "text", "text": "r1"}])
+    )
+    upload(_event(path, "Stop"))
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", path.stem)
+    assert runner.invoke(app, ["workflow", "done"]).exit_code == 0
+
+    with path.open("a") as handle:
+        handle.write(
+            _line("user", "job two")
+            + _assistant("m2", [{"type": "text", "text": "r2"}])
+        )
+    # First batch of Run 2 loses its reply (network drop).
+    platform.next_batch_status.append(httpx.ConnectError("dropped"))
+    upload(_event(path, "UserPromptSubmit", prompt="job two"))
+
+    # Next hook retries Run 2 batch 1 cleanly from start_offset, with zero Run 1 steps.
+    upload(_event(path, "Stop"))
+    run2_batches = [b for b in platform.batches if b["run"] != path.stem]
+    assert run2_batches
+    assert run2_batches[0]["batch"] == 1
+    run2_ok = [b for b in run2_batches[1:]]
+    steps = [s for b in run2_ok for s in b["steps"]]
+    assert [s["step_id"] for s in steps] == [1, 2]
+    assert [s["message"] for s in steps] == ["job two", "r2"]
+
+
+def test_end_pending_flushes_after_404_and_clears_on_permanent_refusal(
+    env: tuple[Path, _FakePlatform], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """done before batch 1 ends once batch 1 lands, and stops on a 422 refusal."""
+    from ge_cli._workflow_upload import upload
+
+    root, platform = env
+    runner = CliRunner()
+
+    # Case 1: done runs while batch 1 has not reached the server yet (404).
+    p1 = _claude_log(root, "fast-session")
+    p1.write_text(
+        _line("user", "fast") + _assistant("m1", [{"type": "text", "text": "ok"}])
+    )
+    platform.next_batch_status.append(httpx.ConnectError("offline"))
+    upload(_event(p1, "UserPromptSubmit", prompt="fast"))
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "fast-session")
+    res = runner.invoke(app, ["workflow", "done"])
+    assert res.exit_code == 0, res.output
+    # Next hook uploads batch 1 and then flushes the pending /end.
+    upload(_event(p1, "Stop"))
+    assert platform.runs[("default", "fast-session")]["ended"] is True
+
+    # Case 2: batch 1 is permanently refused (422) -> end_pending clears, no loop.
+    p2 = _claude_log(root, "refused-session")
+    p2.write_text(
+        _line("user", "bad") + _assistant("m2", [{"type": "text", "text": "no"}])
+    )
+    platform.next_batch_status.append(httpx.ConnectError("offline"))
+    upload(_event(p2, "UserPromptSubmit", prompt="bad"))
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", "refused-session")
+    assert runner.invoke(app, ["workflow", "done"]).exit_code == 0
+
+    platform.next_batch_status.append(422)
+    ends_before = len(platform.ends)
+    upload(_event(p2, "Stop"))
+    # Subsequent hook does not keep retrying /end for the never-created run.
+    upload(_event(p2, "Stop"))
+    assert len(platform.ends) == ends_before
+
+
+def test_named_run_stays_closed_after_done_and_status_reports_it(
+    env: tuple[Path, _FakePlatform], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Named run keeps sending late batches without reopen, and status says ended."""
+    from ge_cli._workflow_upload import upload
+
+    root, platform = env
+    path = _claude_log(root)
+    runner = CliRunner()
+    monkeypatch.setenv("SE_WORKFLOW_RUN", "team-sprint")
+
+    path.write_text(
+        _line("user", "step one") + _assistant("m1", [{"type": "text", "text": "a1"}])
+    )
+    upload(_event(path, "Stop"))
+    # SessionEnd only ends the session, not the named run.
+    upload(_event(path, "SessionEnd"))
+    assert platform.ends[-1].get("session") == path.stem
+    assert platform.runs[("default", "team-sprint")]["ended"] is False
+
+    # done ends the named run.
+    assert runner.invoke(app, ["workflow", "done"]).exit_code == 0
+    assert platform.runs[("default", "team-sprint")]["ended"] is True
+
+    # Resume + new prompt still send as late batches without reopening.
+    with path.open("a") as handle:
+        handle.write(
+            _line("user", "late work")
+            + _assistant("m2", [{"type": "text", "text": "a2"}])
+        )
+    upload(_event(path, "SessionStart", source="resume"))
+    upload(_event(path, "UserPromptSubmit", prompt="late work"))
+    upload(_event(path, "Stop"))
+    assert platform.runs[("default", "team-sprint")]["ended"] is True
+    assert all(not b["reopen"] for b in platform.batches[-2:])
+    assert "late work" in [s["message"] for b in platform.batches for s in b["steps"]]
+
+    status = runner.invoke(app, ["workflow", "status"])
+    assert status.exit_code == 0
+    assert "ended" in status.output.lower()
+    assert "SE_WORKFLOW_RUN" in status.output
+
+
+def test_cli_row_without_prompt_event_cuts_on_prompt_record(
+    env: tuple[Path, _FakePlatform], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A CLI row without a prompt-submit hook (Antigravity/Pi) cuts on prompt_time."""
+    from ge_cli import _workflow_cli
+    from ge_cli._workflow_upload import upload
+
+    root, platform = env
+    log_root = root / "noprompt"
+    log_root.mkdir()
+    log_file = log_root / "conv-1.jsonl"
+
+    def accept(ev: dict[str, Any]) -> _workflow_cli.AcceptedHook | None:
+        return _workflow_cli.AcceptedHook(
+            root=log_root,
+            file=log_file,
+            session_id="conv-1",
+            wake={"kind": "Activity", "resume": False, "agent": None},
+        )
+
+    def read_group(lead: Any, _t: Any, _l: Any) -> list[tuple[Any, bytes]]:
+        return [(lead, lead.read())]
+
+    def project(
+        data: bytes,
+        *,
+        next_step_id: int = 1,
+        subagent: bool = False,
+        final: bool = False,
+        final_before: int | None = None,
+        force: bool = False,
+        periods: TracingPeriods | None = None,
+        previous: int | None = None,
+    ) -> SessionPiece:
+        del subagent, final, final_before, force, periods, previous
+        steps, consumed, sid = [], 0, next_step_id
+        for raw in data.splitlines(keepends=True):
+            if not raw.endswith(b"\n"):
+                break
+            consumed += len(raw)
+            rec = json.loads(raw)
+            steps.append(
+                {"step_id": sid, "source": rec["role"], "message": rec["text"]}
+            )
+            sid += 1
+        return SessionPiece(steps, consumed, sid, len(steps), "m", "1", None)
+
+    row = _workflow_cli.WorkflowCli(
+        name="noprompt",
+        accept_hook=accept,
+        read_group=read_group,
+        project_session=project,
+        session_env_vars=("NOPROMPT_CONV_ID",),
+        new_work_events=frozenset(),
+        prompt_time=lambda rec: rec.get("ts") if rec.get("role") == "user" else None,
+    )
+    monkeypatch.setitem(_workflow_cli.WORKFLOW_CLIS, "noprompt", row)
+    runner = CliRunner()
+
+    log_file.write_text(
+        json.dumps({"role": "user", "text": "one", "ts": time.time()})
+        + "\n"
+        + json.dumps({"role": "agent", "text": "a1"})
+        + "\n"
+    )
+    upload({}, cli="noprompt")
+    monkeypatch.setenv("NOPROMPT_CONV_ID", "conv-1")
+    assert runner.invoke(app, ["workflow", "done"]).exit_code == 0
+
+    with log_file.open("a") as handle:
+        handle.write(
+            json.dumps({"role": "agent", "text": "closing"})
+            + "\n"
+            + json.dumps({"role": "user", "text": "two", "ts": time.time()})
+            + "\n"
+            + json.dumps({"role": "agent", "text": "a2"})
+            + "\n"
+        )
+    upload({}, cli="noprompt")
+
+    run1_msgs = [
+        s["message"]
+        for b in platform.batches
+        if b["run"] == "conv-1"
+        for s in b["steps"]
+    ]
+    run2_batches = [b for b in platform.batches if b["run"] != "conv-1"]
+    assert run1_msgs == ["one", "a1", "closing"]
+    assert run2_batches and run2_batches[0]["batch"] == 1
+    assert [s["message"] for b in run2_batches for s in b["steps"]] == ["two", "a2"]
+
+
+def test_slash_command_next_job_cuts_into_new_run(
+    env: tuple[Path, _FakePlatform], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A next job starting with a slash command cuts into a fresh run."""
+    from ge_cli._workflow_upload import upload
+
+    root, platform = env
+    path = _claude_log(root)
+    runner = CliRunner()
+
+    path.write_text(
+        _line("user", "job one") + _assistant("m1", [{"type": "text", "text": "done"}])
+    )
+    upload(_event(path, "Stop"))
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", path.stem)
+    assert runner.invoke(app, ["workflow", "done"]).exit_code == 0
+
+    slash = (
+        "<command-message>review</command-message>\n"
+        "<command-name>/review</command-name>"
+    )
+    with path.open("a") as handle:
+        handle.write(
+            _line("user", slash)
+            + _assistant("m2", [{"type": "text", "text": "Reviewing."}])
+        )
+    upload(_event(path, "UserPromptSubmit", prompt="/review"))
+    upload(_event(path, "Stop"))
+
+    run2_batches = [b for b in platform.batches if b["run"] != path.stem]
+    assert run2_batches and run2_batches[0]["batch"] == 1
+    assert [s["message"] for b in run2_batches for s in b["steps"]] == [
+        slash,
+        "Reviewing.",
+    ]
+
+
+def test_two_prompts_in_one_burst_after_done_cut_at_first_prompt(
+    env: tuple[Path, _FakePlatform], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two prompts arriving in one burst after done both land in Run 2 from prompt 1."""
+    from ge_cli._workflow_upload import upload
+
+    root, platform = env
+    path = _claude_log(root)
+    runner = CliRunner()
+
+    path.write_text(
+        _line("user", "job one") + _assistant("m1", [{"type": "text", "text": "done"}])
+    )
+    upload(_event(path, "Stop"))
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", path.stem)
+    assert runner.invoke(app, ["workflow", "done"]).exit_code == 0
+
+    # Queue two UserPromptSubmit wakes in the same burst before coalesce runs.
+    with path.open("a") as handle:
+        handle.write(
+            _line("user", "first new prompt")
+            + _assistant("m2", [{"type": "text", "text": "reply one"}])
+            + _line("user", "second new prompt")
+            + _assistant("m3", [{"type": "text", "text": "reply two"}])
+        )
+    meta_path = state.lead_path(WORKFLOW, "default", "claude-code", path.stem)
+    folder = state.lead_folder(meta_path)
+    state.write_state(
+        folder / "0.wake",
+        {
+            "kind": "UserPromptSubmit",
+            "resume": False,
+            "agent": None,
+            "local": False,
+            "at": time.time(),
+            "file": str(path),
+            "root": str(path.parents[2]),
+        },
+    )
+    upload(_event(path, "UserPromptSubmit", prompt="second new prompt"))
+    upload(_event(path, "Stop"))
+
+    run1_msgs = [
+        s["message"]
+        for b in platform.batches
+        if b["run"] == path.stem
+        for s in b["steps"]
+    ]
+    run2_batches = [b for b in platform.batches if b["run"] != path.stem]
+    run2_msgs = [s["message"] for b in run2_batches for s in b["steps"]]
+    assert "first new prompt" not in run1_msgs
+    assert run2_msgs == [
+        "first new prompt",
+        "reply one",
+        "second new prompt",
+        "reply two",
+    ]
+
+
+def test_late_child_file_appearing_after_cut_is_sent_once(
+    env: tuple[Path, _FakePlatform], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A child file created only after the cut is not dropped forever; it sends once."""
+    from ge_cli._workflow_upload import upload
+
+    root, platform = env
+    path = _claude_log(root)
+    sub_dir = path.with_suffix("") / "subagents"
+    sub_dir.mkdir(parents=True)
+    runner = CliRunner()
+
+    path.write_text(
+        _line("user", "job one")
+        + _assistant(
+            "m1",
+            [{"type": "tool_use", "id": "spawn-late", "name": "Agent", "input": {}}],
+            stop_reason="tool_use",
+        )
+    )
+    upload(_event(path, "UserPromptSubmit", prompt="job one"))
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", path.stem)
+    assert runner.invoke(app, ["workflow", "done"]).exit_code == 0
+
+    # Cut happens before the child file exists on disk.
+    with path.open("a") as handle:
+        handle.write(
+            _line("user", "job two")
+            + _assistant("m2", [{"type": "text", "text": "r2"}])
+        )
+    upload(_event(path, "UserPromptSubmit", prompt="job two"))
+    upload(_event(path, "Stop"))
+
+    # Child file appears only after the cut, then finishes with SessionEnd.
+    late = sub_dir / "agent-late1.jsonl"
+    (sub_dir / "agent-late1.meta.json").write_text(
+        json.dumps({"toolUseId": "spawn-late"})
+    )
+    late.write_text(
+        _line("user", "late child work")
+        + _assistant("sl1", [{"type": "text", "text": "late child result"}])
+    )
+    upload(_event(path, "SessionEnd"))
+
+    late_batches = [b for b in platform.batches if b["session"] == "late1"]
+    late_msgs = [s["message"] for b in late_batches for s in b["steps"]]
+    assert late_msgs == ["late child work", "late child result"]
+
+
+def _codex_child_log(root: Path, parent_id: str, child_id: str) -> Path:
+    """Create a Codex subagent transcript path under the isolated Codex home."""
+    path = (
+        root
+        / ".codex"
+        / "sessions"
+        / "2026"
+        / "12"
+        / "22"
+        / f"rollout-2026-12-22T01-00-05-{child_id}.jsonl"
+    )
+    path.parent.mkdir(parents=True, exist_ok=True)
+    header = {
+        "timestamp": _now_iso(),
+        "type": "session_meta",
+        "payload": {
+            "id": child_id,
+            "source": {"subagent": {"thread_spawn": {"parent_thread_id": parent_id}}},
+        },
+    }
+    path.write_text(json.dumps(header) + "\n")
+    return path
+
+
+@pytest.mark.parametrize("finish_before_cut", [False, True])
+def test_claude_ended_child_not_resent_into_run2_at_session_end(
+    env: tuple[Path, _FakePlatform],
+    monkeypatch: pytest.MonkeyPatch,
+    finish_before_cut: bool,
+) -> None:
+    """A Claude subagent ended before or after the cut is never sent into Run 2."""
+    from ge_cli._workflow_upload import upload
+
+    root, platform = env
+    path = _claude_log(root)
+    sub_dir = path.with_suffix("") / "subagents"
+    sub_dir.mkdir(parents=True)
+    runner = CliRunner()
+
+    path.write_text(
+        _line("user", "job one")
+        + _assistant(
+            "m1",
+            [{"type": "tool_use", "id": "spawn-1", "name": "Agent", "input": {}}],
+            stop_reason="tool_use",
+        )
+    )
+    a1 = sub_dir / "agent-a1.jsonl"
+    (sub_dir / "agent-a1.meta.json").write_text(json.dumps({"toolUseId": "spawn-1"}))
+    a1.write_text(
+        _line("user", "sub1") + _assistant("sa1", [{"type": "text", "text": "sub1 ok"}])
+    )
+    upload(_event(path, "UserPromptSubmit", prompt="job one"))
+    if finish_before_cut:
+        upload(_event(path, "SubagentStop", agent_id="a1"))
+
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", path.stem)
+    assert runner.invoke(app, ["workflow", "done"]).exit_code == 0
+
+    with path.open("a") as handle:
+        handle.write(
+            _line("user", "job two")
+            + _assistant("m2", [{"type": "text", "text": "r2"}])
+        )
+    upload(_event(path, "UserPromptSubmit", prompt="job two"))
+    if not finish_before_cut:
+        upload(_event(path, "SubagentStop", agent_id="a1"))
+    upload(_event(path, "Stop"))
+    upload(_event(path, "SessionEnd"))
+
+    a1_batches = [b for b in platform.batches if b["session"] == "a1"]
+    assert a1_batches
+    assert {b["run"] for b in a1_batches} == {path.stem}
+
+
+@pytest.mark.parametrize("finish_before_cut", [False, True])
+def test_codex_ended_child_not_resent_into_run2_at_session_end(
+    env: tuple[Path, _FakePlatform],
+    monkeypatch: pytest.MonkeyPatch,
+    finish_before_cut: bool,
+) -> None:
+    """A Codex subagent ended before or after the cut never leaks into Run 2."""
+    from ge_cli._workflow_upload import upload
+
+    root, platform = env
+    path, sid = _codex_log(root)
+    child_id = str(uuid4())
+    child_path = _codex_child_log(root, sid, child_id)
+    runner = CliRunner()
+
+    path.write_text(_codex_user("job one") + _codex_assistant("calling child"))
+    with child_path.open("a") as handle:
+        handle.write(_codex_user("sub prompt") + _codex_assistant("sub answer"))
+    upload(_codex_event(path, sid, "Stop"), cli="codex")
+    upload(
+        _codex_event(
+            child_path,
+            sid,
+            "SubagentStop" if finish_before_cut else "SubagentStart",
+            agent_id=child_id,
+            agent_transcript_path=str(child_path),
+        ),
+        cli="codex",
+    )
+
+    monkeypatch.setenv("CODEX_THREAD_ID", sid)
+    assert runner.invoke(app, ["workflow", "done"]).exit_code == 0
+
+    with path.open("a") as handle:
+        handle.write(_codex_user("job two") + _codex_assistant("second reply"))
+    upload(_codex_event(path, sid, "UserPromptSubmit"), cli="codex")
+    if not finish_before_cut:
+        upload(
+            _codex_event(
+                child_path,
+                sid,
+                "SubagentStop",
+                agent_id=child_id,
+                agent_transcript_path=str(child_path),
+            ),
+            cli="codex",
+        )
+    # A late Codex hook naming the ended child must not add it to Run 2 either.
+    upload(_codex_event(child_path, sid, "PostToolUse", agent_id=child_id), cli="codex")
+    upload(_codex_event(path, sid, "SessionEnd"), cli="codex")
+
+    child_batches = [b for b in platform.batches if b["session"] == child_id]
+    assert child_batches
+    assert {b["run"] for b in child_batches} == {sid}
+
+
+def test_prompt_wake_before_record_run_done_still_cuts(
+    env: tuple[Path, _FakePlatform], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A UserPromptSubmit consumed while done's POST is in flight still cuts the run."""
+    from ge_cli._workflow_upload import upload
+
+    root, platform = env
+    path = _claude_log(root)
+    runner = CliRunner()
+
+    path.write_text(
+        _line("user", "job one") + _assistant("m1", [{"type": "text", "text": "r1"}])
+    )
+    upload(_event(path, "Stop"))
+
+    # Simulate UserPromptSubmit arriving while `done` is still waiting on POST /end.
+    original_handle = platform.handle
+    fired = False
+
+    def handle_with_race(request: httpx.Request) -> httpx.Response:
+        """Consume the prompt wake during POST /end, before record_run_done writes."""
+        nonlocal fired
+        if request.url.path.endswith("/end") and not fired:
+            fired = True
+            upload(_event(path, "UserPromptSubmit", prompt="raced job two"))
+        return original_handle(request)
+
+    monkeypatch.setattr(
+        _push,
+        "client",
+        lambda: httpx.Client(transport=httpx.MockTransport(handle_with_race)),
+    )
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", path.stem)
+    assert runner.invoke(app, ["workflow", "done"]).exit_code == 0
+
+    with path.open("a") as handle:
+        handle.write(
+            _line("user", "raced job two")
+            + _assistant("m2", [{"type": "text", "text": "raced answer"}])
+        )
+    upload(_event(path, "Stop"))
+    run2_batches = [b for b in platform.batches if b["run"] != path.stem]
+    assert run2_batches and run2_batches[0]["batch"] == 1
+    assert [s["message"] for b in run2_batches for s in b["steps"]] == [
+        "raced job two",
+        "raced answer",
+    ]

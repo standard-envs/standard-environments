@@ -207,7 +207,7 @@ class Session:
         changes: dict[str, Any] = (
             {
                 **self.INITIAL_CURSOR,
-                "offset": start,
+                "offset": max(self.row.get("start_offset", 0), start),
                 "carried": self.row.get("copy_carried"),
             }
             if rewind
@@ -247,9 +247,12 @@ class Session:
         final_at: int | None,
         force: bool,
         batches: list[list[str]],
+        max_offset: int | None = None,
     ) -> None:
         """Replay an outstanding request before processing bytes appended since it."""
         row = self.row
+        if max_offset is not None:
+            data = data[: max(0, max_offset - row["offset"])]
         data = self.reset_history(target, data)
         while True:
             pending = row.get("pending")
@@ -369,6 +372,8 @@ class Session:
             if step < row["base_step"]:
                 self.reset_position(target, rewind=True)
                 data = self.read()
+                if max_offset is not None:
+                    data = data[: max(0, max_offset - row["offset"])]
                 continue
             if step == piece.next_step_id - 1:
                 consumed_slice = data[: piece.consumed]
