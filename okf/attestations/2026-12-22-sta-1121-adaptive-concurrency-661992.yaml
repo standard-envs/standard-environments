@@ -214,3 +214,9 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched Dataset imports, dataset_pipeline_runs, dataset upload deferral, dataset workers and queue capacity. The added display columns and a sleeping timer do not change campaign admission, comparison queries or configured queue sizing. Excluded broader review."
+- note: "okf/architectures/rest-inventory.md"
+  by: "codex/sta-1112"
+  at: "2026-12-22T00:45:03.991892Z"
+  kind: reread
+  status: pass
+  method: "Read the Drift section and the examples for write rows without web callers. Checked the added POST /dataset-pipelines/runs/{run_id}/resume against the regenerated OpenAPI spec and REST inventory. The route is a write with an empty files array. Both drift tests now pass. Other operations excluded."
