@@ -184,6 +184,9 @@ async def stream_changes(
                     else:
                         public.update(public_pending)
                         public_pending.clear()
+                    # Review finding (a resync skips the guarded check) shown invalid:
+                    # every stream gets the same empty resync after a listener gap,
+                    # changed or not, and the read it starts asks for access.
                     public_resync = resync and bool(live.subjects - private)
                     if check_account:
                         public_pending_resync |= public_resync

@@ -71,3 +71,10 @@
   status: pass
   method: "Read the whole note against notify_comparison_definition, LIVE_KINDS, REST_READS, _rest_readable_benchmarks, held_with_guarded and refresh_privileged_subjects in live_changes.py, remove_benchmark_share in routers/custom_benchmarks.py, the notice call in dataset_groups.py, read_groups in leaderboard_groups.py and the subscribers in leaderboard-group-bar.tsx, leaderboard-model-groups.tsx and custom-benchmark-detail.tsx. The timings are from this branch's own runs on 2026-12-22. That a stored-page rebuild misses a reorder is from STA-970's comments and was not re-tested."
   details: "New decision."
+- note: "okf/adrs/adr-0081-benchmark-group-notice-readers.md"
+  by: "claude/sta-970-group-notices"
+  at: "2026-12-22T07:51:10.159201Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note after the edit. Checked the resync sentences against LiveWakes.resync in live_changes.py and the frame loop in routers/live.py, and in a local run that ended a share while the listener was down; checked the summary read against read_groups in leaderboard_groups.py. The other claims were checked at the earlier stamps."
+  details: "A resync after a listener gap is the same for every stream, and only the summary read skips the evidence query."

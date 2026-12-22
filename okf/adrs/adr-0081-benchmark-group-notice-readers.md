@@ -43,7 +43,9 @@ same benchmark, so one save is one re-read. The tab's other changes do not wait.
 A withdrawn share, an unpublish, a lost organization or operator role and a closed
 account each end delivery, and no writer has to announce them. A refused subject
 leaves the stream silently. An account that gets access back hears the subject from
-its next stream.
+its next stream. After a listener gap every stream gets the same empty `resync`,
+changed or not. It names no benchmark, so the rule is not asked for it, and the list
+read it starts is refused where access ended.
 
 The recipient form of `comparison_definition` stays. It tells one account that its own
 share was removed or reduced, and the benchmark's detail page follows it.
@@ -61,10 +63,11 @@ share was removed or reduced, and the benchmark's detail page follows it.
 Each open page that shows the group list reads it once per change. Each open stream
 that asked for the subject costs one credential check and one run of the read rule per
 change. A save therefore makes every open reader read the list within about two
-seconds, so `read_groups` answers the list without building the score evidence
-query, which it used to build and drop. On 2026-12-22 that took one read from about
-130 ms to 23 ms of the API's CPU on a small benchmark. Over production's 18 live custom
-benchmarks, timed read-only, the median read then took 156 to 188 ms.
+seconds, so the summary read of `read_groups` no longer builds the score evidence
+query, which it used to build and drop; the editor's full read still needs it. On
+2026-12-22 that took one summary read from about 130 ms to 23 ms of the API's CPU on
+a small benchmark. Over production's 18 live custom benchmarks, timed read-only, the
+median read then took 156 to 188 ms.
 
 A public dataset needs no such subject: its public groups already use the
 open dataset form, and only its creator reads a personal group.

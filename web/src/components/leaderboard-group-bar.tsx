@@ -308,8 +308,11 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
     const list = await summaryRead.refetch();
     if (list.isSuccess && pageRefused && restEnabled) await restQuery.refetch({ cancelRefetch: false });
   };
-  /** Read the group list for a Refresh whose page read will not: a stored row keeps its stamp, and a dataset's Refresh reads no page. */
-  const refreshList = () => { if (live.updatedAt !== undefined || ownerKind === "dataset") void summaryRead.refetch(); };
+  /** Read the group list for a Refresh whose page read will not: a stored row keeps its stamp, a dataset's Refresh reads no page, and a first or failed page answer marks no change. */
+  const refreshList = async () => {
+    if (live.updatedAt === undefined && ownerKind !== "dataset" && rest.seen && (await restQuery.refetch({ cancelRefetch: false })).isSuccess) return;
+    await summaryRead.refetch();
+  };
   const groupSettings = groupsQuery.data;
   const selectedGroup = groupSettings?.groups.find(/** Find the selected saved group. */ (g) => g.group_id === groupId) ?? (groupId ? undefined : groupSettings?.groups[0]);
   const settings = <div className="space-y-3">

@@ -367,7 +367,7 @@ it.each([
 });
 
 /** Mount Standard Analyze and count the comparison's metadata and score reads. */
-function mountStandardAnalyze(kind: OwnerKind, readSummary: (attempt: number) => Response | Promise<Response>, scores = standardPage) {
+function mountStandardAnalyze(kind: OwnerKind, readSummary: (attempt: number) => Response | Promise<Response>, scores = standardPage, answerPage: (page: typeof scores) => Response = jsonResponse) {
   const ownerPath = `${API_BASE_URL}/${kind === "custom" ? "custom-benchmarks" : "datasets"}/${ID}`;
   const summaryPath = `${ownerPath}/leaderboard/groups${kind === "custom" ? "/summary" : ""}`;
   const requests = { summary: 0, page: 0 };
@@ -382,7 +382,7 @@ function mountStandardAnalyze(kind: OwnerKind, readSummary: (attempt: number) =>
     if (path.startsWith(`${ownerPath}/leaderboard`) && path.endsWith("/leaderboard")) {
       requests.page += 1;
       pageUrls.push(url);
-      return jsonResponse(scores);
+      return answerPage(scores);
     }
     if (path.endsWith("/analyze/status")) return jsonResponse(BOARD_STATUS);
     return jsonResponse({});
@@ -776,6 +776,25 @@ it("reads the list once on Refresh with no stored page", /** The REST page answe
   await screen.findByLabelText("Leaderboard group");
   await settleChange([]);
   await readyDefinitions();
+  const before = { ...requests };
+  fireEvent.click(screen.getByRole("button", { name: /^Refresh$/ }));
+  await waitFor(() => expect(requests.page).toBe(before.page + 1));
+  await settleChange([]);
+  expect(requests.summary - before.summary).toBe(1);
+});
+
+it.each([
+  ["fails after an answer", false, true],
+  ["answers for the first time", true, false],
+] as const)("reads the list once on Refresh when a page never stored %s", /** Neither marks a change to the page, so nothing else asks for the list. */ async (_read, failsFirst, failsNext) => {
+  let failing: boolean = failsFirst;
+  const { requests } = mountStandardAnalyze("custom", () => jsonResponse(standardGroups), standardPage,
+    /** Refuse the page once the scene says so. */ (page) => failing ? jsonResponse({ detail: "Scores unavailable" }, 400) : jsonResponse(page));
+  await readyDefinitions();
+  await screen.findByLabelText("Leaderboard group");
+  await settleChange([]);
+  await readyDefinitions();
+  failing = failsNext;
   const before = { ...requests };
   fireEvent.click(screen.getByRole("button", { name: /^Refresh$/ }));
   await waitFor(() => expect(requests.page).toBe(before.page + 1));
