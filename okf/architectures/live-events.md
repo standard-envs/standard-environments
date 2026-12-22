@@ -1213,7 +1213,9 @@ with the summary, so one ready can release both. On the Leaderboard tab,
 an unnamed Standard page subscribes after the summary answers. In custom
 Standard Analyze, a missing row can start the leaderboard subscription
 before the summary names a group. The stream keeps that subject through
-a group switch while Zero checks the next page. See
+a group switch while Zero checks the next page. A visit has one such wait
+for its page, and a later group that Analyze opens by itself gets one more
+(STA-1352). A group picked by hand gets none. See
 [ADR-0049](../adrs/adr-0049-leaderboard-first-read.md).
 
 Run scores uses the same wait for `scores` and `user_runs:<viewer>` together. A task's

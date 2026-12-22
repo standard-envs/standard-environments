@@ -56,7 +56,8 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   // Review finding (a cleared choice brings the opening back) shown invalid: a choice only covers it, so Back
   // shows the group the reader left, and Task QA needs that handoff marked, since no group is named.
   const [opening, setOpening] = useState<{ owner: string; id: string; named: boolean }>();
-  const openedGroupId = navigation.groupId === null && opening?.owner === ownerScope && opening.named ? opening.id : null;
+  const openedLater = opening?.owner === ownerScope && opening.named ? opening.id : null;
+  const openedGroupId = navigation.groupId === null ? openedLater : null;
   const groupId = navigation.groupId ?? openedGroupId;
   const selectionKey = JSON.stringify([groupId, partitionId]);
   const sortKey = sort.join(",");
@@ -295,8 +296,9 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
     && (needsFullPage ? !unsettledFullPage || unsettledAsked !== fullScope : pageRefused ? Number.isFinite(live.freshAfter) : !live.page && live.fallbackReady)
     && (!(owner.groupRequired || needsFullPage) || effectiveGroupId !== null);
   const leaderboardSubject = liveSubject.leaderboard(benchmarkId);
+  // A later group the visit opens gets its own wait, as the first group used up the visit's. A pick by hand gets none.
   const readRest = useLeaderboardRestEnabled({
-    key: hashKey(restKey), subject: leaderboardSubject, scope: ownerScope, enabled: restEnabled, hasRow: !!live.row,
+    key: hashKey(restKey), subject: leaderboardSubject, scope: JSON.stringify([ownerKey, openedLater]), enabled: restEnabled, hasRow: !!live.row,
     eligible: live.coldNoRow && !needsFullPage && !pageRefused && !summaryRefused && revision === null && offset === 0 && sort.length <= 1,
   });
   const restQuery = useBenchmarkQuery({

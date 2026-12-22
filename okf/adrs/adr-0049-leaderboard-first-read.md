@@ -29,6 +29,7 @@ links:
   - "https://linear.app/standard-environments/issue/STA-1288"
   - "https://linear.app/standard-environments/issue/STA-1240"
   - "https://linear.app/standard-environments/issue/STA-1304"
+  - "https://linear.app/standard-environments/issue/STA-1352"
 ---
 
 # ADR-0049: Subscribe before the first cold leaderboard fallback
@@ -135,6 +136,15 @@ first group has the results, or none has, the browser makes the same requests
 as before. When a later group has them, it reads that group's page. The opened
 group's first stored row counts as the page already read, so opening it asks
 for no second list.
+
+That group's page gets a wait of its own
+([STA-1352](https://linear.app/standard-environments/issue/STA-1352)). A visit had one
+wait, and the first group used it up before the page moved to the later one. For a
+viewer whose Zero holds no row for the later group's page, the page was then
+requested together with the stream that first asks for its subject. The ready that
+followed read the page again, and that answer read the list, status and board again.
+The second read stays for a late ready, a change and a recovered stream. A group
+picked by hand gets no wait of its own, so its read starts at the click as before.
 
 Metrics can draw a first group from Zero before the list answers (above). It does
 so only when that group ranks a row, and the group then counts as the one the
