@@ -1846,10 +1846,15 @@ def test_build_checkout_can_verify_an_older_images_runner_source() -> None:
 
 
 def test_build_avoids_an_arrival_ordered_concurrency_group() -> None:
-    """Arrival-ordered concurrency can cancel a newer queued Build."""
+    """CI can finish out of commit order, so a CI-started Build never joins a shared
+    queue; only dispatches do, and a dispatch builds main's tip at its creation."""
     build = _workflow(WORKFLOWS / "build-images.yml")
-    assert "concurrency" not in build
     assert all("concurrency" not in job for job in build["jobs"].values())
+    group = build["concurrency"]["group"]
+    assert group.count("build-images-dispatch") == 1
+    assert group.endswith("|| format('build-images-{0}', github.run_id) }}")
+    assert group.startswith("${{ github.event_name == 'workflow_dispatch' && ")
+    assert build["concurrency"]["cancel-in-progress"] is False
 
 
 def _image_step(path: Path, name: str) -> str:

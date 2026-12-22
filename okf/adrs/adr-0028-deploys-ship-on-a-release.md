@@ -149,14 +149,16 @@ hour: four hours had been chosen only to deploy less often, and an hour is the w
    CI-started run. Dispatched Builds share one concurrency group (`build-images-dispatch`,
    `cancel-in-progress: false`): GitHub keeps one running and one waiting run and replaces
    the waiting one when a newer arrives, so a burst of private merges queues one Build
-   rather than one per merge, and a CI-started run has a group of its own. A dispatch
-   skips CI's `merged` marker; Migrate's `require-migration-head.sh` still refuses a
-   commit with no successful CI push run. A dispatched Build's `hosted-image-build`
-   record is read as the previous record, like a CI-started run's
-   (`hosted_build_record.py`). Until REPO-SEPARATION PR 04 compares the
-   private commit, the `check` step builds nothing for a private-only dispatch, because no
-   deployable public path changed since the last release (`pending_decision` in
-   `deploy_decide.py`). Releases coalesce: GitHub keeps one waiting run per queue and
+   rather than one per merge. A CI-started run has a group of its own, because CI can
+   finish out of commit order and an arrival-ordered queue could replace a newer commit's
+   Build; a dispatch builds `main`'s tip when GitHub creates the run, which only moves
+   forward, so its arrival order is commit order. A dispatch skips CI's `merged` marker;
+   Migrate's `require-migration-head.sh` still refuses a commit with no successful CI push
+   run. A dispatched Build's `hosted-image-build` record is read as the previous record,
+   like a CI-started run's (`hosted_build_record.py`). Until REPO-SEPARATION PR 04
+   compares the private commit, the `check` step builds nothing for a private-only
+   dispatch, because no deployable public path changed since the last release
+   (`pending_decision` in `deploy_decide.py`). Releases coalesce: GitHub keeps one waiting run per queue and
    replaces it when a newer one arrives, and no change is lost because each Migrate and
    Deploy run decides on everything since the last applied run. A waiting rollback is
    replaceable, as before.

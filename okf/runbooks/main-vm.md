@@ -808,8 +808,9 @@ commit, the `check` step builds nothing for a private-only dispatch, because no
 deployable public path changed since the last release. Dispatched Builds share one
 concurrency group (`build-images-dispatch`, `cancel-in-progress: false`), so a
 burst of wake-ups leaves one running and one waiting, and a newer waiting run replaces
-the older; each CI-started Build has a group of its own. Migrate and Deploy are
-unchanged and admit the owner alone.
+the older. Each CI-started Build has a group of its own, because CI can finish out of
+commit order, while a dispatch builds `main`'s tip at creation, so its arrival order is
+commit order. Migrate and Deploy are unchanged and admit the owner alone.
 
 The surviving release moves production's code and schema together. Migrate runs before Deploy,
 because the worker's schema gate needs the exact Alembic head. Release → Migrate → Deploy
