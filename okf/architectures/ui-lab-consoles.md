@@ -509,8 +509,9 @@ The page plans one trial per team version per round. Grids remain CLI-only.
 Grading uses the standard judge picker once for the selection. Preview trials
 opens a review of the judge, rounds, concurrency and rosters even when the plan
 has not changed. Each task shows its estimated per-trial machine and per-task peak
-concurrent footprint. Available seat and judge token rates are shown per million
-input and output tokens; unavailable seats are counted as unpriced. The preview
+concurrent footprint when available, or an unavailable-shape notice otherwise.
+Available seat and judge token rates are shown per million input and output
+tokens; unavailable seats are counted as unpriced. The preview
 cannot submit a job. The published dataset launch form is unchanged.
 
 My tasks also lists the caller's custom benchmarks and has a "Create custom

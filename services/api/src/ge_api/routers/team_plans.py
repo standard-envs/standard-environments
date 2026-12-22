@@ -29,11 +29,13 @@ from ge_api.services.task_tree import (
 )
 from ge_cli_core.models.job_env import judge_provider_for_selector
 from ge_cli_core.models.model_providers import (
+    AccessMode,
     ModelProvider,
     own_key_judge_model,
     own_key_judge_row,
     own_key_model,
 )
+from ge_cli_core.models.model_shapes import gateway_selection_id
 from ge_cli_core.models.platform_gateway_providers import (
     gateway_provider_for_model,
     normalize_platform_gateway_model,
@@ -317,7 +319,7 @@ async def price_plans(
                         (
                             item.price
                             for item in models
-                            if item.harbor_model_name == qualified
+                            if item.provider_model_id == gateway_selection_id(qualified)
                             and item.available
                             and item.price is not None
                         ),
@@ -385,9 +387,19 @@ async def price_plans(
     if body.judge:
         selector = body.judge.env.get("REWARDKIT_JUDGE")
         row = own_key_judge_row(selector or "")
-        model = own_key_judge_model(selector) if row and selector else selector
-        if judge_provider_for_selector(selector) is None:
+        provider = judge_provider_for_selector(selector)
+        if provider is None or provider.access_mode is AccessMode.USER_ENDPOINT:
             model = None
+        elif row and selector:
+            model = own_key_judge_model(selector)
+        elif (
+            provider.judge_via_platform_gateway
+            and provider.judge_route_wrapper
+            and selector
+        ):
+            model = selector.removeprefix(f"{provider.judge_route_wrapper}/")
+        else:
+            model = selector
         judge = await quote("Judge", model, body.judge.credential_id, judge_row=row)
     for task_id, plan in output.items():
         if plan is None:

@@ -717,3 +717,190 @@ async def test_saved_api_key_uses_its_owned_gateway_price(monkeypatch):
     assert (plan.pricing.priced_seats, plan.pricing.unpriced_seats) == (1, 1)
     assert plan.pricing.seats[0].input_usd_per_million == "2.000000"
     assert plan.pricing.seats[1].input_usd_per_million is None
+
+
+@pytest.mark.parametrize("participant", ["seat", "judge"])
+async def test_gateway_price_uses_stored_alias_for_seat_and_judge(
+    monkeypatch, participant
+):
+    """Wrapped judges and seats resolve the same stored gateway model rate."""
+    from datetime import UTC, datetime
+    from decimal import Decimal
+
+    from ge_core.ports.model_gateway import CatalogModel, ModelPrice
+
+    task = uuid4()
+    raw = b'[[metadata.team.members]]\nname="lead"\ncli="agent"\n'
+    choices = team_plans.SeatChoices.model_validate(
+        {
+            "seats": {
+                "lead": {
+                    "harness": "agent",
+                    "provider_model_id": "cheaperinference/glm-5.3-flash",
+                    "gateway": "litellm",
+                }
+            }
+        }
+    )
+    judge = team_plans.TeamJudge(
+        env={"REWARDKIT_JUDGE": "openai/cheaperinference/glm-5.3-flash"}
+    )
+    body = team_plans.TeamPlanRequest(tasks={task: choices}, judge=judge)
+    plan = team_plans.plan_version(
+        raw, choices, 1, 1, judge, machine_type="e2-standard-4"
+    )
+    observed = datetime(2026, 12, 1, tzinfo=UTC)
+    row = CatalogModel(
+        provider_model_id="cheaperinference/glm-5.3-flash",
+        harbor_model_name="openai/cheaperinference/glm-5.3-flash",
+        provider="cheaperinference",
+        display_name="GLM",
+        price=ModelPrice(Decimal("0.000001"), Decimal("0.000004"), observed),
+    )
+    monkeypatch.setattr(
+        team_plans, "stored_gateway_models", AsyncMock(return_value=(row,))
+    )
+    services = SimpleNamespace(
+        settings=SimpleNamespace(is_local_environment=False),
+        litellm_proxy=SimpleNamespace(base_url="gateway"),
+    )
+    await team_plans.price_plans(
+        {task: plan},
+        body,
+        SimpleNamespace(is_owner=True),
+        AsyncMock(),
+        services,
+        object(),
+    )
+    rate = plan.pricing.seats[0] if participant == "seat" else plan.pricing.judge
+    assert rate.input_usd_per_million == "1.000000"
+    assert rate.output_usd_per_million == "4.000000"
+
+
+async def test_self_hosted_judge_does_not_borrow_public_model_rate(monkeypatch):
+    """A self-hosted alias must not be priced as a same-named public model."""
+    from datetime import UTC, datetime
+    from decimal import Decimal
+
+    from ge_core.models.credential import CredentialProvider
+    from ge_core.ports.model_gateway import (
+        CatalogFreshness,
+        CatalogModel,
+        ModelCatalog,
+        ModelPrice,
+    )
+
+    task = uuid4()
+    raw = b'[[metadata.team.members]]\nname="lead"\ncli="agent"\n'
+    choices = team_plans.SeatChoices()
+    judge = team_plans.TeamJudge(env={"REWARDKIT_JUDGE": "openai/sh-deadbeef-model"})
+    body = team_plans.TeamPlanRequest(tasks={task: choices}, judge=judge)
+    plan = team_plans.plan_version(
+        raw, choices, 1, 1, judge, machine_type="e2-standard-4"
+    )
+    observed = datetime(2026, 12, 1, tzinfo=UTC)
+    row = CatalogModel(
+        provider_model_id="openai/sh-deadbeef-model",
+        harbor_model_name="openrouter/openai/sh-deadbeef-model",
+        display_name="model",
+        price=ModelPrice(Decimal("0.000001"), Decimal("0.000004"), observed),
+    )
+    snapshot = ModelCatalog(
+        CredentialProvider.OPENROUTER,
+        None,
+        "stored",
+        CatalogFreshness.FRESH,
+        (row,),
+        observed,
+        None,
+        None,
+        provider_total=1,
+    )
+    monkeypatch.setattr(
+        team_plans, "admission_snapshot", AsyncMock(return_value=snapshot)
+    )
+    services = SimpleNamespace(
+        settings=SimpleNamespace(is_local_environment=False),
+        litellm_proxy=SimpleNamespace(base_url="gateway"),
+    )
+    await team_plans.price_plans(
+        {task: plan},
+        body,
+        SimpleNamespace(is_owner=True),
+        AsyncMock(),
+        services,
+        object(),
+    )
+    assert plan.pricing.judge.input_usd_per_million is None
+
+
+async def test_own_key_judge_keeps_its_selected_public_rate(monkeypatch):
+    """Normalizing platform judges keeps the separate own-key route intact."""
+    from datetime import UTC, datetime
+    from decimal import Decimal
+
+    from ge_core.models.credential import CredentialKind, CredentialProvider
+    from ge_core.ports.model_gateway import (
+        CatalogFreshness,
+        CatalogModel,
+        ModelCatalog,
+        ModelPrice,
+    )
+
+    task, key = uuid4(), uuid4()
+    raw = b'[[metadata.team.members]]\nname="lead"\ncli="agent"\n'
+    choices = team_plans.SeatChoices()
+    judge = team_plans.TeamJudge(
+        env={"REWARDKIT_JUDGE": "openai/byok/openrouter/openai/gpt-4.1"},
+        credential_id=key,
+    )
+    body = team_plans.TeamPlanRequest(tasks={task: choices}, judge=judge)
+    plan = team_plans.plan_version(
+        raw, choices, 1, 1, judge, machine_type="e2-standard-4"
+    )
+    credential = SimpleNamespace(
+        credential_id=key,
+        provider=CredentialProvider.OPENROUTER,
+        kind=CredentialKind.API_KEY,
+        expires_at=None,
+        revoked_at=None,
+    )
+    monkeypatch.setattr(
+        team_plans, "list_credentials", AsyncMock(return_value=[credential])
+    )
+    observed = datetime(2026, 12, 1, tzinfo=UTC)
+    row = CatalogModel(
+        provider_model_id="openai/gpt-4.1",
+        harbor_model_name="openrouter/openai/gpt-4.1",
+        display_name="GPT",
+        price=ModelPrice(Decimal("0.000002"), Decimal("0.000008"), observed),
+    )
+    snapshot = ModelCatalog(
+        CredentialProvider.OPENROUTER,
+        None,
+        "stored",
+        CatalogFreshness.FRESH,
+        (row,),
+        observed,
+        None,
+        None,
+        provider_total=1,
+    )
+    monkeypatch.setattr(
+        team_plans, "admission_snapshot", AsyncMock(return_value=snapshot)
+    )
+    services = SimpleNamespace(
+        settings=SimpleNamespace(cheaperinference_byok_enabled=True),
+        litellm_proxy=SimpleNamespace(base_url="gateway"),
+        gateway_route_lifecycle=object(),
+    )
+    await team_plans.price_plans(
+        {task: plan},
+        body,
+        SimpleNamespace(user_id="owner"),
+        AsyncMock(),
+        services,
+        object(),
+    )
+    assert plan.pricing.judge.input_usd_per_million == "2.000000"
+    assert plan.pricing.judge.output_usd_per_million == "8.000000"
