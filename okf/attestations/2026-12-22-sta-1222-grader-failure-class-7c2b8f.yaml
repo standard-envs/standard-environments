@@ -58,3 +58,16 @@
   status: pass
   method: "Read the Analyze board paragraph under the classification table against class_of_failure in board_inputs.py. The rest of the note was not re-read."
   details: "Names the job's failure reason first and the agent's start and recorded output last."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1222-grader-failure-class"
+  at: "2026-12-22T06:38:57.775177Z"
+  kind: reread
+  status: pass
+  method: "Read the start-up pass passage (queue_failure_classes, lines 2174-2181) against misclassed_families and _selected_evidence in board_inputs.py. The rest of the note was not re-read."
+  details: "The pass selects four facts from each failed payload instead of loading the payload."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-1222-grader-failure-class"
+  at: "2026-12-22T06:39:00.338369Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because agent_receipts.py now shares its agent-started JSON path as AGENT_STARTED; the _AGENT_RAN path it builds is the same test. Searched the note for agent_receipts, agent start, agent_execution, step_results and observed trajectories, and read lines 2559-2570, which still hold. The rest was not re-read."

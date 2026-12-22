@@ -11,11 +11,11 @@ from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
-from sqlalchemy.dialects.postgresql import Insert, insert
+from sqlalchemy.dialects.postgresql import JSONPATH, Insert, insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.tables import JobSubmission, Trial, TrialMetricValue, TrialOutcome
-from ge_api.services.agent_receipts import split_receipts
+from ge_api.services.agent_receipts import AGENT_STARTED, split_receipts
 from ge_api.services.metric_registry import (
     AGENT_FAILURE,
     RETRIED_ATTEMPTS,
@@ -156,9 +156,23 @@ def input_rows(
     return rows
 
 
+def _selected_evidence(row: Any) -> dict[str, Any]:
+    """The payload `class_of_failure` reads, holding only *row*'s selected facts."""
+    evidence: dict[str, Any] = {
+        ATTEMPT_FAILURE_KEY: {"phase": row.phase, "code": row.code}
+    }
+    if row.windowed:
+        evidence["agent_execution"] = {"started_at": row.started}
+    return evidence
+
+
 async def misclassed_families(session: AsyncSession) -> list[tuple[str, str]]:
     """The (org, name) families holding a failed outcome stored under another class than
     `class_of_failure` gives its evidence, as projected before 2026-12-22."""
+    # Only the facts the rule reads: on production (read-only, 2026-12-22) the 1,996
+    # whole payloads came to 22 MB, loaded at every worker start.
+    failure = Trial.harbor_payload[ATTEMPT_FAILURE_KEY]
+    started = sa.cast(f"$ ? ({AGENT_STARTED})", JSONPATH)
     rows = await session.execute(
         sa.select(
             TrialOutcome.task_org,
@@ -166,7 +180,10 @@ async def misclassed_families(session: AsyncSession) -> list[tuple[str, str]]:
             TrialOutcome.failure_class,
             JobSubmission.failure_reason,
             JobSubmission.retry_of_trial_id,
-            Trial.harbor_payload,
+            failure["phase"].astext.label("phase"),
+            failure["code"].astext.label("code"),
+            Trial.harbor_payload.has_key("agent_execution").label("windowed"),
+            sa.func.jsonb_path_exists(Trial.harbor_payload, started).label("started"),
             Trial.n_output_tokens,
         )
         .join(Trial, Trial.trial_id == TrialOutcome.trial_id)
@@ -181,7 +198,7 @@ async def misclassed_families(session: AsyncSession) -> list[tuple[str, str]]:
             != class_of_failure(
                 "failed",
                 row.failure_reason,
-                row.harbor_payload,
+                _selected_evidence(row),
                 row.n_output_tokens,
                 regrade=row.retry_of_trial_id is not None,
             )

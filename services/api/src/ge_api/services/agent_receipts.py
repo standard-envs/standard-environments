@@ -25,11 +25,15 @@ UNPLACED_REASONS = sorted(
 )
 
 
+#: The JSON path test that a Harbor payload's agent started, at its root or in a step.
+AGENT_STARTED = (
+    "@.agent_execution.started_at != null"
+    " || @.step_results[*].agent_execution.started_at != null"
+)
+
 #: An agent that started, on the trial or a step, or left an observed trajectory.
 _AGENT_RAN = (
-    "$ ? (@.agent_execution.started_at != null"
-    " || @.step_results[*].agent_execution.started_at != null"
-    f" || @.{RETAINED_METRICS_KEY}.observed_trajectories > 0)"
+    f"$ ? ({AGENT_STARTED} || @.{RETAINED_METRICS_KEY}.observed_trajectories > 0)"
 )
 
 

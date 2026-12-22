@@ -12,6 +12,7 @@ import pytest
 import sqlalchemy as sa
 from custom_benchmark_rounds_api_support import _trial
 from session_reads_support import Rows
+from sqlalchemy.dialects.postgresql import JSONB
 
 from ge_api.db.tables import (
     TrialMetricValue,
@@ -172,16 +173,21 @@ async def test_the_start_pass_queues_each_misclassed_family_once():
         stored: str | None,
         phase: str,
         retry_of: UUID | None = None,
-        output: int = 9,
+        output: int | None = 9,
+        windowed: bool = True,
+        started: bool = True,
     ):
-        """One failed outcome of family *name* beside its evidence."""
+        """One failed outcome of family *name* beside the facts the pass selects."""
         return SimpleNamespace(
             task_org="org",
             task_name=name,
             failure_class=stored,
             failure_reason="agent_environment_error",
             retry_of_trial_id=retry_of,
-            harbor_payload=_payload(phase, "agent_environment_error"),
+            phase=phase,
+            code="agent_environment_error",
+            windowed=windowed,
+            started=started,
             n_output_tokens=output,
         )
 
@@ -194,6 +200,9 @@ async def test_the_start_pass_queues_each_misclassed_family_once():
             row("fixed", "grader", "verifier"),
             row("own", "agent", "agent"),
             row("silent", "agent", "agent", output=0),
+            row("unstarted", "agent", "agent", output=None, started=False),
+            row("uncounted", "agent", "agent", output=None),
+            row("unknown", "agent", "agent", None, None, False, False),
         ]
     )
     queued: list[tuple[str, str]] = []
@@ -217,9 +226,12 @@ async def test_the_start_pass_queues_each_misclassed_family_once():
         """One stub session."""
         yield Session()
 
-    assert await score_projection.queue_failure_classes(sessions) == 4  # type: ignore[arg-type]
-    families = ("grading", "regrade", "silent", "unclassed")
+    assert await score_projection.queue_failure_classes(sessions) == 5  # type: ignore[arg-type]
+    families = ("grading", "regrade", "silent", "unclassed", "unstarted")
     assert queued == [("org", name) for name in families]
+    # A payload can be large and every failure is read, so none is loaded whole.
+    [read] = [call.args[0] for call in Session.execute.await_args_list]
+    assert not [c for c in read.selected_columns if isinstance(c.type, JSONB)]
 
 
 def test_retry_spend_sums_each_earlier_receipt_once_and_skips_unreadable_ones():

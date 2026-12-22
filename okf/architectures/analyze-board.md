@@ -2183,6 +2183,8 @@ later start-up marks. It sets no class: `queue_failure_classes`, a later step of
 start-up pass, applies `class_of_failure` to every stored failed outcome and queues each
 family holding one stored under another class or none, so the ordinary drain re-projects it
 and marks its boards (STA-1222; 1,530 of 1,996 failed outcomes in 469 families, 2026-12-22).
+It selects the four facts the rule reads from each payload (the recorded phase and code, whether an agent
+window is recorded, and whether the agent started), never the payload, since every worker start reads them all.
 A corrected family no longer matches. One an older worker projects after the pass waits for
 the family's next change or a worker restart.
 
