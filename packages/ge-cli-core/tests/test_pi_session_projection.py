@@ -609,3 +609,13 @@ def test_one_hour_cache_write_is_a_subset_of_cache_write() -> None:
         },
     }
     assert piece.total_tokens == 20
+
+
+def test_carried_state_is_accepted_and_ignored() -> None:
+    """Pi replies carry their own model and usage, so carried state is ignored."""
+    log = Log().header().user("go", second=1).assistant("done", second=2)
+    piece = project_pi_session(log.data, carried={"model": "stale", "usage": {}})
+    assert _messages(piece) == ["go", "done"]
+    assert piece.carried is None
+    assert piece.model_name == "made-up-model"
+    assert piece.steps[1]["metrics"] == METRICS

@@ -304,10 +304,12 @@ def project_pi_session(
     force: bool = False,
     periods: TracingPeriods | None = None,
     previous: int | None = None,
+    carried: dict[str, Any] | None = None,
 ) -> SessionPiece:
     """Project a Pi session file from the last piece's end. `force` takes a
     trailing unanswered tool call and a whole last line with no newline."""
-    del subagent, final, final_before
+    # Each Pi reply carries its own model and usage, so nothing carries across reads.
+    del subagent, final, final_before, carried
     periods = periods or TracingPeriods()
     lines = _lines(data, periods, previous, force)
     steps: list[dict[str, Any]] = []
