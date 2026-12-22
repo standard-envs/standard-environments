@@ -39,9 +39,15 @@ async function benchmarkEvidenceContext(
 ): Promise<{ context: QaContext; preview?: QaEvidenceSelection }> {
   // Model groups applies once a saved group exists; otherwise the chat starts from Standard, as the picker opens.
   const modelChoice = GROUPING_ROWS.models.choiceId;
+  let activeGroupId = selectedGroupId;
+  if (!models && !activeGroupId) {
+    activeGroupId = (await fetchLeaderboardGroupsSummary(benchmarkId)).groups[0]?.group_id;
+    if (!activeGroupId) return { context };
+  }
   const groups = await qaEvidenceGroups(benchmarkId, undefined, qaRequest);
   const onModels = models && groups.groups.some((item) => item.id === modelChoice && !item.unavailable);
-  const activeGroupId = onModels ? modelChoice : selectedGroupId ?? (await fetchLeaderboardGroupsSummary(benchmarkId)).groups[0]?.group_id;
+  if (onModels) activeGroupId = modelChoice;
+  else if (!activeGroupId) activeGroupId = (await fetchLeaderboardGroupsSummary(benchmarkId)).groups[0]?.group_id;
   if (!activeGroupId) return { context };
 
   const group = groups.groups.find((item) => item.id === activeGroupId);

@@ -93,7 +93,6 @@ export function GroupPicker({
   const loading = catalog.isPending || (!catalog.error && groups.isPending) || (Boolean(filter.comparison_id) && !groups.error && query.isPending);
   const error = catalog.error ?? groups.error ?? query.error;
   const people = usePersonNames((preview?.data.tasks ?? []).flatMap((row) => (row.task_org ? [row.task_org] : [])));
-  const retry = catalog.error ? catalog.refetch : groups.error ? groups.refetch : capacity && !query.error ? full.refetch : query.refetch;
   const defaultGroup = catalog.data?.groups[0]?.group_id;
   // A benchmark with saved model groups opens on them when the page's grouping is Model groups.
   const hasModelGroups = Boolean(groups.data?.groups.some((group) => group.id === MODELS && !group.unavailable));
@@ -176,7 +175,10 @@ export function GroupPicker({
   /** Retry the failed read while keeping the current staged choice unapplied. */
   function retryRead() {
     if (staging.current) pendingRef.current?.(true);
-    void retry();
+    if (catalog.error) void catalog.refetch();
+    else if (groups.error) void groups.refetch();
+    else if (capacity && !query.error) void full.refetch();
+    else void query.refetch();
   }
   // An unresolved default stays undefined; its first catalog response initializes observation
   // before comparison, so clearing while that request is pending cannot restage it.

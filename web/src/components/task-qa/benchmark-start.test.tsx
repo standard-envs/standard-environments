@@ -50,8 +50,9 @@ it.each([true, false])("starts benchmark conversations from the active group wit
 });
 
 /** Under Model groups a new chat starts from the saved model groups, the choice the picker and Analyze open on. */
-it("starts benchmark conversations from the model groups when Model groups is the grouping", async () => {
+it.each([true, false])("starts from model groups when the Standard catalog is empty: %s", async (emptyStandard) => {
   localStorage.setItem("ge.leaderboard-grouping:admin:custom:benchmark", "models");
+  if (emptyStandard) vi.mocked(leaderboard.fetchLeaderboardGroupsSummary).mockResolvedValue({ archived: false, groups: [] });
   const inventory = { groups: [
     { id: "comparison", name: "Standard group", unavailable: false, choices: [0] },
     { id: "models", name: "Model groups", unavailable: false, choices: [1], parts: [{ id: "early", name: "Early window", choices: [1] }] },
@@ -240,18 +241,20 @@ it.each([true, false])("starts from benchmark tasks without runs (tasks availabl
   if (!hasTasks) expect(await screen.findByText("No tasks or completed runs are available for this benchmark yet. You can discuss the selected Prompts files.")).toBeVisible();
 });
 
-/** An empty saved-group catalog keeps benchmark tasks and avoids a scoped preview before creation. */
+/** An empty Standard catalog starts with tasks even if evidence endpoints are unavailable. */
 it.each([true, false])("starts with an empty saved-group catalog (tasks available: %s)", async (hasTasks) => {
   vi.mocked(leaderboard.fetchLeaderboardGroupsSummary).mockResolvedValue({ archived: false, groups: [] });
   const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
-  let previewRequests = 0;
-  let previewsBeforePost: number | undefined;
+  let evidenceRequests = 0;
+  let evidenceBeforePost: number | undefined;
   vi.mocked(qa.qaRequest).mockImplementation(async (path, method, body, ...args) => {
     if (path.startsWith("/sessions?")) return { items: [], next_offset: null };
-    if (path.endsWith("/evidence-groups")) return evidenceGroups({ groups: [], executions: [] });
-    if (path.endsWith("/evidence-selection")) previewRequests += 1;
+    if (path.endsWith("/evidence-groups") || path.endsWith("/evidence-selection")) {
+      evidenceRequests += 1;
+      throw new Error("Evidence service unavailable");
+    }
     if (path === "/sessions" && method === "POST") {
-      previewsBeforePost = previewRequests;
+      evidenceBeforePost = evidenceRequests;
       row = { ...row, turns: [], context: (body as { context: qa.QaContext }).context };
       return row;
     }
@@ -264,6 +267,6 @@ it.each([true, false])("starts with an empty saved-group catalog (tasks availabl
   await waitFor(() => expect(qa.qaRequest).toHaveBeenCalledWith("/sessions", "POST", expect.objectContaining({
     context: expect.objectContaining({ task_ids: hasTasks ? ["benchmark-task"] : [] }),
   })));
-  expect(previewsBeforePost).toBe(0);
+  expect(evidenceBeforePost).toBe(0);
   if (!hasTasks) expect(await screen.findByText("No tasks or completed runs are available for this benchmark yet. You can discuss the selected Prompts files.")).toBeVisible();
 });
