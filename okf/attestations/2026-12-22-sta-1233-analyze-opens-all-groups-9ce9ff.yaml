@@ -61,3 +61,31 @@
   status: pass
   method: "Printed the storage sentence in the lineup-address passage and read it against useCollapsedLineup (its one localStorage.setItem is in toggle) in web/src/components/analyze-board/analyze-board.tsx; the rest of the note was not re-read for this change"
   details: "Browser storage holds the button's choice; a sector jump's close is not stored."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/STA-1233"
+  at: "2026-12-22T10:04:43.003245Z"
+  kind: reread
+  status: pass
+  method: "After rebasing onto main at 639804aa2, printed the Before-the-viewer-chooses and closed-lineup passages beside benchmark-analyze.tsx (asked, selected, boardLineup, lineup) and analyze-board.tsx (noRunGroup, clearForJump, oneLine); the rest of the note was not re-read for this change."
+  details: "Lineup before a viewer chooses, the closed lineup below 1280 px and the empty board."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/STA-1233"
+  at: "2026-12-22T10:04:45.801954Z"
+  kind: reread
+  status: pass
+  method: "Printed the pointer sentence and checked that analyze-board.md's Reading a board states what the lineup and selected hold; the rest of the note was not re-read."
+  details: "Points at analyze-board.md instead of restating the lineup default."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/STA-1233"
+  at: "2026-12-22T10:04:48.920060Z"
+  kind: reread
+  status: pass
+  method: "Printed the STA-1233 sentence after resolving the rebase conflict and the guide sentences it names in analyze.json; the rest of the note was not re-read."
+  details: "Names the two Analyze guide paragraphs and points at analyze-board.md."
+- note: "okf/adrs/adr-0063-analyze-model-groups.md"
+  by: "claude/STA-1233"
+  at: "2026-12-22T10:04:51.686938Z"
+  kind: reread
+  status: pass
+  method: "Printed the added sentence beside forgetChoices, startModelGroup and openDraft in web/src/components/leaderboard-model-groups.tsx on the rebased head; the rest of the ADR was not re-read."
+  details: "Replaces the earlier re-read-once rule: the click resets the summary and choices, opening a first draft resets choices."
