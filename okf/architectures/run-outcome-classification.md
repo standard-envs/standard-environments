@@ -228,7 +228,7 @@ Its own task and Execution logs controls require the displayed task to match, an
 Agent retry checks the predecessor job for the submitter or an admin. Other readers check only the displayed task
 and see the predecessor id as text. A replacement checks its own job and task. Rows without a known task
 show the predecessor or replacement job id as text.
-An unavailable candidate is reported in place. Hover starts no workspace read.
+An unavailable candidate is reported in place, and a failed recheck of a run group or its execution lineage shows that message once. Hover starts no workspace read.
 A newer selection, including a trial link, supersedes a pending check. A viewer, generation, scope or displayed
 window change discards its response. Trial links and their evidence retain their own authorization.
 The grading retry control reads the replacement job by id even when terminal to

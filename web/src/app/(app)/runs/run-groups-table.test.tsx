@@ -11,6 +11,7 @@ import { runGroupKey, runGroupLineageKey } from "@/data/run-groups-hooks";
 import { emitChange, installFakeEventSource, liveWrapper, markReady, streamSubjects } from "@/lib/live-events.test-support";
 import { appears } from "@/test/events";
 
+import { createQueryClient } from "@/lib/query-client";
 import { formatViewerTime } from "@/lib/utils";
 import * as identityStore from "@/lib/identity-store";
 import { DATASET_ID, GROUP_ID, groupWire, pageOf, renderTable } from "./run-groups.test-support";
@@ -3266,7 +3267,7 @@ it("keeps a group's jobs and its execution lineage in four-row scroll viewports"
   expect(await activated(job)).toBe(`/tasks/${lineageItem.task_id}?job=${lineageItem.job_id}`);
 });
 
-it.each(["detail", "lineage"] as const)("retires an invalidated %s action while retaining execution evidence", async (scope) => {
+it.each(["detail", "lineage"] as const)("retires a revoked %s action until the target returns, retaining execution evidence", async (scope) => {
   const pending = Promise.withResolvers<Response>();
   const started = Promise.withResolvers<void>();
   let invalidate = false;
@@ -3308,6 +3309,88 @@ it.each(["detail", "lineage"] as const)("retires an invalidated %s action while 
   });
   expect(region.getByText(evidence)).toBeVisible();
   expect(region.queryByRole("button", { name })).toBeNull();
+
+  invalidate = false;
+  await act(async () => { await client.invalidateQueries({ queryKey: key, exact: true }); });
+  const restored = await appears(() => region.queryByRole("button", { name }));
+  expect(push).not.toHaveBeenCalled();
+  const target = `/tasks/${lineageItem.task_id}`;
+  expect(await activated(restored)).toBe(scope === "detail" ? target : `${target}?job=${lineageItem.job_id}`);
+});
+
+/** Alerts whose text is exactly the recheck's message, in document order. */
+function recheckAlerts(message: string) {
+  return screen.queryAllByRole("alert").filter((alert) => alert.textContent === message);
+}
+
+/** The table inside the tab's live stream, so a recheck can finish. */
+function renderLiveTable(client = createQueryClient()) {
+  installFakeEventSource();
+  const { Wrapper } = liveWrapper(client);
+  render(<Wrapper><RunGroupsTable devUserId="dev-contributor" source={datasetSource(DATASET_ID)} /></Wrapper>);
+}
+
+it.each(["cleared", "retained"])("shows one alert when a lineage workbench recheck answers 404 with %s cache data", async (cache) => {
+  const message = "Run-group lineage request failed with HTTP 404";
+  const wire = groupWire();
+  const lineage = { items: [lineageItem], total: 1, limit: 50, next_cursor: null };
+  let fail = false;
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+    const path = String(input);
+    if (path === apiUrl(`/run-groups/${GROUP_ID}`)) return Response.json({ ...wire, workbench_targets: groupWorkbenchTargets });
+    if (!path.includes("/lineage?")) return pageResponse(wire);
+    if (fail) return Response.json({ detail: "missing" }, { status: 404 });
+    return Response.json({ ...lineage, workbench_targets: groupWorkbenchTargets });
+  }));
+  // The normal client drops a 404's data. Keep it in the second case to test the row's own error guard.
+  const client = cache === "cleared" ? createQueryClient() : new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  renderLiveTable(client);
+  await expandGroup();
+  const region = within(await appears(() => screen.queryByRole("region", { name: /Execution lineage of group/ })));
+  const button = await appears(() => region.queryByRole("button", { name: "job 3990fc52" }));
+  expect(region.getByText("current · pending")).toBeVisible();
+  await act(async () => { markReady(); });
+
+  fail = true;
+  act(() => { fireEvent.click(button); });
+  await appears(() => recheckAlerts(message)[0] ?? null);
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+  expect(recheckAlerts(message)).toHaveLength(1);
+  const cached = client.getQueryData(runGroupLineageKey("dev-contributor", GROUP_ID, 50, null));
+  expect(cached !== undefined).toBe(cache === "retained");
+  expect(screen.queryByText("current · pending")).toBeNull();
+  expect(screen.queryByRole("region", { name: /Execution lineage of group/ })).toBeNull();
+  expect(push).not.toHaveBeenCalled();
+});
+
+it("shows one alert when a detail workbench recheck answers 404", async () => {
+  const message = "Run group request failed with HTTP 404";
+  const summary: Record<string, unknown> = { ...groupWire() };
+  delete summary.children;
+  delete summary.harbor_aggregates;
+  replica.rows = [{ groupId: GROUP_ID, summary: { ...summary, has_nonterminal_child: false, has_analyzable_slots: false } }];
+  const wire = groupWire();
+  let fail = false;
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+    const path = String(input);
+    if (path === apiUrl(`/run-groups/${GROUP_ID}`)) {
+      return fail ? new Response("", { status: 404 }) : Response.json({ ...wire, workbench_targets: groupWorkbenchTargets });
+    }
+    if (path.includes("/lineage?")) return Response.json({ items: [lineageItem], total: 1, limit: 50, next_cursor: null, workbench_targets: groupWorkbenchTargets });
+    return pageResponse(wire);
+  }));
+  renderLiveTable();
+  await expandGroup();
+  const region = within(await appears(() => screen.queryByRole("region", { name: /Jobs in group/ })));
+  const button = await appears(() => region.queryByRole("button", { name: "acme/fix-login" }));
+  await act(async () => { markReady(); });
+
+  fail = true;
+  act(() => { fireEvent.click(button); });
+  await appears(() => recheckAlerts(message)[0] ?? null);
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+  expect(recheckAlerts(message)).toHaveLength(1);
+  expect(push).not.toHaveBeenCalled();
 });
 
 /** A lineage page opens at its first execution, even one React Query serves from cache. */
