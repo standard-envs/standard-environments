@@ -483,3 +483,63 @@ def test_edit_after_lost_receipt(
     assert [s["message"] for r in calls for s in json.loads(r.content)["steps"]] == [
         "later"
     ]
+
+
+def test_edit_discards_undated_prefix_and_split_tool_call(
+    settings: Path, calls: list[httpx.Request]
+) -> None:
+    """A call begun before an edit cannot leave its result in the next interval."""
+    event = _event(settings)
+    log = Path(event["transcript_path"])
+    stamp = settings.stat().st_ctime
+    prefix = json.loads(_message("private-undated", stamp))
+    del prefix["timestamp"]
+    call = json.loads(_message("", stamp - 1))
+    call.update(
+        type="assistant",
+        message=dict(
+            role="assistant",
+            id="msg",
+            model="private-model",
+            stop_reason="tool_use",
+            content=[dict(type="tool_use", id="t", name="Read", input={})],
+        ),
+    )
+    result = json.loads(_message("", stamp + 1))
+    result["message"]["content"] = [
+        dict(type="tool_result", tool_use_id="t", content="private-result")
+    ]
+    log.write_text(
+        "".join(json.dumps(line) + "\n" for line in (prefix, call, result))
+        + _message("public", stamp + 2)
+    )
+    upload(event)
+    assert len(calls) == 1
+    assert b"private" not in calls[0].content
+    assert [s["message"] for s in json.loads(calls[0].content)["steps"]] == ["public"]
+
+
+def test_settings_flip_while_sender_waits(
+    settings: Path, calls: list[httpx.Request], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A queued hook cannot send under the address it saw before a settings edit."""
+    event = _event(settings)
+    path = Path(event["transcript_path"])
+    path.write_text(_message("old", settings.stat().st_ctime - 1))
+
+    def edit(seconds: float) -> None:
+        """Replace the credential and address during coalescing."""
+        data = json.loads(settings.read_text())
+        data.update(api_url=URL + "/new", api_key=SAVED)
+        state.write_state(settings, data)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(time, "sleep", edit)
+        upload(event)
+    assert not calls
+    with path.open("a") as stream:
+        stream.write(_message("new", settings.stat().st_ctime + 2))
+    upload(event)
+    assert [str(r.url) for r in calls] == [f"{URL}/new/workflows/{WORKFLOW}/batches"]
+    assert calls[0].headers["Authorization"] == f"Bearer {SAVED}"
+    assert [s["message"] for s in json.loads(calls[0].content)["steps"]] == ["new"]
