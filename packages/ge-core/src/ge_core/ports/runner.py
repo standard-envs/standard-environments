@@ -28,6 +28,7 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
+from ge_core.harbor.team_contract import TeamExecutionDescriptor
 from ge_core.models.credential import CredentialMaterial
 from ge_core.models.market import CredentialSource
 from ge_core.ports.gateway_route import GatewayRuntime
@@ -147,6 +148,11 @@ class JobSpec(BaseModel):
     #: Saved task secrets by host variable (`TASK_SECRETS`), resolved at launch for
     #: the variables this job's tasks declare; delivered only into declaring sections.
     task_secrets: dict[str, str] = Field(default_factory=dict, repr=False)
+
+    #: Only the operator's public reference belongs on the runner port.
+    team_execution: TeamExecutionDescriptor | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
     @property
     def credential_source(self) -> CredentialSource:

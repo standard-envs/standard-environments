@@ -1,0 +1,88 @@
+---
+type: adr
+title: "ADR-0080: Freeze one hosted team attempt per Batch VM"
+description: "Bind a complete lineup to a task version and an operator contract before Harbor starts the trial."
+resource: "packages/ge-core/src/ge_core/harbor/team_contract.py"
+tags: [adr, harbor, evaluations, teams]
+status: stable
+timestamp: "2026-12-22"
+sources:
+  - "packages/ge-core/src/ge_core/harbor/team_contract.py"
+  - "packages/ge-core/src/ge_core/ports/runner.py"
+  - "packages/ge-cli-core/src/ge_cli_core/team.py"
+  - "packages/ge-core/tests/test_team_contract.py"
+related:
+  - "okf/adrs/adr-0062-public-core-private-hosted-boundary.md"
+  - "okf/adrs/adr-0063-team-evaluations.md"
+  - "okf/adrs/adr-0073-committed-team-packages.md"
+  - "okf/architectures/lane-contract.md"
+links:
+  - "https://linear.app/standard-environments/issue/STA-1072"
+  - "https://linear.app/standard-environments/issue/STA-1070"
+---
+
+# ADR-0080: Freeze one hosted team attempt per Batch VM
+
+[STA-1072](https://linear.app/standard-environments/issue/STA-1072) assigns
+each task, lineup and round in [STA-1070](https://linear.app/standard-environments/issue/STA-1070)
+one Harbor trial on its own Batch VM. The team lead can leave members idle.
+Provision the complete roster so that a later message can still start a seat.
+
+## Contract
+
+The operator supplies an opaque contract UUID, the task digest and the package
+fingerprint from the stored version. Version 1 uses the package stamp's hex
+value and the usual `sha256:` prefix for digests. The package binds the plugin
+files and local launcher. The host must never run that launcher or import task
+code. A seat command is data for its sandbox.
+
+`team_execution_contracts` checks the authored workflow before applying
+selections. It accepts the workflow metadata, plugins, members, contact
+rules and stop conditions defined in `team_contract.py`. Extra fields,
+including host hooks, image overrides and mounts, are rejected. The CLI
+planner resolves the runtime for each unique member name. A credential
+choice alone preserves the command. A catalog replacement drops the old
+command. Scripted seats remain in the roster.
+
+`LineupPlan` hashes the effective runtimes and seat selections. The judge
+stays outside the lineup. The contract also binds the operator and package
+identity, each seat's startup rule, role, prompt and plugin list, the
+`can_message` and `ends_when` rules, the build recipe and verifier isolation.
+An omitted sender keeps the workflow default. An explicit empty recipient
+list grants no contacts. Senders, recipients and stop conditions must name
+roster members.
+
+Both digests use compact JSON with sorted keys. A trusted caller keeps the
+descriptor independently. Its `verify` method parses the contract and compares
+the public fields and the digest of the normalized contract with that
+descriptor. A digest supplied by the task cannot authorize execution.
+
+## Hosted execution
+
+The shared lane starts the VM and Harbor owns execution and grading there.
+Size the VM for the hub, separate member containers, service replicas and
+verification. Build `environment/Dockerfile` once from the selected version's
+`environment` directory for `linux/amd64`. Give the hub and every member the
+same local image. Keep it on that VM and discard it at teardown.
+
+Under [ADR-0062](adr-0062-public-core-private-hosted-boundary.md), the
+operator supplies a separate private OCI image pinned by digest. Keep its
+implementation outside public wheels, the ordinary runner image and the
+task build context. Resolve the approved operator revision independently
+of task metadata. Keep each seat's credentials separate from the judge's.
+
+Use message delivery, readiness, exit and cancellation events to advance
+the trial. Starting a deferred member must preserve its unread messages.
+Use one-shot deadlines for expiry. Stop writers and seal the evidence
+before Harbor grades in an isolated verifier container on the same VM.
+Tear down attempt resources on completion, failure or cancellation. A retry
+uses the same frozen inputs with fresh state.
+
+## Implementation boundary
+
+The public interface defines the data and its validation. `JobSpec.team_execution`
+carries the typed descriptor and disappears from serialized jobs when unset.
+The predicate recognizes typed contracts and descriptors. Neither a task tag
+nor a Harbor agent name establishes operator approval. Existing Bespoke
+`team-agent` routing is unchanged. Admission, manifest delivery, the operator
+runtime and Batch launch remain separate work.
