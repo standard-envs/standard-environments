@@ -136,6 +136,52 @@ def test_repeated_checkout_preserves_existing_hosted_checkout(tmp_path: Path) ->
     assert (hosted / "private.txt").read_text() == "uncommitted private work\n"
 
 
+def test_repeated_checkout_refuses_a_different_repository_origin(
+    tmp_path: Path,
+) -> None:
+    """An existing .hosted checkout must match the requested repository origin."""
+    module = _load()
+    public = _public_repo(tmp_path / "public")
+    private = _private_repo(tmp_path / "private")
+    other = _private_repo(tmp_path / "other")
+    hosted = public / ".hosted"
+    module.checkout_hosted(public, hosted, str(private))
+
+    with pytest.raises(module.HostedCheckoutError, match="origin"):
+        module.checkout_hosted(public, hosted, str(other))
+
+
+def test_repeated_checkout_refuses_existing_checkout_without_origin(
+    tmp_path: Path,
+) -> None:
+    """An existing checkout with no origin remote cannot be accepted."""
+    module = _load()
+    public = _public_repo(tmp_path / "public")
+    hosted = public / ".hosted"
+    hosted.mkdir()
+    _git(hosted, "init", "-q")
+    (hosted / "work.txt").write_text("work\n")
+
+    with pytest.raises(module.HostedCheckoutError, match="origin"):
+        module.checkout_hosted(public, hosted, str(tmp_path / "other"))
+
+
+def test_repeated_checkout_accepts_equivalent_relative_repository_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The requested repository is normalized before comparing it with origin."""
+    module = _load()
+    public = _public_repo(tmp_path / "public")
+    private = _private_repo(tmp_path / "private")
+    hosted = public / ".hosted"
+    module.checkout_hosted(public, hosted, str(private))
+    monkeypatch.chdir(tmp_path)
+
+    roots = module.checkout_hosted(public, hosted, "private")
+
+    assert roots.hosted_root == hosted.resolve()
+
+
 def test_verify_refuses_a_hosted_directory_with_no_own_git_root(tmp_path: Path) -> None:
     """A plain directory inside the outer checkout is not a nested workspace."""
     module = _load()

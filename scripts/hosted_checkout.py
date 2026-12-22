@@ -186,6 +186,17 @@ def checkout_hosted(
             raise HostedCheckoutError(
                 f"{hosted_dir} is non-empty and not a Git checkout"
             )
+        origin_result = runner(["git", "remote", "get-url", "origin"], hosted_dir)
+        origin = origin_result.stdout.strip()
+        if origin_result.returncode != 0 or not origin:
+            detail = (origin_result.stderr or origin_result.stdout).strip()
+            raise HostedCheckoutError(f"hosted checkout has no origin remote: {detail}")
+        expected = _resolve_repository(repository)
+        actual = _resolve_repository(origin)
+        if actual != expected:
+            raise HostedCheckoutError(
+                f"hosted checkout origin {actual} does not match {expected}"
+            )
         return verify_hosted_checkout(repo_root, hosted_dir, runner=runner)
     relative = _relative_hosted_path(outer, hosted_dir)
     _check_ignored(outer, relative, runner=runner)
