@@ -11,7 +11,7 @@ from typing import Any
 from ge_cli_core.claude_code_projection import SessionPiece, TracingPeriods
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, kw_only=True)
 class AntigravityPiece(SessionPiece):
     """A projected piece and the privacy state at its acknowledged boundary."""
 
@@ -41,12 +41,14 @@ def project_antigravity_session(
     force: bool = False,
     periods: TracingPeriods | None = None,
     previous: int | None = None,
+    carried: dict[str, Any] | None = None,
     privacy: dict[str, Any] | None = None,
     idle_stops: list[dict[str, int]] | None = None,
     start_offset: int = 0,
 ) -> AntigravityPiece:
     """Replay records, switches and idle stops in order without persisting text."""
-    del subagent, final, final_before, force
+    # Privacy and idle wakes live in saved session state, not the carry-forward field.
+    del subagent, final, final_before, force, carried
     periods = periods or TracingPeriods()
     state = dict(privacy or {"idle_boundary": 0, "held": False, "switches": 0})
     stops = sorted(
@@ -181,6 +183,6 @@ def project_antigravity_session(
         model,
         None,
         interval,
-        {"privacy": state, "idle_stops": stops},
-        state["held"],
+        saved={"privacy": state, "idle_stops": stops},
+        held=state["held"],
     )
