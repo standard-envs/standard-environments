@@ -1,35 +1,42 @@
 - note: "okf/adrs/adr-0049-leaderboard-first-read.md"
   by: "claude/sta-1352-board-read-once"
-  at: "2026-12-22T17:14:18.253094Z"
+  at: "2026-12-22T18:28:58.945877Z"
   kind: reread
   status: pass
-  method: "Read the section on the group Analyze opens, with its new paragraph, against useLeaderboardComparison in leaderboard-group-bar.tsx (the opening rule, openedLater and the scope passed to the wait) and useLeaderboardRestEnabled in zero-leaderboard-page.ts. The other sections were read but not checked against their code."
-  details: "STA-1352: a later group that Analyze opens by itself gets a wait of its own; a group picked by hand gets none."
+  method: "Read the sections on changing the Standard group and on the group Analyze opens against useLeaderboardComparison in leaderboard-group-bar.tsx (the opening rule, openedLater, the scope passed to the wait, coverSelection), useLeaderboardRestEnabled in zero-leaderboard-page.ts and the dataset row of leaderboard-group-owners.ts. The other sections were not checked against their code."
+  details: "STA-1352: a later group that Analyze opens by itself gets a wait of its own. STA-1353: a dataset gets the early leaderboard subscription too, with the measured cost of its one reopening."
 - note: "okf/architectures/live-events.md"
   by: "claude/sta-1352-board-read-once"
-  at: "2026-12-22T17:14:20.823577Z"
+  at: "2026-12-22T18:29:01.520093Z"
   kind: reread
   status: pass
-  method: "Read the paragraph on the visible cold Standard or Model group page against useLeaderboardRestEnabled in zero-leaderboard-page.ts and its call in leaderboard-group-bar.tsx. The rest of the note was not re-read."
-  details: "STA-1352: a visit has one wait for its page, and a later group Analyze opens by itself gets one more."
+  method: "Read the paragraph on the visible cold Standard or Model group page against useLeaderboardRestEnabled in zero-leaderboard-page.ts and its call and coverSelection in leaderboard-group-bar.tsx. The rest of the note was not re-read."
+  details: "STA-1352 and STA-1353: the opened later group's own wait, and the early subscription on datasets."
 - note: "okf/architectures/analyze-board.md"
   by: "claude/sta-1352-board-read-once"
-  at: "2026-12-22T17:14:23.405307Z"
+  at: "2026-12-22T18:29:04.039410Z"
   kind: reread
   status: pass
-  method: "Read the paragraph on opens_group_id, its page half, against the opening rule and the wait's call in leaderboard-group-bar.tsx. Its API half was compared only with first_ranked_group and the two opening-group functions in stored_leaderboard.py. The rest of the note was not re-read."
-  details: "STA-1352: the opened later group's first page read waits up to one second for the live stream when Zero holds no row for it."
+  method: "Read the page half of the paragraph on opens_group_id against the opening rule, the wait's call and coverSelection in leaderboard-group-bar.tsx. Its API half and the rest of the note were not re-read."
+  details: "STA-1352: the opened later group's first page read waits up to one second when no live stream covers it yet."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-1352-board-read-once"
+  at: "2026-12-22T18:29:06.581785Z"
+  kind: reread
+  status: pass
+  method: "Read the two paragraphs on the cold first page and on Standard Analyze's subscription against coverSelection in leaderboard-group-bar.tsx and awaitingSetup in benchmark-analyze.tsx. The rest of the note was not re-read."
+  details: "STA-1353: Standard Analyze keeps the leaderboard subscription for datasets too; without a Zero URL only a custom benchmark listens before its setup answers."
 - note: "okf/architectures/campaigns.md"
   by: "claude/sta-1352-board-read-once"
-  at: "2026-12-22T17:32:18.718643Z"
+  at: "2026-12-22T18:29:21.099519Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: searched both notes for leaderboard-group-bar, first read, ADR-0049, one second, opens_group, whenSubjectsSettle, leaderboard page, cold page, cold read, cold open and picked by hand. No hit is about when a leaderboard page is first read. Neither note was re-read."
-  details: "STA-1352 changes when Analyze first reads the page of a group it opens by itself, which neither note states."
+  method: "Dependency-only: Searched both notes on this base for leaderboard-group-bar, first read, ADR-0049, one second, opens_group, whenSubjectsSettle, leaderboard page, cold page, cold read, cold open, picked by hand, leaderboard subscription, completeEvidence and openOnResults. The four hits are about claim locks, pilot calls and disk reads, not when a leaderboard page is first read. Neither note was re-read."
+  details: "STA-1352 and STA-1353 change when Analyze first reads the page and list of a group it opens, which neither note states."
 - note: "okf/architectures/in-app-docs.md"
   by: "claude/sta-1352-board-read-once"
-  at: "2026-12-22T17:32:18.718643Z"
+  at: "2026-12-22T18:29:21.099519Z"
   kind: dependency-only
   status: unknown
-  method: "Dependency-only: searched both notes for leaderboard-group-bar, first read, ADR-0049, one second, opens_group, whenSubjectsSettle, leaderboard page, cold page, cold read, cold open and picked by hand. No hit is about when a leaderboard page is first read. Neither note was re-read."
-  details: "STA-1352 changes when Analyze first reads the page of a group it opens by itself, which neither note states."
+  method: "Dependency-only: Searched both notes on this base for leaderboard-group-bar, first read, ADR-0049, one second, opens_group, whenSubjectsSettle, leaderboard page, cold page, cold read, cold open, picked by hand, leaderboard subscription, completeEvidence and openOnResults. The four hits are about claim locks, pilot calls and disk reads, not when a leaderboard page is first read. Neither note was re-read."
+  details: "STA-1352 and STA-1353 change when Analyze first reads the page and list of a group it opens, which neither note states."

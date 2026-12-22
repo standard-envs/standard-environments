@@ -3155,7 +3155,7 @@ again. An earlier visit's cached list opens the group it names at once; one that
 decide while it is re-read. A reader who deletes the group on screen goes to the first one left. The opened group is never
 written to the address, the history or the remembered choice. When it is the first group the page
 makes the reads it made before; otherwise it reads that group's page and board instead. When Zero holds no
-row for that page, its first read waits up to one second for the live stream (STA-1352,
+row for that page, its first read waits up to one second for a live stream that does not cover it yet (STA-1352,
 [ADR-0049](../adrs/adr-0049-leaderboard-first-read.md)). The Leaderboard tab
 and Task QA's own start keep the first group: the leaderboard also lists rows with no complete round.
 
