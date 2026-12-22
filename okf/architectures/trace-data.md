@@ -252,6 +252,7 @@ the values of variables whose names end in KEY, SECRET, TOKEN or PASSWORD, in an
 It skips exact matches shorter than eight characters or with fewer than five distinct
 characters, and may miss a value that a tool has re-encoded, for example as base64.
 Manual push still refuses such a login or provider key, and skips the rest.
+A session token total includes only usage the log reports; replies without usage add no tokens.
 The uploader saves each session's byte position, token count, batch and
 step numbers under the user's workflow config. It retries interrupted
 requests on the next hook, using the saved byte boundary. A 200 or 409

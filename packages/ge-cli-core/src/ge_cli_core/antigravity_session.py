@@ -153,6 +153,8 @@ def project_antigravity_session(
                 if type(cached) is int and cached >= 0:
                     metrics["cached_tokens"] = cached
                 step["metrics"] = metrics
+                # Review note: the session total sums reported usage; replies with
+                # no usage do not add tokens, as in the Claude Code projector.
                 tokens = (tokens or 0) + prompt + completion
         elif source == "system":
             step["extra"] = {
