@@ -35,6 +35,9 @@ regions = {
 job_identity_canaries          = ["a6a6ce6d-d048-4194-a982-06a48f9a3c8a"]
 retain_canary_job_objects_role = true
 
+# Where the runner builder publishes batch-runner (infra/runner-builder/README.md).
+runner_image_repositories = ["ge-runner-validate-output"]
+
 # The runner signer on ge-dev-temporal consumes Cloud Build events (infra/runner-builder/README.md);
 # without its subscription the current signer refuses to start (2026-12-18).
 runner_build_event_instances = {

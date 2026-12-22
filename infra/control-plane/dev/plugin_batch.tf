@@ -48,10 +48,15 @@ resource "google_project_iam_member" "plugin_run_batch_vm" {
   member  = local.plugin_run_member
 }
 
+locals {
+  # The name infra/gcpbatch gives the repository it creates.
+  image_repository = jsondecode(file("${path.module}/../../../packages/ge-core/src/ge_core/registry_cleanup.json")).repository
+}
+
 # The VM pulls the release's plugin-run image, so it reads the one repository that holds it.
 resource "google_artifact_registry_repository_iam_member" "plugin_run_reads_images" {
   location   = var.region
-  repository = "ge"
+  repository = local.image_repository
   role       = "roles/artifactregistry.reader"
   member     = local.plugin_run_member
 }

@@ -87,3 +87,23 @@ run "each_canary_reads_what_the_shared_runner_reads" {
     error_message = "A canary runs the same phases as the shared runner, so each one reads the same repositories."
   }
 }
+
+# A project whose runner image sits in `ge` has no other repository, and a grant on a missing one fails.
+run "a_project_without_a_runner_builder_grants_only_its_own_repositories" {
+  command = plan
+
+  variables {
+    job_identity_canaries     = []
+    runner_image_repositories = []
+  }
+
+  assert {
+    condition = alltrue([
+      for grants in [
+        google_artifact_registry_repository_iam_member.runner_reads_images,
+        google_artifact_registry_repository_iam_member.worker_reads_images,
+      ] : toset([for grant in grants : grant.repository]) == toset(["ge", "ge-source-mirror"])
+    ])
+    error_message = "Without a runner builder the grants name only the repositories this root creates."
+  }
+}
