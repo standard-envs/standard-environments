@@ -1,4 +1,4 @@
-import { createEvent, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, createEvent, fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
@@ -7,6 +7,7 @@ import { TEST_TAXONOMY } from "@/data/custom-benchmarks.test-support";
 import * as repoSourcesApi from "@/data/repo-sources-client";
 import * as runsApi from "@/data/runs-client";
 import * as identityStore from "@/lib/identity-store";
+import { markReady, streamSubjects } from "@/lib/live-events.test-support";
 
 import { BENCHMARK_ID, member, renderDetail, rowNames, serve } from "./custom-benchmark-detail.test-support";
 
@@ -114,6 +115,8 @@ it("lands a drop on an expansion row after its parent", async () => {
 
   renderDetail();
   await user.click(await screen.findByRole("button", { name: "1 graded trial" }));
+  await waitFor(() => expect(streamSubjects()).toContain("scores"));
+  act(() => markReady());
   const expansion = (await screen.findByText("No graded runs.")).closest("tr");
   if (!expansion) throw new Error("no expansion row");
   drag("dragStart", grip("task-3-fork"));
