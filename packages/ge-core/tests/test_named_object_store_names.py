@@ -364,3 +364,22 @@ async def test_gcs_write_new_asks_the_bucket_to_refuse_a_taken_name() -> None:
     assert await store.write_new("a", b"first") is True
     assert await store.write_new("a", b"second") is False
     assert held == {"a": b"first"}
+
+
+async def test_gcs_write_new_leaves_the_event_loop_free() -> None:
+    """While an upload hangs, the loop still runs the code that frees it."""
+    hanging, freed = threading.Event(), threading.Event()
+
+    def upload(_data: bytes, **_options: Any) -> None:
+        """Hang until the event loop frees the upload."""
+        hanging.set()
+        assert freed.wait(0.5), "the upload held up the event loop"
+
+    blob = SimpleNamespace(upload_from_string=upload)
+    client = SimpleNamespace(bucket=lambda _: SimpleNamespace(blob=lambda _: blob))
+    store = GcsNamedObjectStore("bucket", project="p", client=client)
+    writing = asyncio.create_task(store.write_new("a", b"1"))
+    assert await asyncio.to_thread(hanging.wait, 0.5)
+    freed.set()
+
+    assert await writing is True
