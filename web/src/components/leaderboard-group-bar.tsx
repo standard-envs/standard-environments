@@ -241,14 +241,16 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   const listedFirst = groupsQuery.data && (groupsQuery.data.groups[0]?.group_id ?? null);
   const [first, setFirst] = useState<{ owner: string; id: string | null }>();
   if (listedFirst !== undefined && (first?.owner !== ownerScope || first.id !== listedFirst)) setFirst({ owner: ownerScope, id: listedFirst });
-  // The first answer that names a group decides the visit, so results landing in another group move no reader;
+  // The visit's first answer decides it, naming a group or none, so results landing in another group move no reader;
   // a group no longer listed is decided again.
   const listing = openOnResults && navigation.groupId === null ? groupsQuery.data : undefined;
   /** Whether the list still holds this group. */
   const isListed = (id: string | null | undefined) => !!listing?.groups.some((g) => g.group_id === id);
+  // An earlier visit's list may name none only because it is old, so while it is re-read it does not decide.
+  const listStands = readSummary && !summaryRead.isFetching;
   if (listing && !(opening?.owner === ownerScope && (opening.id === null || isListed(opening.id)))) {
     const opens = isListed(listing.opens_group_id) ? listing.opens_group_id : undefined;
-    if (opens) setOpening({ owner: ownerScope, id: opens === listedFirst ? null : opens });
+    if (opens || listStands) setOpening({ owner: ownerScope, id: !opens || opens === listedFirst ? null : opens });
     else if (opening) setOpening(undefined);
   }
   // Review finding (a deleted first group stays selected) shown invalid: the kept id is used only

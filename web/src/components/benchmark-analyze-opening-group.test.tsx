@@ -105,6 +105,46 @@ it("stays on the opened group when a later list names another", async () => {
   expect(openedGroups()).not.toContain(EMPTY.group_id);
 });
 
+it.each(KINDS)("stays on a %s benchmark's first group when results land in another after a list that named none", async (kind) => {
+  serve(null);
+  visit();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  mount(kind, client);
+  await waitFor(() => expect(boardGroups()).toEqual([EMPTY.group_id]));
+  serve(OWN.group_id);
+  await act(async () => { await client.invalidateQueries(); });
+  expect(listReads().length).toBeGreaterThan(1);
+  expect(await selector()).toHaveValue(EMPTY.group_id);
+  expect(openedGroups()).not.toContain(OWN.group_id);
+});
+
+/** Leave a visit whose list named no group, then open the page again once another group has results. */
+async function returnAfterResults(staleTime: number) {
+  serve(null);
+  visit();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime } } });
+  const last = mount("custom", client);
+  await waitFor(() => expect(boardGroups()).toEqual([EMPTY.group_id]));
+  last.unmount();
+  serve(OWN.group_id);
+  mount("custom", client);
+  return client;
+}
+
+it("opens the group a new visit's own list names, not what a stale list left", async () => {
+  await returnAfterResults(0);
+  await waitFor(async () => expect(await selector()).toHaveValue(OWN.group_id));
+});
+
+it("lets a list still fresh from the last visit decide, so a later one moves no reader", async () => {
+  const client = await returnAfterResults(30_000);
+  expect(await selector()).toHaveValue(EMPTY.group_id);
+  expect(listReads()).toHaveLength(1);
+  await act(async () => { await client.invalidateQueries(); });
+  expect(listReads().length).toBeGreaterThan(1);
+  expect(await selector()).toHaveValue(EMPTY.group_id);
+});
+
 it("opens the next group named once the opened one is gone from the list", async () => {
   serve(OWN.group_id);
   visit();
