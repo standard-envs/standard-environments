@@ -10,6 +10,9 @@ bucket="${3:?${usage}}"
 image="${4:?${usage}}"
 commit="${5:?${usage}}"
 readonly TIMEOUT="${GE_ZERO_RELEASE_TIMEOUT_SECONDS:-600}"
+readonly STORAGE="${GE_STORAGE_URL:-https://storage.googleapis.com}"
+# One-shot deadline for the storage write, so a stalled one cannot keep the stopped agent down.
+readonly REQUEST_SECONDS=30
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 # GE_RELEASE_WAIT is split on spaces; the default keeps a checkout path with spaces whole.
 wait_report=(uv run --project "${root}" python "${root}/scripts/release_report_wait.py")
@@ -31,7 +34,12 @@ on_vm() {
     --ssh-flag=-oBatchMode=yes --command "$1" </dev/null
 }
 
-# A command run on the VM under the swap lock, whose wait ends at this script's report deadline with 75.
+# The storage write, ending at its deadline.
+request() { curl --max-time "${REQUEST_SECONDS}" "$@"; }
+
+# A command run on the VM under the swap lock, which waits up to TIMEOUT for it and then gives 75.
+# Review note (PR 4210, 2026-12-22), shown invalid: TIMEOUT comes only from the caller's own environment,
+# and that caller already runs sudo on the VM over its own SSH login, so no privilege is crossed (Code 14).
 locked() { on_vm "sudo flock -w ${TIMEOUT} -E 75 /run/ge-zero-swap.lock systemctl $1"; }
 
 # Run the agent stopped for the write again; its start pass reads zero.json. A failed restart leaves `stopped` set
@@ -46,6 +54,7 @@ start_agent() {
 stopped=""
 trap '[[ -z "${stopped}" ]] || start_agent' EXIT
 trap 'exit 1' INT TERM
+token="$(gcloud auth print-access-token)"
 
 # A container holding the VM's account can take the bucket's wake (release_events.tf), so the agent stops,
 # after any swap under way, until the write is made; an agent stopped here starts again on any exit.
@@ -58,14 +67,18 @@ esac
 
 # Each write is its own attempt, so the agent retries a digest that failed for this commit.
 attempt="$(date -u +%Y%m%dT%H%M%SZ)-$$"
+# The token goes in as a header file descriptor, so it stays out of `ps`.
 jq -cn --arg image "${image}" --arg commit "${commit}" --arg attempt "${attempt}" \
-  '{image: $image, commit: $commit, attempt: $attempt}' | gcloud storage cp - "gs://${bucket}/zero.json"
+  '{image: $image, commit: $commit, attempt: $attempt}' \
+  | request -fsS -o /dev/null -H @<(printf 'Authorization: Bearer %s\n' "${token}") \
+    -H 'Content-Type: application/json' --data-binary @- \
+    "${STORAGE}/upload/storage/v1/b/${bucket}/o?uploadType=media&name=zero.json"
 [[ -z "${stopped}" ]] || start_agent
 [[ -n "${reports}" ]] || { echo "set-zero-release: wrote ${image} as attempt ${attempt}; a hand release waits on no report"; exit 0; }
 
 # A failed swap is not ended early: a report may be an earlier attempt's, and the agent retries
 # a transient failure, so no report ends the wait early; the deadline or a broken stream does.
 want="running ${image} attempt ${attempt}"
-GE_RELEASE_WAIT_TOKEN="$(gcloud auth print-access-token)" "${wait_report[@]}" "${reports}" \
+GE_RELEASE_WAIT_TOKEN="${token}" "${wait_report[@]}" "${reports}" \
   --timeout "${TIMEOUT}" --text "${want}" \
   || { echo "set-zero-release: ${instance} did not report ${want} within ${TIMEOUT}s" >&2; exit 1; }

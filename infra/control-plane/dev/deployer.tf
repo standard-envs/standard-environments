@@ -25,7 +25,7 @@ resource "google_compute_instance_iam_member" "deployer" {
   member        = "serviceAccount:${google_service_account.deployer[each.key].email}"
 }
 
-# Deploy, and the operator releasing by hand, read where the Zero VM's reports arrive.
+# Deploy reads where the Zero VM's reports arrive; a hand release reads none (set-zero-release.sh).
 resource "google_compute_instance_iam_member" "deployer_reads_zero" {
   for_each      = length(local.main_vm) > 0 ? local.zero_pilot : toset([])
   project       = var.project_id

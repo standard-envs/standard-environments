@@ -427,6 +427,31 @@ test('a slot that is restarting is followed into its next start before its log i
     assert.match(zero.calls(), /^logs --follow --since 2026-12-17T10:00:00.000000000Z ge-zero-zero-blue-1 \|/m);
   });
 
+test('a slot followed into its next start reads its log only for what is left of one readiness deadline',
+  /** Verify the start-event wait and the log wait share GE_ZERO_READY_SECONDS rather than each taking all of it. */
+  t => {
+    const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
+    t.after(zero.clean);
+    zero.restarting('zero-blue');
+    const bin = join(zero.directory, 'bin');
+    const realDate = readlinkSync(join(bin, 'date'));
+    const realTimeout = readlinkSync(join(bin, 'timeout'));
+    rmSync(join(bin, 'date'));
+    rmSync(join(bin, 'timeout'));
+    // `date +%s` moves 500 s on each later call, as if the start took that long; `timeout` records each deadline.
+    writeFileSync(join(bin, 'date'), `#!/bin/bash
+if [ "$*" = +%s ]; then
+  n=$(cat "$TEST_STATE/date-calls" 2>/dev/null || echo 0); echo $((n + 1)) >"$TEST_STATE/date-calls"
+  echo $((1000000 + n * 500)); exit 0
+fi
+exec '${realDate}' "$@"
+`, {mode: 0o755});
+    writeFileSync(join(bin, 'timeout'), `#!/bin/bash\necho "$1" >>"$TEST_STATE/timeouts"\nexec '${realTimeout}' "$@"\n`, {mode: 0o755});
+    const result = spawnScript([script, '--wait-ready', 'blue'], zero.spawnEnv());
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(readFileSync(join(zero.directory, 'timeouts'), 'utf8').trim().split('\n'), ['600', '100']);
+  });
+
 test('a running slot that answers /keepalive is ready without reading its log',
   /** Verify --wait-ready takes a listening slot's own answer, whose log may have dropped its line (a boot empties /run). */
   t => {
@@ -438,6 +463,18 @@ test('a running slot that answers /keepalive is ready without reading its log',
     assert.equal(result.status, 0, result.stderr);
     assert.match(zero.curls(), /http:\/\/127\.0\.0\.1:14848\/keepalive$/m);
     assert.doesNotMatch(zero.calls(), /^logs --follow/m);
+  });
+
+test('a slot that never gets ready leaves its log in the journal for start.sh',
+  /** Verify a failed --wait-ready writes the slot's container log to stderr, as `up --wait` once wrote compose's error. */
+  t => {
+    const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
+    t.after(zero.clean);
+    writeFileSync(join(zero.directory, 'unhealthy-zero-blue'), '');
+    writeFileSync(join(zero.directory, 'log-zero-blue'), 'zero-cache: replica lineage mismatch\n');
+    const result = spawnScript([script, '--wait-ready', 'blue'], zero.spawnEnv());
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /ge-zero-release: zero-blue is not ready; log of ge-zero-zero-blue-1:\nzero-cache: replica lineage mismatch$/m);
   });
 
 test('a slot Docker does not start again, or whose zero-cache never says it listens, is not ready',

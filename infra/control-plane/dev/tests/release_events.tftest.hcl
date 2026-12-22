@@ -29,6 +29,63 @@ override_resource {
   }
 }
 
+override_resource {
+  target          = google_service_account.zero
+  override_during = plan
+  values = {
+    email = "ge-dev-zero@test.iam.gserviceaccount.com"
+    name  = "projects/test/serviceAccounts/ge-dev-zero@test.iam.gserviceaccount.com"
+  }
+}
+
+override_resource {
+  target          = google_pubsub_topic.release_reports["main"]
+  override_during = plan
+  values = {
+    id = "projects/test/topics/ge-dev-main-release-reports"
+  }
+}
+
+override_resource {
+  target          = google_pubsub_subscription.release_reports["main"]
+  override_during = plan
+  values = {
+    id = "projects/test/subscriptions/ge-dev-main-release-reports"
+  }
+}
+
+override_resource {
+  target          = google_pubsub_subscription.release_changes["main"]
+  override_during = plan
+  values = {
+    id = "projects/test/subscriptions/ge-dev-main-release-changes"
+  }
+}
+
+override_resource {
+  target          = google_pubsub_topic.release_reports["zero"]
+  override_during = plan
+  values = {
+    id = "projects/test/topics/ge-dev-zero-release-reports"
+  }
+}
+
+override_resource {
+  target          = google_pubsub_subscription.release_reports["zero"]
+  override_during = plan
+  values = {
+    id = "projects/test/subscriptions/ge-dev-zero-release-reports"
+  }
+}
+
+override_resource {
+  target          = google_pubsub_subscription.release_changes["zero"]
+  override_during = plan
+  values = {
+    id = "projects/test/subscriptions/ge-dev-zero-release-changes"
+  }
+}
+
 run "release_events_follow_the_vms" {
   command = plan
   variables {
@@ -61,46 +118,56 @@ run "release_events_contract" {
     error_message = "Cloud Storage publishes the bucket's notifications as the project's storage service agent."
   }
   assert {
-    condition = (
-      google_pubsub_subscription.release_changes["main"].filter == "attributes.objectId = \"release.json\""
-      && google_pubsub_subscription.release_changes["zero"].filter == "attributes.objectId = \"zero.json\""
-      && google_pubsub_subscription.release_changes["zero"].message_retention_duration == "604800s"
-    )
+    condition = alltrue([for vm, object in { main = "release.json", zero = "zero.json" } : (
+      google_pubsub_subscription.release_changes[vm].name == "ge-dev-${vm}-release-changes"
+      && google_pubsub_subscription.release_changes[vm].filter == "attributes.objectId = \"${object}\""
+      && google_pubsub_subscription.release_changes[vm].message_retention_duration == "604800s"
+    )])
     error_message = "Each VM is woken by its own object only, and a wake that lands while its agent is down waits."
   }
   assert {
-    condition = (
-      google_pubsub_subscription_iam_member.vm_reads_release_changes["main"].member == "serviceAccount:ge-dev-runtime@test.iam.gserviceaccount.com"
-      && google_pubsub_subscription_iam_member.vm_reads_release_changes["zero"].role == "roles/pubsub.subscriber"
-      && google_pubsub_topic_iam_member.vm_reports_release["zero"].role == "roles/pubsub.publisher"
-    )
-    error_message = "Each VM pulls its wake and publishes its report as its own account."
+    condition = alltrue([for vm, member in { main = "serviceAccount:ge-dev-runtime@test.iam.gserviceaccount.com", zero = "serviceAccount:ge-dev-zero@test.iam.gserviceaccount.com" } : (
+      google_pubsub_subscription_iam_member.vm_reads_release_changes[vm].subscription == "ge-dev-${vm}-release-changes"
+      && google_pubsub_subscription_iam_member.vm_reads_release_changes[vm].role == "roles/pubsub.subscriber"
+      && google_pubsub_subscription_iam_member.vm_reads_release_changes[vm].member == member
+    )])
+    error_message = "Each VM pulls its own wake as its own account."
   }
   assert {
-    condition = (
-      google_pubsub_topic.release_reports["main"].name == "ge-dev-main-release-reports"
-      && google_pubsub_topic.release_reports["zero"].name == "ge-dev-zero-release-reports"
-      && google_pubsub_topic_iam_member.vm_reports_release["main"].topic == "ge-dev-main-release-reports"
-      && google_pubsub_topic_iam_member.vm_reports_release["zero"].topic == "ge-dev-zero-release-reports"
-      && google_pubsub_topic_iam_member.vm_reports_release["main"].member == "serviceAccount:ge-dev-runtime@test.iam.gserviceaccount.com"
-    )
+    condition = alltrue([for vm, member in { main = "serviceAccount:ge-dev-runtime@test.iam.gserviceaccount.com", zero = "serviceAccount:ge-dev-zero@test.iam.gserviceaccount.com" } : (
+      google_pubsub_topic.release_reports[vm].name == "ge-dev-${vm}-release-reports"
+      && google_pubsub_topic_iam_member.vm_reports_release[vm].topic == "ge-dev-${vm}-release-reports"
+      && google_pubsub_topic_iam_member.vm_reports_release[vm].role == "roles/pubsub.publisher"
+      && google_pubsub_topic_iam_member.vm_reports_release[vm].member == member
+    )]) && length(google_pubsub_topic_iam_member.vm_reports_release) == 2
     error_message = "Each VM publishes only to its own report topic, so neither can send the other's report."
   }
   assert {
-    condition = (
-      google_pubsub_subscription.release_reports["main"].name == "ge-dev-main-release-reports"
-      && google_pubsub_subscription.release_reports["zero"].name == "ge-dev-zero-release-reports"
-    )
-    error_message = "Deploy reads each VM's reports on the subscription its metadata names."
+    condition = alltrue([for vm in ["main", "zero"] : (
+      google_pubsub_subscription.release_reports[vm].name == "ge-dev-${vm}-release-reports"
+      && google_pubsub_subscription.release_reports[vm].filter == null
+      && google_pubsub_subscription.release_reports[vm].message_retention_duration == "604800s"
+      && google_pubsub_subscription_iam_member.release_reports_readers[vm].subscription == "ge-dev-${vm}-release-reports"
+      && google_pubsub_subscription_iam_member.release_reports_readers[vm].role == "roles/pubsub.subscriber"
+      && google_pubsub_subscription_iam_member.release_reports_readers[vm].member == "serviceAccount:ge-dev-deployer@test.iam.gserviceaccount.com"
+    )]) && length(google_pubsub_subscription_iam_member.release_reports_readers) == 2
+    error_message = "Deploy alone reads a VM's reports; no other waiter shares its subscription."
   }
   assert {
-    condition = (
-      toset(keys(google_pubsub_subscription_iam_member.release_reports_readers)) == toset(["main", "zero"])
-      && google_pubsub_subscription_iam_member.release_reports_readers["zero"].member == "serviceAccount:ge-dev-deployer@test.iam.gserviceaccount.com"
-      && google_pubsub_subscription_iam_member.release_reports_readers["zero"].subscription == "ge-dev-zero-release-reports"
-      && google_pubsub_subscription_iam_member.release_reports_readers["main"].subscription == "ge-dev-main-release-reports"
-      && google_pubsub_subscription_iam_member.release_reports_readers["main"].role == "roles/pubsub.subscriber"
-    )
-    error_message = "Deploy alone reads a VM's reports; no other waiter shares its subscription."
+    condition = alltrue([for vm in ["main", "zero"] : (
+      google_pubsub_subscription.release_reports[vm].topic == "projects/test/topics/ge-dev-${vm}-release-reports"
+    )])
+    error_message = "Deploy waits on each VM's own report topic."
+  }
+  assert {
+    condition = alltrue([for vm, metadata in {
+      main = google_compute_instance.main_vm["ge-dev-main"].metadata
+      zero = google_compute_instance.zero["ge-dev-zero"].metadata
+      } : (
+      metadata["ge-release-changes"] == "projects/test/subscriptions/ge-dev-${vm}-release-changes"
+      && metadata["ge-release-reports"] == "projects/test/subscriptions/ge-dev-${vm}-release-reports"
+      && metadata["ge-release-report-topic"] == "projects/test/topics/ge-dev-${vm}-release-reports"
+    )])
+    error_message = "Each VM's metadata names its own wake, its own report topic and the subscription Deploy reads."
   }
 }

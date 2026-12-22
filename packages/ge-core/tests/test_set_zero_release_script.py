@@ -5,18 +5,24 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
+from collections.abc import Iterator
 from dataclasses import dataclass
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs, urlsplit
 
 import pytest
+from http_server_support import start_http_server, stop_http_server
 
 SCRIPT = Path(__file__).resolve().parents[3] / "infra" / "zero" / "set-zero-release.sh"
 BUCKET = "general-envs-poc-20260824-main-vm-release"
 IMAGE = "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/zero@sha256:" + "a" * 64
 COMMIT = "2" * 40
+TOKEN = "ya29.fake-deployer-token"
 REPORTS = "projects/general-envs-poc-20260824/subscriptions/ge-dev-zero-release-reports"
-# Each wait on the swap lock ends at the script's report deadline (600 s by default).
+# Each wait on the swap lock takes up to the report deadline (600 s by default).
 LOCK = "sudo flock -w 600 -E 75 /run/ge-zero-swap.lock"
 STOP = f"{LOCK} systemctl stop ge-zero-release"
 RESTART = f"{LOCK} systemctl restart --no-block ge-zero-release"
@@ -25,9 +31,8 @@ SSH = (
     " --ssh-flag=-oBatchMode=yes --command "
 )
 
-# Each call logs its credential overrides. `storage cp` keeps what it is given and fails
-# while $FAKE_VM/cp-fails exists; `compute ssh` fails while $FAKE_VM/ssh-fails does,
-# and a stop answers flock's lock-wait expiry (75) while $FAKE_VM/lock-held does.
+# Each call logs its credential overrides. `compute ssh` fails while $FAKE_VM/ssh-fails
+# exists; a stop answers flock's lock-wait expiry (75) while $FAKE_VM/lock-held does.
 FAKE_GCLOUD = """#!/usr/bin/env bash
 set -euo pipefail
 echo "$*" >>"$FAKE_VM/calls"
@@ -36,15 +41,10 @@ overrides+=" ${GOOGLE_APPLICATION_CREDENTIALS-unset}"
 case "$*" in
   "auth print-access-token"*)
     echo "token $overrides" >>"$FAKE_VM/credentials"
-    echo ya29.fake ;;
+    echo "$FAKE_TOKEN" ;;
   "compute instances describe "*)
     jq -n --arg v "$FAKE_REPORTS" \
       '{metadata: {items: [{key: "ge-release-reports", value: $v}]}}' ;;
-  "storage cp - "*)
-    echo "write $overrides" >>"$FAKE_VM/credentials"
-    [[ ! -f "$FAKE_VM/cp-fails" ]]
-    cat >"$FAKE_VM/zero.json"
-    echo upload >>"$FAKE_VM/calls" ;;
   "compute ssh "*)
     echo "ssh $overrides" >>"$FAKE_VM/credentials"
     [[ ! -f "$FAKE_VM/ssh-fails" ]] || exit 1
@@ -58,12 +58,69 @@ esac
 """
 
 # release_report_wait.py's contract for `--text`: print the report once it arrives.
+# Its arguments go to $FAKE_VM/waits, one a line, and its token to $FAKE_VM/wait-token.
 FAKE_WAIT = """#!/usr/bin/env bash
 set -euo pipefail
 echo wait >>"$FAKE_VM/calls"
-printf '%s' "$1" >"$FAKE_VM/subscription"
+printf '%s\\n' "$@" >"$FAKE_VM/waits"
+printf '%s' "$GE_RELEASE_WAIT_TOKEN" >"$FAKE_VM/wait-token"
 echo "${*: -1}"
 """
+
+# Every storage request carries a deadline; one without fails the run.
+DEADLINE_CURL = """#!/usr/bin/env bash
+[[ " $* " == *" --max-time "* ]] || { echo "curl without --max-time: $*" >&2; exit 2; }
+exec "$REAL_CURL" "$@"
+"""
+
+# A call naming $FAKE_STALL never answers, so only its deadline ends it (curl's 28).
+STALLING_CURL = """#!/usr/bin/env bash
+if [[ "$*" == *"$FAKE_STALL"* ]]; then
+  [[ " $* " != *" --max-time "* ]] || exit 28
+  exec sleep 30
+fi
+exec "$REAL_CURL" "$@"
+"""
+
+
+def _handler(vm_dir: Path) -> type[BaseHTTPRequestHandler]:
+    """GCS's media upload for gs://BUCKET/zero.json alone; answers 503 while
+    $FAKE_VM/cp-fails exists."""
+
+    class Handler(BaseHTTPRequestHandler):
+        """One fake bucket's upload endpoint."""
+
+        def log_message(self, *args: object) -> None:
+            """Keep the test output quiet."""
+
+        def _send(self, status: int) -> None:
+            """Answer *status* with an empty JSON body."""
+            self.send_response(status)
+            self.end_headers()
+            self.wfile.write(b"{}")
+
+        def do_POST(self) -> None:
+            """Keep the body as zero.json when the path, name and token are right."""
+            url = urlsplit(self.path)
+            query = {key: values[0] for key, values in parse_qs(url.query).items()}
+            body = self.rfile.read(int(self.headers["Content-Length"])).decode()
+            if self.headers.get("Authorization") != f"Bearer {TOKEN}":
+                self._send(401)
+            elif (
+                url.path != f"/upload/storage/v1/b/{BUCKET}/o"
+                or query != {"uploadType": "media", "name": "zero.json"}
+                or self.headers.get("Content-Type") != "application/json"
+            ):
+                self._send(400)
+            elif (vm_dir / "cp-fails").exists():
+                self._send(503)
+            else:
+                (vm_dir / "zero.json").write_text(body)
+                with (vm_dir / "calls").open("a") as calls:
+                    calls.write("upload\n")
+                self._send(200)
+
+    return Handler
 
 
 @dataclass
@@ -92,13 +149,19 @@ exec "$(dirname "$0")/wait-report" "${@:6}"
 
 
 @pytest.fixture
-def vm(tmp_path: Path) -> VM:
-    """Fake gcloud and report waiter for the Zero VM."""
+def vm(tmp_path: Path) -> Iterator[VM]:
+    """Fake bucket, gcloud and report waiter for the Zero VM."""
     root = tmp_path / "vm"
     root.mkdir()
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _handler(root))
+    stop, thread = start_http_server(server)
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
-    for name, body in (("gcloud", FAKE_GCLOUD), ("wait-report", FAKE_WAIT)):
+    for name, body in (
+        ("gcloud", FAKE_GCLOUD),
+        ("wait-report", FAKE_WAIT),
+        ("curl", DEADLINE_CURL),
+    ):
         (bin_dir / name).write_text(body)
         (bin_dir / name).chmod(0o755)
     env = {
@@ -106,6 +169,9 @@ def vm(tmp_path: Path) -> VM:
         "PATH": f"{bin_dir}:{os.environ['PATH']}",
         "FAKE_VM": str(root),
         "FAKE_REPORTS": REPORTS,
+        "FAKE_TOKEN": TOKEN,
+        "GE_STORAGE_URL": f"http://127.0.0.1:{server.server_address[1]}",
+        "REAL_CURL": str(shutil.which("curl")),
         "GE_RELEASE_WAIT": str(bin_dir / "wait-report"),
         # Deploy's run, which waits on the VM's report; a hand release unsets it.
         "GE_RELEASE_READER": "deployer",
@@ -115,7 +181,8 @@ def vm(tmp_path: Path) -> VM:
         "GOOGLE_APPLICATION_CREDENTIALS",
     ):
         env.pop(name, None)
-    return VM(root, env)
+    yield VM(root, env)
+    stop_http_server(server, stop, thread)
 
 
 def _run(vm: VM) -> subprocess.CompletedProcess[str]:
@@ -138,7 +205,48 @@ def test_the_agent_is_stopped_before_the_write_and_restarted_before_the_wait(
 
     assert done.returncode == 0, done.stderr
     assert vm.sequence() == [STOP, "upload", RESTART, "wait"]
-    assert f'"image":"{IMAGE}"' in (vm.root / "zero.json").read_text()
+    written = json.loads((vm.root / "zero.json").read_text())
+    assert written == {"image": IMAGE, "commit": COMMIT, "attempt": written["attempt"]}
+    assert written["attempt"]
+
+
+def test_deploy_waits_for_this_attempts_running_report_until_the_deadline(
+    vm: VM,
+) -> None:
+    """A report of another image or an earlier attempt must not end Deploy's wait."""
+    done = _run(vm)
+
+    assert done.returncode == 0, done.stderr
+    attempt = json.loads((vm.root / "zero.json").read_text())["attempt"]
+    assert (vm.root / "waits").read_text().splitlines() == [
+        REPORTS,
+        "--timeout",
+        "600",
+        "--text",
+        f"running {IMAGE} attempt {attempt}",
+    ]
+    assert (vm.root / "wait-token").read_text() == TOKEN
+
+
+def test_a_storage_write_that_stalls_ends_at_its_deadline_and_restarts_the_agent(
+    vm: VM,
+) -> None:
+    """The agent is stopped across the write, so a stalled write must end and reach
+    the exit that starts the agent again."""
+    bin_dir = Path(vm.env["PATH"].split(":", 1)[0])
+    (bin_dir / "curl").write_text(STALLING_CURL)
+    vm.env["FAKE_STALL"] = "/upload/"
+
+    done = subprocess.run(
+        ["bash", str(SCRIPT), "ge-dev-zero", "us-east1-b", BUCKET, IMAGE, COMMIT],
+        env=vm.env,
+        capture_output=True,
+        text=True,
+        timeout=10,
+    )
+
+    assert done.returncode != 0
+    assert vm.sequence() == [STOP, RESTART]
 
 
 def test_a_failed_write_still_restarts_the_agent(vm: VM) -> None:
@@ -178,7 +286,7 @@ def test_deploy_waits_on_the_subscription_the_vm_metadata_names(vm: VM) -> None:
     done = _run(vm)
 
     assert done.returncode == 0, done.stderr
-    assert (vm.root / "subscription").read_text() == REPORTS
+    assert (vm.root / "waits").read_text().splitlines()[0] == REPORTS
 
 
 def test_a_hand_release_writes_and_restarts_the_agent_and_waits_on_no_report(
@@ -258,7 +366,7 @@ def test_ssh_runs_as_the_callers_own_login_and_the_write_as_the_deployer(
     vm: VM,
 ) -> None:
     """Deploy sets the deployer, which has no SSH, through these two variables; the
-    SSH calls drop them, and the write and the waiter's token keep them."""
+    SSH calls drop them, and the token for the write and the waiter keeps them."""
     vm.env["CLOUDSDK_AUTH_CREDENTIAL_FILE_OVERRIDE"] = "/runner/deployer.json"
     vm.env["GOOGLE_APPLICATION_CREDENTIALS"] = "/runner/deployer.json"
 
@@ -270,5 +378,4 @@ def test_ssh_runs_as_the_callers_own_login_and_the_write_as_the_deployer(
         "ssh unset unset",
         "ssh unset unset",
         "token /runner/deployer.json /runner/deployer.json",
-        "write /runner/deployer.json /runner/deployer.json",
     ]
