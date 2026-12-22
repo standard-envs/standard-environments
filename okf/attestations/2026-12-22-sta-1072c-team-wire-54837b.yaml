@@ -1,0 +1,12 @@
+- note: "okf/adrs/adr-0080-hosted-team-harness-execution.md"
+  by: "codex/sta-1072c-team-wire"
+  at: "2026-12-22T07:53:48.518586Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0080 and checked the Batch wire format and implementation boundary against JobSpec, submit, placement and run_phase. No operator runtime or hosted launch verified."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/sta-1072c-team-wire"
+  at: "2026-12-22T07:53:51.329626Z"
+  kind: reread
+  status: pass
+  method: "Checked Hosted team wire format against the manifest and handle validators, SecretPayload.for_phase, check_team and VM reconstruction. No whole-note review or cloud verification."

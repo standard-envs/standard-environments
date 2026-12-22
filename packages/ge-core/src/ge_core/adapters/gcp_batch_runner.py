@@ -54,6 +54,7 @@ from ge_core.gcp_batch.egress import canonical_image_name, sidecar_local_name
 from ge_core.gcp_batch.gpus import GpuUnavailable, gpu_of, gpu_requests
 from ge_core.gcp_batch.handle import (
     HANDLE_SCHEMA_VERSION,
+    TEAM_HANDLE_SCHEMA_VERSION,
     AdvanceTarget,
     GcpBatchHandle,
     PhaseRecord,
@@ -1324,6 +1325,48 @@ class GcpBatchRunner:
         config.pop("n_attempts", None)
         return config
 
+    def _phase_manifest(
+        self,
+        spec: JobSpec,
+        phase: BatchPhase,
+        config: dict[str, Any],
+        digests: list[str],
+        images: dict[str, str],
+        *,
+        regrade: _RegradeReference | None = None,
+    ) -> PhaseManifest:
+        """Project public agent data only onto the phase that runs the agent."""
+        assert self._task_cas is not None
+        agent = phase is BatchPhase.AGENT
+        team = spec.team_execution if agent else None
+        single = team is not None or (
+            regrade is None and is_team_job_config(spec.harbor_job_config)
+        )
+        return PhaseManifest(
+            schema_version=2 if team is not None else 1,
+            team_execution=team,
+            job_id=spec.job_id,
+            phase=phase,
+            harbor_job_config=config,
+            task_archive_digests=digests,
+            skill_overlay_digests=skill_reference_digests(config),
+            task_cas=self._task_cas,
+            tree_cas=self._task_cas,
+            source_output_digest=regrade.source_output_digest if regrade else None,
+            source_job_id=regrade.source_job_id if regrade else None,
+            source_trial_name=regrade.trial_name if regrade else None,
+            extra_env=dict(spec.extra_env),
+            images=images,
+            model_route=(
+                _MODEL_ROUTE.dump_python(spec.model_route, mode="json")
+                if agent and spec.model_route is not None
+                else None
+            ),
+            gateway_channel=config.get("gateway_channel"),
+            submitted_by=spec.submitted_by,
+            n_concurrent_trials=1 if single else self._n_concurrent_trials,
+        )
+
     def _job_request(
         self,
         job_id: UUID,
@@ -1673,6 +1716,8 @@ class GcpBatchRunner:
         self, typed: GcpBatchHandle, observer: PlacementObserver | None
     ) -> RunHandle:
         """Reserving -> Creating for the live phase; every insert is budget-checked."""
+        if typed.team_execution is not None:
+            raise GcpBatchRefused("hosted team execution is not enabled")
         clients = await self._c()
         s = self._placement_settings(typed)
         record = typed.live()
@@ -2807,7 +2852,7 @@ class GcpBatchRunner:
         if existing is not None:
             return self._run_handle(existing, RunStatus.RUNNING)
 
-        if is_team_harness_contract(spec.team_execution):
+        if spec.team_execution is not None or spec.team_roles is not None:
             raise GcpBatchRefused("hosted team execution is not enabled")
 
         # The worker map enrolls new UUIDs. The rollout installs Terraform's
@@ -2828,52 +2873,27 @@ class GcpBatchRunner:
             )
 
         digests = self._task_digests(spec.harbor_job_config)
-        team_job = is_team_job_config(spec.harbor_job_config)
-        graded_in_place = bool(kwargs.get(GRADED_IN_PLACE)) or team_job
+        graded_in_place = (
+            bool(kwargs.get(GRADED_IN_PLACE))
+            or is_team_job_config(spec.harbor_job_config)
+            or spec.team_execution is not None
+        )
         agent_config = self._agent_config(
             spec, digests, graded_in_place=graded_in_place
         )
         images = await self._launch_images(kwargs)
         # Refused before anything durable is written, so nothing needs cleaning.
         shape = await self._submit_shape(spec, digests, images, kwargs)
-        route = (
-            _MODEL_ROUTE.dump_python(spec.model_route, mode="json")
-            if spec.model_route is not None
-            else None
-        )
+        payload = SecretPayload.for_phase(spec, BatchPhase.AGENT)
         phases = [(BatchPhase.AGENT, agent_config)]
         if not graded_in_place:
             phases.append((BatchPhase.GRADER, self._grader_config(agent_config)))
         for phase, config in phases:
-            manifest = PhaseManifest(
-                job_id=spec.job_id,
-                phase=phase,
-                harbor_job_config=config,
-                task_archive_digests=digests,
-                skill_overlay_digests=skill_reference_digests(config),
-                task_cas=self._task_cas,
-                tree_cas=self._task_cas,
-                extra_env=dict(spec.extra_env),
-                images=dict(images),
-                # The regrade runs Harbor's NopAgent; the admitted route is the
-                # agent phase's to enforce and would refuse a config without it.
-                model_route=route if phase is BatchPhase.AGENT else None,
-                gateway_channel=config.get("gateway_channel"),
-                submitted_by=spec.submitted_by,
-                n_concurrent_trials=1 if team_job else self._n_concurrent_trials,
-            )
+            manifest = self._phase_manifest(spec, phase, config, digests, images)
             await self._write_named(
                 manifest_object(spec.job_id, phase), manifest.model_dump_json().encode()
             )
 
-        payload = SecretPayload(
-            credential=spec.credential,
-            judge_credential=spec.judge_credential,
-            litellm_key=spec.litellm_key,
-            gateway_runtime=spec.gateway_runtime,
-            judge_gateway_runtime=spec.judge_gateway_runtime,
-            task_secrets=spec.task_secrets,
-        )
         secret_id = secret_id_for(spec.job_id)
         await self._ensure_secret(
             secret_id,
@@ -2883,6 +2903,12 @@ class GcpBatchRunner:
         )
         # Deciding (KTD5): no Compute or Batch call yet; `status()` places it.
         typed = GcpBatchHandle(
+            schema_version=(
+                TEAM_HANDLE_SCHEMA_VERSION
+                if spec.team_execution is not None
+                else HANDLE_SCHEMA_VERSION
+            ),
+            team_execution=spec.team_execution,
             job_id=spec.job_id,
             project=s.project,
             region=s.region,
@@ -2948,24 +2974,10 @@ class GcpBatchRunner:
         shape = await self._submit_shape(
             spec, digests, images, kwargs, agent_runs=False
         )
-        manifest = PhaseManifest(
-            job_id=spec.job_id,
-            phase=BatchPhase.GRADER,
-            harbor_job_config=config,
-            task_archive_digests=digests,
-            skill_overlay_digests=skill_reference_digests(config),
-            task_cas=self._task_cas,
-            tree_cas=self._task_cas,
-            source_output_digest=regrade.source_output_digest,
-            source_job_id=regrade.source_job_id,
-            source_trial_name=regrade.trial_name,
-            extra_env=dict(spec.extra_env),
-            images=images,
-            model_route=None,
-            gateway_channel=config.get("gateway_channel"),
-            submitted_by=spec.submitted_by,
-            n_concurrent_trials=self._n_concurrent_trials,
+        manifest = self._phase_manifest(
+            spec, BatchPhase.GRADER, config, digests, images, regrade=regrade
         )
+        payload = SecretPayload.for_phase(spec, BatchPhase.GRADER)
         secret_id = secret_id_for(spec.job_id)
         typed = GcpBatchHandle(
             job_id=spec.job_id,
@@ -3009,13 +3021,6 @@ class GcpBatchRunner:
         await self._write_named(
             manifest_object(spec.job_id, BatchPhase.GRADER),
             manifest.model_dump_json().encode(),
-        )
-        payload = SecretPayload(
-            judge_credential=spec.judge_credential,
-            litellm_key=spec.litellm_key,
-            gateway_runtime=spec.gateway_runtime,
-            judge_gateway_runtime=spec.judge_gateway_runtime,
-            task_secrets=spec.task_secrets,
         )
         await self._ensure_secret(
             secret_id,
@@ -4475,15 +4480,15 @@ class GcpBatchRunner:
             typed = await self.read_typed_handle(job_id)
             if typed is None and external_ref:
                 typed = await self._adopt_fallback_pending(
-                    _refuse_newer(GcpBatchHandle.model_validate_json(external_ref))
+                    _parse_handle(external_ref, "external_ref")
                 )
         except GcpBatchRefused:
             logger.warning("gcpbatch handle for %s cannot be probed", job_id)
             return RuntimeState.UNKNOWN  # a newer schema than this worker's
-        except ValueError as exc:
+        except ValueError:
             # A malformed handle is never "absent": relaunching over a live job
             # would be worse than an unknown probe.
-            logger.warning("gcpbatch handle for %s is malformed: %s", job_id, exc)
+            logger.warning("gcpbatch handle for %s is malformed", job_id)
             return RuntimeState.UNKNOWN
         if typed is None:
             return RuntimeState.INACTIVE
@@ -5409,34 +5414,30 @@ def _subnetwork_path(name: str | None, region: str) -> str | None:
 def _parse_handle(raw: str, source: str) -> GcpBatchHandle:
     """Refuse a newer schema before validation; a malformed handle is never 'absent'."""
     try:
-        version = json.loads(raw).get("schema_version", 1)
-    except (ValueError, AttributeError) as exc:
-        raise GcpBatchRefused(f"{source} is not a gcpbatch handle") from exc
-    if isinstance(version, int) and version > HANDLE_SCHEMA_VERSION:
+        data = json.loads(raw)
+        version = data.get("schema_version", 1)
+    except (ValueError, AttributeError):
+        raise GcpBatchRefused(f"{source} is not a gcpbatch handle") from None
+    reader = (
+        TEAM_HANDLE_SCHEMA_VERSION
+        if data.get("team_execution") is not None
+        else HANDLE_SCHEMA_VERSION
+    )
+    if isinstance(version, int) and version > reader:
         raise GcpBatchRefused(
             f"gcpbatch handle schema_version {version} is newer than this "
-            f"worker's {HANDLE_SCHEMA_VERSION}; upgrade the worker"
+            f"worker's {reader}; upgrade the worker"
         )
     try:
-        return _refuse_newer(GcpBatchHandle.model_validate_json(raw))
-    except ValueError as exc:
-        raise GcpBatchRefused(f"{source} is not a readable gcpbatch handle") from exc
+        return GcpBatchHandle.model_validate_json(raw)
+    except ValueError:
+        raise GcpBatchRefused(f"{source} is not a readable gcpbatch handle") from None
 
 
 def _look_job_name(typed: GcpBatchHandle) -> str | None:
     """The job a look reads: the live record's, or None before the phase has a job
     or once the handle has ended."""
     return None if typed.terminal_status is not None else typed.live().job_name
-
-
-def _refuse_newer(typed: GcpBatchHandle) -> GcpBatchHandle:
-    """KTD13: a handle this code does not understand is refused, never rewritten."""
-    if typed.schema_version > HANDLE_SCHEMA_VERSION:
-        raise GcpBatchRefused(
-            f"gcpbatch handle schema_version {typed.schema_version} is newer than "
-            f"this worker's {HANDLE_SCHEMA_VERSION}; upgrade the worker"
-        )
-    return typed
 
 
 def _live_job_name(typed: GcpBatchHandle) -> str:

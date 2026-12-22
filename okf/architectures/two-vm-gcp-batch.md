@@ -1369,6 +1369,39 @@ operator CLI (`ge-api gcpbatch reconcile`, which keeps default `live_only=False`
 
 Skill2Env conversion was removed on 2026-11-21 (see [Skill2Env](skill2env-authoring.md)), and no phase runner uses the Batch adapter for it. `GcpBatchRunner.client_channels()`, which shared the estate's client bundle with such runners, stays and only tests call it.
 
+## Hosted team wire format
+
+[ADR-0080](../adrs/adr-0080-hosted-team-harness-execution.md) reserves
+manifest schema 2 for an agent phase with a version 1 `team_execution`
+descriptor. The task archive list must contain just its task digest,
+concurrency must be one and the three regrade source fields must be absent
+or null. A grader gets a schema 1 manifest without the descriptor.
+
+A schema 10 handle carries that descriptor for an agent graded in place.
+The worker checks the phase and grading mode. It rejects a grader record
+or regrade source ID on that handle. The row and the external reference
+preserve the same descriptor
+when a worker recovers a preparation hold. Earlier workers refuse schema
+10. Other jobs still write schema 9 and omit the optional field.
+
+`JobSpec.team_roles` is excluded from job dumps. The agent's
+`SecretPayload.team_roles` carries version 1, the job UUID, the contract
+digest and a map keyed by seat name. Each entry holds either a credential
+with a nonempty environment or a gateway runtime. Scripted seats need no
+entry. Encoding and VM reconstruction require matching job and contract,
+no more entries than seats and no shared agent credential, gateway runtime
+or LiteLLM key. The descriptor carries a count. Checking names against
+the full roster still requires the private contract.
+
+The judge uses `judge_credential` and `judge_gateway_runtime`. For a team
+regrade, the worker omits the seat map and agent channels when it
+serializes the secret. The VM rejects seat grants paired with a grader manifest.
+Ordinary regrades retain their existing gateway fields.
+
+These codecs do not enable execution. Fresh hosted submissions stop
+before writes, recovered team handles cannot enter placement, and
+`run_phase` stops before materializing a team task.
+
 ## Hosted team sizing
 
 For [ADR-0080](../adrs/adr-0080-hosted-team-harness-execution.md),
