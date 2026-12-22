@@ -1,0 +1,35 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1078"
+  at: "2026-12-22T02:32:29.287208Z"
+  kind: reread
+  status: pass
+  method: "Read the grouping paragraphs around the changed lines against BenchmarkAnalyze, useGroupingChoice, ModelGroupControls and the Standard group bar. Other sections were not rechecked."
+  details: "The Standard group bar offers Create model group."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-1078"
+  at: "2026-12-22T02:32:29.287208Z"
+  kind: reread
+  status: pass
+  method: "Read the grouping paragraphs around the changed lines against BenchmarkAnalyze, useGroupingChoice, ModelGroupControls and the Standard group bar. Other sections were not rechecked."
+  details: "The Standard group bar offers Create model group."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1078"
+  at: "2026-12-22T02:32:32.147136Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0063 and the guide paragraphs list of docs-authoring around the Analyze entry against the two changed guide paragraphs and the web diff. Other sections of docs-authoring were not rechecked."
+  details: "Recorded the Standard entry point and the guides that describe it."
+- note: "okf/adrs/adr-0063-analyze-model-groups.md"
+  by: "claude/sta-1078"
+  at: "2026-12-22T02:32:32.147136Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0063 and the guide paragraphs list of docs-authoring around the Analyze entry against the two changed guide paragraphs and the web diff. Other sections of docs-authoring were not rechecked."
+  details: "Recorded the Standard entry point and the guides that describe it."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1078"
+  at: "2026-12-22T02:32:35.318191Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched campaigns.md for Create model group, Create group, group bar, Grouping, leaderboard-group-bar and leaderboard-model-groups, no matches. The note was not otherwise read."
+  details: "Named because it depends on analyze-board.md; round conversion is unchanged."
