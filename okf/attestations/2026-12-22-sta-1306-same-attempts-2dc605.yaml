@@ -26,3 +26,10 @@
   status: unknown
   method: "Dependency-only: Searched the note for tool_calls, mcp, tools called, call count, start-up and _backfill: no line matches. The note was not read through."
   details: "Named only because analyze-board.md changed."
+- note: "okf/adrs/adr-0035-gateway-ttft-read-time-attribution.md"
+  by: "claude/sta-1306-same-attempts"
+  at: "2026-12-22T15:34:47.748697Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read the ADR through and searched metric_registry.py for ttft: its key tuple, extractor and rows are untouched, and the change there is a comment in _invoked. The ADR's references into score_projection.py, gateway_ttft.py, call_record_deletion.py and the migration were not checked."
+  details: "Named only because a comment was added to metric_registry.py."
