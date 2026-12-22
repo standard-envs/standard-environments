@@ -149,6 +149,7 @@ class _FakePlatform:
     """Minimal in-memory platform matching contract sections 4 and 5."""
 
     def __init__(self) -> None:
+        """Initialize empty batch, end, run, and session trackers."""
         self.batches: list[dict[str, Any]] = []
         self.ends: list[dict[str, Any]] = []
         self.runs: dict[tuple[str, str], dict[str, Any]] = {}
@@ -532,6 +533,8 @@ def test_non_prompt_user_records_between_done_and_next_prompt_do_not_cut(
             + _line("user", "meta note", isMeta=True)
             + _line("user", "compaction summary", isCompactSummary=True)
             + _line("user", "<local-command-stdout>ok</local-command-stdout>")
+            + _line("user", "<bash-stdout>Ended run</bash-stdout>")
+            + _line("user", "[Request interrupted by user]")
             + _line("user", "<task-notification>subagent done</task-notification>")
             + _assistant("m2", [{"type": "text", "text": "All done."}])
         )
@@ -939,6 +942,7 @@ def test_cli_row_without_prompt_event_cuts_on_prompt_record(
     log_file = log_root / "conv-1.jsonl"
 
     def accept(ev: dict[str, Any]) -> _workflow_cli.AcceptedHook | None:
+        """Accept any synthetic event for conv-1."""
         return _workflow_cli.AcceptedHook(
             root=log_root,
             file=log_file,
@@ -947,6 +951,7 @@ def test_cli_row_without_prompt_event_cuts_on_prompt_record(
         )
 
     def read_group(lead: Any, _t: Any, _l: Any) -> list[tuple[Any, bytes]]:
+        """Read only the synthetic lead transcript."""
         return [(lead, lead.read())]
 
     def project(
@@ -960,6 +965,7 @@ def test_cli_row_without_prompt_event_cuts_on_prompt_record(
         periods: TracingPeriods | None = None,
         previous: int | None = None,
     ) -> SessionPiece:
+        """Project synthetic JSONL role/text lines into ATIF steps."""
         del subagent, final, final_before, force, periods, previous
         steps, consumed, sid = [], 0, next_step_id
         for raw in data.splitlines(keepends=True):
@@ -1340,4 +1346,100 @@ def test_prompt_wake_before_record_run_done_still_cuts(
     assert [s["message"] for b in run2_batches for s in b["steps"]] == [
         "raced job two",
         "raced answer",
+    ]
+
+
+def test_codex_injected_notifications_after_done_do_not_cut_early(
+    env: tuple[Path, _FakePlatform], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Codex <subagent_notification> and <turn_aborted> user blocks do not cut early."""
+    from ge_cli._workflow_upload import upload
+
+    root, platform = env
+    path, sid = _codex_log(root)
+    runner = CliRunner()
+
+    path.write_text(_codex_user("job one") + _codex_assistant("done"))
+    upload(_codex_event(path, sid, "Stop"), cli="codex")
+    monkeypatch.setenv("CODEX_THREAD_ID", sid)
+    assert runner.invoke(app, ["workflow", "done"]).exit_code == 0
+
+    with path.open("a") as handle:
+        handle.write(
+            _codex_user("<subagent_notification>done</subagent_notification>")
+            + _codex_user("<turn_aborted>stopped</turn_aborted>")
+            + _codex_user("real second codex prompt")
+            + _codex_assistant("real second answer")
+        )
+    upload(_codex_event(path, sid, "UserPromptSubmit"), cli="codex")
+    upload(_codex_event(path, sid, "Stop"), cli="codex")
+
+    run2_batches = [b for b in platform.batches if b["run"] != sid]
+    assert run2_batches
+    run2_msgs = [s["message"] for b in run2_batches for s in b["steps"]]
+    assert run2_msgs == ["real second codex prompt", "real second answer"]
+
+
+def test_named_run_404_on_done_does_not_mark_lead_ended(
+    env: tuple[Path, _FakePlatform], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A 404 on done for a named run leaves the lead open and status clear."""
+    from ge_cli._workflow_upload import upload
+
+    root, platform = env
+    path = _claude_log(root)
+    runner = CliRunner()
+    monkeypatch.setenv("SE_WORKFLOW_RUN", "unflushed-team")
+
+    path.write_text(_line("user", "queued"))
+    platform.next_batch_status.append(httpx.ConnectError("offline"))
+    upload(_event(path, "UserPromptSubmit"))
+
+    # Server has never seen the named run -> 404 -> prints No run to end, stays open.
+    res = runner.invoke(app, ["workflow", "done"])
+    assert res.exit_code == 0
+    assert "No run to end" in res.output
+    status = runner.invoke(app, ["workflow", "status"])
+    assert "ended" not in status.output.lower()
+
+
+def test_undated_trailing_lines_under_off_periods_do_not_block_cut(
+    env: tuple[Path, _FakePlatform], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Undated lines between Run 1's last step and Prompt 2 still cut to Run 2."""
+    from ge_cli._workflow_upload import upload
+
+    root, platform = env
+    path = _claude_log(root)
+    runner = CliRunner()
+
+    path.write_text(
+        _line("user", "job one") + _assistant("m1", [{"type": "text", "text": "r1"}])
+    )
+    upload(_event(path, "Stop"))
+    # Toggle off/connect so periods.boundaries is non-empty while interval is None.
+    with state.tracing_switch(root, off=True):
+        pass
+    with state.tracing_switch(root, off=False):
+        pass
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", path.stem)
+    assert runner.invoke(app, ["workflow", "done"]).exit_code == 0
+
+    with path.open("a") as handle:
+        handle.write(
+            json.dumps({"type": "queue-operation"})
+            + "\n"
+            + json.dumps({"type": "last-prompt"})
+            + "\n"
+            + _line("user", "job two after undated")
+            + _assistant("m2", [{"type": "text", "text": "r2"}])
+        )
+    upload(_event(path, "UserPromptSubmit"))
+    upload(_event(path, "Stop"))
+
+    run2_batches = [b for b in platform.batches if b["run"] != path.stem]
+    assert run2_batches and run2_batches[0]["batch"] == 1
+    assert [s["message"] for b in run2_batches for s in b["steps"]] == [
+        "job two after undated",
+        "r2",
     ]

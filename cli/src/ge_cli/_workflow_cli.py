@@ -176,7 +176,18 @@ _CLAUDE_NON_PROMPT = (
     "<local-command-caveat>",
     "<local-command-stdout>",
     "<local-command-stderr>",
+    "<bash-input>",
+    "<bash-stdout>",
+    "<bash-stderr>",
     "<task-notification>",
+    "[Request interrupted by user]",
+)
+_CODEX_NON_PROMPT = (
+    "<subagent_notification>",
+    "<turn_aborted>",
+    "<environment_context>",
+    "<permissions instructions>",
+    "<collaboration_mode>",
 )
 
 
@@ -520,7 +531,8 @@ def _codex_prompt_time(event: dict[str, Any]) -> float | None:
         or payload.get("role") != "user"
     ):
         return None
-    if not _content_text(payload.get("content"), ("input_text", "text")):
+    text = _content_text(payload.get("content"), ("input_text", "text"))
+    if not text or text.startswith(_CODEX_NON_PROMPT):
         return None
     return _record_timestamp(event.get("timestamp"))
 

@@ -33,3 +33,10 @@
   status: unknown
   method: "Dependency-only: Searched for se workflow, workflow done, and llms.txt references; full notes not re-read"
   details: "No structural change to docs authoring, llms.txt policy, or main-vm runbook; only workflow-run description updated."
+- note: "okf/architectures/trace-data.md"
+  by: "antigravity/sta-1140-run-cut"
+  at: "2026-12-22T14:07:21.934914Z"
+  kind: reread
+  status: pass
+  method: "Re-read edited trace-data.md lines 224-244 after local-review filter update against _workflow_cli.py"
+  details: "Documented bash-stdout/interrupted and Codex injected non-prompt exclusions."

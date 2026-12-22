@@ -481,8 +481,9 @@ deferred `end_pending` sends `/end` once batch 1 lands and clears on permanent
 (or on any wake for a CLI row with empty `new_work_events`), the uploader cuts at
 the first prompt record whose timestamp is at or after `done_at` (via
 `WorkflowCli.prompt_time`, counting Claude slash commands and skipping `tool_result`,
-`isMeta`, `isCompactSummary`, `isVisibleInTranscriptOnly`, local-command output/caveat
-and `<task-notification>` records). The new run (`<session>-2`, …) starts at
+`isMeta`, `isCompactSummary`, `isVisibleInTranscriptOnly`, local-command/bash
+output, `[Request interrupted by user]`, `<task-notification>`, and Codex injected
+context/notification blocks). The new run (`<session>-2`, …) starts at
 `start_offset` with batch 1, step 1, and 0 tokens; already-discovered sub-agents
 stay in `active_children` for their original run and remain excluded from later runs
 even after ending. After `/clear`, a new session starts a new run.

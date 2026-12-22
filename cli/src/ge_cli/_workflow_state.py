@@ -597,14 +597,15 @@ def record_run_done(target: EndTarget, done_at: float, *, reached_server: bool) 
                 continue
             if not isinstance(meta, dict) or meta.get("run") != target.run:
                 continue
-            if not meta.get("done"):
-                meta.update(done=True, done_at=done_at)
             if reached_server:
                 meta["end_pending"] = False
-                recorded = True
             elif not meta.get("named") and not meta.get("ended"):
                 meta["end_pending"] = True
-                recorded = True
+            else:
+                continue
+            if not meta.get("done"):
+                meta.update(done=True, done_at=done_at)
+            recorded = True
             write_state(path, meta)
     return recorded
 

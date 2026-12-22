@@ -333,17 +333,7 @@ def _cut_and_flush(
         if rel_split is not None:
             split_at = lead.row["offset"] + rel_split
             group = _flush(meta_path, meta, lead, target, batches=batches, max_offset=split_at)
-            if group is None:
-                return
-            err = lead.row.get("last_error")
-            perm_zero = (
-                lead.row["last_batch"] == 0
-                and isinstance(err, dict)
-                and err.get("status") in _PERMANENT_REFUSALS
-            )
-            if not perm_zero and (
-                lead.row["offset"] < split_at or lead.row.get("pending")
-            ):
+            if group is None or lead.row.get("pending"):
                 return
             active_children: dict[str, dict[str, Any]] = meta.setdefault(
                 "active_children", {}
@@ -447,6 +437,10 @@ def _take_wakes(
             meta["last_prompt_at"] = max(
                 float(meta.get("last_prompt_at") or 0.0), float(event.get("at") or 0.0)
             )
+        # Review, shown invalid: "named runs keep sending without reopen after done".
+        # Contract §§4, 11.2 and Stop 1 ruling #2 require ended named runs to stay
+        # closed while accepting late batches without reopening; status tells the
+        # user to pick a new SE_WORKFLOW_RUN for new work.
         if not meta.get("done") and (
             (kind == "SessionStart" and event["resume"])
             or (kind == "UserPromptSubmit" and lead.row.get("ended"))
