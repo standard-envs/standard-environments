@@ -2,9 +2,9 @@ import type { CustomSeriesRenderItemAPI, CustomSeriesRenderItemParams } from "ec
 import type { BoardJudge, ReferenceAgreement } from "@/data/analyze-board";
 import { displayModelName } from "@/lib/self-hosted";
 import { allEqual, bad, failedBy, fmt, fp, gapN, isMatched, meta, pIs, rawP, say, setName, signed, whatWhy } from "./board-model";
-import { alpha, PALETTE } from "./board-theme";
+import { alpha, PALETTE, stackFills } from "./board-theme";
 import {
-  base, drawnText, empty, esc, fitted, hot, measurePen, richSpan, tooltip, uprightBarOption, uprightLabels,
+  base, chartFmt, drawnText, empty, esc, hot, measurePen, richSpan, tooltip, uprightBarOption, uprightFormat,
   type Built, type Fit, type KeyItem, type Option, type Params, type View,
 } from "./chart-primitives";
 
@@ -97,7 +97,8 @@ function valueAxis(v: View, unit: string, x: AxisOpts = {}): Option {
     // A log time axis steps by 60, so its ticks land on 1 s, 1 min and 1 h.
     type: x.log ? "log" : "value", logBase: x.log && u === "seconds" ? 60 : undefined, min: x.min, max: x.max, scale: x.scale,
     axisLabel: { color: v.T.muted, fontFamily: v.T.mono, fontSize: 11, hideOverlap: true,
-      formatter: (n: number) => (x.fmt ? x.fmt(n) : PLAIN_TICKS.has(u) ? tick(n) : u === "seconds" ? timeTick(n) : fmt(u, n)) },
+      formatter: (n: number) => (x.fmt ? x.fmt(n) : PLAIN_TICKS.has(u) ? tick(n) : u === "percent" ? `${tick(n * 100)}%`
+        : u === "usd" && !x.log ? `$${tick(n)}` : u === "seconds" ? timeTick(n) : fmt(u, n)) },
     splitLine: { lineStyle: { color: v.T.rule } }, axisLine: { show: false }, axisTick: { show: false }, splitNumber: x.splitNumber,
     name: x.name, nameLocation: x.nameEnd ? "end" : "middle", nameGap: x.nameEnd ? 10 : (x.nameGap ?? 28),
     nameTextStyle: { color: v.T.muted, fontSize: 11.5, align: x.nameEnd ? "left" : "center" },
@@ -166,8 +167,6 @@ export function ranked(v: View, input: Row[], key: string, o: { unit?: string; d
   const missing = v.lineup.filter((id) => !ids.includes(id));
   const thin = Object.fromEntries(input.flatMap((r) => (r.thin ? [[r.config, r.thin]] : [])));
   if (!rows.length) return { ...empty(v, nothing(thin)), missing, thin };
-  /** A value in the ranking's unit. */
-  const fv = (n: number | null | undefined) => fmt(unit, n);
   // A mean of 0-1 values stays in 0-1: a fraction or reward measure (unit "reward" covers counts)
   // whose stored and drawn values all lie there. The registry carries no range for a grader's
   // dimension, so the values decide; on 2026-10-27 no count on any of production's 8 boards held
@@ -176,6 +175,8 @@ export function ranked(v: View, input: Row[], key: string, o: { unit?: string; d
     && rows.every((r) => r.value! >= 0 && r.value! <= 1);
   /** An interval end as shown: a bounded measure's whisker, printed interval and tooltip stop at 0 and 1. */
   const end = (n: number | null | undefined) => (bounded ? held(n) : n);
+  /** A value in the ranking's unit, in one form across the chart's values and interval ends. */
+  const fv = chartFmt(unit, rows.flatMap((r) => [r.value, ...(o.ci ? [end(r.low), end(r.high)] : [])]));
   /** A row's hover lines: its value, its interval when drawn, its note where none is printed beside it, and extra lines. */
   const linesOf = (r: Row): [string, string][] => [[o.label ?? whatWhy(v.m, key).label, fv(r.value)],
     ...(o.ci && !bad(r.low) ? [["95% interval", `${fv(end(r.low))} to ${fv(end(r.high))}`] as [string, string]] : []),
@@ -185,8 +186,10 @@ export function ranked(v: View, input: Row[], key: string, o: { unit?: string; d
   /** A row's tooltip. */
   const tipFor = (r: Row) => tip(v, r.config, linesOf(r), key);
   if (o.upright && !o.ci) {
+    // Bars of a lower-is-better rate fit their values: at 0 to 1, failure rates of 0.004 to 0.073 read as nothing.
+    const whole = bounded && (o.dir ?? meta(v.m, key).direction) !== "lower";
     return { ...uprightBarOption(v, rows.map((r) => ({ config: r.config, value: r.value! })), {
-      unit, bounded, fit: o.upright, missing, xAxisTooltip: groupNames(v).tooltip, tip: (i) => tipFor(rows[i]),
+      unit, bounded: whole, fit: o.upright, missing, xAxisTooltip: groupNames(v).tooltip, tip: (i) => tipFor(rows[i]),
     }), thin };
   }
   const series: Option[] = [];
@@ -382,6 +385,8 @@ export function stacked(v: View, parts: Part[], o: { scope: string; sortKey?: st
   const later = (id: string) => (o.after && !bad(val(o.after, id)) ? fmt(o.unit, val(o.after, id)) : "");
   /** A share as a whole percent. */
   const pct = (x: number) => `${Math.round(x * 100)}%`;
+  /** The axis's length in the parts' unit: 1 for shares, else the longest bar. */
+  const span = o.share || o.unit === "fraction" ? 1 : Math.max(...ids.map(total));
   // A part a run group did not record is unknown, not zero, one recorded on under half of its tasks is not drawn, and one measured on
   // fewer tasks than the rest is another sample; all three are named.
   // Review finding (PR 4292, Tool mix drops a thin share unnamed) does not hold: each share is a trace's calls of one class over all
@@ -408,8 +413,9 @@ export function stacked(v: View, parts: Part[], o: { scope: string; sortKey?: st
     grid: { left: 18, right, top: LEGEND_TOP, bottom: 28, containLabel: true },
     media: belowLegend(parts.map((p) => p.label)),
     legend: { top: 0, left: 0, itemWidth: 10, itemHeight: 10, icon: "roundRect", textStyle: { color: v.T.ink, fontSize: 12 } },
-    // Quarter steps end on 100%; four automatic splits put 90% against it.
-    xAxis: o.share ? { ...valueAxis(v, "fraction", { min: 0, max: 1, fmt: pct }), interval: 0.25 } : valueAxis(v, o.unit, { min: 0, max: o.unit === "fraction" ? 1 : undefined, splitNumber: 4 }),
+    // Quarter steps end on 100% or on 1; four automatic splits put 90% against it, or ticked 0.3, 0.6 and 0.9.
+    xAxis: o.share ? { ...valueAxis(v, "fraction", { min: 0, max: 1, fmt: pct }), interval: 0.25 }
+      : o.unit === "fraction" ? { ...valueAxis(v, o.unit, { min: 0, max: 1 }), interval: 0.25 } : valueAxis(v, o.unit, { min: 0, splitNumber: 4 }),
     yAxis: configAxis(v, ids),
     tooltip: tooltip(v, { trigger: "axis", axisPointer: { type: "shadow", shadowStyle: { color: alpha(v.T.muted, 0.08) } },
       formatter: (ps: Params[]) => {
@@ -422,8 +428,10 @@ export function stacked(v: View, parts: Part[], o: { scope: string; sortKey?: st
       } }),
     series: parts.map((p, j) => ({
       type: "bar", stack: "s", name: p.label, barWidth: "62%", itemStyle: { color: p.color }, emphasis: { focus: "series" },
-      data: ids.map((id) => { const x = val(p, id);
-        return { value: o.share && !bad(x) ? x / total(id) : x, name: v.m.label[id], cfg: id, itemStyle: { opacity: hot(v, id) || !v.lineup.length ? 1 : 0.42, borderRadius: j === parts.length - 1 ? [0, 3, 3, 0] : 0 } }; }),
+      data: ids.map((id) => { const x = val(p, id), value = o.share && !bad(x) ? x / total(id) : x;
+        // A panel-colour line parts the segments, dimmed ones too; one under 1% of the axis takes none, which would paint it out.
+        return { value, name: v.m.label[id], cfg: id, itemStyle: { opacity: hot(v, id) || !v.lineup.length ? 1 : 0.65,
+          borderColor: v.T.panel, borderWidth: (value ?? 0) < span / 100 ? 0 : 1, borderRadius: j === parts.length - 1 ? [0, 3, 3, 0] : 0 } }; }),
       label: o.share ? { show: true, position: "right", color: v.T.ink, fontFamily: v.T.mono, fontSize: 11,
         formatter: (q: Params) => (last(ids[q.dataIndex]) === j ? endLabel(ids[q.dataIndex]) : "") } : undefined,
     })) } };
@@ -572,8 +580,14 @@ export function headToHead(v: View): Built {
   if (!v.lineup.length) return empty(v, "Add a run group to compare it", 200);
   /** A Holm-adjusted p, or undefined when the pair is outside the Holm family. */
   const pHolm = (p: number | undefined | null) => (p === undefined || p === null ? undefined : p);
-  /** A pair's interval as printed; equal differences on a rebuilt board have none. */
-  const interval = (r: { ci_low: number | null; ci_high: number | null }) => (bad(r.ci_low) ? "none" : `${signed(r.ci_low)} to ${signed(r.ci_high)}`);
+  /** A pair's interval as printed, to decimals that keep a nonzero end from reading 0.00; equal differences on a rebuilt board have none. */
+  const interval = (r: { ci_low: number | null; ci_high: number | null }) => {
+    if (bad(r.ci_low)) return "none";
+    const ends = [r.ci_low, r.ci_high];
+    // An end still zero at 6 decimals is rounding noise.
+    const places = [2, 3, 4, 5].find((p) => ends.every((x) => !x || Math.abs(x) >= 0.5 * 10 ** -p)) ?? 6;
+    return ends.map((x) => signed(x, places)).join(" to ");
+  };
   /** What a pair's interval is called: only a Holm family pair's is widened, and equal differences have none to widen. */
   const kind = (r: { ci_low: number | null; p_holm?: number | null }) => (bad(r.ci_low) ? "Paired t" : isMatched(v.m) && pHolm(r.p_holm) !== undefined ? "Adjusted paired t" : "95% paired t");
   if (one(v)) {
@@ -715,12 +729,12 @@ export function outcomes(v: View, scope: string): Built {
   const classes: { label: string; color: string; test: (o: O) => boolean }[] = [
     { label: "Scored", color: "#7cc3e4", test: (o) => o.outcome_class === "scored" && !o.no_answer && !o.refusal },
     { label: "Scored, no answer", color: "#d6a53a", test: (o) => o.outcome_class === "scored" && o.no_answer },
-    { label: "Scored, refusal", color: "#c96b6b", test: (o) => o.outcome_class === "scored" && o.refusal },
+    { label: "Scored, refusal", color: "#b0508a", test: (o) => o.outcome_class === "scored" && o.refusal },
     { label: "Failed (agent)", color: "#f68079", test: (o) => failedBy(o) === "agent" },
     { label: "Failed (grading)", color: "#7b61c4", test: (o) => failedBy(o) === "grader" },
     { label: "Failed (system)", color: "#9aa4b0", test: (o) => failedBy(o) === "system" },
     { label: "Unscored", color: "#b9a7d6", test: (o) => o.outcome_class === "unscored" },
-    { label: "Void", color: "#d7dce2", test: (o) => o.outcome_class === "void" },
+    { label: "Void", color: stackFills(v.T).void, test: (o) => o.outcome_class === "void" },
   ];
   /** Run group *id*'s trials whose outcome passes *test*, or null when it has none. */
   const count = (id: string, test: (o: O) => boolean) => {
@@ -823,6 +837,7 @@ export function referenceJudgeBars(v: View, entry: ReferenceAgreement, metric: R
       + tipNote(v, "judge_reference_agreement");
   };
   const h = Math.max(320, Math.ceil(26 + 180 + Math.max(...names.map((n) => n.length)) * 6.5));
+  const format = uprightFormat("fraction", rows.map((r) => r[metric]!), layout.slot, v.T.mono);
   return {
     h, w: layout.chart, fit: layout,
     opt: {
@@ -848,7 +863,7 @@ export function referenceJudgeBars(v: View, entry: ReferenceAgreement, metric: R
         })),
         label: {
           show: true, position: "top", distance: 4, color: v.T.ink, fontFamily: v.T.mono, fontSize: 12, fontWeight: 600,
-          formatter: (p: Params) => fitted(uprightLabels("fraction", p.value as number), layout.slot, v.T.mono),
+          formatter: (p: Params) => format(p.value as number),
         },
       }],
     },

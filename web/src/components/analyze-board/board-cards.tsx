@@ -5,7 +5,8 @@ import {
   frontierScatter, headToHead, judgeCases, judgeDumbbell, metricRows, outcomes,
   pairName, rankChart, ranked, retriedTotals, roundTotals, scopeIds, spread, stacked, taskDifficulty, taskQuality, tenthRow, thinRow,
 } from "./board-charts";
-import { uprightLabels, type Built, type Fit, type View } from "./chart-primitives";
+import { stackFills } from "./board-theme";
+import { uprightFormat, type Built, type Fit, type View } from "./chart-primitives";
 import { CoverBars, PassBars, ReferenceJudgeBars, TaskBars } from "./board-bars";
 import { bad, coversHalf, failedBy, fewN, fmt, INFO, isFullRounds, isMatched, meta, mixesHarnesses, pIs, say, setName, type Model } from "./board-model";
 import { JudgesCompared, TaskTable, ToolTable, WeakTasks } from "./board-tables";
@@ -113,8 +114,11 @@ const thinOf = (v: View, keys: (v: View) => string[]) =>
   keys(v).filter((k) => v.m.has(k) && !covered(v, k)).map((k): [string, string] => [k, bestCount(v, (id) => v.m.stored(k, id)?.n)]);
 /** The unit a ranking's bars print a measure in: its own, but a percent for a failure signal's fraction. */
 const barUnit = (v: View, k: string) => (meta(v.m, k).unit === "fraction" && FAIL(v).includes(k) ? "percent" : meta(v.m, k).unit);
-/** The value each run group's bar of a measure prints, one per run group a ranking draws. */
-const printed = (v: View, k: string) => v.m.ids.flatMap((id) => { const x = v.m.row(k, id)?.value; return bad(x) ? [] : [uprightLabels(barUnit(v, k), x)[0]]; });
+/** The value each run group's bar of a measure prints with room to spare, one per run group a ranking draws. */
+const printed = (v: View, k: string) => {
+  const values = v.m.ids.flatMap((id) => { const x = v.m.row(k, id)?.value; return bad(x) ? [] : [x]; });
+  return values.map(uprightFormat(barUnit(v, k), values, Infinity, v.T.mono));
+};
 /** The one value a measure left out as flat has, as its bars would print it. */
 export const flatValue = (v: View, k: string) => printed(v, k)[0] ?? fmt(barUnit(v, k), v.m.peak(k));
 /** Whether two or more run groups' bars would all print one value, as RandomBench's 16 at 1.000 to 1.039 models used print 1.0 (2026-12-22). */
@@ -229,7 +233,7 @@ export const CARDS: Card[] = [
     detail: () => "Each bar is the median task wall time across tasks; hover a bar for the quartiles and the fastest and slowest tasks.",
     upright: (v, c, fit) => spread(v, "wall_seconds", c.scope, fit) },
   { sector: "time", id: "t-split", scope: true, info: "time_split", title: "Where the time goes, mean per trial",
-    build: (v, c) => stacked(v, [{ key: "setup_seconds", label: "Environment setup", color: "#d7dce2" }, { key: "agent_setup_seconds", label: "Agent setup", color: "#a9b4c2" },
+    build: (v, c) => stacked(v, [{ key: "setup_seconds", label: "Environment setup", color: stackFills(v.T).setup }, { key: "agent_setup_seconds", label: "Agent setup", color: stackFills(v.T).agentSetup },
       { key: "agent_execution_seconds", label: "Agent working", color: "#3fa7d6" }], { scope: c.scope, sortKey: "wall_seconds", unit: "seconds", infoKey: "time_split", share: true,
       after: { key: "verifier_seconds", label: "Grading", color: "#8f7be0" } }) },
   // Review finding (PR 4290, keep this card full width when all its percentiles hold one value) does not hold: before that PR such a
@@ -245,8 +249,8 @@ export const CARDS: Card[] = [
     detail: (v, k) => bySize(v, k),
     upright: (v, c, fit) => ranked(v, metricRows(v, c.metric, c.scope), c.metric, { upright: fit }) },
   { sector: "behaviour", id: "b-mix", scope: true, info: "tool_mix", title: "Tool mix",
-    build: (v, c) => stacked(v, [{ key: "share_read", label: "Read", color: "#3fa7d6" }, { key: "share_search", label: "Search", color: "#a9d8ee" }, { key: "share_edit", label: "Edit", color: "#ef9a5f" },
-      { key: "share_run", label: "Run", color: "#8f7be0" }, { key: "share_other", label: "Other", color: "#d7dce2" }], { scope: c.scope, sortKey: mixesHarnesses(v.m) ? undefined : "share_read", unit: "fraction", infoKey: "tool_mix" }) },
+    build: (v, c) => stacked(v, [{ key: "share_read", label: "Read", color: "#3fa7d6" }, { key: "share_search", label: "Search", color: stackFills(v.T).search }, { key: "share_edit", label: "Edit", color: "#ef9a5f" },
+      { key: "share_run", label: "Run", color: "#8f7be0" }, { key: "share_other", label: "Other", color: stackFills(v.T).other }], { scope: c.scope, sortKey: mixesHarnesses(v.m) ? undefined : "share_read", unit: "fraction", infoKey: "tool_mix" }) },
   { sector: "behaviour", id: "b-tools", wide: true, detailed: true, scope: true, widens: true, info: "tools_called", title: "Tools called",
     table: (v) => <ToolTable v={v} ids={v.lineup} /> },
   { sector: "behaviour", id: "b-task", wide: true, scope: true, widens: true, views: true, table: taskTable, list: (v) => avail(v, BEHAV), flat: (v) => flatOf(v, BEHAV), title: "By task",
@@ -353,7 +357,7 @@ function JudgeStats({ m, judge }: { m: Model; judge: BoardJudge }) {
     <tr key={`${name}-${label}`} className="border-b border-border-soft"><td className="px-2 py-1.5">{name}</td><td className="px-2 py-1.5">{say(m, label)}</td>
       <td className={TD}>{a.n}</td><td className={TD}>{fmt("fraction", a.pearson)}</td><td className={TD}>{fmt("fraction", a.spearman)}</td>
       <td className={TD}>{fmt("fraction", a.kendall)} ({pIs(a.kendall_p)})</td><td className={TD}>{fmt("p", a.mean_abs_gap)}</td></tr>;
-  return <div className="overflow-x-auto"><table className="w-full text-sm">
+  return <div className="table-scroll overflow-x-auto"><table className="w-full text-sm">
     <thead><tr className="border-b border-border-soft">{["Graders", "Level", "n", "Pearson", "Spearman", "Kendall τ", "Mean |gap|"].map((h) => <th key={h} className={TH}>{h}</th>)}</tr></thead>
     <tbody>{judge.pairs.flatMap((p) => {
       const name = pairName(p);

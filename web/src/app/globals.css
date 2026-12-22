@@ -301,6 +301,13 @@
     scrollbar-color: var(--border) transparent;
   }
 
+  /* A table wider than its card keeps its scrollbar on screen: with the two properties above set, a browser may draw an
+     overlay one that hides until scrolled, so a cut last column looks like the end. */
+  .table-scroll {
+    scrollbar-width: auto;
+    scrollbar-color: auto;
+  }
+
   *::-webkit-scrollbar {
     width: 9px;
     height: 9px;

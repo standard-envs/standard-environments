@@ -1,5 +1,5 @@
-import { fmt, say, type Model } from "./board-model";
-import { darkest, inkOn, isDark, SECTOR_HUES, SECTOR_SECOND_STEPS, SECTOR_STEP_ORDER, type Theme } from "./board-theme";
+import { bad, fmt, say, type Model } from "./board-model";
+import { darkest, inkOn, isDark, RING_SHADES, type Theme } from "./board-theme";
 
 /** A chart option; the library's own type is too narrow for custom series callbacks. */
 export type Option = Record<string, unknown>;
@@ -93,11 +93,17 @@ function uprightWidthPx(line1: string, line2: string, font: string): number {
   pen.font = `400 10.5px ${font}`;
   return Math.max(w1, pen.measureText(drawnText(line2)).width);
 }
-/** The first of *labels* fitting within *room* px in 600 12px *font*, else the most compact candidate. */
-export function fitted(labels: string[], room: number, font: string): string {
-  const pen = measurePen();
-  if (pen) pen.font = `600 12px ${font}`;
-  return labels.find((label) => (pen ? pen.measureText(label).width : label.length * NAME_CHAR) <= room) ?? labels.at(-1)!;
+/** The units whose decimals `fmt` picks value by value, so one chart could read "0.00" beside "1.0". */
+const SIZED = new Set(["count", "fraction", "percent", "reward"]);
+/** The decimals a chart of *values* in *unit* prints each in: those `fmt` gives its finest nonzero one. */
+const sharedPlaces = (unit: string, values: number[]) => Math.max(0, ...values.filter(Boolean).map((x) => fmt(unit, x).match(/\.(\d+)/)?.[1].length ?? 0));
+/** *value* to *places* decimals in a unit `SIZED` holds. */
+const sized = (unit: string, value: number, places: number) => (unit === "percent" ? `${(value * 100).toFixed(places)}%` : value.toFixed(places));
+/** *unit*'s formatter for one chart of *values*: every value in one form, a missing one as a dash. */
+export function chartFmt(unit: string, values: (number | null | undefined)[]): (value: number | null | undefined) => string {
+  if (!SIZED.has(unit)) return (value) => fmt(unit, value);
+  const places = sharedPlaces(unit, values.filter((x): x is number => !bad(x)));
+  return (value) => (bad(value) ? "–" : sized(unit, value!, places));
 }
 /** A chart narrower than this, in px, is laid out for a phone: a layout choice that limits no data. */
 const NARROW = 480;
@@ -202,26 +208,46 @@ export function narrowed(built: Built, width: number): Built {
   return rows ? narrowRows(built, width, y, x, series) : built;
 }
 
-/** Candidate upright bar labels for *value* in *unit*, ordered from most precise to most compact. */
-export function uprightLabels(unit: string, value: number): string[] {
+/** Candidate upright bar labels for *value*, most precise first; in a `SHARED` unit a position is one form on every bar. */
+function uprightLabels(unit: string, value: number, places: number): string[] {
   const compact = () => FIGURES.map((f) => f.count.format(value));
   if (unit === "usd") return value === 0 ? ["$0"] : [...FIGURES.map((f) => f.cost.format(value)), ...(value > 0 && value < 0.01 ? ["<1¢"] : [])];
   if (unit === "tokens") return compact();
-  if (unit === "fraction" || unit === "reward") return Math.abs(value) >= 100 ? [fmt(unit, value), ...compact()] : [fmt(unit, value), value.toFixed(2), value.toFixed(1)];
-  if (unit === "percent") return [fmt(unit, value), `${Math.round(value * 100)}%`];
+  if (SIZED.has(unit)) return [...Array.from({ length: places + 1 }, (_, i) => sized(unit, value, places - i)), ...(unit === "percent" ? [] : compact())];
   if (unit === "seconds") {
-    if (value >= 5400) return [fmt(unit, value), `${Number((value / 3600).toFixed(1))}h`, `${Math.round(value / 3600)}h`];
-    if (value >= 90) return [fmt(unit, value), `${Number((value / 60).toFixed(1))}m`, `${Math.round(value / 60)}m`];
-    return [fmt(unit, value), `${Math.round(value)}s`];
+    // "2.0 min", then "2 min", then the figure over its unit, which a narrow slot holds.
+    const full = fmt(unit, value), [figure, name] = full.split(" ");
+    return [full, `${Number(figure)} ${name}`, `${figure}\n${name}`];
   }
   if (unit === "milliseconds") {
-    const full = fmt(unit, value);
-    if (value < 1000) return [full, full.replace(" ", "")];
-    return [full, `${Number((value / 1000).toFixed(1))}s`, `${Math.round(value / 1000)}s`];
+    const full = fmt(unit, value), tight = value < 1000 ? full.replace(" ", "") : `${Number((value / 1000).toFixed(1))}s`;
+    return [full, tight, value < 1000 ? tight : `${Math.round(value / 1000)}s`];
   }
   if (unit === "tokens_per_second") return [fmt(unit, value), `${Math.round(value)}/s`, `${Math.round(value)}`, ...compact()];
   if (unit === "ratio") return [fmt(unit, value), `${Math.round(value)}×`, ...compact().map((s) => `${s}×`)];
   return [fmt(unit, value), ...compact()];
+}
+/** The units whose upright bars all take one form; money and token counts keep each bar's own significant digits. */
+const SHARED = new Set([...SIZED, "seconds", "milliseconds"]);
+/** Upright bar labels for a chart of *values*: in a `SHARED` unit, the most precise form that fits *room* px on every bar and
+    shows no nonzero value as zero, else the most compact such one; otherwise each bar's most precise that fits. */
+export function uprightFormat(unit: string, values: number[], room: number, font: string): (value: number) => string {
+  const pen = measurePen();
+  /** Put the label's font on the shared pen, which other charts set to their own. */
+  const aim = () => { if (pen) pen.font = `600 12px ${font}`; };
+  /** Whether every line of *label* fits the slot. */
+  const fits = (label: string) => label.split("\n").every((line) => (pen ? pen.measureText(line).width : line.length * NAME_CHAR) <= room);
+  if (!SHARED.has(unit)) return (value) => {
+    aim();
+    const labels = uprightLabels(unit, value, 0);
+    return labels.find(fits) ?? labels.at(-1)!;
+  };
+  const places = SIZED.has(unit) ? sharedPlaces(unit, values) : 0;
+  aim();
+  const bars = values.map((value) => uprightLabels(unit, value, places));
+  const honest = (bars[0] ?? []).map((_, i) => i).filter((i) => bars.every((labels, k) => !values[k] || /[1-9]/.test(labels[i])));
+  const pick = honest.find((i) => bars.every((labels) => fits(labels[i]))) ?? honest.at(-1) ?? 0;
+  return (value) => uprightLabels(unit, value, places)[pick];
 }
 
 /** The ring's largest size: a layout size that limits no data, keeping the composition card on one 1440x900 screen with the
@@ -234,12 +260,14 @@ const RING_MIN = 320;
 const RING_SHARE = 0.28;
 /** The gap between the ring and the bars beside it, in pixels. */
 export const ROW_GAP = 40;
+/** The px bars beside a sector ring leave it past its size, for the names on both sides: a layout size. */
+export const RING_NAMES = 120;
 /** A run group's slot under upright bars, least and most: layout sizes that limit no data, since past the least the bars
     scroll sideways in their own frame. */
 // Review finding (a canvas per run group grows past canvas limits at about a thousand) does not hold: no board has
 // come near it, Code rule 12 allows no cap or window without a measured incident, and the ranked charts grow per run group
-// the same way (46 px a row).
-const SLOT_MIN = 40, SLOT_MAX = 64;
+// the same way (46 px a row). The least is 38: at 40, 16 bars and their names' lean ran 10 px past a 1440 px card (2026-12-22).
+const SLOT_MIN = 38, SLOT_MAX = 64;
 /** The upright plot's left and right sides together, in pixels. */
 const BARS_PAD = 16;
 /** Every upright plot's height under the means, in pixels, as the public page's `PLOT_MIN`: a layout size that limits no data,
@@ -266,8 +294,9 @@ export interface RowFit { beside: boolean; slot: number; bar: number; gap: numbe
 /** Fits upright bars of *n* run groups whose names are *chars* long. */
 export type Fit = (n: number, chars: number[]) => RowFit;
 /** The row for *n* bars named *chars* long, or a *notice* in their place, in *width* px. A ring (when *ringed*) sized by the width
-    alone sits left of them once the row holds twice its least size and the gap, else over them; the bars thin to fit, then scroll. */
-export function rowFit(n: number, width: number, { ringed = true, chars = [], notice = false }: { ringed?: boolean; chars?: number[]; notice?: boolean } = {}): RowFit {
+    alone sits left of them once the row holds twice its least size and the gap, else over them; the bars thin to fit, then scroll.
+    Beside a ring they also thin to leave it *spare* px for its sector names, though never into scrolling. */
+export function rowFit(n: number, width: number, { ringed = true, chars = [], notice = false, spare = 0 }: { ringed?: boolean; chars?: number[]; notice?: boolean; spare?: number } = {}): RowFit {
   // With neither bars nor a notice the ring stands alone, as wide as the row allows, as on the public page.
   const beside = ringed && (n > 0 || notice) && width >= 2 * RING_MIN + ROW_GAP;
   // Review finding (the 320 px ring floor wants a dated incident under Code rule 12) does not hold: main's ring beside the
@@ -279,10 +308,11 @@ export function rowFit(n: number, width: number, { ringed = true, chars = [], no
   const reach = (slot: number) => Math.max(0, Math.ceil(Math.max(0, ...chars.map((c, i) => nameReach(c) - slot * (i + 0.5))) - BARS_PAD / 2));
   /** The bars' width in *slot* px slots, the names' lean included, which comes out of the bars' room in every layout. */
   const chartOf = (slot: number) => n * slot + BARS_PAD + reach(slot);
-  // The widest slot whose bars fit the room, never under 40 px. A slot 1 px wider adds *n* px and saves at most *n* px of
+  const aim = beside ? Math.min(room, Math.max(chartOf(SLOT_MIN), room - spare)) : room;
+  // The widest slot whose bars fit, never under 38 px. A slot 1 px wider adds *n* px and saves at most *n* px of
   // lean, so the bars never narrow as slots widen, and the first fit, searching down, is the widest.
   let slot = SLOT_MAX;
-  while (n && slot > SLOT_MIN && chartOf(slot) > room) slot--;
+  while (n && slot > SLOT_MIN && chartOf(slot) > aim) slot--;
   const lean = reach(slot);
   const bar = Math.round(slot * 0.75), chart = n ? n * slot + BARS_PAD + lean : 0, bars = Math.min(chart, room);
   const ring = !ringed ? 0 : beside ? sized : Math.min(RING_MAX, width);
@@ -314,9 +344,12 @@ export function uprightBarOption(
   // The names take what the longest needs under the plot, whose height never changes.
   const names = NAME_MARGIN + nameDrop(Math.max(0, ...chars));
   const nonNegative = rows.every((r) => r.value >= 0);
-  return { h: Math.ceil(26 + PLOT_HEIGHT + names), w: fit.chart, fit, missing: o.missing, opt: { ...base(v),
+  const format = uprightFormat(o.unit, rows.map((r) => r.value), fit.slot, v.T.mono);
+  // A label on two lines needs a second line's room above the tallest bar.
+  const top = rows.some((r) => format(r.value).includes("\n")) ? 40 : 26;
+  return { h: Math.ceil(top + PLOT_HEIGHT + names), w: fit.chart, fit, missing: o.missing, opt: { ...base(v),
     // The plot starts past the names' lean, and the names stay inside the canvas: the bottom gives way to them.
-    grid: { left: BARS_PAD / 2 + fit.lean, right: BARS_PAD / 2, top: 26, bottom: 0, outerBoundsMode: "auto" },
+    grid: { left: BARS_PAD / 2 + fit.lean, right: BARS_PAD / 2, top, bottom: 0, outerBoundsMode: "auto" },
     // Leaning to read up, each label prints model name above muted harness and reasoning.
     xAxis: { type: "category", data: ids.map((id) => v.m.label[id]), triggerEvent: true, tooltip: o.xAxisTooltip, axisTick: { show: false },
       axisLine: { onZero: false, lineStyle: { color: v.T.rule } },
@@ -330,15 +363,17 @@ export function uprightBarOption(
       position: (pt: number[], _p: unknown, _d: unknown, _r: unknown, size: { contentSize: number[]; viewSize: number[] }) =>
         [fit.beside ? pt[0] - size.contentSize[0] - 12 : (size.viewSize[0] - size.contentSize[0]) / 2, pt[1] - size.contentSize[1] / 2] }) }),
     series: [{ ...bars, barWidth: fit.bar,
-      label: { ...bars.label, formatter: (p: Params) => fitted(uprightLabels(o.unit, p.value as number), fit.slot, v.T.mono) } }] } };
+      label: { ...bars.label, lineHeight: 13, formatter: (p: Params) => format(p.value as number) } }] } };
 }
 
 /** One taxonomy axis of a board's sector section. */
 export type SectorAxis = NonNullable<View["m"]["d"]["sectors"]>["axes"][number];
 /** About the width in pixels of a share label such as "26%" at the ring's 11 px type; a slice's arc shorter than it hides its label. */
 const RING_LABEL_PX = 28;
-/** The ring's hole and outer edge as percentages of half its box; the labels sit midway between them. */
-const RING_RADIUS = [56, 88] as const;
+/** The ring's outer edge as a share of its height, least and most, and its hole as a share of that edge. */
+const RING_EDGE = [0.25, 0.33] as const, RING_HOLE = 56 / 88;
+/** The name column a ring makes room for on each side, and its leader line before the name, in px: layout sizes. */
+const RING_NAME = 90, RING_LEAD = 16;
 
 /** One slice of a sector ring: the sector, its primary tasks, its solid colour, and its registry definition. */
 export interface SectorSlice { key: string; name: string; tasks: number; color: string; definition?: string }
@@ -347,29 +382,43 @@ export interface SectorSlice { key: string; name: string; tasks: number; color: 
     unlabelled tasks in grey; each takes its registry definition from *definitions*, keyed `axis|key`, for the hover card. */
 // The ring reads `axis.terms` unfiltered by the lineup, so its slices keep the stored most-tasks-first order.
 export function sectorSlices(v: View, axis: SectorAxis, definitions?: ReadonlyMap<string, string>): SectorSlice[] {
-  const theme = isDark(v.T) ? "dark" : "light";
-  // Colour by place, not by sector: the hues pass only as neighbours in this order (palette checker, 2026-11-06), and the
-  // second steps cover the 16 capabilities, the taxonomy's largest ring axis; a longer axis would repeat them by place.
-  const colours = [...SECTOR_HUES[theme], ...SECTOR_STEP_ORDER.map((step) => SECTOR_SECOND_STEPS[theme][step])];
+  const shades = RING_SHADES[isDark(v.T) ? "dark" : "light"];
   return [
-    ...axis.terms.map((t, i) => ({ key: t.key, name: t.label, tasks: t.tasks,
-      color: colours[i % colours.length], definition: definitions?.get(`${axis.axis}|${t.key}`) })),
+    ...axis.terms.map((t, i) => {
+      // Shades cycle by place; a last slice that would meet the first in one shade takes the second.
+      const meets = !axis.unlabelled && i > 0 && i === axis.terms.length - 1 && i % shades.length === 0;
+      return { key: t.key, name: t.label, tasks: t.tasks, color: shades[meets ? 1 : i % shades.length], definition: definitions?.get(`${axis.axis}|${t.key}`) };
+    }),
     ...(axis.unlabelled ? [{ key: "", name: "No label", tasks: axis.unlabelled, color: v.T.grey }] : []),
   ];
 }
 
-/** A ring of what one axis is made of, *size* pixels square: each sector a slice sized by its primary tasks, coloured by
-    `sectorSlices` with its share on it, and a hover card naming the sector with its definition, tasks and share. */
-export function sectorPie(v: View, axis: SectorAxis, size: number, definitions?: ReadonlyMap<string, string>): Built {
+/** A ring of what one axis is made of, *size* px tall in a *width* px box: each sector a slice sized by its primary tasks,
+    named beside it where the name fits and else with its share on it, and a hover card with its definition, tasks and share. */
+export function sectorPie(v: View, axis: SectorAxis, size: number, definitions?: ReadonlyMap<string, string>, width = size): Built {
   const slices = sectorSlices(v, axis, definitions);
   const total = slices.reduce((sum, s) => sum + s.tasks, 0);
   if (!total) return empty(v, "No task on this axis carries a label.", size);
   /** *n* tasks as a percentage of the axis's tasks. */
   const share = (n: number) => fmt("percent", n / total);
-  // Each share takes whichever of the text colour and the darker of the page and panel reads better on its slice, as
-  // the landing ring does; the dark page is darker than its panel, the light page lighter.
-  const data = slices.map((s) => ({ name: s.name, value: s.tasks, definition: s.definition, itemStyle: { color: s.color },
-    label: { color: inkOn(s.color, [darkest([v.T.panel, v.T.bg]), v.T.ink], v.T.panel) } }));
+  // The ring is sized by *size*, so it keeps one size at any group count; a narrow box shrinks it to leave its names room.
+  const outer = Math.round(Math.max(size * RING_EDGE[0], Math.min(size * RING_EDGE[1], width / 2 - RING_NAME - RING_LEAD)));
+  const inner = Math.round(outer * RING_HOLE), room = Math.floor(width / 2 - outer - RING_LEAD);
+  const pen = measurePen();
+  if (pen) pen.font = `11px ${v.T.font}`;
+  /** Whether every word of *name* fits the column beside the ring, so none breaks. */
+  const fits = (name: string) => name.split(" ").every((word) => (pen ? pen.measureText(word).width : word.length * NAME_CHAR) <= room);
+  // The angle a share's width spans on the ring's middle circle; a narrower slice with no name beside it shows no label.
+  const least = (RING_LABEL_PX / ((outer + inner) / 2)) * (180 / Math.PI);
+  // A share printed on its slice takes whichever of the text colour and the darker of the page and panel reads better
+  // on it, as the landing ring does; the dark page is darker than its panel, the light page lighter.
+  const data = slices.map((s) => {
+    const slice = { name: s.name, value: s.tasks, definition: s.definition, itemStyle: { color: s.color } };
+    if (fits(s.name)) return { ...slice, labelLine: { show: true },
+      label: { position: "outside", color: v.T.ink, width: room, overflow: "break", formatter: () => `${drawnText(s.name)} ${share(s.tasks)}` } };
+    return { ...slice, label: { show: (s.tasks / total) * 360 >= least, color: inkOn(s.color, [darkest([v.T.panel, v.T.bg]), v.T.ink], v.T.panel) },
+      emphasis: { label: { color: v.T.panel } } };
+  });
   /** A slice's hover card: the sector, what it means, then its tasks and share. */
   const card = (p: Params) => {
     const d = p.data as (typeof data)[number];
@@ -377,11 +426,10 @@ export function sectorPie(v: View, axis: SectorAxis, size: number, definitions?:
     return `<div style="font-weight:600;margin-bottom:6px">${esc(d.name)}</div>${meaning}` + ([["Tasks", String(d.value)], ["Share", share(d.value)]] as const).map(([k, x]) =>
       `<div style="display:flex;justify-content:space-between;gap:18px"><span style="color:${v.T.muted}">${esc(k)}</span><span style="font-family:${v.T.mono}">${esc(x)}</span></div>`).join("");
   };
-  // The angle a label's width spans on the ring's middle circle; ECharts hides the label of any slice narrower than it.
-  const middle = (size / 2) * (RING_RADIUS[0] + RING_RADIUS[1]) / 200;
   return { h: size, opt: { ...base(v), tooltip: tooltip(v, { formatter: card }),
-    series: [{ type: "pie", radius: RING_RADIUS.map((r) => `${r}%`), center: ["50%", "50%"], startAngle: 90,
-      minShowLabelAngle: (RING_LABEL_PX / middle) * (180 / Math.PI), labelLayout: { hideOverlap: true },
-      label: { show: true, position: "inside", formatter: (p: { value: number }) => share(p.value), fontSize: 11, fontWeight: 600 },
-      labelLine: { show: false }, itemStyle: { borderColor: v.T.panel, borderWidth: 2 }, emphasis: { scale: true, scaleSize: 6 }, data }] } };
+    series: [{ type: "pie", radius: [inner, outer], center: ["50%", "50%"], startAngle: 90, labelLayout: { hideOverlap: true },
+      label: { show: true, position: "inside", formatter: (p: { value: number }) => share(p.value), fontSize: 11, lineHeight: 12, fontWeight: 600 },
+      labelLine: { show: false, length: 6, length2: 6, lineStyle: { color: v.T.muted } }, itemStyle: { borderColor: v.T.panel, borderWidth: 2 },
+      // The slice hovered or picked takes the text colour, which no grey of the ring is.
+      emphasis: { scale: true, scaleSize: 6, itemStyle: { color: v.T.ink } }, data }] } };
 }

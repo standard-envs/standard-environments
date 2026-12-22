@@ -1370,6 +1370,14 @@ it("calls only a Holm family pair's interval adjusted, and draws none for equal 
   expect(equal).not.toMatch(/Adjusted paired t|95% paired t/);
 });
 
+it.each([
+  [0.002, 0.15, "+0.002 to +0.150"], [-0.15, -0.0004, "-0.1500 to -0.0004"], [0.1, 0.5, "+0.10 to +0.50"], [-0.2, 0.2, "-0.20 to +0.20"], [0, 0.2, "0.00 to +0.20"],
+])("prints a pair's interval %f to %f with the decimals that keep a nonzero end from reading 0.00", (ci_low, ci_high, printed) => {
+  const pair = { ...stored.stats.pairs[0], a: "c0", b: "c1", n: 5, delta: 0.3, ci_low, ci_high, p_t: 0.01, p_holm: 0.03 };
+  const { opt } = headToHead({ ...patched({ stats: { ...stored.stats, pairs: [pair] } }), lineup: ["c0"] });
+  expect((opt.tooltip as { formatter: (p: unknown) => string }).formatter({ dataIndex: 0 })).toContain(`>${printed}<`);
+});
+
 it("says how the two intervals are drawn, and keeps the old wording until a board is rebuilt", () => {
   const old = patched({}), rebuilt = patched({ matched_intervals: true });
   const detail = CARDS.find((c) => c.id === "s-gap")!.detail!;
@@ -1679,14 +1687,38 @@ it("draws wall time per trial as upright median bars with quartile spread in the
   expect(tip).toContain("Lowest task");
 });
 
-it("keeps one-decimal compact minutes (1.5m) for 90s at a 40 px slot instead of rounding up to 2m", () => {
-  const [a, b] = stored.configurations;
-  const v = patched({});
-  const narrow = (n: number, chars: number[]) => rowFit(n, 40 * n + 16, { ringed: false, chars });
-  const built = ranked(v, [{ config: a.key, value: 90 }, { config: b.key, value: 90 }], "wall_seconds", { unit: "seconds", upright: narrow });
+/** A 40 px slot an upright bar, the narrowest the rows lay out. */
+const slot40 = (n: number, chars: number[]) => rowFit(n, 40 * n + 16, { ringed: false, chars });
+/** What the upright bars of the fixture's two run groups print for *values* in *unit*, and the plot's top margin. */
+function printed(unit: string, values: [number, number]) {
+  const built = ranked(patched({}), stored.configurations.map((c, i) => ({ config: c.key, value: values[i] })), "reward", { unit, dir: "lower", upright: slot40 });
   const [series] = built.opt.series as { label: { formatter: (p: { value: number }) => string } }[];
-  expect(series.label.formatter({ value: 90 })).toBe("1.5m");
-  expect(series.label.formatter({ value: 120 })).toBe("2m");
+  return { labels: values.map((value) => series.label.formatter({ value })), top: (built.opt.grid as { top: number }).top };
+}
+
+it.each([
+  ["count", [0, 1], ["0.0", "1.0"]], ["count", [1, 12], ["1.0", "12.0"]], ["count", [3, 12], ["3.0", "12.0"]], ["count", [12, 40], ["12", "40"]],
+  ["fraction", [0.0042, 0.85], ["0.004", "0.850"]], ["fraction", [0.45, 0.85], ["0.45", "0.85"]], ["percent", [0.014, 0.35], ["1.4%", "35.0%"]],
+] as [string, [number, number], string[]][])("prints every upright %s bar of a chart to the decimals its finest value needs: %j", (unit, values, labels) => {
+  expect(printed(unit, values).labels).toEqual(labels);
+});
+
+it("prints one time wording on every upright bar, on two lines for all of them when one does not fit its slot on one", () => {
+  expect(printed("seconds", [45, 120])).toEqual({ labels: ["45 s", "2 min"], top: 26 });
+  // 1.5 min runs past a 40 px slot, so both bars take the two-line form and the plot leaves a second line's room.
+  expect(printed("seconds", [90, 120])).toEqual({ labels: ["1.5\nmin", "2.0\nmin"], top: 40 });
+  expect(printed("seconds", [45, 5400])).toEqual({ labels: ["45 s", "1.5 h"], top: 26 });
+});
+
+it("ticks a percent axis and a dollar axis in one form each", () => {
+  const v = patched({});
+  /** The value axis labels of a horizontal ranking in *unit*. */
+  const ticks = (unit: string, values: number[]) => {
+    const axis = ranked(v, stored.configurations.map((c, i) => ({ config: c.key, value: values[i] })), "reward", { unit, dir: "lower" }).opt.xAxis as { axisLabel: { formatter: (n: number) => string } };
+    return [0, values[0], values[1]].map(axis.axisLabel.formatter);
+  };
+  expect(ticks("percent", [0.05, 0.1])).toEqual(["0%", "5%", "10%"]);
+  expect(ticks("usd", [0.05, 0.15])).toEqual(["$0", "$0.05", "$0.15"]);
 });
 
 it("compacts large reward counts, token rates, and ratios to fit a 40 px upright slot", () => {
@@ -1872,6 +1904,71 @@ it("ranks candidate judges by agreement with a named reference judge and handles
     candidates: [{ judge: "claude-code claude-haiku-5-5", runs: 2, reference_positive: 2, reference_negative: 0, roc_auc: null, precision: 1.0, recall: 1.0 }],
   };
   expect(referenceJudgeBars(v, singleClass, "roc_auc", wide).empty).toContain("ROC-AUC is unavailable");
+});
+
+/** The OKLab distance ×100 between hex colours *a* and *b*. */
+function deltaE(a: string, b: string): number {
+  /** A hex colour in OKLab. */
+  const lab = (hex: string) => {
+    const [r, g, bl] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255).map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+    const [l, m, s] = [0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * bl, 0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * bl, 0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * bl].map(Math.cbrt);
+    return [0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s, 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s, 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s];
+  };
+  return 100 * Math.hypot(...lab(a).map((x, i) => x - lab(b)[i]));
+}
+
+/** The stored board with every time phase, tool share and trial outcome the three stacked cards draw. */
+function stackable(): View {
+  const keys = ["setup_seconds", "agent_setup_seconds", "agent_execution_seconds", "verifier_seconds", "wall_seconds", "share_read", "share_search", "share_edit", "share_run", "share_other"];
+  const row = { config: "c0", tasks: 1, trials: 1, fclass: "", no_answer: false, refusal: false };
+  const outcomes = [{ ...row, outcome_class: "scored" }, { ...row, outcome_class: "scored", no_answer: true }, { ...row, outcome_class: "scored", refusal: true },
+    { ...row, outcome_class: "failed", fclass: "agent" }, { ...row, outcome_class: "failed", fclass: "grader" }, { ...row, outcome_class: "failed", fclass: "system" },
+    { ...row, outcome_class: "unscored" }, { ...row, outcome_class: "void" }];
+  return patched({ outcomes, configs: [...stored.configs.filter((c) => c.key !== "wall_seconds"), ...["c0", "c1"].flatMap((c) => keys.map((k) => configRow(k, c, 0.2, 362)))] });
+}
+
+it.each([["light", "#ffffff", "#000000"], ["dark", "#20272d", "#ffffff"]])("steps the stacked cards' greys and search blue for the %s panel, each 3:1 or more on it, and keeps a refusal and a void apart from failures", (_, panel, ink) => {
+  const v = { ...stackable(), T: { ...T, panel, bg: panel, ink } };
+  /** Card *id*'s part colours by part name. */
+  const fills = (id: string) => Object.fromEntries((CARDS.find((c) => c.id === id)!.build!(v, { scope: "all", metric: "", tau: "0.5" }, null).opt.series as { name: string; itemStyle: { color: string } }[])
+    .map((s) => [s.name, s.itemStyle.color]));
+  const time = fills("t-split"), mix = fills("b-mix"), outcome = fills("r-outcomes");
+  for (const color of [time["Environment setup"], time["Agent setup"], mix.Search, mix.Other, outcome.Void]) expect(contrast(color, panel)).toBeGreaterThanOrEqual(3);
+  expect(deltaE(mix.Search, mix.Read)).toBeGreaterThanOrEqual(15);
+  expect(deltaE(outcome["Scored, refusal"], outcome["Failed (agent)"])).toBeGreaterThanOrEqual(15);
+  expect(deltaE(outcome.Void, outcome["Failed (system)"])).toBeGreaterThanOrEqual(15);
+});
+
+it("keeps a group outside the lineup dimmer with a panel-colour line between its segments, and a lineup group at full strength", () => {
+  const v = stackable();
+  const series = CARDS.find((c) => c.id === "t-split")!.build!({ ...v, lineup: ["c0"] }, { scope: "all", metric: "", tau: "0.5" }, null).opt.series as
+    { data: { cfg: string; itemStyle: { opacity: number; borderColor: string; borderWidth: number } }[] }[];
+  const styles = Object.fromEntries(series[0].data.map((d) => [d.cfg, d.itemStyle]));
+  expect(styles.c0).toMatchObject({ opacity: 1, borderColor: T.panel, borderWidth: 1 });
+  expect(styles.c1).toMatchObject({ opacity: 0.65, borderColor: T.panel, borderWidth: 1 });
+});
+
+it("draws no line round a segment under 1% of the axis, which the line would paint out", () => {
+  const row = { config: "c0", tasks: 1, fclass: "", no_answer: false, refusal: false };
+  const v = patched({ outcomes: [{ ...row, outcome_class: "scored", trials: 300 }, { ...row, outcome_class: "void", trials: 1 }] });
+  const series = outcomes(v, "all").opt.series as { name: string; data: { value: number; itemStyle: { borderWidth: number } }[] }[];
+  expect(series.map((s) => [s.name, s.data[0].value, s.data[0].itemStyle.borderWidth])).toEqual([["Scored", 300, 1], ["Void", 1, 0]]);
+});
+
+it("ticks Tool mix's share axis in quarters, ending on 1", () => {
+  const built = CARDS.find((c) => c.id === "b-mix")!.build!(stackable(), { scope: "all", metric: "", tau: "0.5" }, null);
+  expect(built.opt.xAxis).toMatchObject({ min: 0, max: 1, interval: 0.25 });
+});
+
+it("fits a lower-is-better rate's bar axis to its values, and keeps a higher-is-better share's at 0 to 1", () => {
+  /** The bar axis ends of an upright ranking of *key* with values 0.004 and 0.073. */
+  const ends = (key: string) => {
+    const rows = stored.configurations.map((c, i) => ({ config: c.key, value: [0.004, 0.073][i] }));
+    const { min, max } = ranked(patched({}), rows, key, { upright: wide }).opt.yAxis as { min?: number; max?: number };
+    return [min, max];
+  };
+  expect(ends("agent_failure")).toEqual([0, undefined]);
+  expect(ends("reward")).toEqual([0, 1]);
 });
 
 /** The values and hover lines a one-row chart shows as a figure, with whether it still holds a chart. */

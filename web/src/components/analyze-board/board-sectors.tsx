@@ -4,7 +4,7 @@ import { barsWrapper, useRowWidth } from "./board-bars";
 import { cellCovers, overallScores, termScores } from "./board-sector-charts";
 import { bad, fmt, say, signed } from "./board-model";
 import { chip, Table } from "./board-ui";
-import { ROW_GAP, rowFit, scopedChart, sectorPie, sectorSlices, type Built, type SectorAxis, type View } from "./chart-primitives";
+import { RING_NAMES, ROW_GAP, rowFit, scopedChart, sectorPie, sectorSlices, type Built, type SectorAxis, type View } from "./chart-primitives";
 import { type ChartHub, EChart } from "./echart";
 
 type Axis = NonNullable<View["m"]["d"]["sectors"]>["axes"][number];
@@ -47,11 +47,11 @@ export function SectorGate({ v }: { v: View }) {
   return <p className="text-sm">{say(v.m, `Sector figures need ${g.min_tasks} tasks with a domain and ${g.min_sectors} domains of ${g.thin} or more tasks; this board has ${g.labelled} of ${g.tasks} tasks labelled, in ${g.sectors} such domains.`)}</p>;
 }
 
-/** The ring of one axis, *size* px square, with its task total in its hole and slice *lit* held highlighted; the built ring
-    is kept while the board re-renders with the same data and size. */
-function SectorRing({ v, axis, defs, lit, size }: { v: View; axis: SectorAxis; defs: Definitions; lit: number | null; size: number }) {
+/** The ring of one axis, *size* px tall in a *width* px box, its task total in its hole and slice *lit* held highlighted;
+    the built ring is kept while the board re-renders with the same data and sizes. */
+function SectorRing({ v, axis, defs, lit, size, width }: { v: View; axis: SectorAxis; defs: Definitions; lit: number | null; size: number; width: number }) {
   // Keyed on what the ring reads: a lineup, pass-line or pair change makes a new view but leaves the ring as it was.
-  const built = useMemo(() => sectorPie(v, axis, size, defs), [v.m, v.T, axis, size, defs]); // eslint-disable-line react-hooks/exhaustive-deps
+  const built = useMemo(() => sectorPie(v, axis, size, defs, width), [v.m, v.T, axis, size, defs, width]); // eslint-disable-line react-hooks/exhaustive-deps
   // The ring gets its own hub because its slices are sectors, not run groups; hovering one highlights nothing elsewhere.
   const hub = useMemo<ChartHub>(() => new Set(), []);
   const said = useId();
@@ -72,7 +72,7 @@ function SectorRing({ v, axis, defs, lit, size }: { v: View; axis: SectorAxis; d
   };
   return <div role="group" aria-label={`Sectors by ${axis.axis}`} aria-describedby={said} tabIndex={0} onKeyDown={step}
     onBlur={(e) => { if (e.target === e.currentTarget) setTip(null); }}
-    className="relative shrink-0 rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent" style={{ width: size }}>
+    className="relative max-w-full shrink-0 rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent" style={{ width }}>
     <EChart built={built} hub={hub} label={`What the benchmark is made of, by ${axis.axis}`} onPick={() => undefined}
       highlight={lit} tip={tip} labelOf={(key) => key} configOf={() => null} />
     {/* Every slice in words, the ring's description for a screen reader; hidden, so it widens nothing. */}
@@ -110,13 +110,15 @@ export function SectorMix({ v, scope, metric, draw }: { v: View; scope: string; 
     // With no term scored, a ring stands alone; an axis with no ring still draws All.
     if (!axis || (ringed && !scored.length)) return null;
     /** The bars' row fit at the measured width. */
-    const fit = (n: number, chars: number[]) => rowFit(n, width, { ringed, chars });
+    const fit = (n: number, chars: number[]) => rowFit(n, width, { ringed, chars, spare: RING_NAMES });
     /** Keep the same axis and term when checking the other groups. */
     const scores = (rows: string) => term ? termScores(v, axis, term, metric, rows, fit) : overallScores(v, metric, rows, fit);
     return scopedChart(v, scores(scope), () => scores("all"));
   }, [v, axis, scored.length, term, metric, scope, width, ringed]);
   // A built chart with no fit is `ranked`'s notice in the bars' place; with nothing built the ring stands alone.
   const fit = built?.fit ?? rowFit(0, width, { ringed, notice: built !== null });
+  // The ring's box: the row when stacked, else what the bars leave, or half beside a notice.
+  const box = !fit.beside ? width : built && !built.fit ? Math.floor((width - ROW_GAP) / 2) : width - fit.bars - ROW_GAP;
   return <div className="space-y-3">
     {control}
     {/* Review finding (the chip row has no cap) does not hold: Code rule 12 allows no cap without a
@@ -137,7 +139,7 @@ export function SectorMix({ v, scope, metric, draw }: { v: View; scope: string; 
     <div ref={row} data-sector-row className={`flex items-center ${fit.beside ? "flex-row" : "flex-col gap-4"}`} style={fit.beside ? { columnGap: ROW_GAP } : undefined}>
       {/* Beside a chart with no bars, which shares the row evenly, the ring's column still holds the whole ring. */}
       {axis && ringed ? <div className={`flex justify-center ${fit.beside ? "min-w-0 flex-1" : "w-full"}`} style={fit.beside ? { minWidth: fit.ring } : undefined}>
-        <SectorRing v={v} axis={axis} defs={defs} lit={term ? axis.terms.indexOf(term) : null} size={fit.ring} /></div> : null}
+        <SectorRing v={v} axis={axis} defs={defs} lit={term ? axis.terms.indexOf(term) : null} size={fit.ring} width={box} /></div> : null}
       {built ? <div className={barsWrapper(built, fit.beside)} style={built.fit ? { width: fit.bars } : undefined}>{draw(built)}</div> : null}
     </div>
   </div>;

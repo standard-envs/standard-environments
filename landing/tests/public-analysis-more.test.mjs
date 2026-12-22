@@ -139,7 +139,7 @@ test("each bar prints as many of three figures as fit its slot, so at a phone's 
   widen(316);
   assert.deepEqual(printed(costs), ["<1¢", "$0.43", "$1.2M"]);
   // 7.2px a character is the module's estimate for 12px semibold text where no canvas measures it (`NAME_CHAR`).
-  for (const text of printed(values(perRound(root, charts).last.series[0].data))) assert.ok(text.length * 7.2 <= 40, `${text} fits the 40px least slot`);
+  for (const text of printed(values(perRound(root, charts).last.series[0].data))) assert.ok(text.length * 7.2 <= 38, `${text} fits the 38px least slot`);
   widen(0);
   assert.deepEqual(printed(costs), ["$0.0000123", "$0.427", "$1.23M"], "with the tile's full width, each keeps three figures");
 });

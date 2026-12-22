@@ -16,8 +16,16 @@ export function NoValue({ v, ids, thin = {} }: { v: View; ids: readonly string[]
 
 /** A table header cell's classes; a numeric column adds `text-right`. */
 export const TH = "px-2 py-1.5 text-left font-medium text-muted";
-/** A numeric table cell's classes. */
-export const TD = "px-2 py-1.5 text-right font-mono tabular-nums";
+/** A numeric table cell's classes; a figure never breaks over lines. */
+export const TD = "px-2 py-1.5 text-right font-mono tabular-nums whitespace-nowrap";
+/** The columns whose cells are words, not figures. */
+const WORD_COLUMNS = new Set(["Strong", "Weak", "Order", "Leader differs", "Flag", "Significant", "Class"]);
+/** Whether column *i*, headed *head*, holds figures, which read from the right; the first column and word columns read from the left. */
+const figures = (head: ReactNode, i: number) => i > 0 && !(typeof head === "string" && WORD_COLUMNS.has(head));
+/** A header cell's classes for column *i*, headed *head*. */
+export const headClass = (head: ReactNode, i: number) => (figures(head, i) ? `${TH} text-right` : TH);
+/** A body cell's classes for column *i*, headed *head*. */
+export const cellClass = (head: ReactNode, i: number) => (!i ? "px-2 py-1.5" : figures(head, i) ? TD : "px-2 py-1.5 text-left font-mono tabular-nums");
 
 /** A toggle chip's classes, pressed or not; *tight* pads it less, for a long row of chips, and *muted* keeps it grey when pressed. */
 export const chip = (on: boolean, { tight = false, muted = false }: { tight?: boolean; muted?: boolean } = {}) => `rounded border ${tight ? "px-1.5 py-px" : "px-2 py-0.5"} text-xs ${on ? `border-accent bg-accent-dim ${muted ? "text-muted" : "text-text"}` : "border-border-soft text-muted"}`;
@@ -42,12 +50,12 @@ export function Figure({ v, of, label, onPick }: { v: View; of: FigureOf; label:
   </div>;
 }
 
-/** A table: a header row and rows of cells, the first column left-aligned, a muted row greyed. */
+/** A table: a header row and rows of cells, the first and word columns left-aligned, a muted row greyed. */
 export function Table({ head, rows }: { head: ReactNode[]; rows: { key: string; cells: ReactNode[]; muted?: boolean }[] }) {
-  return <div className="overflow-x-auto"><table className="w-full text-sm">
-    <thead><tr className="border-b border-border-soft">{head.map((h, i) => <th key={i} className={i ? `${TH} text-right` : TH}>{h}</th>)}</tr></thead>
+  return <div className="table-scroll overflow-x-auto"><table className="w-full text-sm">
+    <thead><tr className="border-b border-border-soft">{head.map((h, i) => <th key={i} className={headClass(h, i)}>{h}</th>)}</tr></thead>
     <tbody>{rows.map((r) => <tr key={r.key} className={`border-b border-border-soft ${r.muted ? "text-muted" : ""}`}>
-      {r.cells.map((c, i) => <td key={i} className={i ? TD : "px-2 py-1.5"}>{c}</td>)}</tr>)}</tbody>
+      {r.cells.map((c, i) => <td key={i} className={cellClass(head[i], i)}>{c}</td>)}</tr>)}</tbody>
   </table></div>;
 }
 

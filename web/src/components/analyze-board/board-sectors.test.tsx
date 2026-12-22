@@ -262,14 +262,15 @@ it("draws one card: the axis switch, then tight term chips, then a row of the ri
   const ringBox = ringChart.parentElement!;
   expect(ringBox.contains(axisSwitch)).toBe(false);
   // A 1376 px row with the first term's two bars: the bars block is exactly as wide as its bars need and is the row's
-  // last part, and the ring is 28% of the row (385 px) at any bar count, centred in the space left of the bars.
+  // last part, and the ring is 28% of the row (385 px) tall at any bar count, in the whole space left of the bars.
   const fit = rowFit(2, 1376, { chars: barChars() });
   const row = ringChart.closest<HTMLElement>("[data-sector-row]")!;
   expect(row.className.split(" ")).toEqual(expect.arrayContaining(["flex", "flex-row", "items-center"]));
   expect(row.style.columnGap).toBe("40px");
   expect(barChart.parentElement!.style.width).toBe(`${fit.bars}px`);
   expect(barChart.parentElement!.nextElementSibling).toBeNull();
-  expect([ringBox.style.width, ringBuilt().h]).toEqual([`${fit.ring}px`, 385]);
+  // The box is the 1376 px row less the bars and the 40 px gap, so names have the room the ring leaves.
+  expect([ringBox.style.width, ringBuilt().h]).toEqual([`${1376 - fit.bars - 40}px`, 385]);
   expect(ringBox.parentElement!.className.split(" ")).toEqual(expect.arrayContaining(["flex-1", "justify-center"]));
   // 20 + 8 + 3 sector tasks and 2 unlabelled.
   expect(within(ringBox).getByText("33").nextSibling?.textContent).toBe("tasks");
@@ -310,11 +311,12 @@ it("lays the row out again when its width changes: beside at a desktop width, st
     /** The card's row as drawn now. */
     const row = () => ringBox().closest<HTMLElement>("[data-sector-row]")!;
     expect(row().className.split(" ")).toContain("flex-row");
-    expect(ringBox().style.width).toBe(`${rowFit(2, 1376, { chars: barChars() }).ring}px`);
+    const wide = rowFit(2, 1376, { chars: barChars() });
+    expect([ringBox().style.width, ringBuilt().h]).toEqual([`${1376 - wide.bars - 40}px`, wide.ring]);
     width = 324;
     act(() => observed());
     expect(row().className.split(" ")).toContain("flex-col");
-    expect(ringBox().style.width).toBe("324px");
+    expect([ringBox().style.width, ringBuilt().h]).toEqual(["324px", rowFit(2, 324, { chars: barChars() }).ring]);
     expect(screen.getByRole("img", { name: "Bars" }).parentElement!.style.width).toBe(`${rowFit(2, 324, { chars: barChars() }).bars}px`);
   } finally {
     vi.unstubAllGlobals();
@@ -329,7 +331,10 @@ it("keeps the ring's column at least as wide as the ring beside a chip with no b
   const fit = rowFit(0, 800, { notice: true });
   expect(fit.beside).toBe(true);
   const ringBox = screen.getByRole("group", { name: "Sectors by domain" });
-  expect([ringBox.style.width, ringBox.parentElement!.style.minWidth]).toEqual([`${fit.ring}px`, `${fit.ring}px`]);
+  // Half of the 800 px row less the gap; the column never narrows past the ring, and the box never past its column.
+  expect([ringBox.style.width, ringBox.parentElement!.style.minWidth]).toEqual(["380px", `${fit.ring}px`]);
+  expect(fit.ring).toBeLessThanOrEqual(380);
+  expect(ringBox.className.split(" ")).toContain("max-w-full");
 });
 
 it("stands the ring alone at its largest when no term has a score to draw beside it, as the public page does", /** Fails if a board with no scores draws the ring at 28% of the row, or beside bars, instead of alone at 472 px. */ () => {
@@ -338,7 +343,7 @@ it("stands the ring alone at its largest when no term has a score to draw beside
   const ringChart = screen.getByRole("img", { name: "What the benchmark is made of, by domain" });
   // With no bars and no notice the row stacks, and the ring draws at its 472 px most, not at 28% of the row (385 px).
   expect(ringChart.closest<HTMLElement>("[data-sector-row]")!.className.split(" ")).toContain("flex-col");
-  expect([ringChart.parentElement!.style.width, ringBuilt().h]).toEqual(["472px", 472]);
+  expect([ringChart.parentElement!.style.width, ringBuilt().h]).toEqual(["1376px", 472]);
   expect(screen.queryByRole("img", { name: "Bars" })).toBeNull();
 });
 

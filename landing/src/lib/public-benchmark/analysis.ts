@@ -73,28 +73,32 @@ export type MoreLoader = () => Promise<MoreModule>;
 /** The page's loader: `analysis-more.ts` as its own chunk, fetched when See more first opens. */
 export const loadMoreCharts: MoreLoader = () => import("./analysis-more.ts");
 
-// A copy, as the favicon copies the brand mark: `landing/` builds and deploys alone with no shared package, and a change
-// to `board-theme.ts` runs landing's tests (`NODE_PACKAGE_INPUTS`), where the hue test fails on any drift.
-/** The app's sector hues (`SECTOR_HUES` in `web/src/components/analyze-board/board-theme.ts`), checked as neighbours in this
- *  order; they colour the first eight slices and bar rows. */
-const SECTOR_HUES = {
+/** The model bars' hues, checked as neighbours in this order; the first eight bar rows take them. */
+const BAR_HUES = {
   light: ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#6250d6", "#e34948"],
   dark: ["#3987e5", "#d95926", "#199e70", "#c98500", "#d55181", "#008300", "#9085e9", "#e66767"],
 };
-/** A second lightness step of each sector hue, for slices and bar rows nine to sixteen: each holds 3:1 against the tile and, by the dataviz
+/** A second lightness step of each bar hue, for bar rows nine to sixteen: each holds 3:1 against the tile and, by the dataviz
  *  validator, sits at least ΔE 15 (OKLab ×100) from its own hue, and 9.6 under simulated colour blindness, in each theme. */
 const SECOND_STEPS = {
   light: ["#184276", "#812c04", "#006745", "#956a25", "#b10463", "#005200", "#8d85ff", "#ac011a"],
   dark: ["#92c1fd", "#feb094", "#20f3ad", "#8a5d17", "#fc8caf", "#3cc637", "#6a49de", "#a24c4b"],
 };
-/** The order the second steps take slots nine to sixteen: the app's `SECTOR_STEP_ORDER`, held equal by the tile's tests. */
+/** The order the second steps take slots nine to sixteen, so neighbouring steps stay apart. */
 const STEP_ORDER = [1, 3, 4, 5, 0, 2, 6, 7];
-/** The sector hues under 3:1 against the tile, by place; a bar in one is outlined in its second step, which holds 3:1. */
+// A copy, as the favicon copies the brand mark: `landing/` builds and deploys alone with no shared package, and a change
+// to `board-theme.ts` runs landing's tests (`NODE_PACKAGE_INPUTS`), where the shade test fails on any drift.
+/** The ring's three neutral greys per theme, the app's `RING_SHADES`: no model bar wears them. */
+const RING_SHADES = {
+  light: ["#3b3f44", "#5f6368", "#878b90"],
+  dark: ["#8b9096", "#b0b4b9", "#d5d8db"],
+};
+/** The bar hues under 3:1 against the tile, by place; a bar in one is outlined in its second step, which holds 3:1. */
 const FAINT_HUES = { light: [2, 3, 4], dark: [] as number[] };
 // The row's sizes are layout sizes that limit no data: bars past the frame scroll inside it, and the ring holds every slice.
 /** The narrowest and widest bar slot in px, the bar and the gap beside it; with no ring in the row, the widest is *alone*'s.
  *  `alone`: measured at 1440px on 2026-11-15, 64px slots filled 55% of a ring-less tile and left 45% of it empty. */
-const SLOT = { min: 40, max: 64, alone: 96 } as const;
+const SLOT = { min: 38, max: 64, alone: 96 } as const;
 /** The share of a slot its bar takes. */
 const BAR_SHARE = 0.75;
 /** The smallest and largest ring beside the bars, in px; the largest keeps the tile from towering over the page. */
@@ -122,8 +126,12 @@ const NAME_GAP = 10;
 export const NAME_CHAR = 7.2;
 /** See `NAME_CHAR`. */
 const META_CHAR = 6.2;
-/** The ring's inner and outer radius, as percentages of its box, as the app's ring has them. */
-const RING_RADIUS = [56, 88] as const;
+/** The ring's outer edge as a share of its height, least and most, and its hole as a share of that edge, as the app's ring has them. */
+const RING_EDGE = [0.25, 0.33] as const, RING_HOLE = 56 / 88;
+/** The name column a ring makes room for on each side, and its leader line before the name, in px: layout sizes. */
+const RING_NAME = 90, RING_LEAD = 16;
+/** The px bars beside the ring leave it past its size, for the names on both sides: a layout size. */
+const RING_NAMES = 120;
 /** The px a slice's printed share needs along the ring; ECharts prints no share on a slice narrower than that. */
 const RING_LABEL_PX = 28;
 /** The relative luminance above which a slice takes the darker ink for its share; below it, the lighter. */
@@ -143,10 +151,12 @@ export function analysisLayout(width: number, rows: number, { notice = false, lo
   const leftOf = (slot: number) => Math.max(BAR_SIDE, Math.ceil(reach - slot / 2));
   /** The bars block's width in *slot* px slots, the first name's lean included. */
   const blockOf = (slot: number) => rows * slot + BAR_SIDE + leftOf(slot);
-  // The widest slot whose block fits the room, never under 40px. A slot 1px wider adds *rows* px and saves at most 1px of
+  // Beside the ring the bars also leave its names room, though never into scrolling.
+  const aim = narrow ? room : Math.min(room, Math.max(blockOf(SLOT.min), room - RING_NAMES));
+  // The widest slot whose block fits, never under 38px. A slot 1px wider adds *rows* px and saves at most 1px of
   // lean, so the block never narrows as slots widen, and the first fit, searching down, is the widest.
   let slot = alone ? SLOT.alone : SLOT.max;
-  while (rows && slot > SLOT.min && blockOf(slot) > room) slot--;
+  while (rows && slot > SLOT.min && blockOf(slot) > aim) slot--;
   const left = leftOf(slot);
   const barsWidth = blockOf(slot);
   const frameWidth = rows ? Math.min(barsWidth, room) : notice ? room : 0;
@@ -157,7 +167,8 @@ export function analysisLayout(width: number, rows: number, { notice = false, lo
   // A ring shorter than the bars column is centred against all of it.
   const ringTop = stacked ? 0 : Math.floor((height - ring) / 2);
   return {
-    stacked, ring, slot, bar: Math.round(slot * BAR_SHARE), left, barsWidth, frameWidth, scrolls: barsWidth > frameWidth,
+    // The ring's box: the row when stacked, else what the bars frame leaves.
+    stacked, ring, box: stacked ? width : width - frameWidth - ROW_GAP, slot, bar: Math.round(slot * BAR_SHARE), left, barsWidth, frameWidth, scrolls: barsWidth > frameWidth,
     names, height, plot: height - BAR_TOP - names, ringTop,
   };
 }
@@ -208,13 +219,13 @@ export function tokens(section: HTMLElement) {
   return {
     bg: token("--bg"), fg: token("--fg"), muted: token("--muted"), rule: token("--rule"), raised: token("--raised"), grid: token("--grid"),
     font: token("font-family"), dark: theme === "dark",
-    hues: SECTOR_HUES[theme], steps: SECOND_STEPS[theme], faint: FAINT_HUES[theme],
+    hues: BAR_HUES[theme], steps: SECOND_STEPS[theme], faint: FAINT_HUES[theme], shades: RING_SHADES[theme],
   };
 }
 export type Tokens = ReturnType<typeof tokens>;
 
-/** The solid colour of slot *index* among sixteen: a sector hue, then a second step in `STEP_ORDER`, starting over at the
- *  seventeenth. Every slice and bar takes it, so no chart draws a stripe and no fill repeats within sixteen. */
+/** The solid colour of slot *index* among sixteen: a bar hue, then a second step in `STEP_ORDER`, starting over at the
+ *  seventeenth. Every bar takes it, so no chart draws a stripe and no fill repeats within sixteen. */
 const solid = (index: number, t: Tokens) => {
   const slot = index % (2 * t.hues.length);
   return slot < t.hues.length ? t.hues[slot] : t.steps[STEP_ORDER[slot - t.hues.length]];
@@ -236,8 +247,8 @@ const rowSlots = (rows: { model: string; harness: string; reasoning: string }[])
   .sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : a.index - b.index))
   .map(({ index }, slot) => [index, slot]));
 
-/** The fills a slot can take before they start over, as `barFill` counts them: each sector hue, then its second step. */
-const FILLS = SECTOR_HUES.light.length + SECOND_STEPS.light.length;
+/** The fills a slot can take before they start over, as `barFill` counts them: each bar hue, then its second step. */
+const FILLS = BAR_HUES.light.length + SECOND_STEPS.light.length;
 /** The colour slot of each of *rows*: the one `rowSlots` gives the same identity in *tile*, so a group keeps its tile colour; a row
  *  the tile lacks, or a further copy of an identity, takes the next slot past the tile's whose fill no row here wears yet. */
 export function slotsBeside(tile: Parameters<typeof rowSlots>[0], rows: Parameters<typeof rowSlots>[0]): Map<number, number> {
@@ -310,27 +321,40 @@ const scoreRows = (doc: Document, shown: Shown) =>
   modelTable(doc, shown.label, ["Model", "Mean score", "Scored tasks"],
     shown.rows.map(/** *row* with its mean and scored tasks as cells. */ row => ({ ...row, cells: [row.mean.toFixed(2), `${row.scored} of ${shown.tasks}`] })));
 
-/** One slice of the ring: a term, its tasks and its colour. */
-interface Slice { name: string; value: number; key: string; itemStyle: object; label: { color: string }; }
+/** One slice of the ring: a term, its tasks, its colour and where its label goes. */
+interface Slice { name: string; value: number; key: string; itemStyle: object; label: object; labelLine?: object; }
 
-/** The ring, *size* px square: one slice per term of *axis* sized by its tasks, the picked term *pick* outlined, each
- *  slice with room printing its share, and a hover or tap card naming the term with its definition, tasks and share. */
-function pieOption(analysis: PublicAnalysis, axis: Axis, t: Tokens, pick: string | null, size: number, animate: boolean) {
+/** The ring, *size* px tall in a *width* px box: one slice per term of *axis* sized by its tasks, named beside it where the
+ *  name fits and else with its share on it, the picked term *pick* outlined, and a hover or tap card with its definition. */
+function pieOption(analysis: PublicAnalysis, axis: Axis, t: Tokens, pick: string | null, size: number, width: number,
+  pen: CanvasRenderingContext2D | null, animate: boolean) {
   const sectors = sectorsOf(analysis, axis);
   const sum = sectors.reduce((count, sector) => count + sector.tasks, 0);
   /** *tasks* as a share of the ring. */
   const share = (tasks: number) => percent(sum ? tasks / sum : 0);
+  // The ring is sized by *size*, so it keeps one size at any bar count; a narrow box shrinks it to leave its names room.
+  const outer = Math.round(Math.max(size * RING_EDGE[0], Math.min(size * RING_EDGE[1], width / 2 - RING_NAME - RING_LEAD)));
+  const inner = Math.round(outer * RING_HOLE), room = Math.floor(width / 2 - outer - RING_LEAD);
+  if (pen) pen.font = `11px ${t.font}`;
+  /** Whether every word of *name* fits the column beside the ring, so none breaks. */
+  const fits = (name: string) => name.split(" ").every(word => (pen ? pen.measureText(word).width : word.length * NAME_CHAR) <= room);
+  // The angle a share's width spans on the ring's middle circle; a narrower slice with no name beside it shows no label.
+  const least = (RING_LABEL_PX / ((outer + inner) / 2)) * (180 / Math.PI);
   const data = sectors.map((sector, index): Slice => {
     // The pick is drawn as the slice's own outline, so it stays while another slice is hovered.
     const outline = sector.key === pick ? { borderColor: t.fg, borderWidth: 3 } : {};
-    const color = solid(index, t);
-    // The share takes the theme's darkest or lightest token, whichever reads better on its slice.
+    // Shades cycle by place; a last slice that would meet the first in one shade takes the second.
+    const meets = index > 0 && index === sectors.length - 1 && index % t.shades.length === 0;
+    const color = t.shades[meets ? 1 : index % t.shades.length];
+    const name = labelOf(analysis, axis, sector.key);
+    const slice = { name, value: sector.tasks, key: sector.key, itemStyle: { color, ...outline } };
+    if (fits(name)) return { ...slice, labelLine: { show: true },
+      label: { position: "outside", color: t.fg, width: room, overflow: "break", formatter: () => `${name} ${share(sector.tasks)}` } };
+    // A share on its slice takes the theme's darkest or lightest token, whichever reads better on it.
     const [darker, lighter] = t.dark ? [t.bg, t.fg] : [t.fg, t.raised];
     const ink = luminance(color) > DARK_INK_ABOVE ? darker : lighter;
-    return { name: labelOf(analysis, axis, sector.key), value: sector.tasks, key: sector.key, itemStyle: { color, ...outline }, label: { color: ink } };
+    return { ...slice, label: { show: sum > 0 && (sector.tasks / sum) * 360 >= least, color: ink } };
   });
-  // The angle a share's width spans on the ring's middle circle, as the app's ring works it out.
-  const middle = (size / 2) * (RING_RADIUS[0] + RING_RADIUS[1]) / 200;
   return {
     animation: animate,
     tooltip: {
@@ -341,10 +365,11 @@ function pieOption(analysis: PublicAnalysis, axis: Axis, t: Tokens, pick: string
       },
     },
     series: [{
-      type: "pie", id: "sectors", radius: RING_RADIUS.map(radius => `${radius}%`), center: ["50%", "50%"], startAngle: 90, cursor: "default",
-      minShowLabelAngle: (RING_LABEL_PX / middle) * (180 / Math.PI), labelLayout: { hideOverlap: true },
-      label: { show: true, position: "inside", fontFamily: t.font, fontSize: 11, fontWeight: 600, formatter: (point: { data: Slice }) => share(point.data.value) },
-      labelLine: { show: false }, itemStyle: { borderColor: t.raised, borderWidth: 2 }, emphasis: { scale: true, scaleSize: 5 }, data,
+      type: "pie", id: "sectors", radius: [inner, outer], center: ["50%", "50%"], startAngle: 90, cursor: "default",
+      labelLayout: { hideOverlap: true },
+      label: { show: true, position: "inside", fontFamily: t.font, fontSize: 11, lineHeight: 12, fontWeight: 600, formatter: (point: { data: Slice }) => share(point.data.value) },
+      labelLine: { show: false, length: 6, length2: 6, lineStyle: { color: t.muted } },
+      itemStyle: { borderColor: t.raised, borderWidth: 2 }, emphasis: { scale: true, scaleSize: 5 }, data,
     }],
   };
 }
@@ -717,7 +742,7 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader, loadMore: 
     if (!charts) return;
     const t = tokens(section);
     charts.pie.resize();
-    charts.pie.setOption(pieOption(analysis, axis, t, sector?.key ?? null, layout.ring, !stillMotion(doc)));
+    charts.pie.setOption(pieOption(analysis, axis, t, sector?.key ?? null, layout.ring, layout.box, pen, !stillMotion(doc)));
     if (shown && shown.rows.length > 1) drawBar(shown, t, layout);
   }
 
@@ -729,7 +754,8 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader, loadMore: 
     const layout = analysisLayout(row.clientWidth || ROW_UNMEASURED, rows.length, { notice: noPairs.childElementCount > 0, longest });
     // Failed charts leave only the tables, which take the row's whole width.
     row.style.gridTemplateColumns = layout.stacked || failed ? "minmax(0, 1fr)" : `minmax(0, 1fr) ${layout.frameWidth}px`;
-    pieFrame.style.width = `${layout.ring}px`;
+    pieFrame.style.width = `${layout.box}px`;
+    pieFrame.style.height = `${layout.ring}px`;
     pieFrame.style.marginTop = `${layout.ringTop}px`;
     if (shown) {
       barBox.style.width = `${layout.barsWidth}px`;

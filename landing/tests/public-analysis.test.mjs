@@ -85,7 +85,49 @@ test("hovering or tapping a slice shows its domain's name, definition, tasks and
   assert.deepEqual([label.show, label.position], [true, "inside"]);
   assert.equal(label.formatter({ data: slice }), "7.9%");
   assert.equal(pie.series[0].labelLayout.hideOverlap, true);
-  assert.ok(pie.series[0].minShowLabelAngle > 0, "a slice too narrow for its share prints none");
+  // A slice with room for its name prints it and its share beside the ring, on a leader line.
+  assert.deepEqual([slice.label.position, slice.labelLine.show, slice.label.formatter()], ["outside", true, "Mathematics 7.9%"]);
+});
+
+/** A page whose Analysis row is *width* px wide, on the Capability axis, with its ring drawn. */
+async function capabilityRing(width) {
+  const observers = [];
+  const kept = globalThis.ResizeObserver;
+  globalThis.ResizeObserver = class {
+    /** Keep the callback the helper fires. */
+    constructor(callback) { observers.push(callback); }
+    /** Watch nothing; the helper fires the callback itself. */
+    observe() {}
+  };
+  try {
+    const built = page();
+    built.view.setParts([...parts(), analysisPart()], true);
+    await settle();
+    Object.defineProperty(section(built.root).querySelector(".analysisRow"), "clientWidth", { value: width, configurable: true });
+    for (const callback of observers) callback([]);
+    axisButton(built.root, "Capability").click();
+    return built;
+  } finally {
+    globalThis.ResizeObserver = kept;
+  }
+}
+
+test("on a phone a slice whose name does not fit keeps its share, and a thin one only its card, while the ring shrinks to fit names", /** Fails if a name that would break is printed, a thin unnamed slice prints a share, or no name is printed. */ async () => {
+  const { charts } = await capabilityRing(ROW[390]);
+  const series = chartOf(charts, "pie").last.series[0];
+  // A 316px box: the ring's 79px radius leaves each side 63px for a name, about 8 characters a word with no canvas.
+  assert.deepEqual(series.radius, [50, 79]);
+  const named = series.data.filter(slice => slice.label.position === "outside");
+  assert.ok(named.length > 0 && named.length < series.data.length, `${named.length} of ${series.data.length} named`);
+  for (const slice of series.data) {
+    const longest = Math.max(...slice.name.split(" ").map(word => word.length));
+    assert.equal(slice.label.position === "outside", longest * 7.2 <= 63, slice.name);
+  }
+  const total = series.data.reduce((sum, slice) => sum + slice.value, 0);
+  // A share needs 28px of arc on the ring's 64.5px middle circle, 6.9% of the ring.
+  for (const slice of series.data.filter(each => each.label.position !== "outside")) {
+    assert.equal(slice.label.show, slice.value / total >= 28 / (2 * Math.PI * 64.5), slice.name);
+  }
 });
 
 test("after All, every domain is a chip, biggest first, naming it and its tasks, none picked, one no model has a mean on too", async () => {
@@ -386,21 +428,26 @@ test("a line break in a model name stays on the label's first line", async () =>
   assert.equal(bar.xAxis.axisLabel.formatter(String(at), at).split("\n").length, 2);
 });
 
-/** The app's sector hues for *mode* in `board-theme.ts`. */
-const appHues = mode => readFileSync(new URL("../../web/src/components/analyze-board/board-theme.ts", import.meta.url), "utf8")
-  .match(new RegExp(`${mode}: \\[([^\\]]+)\\]`))[1].match(/#[0-9a-f]{6}/gi);
+/** The app's ring shades for *mode* in `board-theme.ts`. */
+const appShades = mode => readFileSync(new URL("../../web/src/components/analyze-board/board-theme.ts", import.meta.url), "utf8")
+  .split("RING_SHADES = ")[1].match(new RegExp(`${mode}: \\[([^\\]]+)\\]`))[1].match(/#[0-9a-f]{6}/gi);
+/** The model bars' first eight hues in each theme. */
+const BAR_HUES = {
+  light: ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#6250d6", "#e34948"],
+  dark: ["#3987e5", "#d95926", "#199e70", "#c98500", "#d55181", "#008300", "#9085e9", "#e66767"],
+};
 /** The bars' screen-reader table. */
 const scoreTable = root => section(root).querySelector("table[aria-label^='Mean score by model']");
 /** The domains' screen-reader table. */
 const domainTable = root => section(root).querySelector("table[aria-label='Tasks by domain']");
 
-test("the pie's hues are the app's sector hues in web/src/components/analyze-board/board-theme.ts", async () => {
+test("the pie's slices cycle the app's three ring shades in web/src/components/analyze-board/board-theme.ts", async () => {
   const { view, charts } = page();
   view.setParts([...parts(), analysisPart()], true);
   await settle();
-  const pie = chartOf(charts, "pie").last.series[0].data.slice(0, 8).map(slice => slice.itemStyle.color);
-  assert.equal(pie.length, 8);
-  assert.deepEqual(pie, appHues("light"));
+  const pie = chartOf(charts, "pie").last.series[0].data.slice(0, 6).map(slice => slice.itemStyle.color);
+  assert.equal(appShades("light").length, 3);
+  assert.deepEqual(pie, [...appShades("light"), ...appShades("light")]);
 });
 
 test("the term on screen stays through an update that makes another term biggest or reorders the terms", async () => {
@@ -445,7 +492,7 @@ test("the tile lays its row out from the row's width: bars frame against the rig
     const names = longestOf(chartOf(charts, "bar").last.series[0].data);
     const wide = analysisLayout(ROW[1440], rows, { longest: names });
     assert.equal(row.style.gridTemplateColumns, `minmax(0, 1fr) ${wide.frameWidth}px`);
-    assert.equal(ring.style.width, `${wide.ring}px`);
+    assert.deepEqual([ring.style.width, ring.style.height], [`${wide.box}px`, `${wide.ring}px`]);
     assert.equal(box.style.width, `${wide.barsWidth}px`);
     assert.equal(box.style.height, `${wide.height}px`);
     assert.equal(chartOf(charts, "bar").last.series[0].barWidth, wide.bar);
@@ -455,7 +502,7 @@ test("the tile lays its row out from the row's width: bars frame against the rig
     for (const callback of observers) callback([]);
     const phone = analysisLayout(ROW[390], rows, { longest: names });
     assert.equal(row.style.gridTemplateColumns, "minmax(0, 1fr)");
-    assert.equal(ring.style.width, `${phone.ring}px`);
+    assert.deepEqual([ring.style.width, ring.style.height], ["316px", `${phone.ring}px`]);
     assert.equal(box.style.width, `${phone.barsWidth}px`);
     assert.equal(box.style.height, `${phone.height}px`);
     assert.deepEqual(["tabindex", "role"].map(name => frame.getAttribute(name)), ["0", "group"]);
@@ -507,7 +554,8 @@ test("the tile sizes the bars box, its plot and the ring's offset from the row's
   assert.deepEqual([grid.left, grid.bottom], [layout.left, layout.names]);
   assert.equal(box, layout.height);
   assert.equal(box - grid.top - grid.bottom, layout.plot);
-  assert.equal(ring.style.width, `${layout.ring}px`);
+  // The ring's frame spans what the bars frame and the 40px gap leave of the row, so its names have room.
+  assert.deepEqual([ring.style.width, ring.style.height], [`${1254 - layout.frameWidth - 40}px`, `${layout.ring}px`]);
   assert.equal(ring.style.marginTop, `${layout.ringTop}px`);
 });
 
@@ -519,14 +567,15 @@ const hexOf = (value, mode) => {
   return found[mode === "dark" ? 1 : 0][1];
 };
 
-test("each slice prints its share in whichever ink, the theme's darkest or lightest token, reads best on that slice, in both themes", async () => {
-  const { document, view, charts } = page();
-  view.setParts([...parts(), analysisPart()], true);
-  await settle();
+test("a share printed on its slice takes whichever ink, the theme's darkest or lightest token, reads best there, and a name beside the ring takes the text colour, in both themes", async () => {
+  const { document, charts } = await capabilityRing(ROW[390]);
   for (const mode of ["light", "dark"]) {
     document.documentElement.dataset.theme = mode;
     await settle();
-    for (const slice of chartOf(charts, "pie").last.series[0].data) {
+    const data = chartOf(charts, "pie").last.series[0].data;
+    const printed = data.filter(slice => slice.label.position !== "outside" && slice.label.show);
+    assert.ok(printed.length > 0, "some share is printed on its slice");
+    for (const slice of printed) {
       const fill = slice.itemStyle.color;
       // The darker ink is the darkest token the theme has: the text in light, the page in dark.
       const inks = mode === "dark" ? ["var(--bg)", "var(--fg)"] : ["var(--fg)", "var(--raised)"];
@@ -536,6 +585,7 @@ test("each slice prints its share in whichever ink, the theme's darkest or light
       assert.equal(got, best, `${mode} ${slice.key} on ${fill}: ${got.toFixed(2)} of ${best.toFixed(2)}`);
       assert.ok(got >= 4.4, `${mode} ${slice.key} on ${fill}: ${got.toFixed(2)}:1`);
     }
+    for (const slice of data.filter(each => each.label.position === "outside")) assert.equal(slice.label.color, "var(--fg)", slice.key);
   }
 });
 
@@ -621,14 +671,14 @@ test("an opening brace in a model name stays inside its label's rich-text span",
   assert.match(bar.xAxis.axisLabel.formatter(String(at), at).split("\n")[0], /^\{name\|[^{}]*\}$/);
 });
 
-test("switching the page to dark redraws the pie in the app's dark sector hues", async () => {
+test("switching the page to dark redraws the pie in the app's dark ring shades", async () => {
   const { document, view, charts } = page();
   view.setParts([...parts(), analysisPart()], true);
   await settle();
   document.documentElement.dataset.theme = "dark";
   await settle();
-  const pie = chartOf(charts, "pie").last.series[0].data.slice(0, 8).map(slice => slice.itemStyle.color);
-  assert.deepEqual(pie, appHues("dark"));
+  const pie = chartOf(charts, "pie").last.series[0].data.slice(0, 3).map(slice => slice.itemStyle.color);
+  assert.deepEqual(pie, appShades("dark"));
 });
 
 test("a negative mean keeps its bar on the plot: the axis floor is left to the chart once a score falls outside 0 to 1", async () => {
@@ -772,7 +822,7 @@ test("two rows of one model on different harnesses get different bar fills", asy
   assert.notEqual(JSON.stringify(same[0].itemStyle), JSON.stringify(same[1].itemStyle));
 });
 
-test("rows one to eight take the sector hues, nine to sixteen a solid second step of them, and the seventeenth starts the sixteen over", async () => {
+test("rows one to eight take the bar hues, nine to sixteen a solid second step of them, and the seventeenth starts the sixteen over", async () => {
   const content = fixture("public-analysis-part.json");
   const extra = Array.from({ length: 7 }, (_, n) => ({ ...content.models[0], model: `model-x${n}` }));
   content.models.push(...extra);
@@ -783,8 +833,8 @@ test("rows one to eight take the sector hues, nine to sixteen a solid second ste
   biggest(root);
   const bar = chartOf(charts, "bar").last;
   const of = model => bar.series[0].data.find(point => point.model === model).itemStyle;
-  assert.equal(of("claude-fable-5-2").color, appHues("light")[0]);
-  assert.equal(of("gpt-6-astra").color, appHues("light")[7]);
+  assert.equal(of("claude-fable-5-2").color, BAR_HUES.light[0]);
+  assert.equal(of("gpt-6-astra").color, BAR_HUES.light[7]);
   assert.equal(of("claude-fable-5-2").decal, undefined);
   assert.equal(of("gpt-6.1-terra").color, "#812c04");
   assert.equal(of("model-x5").color, "#ac011a");
@@ -793,7 +843,7 @@ test("rows one to eight take the sector hues, nine to sixteen a solid second ste
   assert.equal(new Set(["claude-fable-5-2", "gpt-6-astra", "gpt-6.1-terra", "grok-4.7", "model-x0", "model-x5"].map(model => of(model).color)).size, 6);
   assert.deepEqual(of("model-x6"), of("claude-fable-5-2"), "the seventeenth row takes the first row's solid fill, with no stripe");
   assert.equal(bar.series[0].label.color, bar.xAxis.axisLabel.rich.name.color);
-  assert.ok(!appHues("light").includes(bar.series[0].label.color));
+  assert.ok(!BAR_HUES.light.includes(bar.series[0].label.color));
 });
 
 /** The tile colour (`--raised`) for *mode* in `tokens.css`. */
@@ -821,16 +871,26 @@ test("every bar's edge, its outline or else its fill, holds 3:1 against the tile
   }
 });
 
-test("the ring gives each slice its own solid colour, the sector hues and then the second steps", async () => {
-  const { view, charts } = page();
+test("neighbouring slices never share a shade, the last beside the first too, none wears a bar's hue, and each shade holds 3:1 on the tile", async () => {
+  const { root, document, view, charts } = page();
   view.setParts([...parts(), analysisPart()], true);
   await settle();
-  const slices = chartOf(charts, "pie").last.series[0].data.map(slice => slice.itemStyle);
-  assert.ok(slices.length >= 10, `${slices.length} slices`);
-  for (const style of slices) assert.equal(style.decal, undefined);
-  assert.equal(new Set(slices.map(style => style.color)).size, slices.length, "no slice repeats a fill");
-  assert.deepEqual(slices.slice(0, 8).map(style => style.color), appHues("light"));
-  assert.deepEqual(slices.slice(8, 12).map(style => style.color), ["#812c04", "#956a25", "#b10463", "#005200"]);
+  for (const mode of ["light", "dark"]) {
+    document.documentElement.dataset.theme = mode;
+    await settle();
+    // Twelve domains, then sixteen capabilities, whose last slice would meet the first in one shade by place alone.
+    for (const [axis, count] of [["Domain", 12], ["Capability", 16]]) {
+      axisButton(root, axis).click();
+      const styles = chartOf(charts, "pie").last.series[0].data.map(slice => slice.itemStyle);
+      assert.equal(styles.length, count);
+      styles.forEach((style, i) => {
+        assert.equal(style.decal, undefined);
+        assert.notEqual(style.color, styles[(i + 1) % styles.length].color, `${mode} ${axis} slice ${i}`);
+        assert.ok(!BAR_HUES[mode].includes(style.color), `${mode} ${axis} ${style.color}`);
+        assert.ok(contrast(style.color, tile(mode)) >= 3, `${mode} ${style.color} is ${contrast(style.color, tile(mode)).toFixed(2)}:1`);
+      });
+    }
+  }
 });
 
 test("two rows that share a model, harness and reasoning, as two providers of one model would, still get different bar fills", async () => {
@@ -925,12 +985,6 @@ test("the row's column gap comes from the layout, not a second copy in the style
   assert.doesNotMatch(css.match(/\.analysisRow \{[^}]*\}/)[0], /column-gap/);
 });
 
-/** The app's `board-theme.ts`, which holds the sector colours and the order of their second steps. */
-const theme = () => readFileSync(new URL("../../web/src/components/analyze-board/board-theme.ts", import.meta.url), "utf8");
-/** The app's second steps for *mode*. */
-const appSteps = mode => theme().slice(theme().indexOf("SECTOR_SECOND_STEPS")).match(new RegExp(`${mode}: \\[([^\\]]+)\\]`))[1].match(/#[0-9a-f]{6}/gi);
-/** The app's order for the second steps on slots nine to sixteen. */
-const appOrder = () => JSON.parse(theme().match(/SECTOR_STEP_ORDER = (\[[^\]]+\])/)[1]);
 /** *hex* in OKLab as seen with full colour vision, or under the Machado (2009) *kind* simulation at severity 1. */
 const oklabOf = (hex, kind) => {
   const lin = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255).map(c => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
@@ -945,18 +999,24 @@ const oklabOf = (hex, kind) => {
 /** The OKLab distance ×100 between *a* and *b*, with full colour vision or under *kind*. */
 const deltaE = (a, b, kind) => 100 * Math.hypot(...oklabOf(a, kind).map((value, i) => value - oklabOf(b, kind)[i]));
 
-test("a sixteen-slice ring takes the app's step order, and every pair of neighbours stays ΔE 15 apart, 8 under colour blindness, in both themes", async () => {
+test("the sixteen bar fills, in slot order, keep every pair of neighbours ΔE 15 apart, 8 under colour blindness, in both themes", async () => {
+  const content = fixture("public-analysis-part.json");
+  const extra = Array.from({ length: 16 - content.models.length }, (_, n) => ({ ...content.models[0], model: `model-x${n}` }));
+  content.models.push(...extra);
+  addMeans(content, extra.length, (n, sector) => ({ mean: 0.2 + n / 100, scored: sector.tasks }));
   const { root, document, view, charts } = page();
-  view.setParts([...parts(), analysisPart()], true);
+  view.setParts([...parts(), analysisPart(content)], true);
   await settle();
-  axisButton(root, "Capability").click();
+  biggest(root);
+  /** A row's identity, whose sorted order is the order the slots are taken in. */
+  const id = row => [row.model, row.harness, row.reasoning].join("\u0000");
   for (const mode of ["light", "dark"]) {
     document.documentElement.dataset.theme = mode;
     await settle();
-    const ring = chartOf(charts, "pie").last.series[0].data.map(slice => slice.itemStyle.color);
-    assert.deepEqual(ring, [...appHues(mode), ...appOrder().map(step => appSteps(mode)[step])], mode);
-    ring.forEach((hex, i) => {
-      const next = ring[(i + 1) % ring.length];
+    const fills = [...chartOf(charts, "bar").last.series[0].data].sort((a, b) => (id(a) < id(b) ? -1 : 1)).map(point => point.itemStyle.color);
+    assert.equal(new Set(fills).size, 16, mode);
+    fills.forEach((hex, i) => {
+      const next = fills[(i + 1) % fills.length];
       assert.ok(deltaE(hex, next) >= 15, `${mode} ${hex}/${next} normal ${deltaE(hex, next).toFixed(1)}`);
       const cvd = Math.min(deltaE(hex, next, "protan"), deltaE(hex, next, "deutan"));
       assert.ok(cvd >= 8, `${mode} ${hex}/${next} cvd ${cvd.toFixed(1)}`);

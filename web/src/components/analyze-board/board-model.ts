@@ -391,8 +391,9 @@ export function fmt(unit: string, v: number | null | undefined): string {
 export const fp = (v: number | null | undefined) => fmt("p", v);
 /** A p-value as it reads inline: `p = 0.031`, `p < 0.001` below the printed precision, `p –` when missing. */
 export const pIs = (v: number | null | undefined) => { const s = fp(v); return s === "–" ? "p –" : s.startsWith("<") ? `p < ${s.slice(1)}` : `p = ${s}`; };
-/** A signed gap to two decimals. */
-export const signed = (v: number | null | undefined) => (v === null || v === undefined ? "–" : Math.abs(v) < 0.005 ? "0.00" : `${v >= 0 ? "+" : ""}${v.toFixed(2)}`);
+/** A signed gap to *places* decimals, two unless told. */
+export const signed = (v: number | null | undefined, places = 2) => (v === null || v === undefined ? "–"
+  : Math.abs(v) < 0.5 * 10 ** -places ? (0).toFixed(places) : `${v >= 0 ? "+" : ""}${v.toFixed(places)}`);
 /** What a paired test with identical differences shows in place of a p-value. */
 export const ALL_EQUAL = "all differences equal";
 /** Whether every difference of a pair is equal and not zero, which leaves its t statistic undefined. */

@@ -9,7 +9,7 @@ import { aboutInfo } from "./about.ts";
 import { button, el, redraw } from "./dom.ts";
 import { costText, formatDuration, sharedNames, taskLabel, wholeTokens, type LeaderboardRow, type PublicByTaskPart, type PublicMeasureRow } from "./leaderboard.ts";
 
-// Measured at 390px on 2026-11-15: "$229.25" (47px at 600 12px) outran the tile's 40px least slot into its neighbour's value.
+// Measured at 390px on 2026-11-15: "$229.25" (47px at 600 12px) outran the tile's least slot, then 40px, into its neighbour's value.
 /** Compact costs and counts in three, two and one figures, most first; a bar prints the first that fits its slot. */
 const FIGURES = [3, 2, 1].map(/** The formats with *figures* significant figures. */ figures => ({
   cost: new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", notation: "compact", maximumSignificantDigits: figures }),
