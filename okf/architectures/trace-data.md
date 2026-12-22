@@ -93,6 +93,8 @@ distinguishes a missing login, an unreachable address, a rejected key (401)
 and a missing workflow or mismatched key (403). Other HTTP errors include
 the status code. These failures exit 1 without changing the project, key
 or tracing history. Success prints the workflow name, ID and address.
+Displayed addresses omit userinfo, query and fragment. The CLI replaces
+the submitted key in the name and turns nonprintable characters into spaces.
 
 The command stores the UUID in `.se/workflow.json` at the
 Git root, or the current directory outside Git. It prompts for the workflow key

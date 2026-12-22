@@ -14,6 +14,7 @@ from contextlib import contextmanager
 from itertools import pairwise
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 from uuid import UUID
 
 from ge_cli import _push
@@ -166,10 +167,28 @@ def key_path(workflow_id: str) -> Path:
     return home() / "keys" / workflow_id
 
 
+def display_address(base_url: str) -> str:
+    """Show the API host, port and path without userinfo, query or fragment."""
+    try:
+        parts = urlsplit(base_url)
+    except ValueError:
+        return "invalid API address"
+    host = parts.netloc.rpartition("@")[2]
+    if not parts.hostname:
+        return "invalid API address"
+    return parts._replace(netloc=host, query="", fragment="").geturl().rstrip("/")
+
+
 def workflow_url(base_url: str, workflow_id: str) -> str:
     """Validate *base_url* and return the workflow endpoint URL."""
     address = base_url.rstrip("/")
-    _push.check_url(address)
+    try:
+        _push.check_url(address)
+    except _push.PushRefused as exc:
+        message = str(exc).replace(address, display_address(address), 1)
+        raise _push.PushRefused(message) from exc
+    except ValueError as exc:
+        raise _push.PushRefused("invalid API address") from exc
     return f"{address}/workflows/{workflow_id}"
 
 

@@ -277,8 +277,9 @@ copy both the ID and key again from the workflow page.
 
 Workflow tracing is not supported on Windows yet. `se workflow status`
 shows the connection, API address (or `not signed in`), last sent batch
-and last uploader error. A project without a saved workflow
-key is off. Set `SE_WORKFLOW_ID` to a nonempty UUID to override the project
+and last uploader error. The displayed address omits the username, password,
+query and fragment. A project without a saved workflow key is off.
+Set `SE_WORKFLOW_ID` to a nonempty UUID to override the project
 file or supply the ID without one. If a project's file names a workflow you
 have a saved key for, the project sends sessions there unless you run
 `se workflow off` for that project.

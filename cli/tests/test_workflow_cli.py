@@ -943,3 +943,44 @@ def test_connect_hides_a_key_echoed_in_the_workflow_name(tmp_path, monkeypatch):
     assert result.exit_code == 0
     assert "Research" in result.output
     assert "second-key" not in result.output
+
+
+@pytest.mark.parametrize(
+    "case", ["connect", "status", "network", "old", "busy", "http"]
+)
+def test_workflow_output_omits_url_credentials(tmp_path, monkeypatch, case):
+    """Keep the API host and path visible without printing private URL components."""
+    import httpx
+
+    from ge_cli import _push
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("SE_CONFIG_HOME", str(tmp_path / "config"))
+    scheme = "http" if case == "http" else "https"
+    address = f"{scheme}://example.test:8443/api/ge"
+    private = f"{scheme}://fixture-user:fixture-pass@example.test:8443/api/ge"
+    private += "?token=fixture-query#fixture-fragment"
+    _push.save_login(_push.Login(url=private, key="login-token"))
+    config = tmp_path / ".se" / "workflow.json"
+    config.parent.mkdir()
+    config.write_text(json.dumps({"workflow_id": WORKFLOW_ID}))
+
+    def reply(request):
+        """Respond without sending the test URL outside the fixture."""
+        if case == "network":
+            raise httpx.ConnectError("down")
+        if case == "old":
+            return httpx.Response(404)
+        if case == "busy":
+            return httpx.Response(503)
+        return httpx.Response(200, json={"workflow_id": WORKFLOW_ID, "name": "Demo"})
+
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(reply))
+    )
+    args = ["status"] if case == "status" else ["connect", WORKFLOW_ID, "--key-stdin"]
+    result = CliRunner().invoke(app, ["workflow", *args], input="workflow-key")
+    assert result.exit_code == (0 if case in ("status", "connect") else 1)
+    if "fixture-" in result.output:
+        pytest.fail("printed private URL components")
+    assert address in result.output

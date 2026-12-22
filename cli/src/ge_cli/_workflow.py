@@ -50,17 +50,15 @@ def _private_write(path: Path, content: str) -> None:
         handle.write(content)
 
 
-def _require_address() -> str:
-    """Return the saved `se auth` base URL, or refuse with the auth command to run."""
+def _workflow_endpoint(workflow_id: str) -> tuple[str, str]:
+    """Separate the private verification URL from the address shown to the user."""
     try:
         login = _push.load_login()
     except _push.PushRefused as exc:
         raise _push.PushRefused(
             f"Sign in first with `{COMMAND} auth --url https://<site>/api/ge`."
         ) from exc
-    address = login.url.rstrip("/")
-    _push.check_url(address)
-    return address
+    return state.workflow_url(login.url, workflow_id), state.display_address(login.url)
 
 
 def _display_name(name: str) -> str:
@@ -68,9 +66,8 @@ def _display_name(name: str) -> str:
     return "".join(ch if ch.isprintable() else " " for ch in name.strip())
 
 
-def _verify_workflow(address: str, workflow_id: str, key: str) -> str:
+def _verify_workflow(url: str, address: str, workflow_id: str, key: str) -> str:
     """Verify the address, key and workflow with the server and return its name."""
-    url = state.workflow_url(address, workflow_id)
     try:
         with _push.client() as client:
             response = client.get(url, headers=state.workflow_headers(key))
@@ -123,7 +120,7 @@ def connect(
     except ValueError as exc:
         raise typer.BadParameter("give a workflow UUID") from exc
     try:
-        address = _require_address()
+        url, address = _workflow_endpoint(workflow_id)
     except _push.PushRefused as exc:
         typer.secho(f"error: {exc}", fg=typer.colors.RED, err=True)
         raise typer.Exit(1) from exc
@@ -143,7 +140,7 @@ def connect(
         key_path = state.key_path(workflow_id)
         if key_path.is_symlink():
             raise _push.PushRefused(f"{key_path} is a symlink")
-        workflow_name = _verify_workflow(address, workflow_id, key)
+        workflow_name = _verify_workflow(url, address, workflow_id, key)
         with state.tracing_switch(project, off=False):
             path.parent.mkdir(parents=True, exist_ok=True)
             dir_fd = _open_dir_nofollow(path.parent, path=path, label=str(path.parent))
@@ -190,7 +187,7 @@ def status() -> None:
         raise typer.Exit(1) from exc
     typer.echo(f"Workflow: {workflow_id}")
     try:
-        address = _push.load_login().url.rstrip("/")
+        address = state.display_address(_push.load_login().url)
     except _push.PushRefused:
         address = "not signed in"
     typer.echo(f"Address: {address}")
