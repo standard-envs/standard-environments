@@ -213,3 +213,38 @@ it("keeps supported weights editable beside a read-only rubric", () => {
   expect(screen.queryByText("w -1")).toBeNull();
   expect(screen.queryByText(/0 weight|0w/)).toBeNull();
 });
+
+it("distinguishes both judge sources and suppresses ambiguous id-only actions", () => {
+  const rows = ["first", "second"].map((name) => ({
+    ...criteria.criteria[0], statement: name, editable: false,
+    path: `steps/review/tests/ledger/${name} file.toml`,
+  }));
+  render(<CriteriaList instanceId="sources"
+    config={criteriaListConfigSchema.parse({ defaultExpanded: true, showPaths: false })}
+    data={{ criteria: { aggregation: "reported", criteria: rows } }}
+    actions={{ "criteria.setWeight": vi.fn(), "criteria.setStatement": vi.fn(), "criteria.remove": vi.fn(), "ui.openCriterion": vi.fn() }}
+    capabilities={CAPS} />);
+  const buttons = screen.getAllByRole("button", { expanded: true });
+  const controls = buttons.map((button) => button.getAttribute("aria-controls")!);
+  expect(new Set(controls).size).toBe(2);
+  for (const [index, control] of controls.entries()) {
+    expect(control).not.toMatch(/\s/);
+    expect(buttons[index]).toHaveTextContent(rows[index].path);
+    expect(document.getElementById(control)).toHaveTextContent(rows[index].path);
+  }
+  expect(screen.queryByRole("button", { name: /open|remove/ })).toBeNull();
+  expect(screen.queryByRole("textbox")).toBeNull();
+});
+
+it("checks id-only actions against the whole rubric before filtering by kind", () => {
+  const [base] = criteria.criteria;
+  render(<CriteriaList instanceId="filtered" config={criteriaListConfigSchema.parse({ defaultExpanded: true, kinds: ["judge"] })}
+    data={{ criteria: { ...criteria, criteria: [base, {
+      ...base, kind: "programmatic", path: "steps/other/tests/check.py", dimension: "other/reward",
+    }] } }}
+    actions={{ "criteria.setWeight": vi.fn(), "criteria.setStatement": vi.fn(), "criteria.remove": vi.fn(), "ui.openCriterion": vi.fn() }}
+    capabilities={CAPS} />);
+  expect(screen.getByText(base.statement)).toBeVisible();
+  expect(screen.queryByRole("button", { name: /open|remove/ })).toBeNull();
+  expect(screen.queryByRole("textbox")).toBeNull();
+});
