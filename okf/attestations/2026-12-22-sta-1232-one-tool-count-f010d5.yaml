@@ -66,3 +66,17 @@
   kind: reread
   status: pass
   method: "After the rebase onto 7851ca0d1: read the analyze-behaviour-p sentence (line 145) against that paragraph of docs_seed/analyze.json, which now holds main's sentences on measures left out for equal bars before this branch's. The rest of the note was not re-read."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1232-one-tool-count"
+  at: "2026-12-22T13:04:59.941537Z"
+  kind: reread
+  status: pass
+  method: "Reread the 'A board that mixes harnesses' bullet after editing it, against mixesHarnesses in board-model.ts, SHELL_READS, BEHAV and the b-mix card in board-cards.tsx, and _included_labels and merged_field_label for the Mixed label; and the server names sentences of the tool_names bullet against _server_spellings. The rest of the note was not re-read."
+  details: "A board where one run group merges several harnesses counts as mixed, even when every group has the same label."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1232-one-tool-count"
+  at: "2026-12-22T13:05:02.579259Z"
+  kind: reread
+  status: pass
+  method: "Reread the analyze-behaviour-p line after editing it, against that paragraph in docs_seed/analyze.json. The rest of the note was not re-read."
+  details: "The line names when two spellings of an MCP server share a row, and that Tool mix keeps the lineup's order on a mixed board."

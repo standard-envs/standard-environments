@@ -679,8 +679,9 @@ def _server_spellings(names: Iterable[str]) -> dict[str, str]:
     """The one other name each MCP server name equals with `_` for its punctuation, as
     a harness that allows only `_` writes it; a name two others match stays itself."""
     # Read-only on production (2026-12-22): 11 servers had two names, and none of the
-    # 4,551 names tasks declare equals another this way. Review finding (a trial using
-    # both names counts twice) does not hold: no stored trial used both.
+    # 4,551 names tasks declare equals another this way. Review findings (a trial using
+    # both counts twice, join hyphens only) do not hold: no stored trial used both, and
+    # Codex writes every character but a letter, a digit and `_` as `_`.
     spelled: dict[str, set[str]] = defaultdict(set)
     for name in names:
         if (plain := re.sub(r"[^A-Za-z0-9_]", "_", name)) != name:

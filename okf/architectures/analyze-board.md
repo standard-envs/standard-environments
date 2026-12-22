@@ -3692,14 +3692,15 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   server (`CODE_MODE_MCP` in `trace_tool_metrics.py`) and reports neither MCP measure. This holds
   in every lane.
 - **A board that mixes harnesses does not rank its groups by reads (STA-1232).** Where the board's
-  run groups run more than one harness (`mixesHarnesses` in `board-model.ts`), Ranked and By task
-  leave out Read share, Search share, Run share and Read:edit ratio, and Tool mix keeps the
-  lineup's order instead of sorting by Read share. Each harness reads files its own way, and a
-  shell call cannot be told apart well enough to correct for it. In 281 sampled RandomBench traces
-  (2026-12-22), 40 to 74% of shell lines ran a script, which may read, compute or both; and one
-  counted read line held more than one program in 57% of Codex's, 80% of Claude Code's and 16% of
-  Antigravity's. Edit and Other share, and a board with one harness, are unchanged. This applies
-  to custom benchmark, public dataset and model setup boards in every lane.
+  run groups run more than one harness, or one of them merges several and is labelled `Mixed (…)`
+  (`mixesHarnesses` in `board-model.ts`), Ranked and By task leave out Read share, Search share,
+  Run share and Read:edit ratio, and Tool mix keeps the lineup's order instead of sorting by Read
+  share. Each harness reads files its own way, and a shell call cannot be told apart well enough
+  to correct for it. In 281 sampled RandomBench traces (2026-12-22), 40 to 74% of shell lines ran
+  a script, which may read, compute or both; and one counted read line held more than one program
+  in 57% of Codex's, 80% of Claude Code's and 16% of Antigravity's. Edit and Other share, and a
+  board with one harness, are unchanged. This applies to custom benchmark, public dataset and
+  model setup boards in every lane.
 - **The cost and time frontier cards rank run groups (or model groups) on the tasks every ranked one has
   both figures for** (STA-1223, 2026-12-22; `frontier_rows` in `analyze_stats.py`). Each card works on
   its own measure, cost or wall time, and follows the half rule: a run group with that measure on

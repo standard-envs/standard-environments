@@ -895,6 +895,8 @@ it("draws Behaviour Ranked as upright linear-from-0 bars even for counts spannin
 
 /** The Behaviour measures the shell-read rule covers, and two it leaves alone. */
 const SHELL_READS = ["share_read", "share_search", "share_run", "read_edit_ratio"], COUNTED = ["tool_calls", "share_edit"];
+/** The label the build gives a run group that itself merges two harnesses (`merged_field_label`). */
+const BOTH = "Mixed (claude-code, codex)";
 /** A board of three run groups, one per entry of *harnesses*, whose read share climbs in stored order. */
 const readers = (harnesses: string[]) => {
   const [t0, t1] = modelTasks(), [a, b] = stored.configurations;
@@ -913,6 +915,7 @@ it("offers the measures built on shell reads only where every run group runs one
     const offered = (harnesses: string[]) => [...card.list!(readers(harnesses), null), ...card.flat!(readers(harnesses))].sort();
     expect([id, offered(["codex", "codex", "codex"])]).toEqual([id, [...SHELL_READS, ...COUNTED].sort()]);
     expect([id, offered(["codex", "goose", "codex"])]).toEqual([id, [...COUNTED].sort()]);
+    expect([id, offered([BOTH, BOTH, BOTH])]).toEqual([id, [...COUNTED].sort()]);
   }
 });
 
@@ -926,6 +929,7 @@ it("orders Tool mix by read share on a one-harness board and as the lineup stand
   };
   expect(drawn(["codex", "codex", "codex"], ["c1", "c0", "c2"])).toEqual(["c2", "c1", "c0"]);
   expect(drawn(["codex", "goose", "codex"], ["c1", "c0", "c2"])).toEqual(["c1", "c0", "c2"]);
+  expect(drawn([BOTH, BOTH, BOTH], ["c1", "c0", "c2"])).toEqual(["c1", "c0", "c2"]);
 });
 
 it("draws By task's bars from 0 on a linear axis, even for a count spanning ten times or more, as the public page does", () => {

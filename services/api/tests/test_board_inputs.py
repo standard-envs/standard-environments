@@ -263,9 +263,9 @@ def _scripted(*scripts: str) -> dict[str, Any]:
 class _CountSession:
     """A session answering the correction's reads, in the order things happened."""
 
-    def __init__(self, families: list[Any], traces: list[list[Any]]) -> None:
-        """Hold the families found and the stored traces each commit reads."""
-        self.families, self.traces = families, iter(traces)
+    def __init__(self, stored: dict[tuple[str, str], list[Any]]) -> None:
+        """Hold each family's stored traces."""
+        self.stored = stored
         self.log: list[tuple[str, Any]] = []
 
     @asynccontextmanager
@@ -277,26 +277,32 @@ class _CountSession:
     async def execute(self, statement: Any) -> Rows:
         """Answer the read of families."""
         self.log.append(("families", None))
-        return Rows(self.families)
+        return Rows([*self.stored])
 
     async def stream(self, statement: Any) -> Any:
-        """Answer one commit's read of stored traces."""
+        """Answer with the traces of the families *statement* binds, all if none."""
         self.log.append(("traces", None))
-        traces = next(self.traces)
+        bound = [
+            value
+            for value in statement.compile().params.values()
+            if isinstance(value, list)
+        ]
+        asked = {*zip(*bound, strict=True)} if bound else self.stored.keys()
 
         async def rows():
             """Each trace row in turn."""
-            for row in traces:
-                yield row
+            for family, traces in self.stored.items():
+                for row in traces if family in asked else ():
+                    yield row
 
         return rows()
 
 
 async def _corrected(
-    monkeypatch: pytest.MonkeyPatch, families: list[Any], *traces: list[Any]
+    monkeypatch: pytest.MonkeyPatch, stored: dict[tuple[str, str], list[Any]]
 ) -> tuple[int, list[tuple[str, Any]]]:
     """What the correction returns and, in order, what it read, locked and wrote."""
-    session = _CountSession(families, [*traces])
+    session = _CountSession(stored)
 
     def noted(step: str):
         """A stand-in noting the families *step* was given."""
@@ -330,19 +336,12 @@ async def test_the_start_pass_counts_stored_script_calls_and_marks_their_boards(
     """The calls each stored script writes are counted again, one naming no tool as its
     own call, and the boards are marked in the commit that stores the counts."""
     mail = "await tools.mcp__mail__send({to:1});"
-    families = [("org", "a"), ("org", "b")]
-    written, log = await _corrected(
-        monkeypatch,
-        families,
-        [
-            (
-                UUID(int=1),
-                "codex",
-                _scripted(mail + mail, 'await tools.exec_command({cmd:"ls"});'),
-            ),
-            (UUID(int=2), "codex", _scripted("text(1 + 1);")),
-        ],
-    )
+    both = _scripted(mail + mail, 'await tools.exec_command({cmd:"ls"});')
+    stored = {
+        ("org", "a"): [(UUID(int=1), "codex", both)],
+        ("org", "b"): [(UUID(int=2), "codex", _scripted("text(1 + 1);"))],
+    }
+    written, log = await _corrected(monkeypatch, stored)
     [rows] = [value for step, value in log if step == "write"]
     assert {(r["trial_id"].int, r["metric_key"]): r["value"] for r in rows} == {
         (1, "tool_calls"): 3.0,
@@ -361,14 +360,14 @@ async def test_the_start_pass_counts_stored_script_calls_and_marks_their_boards(
         "mark",
         "commit",
     ]
-    assert dict(log)["lock"] == dict(log)["mark"] == families
+    assert dict(log)["lock"] == dict(log)["mark"] == [*stored]
 
 
 async def test_a_start_with_every_call_counted_locks_and_marks_nothing(
     monkeypatch: pytest.MonkeyPatch,
 ):
     """The second start finds no family, so it takes no lock and marks no board."""
-    written, log = await _corrected(monkeypatch, [])
+    written, log = await _corrected(monkeypatch, {})
     assert written == 0
     assert [step for step, _ in log] == ["families"]
 
@@ -383,11 +382,12 @@ async def test_the_correction_frees_each_batch_of_families_before_the_next(
     script = _scripted('await tools.exec_command({cmd:"ls"});')
     written, log = await _corrected(
         monkeypatch,
-        families,
-        [(UUID(int=1), "codex", script), (UUID(int=2), "codex", script)],
-        [(UUID(int=3), "codex", script)],
+        {f: [(UUID(int=i), "codex", script)] for i, f in enumerate(families, 1)},
     )
     assert written == 6
+    assert [
+        {row["trial_id"].int for row in rows} for step, rows in log if step == "write"
+    ] == [{1, 2}, {3}]
     assert [entry for entry in log if entry[0] in ("lock", "mark", "commit")] == [
         ("lock", families[:2]),
         ("mark", families[:2]),
@@ -403,7 +403,7 @@ async def test_a_trace_another_writer_replaced_writes_and_marks_nothing(
 ):
     """A trace no longer fully read has no count to store; its refresh projects it."""
     gone = (UUID(int=1), "codex", {"trace_status": "unavailable"})
-    written, log = await _corrected(monkeypatch, [("org", "a")], [gone])
+    written, log = await _corrected(monkeypatch, {("org", "a"): [gone]})
     assert written == 0
     assert [step for step, _ in log] == ["families", "lock", "traces", "commit"]
 

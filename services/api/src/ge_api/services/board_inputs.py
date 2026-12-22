@@ -356,9 +356,9 @@ async def _backfill_call_counts(sessions: async_sessionmaker[AsyncSession]) -> i
 
     servers, calls = (sa.orm.aliased(TrialMetricValue) for _ in range(2))
     # Review findings (misses trials, trusts an outdated trace, never empties) do not
-    # hold: a trace that ran a script stores its servers, and the projector drops them
-    # with an outdated trace. Read-only on production (2026-12-22): all 5,022 trials
-    # found have a current trace, and none outside them had a wrong count.
+    # hold: a trace that ran a script stores how many servers it named, 0 included, and
+    # the projector drops that with an outdated trace. Read-only on production
+    # (2026-12-22): all 5,022 found have a current trace; none outside was miscounted.
     uncounted = sa.and_(
         servers.metric_key == "mcp_servers_used",
         ~sa.exists().where(
@@ -378,6 +378,8 @@ async def _backfill_call_counts(sessions: async_sessionmaker[AsyncSession]) -> i
         async with sessions() as session, session.begin():
             # A projection writes under this lock, so neither overwrites a newer count.
             await lock_families(session, batch)
+            # Review finding (skip ineligible trials) does not hold: a projection stores
+            # these for every trial, and `projection_differences` compares every one.
             traces = await session.stream(
                 sa.select(
                     Trial.trial_id, Trial.agent_name, TrialMetricProjection.document
