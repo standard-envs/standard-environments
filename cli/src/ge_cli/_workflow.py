@@ -1,0 +1,189 @@
+"""Connect a project to a workflow and manage its live run."""
+
+from __future__ import annotations
+
+import errno
+import json
+import os
+from pathlib import Path
+from uuid import UUID
+
+import httpx
+import typer
+
+from ge_cli import _push
+from ge_cli import _workflow_state as state
+from ge_cli_core.harbor.safe_read import _open_dir_nofollow
+from ge_cli_core.scrubber import scrub
+from ge_cli_core.team import linked_path
+
+app = typer.Typer(help="Connect and manage live agent workflows.", no_args_is_help=True)
+
+
+def _connection() -> tuple[Path, str]:
+    """Read the project workflow ID and its project directory."""
+    try:
+        return state.connection(Path.cwd())
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise _push.PushRefused("no workflow connected in this project") from exc
+
+
+def _private_write(path: Path, content: str) -> None:
+    """Write an owner-readable file without following a destination symlink."""
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0)
+    fd = os.open(path, flags, 0o600)
+    os.fchmod(fd, 0o600)
+    with os.fdopen(fd, "w") as handle:
+        handle.write(content)
+
+
+@app.command()
+def connect(
+    workflow_id: str,
+    key_stdin: bool = typer.Option(
+        False, "--key-stdin", help="Read the key from stdin."
+    ),
+) -> None:
+    """Connect this project using a workflow ID and an SE key."""
+    try:
+        workflow_id = str(UUID(workflow_id))
+    except ValueError as exc:
+        raise typer.BadParameter("give a workflow UUID") from exc
+    key = (
+        typer.get_text_stream("stdin").read().strip()
+        if key_stdin
+        else typer.prompt("Workflow API key", hide_input=True).strip()
+    )
+    if not key:
+        raise typer.BadParameter("the workflow API key must not be empty")
+    project = state.project_root(Path.cwd())
+    path = project / ".se" / "workflow.json"
+    try:
+        for relative in (".se", ".se/workflow.json"):
+            if linked_path(project, relative):
+                raise _push.PushRefused(f"{project / relative} is a symlink")
+        key_path = state.key_path(workflow_id)
+        if key_path.is_symlink():
+            raise _push.PushRefused(f"{key_path} is a symlink")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        dir_fd = _open_dir_nofollow(path.parent, path=path, label=str(path.parent))
+        try:
+            flags = os.O_WRONLY | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
+            fd = os.open(path.name, flags, 0o666, dir_fd=dir_fd)
+        finally:
+            os.close(dir_fd)
+        with os.fdopen(fd, "w") as handle:
+            _private_write(key_path, key)
+            handle.seek(0)
+            handle.truncate()
+            json.dump({"workflow_id": workflow_id}, handle)
+            handle.write("\n")
+        state.marker(project).unlink(missing_ok=True)
+    except (_push.PushRefused, OSError) as exc:
+        message = str(exc)
+        if isinstance(exc, OSError) and exc.errno == errno.ELOOP:
+            message = f"{path} is a symlink"
+        typer.secho(
+            f"error: cannot connect workflow: {message}",
+            fg=typer.colors.RED,
+            err=True,
+        )
+        raise typer.Exit(1) from exc
+    typer.echo(f"Connected workflow {workflow_id}")
+
+
+@app.command()
+def off() -> None:
+    """Stop sending from this project for this user."""
+    try:
+        project, _ = _connection()
+        _private_write(state.marker(project), "off\n")
+    except (_push.PushRefused, OSError) as exc:
+        typer.secho(f"error: {exc}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(1) from exc
+    typer.echo("Workflow tracing is off for this project")
+
+
+@app.command()
+def status() -> None:
+    """Show this project's connected workflow and its latest upload state."""
+    try:
+        project, workflow_id = _connection()
+    except _push.PushRefused as exc:
+        typer.secho(f"error: {exc}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(1) from exc
+    typer.echo(f"Workflow: {workflow_id}")
+    try:
+        key = state.key_path(workflow_id).read_text().strip()
+    except OSError:
+        key = ""
+    sending = "off" if state.marker(project).exists() else "on"
+    if not key:
+        sending = "off (no key)"
+    typer.echo(f"Sending: {sending}")
+    rows = state.sessions(project, workflow_id)
+    sent = max(
+        rows, key=lambda row: str(row[1].get("last_sent_at") or ""), default=None
+    )
+    errors = [row for row in rows if isinstance(row[1].get("last_error"), dict)]
+    error = max(
+        errors, key=lambda row: str(row[1]["last_error"].get("at") or ""), default=None
+    )
+    typer.echo(
+        f"Last batch: {sent[1].get('last_batch')} at {sent[1].get('last_sent_at')}"
+        if sent and sent[1].get("last_sent_at")
+        else "Last batch: none"
+    )
+    if error:
+        message = str(error[1]["last_error"].get("message") or "upload failed")
+        message = scrub(message.replace(key, "[redacted]")) if key else "upload failed"
+        typer.echo(f"Last error: {message}")
+    else:
+        typer.echo("Last error: none")
+
+
+@app.command()
+def done() -> None:
+    """End the named run, or this project's most recently sent run."""
+    try:
+        project, workflow_id = _connection()
+        rows = state.sessions(project, workflow_id)
+        sent = [row for row in rows if row[1].get("last_sent_at") and row[1].get("run")]
+        latest = max(sent, key=lambda row: str(row[1]["last_sent_at"]), default=None)
+        named_run = os.environ.get("SE_WORKFLOW_RUN")
+        run = named_run or (latest[1]["run"] if latest else None)
+        if not run:
+            raise _push.PushRefused("no run to end")
+        lane = os.environ.get("SE_WORKFLOW_LANE") or (
+            latest[1].get("lane") if latest and not named_run else None
+        )
+        body = {"run": run}
+        if lane:
+            body["lane"] = lane
+        key = state.key_path(workflow_id).read_text().strip()
+        login = _push.load_login()
+        with _push.client() as client:
+            response = client.post(
+                f"{login.url}/workflows/{workflow_id}/end",
+                headers={"Authorization": f"Bearer {key}"},
+                json=body,
+            )
+        if response.status_code == 404:
+            typer.echo("No run to end")
+            return
+        if response.status_code != 200:
+            message = f"platform refused end ({response.status_code})"
+            raise _push.PushRefused(message)
+    except (_push.PushRefused, OSError, httpx.HTTPError) as exc:
+        typer.secho(f"error: {exc}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(1) from exc
+    typer.echo(f"Ended run {run}")
+
+
+@app.command()
+def hook() -> None:
+    """Pass an agent hook payload to the detached uploader."""
+    from ge_cli._entry import launch_hook
+
+    launch_hook()

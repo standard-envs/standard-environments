@@ -15,6 +15,9 @@ sources:
   - resource: "packages/ge-cli-core/src/ge_cli_core/secret-filename-policy.json"
   - resource: "cli/src/ge_cli/_trace_discovery.py"
   - resource: "cli/src/ge_cli/_traces.py"
+  - resource: "cli/src/ge_cli/_entry.py"
+  - resource: "cli/src/ge_cli/_workflow.py"
+  - resource: "cli/src/ge_cli/_workflow_state.py"
   - resource: "packages/ge-cli-core/src/ge_cli_core/trace_layout.py"
   - resource: "services/api/src/ge_api/db/session.py"
   - resource: "services/api/src/ge_api/db/tables/traces.py"
@@ -61,6 +64,26 @@ The ORM loads the source and status as enums from the existing checked text colu
 a lane in the same group. At most one lead per group has no parent and depth zero.
 Trace conversion (STA-283) owns cross-row ancestry and cycle validation and
 derives each child's depth from its parent when writing lanes.
+
+## CLI workflow connection
+
+`se workflow connect <workflow-id>` stores the UUID in `.se/workflow.json` at the
+Git root, or the current directory outside Git. It prompts for the workflow key
+and saves that key in the user's `se` config folder with owner-only permissions;
+`--key-stdin` reads it from standard input. `SE_WORKFLOW_ID`, when set, overrides
+the project file and must be a UUID.
+The project's file contains no key or server URL. Lookup walks from the current
+directory to the Git root, or checks only the current directory outside Git.
+`se workflow off` marks the project off in the user's config without changing
+the project file; connecting clears that marker. `status` shows sending off if
+the user's workflow key is absent, and reads the connected
+workflow and its saved session batch and error state. `done` ends the run named
+by `SE_WORKFLOW_RUN`, or the most recently sent session's run for that project.
+It sends `SE_WORKFLOW_LANE` when set, or the selected session's lane when
+ending that session's run. It sends the workflow key to the URL from `se auth`;
+a 404 means nothing to end.
+The fast `se workflow hook` entry starts `ge_cli._workflow_upload` detached with
+its original stdin and inherited environment; that uploader owns session state.
 
 ## Routes and access
 

@@ -114,6 +114,8 @@ through a saved key with an optional model and reasoning level, `env` prints a
 placeholder instead of the key unless `--reveal-key` is given, `exec` sets the key in
 the child's environment only, and `trial` follows a hosted trial's steps and exits 1
 unless it completes. The command table lists all three.
+The workflow tracing section covers connecting a project, the user-held key,
+status, off, the detached hook, named runs, seats, lanes and ending a run.
 The API keys guide's CLI example prints the signed-in user ID. The Credentials
 guide says each role can list its own keys while contributors and admins can
 create them. The Harnesses guide says init updates a supported manifest or
@@ -383,8 +385,8 @@ Its `[metadata.ge] host_kernel_min` row documents the strict `"MAJOR.MINOR"` flo
 payer row of the attempt table, the quoted refusals (`OWNER_KEYS_SPEND_REFUSAL`, `OWNERS_JUDGE_REASON`, the roster
 reason and `NO_OWN_CREDENTIAL`), the labels `compute-usage.tsx` and `compute-usage-client.ts` draw, the Python
 floor, the words "checkout" and "clone" and the commands `uv sync` and `uv run se doctor` in the CLI's Set up (`se`
-and its alias `ge` are scripts in `cli/pyproject.toml` whose targets must each resolve to the `app` the test imports, so
-a retargeted script turns it red, and `doctor` a command of that app), and both switch defaults against `plugin_launch`.
+and its alias `ge` are scripts in `cli/pyproject.toml` whose targets must each resolve to the fast dispatcher,
+with `doctor` a command of the app it loads), and both switch defaults against `plugin_launch`.
 `validate-and-push` states what stops `se push` (a structure failure or a flagged credential stops
 it; a missing `[ge]` profile or canary only prints a note), how `--allow` globs clear a checked file,
 and that `--repo` says after the upload whether that GitHub repository is connected, even when a `--trust` receipt is then refused, and which URLs it takes (`repo-sources.md`);
