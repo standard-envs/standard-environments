@@ -78,20 +78,20 @@ def connect(
         key_path = state.key_path(workflow_id)
         if key_path.is_symlink():
             raise _push.PushRefused(f"{key_path} is a symlink")
-        path.parent.mkdir(parents=True, exist_ok=True)
-        dir_fd = _open_dir_nofollow(path.parent, path=path, label=str(path.parent))
-        try:
-            flags = os.O_WRONLY | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
-            fd = os.open(path.name, flags, 0o666, dir_fd=dir_fd)
-        finally:
-            os.close(dir_fd)
-        with os.fdopen(fd, "w") as handle:
-            _private_write(key_path, key)
-            handle.seek(0)
-            handle.truncate()
-            json.dump({"workflow_id": workflow_id}, handle)
-            handle.write("\n")
-        state.set_off(project, off=False)
+        with state.tracing_switch(project, off=False):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            dir_fd = _open_dir_nofollow(path.parent, path=path, label=str(path.parent))
+            try:
+                flags = os.O_WRONLY | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
+                fd = os.open(path.name, flags, 0o666, dir_fd=dir_fd)
+            finally:
+                os.close(dir_fd)
+            with os.fdopen(fd, "w") as handle:
+                _private_write(key_path, key)
+                handle.seek(0)
+                handle.truncate()
+                json.dump({"workflow_id": workflow_id}, handle)
+                handle.write("\n")
     except (_push.PushRefused, OSError) as exc:
         message = str(exc)
         if isinstance(exc, OSError) and exc.errno == errno.ELOOP:
@@ -110,7 +110,8 @@ def off() -> None:
     """Stop sending from this project. Work done while it is off is never sent."""
     try:
         project, _ = _connection()
-        state.set_off(project, off=True)
+        with state.tracing_switch(project, off=True):
+            pass
     except (_push.PushRefused, OSError) as exc:
         typer.secho(f"error: {exc}", fg=typer.colors.RED, err=True)
         raise typer.Exit(1) from exc

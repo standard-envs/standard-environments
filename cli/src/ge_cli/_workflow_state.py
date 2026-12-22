@@ -9,6 +9,8 @@ import os
 import sys
 import tempfile
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from itertools import pairwise
 from pathlib import Path
 from typing import Any
@@ -127,8 +129,9 @@ def off_periods(project: Path) -> TracingPeriods:
     return TracingPeriods((_ALL_PAST,), damaged=True)
 
 
-def set_off(project: Path, *, off: bool) -> None:
-    """Serialize changes and discard uncertain intervals after clock rollback."""
+@contextmanager
+def tracing_switch(project: Path, *, off: bool) -> Iterator[None]:
+    """Validate before changing the connection, then switch after a successful write."""
     import fcntl
 
     path = marker(project)
@@ -136,10 +139,11 @@ def set_off(project: Path, *, off: bool) -> None:
     with path.with_suffix(".lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         periods = off_periods(project)
-        times = periods.boundaries
-        now = time.time()
         if periods.damaged and not off:
             raise _push.PushRefused(HISTORY_REPAIR)
+        yield
+        times = periods.boundaries
+        now = time.time()
         if periods.damaged or (times and now < times[-1]):
             # Keep the latest known time through a second switch on the slower clock.
             until = max(now, times[-1])

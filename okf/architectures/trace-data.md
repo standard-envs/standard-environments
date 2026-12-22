@@ -83,9 +83,11 @@ Git root, or the current directory outside Git. It prompts for the workflow key
 and saves that key in the user's `se` config folder with owner-only permissions;
 `--key-stdin` reads it from standard input. A nonempty `SE_WORKFLOW_ID` overrides
 the project file and must be a UUID.
-The project's file contains no key or server URL. Lookup walks from the current
-directory to the Git root, or checks only the current directory outside Git;
-linked `.se` directories and workflow files are refused on reads and writes.
+The project's file contains no key or server URL. A clone naming a workflow
+uses the key saved for that workflow unless tracing is off for the project.
+Lookup walks from the current directory to the Git root. Outside Git it checks
+the current directory. Reads and writes refuse linked `.se` directories and
+workflow files.
 Workflow commands and connection lookup are refused where the platform cannot
 open relative to a directory fd; the fast hook still exits quietly.
 `se workflow off` starts a private interval in the user's config for that project.
@@ -93,13 +95,16 @@ With a steady clock, repeating it keeps the first start. A successful
 `connect` closes the interval. The old plain `off` marker uses its modification
 time. New histories are replaced atomically. Unreadable or invalid histories
 disable uploads. `status` explains how to repair one with `se workflow off`
-then `se workflow connect`. Repair discards unsent history.
-If a switch finds the clock behind the last switch, the uploader discards
-unsent turns before that boundary. A reconnect takes effect at the later of
-the current time and that switch.
+then `se workflow connect`. A refused connect leaves the project file and
+keys unchanged when history is damaged. Repair discards unsent history.
+If reconnect finds the clock behind the last switch, the uploader skips
+work dated before that switch and sends work dated at or after it, even
+while the clock is behind.
 The uploader checks the switch history again before sending. While off, it
-records a lead's `SessionEnd` locally. For an already uploaded lead, the next
-hook for that lead after reconnect sends the end unless a resume supersedes it.
+records a lead's `SessionEnd` locally. A resume while off cancels the saved
+end for a previously started lead without sending a request. Otherwise the
+next hook for that lead after reconnect sends the end for an uploaded session
+unless a resume supersedes it.
 Without another hook, the owner can end the run on the page.
 
 `status` shows sending off during an open interval or if the user's workflow
@@ -321,7 +326,9 @@ that offset and `next_step_id`, and a file fed in pieces gives the same steps as
   off period or they span a switch. Omitted bytes consume no step numbers or
   tokens. A wholly private session sends neither batches nor an end. Retries
   use the original switch history unless it was reset. After a reset, a retry
-  with no steps recovers the server counters without resending old text.
+  with no steps recovers the server counters. The uploader skips the pending
+  batch's completed turns even if dated after the reset boundary. It keeps
+  the start of an unfinished turn for the next read.
 - A turn is returned once a later line closes it.
 - With `final=True` (a turn-stop hook) the newest turn is returned too, if its last assistant
   line has a terminal `stop_reason` and a `text` block and the turn began before

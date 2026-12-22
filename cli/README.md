@@ -269,7 +269,9 @@ standard input. The project stores the workflow ID in
 is not supported on Windows yet. `se workflow status` shows the connection,
 last sent batch and last uploader error. A project without a saved workflow
 key is off. Set `SE_WORKFLOW_ID` to a nonempty UUID to override the project
-file or supply the ID without one.
+file or supply the ID without one. If a project's file names a workflow you
+have a saved key for, the project sends sessions there unless you run
+`se workflow off` for that project.
 
 `se workflow off` stops tracing for this project for your user. Work done
 while it is off is never sent.
@@ -280,10 +282,10 @@ Without another hook, end the run on the run page. A wholly private session
 sends nothing.
 
 If status reports invalid tracing history, run `se workflow off` and connect
-again. This discards unsent history. If you change the setting
-while the clock is behind the last switch, the uploader skips unsent work
-before that switch. Uploads resume when tracing is on and the clock
-catches up.
+again. This discards unsent history. If you reconnect while the clock is
+behind the last switch, the uploader skips work dated before that switch
+and sends work dated at or after it. A reset also discards any pending batch
+whose receipt was lost.
 
 Claude Code hooks pass events to `se workflow hook` on stdin. A detached worker
 waits one second per group of events. A later hook can finish a stopped

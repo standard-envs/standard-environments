@@ -197,8 +197,10 @@ def _take_wakes(folder: Path, lead: Session) -> bool:
     time.sleep(1)
     saved = lead.row.get("stopped", {})
     stopped = dict.fromkeys(saved) if isinstance(saved, list) else saved.copy()
+    send = False
     for wake in wakes:
         event = json.loads(wake.read_text())
+        send = send or not event.get("local", False)
         kind = event["kind"]
         if (kind == "SessionStart" and event["resume"]) or (
             kind == "UserPromptSubmit" and lead.row.get("ended")
@@ -213,10 +215,12 @@ def _take_wakes(folder: Path, lead: Session) -> bool:
     lead.save(stopped=stopped)
     for wake in wakes:
         wake.unlink()
-    return True
+    return send
 
 
-def _enqueue(lead: Session, event: dict[str, Any], run: dict[str, str]) -> None:
+def _enqueue(
+    lead: Session, event: dict[str, Any], run: dict[str, str], *, local: bool
+) -> None:
     """Leave a wake before electing one sender and at most one waiter per lead."""
     import fcntl
 
@@ -233,6 +237,7 @@ def _enqueue(lead: Session, event: dict[str, Any], run: dict[str, str]) -> None:
         wake,
         dict(
             kind=event["hook_event_name"],
+            local=local,
             resume=event.get("source") == "resume",
             agent=event.get("agent_id"),
         ),
@@ -283,9 +288,18 @@ def upload(event: dict[str, Any]) -> None:
     from ge_cli_core.harbor.safe_read import resolve_chosen_root
 
     project, workflow = state.connection(Path.cwd())
+    # Review #4333: ADR-0079 lets a clone name a workflow whose key the user saved.
+    # Binding that key to one project would require reconnecting each checkout.
+    # Code rule 14 reserves that new refusal for the principal.
     if not state.key_path(workflow).is_file():
         return
-    if state.off_periods(project).off and event["hook_event_name"] != "SessionEnd":
+    off = state.off_periods(project).off
+    kind = event["hook_event_name"]
+    if (
+        off
+        and kind != "SessionEnd"
+        and not (kind == "SessionStart" and event.get("source") == "resume")
+    ):
         return
     name = event["session_id"]
     chosen = Path(
@@ -310,7 +324,9 @@ def upload(event: dict[str, Any]) -> None:
     if lane := state.lane_name():
         run["lane"] = lane
     lead = _session(root, path, project, workflow, run, name)
-    _enqueue(lead, event, run)
+    if off and kind == "SessionStart" and not lead.started:
+        return
+    _enqueue(lead, event, run, local=off)
 
 
 def main() -> None:

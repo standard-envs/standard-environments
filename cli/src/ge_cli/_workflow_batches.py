@@ -125,6 +125,38 @@ class Session:
         if not self.row.get("pending"):
             self.save(last_error=None)
 
+    def _discard_pending(self, target: Destination, data: bytes) -> bytes:
+        """Recover the server position without resending discarded text."""
+        row = self.row
+        pending = row["pending"]
+        if pending["length"] > len(data):
+            raise UploadFailed("transcript shortened during retry")
+        body = dict(
+            target.run,
+            cli=row["cli"],
+            session=row["session"],
+            parent_session=row.get("parent_session"),
+            seat=row["seat"],
+            batch=row["last_batch"] + 1,
+            steps=[],
+        )
+        batch, step, _ = self._receipt(target.post("batches", body), body)
+        # The read can include an unfinished turn beyond the discarded piece.
+        consumed = pending.get("consumed")
+        if consumed is None:
+            # Older checkpoints stored the read length alone.
+            consumed = project_claude_session(
+                data[: pending["length"]],
+                subagent=bool(row.get("parent_session")),
+                final=pending["final"],
+                final_before=pending.get("final_before"),
+                force=pending["force"],
+            ).consumed
+        if step > row["last_step_id"]:
+            row["base_tokens"] = pending.get("total_tokens", row["base_tokens"])
+        row.update(last_batch=batch, last_step_id=step, offset=row["offset"] + consumed)
+        return data[consumed:]
+
     def send(
         self, target: Destination, data: bytes, *, final_at: int | None, force: bool
     ) -> None:
@@ -132,19 +164,8 @@ class Session:
         row = self.row
         reset = state.reset_time(target.periods)
         if reset is not None and row.get("reset") != reset:
-            # A lost reply might already have advanced the server. Ask with no text.
             if row.get("pending"):
-                body = dict(
-                    target.run,
-                    cli=row["cli"],
-                    session=row["session"],
-                    parent_session=row.get("parent_session"),
-                    seat=row["seat"],
-                    batch=row["last_batch"] + 1,
-                    steps=[],
-                )
-                batch, step, _ = self._receipt(target.post("batches", body), body)
-                row.update(last_batch=batch, last_step_id=step)
+                data = self._discard_pending(target, data)
             self.save(
                 reset=reset, interval=1, pending=None, base_step=row["last_step_id"]
             )
@@ -216,6 +237,8 @@ class Session:
                 body["total_tokens"] = row["base_tokens"] + _tokens(
                     piece.steps[: skip + count]
                 )
+                request["total_tokens"] = body["total_tokens"]
+            request["consumed"] = piece.consumed
             self.save(pending=request)
             response = target.post("batches", body)
             status = response.status_code

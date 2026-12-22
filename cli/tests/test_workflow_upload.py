@@ -1145,6 +1145,7 @@ def test_delayed_child_result_consumes_just_its_stop(transcript, sent, later_tur
     ]
     assert [step["step_id"] for step in steps] == [1, 2]
     assert steps[1]["observation"]["results"][0]["content"] == "late"
+    # Review #4333. The first stop still lacks its result, so the child stays open.
     assert before == ["batches", "batches"]
     assert [route for route, _ in sent] == ["batches", "batches", "batches", "end"]
     if later_turn:
@@ -1306,3 +1307,108 @@ def test_blank_run_and_lane_use_implicit_run(transcript, sent, monkeypatch):
     assert CliRunner().invoke(app, ["workflow", "done"]).exit_code == 0
     assert sent[0][1]["run"] == transcript.stem and "lane" not in sent[0][1]
     assert sent[1:] == [("end", {"run": transcript.stem})] * 2
+
+
+@pytest.mark.parametrize("accepted", [False, True])
+def test_reset_skips_pending_turn_but_keeps_next_fragment(
+    transcript, monkeypatch, accepted
+):
+    """The next turn starts in the lost request's read, after the completed answer."""
+    from ge_cli._workflow_upload import upload
+
+    requests = []
+
+    def accept(request):
+        """Simulate either outcome of a missing response, then accept the next batch."""
+        body = json.loads(request.content)
+        requests.append(body)
+        if len(requests) == 1:
+            raise httpx.ReadError("lost")
+        if len(requests) == 2:
+            return _receipt(1, int(accepted), stored=not accepted)
+        return _receipt(body["batch"], body["steps"][-1]["step_id"])
+
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(accept))
+    )
+    _switch(monkeypatch, 2, off=True)
+    _switch(monkeypatch, 8, off=False)
+    later = _dated(_line("user", "new"), 10)
+    transcript.write_text(_dated(_answer("uncertain"), 9) + later[:20])
+    upload(_event(transcript, "Stop"))
+    assert [s["message"] for s in requests[0]["steps"]] == ["uncertain"]
+    _switch(monkeypatch, 1, off=True)
+    _switch(monkeypatch, 4, off=False)
+    with transcript.open("a") as stream:
+        stream.write(later[20:])
+    with monkeypatch.context() as clock:
+        clock.setattr(time, "time", lambda: 1767225604)
+        upload(_event(transcript, "PostToolUse"))
+    assert requests[1]["steps"] == [] and requests[1]["batch"] == 1
+    assert [(s["step_id"], s["message"]) for b in requests[2:] for s in b["steps"]] == [
+        (2 if accepted else 1, "new")
+    ]
+    assert requests[-1]["total_tokens"] == (5 if accepted else 0)
+    [(_, saved)] = state.sessions(Path.cwd(), WORKFLOW)
+    assert saved["offset"] == transcript.stat().st_size
+
+
+def test_damaged_history_refuses_connect_before_writing(transcript, monkeypatch):
+    """A refused change must preserve the selected workflow and both saved keys."""
+    from typer.testing import CliRunner
+
+    from ge_cli.main import app
+
+    monkeypatch.delenv("SE_WORKFLOW_ID")
+    runner = CliRunner()
+    args = ["workflow", "connect", WORKFLOW, "--key-stdin"]
+    assert runner.invoke(app, args, input=KEY).exit_code == 0
+    other = str(uuid4())
+    state.key_path(other).write_text("existing-other-key")
+    marker = state.marker(Path.cwd())
+    marker.write_text("broken")
+    result = runner.invoke(
+        app, ["workflow", "connect", other, "--key-stdin"], input="replacement-key"
+    )
+    assert result.exit_code == 1 and "history" in result.output
+    assert state.connection(Path.cwd())[1] == WORKFLOW
+    assert state.key_path(WORKFLOW).read_text() == KEY
+    assert state.key_path(other).read_text() == "existing-other-key"
+
+
+@pytest.mark.parametrize("connect_during_wait", [False, True])
+def test_off_resume_cancels_saved_end(
+    transcript, sent, monkeypatch, connect_during_wait
+):
+    """Only a later enabled hook may send after a private resume."""
+    from ge_cli._workflow_upload import upload
+
+    transcript.write_text(_dated(_line("user", "before"), 1))
+    upload(_event(transcript, "UserPromptSubmit"))
+    _switch(monkeypatch, 2, off=True)
+    upload(_event(transcript, "SessionEnd"))
+    with monkeypatch.context() as worker:
+        if connect_during_wait:
+            worker.setattr(time, "sleep", lambda _: _switch(monkeypatch, 4, off=False))
+        upload(_event(transcript, "SessionStart", source="resume"))
+    assert len(sent) == 1
+    if not connect_during_wait:
+        _switch(monkeypatch, 4, off=False)
+    with transcript.open("a") as stream:
+        stream.write(_dated(_line("user", "after"), 5))
+    upload(_event(transcript, "UserPromptSubmit"))
+    assert [route for route, _ in sent] == ["batches", "batches"]
+    assert sent[-1][1]["reopen"]
+    assert [step["message"] for step in sent[-1][1]["steps"]] == ["after"]
+
+
+def test_off_resume_for_unseen_session_creates_no_state(transcript, sent, monkeypatch):
+    """A private resume with no prior upload needs no lifecycle record."""
+    from ge_cli._workflow_upload import upload
+
+    _switch(monkeypatch, 2, off=True)
+    transcript.write_text(_dated(_line("user", "private"), 3))
+    upload(_event(transcript, "SessionStart", source="resume"))
+    assert not sent
+    assert not state.sessions(Path.cwd(), WORKFLOW)
+    assert not (state.home() / "sessions").exists()
