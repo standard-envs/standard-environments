@@ -114,13 +114,15 @@ def test_a_group_short_of_a_round_keeps_its_own_point_and_is_not_ranked():
 
 def test_waiting_time_is_a_median_on_its_own_shared_tasks():
     """A cost missing on a task leaves that task in the waiting-time card, whose reward
-    carries the t interval of the tasks it is read from."""
+    carries its own tasks' t interval; `b` is cheaper but slower, so off that step."""
     rewards = [0.1, 0.5, 0.6, 0.9]
     board = {
         "a": {"reward": rewards, COST: [1.0, None, 1.0, 1.0], WALL: [9, 1, 2, None]},
-        "b": {"reward": [0.2] * 4, COST: [1.0] * 4, WALL: [5, 5, 5, 5]},
+        "b": {"reward": [0.2] * 4, COST: [0.5] * 4, WALL: [5, 5, 5, 5]},
     }
-    point = _rows(board)["a"]["points"]["wall"]
+    rows = _rows(board)
+    assert _front(rows, "time_frontier") == {"a"} and _front(rows) == {"a", "b"}
+    point = rows["a"]["points"]["wall"]
     assert (point["value"], point["tasks"], point["shared"]) == (2, 3, True)
     read = rewards[:3]
     low, high = mean_interval(statistics.fmean(read), statistics.stdev(read), 3)

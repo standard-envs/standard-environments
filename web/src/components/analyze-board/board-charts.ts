@@ -421,6 +421,8 @@ function frontierPoint(v: View, id: string, field: "cost" | "wall") {
 }
 /** The hover line saying how many tasks a frontier point rests on; none on a board stored before points. */
 function restsOn(v: View, id: string, p: ReturnType<typeof frontierPoint>): [string, string][] {
+  // Review finding (PR 4309, count own tasks out of the group's scored ones) does not hold: every dot counts out of the board's
+  // tasks. A hollow dot's "100 of 362" matches its "covered 100/362 tasks" line; "100 of 100" would read as complete.
   return p?.shared === undefined ? [] : [[p.shared ? "Shared tasks" : "Own tasks", `${p.tasks} of ${v.m.cfg[id].task_count}`]];
 }
 
