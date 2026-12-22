@@ -22,6 +22,8 @@ export interface Card {
   sector: string; id: string; title: string; wide?: boolean; scope?: boolean; taus?: boolean; info?: string;
   /** Folded under the board's "Show detailed statistics" toggle when true. */
   detailed?: boolean;
+  /** What it draws from a board's later parts, as its loading line names them; it draws nothing of itself before they are in. */
+  later?: string;
   /** A card that draws only the lineup; its All draws every run group as the lineup. */
   widens?: boolean;
   /** The measures it offers for the rows *scope* draws; without one, for every run group. */
@@ -261,7 +263,7 @@ export const CARDS: Card[] = [
     ...ranking(firstToken),
     detail: () => `Each bar shows the median of the task means for that configuration. ${TASK_PERCENTILE}`,
     upright: (v, c, fit) => ranked(v, metricRows(v, c.metric, c.scope), c.metric, { upright: fit }) },
-  { sector: "time", id: "t-task", wide: true, scope: true, widens: true, views: true, table: taskTable, ...byTask(TIME), title: "By task",
+  { sector: "time", id: "t-task", wide: true, scope: true, widens: true, views: true, later: "task values", table: taskTable, ...byTask(TIME), title: "By task",
     detail: (_v, k) => FIRST_TOKEN.has(k) ? TASK_PERCENTILE : undefined, chart: taskChart },
 
   { sector: "behaviour", id: "b-rank", scope: true, ...ranking(BEHAV), title: "Ranked",
@@ -270,9 +272,9 @@ export const CARDS: Card[] = [
   { sector: "behaviour", id: "b-mix", scope: true, info: "tool_mix", title: "Tool mix",
     build: (v, c) => stacked(v, [{ key: "share_read", label: "Read", color: "#3fa7d6" }, { key: "share_search", label: "Search", color: stackFills(v.T).search }, { key: "share_edit", label: "Edit", color: "#ef9a5f" },
       { key: "share_run", label: "Run", color: "#8f7be0" }, { key: "share_other", label: "Other", color: stackFills(v.T).other }], { scope: c.scope, sortKey: mixesHarnesses(v.m) ? undefined : "share_read", unit: "fraction", infoKey: "tool_mix" }) },
-  { sector: "behaviour", id: "b-tools", wide: true, detailed: true, scope: true, widens: true, info: "tools_called", title: "Tools called",
+  { sector: "behaviour", id: "b-tools", wide: true, detailed: true, scope: true, widens: true, later: "tool calls", info: "tools_called", title: "Tools called",
     table: (v) => <ToolTable v={v} ids={v.lineup} /> },
-  { sector: "behaviour", id: "b-task", wide: true, scope: true, widens: true, views: true, table: taskTable, ...byTask(BEHAV), title: "By task",
+  { sector: "behaviour", id: "b-task", wide: true, scope: true, widens: true, views: true, later: "task values", table: taskTable, ...byTask(BEHAV), title: "By task",
     chart: taskChart },
 
   { sector: "sectors", id: "sec-gate", wide: true, title: "Sectors", show: (v) => !v.m.d.sectors?.gate.ok, table: (v) => <SectorGate v={v} /> },

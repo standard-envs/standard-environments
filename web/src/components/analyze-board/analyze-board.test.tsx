@@ -37,6 +37,11 @@ vi.mock("@/lib/zero-reads", async (importOriginal) => {
       const real = actual.useZeroBoardParts(id, enabled ?? true);
       return id && zero.parts ? zero.parts : real;
     },
+    /** The same override for the read the page opens a board from. */
+    useZeroBoardView: (id?: string, enabled?: boolean) => {
+      const real = actual.useZeroBoardView(id, enabled ?? true);
+      return id && zero.parts ? zero.parts : real;
+    },
     /** Answer a public selection's shared reads as the test sets them, recording whether each was enabled. */
     useZeroPublicAnalyze: (source: Parameters<typeof actual.useZeroPublicAnalyze>[0], enabled: boolean) => {
       const real = actual.useZeroPublicAnalyze(source, enabled);

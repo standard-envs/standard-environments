@@ -20,6 +20,8 @@ vi.mock("./echart", () => ({
 vi.mock("@/lib/zero-reads", () => ({
   /** The replica's parts for the board on screen, which the test moves on. */
   useZeroBoardParts: (id?: string) => (id ? zero.parts : undefined),
+  useZeroBoardView: (id?: string) => (id ? zero.parts : undefined),
+  useZeroLaterParts: () => undefined,
   useZeroReadClient: () => ({}),
   /** Leave a shared selection to REST; these boards are not published. */
   useZeroPublicAnalyze: () => ({ grant: undefined, state: undefined }),

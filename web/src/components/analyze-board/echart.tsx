@@ -5,9 +5,10 @@ import { AriaComponent, DataZoomComponent, GridComponent, LegendComponent, MarkL
 import * as echarts from "echarts/core";
 import { LabelLayout } from "echarts/features";
 import { CanvasRenderer } from "echarts/renderers";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { useRowWidth } from "./board-bars";
 import { narrowed, type Built } from "./chart-primitives";
+import { useNearScreen } from "./later-values";
 
 echarts.use([BarChart, CustomChart, HeatmapChart, LineChart, PieChart, ScatterChart, AriaComponent, DataZoomComponent, GridComponent,
   LegendComponent, MarkLineComponent, TooltipComponent, VisualMapComponent, LabelLayout, CanvasRenderer]);
@@ -40,21 +41,12 @@ function Drawn({ built, hub, configOf, labelOf, onPick, highlight, tip, label }:
   const [frame, width] = useRowWidth();
   const shown = useMemo(() => narrowed(built, width), [built, width]);
   const chart = useRef<echarts.ECharts | null>(null);
-  // Without IntersectionObserver (tests, old browsers) every chart mounts at once.
-  const [visible, setVisible] = useState(() => typeof IntersectionObserver === "undefined");
+  const visible = useNearScreen(box);
   const pick = useRef(onPick);
   const resolve = useRef(configOf);
   const named = useRef(labelOf);
   const series = useRef(shown.opt.series);
   useEffect(() => { pick.current = onPick; resolve.current = configOf; named.current = labelOf; series.current = shown.opt.series; });
-
-  useEffect(() => {
-    const el = box.current;
-    if (!el || visible) return;
-    const io = new IntersectionObserver((entries) => { if (entries.some((e) => e.isIntersecting)) setVisible(true); }, { rootMargin: "400px 0px" });
-    io.observe(el);
-    return () => io.disconnect();
-  }, [visible]);
 
   useEffect(() => {
     const el = box.current;

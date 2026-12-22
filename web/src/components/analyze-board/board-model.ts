@@ -1,7 +1,9 @@
-import type { Board, BoardConfiguration, BoardMetric } from "@/data/analyze-board";
+import { hasTaskValues, type Board, type BoardConfiguration, type BoardMetric } from "@/data/analyze-board";
 import { DEFAULT_EFFORT_LABEL, PROVIDER_DEFAULT } from "@/lib/effort-label";
 
 type Cell = Board["cells"][number];
+/** What the page draws of one task's cell. */
+export type TaskValue = Pick<Cell, "task" | "mean" | "n">;
 type ConfigRow = Board["configs"][number];
 type UsageRound = NonNullable<Board["usage"]>["rounds"][number];
 
@@ -162,8 +164,10 @@ export interface Model {
   uprightLabel: Record<string, readonly [string, string]>;
   byLabel: Record<string, string>;
   reg: Record<string, BoardMetric>;
-  cell: (key: string, id: string, task: string) => Cell | undefined;
-  cells: (key: string, id: string) => Cell[];
+  /** Whether each task's values are here: a board opened from its first view has none until a card asks for them. */
+  hasValues: boolean;
+  cell: (key: string, id: string, task: string) => TaskValue | undefined;
+  cells: (key: string, id: string) => TaskValue[];
   /** A run group's stored figure for a measure recorded on at least half of its scored tasks (`coversHalf`), which cards draw. */
   row: (key: string, id: string) => ConfigRow | undefined;
   /** The same figure however few tasks recorded it, for the counts a card names. */
@@ -254,16 +258,27 @@ function buildUprightLabels(ids: readonly string[], cfg: Record<string, BoardCon
 export function buildModel(d: Board): Model {
   const cfg = Object.fromEntries(d.configurations.map((c) => [c.key, c]));
   const ids = d.configurations.map((c) => c.key);
-  const cellIdx = new Map<string, Map<string, Cell>>(), peaks = new Map<string, number>(), floors = new Map<string, number>();
-  const counts = new Map<string, number>();
+  const cellIdx = new Map<string, Map<string, Cell>>();
+  // Each measure's cell count and range, stored on a board that opens without its cells and counted from them on any other.
+  const ranges = new Map(Object.entries(d.first_view?.cell_range ?? {}));
   for (const c of d.cells) {
-    peaks.set(c.key, Math.max(peaks.get(c.key) ?? -Infinity, c.hi ?? c.mean));
-    floors.set(c.key, Math.min(floors.get(c.key) ?? Infinity, c.lo ?? c.mean));
-    counts.set(c.key, (counts.get(c.key) ?? 0) + 1);
+    if (!d.first_view) {
+      const { n, low, high } = ranges.get(c.key) ?? { n: 0, low: Infinity, high: -Infinity };
+      ranges.set(c.key, { n: n + 1, low: Math.min(low, c.lo ?? c.mean), high: Math.max(high, c.hi ?? c.mean) });
+    }
     const k = `${c.key}|${c.config}`;
     if (!cellIdx.has(k)) cellIdx.set(k, new Map());
     cellIdx.get(k)!.set(c.task, c);
   }
+  /** Each run group's stored task values, with its tasks' places in them. */
+  const values = new Map(Object.entries(d.task_values ?? {}).map(([id, part]) => [id, { ...part, at: new Map(part.tasks.map((t, i) => [t, i])) }]));
+  /** Run group *id*'s mean and count of a measure on *task*, from its values part, or from its cell on a board read whole. */
+  const cell = (key: string, id: string, task: string): TaskValue | undefined => {
+    const part = values.get(id), at = part?.at.get(task);
+    if (!part) return cellIdx.get(`${key}|${id}`)?.get(task);
+    const mean = at === undefined ? undefined : part.mean[key]?.[at], n = at === undefined ? undefined : part.n[key]?.[at];
+    return mean == null || n == null ? undefined : { task, mean, n };
+  };
   /** Rows by their key, for lookups. */
   const index = <T,>(rows: T[], key: (r: T) => string) => new Map(rows.map((r) => [key(r), r]));
   const cfgIdx = index(d.configs, (r) => `${r.key}|${r.config}`);
@@ -309,18 +324,18 @@ export function buildModel(d: Board): Model {
     shared: d.compared?.tasks ?? null,
     byLabel: Object.fromEntries(ids.map((id) => [label[id], id])),
     reg: Object.fromEntries(d.metrics.map((m) => [m.key, m])),
-    cell: (key, id, task) => cellIdx.get(`${key}|${id}`)?.get(task),
-    cells: (key, id) => [...(cellIdx.get(`${key}|${id}`)?.values() ?? [])],
+    hasValues: hasTaskValues(d), cell,
+    cells: (key, id) => values.get(id)?.tasks.flatMap((task) => cell(key, id, task) ?? []) ?? [...(cellIdx.get(`${key}|${id}`)?.values() ?? [])],
     row: (key, id) => covered(cfgIdx.get(`${key}|${id}`), id, (r) => r.n),
     stored: (key, id) => cfgIdx.get(`${key}|${id}`),
     round: (key, id) => covered(roundIdx.get(`${key}|${id}`), id, (r) => r.tasks),
     taskField: (key, task) => tfIdx.get(`${key}|${task}`),
     metricField: (key) => mfIdx.get(key),
-    peak: (key) => peaks.get(key) ?? 0,
-    floor: (key) => floors.get(key) ?? 0,
+    peak: (key) => ranges.get(key)?.high ?? 0,
+    floor: (key) => ranges.get(key)?.low ?? 0,
     // Review finding (PR 1376, equal task means whose trials vary stay offered) does not hold: of 825
     // stored measures (production, 2026-11-01), none has one mean with varying trials, so trial range suffices.
-    flat: (key) => (counts.get(key) ?? 0) >= 2 && peaks.get(key) === floors.get(key),
+    flat: (key) => { const range = ranges.get(key); return !!range && range.n >= 2 && range.low === range.high; },
     pair: (key, a, b) => pairIdx.get(`${key}|${a}|${b}`),
     frontier: (id) => frontierIdx.get(id),
     statPair: (a, b) => spIdx.get(`${a}|${b}`),

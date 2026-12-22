@@ -10,6 +10,7 @@ import { issuesQuery, type ImprovementIssue } from "@/data/improvement-issues";
 import type { BenchmarkSource } from "@/data/run-groups-client";
 import { maskRefusedQueryResult, useObserveQueryRefusals } from "@/lib/zero-revocation-gate";
 
+import { LaterLine } from "./later-values";
 import { failedBy, fmt, say, type Model } from "./board-model";
 
 /** How many tasks each run group's line names; the board's task charts hold the rest. */
@@ -123,6 +124,7 @@ export function WorthAnalyzing({ model, board, source, computedAt, userId }: {
     {rows.length ? <details className="text-sm">
       <summary>{say(model, `Where to look (${rows.length} run group${rows.length === 1 ? "" : "s"})`)}</summary>
       <ul className="mt-1 space-y-1">{rows.map((row) => <WorthLine key={row.id} m={model} row={row} />)}</ul>
+      {model.hasValues ? null : <LaterLine name="task values" />}
     </details> : null}
   </section>;
 }
