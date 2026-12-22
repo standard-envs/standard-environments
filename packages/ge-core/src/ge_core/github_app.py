@@ -399,6 +399,10 @@ class GithubApp:
             f"{API}/app/installations/{installation_id}",
             headers={**HEADERS, "Authorization": f"Bearer {app_jwt(self._config)}"},
         )
+        if response.status_code == 404:
+            raise GithubInstallationGone(
+                f"the GitHub App is no longer installed ({installation_id})"
+            )
         response.raise_for_status()
         body = response.json()
         held = body["permissions"]

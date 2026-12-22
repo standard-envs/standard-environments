@@ -305,6 +305,15 @@ async def test_a_write_token_for_a_second_repository_is_unavailable() -> None:
         await app.write_token(INSTALLATION, 1)
 
 
+async def test_an_installation_removed_after_the_refusal_reads_as_gone() -> None:
+    """The App can be uninstalled between the 422 and the look at its permissions."""
+    refused = (422, recorded("token_repository_not_accessible"))
+    gone = (404, recorded("installation_not_found"))
+
+    with pytest.raises(GithubInstallationGone):
+        await github({MINT: refused, HELD: gone}, []).write_token(INSTALLATION, 1)
+
+
 async def test_a_refused_read_token_never_asks_about_write_permissions() -> None:
     """A read caller keeps its error on an installation that approved no writes."""
     seen: list[httpx.Request] = []
