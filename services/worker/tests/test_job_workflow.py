@@ -199,6 +199,12 @@ async def _due_waker(env: WorkflowEnvironment, handle: Any, row: FakeRow) -> Non
         await handle.signal("wake")
 
 
+async def _await_result(env: WorkflowEnvironment, handle: Any) -> Any:
+    """Wait for *handle* with time skipping off, so only the waker moves time."""
+    with env.auto_time_skipping_disabled():
+        return await asyncio.wait_for(handle.result(), timeout=60)
+
+
 async def _chain(client: Any, workflow_id: str) -> list[str]:
     """Each run's history as JSON, oldest first, following continue-as-new back."""
     histories: list[str] = []
@@ -239,8 +245,7 @@ async def _run(row: FakeRow, request: JobInput | None = None) -> tuple[str, list
             try:
                 # Skipping on its own would jump a timerless wait to the execution
                 # timeout, ahead of the waker; a wake that is really lost fails here.
-                with env.auto_time_skipping_disabled():
-                    result = await asyncio.wait_for(handle.result(), timeout=60)
+                result = await _await_result(env, handle)
             finally:
                 waker.cancel()
             return result, await _chain(env.client, handle.id)
@@ -397,7 +402,7 @@ async def test_a_queued_job_held_for_hours_runs_no_timer_and_no_step() -> None:
             history = (await handle.fetch_history()).to_json()
             row.phase = Phase.LAUNCH
             await handle.signal("wake")
-            assert await handle.result() == "done"
+            assert await _await_result(env, handle) == "done"
     assert held == ["bind", "mark_waiting"]
     assert "timerStartedEventAttributes" not in history
 
@@ -483,7 +488,7 @@ async def test_another_writers_wake_rearms_a_wait_rows_backoff() -> None:
             await row.armed.wait()
             waker = asyncio.create_task(_due_waker(env, handle, row))
             try:
-                assert await handle.result() == "done"
+                assert await _await_result(env, handle) == "done"
             finally:
                 waker.cancel()
     assert row.calls[:4] == ["bind", "look_later", "bind", "look_later"]
@@ -559,7 +564,7 @@ async def test_each_wake_in_poll_runs_one_poll_and_wakes_during_it_run_one_more(
             await handle.signal("wake")
             await handle.signal("wake")
             release.set()
-            assert await handle.result() == "done"
+            assert await _await_result(env, handle) == "done"
     assert row.calls.count("poll_once") == 3
 
 
