@@ -96,3 +96,10 @@
   status: unknown
   method: "Dependency-only: searched each body, frontmatter left out, for repo_sources, repo-sources, trace folder in its spellings, /workflows/, workflow_repositories and refinement, and read every matching line. No matching line says anything this change makes untrue. The rest of each note was not read."
   details: "STA-1419 adds the workflow_repositories table, PUT and DELETE /workflows/{id}/repository, GET /repo-sources/{id}/tree, a refinement field on GET /trace-folders/{id} and the setting GE_API_REFINEMENT_SERVICE_URL (empty by default)."
+- note: "okf/adrs/adr-0087-workflow-repository-link.md"
+  by: "claude/sta-1419-workflow-repo"
+  at: "2026-12-22T19:48:31.141734Z"
+  kind: reread
+  status: pass
+  method: "Read the note in full beside workflow_repositories.py, the WorkflowRepository table, the link routes in routers/workflows.py, the refinement field in routers/traces.py, the file list route in routers/repo_sources.py, and the load, delete, add and rename paths in services/repo_sources.py. Searched services/api/src and services/worker/src for other deletes of a repository source. Decision 6, the Next round column and the picker describe later changes with no code here, so they were not checked against any."
+  details: "Records the link between a workflow and a connected repository and folder, and what later rounds do with it."
