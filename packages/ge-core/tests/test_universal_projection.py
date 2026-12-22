@@ -491,6 +491,25 @@ def _usage_lines(*usages: dict[str, int]) -> list[str]:
     return [json.dumps({"type": "turn_end", "usage": usage}) for usage in usages]
 
 
+@pytest.mark.parametrize(
+    ("answer", "cost"), [(0.25, 0.25), (-1.0, None), (ValueError("no price"), None)]
+)
+def test_snapshot_cost_is_only_a_usable_estimate(
+    answer: float | Exception, cost: float | None
+) -> None:
+    """A failing or impossible estimate leaves the cost blank, as codex and grok do."""
+
+    def estimate(model: str | None, usage: dict) -> float:
+        """Answer with the case's price, or fail with its error."""
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    projector = UniversalProjector(estimate_cost=estimate)
+    lines = _usage_lines({"input": 3, "output": 1})
+    assert projector.feed(lines, finalize=True).estimated_cost_usd == cost
+
+
 def test_usage_totals_count_cache_tokens_reported_beside_the_input() -> None:
     """cline's run_result reports inputTokens, outputTokens and cacheReadTokens
     apart; the total and prompt count include the cache, as the claude-code

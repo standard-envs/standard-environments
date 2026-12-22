@@ -13,6 +13,7 @@ from ge_cli_core.codex_projection import (
     CostEstimator,
     Projection,
     ProjectionState,
+    estimate_cost,
     join_loose_parts,
 )
 
@@ -561,8 +562,10 @@ class UniversalProjector:
 
     def snapshot(self, steps: list[dict[str, Any]]) -> Projection:
         cost = None
-        if self._estimate_cost is not None and self.total_usage is not None:
-            cost = self._estimate_cost(self.model_name, dict(self.total_usage))
+        if self.total_usage is not None:
+            cost = estimate_cost(
+                self._estimate_cost, self.model_name, dict(self.total_usage)
+            )
         return Projection(
             state=ProjectionState.SUPPORTED,
             agent={
