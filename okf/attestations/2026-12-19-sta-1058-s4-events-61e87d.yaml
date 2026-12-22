@@ -278,3 +278,10 @@
   status: pass
   method: "Read in this command the sentences changed this round: main-vm.md's release.owed sentence (ge-release.sh row) and its TIMEOUT sentence (positive whole number), ADR-0011 Decision's release.owed sentence, live-events.md's release.owed sentence. Checked against ge-release.sh:52-80 (report appends its message line to OWED and calls publish_owed; a failed append prints could-not-keep and publishes once; publish_owed merges every line jq parses into one messages array, drops the file when that array is empty or Pub/Sub takes it) and :396-410 (pass calls publish_owed first, retries while OWED is non-empty), and set-release.sh:14-17 and set-zero-release.sh:12-15 (^[1-9][0-9]*$, message says positive whole number). The rest of each note was not reread."
   details: "PR 4210 round 6: kept reports accumulate and go out together, so an older generation's waiter still gets its report; TIMEOUT wording says positive whole number."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent1/sta-1058-s4-events"
+  at: "2026-12-22T18:41:00.017234Z"
+  kind: reread
+  status: pass
+  method: "read ge-zero-release.sh:360-400 (slot_ready) at the round-8 edits in this command"
+  details: "both readiness sentences now say the listening line is followed since the slot started (docker inspect StartedAt), then one more /keepalive read; matches slot_ready"

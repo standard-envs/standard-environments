@@ -424,7 +424,7 @@ test('a slot that is restarting is followed into its next start before its log i
     const result = spawnScript([script, '--wait-ready', 'blue'], zero.spawnEnv());
     assert.equal(result.status, 0, result.stderr);
     assert.match(zero.calls(), /^events --since \d+\.\d+ --filter container=ge-zero-zero-blue-1 --filter event=start \|/m);
-    assert.match(zero.calls(), /^logs --follow --since \d+\.\d+ ge-zero-zero-blue-1 \|/m);
+    assert.match(zero.calls(), /^logs --follow --since 2026-12-17T10:00:00\.\d{9}Z ge-zero-zero-blue-1 \|/m);
   });
 
 test('a slot followed into its next start reads its log only for what is left of one readiness deadline',
@@ -466,14 +466,26 @@ test('a running slot that answers /keepalive is ready without reading its log',
   });
 
 test('a slot that stopped accepting is not ready on the listening line it logged before',
-  /** Verify a slot whose /keepalive fails reads its log only from that read on, not its start's stale line. */
+  /** Verify a slot whose /keepalive fails is not ready on its start's stale line, as the read after that line fails too. */
   t => {
     const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
     t.after(zero.clean);
     writeFileSync(join(zero.directory, 'drained-zero-blue'), '');
     const result = spawnScript([script, '--wait-ready', 'blue'], zero.spawnEnv());
     assert.equal(result.status, 1, result.stderr);
-    assert.match(zero.calls(), /^logs --follow --since \d+\.\d+ ge-zero-zero-blue-1 \|/m);
+    assert.match(zero.calls(), /^logs --follow --since 2026-12-17T10:00:00\.\d{9}Z ge-zero-zero-blue-1 \|/m);
+    assert.equal(zero.curls().match(/:14848\/keepalive$/gm)?.length, 2);
+  });
+
+test('a slot that logged it listens before a failed read is ready once a read answers',
+  /** Verify the log is followed from the slot's start, so a line logged before a transient /keepalive failure counts. */
+  t => {
+    const zero = vm(JSON.stringify({image: NEW, commit: 'c'.repeat(40)}));
+    t.after(zero.clean);
+    writeFileSync(join(zero.directory, 'listened-early-zero-blue'), '');
+    const result = spawnScript([script, '--wait-ready', 'blue'], zero.spawnEnv());
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(zero.curls().match(/:14848\/keepalive$/gm)?.length, 2);
   });
 
 test('a slot that logs it listens and drains during that read is not ready',
