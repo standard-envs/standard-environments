@@ -98,6 +98,7 @@ Since STA-1231 its `analyze-outcome-p` paragraph says what a Rasch ability bar m
 Its `analyze-metrics-narrow` paragraph (STA-1278) says how a chart narrower than 480 px, as on a phone, is laid out.
 Its `analyze-metrics-hidden-tasks` paragraph (STA-1039) says how a task you cannot see is named and lists when a published benchmark names an earlier version of its task instead.
 Its `analyze-metrics-shared` paragraph (STA-1034-P2) says which selections of a published, live custom benchmark show one shared board to every signed-in reader, the owner included, what that board counts, that a selection with no shared board reads with the reader's own access, that the board updates by itself only where the reader's own access already lets it and otherwise on reload, and that after unpublishing or archiving the next read uses the reader's own access; `test_docs_seed_content.py` checks those predicates.
+Its `analyze-metrics-opening-group` paragraph (STA-1240) says which group Standard opens on when neither the link nor an earlier visit names one, which groups it passes over, when Metrics waits to know the group, and that the page keeps that group without saving it.
 The Task format guide covers API downloads by version UUID and distinguishes errors before streaming
 from interrupted downloads. It directs clients to verify the gzip trailer before extracting (STA-775).
 STA-958 adds the prepaid download and retry instructions to Task format, Harnesses, MCP,

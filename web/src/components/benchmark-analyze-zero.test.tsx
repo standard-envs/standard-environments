@@ -44,7 +44,8 @@ const firstSelection = { grouping: "standard", group_id: groupPage.group_id, par
 const previous = JSON.stringify({ ...firstSelection, candidate_ids: [LOW_ROW],
   evidence_digest: "116523664e2a67daa4b109326bd341b9cda1ca2e5be3f04fba6a46cf203bb42b" });
 
-/** Deliver two incomplete rows while holding the catalog and named evidence separately. */
+/** Deliver two incomplete rows while holding the catalog and named evidence separately. With no group in the link,
+ *  the first row is ranked: an unranked first group waits for the catalog, which may open another (STA-1240). */
 function holdIncompletePage(search = "") {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
   window.history.replaceState(null, "", `/?view=analyze${search}`);
@@ -52,13 +53,18 @@ function holdIncompletePage(search = "") {
   const summary = Promise.withResolvers<typeof groupsSummary>();
   const evidence = Promise.withResolvers<unknown>();
   const row = pageRow({benchmarkId: FIRST, groupId: null, partitionId: null}, {items: [], total: 0});
+  const ranked = !search.includes("leaderboard_group");
+  /** Name where a row's grades are kept. */
+  const apart = (item: typeof groupPage.items[number]) => ({...item, evidence: [...item.evidence], evidence_count: item.evidence.length,
+    evidence_part: JSON.stringify(["pageEvidence", row.pageId, item.configuration_id])});
   const full = {...row.page, benchmark_id: FIRST, computed_at: new Date(row.computedAt).toISOString(), evidence_board_id: FIRST,
     scores_updating: false, scores_stale: false,
-    incomplete: groupPage.items.map(item => ({...item, rank: null, mean_score: null, completed_rounds: 0, task_count: 4,
-      next_round_covered_tasks: 3, evidence_count: item.evidence.length,
-      evidence_part: JSON.stringify(["pageEvidence", row.pageId, item.configuration_id]),
-      evidence: item.evidence.map(trial => ({...trial, included: false}))}))};
-  const split = {...row, page: {...full, incomplete: full.incomplete.map(({evidence, ...meta}) => ({...meta, evidence_count: evidence.length}))}};
+    ...(ranked ? {total: 1, items: groupPage.items.slice(0, 1).map(apart)} : {}),
+    incomplete: groupPage.items.slice(ranked ? 1 : 0).map(item => ({...apart(item), rank: null, mean_score: null, completed_rounds: 0, task_count: 4,
+      next_round_covered_tasks: 3, evidence: item.evidence.map(trial => ({...trial, included: false}))}))};
+  /** Leave each row its grades' count and reference, as the replica does. */
+  const bare = <T extends {evidence: unknown[]}>(rows: T[]) => rows.map(({evidence, ...meta}) => ({...meta, evidence_count: evidence.length}));
+  const split = {...row, page: {...full, items: bare(full.items), incomplete: bare(full.incomplete)}};
   const replica = pageReplica(() => split);
   synced.zero = replica;
   vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path) => {
@@ -154,7 +160,7 @@ it("holds the previous trial set when a split page is replaced by Building", asy
   mount("custom");
   await screen.findByRole("region", {name: "Lineup"});
   await act(async () => summary.resolve(groupsSummary));
-  await act(async () => evidence.resolve({...full, building: true, incomplete: [], revision: ""}));
+  await act(async () => evidence.resolve({...full, building: true, items: [], incomplete: [], revision: ""}));
   expect(await screen.findByText(/Building this leaderboard/)).toBeInTheDocument();
   expect(localStorage.getItem(qaKey)).toBe(previous);
   expect(new URL(location.href).searchParams.getAll("compare")).toEqual([XHIGH_ROW]);
@@ -426,7 +432,7 @@ it.each(["resolve", "discard", "missing evidence"])("handles a reserved row in T
   expect(screen.getByText("Resolving")).toBeInTheDocument();
   expect(preview).not.toHaveBeenCalled();
   if (action === "discard") act(() => forgetQaAnalyzeSelection("dev-contributor", FIRST));
-  if (action === "missing evidence") full.incomplete[0].evidence.pop();
+  if (action === "missing evidence") full.items[0].evidence.pop();
   await act(async () => evidence.resolve(full));
   if (action === "resolve") {
     await screen.findByText("Preview");
@@ -565,9 +571,9 @@ it("keeps Task QA unresolved when the last selected row is on the second page af
 });
 
 it.each(["opening", "replacement"])("clears the prior QA handoff on an empty split page at %s", async phase => {
-  const {replica, split} = holdIncompletePage();
+  const {replica, split} = holdIncompletePage(phase === "opening" ? `&leaderboard_group=${groupPage.group_id}` : "");
   const empty = {...split, pageId: "00000000-0000-4000-8000-000000000002", partitionId: "", computedAt: 2000,
-    page: {...split.page, partition_id: null, partitions: [], incomplete: []}};
+    page: {...split.page, partition_id: null, partitions: [], items: [], incomplete: []}};
   const preview = vi.spyOn(qa, "qaRequest").mockRejectedValue(new Error("Unexpected preview"));
   vi.mocked(fetchAnalyzeBoardStatus).mockReturnValue(Promise.withResolvers<never>().promise);
   if (phase === "opening") replica.publish(() => empty);

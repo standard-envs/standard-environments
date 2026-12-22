@@ -51,7 +51,8 @@ function serverSnapshot() { return null; }
 const pending = new Map<string, number>();
 
 type Preference = "standard" | "models";
-type BrowserSelection = { preference?: Preference; urlRows?: string[]; metricsPage?: string; metricsOffset?: number; metricsRead?: string };
+/** What only the browser keeps with a handoff; `opened` marks a group Analyze opened with none chosen. */
+type BrowserSelection = { opened?: boolean; preference?: Preference; urlRows?: string[]; metricsPage?: string; metricsOffset?: number; metricsRead?: string };
 type Selectors = Omit<QaAnalyzeSelection, "evidence_digest"> & BrowserSelection;
 
 /** The pending selectors supersede the last confirmed handoff until another tab replaces it. */
@@ -95,10 +96,11 @@ export async function rememberQaAnalyzeSelection(userId: string, benchmarkId: st
   } catch { /* Task QA requires a resolved selection when browser preferences are disabled. */ }
 }
 
-/** Send the confirmed selection without the browser's grouping choice, URL picks or page metadata. */
+/** Send the confirmed selection without the browser's grouping choice, opening mark, URL picks or page metadata. */
 function selectionBody(saved: string) {
   const body = JSON.parse(saved) as QaAnalyzeSelection & BrowserSelection;
   delete body.preference;
+  delete body.opened;
   delete body.urlRows;
   delete body.metricsPage;
   delete body.metricsOffset;
@@ -162,7 +164,9 @@ export function useQaAnalyzeSelection(userId: string, benchmarkId?: string, open
     refetchOnWindowFocus: false,
   });
   const resolvingGroup = Boolean(selection && !models && !navigation.groupId && (catalog.isPending || catalog.isFetching));
-  const effectiveGroupId = navigation.groupId ?? catalog.data?.groups[0]?.group_id;
+  // With no group chosen, a handoff's own group stands while it is listed if Analyze opened it, else the first does.
+  const openedGroup = selection?.opened ? catalog.data?.groups.find((group) => group.group_id === selection.group_id) : undefined;
+  const effectiveGroupId = navigation.groupId ?? (openedGroup ?? catalog.data?.groups[0])?.group_id;
   const needsPage = Boolean(selection && !models && effectiveGroupId && (draft || !navigation.partitionId));
   const offset = selection?.metricsOffset ?? 0;
   // Give each draft its own read, then keep that read when confirmation still needs the default partition.
@@ -194,8 +198,8 @@ export function useQaAnalyzeSelection(userId: string, benchmarkId?: string, open
   const unavailable = changed || mismatch || regrouped || (draft && !resolvingDefault && !trials);
   useEffect(/** Finish the reserved handoff if Analyze unmounted before its checked page arrived. */ () => {
     if (!enabled || !benchmarkId || !selection || !saved || !trials || unavailable || resolutionError) return;
-    const {grouping, group_id, partition_id, revision, candidate_ids, analysis_ids, urlRows, metricsPage, metricsOffset} = selection;
-    void rememberQaAnalyzeSelection(userId, benchmarkId, {grouping, group_id, partition_id, revision, candidate_ids, analysis_ids, urlRows, metricsPage, metricsOffset, metricsRead},
+    const {grouping, group_id, partition_id, revision, candidate_ids, analysis_ids, urlRows, opened, metricsPage, metricsOffset} = selection;
+    void rememberQaAnalyzeSelection(userId, benchmarkId, {grouping, group_id, partition_id, revision, candidate_ids, analysis_ids, urlRows, opened, metricsPage, metricsOffset, metricsRead},
       trials, selection.preference, saved);
   }, [enabled, benchmarkId, selection, saved, trials, unavailable, resolutionError, userId, metricsRead]);
   const query = useQuery({

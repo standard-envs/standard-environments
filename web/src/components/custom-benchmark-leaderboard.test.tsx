@@ -154,6 +154,14 @@ it("offers Complete this round for a partly covered round on the current revisio
   await waitFor(() => expect(screen.queryByRole("region", { name: "Incomplete benchmark round" })).not.toBeInTheDocument());
 });
 
+it("opens the Leaderboard tab on the first saved group, whichever one the list says Analyze opens", /** Its rows need no complete round, so an empty group on Analyze may not be empty here. */ async () => {
+  const [first, second] = groupSettings().groups;
+  const fetch = mount((url) => /\/groups\/summary$/.test(url) ? { ...groupSettings(), opens_group_id: second.group_id } : page());
+  expect(await screen.findByLabelText("Leaderboard group")).toHaveValue(first.group_id);
+  await screen.findByRole("table", { name: "Ranked configurations" });
+  expect(fetch.mock.calls.map(([url]) => String(url)).filter((url) => url.includes(second.group_id))).toEqual([]);
+});
+
 it("drops a held round's confirm when the viewer switches the comparison group", /** Review (#2901): a round held under one group never launches under another, even when that group's page is already read. */ async () => {
   const group = { group_id: ID, name: "Group 1", legacy: false, task_ids: [ID], run_group_ids: null, task_version_from: 1, task_version_to: 3, harness_versions: { codex: ["1.0"] }, task_versions: "combine", harnesses: "combine", harness_version_mode: "combine" };
   mount((url) => {

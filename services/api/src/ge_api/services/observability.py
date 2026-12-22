@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Collection, Mapping, Sequence
 from typing import Any
 from uuid import UUID
 
@@ -238,10 +238,11 @@ async def _round_snapshot_sources(
     return sources, job_ids, task_ids, trial_condition
 
 
-async def _any_inaccessible(
+async def _left_to_lineage(
     session: AsyncSession, principal: Principal, members: sa.Subquery
-) -> bool:
-    """Whether one listed trial is invisible to the principal."""
+) -> tuple[sa.Subquery, sa.ColumnElement[bool]] | None:
+    """The listed trials the plain rule does not admit, with the condition that one is
+    invisible to the principal; None when it admits them all."""
     # Two statements, since one plans the shared-run lineage even when no member needs
     # it (APEX, 1,802 public trials: 0.7 s a check for a contributor, 2026-10-28).
     unplain = list(
@@ -255,7 +256,7 @@ async def _any_inaccessible(
         )
     )
     if not unplain:
-        return False
+        return None
     pending = frozenset(unplain)
     rest = _trial_set_members(pending)
     cand_trial = aliased(Trial, name="candidate_trial")
@@ -267,19 +268,22 @@ async def _any_inaccessible(
         )
         .distinct()
     )
+    return rest, ~sa.exists().where(
+        Trial.trial_id == rest.c.trial_id,
+        trial_visible_to_candidates(principal, candidates),
+    )
+
+
+async def _any_inaccessible(
+    session: AsyncSession, principal: Principal, members: sa.Subquery
+) -> bool:
+    """Whether one listed trial is invisible to the principal."""
+    left = await _left_to_lineage(session, principal, members)
+    if left is None:
+        return False
+    rest, invisible = left
     return bool(
-        await session.scalar(
-            sa.select(
-                sa.exists()
-                .where(
-                    ~sa.exists().where(
-                        Trial.trial_id == rest.c.trial_id,
-                        trial_visible_to_candidates(principal, candidates),
-                    )
-                )
-                .select_from(rest)
-            )
-        )
+        await session.scalar(sa.select(sa.exists().where(invisible).select_from(rest)))
     )
 
 
@@ -308,6 +312,22 @@ async def trial_set_readable(
     return not await _any_inaccessible(
         session, principal, _trial_set_members(trial_ids)
     )
+
+
+async def readable_trial_sets(
+    session: AsyncSession,
+    principal: Principal,
+    sets: Mapping[UUID, Collection[UUID]],
+) -> set[UUID]:
+    """The keys of *sets* `trial_set_readable` admits, all asked in its two statements;
+    the ids of unreadable trials stay here."""
+    listed = _trial_set_members(frozenset().union(*sets.values()))
+    left = await _left_to_lineage(session, principal, listed)
+    if left is None:
+        return set(sets)
+    rest, invisible = left
+    hidden = set(await session.scalars(sa.select(rest.c.trial_id).where(invisible)))
+    return {key for key, trial_ids in sets.items() if hidden.isdisjoint(trial_ids)}
 
 
 async def _admit_snapshot(

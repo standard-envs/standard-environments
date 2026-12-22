@@ -1848,8 +1848,8 @@ instead falls back to the live computation, and also falls back when the viewer 
 see a task in `task_ids` and the board would alias it. Since STA-1292 the REST reads of
 Standard pages (including missing partition checks), group summaries and Model groups
 accept the same `public_history` as Analyze. Run scores checks counted versions separately.
-Dataset pages and Zero page keys keep their existing task checks.
-`viewer_may_read_stored_page` asks all
+Dataset pages and Zero page keys keep their existing task checks. `boards_viewer_reads` asks
+the trial and run rules of several boards at once (STA-1240). `viewer_may_read_stored_page` asks all
 of it together, for the REST reader and the groups summary: the
 viewer must see every run in `named_run_group_ids` and no run of the benchmark the owner
 does not (`viewer_sees_no_extra_run`). It does not compare task versions: the stored page
@@ -1970,6 +1970,8 @@ followed by the incomplete rows to the board, which keeps the first 20 it
 holds. Task QA gets the first ranked row or, if none is ranked, the first
 incomplete row. An explicit choice, including Clear, overrides both defaults.
 A saved run selects its row in Metrics and stays in the URL for SE Analyze.
+With no group in the address and none remembered, a first group whose page ranks nothing waits
+for the group list, which may open another (STA-1240).
 The board supplies the export. SE Analyze and
 [Task QA](task-qa.md) still need the attempts behind the selected rows.
 Opening from the split page lets the cold status read wait for the live
@@ -3047,8 +3049,8 @@ On 2026-12-13 a contributor's check of RandomBench's board (5,761 trials, 5,287 
 outside those) took 4,968-5,322 ms, and Writing Output Bench's (24 trials) 5,729-9,460 ms, on
 the shared database, because Postgres rescanned `shared_job`'s set for each trial instead of
 hashing it. With the set read through `job_submissions` (STA-946) they took 630-850 ms and
-528-675 ms, with every viewer's decisions unchanged. Since STA-895, `_any_inaccessible`
-anchors its second-pass `shared_job` walk to the non-null `job_id`s of the remaining
+528-675 ms, with every viewer's decisions unchanged. Since STA-895, `_left_to_lineage`,
+which `_any_inaccessible` and `readable_trial_sets` share (STA-1240), anchors its second-pass `shared_job` walk to the non-null `job_id`s of the remaining
 unplain trial ids via an aliased `Trial` subquery and `trial_visible_to_candidates`
 (`shared_job_exists` inside the enclosing `~EXISTS`), preserving the two-statement
 `trial_plainly_visible_to` split and identical authorization decisions.
@@ -3074,6 +3076,27 @@ When storage is unavailable the toggle still works for the current visit.
 The sticky bar sits below the workspace header; ResizeObserver measures both heights
 so section jumps account for wrapping and the current expanded or collapsed height.
 The board omits the former final calculation-method paragraph and source citations.
+
+With no group in the address and none remembered, Standard opens on the group its list names in
+`opens_group_id` (2026-12-22, STA-1240), on custom benchmarks and datasets alike. That is the first
+group in the list's order that is not masked as unavailable, whose stored default board counts a
+trial (`trial_ids`, the trials of its rows with a complete round) and whose counted trials this
+viewer may read; a custom group's counted runs must be visible too, as the board read requires.
+`first_ranked_group` (`stored_leaderboard.py`) states the rule once; it asks whether the viewer may
+read the first such group alone, and only if not, all the others in one check. Null means no group qualified
+or none was sought, and never which, so a refused group answers as an empty one does; the page then
+opens the first group. The board read's own check also covers the owner's judge pairing, one row
+added to every group's check. This answer leaves it out: a pairing the viewer may not read refuses every
+group's board alike, and null for that reason would tell them a hidden group has results. In the page,
+`openOnResults` opens the group the visit's first answer names, or the first one when it names none, and keeps that group's
+id until the group leaves the list; then the list decides again. A ranked first group that Metrics drew
+before the list answered is that group already. So the reader stays when another
+group gets results or is listed before theirs. A choice only covers the opened group: Back shows it
+again. An earlier visit's cached list opens the group it names at once; one that names none does not
+decide while it is re-read. A reader who deletes the group on screen goes to the first one left. The opened group is never
+written to the address, the history or the remembered choice. When it is the first group the page
+makes the reads it made before; otherwise it reads that group's page and board instead. The Leaderboard tab
+and Task QA's own start keep the first group: the leaderboard also lists rows with no complete round.
 
 What the lineup and `selected` hold before the viewer chooses is stated under [Reading a board](#reading-a-board) (STA-1233).
 

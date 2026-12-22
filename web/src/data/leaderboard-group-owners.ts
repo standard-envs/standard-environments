@@ -25,7 +25,7 @@ export type GroupOwnerClient = {
   groupRequired: boolean;
   /** Whether a group may keep task versions apart, which needs each pool to be one run. */
   separateVersions: boolean;
-  summary: (ownerId: string, signal?: AbortSignal) => Promise<Pick<LeaderboardGroups, "archived" | "groups">>;
+  summary: (ownerId: string, signal?: AbortSignal) => Promise<Pick<LeaderboardGroups, "archived" | "groups" | "opens_group_id">>;
   groups: (ownerId: string, signal?: AbortSignal) => Promise<LeaderboardGroups>;
   page: (ownerId: string, options: PageOptions) => Promise<BenchmarkLeaderboardPage>;
   save: (ownerId: string, settings: LeaderboardGroups, group: ComparisonGroup, kind: GroupKind) => Promise<unknown>;

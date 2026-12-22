@@ -2,6 +2,7 @@
 
 import { hashKey, partialMatchKey, useQueryClient } from "@tanstack/react-query";
 import { useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 
 import { useBenchmarkQuery } from "@/lib/benchmark-query";
 import { isQueryAccessRefused, isQueryScopeAccessRefused, maskRefusedQueryResult, useQueryScopeAccessRefused } from "@/lib/zero-revocation-gate";
@@ -21,7 +22,7 @@ import { type BenchmarkLeaderboardPage, type ComparisonGroup, type LeaderboardGr
 /** Saved comparison group, its scores and the shared editor, read by the Leaderboard and Analyze tabs alike. */
 // Review: only Analyze requests complete evidence; that read shares the selection,
 // viewer and reconnect lifecycle with Standard, so extracting it splits those invariants.
-export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", isAdmin = false, devUserId, canEdit = true, showEditing = true, enabled = true, sort = [], completeEvidence = false, keepComparisonFocus = false, onCreateModelGroup }: {
+export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", isAdmin = false, devUserId, canEdit = true, showEditing = true, enabled = true, sort = [], completeEvidence = false, keepComparisonFocus = false, openOnResults = false, onCreateModelGroup }: {
   /** The owner's id: a custom benchmark's, or a public dataset's when `ownerKind` is "dataset". */
   benchmarkId: string;
   ownerKind?: GroupOwnerKind;
@@ -38,6 +39,8 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   /** Analyze derives its targets from every row's evidence. */
   completeEvidence?: boolean;
   keepComparisonFocus?: boolean;
+  /** With no group in the link or remembered, open the first with a ranked row rather than the first saved. */
+  openOnResults?: boolean;
   /** Opens a new model group; absent where the viewer is offered none. */
   onCreateModelGroup?: () => void;
 }) {
@@ -46,7 +49,15 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   const ownerKey = owner.key(devUserId, benchmarkId);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const navigation = useLeaderboardGroupSelection(devUserId, benchmarkId, enabled);
-  const { groupId, partitionId } = navigation;
+  const { partitionId } = navigation;
+  const ownerScope = JSON.stringify(ownerKey);
+  // The group this visit opened when none is named; the link and the saved choice never hold it. The first group is
+  // asked for without its id, so only another one is `named`.
+  // Review finding (a cleared choice brings the opening back) shown invalid: a choice only covers it, so Back
+  // shows the group the reader left, and Task QA needs that handoff marked, since no group is named.
+  const [opening, setOpening] = useState<{ owner: string; id: string; named: boolean }>();
+  const openedGroupId = navigation.groupId === null && opening?.owner === ownerScope && opening.named ? opening.id : null;
+  const groupId = navigation.groupId ?? openedGroupId;
   const selectionKey = JSON.stringify([groupId, partitionId]);
   const sortKey = sort.join(",");
   const [position, setPosition] = useState<{ key: string; sort: string; revision: string | null; offset: number }>({ key: selectionKey, sort: sortKey, revision: null, offset: 0 });
@@ -129,7 +140,7 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   // A row that arrives after the summary was read is the page already read, so it asks nothing.
   // A rebuild committed before that delivery waits for the next change: the summary carries no stamp.
   const [firstRow, setFirstRow] = useState<{ owner: string; at: number; group: string | undefined }>();
-  const rowOwner = JSON.stringify(ownerKey);
+  const rowOwner = JSON.stringify([ownerKey, openedGroupId]);
   const summaryStarted = summaryRead.isFetched || summaryRead.fetchStatus !== "idle";
   if (live.updatedAt !== undefined && firstRow?.owner !== rowOwner && summaryStarted) setFirstRow({ owner: rowOwner, at: live.updatedAt, group: rowGroup });
   const opened = firstRow?.owner === rowOwner && changedAt === firstRow.at && rowGroup === firstRow.group;
@@ -170,6 +181,10 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
       await owner.remove?.(benchmarkId, group.group_id);
       setConfirmDelete(undefined);
       // Leave the removed group first, so the refresh reads no page of it.
+      // Review finding (this holds a group on the Leaderboard tab too) shown invalid: only a dataset's owner has
+      // `remove`, and the Leaderboard tab on this hook shows custom benchmarks alone.
+      const left = groupsQuery.data?.groups.find((g) => g.group_id !== group.group_id)?.group_id;
+      flushSync(/** Open the first group left. */ () => setOpening(left ? { owner: ownerScope, id: left, named: left !== listedFirst } : undefined));
       chooseComparison(null);
       await afterGroupWrite();
     } catch (error) {
@@ -229,21 +244,39 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
     }
   }
 
-  const ownerScope = JSON.stringify(ownerKey), listedFirst = groupsQuery.data && (groupsQuery.data.groups[0]?.group_id ?? null);
+  const listedFirst = groupsQuery.data && (groupsQuery.data.groups[0]?.group_id ?? null);
   const [first, setFirst] = useState<{ owner: string; id: string | null }>();
   if (listedFirst !== undefined && (first?.owner !== ownerScope || first.id !== listedFirst)) setFirst({ owner: ownerScope, id: listedFirst });
+  // The visit's first answer decides which group opens, the first one if it names none. That group stays until it
+  // leaves the list, whatever gets results or is listed before it; then the list decides again.
+  const listing = openOnResults && navigation.groupId === null ? groupsQuery.data : undefined;
+  /** Whether the list still holds this group. */
+  const isListed = (id: string | null | undefined) => !!listing?.groups.some((g) => g.group_id === id);
+  // An earlier visit's list may name none only because it is old, so while it is re-read it does not decide.
+  // Review finding (the group a stale list names should wait too) shown invalid: until the re-read answers, the
+  // page would show the first group and then move, on every revisit where nothing changed.
+  const listStands = readSummary && !summaryRead.isFetching;
+  const held = opening?.owner === ownerScope && isListed(opening.id) ? opening : undefined;
+  if (listing && !(held && (held.named || held.id === listedFirst))) {
+    const id = held?.id ?? (isListed(listing.opens_group_id) ? listing.opens_group_id : listStands ? listedFirst : undefined);
+    if (id) setOpening({ owner: ownerScope, id, named: id !== listedFirst });
+    else if (opening) setOpening(undefined);
+  }
   // Review finding (a deleted first group stays selected) shown invalid: the kept id is used only
   // while the list is hidden, and the list's next answer replaces it.
   // The first group's id is kept while a purge hides the list, so the list's return starts no new read of a refused page.
   const effectiveGroupId = groupId ?? (listedFirst !== undefined ? listedFirst : first?.owner === ownerScope ? first.id : null);
   const groupSettings = groupsQuery.data;
   const selectedGroup = groupSettings?.groups.find(/** Find the selected saved group. */ (g) => g.group_id === groupId) ?? (groupId ? undefined : groupSettings?.groups[0]);
-  // The checked first-position row can name the board before the catalog names the evidence GET.
+  const drawnId = opening?.owner === ownerScope ? opening.id : undefined;
+  // The checked first-position row can name the board before the catalog names the evidence GET. One that ranks
+  // nothing waits for the catalog, which may open another group.
   const split = enabled && ownerKind === "custom" && needsFullPage && navigationRestored && navigation.hydrated
     && live.row?.pageId && "benchmarkId" in live.row && live.page?.group_id && live.page.group_id === live.row.groupId
     && (live.page.partition_id ?? "") === live.row.partitionId && live.page.revision && !live.page.building && !live.page.source_unavailable
     && !groupsQuery.isError && !selectedGroup?.unavailable && (groupSettings ? selectedGroup?.group_id === live.row.groupId
-      : effectiveGroupId === null || effectiveGroupId === live.row.groupId) ? live.page : undefined;
+      : effectiveGroupId === null ? live.page.items.length > 0 || drawnId === live.row.groupId : effectiveGroupId === live.row.groupId) ? live.page : undefined;
+  if (split?.group_id && effectiveGroupId === null && drawnId !== split.group_id) setOpening({ owner: ownerScope, id: split.group_id, named: false });
   const pageScope = groupScopes.page(ownerKey, effectiveGroupId ?? split?.group_id ?? null, partitionId);
   const pageRefused = useQueryScopeAccessRefused(pageScope);
   /** A page's key under the owner's prefix, which a save invalidates; a custom one is `leaderboardPageKey`'s. */
@@ -367,7 +400,7 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
     }} />}
     </>}
   </div>;
-  return { settings, query, metricsPage, groupsQuery, retry: summaryRefused ? retryList : query.refetch, refreshList, summaryRefused, pageRefused, live, changedAt, selectedGroup, groupId, partitionId, effectiveGroupId, chooseComparison, revision, setRevision, offset, setOffset, navigationRestored };
+  return { settings, query, metricsPage, groupsQuery, groupNamed: navigation.groupId !== null, retry: summaryRefused ? retryList : query.refetch, refreshList, summaryRefused, pageRefused, live, changedAt, selectedGroup, groupId, partitionId, effectiveGroupId, chooseComparison, revision, setRevision, offset, setOffset, navigationRestored };
 }
 
 /** Partition choice, coverage and exclusion counts for the selected comparison. */

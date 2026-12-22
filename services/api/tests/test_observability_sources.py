@@ -281,6 +281,88 @@ async def test_the_plain_check_runs_first_and_the_full_one_only_on_the_rest() ->
     assert f"unnest(ARRAY['{low}', '{high}'])" in full
 
 
+class RuleSession:
+    """Answers the two access statements for a viewer who reads *plain* trials without a
+    lineage lookup and *shared* ones with it, and keeps how many it was asked."""
+
+    def __init__(self, plain: set[UUID], shared: set[UUID]) -> None:
+        """Hold what the viewer reads."""
+        self.plain, self.read = plain, plain | shared
+        self.asked: list[int] = []
+        self.pending = False
+
+    def _ids(self, statement: Any) -> list[UUID]:
+        """The trial ids a statement binds: its largest array is the set it judges."""
+        params = statement.compile(dialect=postgresql.dialect()).params.values()
+        ids: list[UUID] = max((p for p in params if isinstance(p, list)), key=len)
+        self.asked.append(len(ids))
+        return ids
+
+    async def scalars(self, statement: Any) -> list[UUID]:
+        """What the plain statement leaves, then what the full one cannot read."""
+        visible = self.read if self.pending else self.plain
+        found = [i for i in self._ids(statement) if i not in visible]
+        self.pending = bool(found) and not self.pending
+        return found
+
+    async def scalar(self, statement: Any) -> bool:
+        """Whether the full statement finds one unreadable trial."""
+        self.pending = False
+        return not self.read.issuperset(self._ids(statement))
+
+
+SETS = {UUID(int=n): frozenset(uuid4() for _ in range(3)) for n in range(1, 9)}
+EVERY = {trial for trials in SETS.values() for trial in trials}
+#: One private trial in each of sets 1, 3 and 5, which only its submitter reads.
+OPEN = EVERY - {min(SETS[UUID(int=n)]) for n in (1, 3, 5)}
+
+
+@pytest.mark.parametrize(
+    ("principal", "plain", "shared", "readable", "statements"),
+    [
+        (OWNER, EVERY, set(), {1, 2, 3, 4, 5, 6, 7, 8}, 1),
+        (Principal(user_id="op", role=Role.ADMIN), OPEN, set(), {2, 4, 6, 7, 8}, 2),
+        (
+            Principal(user_id="s", role=Role.CONTRIBUTOR),
+            set(),
+            OPEN,
+            {2, 4, 6, 7, 8},
+            2,
+        ),
+        (
+            Principal(user_id="p", role=Role.LAB),
+            SETS[UUID(int=2)],
+            OPEN,
+            {2, 4, 6, 7, 8},
+            2,
+        ),
+        (Principal(user_id="w", role=Role.CONTRIBUTOR), set(), set(), set(), 2),
+    ],
+    ids=["owner", "operator", "share", "published-reader", "withdrawn"],
+)
+async def test_sets_asked_together_answer_as_each_asked_alone(
+    principal: Principal,
+    plain: set[UUID],
+    shared: set[UUID],
+    readable: set[int],
+    statements: int,
+) -> None:
+    """Eight sets take the rule's two statements at most and get the separate answers;
+    what comes back is the readable sets' keys, never a trial id."""
+    alone: Any = RuleSession(set(plain), set(shared))
+    together: Any = RuleSession(set(plain), set(shared))
+
+    separate = {
+        key
+        for key, trials in SETS.items()
+        if await observability.trial_set_readable(alone, principal, trials)
+    }
+    batched = await observability.readable_trial_sets(together, principal, SETS)
+
+    assert batched == separate == {UUID(int=n) for n in readable}
+    assert len(together.asked) == statements
+
+
 def test_a_trial_set_is_listed_as_one_sorted_row_per_id() -> None:
     """Every requested id becomes a row, in id order, for the authorization join."""
     low, high = UUID(int=1), UUID(int=2)
