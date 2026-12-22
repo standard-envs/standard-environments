@@ -288,3 +288,38 @@ def test_subagent_waits_for_tool_stop_reason_despite_matching_result() -> None:
     assert held.steps == [] and held.consumed == 0
     [step] = project_claude_session(data, subagent=True, force=True).steps
     assert step["observation"]["results"][0]["content"] == "ok\n\n[stdout]\nout"
+
+
+def _tool(call: str, *, msg_id: str = "msg-1") -> tuple[bytes, bytes]:
+    """One call's line in reply *msg_id*, and the line with its result."""
+    block = {"type": "tool_use", "id": call, "name": "Bash", "input": {}}
+    result = {"type": "tool_result", "tool_use_id": call, "content": call}
+    return (
+        _assistant(block, "tool_use", msg_id=msg_id),
+        _line("user", {"content": [result]}),
+    )
+
+
+def test_a_finished_batch_waits_until_the_file_has_all_of_it() -> None:
+    """Claude Code writes a quick call's result before the reply's later calls."""
+    (quick, quick_done), (slow, slow_done) = _tool("quick"), _tool("slow")
+    lines = [quick, quick_done, slow, slow_done]
+    batches = [["quick", "slow"]]
+    for count in range(len(lines)):
+        data = b"".join(lines[:count])
+        held = project_claude_session(data, batches=batches)
+        assert (held.steps, held.consumed) == ([], 0), count
+    data = b"".join(lines)
+    piece = project_claude_session(data, batches=batches)
+    assert piece.steps == _whole(data).steps
+    assert len(piece.steps) == 1 and piece.consumed == len(data)
+
+
+def test_a_finished_batch_never_sends_the_next_reply() -> None:
+    """The next reply's quick result can be in the file before its later calls."""
+    (first, first_done), (quick, quick_done) = _tool("a"), _tool("b", msg_id="msg-2")
+    data = first + first_done + quick + quick_done
+    piece = project_claude_session(data, batches=[["a"]])
+    [step] = piece.steps
+    assert [call["tool_call_id"] for call in step["tool_calls"]] == ["a"]
+    assert piece.consumed == len(first + first_done)
