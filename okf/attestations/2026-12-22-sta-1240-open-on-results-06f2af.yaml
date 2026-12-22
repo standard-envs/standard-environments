@@ -1,0 +1,77 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/STA-1240"
+  at: "2026-12-22T09:59:01.066683Z"
+  kind: reread
+  status: pass
+  method: "Printed the three edited passages and read them against viewer_reads_all, boards_viewer_reads, first_ranked_group and the opening-group readers in stored_leaderboard.py, _left_to_lineage and readable_trial_sets in observability.py, and the opening state in leaderboard-group-bar.tsx. Other sections were not re-read."
+  details: "Which group Standard opens on when none is named, how the list decides it, and the batched check."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/STA-1240"
+  at: "2026-12-22T09:59:06.415161Z"
+  kind: reread
+  status: pass
+  method: "Printed the edited handoff passage and read it against rememberQaAnalyzeSelection, selectionBody and useQaAnalyzeSelection in task-qa-analyze.ts and the opened flag in benchmark-analyze.tsx. Other sections were not re-read."
+  details: "A handoff from a group Analyze opened by itself is marked in the browser and accepted while that group is saved and none is chosen."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/STA-1240"
+  at: "2026-12-22T09:59:09.208298Z"
+  kind: reread
+  status: pass
+  method: "Printed the edited group-summary passage and read it against the summary branch of comparison_group_operation in routers/custom_benchmarks.py and stored_groups_summary, _live_opening_group and first_ranked_group in stored_leaderboard.py. Other sections were not re-read."
+  details: "What opens_group_id is, which rows answer it on the stored and the live path, and when it is null."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/STA-1240"
+  at: "2026-12-22T09:59:12.171757Z"
+  kind: reread
+  status: pass
+  method: "Printed the edited GET paragraph and read it against read_dataset_groups_to_open, its callers and dataset_opening_group. Other sections were not re-read."
+  details: "The dataset group list names the group Analyze opens; saves do not ask for it."
+- note: "okf/adrs/adr-0049-leaderboard-first-read.md"
+  by: "claude/STA-1240"
+  at: "2026-12-22T09:59:15.345818Z"
+  kind: reread
+  status: pass
+  method: "Printed the new section and read it against the opening state and the first-row stamp in leaderboard-group-bar.tsx, and against request lists of the base and this branch recorded in a browser on a scratch stack (ranked first group: same list). Other sections were not re-read."
+  details: "Adds the group Analyze opens to the list the page already waits for, and the two rejected designs."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/STA-1240"
+  at: "2026-12-22T09:59:18.004348Z"
+  kind: reread
+  status: pass
+  method: "Printed the added sentence and read it against the analyze-metrics-opening-group block in docs_seed/analyze.json. Other sections were not re-read."
+  details: "Records the new paragraph of the Analyze guide."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/STA-1240"
+  at: "2026-12-22T09:59:20.671725Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for opens_group_id, opening group, first saved group, openOnResults, groups/summary, rememberQaAnalyzeSelection, useQaAnalyzeSelection, readable_trial_sets and _any_inaccessible, no matches. The notes were not otherwise read."
+  details: "Named because they depend on analyze-board.md or task-qa.md."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/STA-1240"
+  at: "2026-12-22T09:59:20.671725Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for opens_group_id, opening group, first saved group, openOnResults, groups/summary, rememberQaAnalyzeSelection, useQaAnalyzeSelection, readable_trial_sets and _any_inaccessible, no matches. The notes were not otherwise read."
+  details: "Named because they depend on analyze-board.md or task-qa.md."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "claude/STA-1240"
+  at: "2026-12-22T09:59:20.671725Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for opens_group_id, opening group, first saved group, openOnResults, groups/summary, rememberQaAnalyzeSelection, useQaAnalyzeSelection, readable_trial_sets and _any_inaccessible, no matches. The notes were not otherwise read."
+  details: "Named because they depend on analyze-board.md or task-qa.md."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/STA-1240"
+  at: "2026-12-22T10:01:30.334688Z"
+  kind: reread
+  status: pass
+  method: "Printed the group-summary passage after adding the held-board clause and read it against the inner readable check of stored_groups_summary and boards_viewer_reads in stored_leaderboard.py. Other sections were not re-read."
+  details: "The stored summary checks a board again when it counts a trial its newer page dropped."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/STA-1240"
+  at: "2026-12-22T10:02:27.321855Z"
+  kind: reread
+  status: pass
+  method: "Printed the group-summary passage after its last edit and read it against stored_groups_summary, benchmark_opening_group, _live_opening_group and boards_viewer_reads in stored_leaderboard.py and the summary branch in routers/custom_benchmarks.py. Other sections were not re-read."
+  details: "Both paths that answer opens_group_id, and when it is null."
