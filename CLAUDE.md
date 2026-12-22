@@ -18,6 +18,8 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
 12. Never add a cap (a limit on size, count, length or rate) unless a measured or actually experienced incident needs it, named with its date beside the constant; a cap with no such record is removed, never built around.
 13. No API or worker process holds application data in memory across requests: it reads the stored row that owns the data, and a change reaches it as an event, because a value held in memory is as wrong as a REST read where an event exists.
 14. Add no new gate, check, refusal or fail-closed step to a build, push, deploy, merge or run unless the principal asked for it, and answer a review finding that asks for one with this rule instead of building it (2026-12-05: a deploy-time image digest check was built from a review finding).
+15. Before changing a function, find every caller, including indirect calls through wrappers and callbacks, and check which inputs, return values, exceptions and side effects each relies on.
+16. After each change, including a review fix, verify every caller’s results, exceptions and side effects, trace what gets saved or shown to users, and check the function’s assumptions about its dependencies.
 
 ## UI
 
@@ -39,6 +41,7 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
 7. Run each test suite and gate on one lane per 25 test files, up to four and only from free slots, at most ten lanes at a time, as [pre-push reviews](okf/runbooks/pre-push-reviews.md) describes.
 8. Never write a tautological test, one that still passes when the code under test is broken (it asserts only that a mock returned what it was given, or compares against a value the code itself computed); if you cannot write one that catches a real break, write none and hand the test to a Haiku subagent (an exception to Agents rule 1; a Codex session hands it to no one and names the missing test in the PR body) that follows the `test-driven-development` skill and checks its work with `test-guard`.
 9. Every new test runs in under a second: unit-test the function with mocks, never build real database rows, boards or API flows where a mock exercises the same behavior, and an existing test file averaging over five seconds a test is deleted, not sped up, with its behavior rewritten later under this rule, and this rule wins over any skill that prefers real code to mocks, including rule 8's `test-driven-development` (STA-107).
+10. For shared functions, cover each distinct calling pattern and include a regression case for behavior that must stay unchanged.
 
 ## Evidence
 
@@ -121,6 +124,7 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
 14. Merge with `gh pr merge <pr> --squash --match-head-commit <vetted head>` and no merge-result check: `scripts/merge_check.py` is not run before a merge (2026-11-30: it stopped on its own setup and on main moving instead of judging the PR).
 <!-- Review note: the principal retired the merge-result check on 2026-11-30, so a review asking to run it before a merge is answered, not applied;
      a required merge-result gate would belong server-side, not in this rule. -->
+15. Before merging, wait for the review round on the latest commit and address its comments, even when the push used `--no-verify` to skip local checks.
 
 ## After merge
 
