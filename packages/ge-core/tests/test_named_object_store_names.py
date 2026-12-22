@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import errno
 import fcntl
+import gc
 import io
 import os
 import threading
@@ -24,6 +25,8 @@ from ge_core.gcp_batch.objects import (
 
 #: How long a test waits for another thread; only a failing or a starved one takes it.
 WAIT_SECONDS = 5
+#: The smallest upload chunk the cloud library takes.
+CHUNK = 256 * 1024
 
 
 async def test_local_store_lists_names_under_a_prefix_sorted(tmp_path: Path) -> None:
@@ -653,7 +656,7 @@ async def test_gcs_open_write_abort_terminates_and_versioned_checks_generation()
         out.write("{")
         raise RuntimeError("abort")
     assert opened_content_types == ["application/json"]
-    assert events == ["write", "detach", "terminate"]
+    assert events == ["write", "terminate"]
 
     # Default `atomic=False` returns the raw text writer without abort-on-error.
     events.clear()
@@ -670,3 +673,76 @@ async def test_gcs_open_write_abort_terminates_and_versioned_checks_generation()
     assert await store.write_versioned("run/run.json", b"v2", "1") is True
     assert await store.write_versioned("run/run.json", b"v3", "1") is False
     assert await store.read_versioned("run/run.json") == (b"v2", "2")
+
+
+def _gcs_upload(
+    monkeypatch: pytest.MonkeyPatch, *, fails_at: int
+) -> tuple[GcsNamedObjectStore, list[str]]:
+    """A store on the cloud library's own writer, whose chunk *fails_at* is refused."""
+    from google.cloud.storage import Bucket, fileio
+    from google.cloud.storage.blob import Blob
+
+    calls: list[str] = []
+
+    def start(_blob: Any, _client: Any, stream: Any, *_a: Any, **_k: Any) -> Any:
+        """Begin an upload that reads its chunks from the writer's own buffer."""
+
+        def send(_transport: Any, **_kwargs: Any) -> None:
+            """Take one chunk, or lose the connection at the chosen one."""
+            calls.append("chunk")
+            if len(calls) == fails_at:
+                raise ConnectionError("lost")
+            stream.read(CHUNK)
+
+        upload = SimpleNamespace(upload_url="upload-1", transmit_next_chunk=send)
+        return upload, SimpleNamespace(delete=lambda url: calls.append(f"cancel {url}"))
+
+    monkeypatch.setattr(fileio, "DEFAULT_CHUNK_SIZE", CHUNK)
+    monkeypatch.setattr(Blob, "_initiate_resumable_upload", start)
+    client: Any = SimpleNamespace(bucket=lambda name: Bucket(SimpleNamespace(), name))
+    return GcsNamedObjectStore("bucket", project="p", client=client), calls
+
+
+def test_gcs_failed_close_cancels_the_upload(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A last chunk that fails is cancelled once, and the caller sees its own error."""
+    store, calls = _gcs_upload(monkeypatch, fails_at=1)
+    out = store.open_write("run/s.json", atomic=True)
+    out.write("{")
+    with pytest.raises(ConnectionError, match="lost"):
+        out.__exit__(None, None, None)
+    assert calls == ["chunk", "cancel upload-1"]
+    out.__exit__(RuntimeError, RuntimeError("aborted"), None)
+    out.close()
+    assert calls == ["chunk", "cancel upload-1"]
+
+
+def test_gcs_abort_sends_no_more_text(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Text still held back would fill a second chunk, which aborting must not send."""
+    store, calls = _gcs_upload(monkeypatch, fails_at=2)
+    out = store.open_write("run/s.json", atomic=True)
+    out.write("x" * CHUNK)
+    out.write("y" * (CHUNK - 50))
+    out.write("z" * 100)
+    assert calls == ["chunk"]
+    out.__exit__(RuntimeError, RuntimeError("aborted"), None)
+    del out
+    gc.collect()
+    assert calls == ["chunk", "cancel upload-1"]
+
+
+def test_local_failed_close_leaves_no_temp_file(tmp_path: Path) -> None:
+    """A full disk found at close keeps the old file and removes the temp file."""
+    (tmp_path / "s.json").write_text("old")
+    out = LocalNamedObjectStore(tmp_path).open_write("s.json", atomic=True)
+    handle = out._handle  # type: ignore[attr-defined]
+
+    def full() -> None:
+        """Close the file and report the text it could not write."""
+        handle.close()
+        raise OSError(errno.ENOSPC, "disk full")
+
+    out._handle = SimpleNamespace(close=full)  # type: ignore[attr-defined]
+    with pytest.raises(OSError, match="disk full"):
+        out.__exit__(None, None, None)
+    out.__exit__(RuntimeError, RuntimeError("aborted"), None)
+    assert [(p.name, p.read_text()) for p in tmp_path.iterdir()] == [("s.json", "old")]

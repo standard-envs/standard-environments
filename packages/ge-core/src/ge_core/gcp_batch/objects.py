@@ -100,11 +100,15 @@ class _AbortableTextWriter:
         self._inner.flush()
 
     def close(self) -> None:
-        """Commit and close *inner* once."""
+        """Commit and close *inner* once, aborting when that fails."""
         if self._done:
             return
+        try:
+            self._inner.close()
+        except BaseException:
+            self.abort()
+            raise
         self._done = True
-        self._inner.close()
 
     def abort(self) -> None:
         """Terminate a GCS resumable upload without committing partial bytes."""
@@ -113,8 +117,7 @@ class _AbortableTextWriter:
         self._done = True
         raw = getattr(self._inner, "buffer", self._inner)
         if hasattr(raw, "terminate"):
-            if hasattr(self._inner, "detach"):
-                self._inner.detach()
+            # Not detached first: that sends held text, and can fail before this.
             raw.terminate()
         else:
             self._inner.close()
