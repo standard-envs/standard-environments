@@ -36,7 +36,7 @@ def _claimed(step: dict) -> dict:
 
 
 def test_projection_matches_stored_atif() -> None:
-    from ge_core.codex_projection import CodexProjector, ProjectionState
+    from ge_cli_core.codex_projection import CodexProjector, ProjectionState
 
     lines = (FIXTURE / "native.jsonl").read_text().splitlines()
     records = [json.loads(line) for line in lines]

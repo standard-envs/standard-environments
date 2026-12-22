@@ -7,8 +7,8 @@ import json
 from pathlib import Path
 from typing import Any
 
-from ge_core.codex_projection import Projection
-from ge_core.native_projection_registry import (
+from ge_cli_core.codex_projection import Projection
+from ge_cli_core.native_projection_registry import (
     agent_log_name,
     incremental_projector_for,
 )

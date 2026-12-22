@@ -15,10 +15,10 @@ from pathlib import Path
 from typing import IO, Protocol
 from uuid import UUID
 
+from ge_cli_core.native_projection_registry import agent_log_name
 from ge_core.gcp_batch.objects import NamedObjectStore
 from ge_core.live.vm import VmLivePublication
 from ge_core.live_relay import plugin_live_prefix
-from ge_core.native_projection_registry import agent_log_name
 
 logger = logging.getLogger(__name__)
 

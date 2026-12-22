@@ -286,7 +286,7 @@ A warm `se --help` took 1.02 to 1.09 s on the lane VM (STA-769).
 
 The `se` uploader (STA-1208, not built yet) turns session logs into steps on the user's machine,
 so the step projectors, their harness shape rows and the live step models are `ge_cli_core`
-modules, and `ge_core` re-exports the projectors. `ge_core.live_trajectory` imports `fcntl`,
+modules, and `ge_core` imports them from there. `ge_core.live_trajectory` imports `fcntl`,
 which Windows lacks, so only its models moved. The Grok projector carries copies of Harbor's
 `GrokUsage` and tick constant, which a `ge_core` test holds to the installed Harbor. `se` gets
 these modules with a new `standardenvs-core` version, pinned in `cli/pyproject.toml`.

@@ -12,3 +12,52 @@
   status: unknown
   method: "Dependency-only: Searched the note for live_trajectory and parse_step_records; read the .ge-live stream contract (line 116) and stored-tree replay (lines 323-325) passages against the live_trajectory.py diff, which touches no reader. Did not reread the rest of the note."
   details: "Only LiveTier, LiveStreamState, LiveTailCursor and LiveStepBatch moved, to ge_cli_core.live_models, and are imported back."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "claude/sta-1137-projectors-in-cli-core"
+  at: "2026-12-22T02:12:14.957430Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for native_projection_registry, codex_projection, incremental_projector, agent_log_name, TailLimitError, live_profile_for, HARNESS_LIVE_PROFILES, harness_shapes and ge_core projector paths: no match. Did not reread the note."
+  details: "The files these notes depend on changed only an import line, from ge_core to ge_cli_core, for the moved projectors."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1137-projectors-in-cli-core"
+  at: "2026-12-22T02:12:14.957430Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for native_projection_registry, codex_projection, incremental_projector, agent_log_name, TailLimitError, live_profile_for, HARNESS_LIVE_PROFILES, harness_shapes and ge_core projector paths: no match. Did not reread the note."
+  details: "The files these notes depend on changed only an import line, from ge_core to ge_cli_core, for the moved projectors."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/sta-1137-projectors-in-cli-core"
+  at: "2026-12-22T02:12:14.957430Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for native_projection_registry, codex_projection, incremental_projector, agent_log_name, TailLimitError, live_profile_for, HARNESS_LIVE_PROFILES, harness_shapes and ge_core projector paths: no match. Did not reread the note."
+  details: "The files these notes depend on changed only an import line, from ge_core to ge_cli_core, for the moved projectors."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "claude/sta-1137-projectors-in-cli-core"
+  at: "2026-12-22T02:12:14.957430Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for native_projection_registry, codex_projection, incremental_projector, agent_log_name, TailLimitError, live_profile_for, HARNESS_LIVE_PROFILES, harness_shapes and ge_core projector paths: no match. Did not reread the note."
+  details: "The files these notes depend on changed only an import line, from ge_core to ge_cli_core, for the moved projectors."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1137-projectors-in-cli-core"
+  at: "2026-12-22T02:12:14.957430Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for native_projection_registry, codex_projection, incremental_projector, agent_log_name, TailLimitError, live_profile_for, HARNESS_LIVE_PROFILES, harness_shapes and ge_core projector paths: no match. Did not reread the note."
+  details: "The files these notes depend on changed only an import line, from ge_core to ge_cli_core, for the moved projectors."
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "claude/sta-1137-projectors-in-cli-core"
+  at: "2026-12-22T02:12:14.957430Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for native_projection_registry, codex_projection, incremental_projector, agent_log_name, TailLimitError, live_profile_for, HARNESS_LIVE_PROFILES, harness_shapes and ge_core projector paths: no match. Did not reread the note."
+  details: "The files these notes depend on changed only an import line, from ge_core to ge_cli_core, for the moved projectors."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1137-projectors-in-cli-core"
+  at: "2026-12-22T02:12:17.503045Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for the moved module and function names; read the two matching passages (lines 3497-3501 and 5453-5458), which name the registry without a package and stay true. Did not reread the rest of the note."
+  details: "trial_records.py changed only an import line, from ge_core.native_projection_registry to ge_cli_core.native_projection_registry."

@@ -5,7 +5,7 @@ from collections import Counter
 from collections.abc import Mapping
 from typing import Any
 
-from ge_core.claude_code_projection import MISSING_RESULT_KEY
+from ge_cli_core.claude_code_projection import MISSING_RESULT_KEY
 
 MAX_TOOL_KEY_BYTES = 256
 MAX_TOOL_MAP_ENTRIES = 1024

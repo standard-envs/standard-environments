@@ -850,7 +850,7 @@ async def test_trajectory_close_waits_for_inflight_scrubbing(monkeypatch):
 def test_fold_in_small_batches_matches_one_whole_feed(tmp_path, monkeypatch):
     """Pending-turn state carries across `feed` calls: batches of two fold the same."""
     from ge_api.services import trial_artifacts
-    from ge_core.native_projection_registry import agent_log_name
+    from ge_cli_core.native_projection_registry import agent_log_name
 
     fixture = Path(__file__).parents[3] / "packages/ge-core/tests/fixtures"
     lines = (fixture / "goose-1.49-stream.jsonl").read_text()
@@ -933,7 +933,7 @@ def test_cline_probe_blank_lines_split_the_stored_fold_like_live(tmp_path):
     """The stored fold feeds every physical line, as the live tail does, so the
     warning paragraphs are separate steps instead of one joined step."""
     from ge_api.services import trial_artifacts
-    from ge_core.native_projection_registry import incremental_projector_for
+    from ge_cli_core.native_projection_registry import incremental_projector_for
 
     fixture = (
         Path(__file__).parents[3]

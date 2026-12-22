@@ -11,6 +11,7 @@ from unittest.mock import ANY
 import pytest
 
 import ge_core.live.native_tail as native_tail_module
+from ge_cli_core.native_projection_registry import agent_log_name
 from ge_core.live.native_tail import (
     CodexNativeTailer,
     NativeTailResult,
@@ -25,7 +26,6 @@ from ge_core.live_trajectory import (
     read_latest_step_batch,
     write_tail_cursor,
 )
-from ge_core.native_projection_registry import agent_log_name
 
 RAW_AGENT = "terminus-2"
 FIXTURES = Path(__file__).parent / "fixtures"
