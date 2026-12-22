@@ -248,6 +248,19 @@ def test_an_anthropic_slash_name_uses_the_published_price() -> None:
     assert live_cost.estimate_live_cost("other/claude-sonnet-5-6", usage) is None
 
 
+def test_the_bundled_list_wins_for_an_anthropic_slash_name(monkeypatch) -> None:
+    """Once the bundled list has the model, anthropic/<model> takes its price."""
+    monkeypatch.setitem(
+        live_cost.litellm.model_cost,
+        "claude-sonnet-5-6",
+        {"input_cost_per_token": 9.0, "litellm_provider": "anthropic"},
+    )
+
+    assert live_cost.estimate_live_cost(
+        "anthropic/claude-sonnet-5-6", {"input_tokens": 1_000, "output_tokens": 0}
+    ) == pytest.approx(9_000)
+
+
 def test_unknown_model_is_unpriced() -> None:
     assert (
         live_cost.estimate_live_cost(
