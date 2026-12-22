@@ -140,6 +140,8 @@ JOB_SEAT = tuple(c.name for c in JobTeamSeat.__table__.columns if c.name != "job
 
 def _runtime_keys(plan: LineupPlan, named: Mapping[str, UUID]) -> dict[str, UUID]:
     """Each distinct runtime's key; two names for one runtime must agree on it."""
+    # Review finding shown invalid (PR 4338): only a launch that compares lineups
+    # collapses names. In any other, each seat keeps its own key, so none conflict.
     keys: dict[str, UUID] = {}
     for label, credential_id in named.items():
         if label not in plan.aliases:

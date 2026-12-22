@@ -613,6 +613,10 @@ async def create_run_group(
     image_liveness: ImageLivenessDep,
 ) -> RunGroupRead:
     """Create one group and one Harbor child job per selected task."""
+    if body.run.team_lineup is not None:
+        # An unready lane refuses here: a refresh may fetch a release feed and commit.
+        with http_refusals():
+            await can_price_run_groups(session, principal, [body])
     await refresh_missing_picks(
         session,
         [selected_launch_picks(body.run)],

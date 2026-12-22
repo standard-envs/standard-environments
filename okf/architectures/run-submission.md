@@ -5654,13 +5654,15 @@ and `max_concurrency`, pause and cancel act on those jobs as on any others. The 
 `judge_credential_id`. `services/team_submission.py` plans, checks and writes the launch.
 
 **No lane runs one yet.** `ExecutionLane.supports_team_harness` is false for `docker` and `gcpbatch`, and
-`GET /run-groups/readiness` returns it. `require_team_lane` refuses a team launch with 409, after the replay
-lookup and task selection and before it checks a key or creates a group or job. STA-1072 and STA-1073 turn lanes on.
+`GET /run-groups/readiness` returns it. `require_team_lane` refuses a new team launch with 409 before the route
+refreshes a picked harness version, selects tasks, checks a key or creates a group or job. A replay is still
+answered. STA-1072 and STA-1073 turn lanes on.
 
 A launch is also refused when:
 
 - it sets a field a seat names for itself, such as `agents`, `targets`, `gateway` or `credential_id`, or
   a skill overlay, task drafts or an estimate (422);
+- `profile_credentials` comes with a `seats` choice (422), or names no agent seat or profile;
 - it is part of `POST /run-groups/comparisons` (422), since one group already compares lineups;
 - a task's stored `task.toml` has no team, or one the hosted contract rejects (ADR-0080);
 - the choices make more than `RUN_GROUP_TARGET_LIMIT` (32) lineups, the bound `targets` already had;
@@ -5668,10 +5670,11 @@ A launch is also refused when:
 - the judge rides the platform gateway, since a team job has no agent route to share.
 
 `profile_credentials` maps a seat or profile name to a saved key. The key follows that runtime to each seat it
-runs, stays outside the lineup digest, and two names for one runtime must agree on it. A `seats` choice names its
-own `credential_id`, which is in the digest. A key must be the caller's and runnable; when Harbor knows the CLI and
-no gateway is used, its provider and kind must fit too. A gateway seat with no key spends the owner's keys unless
-its model is self-hosted, so only the owner may launch or retry it.
+runs and stays outside the lineup digest. A launch that compares lineups (`axes`, `uniform` or `mixed`) treats
+names with the same runtime as one, so they must share a key; in any other launch each seat keeps its own. A
+`seats` choice may name its own `credential_id`, which is in the digest. A key must be the caller's and
+runnable; when Harbor knows the CLI and no gateway is used, its provider and kind must fit too. A gateway seat
+with no key spends the owner's keys unless its model is self-hosted, so only the owner may launch or retry it.
 
 `run_group_targets.lineup_digest` and `run_group_team_target_seats` hold the group's lineups;
 `job_team_lineups`, `job_team_seats` and `job_seat_credentials` hold each job's. Rows hold credential IDs, never

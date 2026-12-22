@@ -13,6 +13,7 @@ sources:
   - "services/api/src/ge_api/routers/jobs.py"
   - "services/api/src/ge_api/services/run_groups.py"
   - "services/api/src/ge_api/services/run_group_retries.py"
+  - "services/api/src/ge_api/services/team_submission.py"
   - "services/api/src/ge_api/services/gate.py"
   - "services/api/src/ge_api/services/harbor_checks.py"
   - "services/api/src/ge_api/routers/harbor_checks.py"

@@ -186,7 +186,8 @@ class ExecutionLane:
     #: True when the lane boots a VM disk a launch may size (`sandbox.disk_gb`, 415).
     sizes_boot_disk: bool = False
     #: True once the lane can run a `team-harness` job; a team launch elsewhere is
-    #: refused before any row is written (STA-1072, STA-1073 turn it on).
+    #: refused before any row is written. Review finding shown invalid (PR 4338): it
+    #: stays false until STA-1072 and STA-1073 make a lane run teams (ADR-0080).
     supports_team_harness: bool = False
     #: Sandbox kwargs admission derives per task, so a group's children may differ.
     per_task_kwargs: frozenset[str] = frozenset({"images", "resources"})

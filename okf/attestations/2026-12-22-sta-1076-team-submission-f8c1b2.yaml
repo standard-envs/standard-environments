@@ -206,3 +206,31 @@
   status: pass
   method: "Re-read the whole team lineup section. The first record passed the target digest sentence while finalize_run_group stored the cohort digest there; the local review found it. That sentence and the fingerprint sentence are now checked against finalize_run_group, add_team_jobs and _team_snapshot; the other claims were checked for the first record."
   details: "One paragraph rewrapped; no claim changed."
+- note: "okf/adrs/adr-0080-hosted-team-harness-execution.md"
+  by: "claude/sta-1076-team-submission"
+  at: "2026-12-22T10:31:34.757748Z"
+  kind: reread
+  status: pass
+  method: "Re-read the implementation boundary section to its end. Checked its run-group sentences against create_run_group, can_price_run_groups, require_team_lane, team_lane_refusal, EXECUTION_LANES and the start of plan_lineups. The section's Batch, worker and runner sentences and the rest of the note were not re-checked."
+  details: "PR review: the earlier record passed a sentence that read as if a launch stores rows today. It now says the lane refusal comes first."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/sta-1076-team-submission"
+  at: "2026-12-22T10:31:41.259281Z"
+  kind: reread
+  status: pass
+  method: "Re-read the section on retries that use the owner's keys. Checked its group rule against owner_key_spend.spends_owner_keys and group_spends_owner_keys and the check in run_group_retries that calls it. The rest of the note was not read."
+  details: "PR review: the earlier record passed the team seat rule without its exception for self-hosted models. The note now states it."
+- note: "okf/adrs/adr-0066-grader-credential-boundary.md"
+  by: "claude/sta-1076-team-submission"
+  at: "2026-12-22T10:31:43.835975Z"
+  kind: reread
+  status: pass
+  method: "Re-read the API admission entry and searched services/api/src for the callers of require_judge_key. The rest of the note was not read for this record."
+  details: "PR review: adds team_submission.py to the sources, since the entry names it."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1076-team-submission"
+  at: "2026-12-22T10:32:39.649521Z"
+  kind: reread
+  status: pass
+  method: "Re-read the whole team lineup section. Checked the lane refusal order against create_run_group and can_price_run_groups, the profile_credentials refusals against RunGroupLaunchRequest and _runtime_keys, and the shared-key rule against LineupPlan's aliases. The section's other claims were not re-checked for this record."
+  details: "PR review: corrects when the lane refuses and when two names must share a key, and lists two profile_credentials refusals."

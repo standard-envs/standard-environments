@@ -13,6 +13,7 @@ from unittest.mock import AsyncMock, MagicMock
 from uuid import UUID, uuid4
 
 import pytest
+from fastapi import HTTPException
 from pydantic import ValidationError
 from test_run_group_skill_overlay_visibility import _patch_calc_helpers, _Result
 
@@ -516,6 +517,49 @@ async def test_an_unready_lane_refuses_before_anything_is_written(
     assert not any(lane.supports_team_harness for lane in EXECUTION_LANES)
     # gke has no lane row, which is no reason to let a team through.
     assert team_lane_refusal("gke") is not None
+
+
+@pytest.mark.parametrize(
+    "team, replayed, order",
+    [
+        (True, False, []),
+        (True, True, ["refresh", "submit"]),
+        (False, False, ["refresh", "submit"]),
+    ],
+)
+async def test_the_lane_refuses_a_team_before_its_version_picks_refresh(
+    monkeypatch: pytest.MonkeyPatch, team: bool, replayed: bool, order: list[str]
+) -> None:
+    """A refresh may fetch the release feed and commit, so an unready lane refuses
+    first; a team's replay and an ordinary launch still go through."""
+    ran: list[str] = []
+    seats = {"lead": {"harness": "codex", "provider_model_id": "openai/gpt-5"}}
+    body = _body({"seats": seats}, harness_versions={"codex": "9.9.9"})
+    if not team:
+        run = body.run.model_copy(update={"team_lineup": None, "agents": ["codex"]})
+        body = body.model_copy(update={"run": run})
+
+    async def refresh(*_: Any, **__: Any) -> None:
+        """Stand in for the release feed read."""
+        ran.append("refresh")
+
+    async def submit(*_: Any, **__: Any) -> str:
+        """Stand in for the checks and rows after the refresh."""
+        ran.append("submit")
+        return "read"
+
+    monkeypatch.setattr(router, "refresh_missing_picks", refresh)
+    monkeypatch.setattr(router, "submit_group", submit)
+    monkeypatch.setattr(router.ModelAdmission, "prime", AsyncMock())
+    session = MagicMock(scalar=AsyncMock(return_value=replayed))
+    arguments: Any = (ALICE, session, *([MagicMock()] * 4), body, None, None)
+    if order:
+        assert await router.create_run_group(*arguments) == "read"
+    else:
+        with pytest.raises(HTTPException, match="cannot run team lineups") as refused:
+            await router.create_run_group(*arguments)
+        assert refused.value.status_code == 409
+    assert ran == order
 
 
 def _candidates(jobs: Sequence[JobSubmission], group: RunGroup) -> Any:
