@@ -5233,7 +5233,7 @@ chat-model packages through ge-core's `langgraph-runner` extra, which the API pa
 requests. The row is offered only to a plugin one of whose `[skill] include` folders holds `langgraph.json`, and that folder is the project it runs
 (`[cli.run] project_file`); settings and launch refuse it for any other.
 
-Since 2026-12-22 the `opencode` and `pi` rows are `external_only` (`[cli.run]`, [ADR-0087](../adrs/adr-0087-runner-installed-clis.md)):
+Since 2026-12-22 the `opencode` and `pi` rows are `external_only` (`[cli.run]`, [ADR-0091](../adrs/adr-0091-runner-installed-clis.md)):
 an external plugin's runner installs them, so they pin no artifact, `pinned_clis` install and
 check skip them, and no image holds them. `plugin_harnesses_for(external=...)` offers them to
 an external plugin only; the settings and launch of a plugin the app runs refuse them

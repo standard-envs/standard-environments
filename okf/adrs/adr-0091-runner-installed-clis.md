@@ -1,6 +1,6 @@
 ---
 type: adr
-title: "ADR-0087: A CLI may be offered to external plugins only"
+title: "ADR-0091: A CLI may be offered to external plugins only"
 description: "A pinned CLI row can say that only an external plugin's runner installs and runs it. OpenCode and Pi are the first two, offered on the Open Code Review card."
 tags: [adr, plugins, code-review, cli]
 timestamp: "2026-12-22"
@@ -13,7 +13,7 @@ links:
   - "https://linear.app/standard-environments/issue/STA-1427"
 ---
 
-# ADR-0087: A CLI may be offered to external plugins only
+# ADR-0091: A CLI may be offered to external plugins only
 
 ## Status
 
