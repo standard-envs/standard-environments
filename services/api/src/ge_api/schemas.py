@@ -3629,7 +3629,7 @@ class TrialDetail(TrialRead):
     #: a trial the platform ran.
     imported: TrialImportedRead | None = None
     #: Observability snapshot only: whose failure it was, by `class_of_failure`.
-    #: Null means no attempt failed: the trial is scored, unscored or void.
+    #: Null means no failed attempt is recorded: the trial is scored, unscored or void.
     failure_class: (  # type: ignore[valid-type]
         Literal["agent", "grader", "system"] | None | MISSING
     ) = MISSING

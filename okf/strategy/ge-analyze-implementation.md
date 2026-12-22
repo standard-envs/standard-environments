@@ -1205,21 +1205,27 @@ trial's own: `_project_trial` calls `board_inputs.class_of_failure`, the functio
 store a failed trial's class from, whose rules [Analyze board](../architectures/analyze-board.md)
 lists (STA-1228). A failed job with no trial takes the job projection's class, which
 reads the job's reason alone by the payer rule (`metering.payer`) and is `system` or `agent`.
-Rules that hide or relabel results in these statistics (all lanes):
+The summary files count each row by the first of these rules it matches (`roleOf`), on every
+lane. Only rules 6 and 7 enter a rate or a mean.
 
-- `failure_class=system` is counted in `system_failures` and left out of every rate and mean.
-- `failure_class=grader`, an attempt that failed while being graded or a failed regrade that
-  rewrote its original row, is counted in `grading_failures` and left out the same way.
-- `failure_class=agent` counts as reward 0. The boards score no failed attempt at all, so
-  their mean reward can differ from the export's.
-- A trial with no recorded attempt failure that raised, has an errored reward (void), or is
-  unscored in a failed job reads `failed` in `status` with an empty `failure_class`. It is
-  counted in `ungraded` and left out, as the boards count it in no rate.
-- Ungraded attempts and regrades (`grading_kind=regrade`) are counted and left out of rates.
-  A grading replacement that rewrote its original trial row in place is the slot's only
-  record, so `graded_trial_of` stays empty for it and it counts.
-- An attempt a later retry replaced (its run-group lineage row is no longer current) is
-  counted in `retried` and left out of rates, so a retried slot counts once, by its current attempt.
+1. `regrades`: a regrade (`grading_kind=regrade`), whatever its outcome or `failure_class`. A
+   grading replacement that rewrote its original trial row in place is the slot's only record,
+   so `graded_trial_of` stays empty for it and the rules below apply.
+2. `retried`: an attempt a later retry replaced (its run-group lineage row is no longer
+   current), so a retried slot counts once, by its current attempt.
+3. `ungraded`: a row that reads `failed` in `status` with an empty `failure_class`, which is a
+   trial with no recorded attempt failure that raised, has an errored reward (void), or is
+   unscored in a failed job. The boards count it in no rate either.
+4. `system_failures`: `failure_class=system`.
+5. `grading_failures`: `failure_class=grader`, an attempt that failed while being graded or a
+   failed regrade that rewrote its original row.
+6. `runs` and `agent_failures`: `failure_class=agent`, as reward 0. The boards score no failed
+   attempt at all, so their mean reward can differ from the export's.
+7. `runs`: a scored row, by its reward.
+8. `ungraded`: any other row, which has no grade.
+
+Other rules that hide or relabel results in these statistics (all lanes):
+
 - A round is one run group's repeat ordinal, so exported run groups of one configuration
   are separate rounds; an attempt with no recorded ordinal takes its order among the task's
   attempts, where a regrade or a replaced attempt takes no place (its slot belongs to the row

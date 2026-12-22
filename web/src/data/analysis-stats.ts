@@ -137,6 +137,8 @@ function roleOf(e: ExecutionMetrics): Role {
     const failure = e.detail?.failure_class;
     // A void trial records no failed attempt, and the boards count it in no rate.
     if (failure === null) return { kind: "ungraded" };
+    // Review finding (a failed row with no failure_class scores 0) does not hold: when the API sends none, `failureOf` in
+    // run-observability.ts fills in the job's class, else the agent's, so the field is never missing here.
     return failure === "system" || failure === "grader" ? { kind: failure } : { kind: "counted", reward: 0, solved: false };
   }
   if (e.outcome === "scored" && e.reward != null) return { kind: "counted", reward: e.reward, solved: e.solved ?? null };

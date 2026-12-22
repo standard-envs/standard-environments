@@ -88,7 +88,6 @@ dataset audiences, exact model selection and the Standard results shown when mod
 The Analyze and Custom benchmarks guides describe Create model group on the Standard group bar, including who is offered it.
 The Analyze guide also says which measures the Sector card's bars take as a median and which as a mean, and why Where the time goes shows means (STA-1224).
 The Analyze guide also says which failed attempts raise the agent failure rate, and that Trial outcomes splits failures into agent, grading and system (STA-1222).
-Its `analyze-metrics-export` paragraph lists the files Export CSV downloads and which attempts their summaries leave out (STA-1228).
 The Analyze guide also says an attempt whose agent window overlaps sibling attempts throughout can have calls left unplaced even with a session header (STA-940).
 Since STA-1231 its `analyze-outcome-p` paragraph says what a Rasch ability bar measures, and `analyze-significance-p` says a gap's interval and its detectable gap are widened to match the Holm-adjusted p.
 Its `analyze-metrics-hidden-tasks` paragraph (STA-1039) says how a task you cannot see is named and lists when a published benchmark names an earlier version of its task instead.
@@ -136,6 +135,7 @@ Its budget evidence paragraph names readable Batch sidecars, the source-trial, t
 and artifact-manifest checks, and the checked grader-only regrade case.
 The Benchmarks and Custom benchmarks guides say where the Library and Community counts sit, and the Benchmarks, Custom benchmarks and Analyze guides describe each detail page's back arrow and where it returns to (2026-12-03, STA-291).
 The half rule (2026-12-22, STA-1218) is stated in full once per guide: in the Analyze guide's `analyze-metrics-half-rule` paragraph, which its other blocks name, and in the Custom benchmarks guide's See more entry.
+The Analyze guide's `analyze-metrics-export` paragraph lists the files Export CSV downloads and which attempts their summaries leave out (STA-1228).
 The Campaigns guide explains when an expired pledge quote is checked again,
 that the quote includes the token bound plus one request fee for each trial and
 that model calls inside a trial sit outside that bound, that an older pledge

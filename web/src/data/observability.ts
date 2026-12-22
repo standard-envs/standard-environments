@@ -57,7 +57,7 @@ const executionSchema = z.object({
       // otherwise the dimension chosen in its place; null only when nothing scored.
       reward_dimension: z.string().nullable().optional(),
       // A failure's recorded kind, and whose it was: the agent's, the grader's or the platform's (`system`);
-      // null on a failed execution means no attempt failed (a void trial).
+      // null on a failed execution means no failed attempt was recorded (a void or unscored trial).
       failure_kind: z.string().nullable().optional(), failure_class: z.enum(["system", "grader", "agent"]).nullable().optional(),
       /** A regrade's root trial: the original review this execution re-judged. */
       graded_trial_of: z.string().nullable().optional(),

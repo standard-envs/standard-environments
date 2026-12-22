@@ -99,3 +99,17 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named because analyze-board.md, schemas.py or openapi.json changed (TrialDetail gains an optional failure_class, sent only in the observability snapshot). Searched each note for failure_class, failure class, /observability/, ObservabilitySnapshot, TrialDetail, analysis-stats, Export CSV, grading_failures and system_failures; the two matches (a terminal failure classifier, TrialDetail.readable_job_id) are unaffected. The notes were not re-read."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/sta-1228-export-grading-failure"
+  at: "2026-12-22T08:58:03.372095Z"
+  kind: reread
+  status: pass
+  method: "Read the eight counting rules in order, and the rules after them down to the round rule, against roleOf, rounds and summarize in analysis-stats.ts, failureOf and both row builders in run-observability.ts, and class_of_failure in board_inputs.py. The rest of the note was not re-read."
+  details: "The summary files' counting is one ordered list, first match wins, as roleOf tests it; no figure changes."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1228-export-grading-failure"
+  at: "2026-12-22T08:58:06.744818Z"
+  kind: reread
+  status: pass
+  method: "Read the moved analyze-metrics-export sentence against the edited paragraph of docs_seed/analyze.json. The rest of the note was not re-read."
+  details: "The sentence sits beside the half-rule clause; the paragraph now names the five columns."

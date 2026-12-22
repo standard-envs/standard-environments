@@ -313,9 +313,10 @@ it("carries the job's failure class and a regrade's root trial onto each executi
   // A failed trial whose job records no failure reason is the agent's: nothing shows it was the system.
   const agent = await read({ trial_ids: [TRIAL], status: "failed", graded_trial_of: ROOT }, "failed");
   expect(agent.executions[0].detail).toMatchObject({ failure_kind: null, failure_class: "agent", graded_trial_of: ROOT });
-  // The trial's own class wins over its job's; null means no attempt failed.
-  for (const failure_class of ["grader", "system", "agent", null]) {
-    const own = await read({ trial_ids: [TRIAL], status: "failed", failure_class: "agent" }, "failed", { failure_class });
+  // The trial's own class wins over its job's; null means no failed attempt was recorded, here an unscored trial in a failed job.
+  for (const [outcome, failure_class] of [["failed", "grader"], ["failed", "system"], ["failed", "agent"], [null, null]] as const) {
+    const own = await read({ trial_ids: [TRIAL], status: "failed", failure_class: "agent" }, outcome, { failure_class });
+    expect(own.executions[0].outcome).toBe("failed");
     expect(own.executions[0].detail!.failure_class).toBe(failure_class);
   }
   const passed = await read({ trial_ids: [TRIAL], status: "succeeded", graded_trial_of: ROOT }, null);
