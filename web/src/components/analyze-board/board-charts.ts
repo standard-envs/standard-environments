@@ -318,11 +318,10 @@ const apart = (x: number, mid: number) => (x === mid ? 0 : Math.abs(x - mid) / (
 // groups' own median costs run from $0.005 to $0.72 (2026-12-22).
 export function typicalTask(v: View, key: string, ids: readonly string[]): string | undefined {
   const middle = ids.map((id) => v.m.stored(key, id)?.median);
-  const { gaps } = taskGaps(v, key, ids);
-  const telling = gaps.filter(({ values }) => tellsApart(v, unitOf(v, key), values.filter((x): x is number => !bad(x))));
-  const near = (telling.length ? telling : gaps).map(({ task, values }) => ({ task, got: values.filter((x) => !bad(x)).length,
-    off: values.reduce<number>((sum, x, i) => { const mid = middle[i]; return bad(x) || bad(mid) ? sum : sum + apart(x, mid); }, 0) }));
-  return near.sort((a, b) => b.got - a.got || a.off - b.off)[0]?.task;
+  const near = taskGaps(v, key, ids).gaps.map(({ task, values }) => ({ task, values, got: values.filter((x) => !bad(x)).length,
+    off: values.reduce<number>((sum, x, i) => { const mid = middle[i]; return bad(x) || bad(mid) ? sum : sum + apart(x, mid); }, 0) }))
+    .sort((a, b) => b.got - a.got || a.off - b.off);
+  return (near.find(({ values }) => tellsApart(v, unitOf(v, key), values.filter((x): x is number => !bad(x)))) ?? near[0])?.task;
 }
 
 // Review finding (#3104 follow-up's local review, a log axis where a task's values span tenfold or more) does not hold: STA-109

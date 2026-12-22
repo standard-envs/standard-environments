@@ -1,0 +1,7 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1302-bars-that-differ"
+  at: "2026-12-22T14:35:54.284672Z"
+  kind: reread
+  status: pass
+  method: "Reread the By task opening passage (3230-3240) and 'A measure with one value everywhere is not offered' (3667-3685) after the edit, against typicalTask in board-charts.ts, printed and tellsApart in chart-primitives.ts, ranking, alikeByTask, taskRange and byTask in board-cards.tsx, and flatNote and the scope switch in analyze-board.tsx. The rest of the note was not reread."
+  details: "By task opens on a task whose bars print two values; measures left out are judged on the run groups drawn; the list's sentence and the kept All / Lineup switch."

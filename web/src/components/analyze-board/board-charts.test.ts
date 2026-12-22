@@ -2090,9 +2090,9 @@ it.each([["b-rank", "skill_calls", 3, "0.00"], ["r-fail", "tool_error_rate", 0.4
     expect([at(["c0"], "lineup"), at([], "lineup")]).toEqual([[true, []], [true, []]]);
   });
 
-it("opens By task on the nearest task whose bars print two values, not on a nearer one where they all print 0.00", () => {
-  // Every median is 0. The first task meets them all and the second prints 0.00 three times; only the third tells a group apart.
-  const [t0, , t2] = modelTasks(), v = three("skill_calls", [0, 0, 0], [[0, 0, 0], [0, 0.001, 0.002], [0, 0, 2]]);
+it("opens By task on the nearest task whose bars print two values, not on a nearer one where they all print 1.0", () => {
+  // Every median is 1. The first task meets them all and the second prints 1.0 three times; only the third tells a group apart.
+  const [t0, , t2] = modelTasks(), v = three("skill_calls", [1, 1, 1], [[1, 1, 1], [1, 1.01, 1.02], [1, 1, 3]]);
   expect(typicalTask(v, "skill_calls", ["c0", "c1", "c2"])).toBe(t2);
   // c0 and c1 print one value on every task, and one group has none to differ from: the nearest task, as before.
   expect([typicalTask(v, "skill_calls", ["c0", "c1"]), typicalTask(v, "skill_calls", ["c2"])]).toEqual([t0, t0]);
@@ -2105,9 +2105,9 @@ it("leaves a measure out of By task when no task tells the drawn groups apart, w
     const v = { ...three(key, [0, 0, 0], tasks), lineup };
     return [card.list!(v, null).includes(key), card.flat!(v).filter(([k]) => k === key)];
   };
-  const tasks = [[0, 0, 0], [0, 0.001, 0], [1, 1, 3]];
-  expect(at(tasks, ["c0", "c1"])).toEqual([false, [[key, "0.00 to 1.0 across tasks"]]]);
-  expect(at([[0, 0, 0], [0, 0.001, 0], [0, 0, 3]], ["c0", "c1"])).toEqual([false, [[key, "0.00"]]]);
+  const tasks = [[0, 0, 0], [1, 1.01, 1], [1, 1, 3]];
+  expect(at(tasks, ["c0", "c1"])).toEqual([false, [[key, "0.0 to 1.0 across tasks"]]]);
+  expect(at([[1, 1, 1], [1, 1.01, 1], [1, 1, 3]], ["c0", "c1"])).toEqual([false, [[key, "1.0"]]]);
   expect(at(tasks, ["c0", "c1", "c2"])).toEqual([true, []]);
   expect([at(tasks, ["c0"]), at(tasks, [])]).toEqual([[true, []], [true, []]]);
 });
