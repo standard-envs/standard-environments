@@ -2620,6 +2620,8 @@ class JobService:
         *,
         claimed_job: JobSubmission,
         run_id: str,
+        # Review note (#4312): ADR-0080 leaves stored binding to a later change.
+        # launch and mark_waiting omit the descriptor until admission supplies it.
         team_execution: TeamExecutionDescriptor | None = None,
     ) -> JobSubmission:
         """Discard private task inputs when launch stops and no runtime needs them."""

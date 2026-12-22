@@ -3300,15 +3300,18 @@ class GcpBatchRunner:
         host_kernel_min: str | None = None
         for digest in digests:
             try:
-                files = await _read_task_files(clients.tree_cas, digest, agent_runs)
-                # A TOML or UTF-8 fault is a ValueError too, and keeps the default.
+                files = await _read_task_files(
+                    clients.tree_cas, digest, agent_runs, strict=team is not None
+                )
                 task = (
                     declared_task(files["task.toml"]) if "task.toml" in files else None
                 )
                 if task is not None and agent_runs:
                     # Parsing a worst-case admitted Compose takes about a second, so it
                     # runs off the loop the worker dispatches on.
-                    task = await asyncio.to_thread(_with_compose, task, files)
+                    task = await asyncio.to_thread(
+                        _with_compose, task, files, strict=team is not None
+                    )
             except InvalidHostKernelMin as exc:
                 raise GcpBatchRefused(str(exc)) from exc
             except (FileNotFoundError, ValueError) as exc:
@@ -4944,10 +4947,9 @@ async def _image_sizes(
 
 
 async def _read_task_files(
-    storage: Any, digest: str, compose: bool
+    storage: Any, digest: str, compose: bool, *, strict: bool
 ) -> dict[str, bytes]:
-    """task.toml, and with *compose* the environment Compose beside it; a Compose that
-    cannot be read leaves task.toml alone."""
+    """Read task.toml and optional Compose, propagating errors in strict mode."""
     if not compose:
         return await read_bundle_files(storage, digest, ["task.toml"])
     try:
@@ -4955,6 +4957,8 @@ async def _read_task_files(
             storage, digest, ["task.toml", _ENVIRONMENT_COMPOSE]
         )
     except (FileNotFoundError, ValueError):
+        if strict:
+            raise
         logger.warning("task %s Compose unreadable; task.toml only", digest)
         return await read_bundle_files(storage, digest, ["task.toml"])
 
@@ -4966,9 +4970,10 @@ def _skipped_limit(service: str, field: str) -> None:
     )
 
 
-def _with_compose(task: DeclaredTask, files: Mapping[str, bytes]) -> DeclaredTask:
-    """*task* with its environment Compose's limits summed by `compose_demand`; an
-    unlimited sidecar adds none, and an unreadable file changes nothing."""
+def _with_compose(
+    task: DeclaredTask, files: Mapping[str, bytes], *, strict: bool = False
+) -> DeclaredTask:
+    """Sum declared Compose limits, requiring a complete count in strict mode."""
     if (data := files.get(_ENVIRONMENT_COMPOSE)) is None:
         return task
     try:
@@ -4978,9 +4983,11 @@ def _with_compose(task: DeclaredTask, files: Mapping[str, bytes]) -> DeclaredTas
             task.task_cpus,
             task.task_memory_mib,
             unlimited=(0.0, 0),
-            unreadable=_skipped_limit,
+            unreadable=None if strict else _skipped_limit,
         )
-    except (ValueError, OverflowError):
+    except (ValueError, OverflowError) as exc:
+        if strict:
+            raise ValueError("environment Compose sizes unreadable") from exc
         logger.warning("environment Compose sizes unreadable; task.toml sizes kept")
         return task
     return replace(task, compose_cpus=cpus, compose_memory_mib=memory)

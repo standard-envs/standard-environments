@@ -112,3 +112,9 @@
   kind: reread
   status: pass
   method: "Read the revised hosted sizing section against declared_task, effective verifier passes, hosted_team_shape and the sandbox GPU check in _submit_shape. Harbor resolved CPU overrides and GPU inheritance in an offline probe. No whole-note or hosted verification."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/sta-1072-team-vm-resource-demand"
+  at: "2026-12-22T06:03:33.514306Z"
+  kind: reread
+  status: pass
+  method: "Read the hosted team sizing section against _read_task_files, _with_compose, compose_demand, declared_task and hosted_team_shape for unreadable Compose inputs and incomplete verifier limits. No whole-note or cloud verification."

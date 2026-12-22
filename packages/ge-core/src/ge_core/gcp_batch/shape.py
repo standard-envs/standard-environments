@@ -706,12 +706,14 @@ def hosted_team_shape(
         short_ceiling=short_ceiling,
         extra_seconds=resources.setup_sec + resources.seal_sec if resources else 0,
     )
+    # A missing limit in any verifier pass leaves that resource unbounded.
+    declared = bool(task.grader_cpus and task.grader_memory_mib)
     need = LaunchNeed(
         cpus=peak_cpu,
         memory_mib=peak_memory,
-        declared=True,
+        declared=declared,
         reserve=True,
-        floor=machine_type if named else None,
+        floor=machine_type if named or not declared else None,
         own_type=machine_type,
         boot_disk_gb=disk,
     )

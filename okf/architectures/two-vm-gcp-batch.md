@@ -58,6 +58,7 @@ covers:
   - "infra/gcpbatch/job_identities.tf"
   - "packages/ge-core/src/ge_core/gcp_batch/handle.py"
   - "packages/ge-core/tests/test_gcp_batch_runner_live.py"
+  - "packages/ge-core/tests/test_gcp_batch_compose_shape.py"
   - "packages/ge-core/src/ge_core/gcp_batch/usage.py"
   # Deleted in SN-U11; kept so a change at this path still maps here.
   - "packages/ge-core/src/ge_core/batch_scratch.py"
@@ -1376,6 +1377,11 @@ requests. Batch can calculate the shape for one matching task and trial.
 A fresh submission stops before manifest and secret writes. An existing
 handle can still be adopted. The Bespoke runner below keeps its own formula.
 
+An absent environment Compose file adds no services. For a hosted team,
+a failed bundle read, an unparseable Compose file or an unreadable declared
+limit or replica count leaves no shape or kept quota need. Ordinary jobs
+keep the Compose fallback described above.
+
 `shape.hosted_team_shape` takes the largest vCPU, memory and storage totals
 independently across these intervals. Add each interval's operator requests
 times their replicas, including sidecars, caches, fixtures and evidence still
@@ -1397,7 +1403,9 @@ Eleven seats and a hub at 2 vCPUs and 4,096 MiB each need 24 vCPUs and
 and 51,200 MiB before host reserve.
 
 `sized_for` tries an extra 2,048 MiB once, then retries without that reserve.
-A named CPU type sets a floor. An unsupported base family, an oversized
+A named CPU type sets a floor. If any effective verifier pass omits CPU or
+memory, the configured type also serves as a floor when no type was named.
+Declared limits can still raise the size. An unsupported base family, an oversized
 request or a GPU request yields no hosted shape. For task declarations,
 count the task environment and the effective verifier of each pass. A step
 can override a root GPU verifier with a CPU environment. An explicit GPU

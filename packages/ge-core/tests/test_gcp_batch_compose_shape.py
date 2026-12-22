@@ -338,10 +338,10 @@ async def test_the_compose_is_parsed_off_the_event_loop(tmp_path, monkeypatch):
 
     real, threads = gcp_batch_runner._with_compose, []
 
-    def spy(task, files):
+    def spy(task, files, *, strict):
         """The real count, noting the thread it ran on."""
         threads.append(threading.get_ident())
-        return real(task, files)
+        return real(task, files, strict=strict)
 
     monkeypatch.setattr(gcp_batch_runner, "_with_compose", spy)
     await _launched(tmp_path, monkeypatch, TAU, files={COMPOSE: TAU_COMPOSE})

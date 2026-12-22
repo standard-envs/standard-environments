@@ -389,3 +389,69 @@ def test_gpu_demand_tracks_effective_verifier_passes(
             _shape(toml=task)
     else:
         assert _shape(toml=task).machine_type == "e2-standard-32"
+
+
+@pytest.mark.parametrize(
+    "compose",
+    [
+        FileNotFoundError("missing layer"),
+        ValueError("corrupt layer"),
+        b"services: [",
+        b"services: {main: {}, db: {cpus: bad}}",
+        b"services: {main: {}, db: {mem_limit: bad}}",
+        b"services: {main: {}, db: {scale: 0}}",
+        b"services: {main: {}, db: {cpus: 1.0e+308, scale: 3}}",
+    ],
+    ids=["missing-blob", "corruption", "yaml", "cpu", "memory", "replicas", "overflow"],
+)
+async def test_hosted_compose_failure_leaves_no_partial_need(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, compose: Exception | bytes
+) -> None:
+    """Unreadable Compose input cannot leave a task-only need in quota preflight."""
+    path = "environment/docker-compose.yaml"
+
+    async def read(_store: Any, _digest: str, patterns: list[str]) -> dict[str, bytes]:
+        """A task that can be read on its own even if its Compose layer fails."""
+        files = {"task.toml": TASK}
+        if path in patterns:
+            if isinstance(compose, Exception):
+                raise compose
+            files[path] = compose
+        return files
+
+    monkeypatch.setattr("ge_core.adapters.gcp_batch_runner.read_bundle_files", read)
+    h = Harness(tmp_path)
+    spec = _attempt(h, _contract())
+    assert await h.runner.launch_need(spec) is None
+    with pytest.raises(GcpBatchRefused):
+        await h.runner._submit_shape(spec, [DIGEST], {}, spec.environment_kwargs)
+
+
+@pytest.mark.parametrize(
+    "limits",
+    [
+        b"cpus = 1\n",
+        b"memory_mb = 2048\n",
+        b"",
+        b"cpus = 1\n[[steps]]\nname='two'\n"
+        b"[steps.verifier.environment]\nmemory_mb=2048\n",
+    ],
+    ids=["cpu-only", "memory-only", "unlimited", "complementary-passes"],
+)
+def test_unsized_verifier_keeps_configured_host_in_quota(limits: bytes) -> None:
+    """Even complementary declarations leave one unbounded resource per pass."""
+    task = TASK + b"[[steps]]\nname='one'\n[steps.verifier.environment]\n" + limits
+    shape = _shape(toml=task, machine_type="n2-standard-64")
+    assert shape.machine_type == "n2-standard-64"
+    assert launched_on(shape.need, "e2-standard-4") is None
+    assert launched_on(shape.need, "n2d-standard-4") == "n2d-standard-64"
+
+
+def test_verifier_limits_still_size_above_and_below_the_base() -> None:
+    """A partial pass can raise demand and a fully sized one allows a smaller VM."""
+    partial = TASK.replace(b"cpus = 1\nmemory_mb = 2048", b"cpus = 80")
+    assert (
+        _shape(toml=partial, machine_type="n2-standard-64").machine_type
+        == "n2-standard-80"
+    )
+    assert _shape(machine_type="n2-standard-64").machine_type == "n2-standard-32"
