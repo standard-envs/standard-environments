@@ -21,6 +21,7 @@ from google_identity_support import (
     token,
     trust_google_key,
 )
+from pydantic import ValidationError
 
 from ge_api.services import google_callers
 from ge_api.services.google_callers import RefinementCaller, refinement_caller
@@ -94,6 +95,15 @@ async def test_a_token_without_an_email_is_refused() -> None:
 async def test_an_unset_deployment_has_no_such_route(unset: str) -> None:
     """A copy of the app with no refinement service answers 404 to a good token."""
     assert await refusal(f"Bearer {token()}", settings(**{unset: ""})) == 404
+
+
+def test_one_account_for_both_callers_is_refused() -> None:
+    """The service could then do only what a job may, so the app does not start."""
+    with pytest.raises(ValidationError) as refused:
+        settings(refinement_job_account=SERVICE)
+    told = str(refused.value)
+    assert "GE_API_REFINEMENT_SERVICE_ACCOUNT" in told
+    assert "GE_API_REFINEMENT_JOB_ACCOUNT" in told
 
 
 async def test_unreachable_google_keys_ask_for_a_retry(

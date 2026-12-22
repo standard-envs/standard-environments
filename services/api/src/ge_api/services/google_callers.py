@@ -18,9 +18,8 @@ from google.oauth2 import id_token
 from ge_api.services.signed_tokens import bearer
 from ge_api.settings import ApiSettings
 
-#: Threads for these checks alone, so waiting for Google holds up no other work; four,
-#: like the credential checks in `routers/settings.py` (`_VALIDATION_PROCESS_SLOTS`).
-_CHECKS = ThreadPoolExecutor(max_workers=4, thread_name_prefix="google-identity")
+#: Threads for these checks alone, so waiting for Google holds up no other work.
+_CHECKS = ThreadPoolExecutor(thread_name_prefix="google-identity")
 #: As long as the app waits for its sign-in provider's keys (`oidc_identity.py`).
 _KEYS_TIMEOUT_SECONDS = 5.0
 
