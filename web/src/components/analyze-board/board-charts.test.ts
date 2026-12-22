@@ -385,7 +385,7 @@ it("draws no dot and no Cost per 0.1 reward for a run group left out of the cost
 });
 
 it("gives no count beside Cost per 0.1 reward on a board stored before points, which says nothing on coverage", () => {
-  const v = patched({ frontier: stored.frontier.map(({ points: _, ...r }) => (r.config === "c1" ? { ...r, cost: null, cost_per_tenth: null } : r)) });
+  const v = patched({ frontier: stored.frontier.map((r) => ({ ...r, points: undefined, ...(r.config === "c1" ? { cost: null, cost_per_tenth: null } : {}) })) });
   const tenth = CARDS.find((c) => c.id === "c-tenth")!.upright!(v, { scope: "all", metric: "", tau: "0.5" }, wide);
   expect(tenth.missing).toEqual(["c1"]);
   expect(tenth.thin).toEqual({});
@@ -411,7 +411,7 @@ it("says the run groups share too few tasks when none is ranked for that, and dr
 });
 
 it("draws a board stored before its points on each run group's own means, until its rebuild", () => {
-  const before = stored.frontier.map(({ points: _, ...r }) => (r.config === "c1" ? { ...r, cost: null } : r));
+  const before = stored.frontier.map((r) => ({ ...r, points: undefined, ...(r.config === "c1" ? { cost: null } : {}) }));
   const v = patched({ frontier: before, configs: stored.configs.map((c) => (c.key === "reward" ? { ...c, n: 5 } : c)) }), built = frontierOf(v, "c-frontier");
   const series = built.opt.series as { type: string; id?: string; data: unknown[] }[];
   expect(series.find((s) => s.id === "c0")!.data).toEqual([expect.objectContaining({ value: [0.25, 0.6] })]);
