@@ -19,7 +19,8 @@ export function runDestination(run: Run, viewerUserId: string): RunDestination |
   if (own && isActiveRunStatus(run.status) && run.taskId !== null) {
     return { jobId: run.jobId, taskId: run.taskId };
   }
-  const trialId = run.trialIds[0];
+  // A regraded import leaves `trialIds` empty, and its own record still names its trial.
+  const trialId = run.trialIds[0] ?? run.imported?.trialId;
   if (trialId !== undefined) return `/trials/${trialId}`;
   if (own && run.taskId !== null) {
     return { jobId: run.jobId, taskId: run.taskId };

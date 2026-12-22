@@ -30275,6 +30275,16 @@
             ],
             "title": "Finished At"
           },
+          "imported": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ImportedRunRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "model": {
             "anyOf": [
               {

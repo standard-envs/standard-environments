@@ -3,7 +3,7 @@ import { z } from "zod";
 import type { ZeroRunRow } from "@/lib/zero-run-types";
 import { passAtK } from "./analysis-stats";
 import {
-  configurationTotalKey, runFromZeroRow, type ConfigurationTotal, type Run,
+  configurationTotalKey, importedComparison, runFromZeroRow, type ConfigurationTotal, type Run,
 } from "./runs-client";
 
 /** One stored trial outcome's published body, as the family's totals read it. */
@@ -93,8 +93,14 @@ function visibleRun(stored: ZeroRunRow, collected: Map<string, Collected>): Run 
   return { ...run, trialRewards: rewards };
 }
 
+/** The digest an outcome totals under: a hosted run's configuration, or the comparison its listed import counts under. */
+function totalDigest(trialId: string, outcome: Outcome, run: Run | undefined): string | null {
+  if (outcome.eligible) return outcome.configuration;
+  return run?.trialIds.includes(trialId) ? importedComparison(run) : null;
+}
+
 /** A family's graded rows as runs, with the totals and grade counts its whole history folds to.
- *  It matches `run_totals._configuration_totals` for the rows it gets; purged runs are not published. */
+ *  It matches `run_totals.task_run_totals` for the rows it gets; purged runs are not published. */
 export function familyTotals(rows: readonly ZeroRunRow[]): FamilyRuns {
   const runs: Run[] = [];
   const tallies = new Map<string, Tally>();
@@ -103,12 +109,14 @@ export function familyTotals(rows: readonly ZeroRunRow[]): FamilyRuns {
     // A family's ungraded rows still tally, but only a listed row is parsed as a page reads it.
     const taskId = (stored.row as { task_id?: unknown } | null)?.task_id;
     const collected = outcomesOf(stored);
-    if (stored.graded) runs.push(visibleRun(stored, collected));
+    const run = stored.graded ? visibleRun(stored, collected) : undefined;
+    if (run) runs.push(run);
     for (const [trialId, { body: outcome, grades }] of collected) {
       if (grades.size > 1) gradeCounts[trialId] = grades.size;
-      if (!outcome.eligible || !outcome.configuration || typeof taskId !== "string") continue;
-      const key = configurationTotalKey(taskId, outcome.configuration);
-      const tally = tallies.get(key) ?? { taskId, digest: outcome.configuration, trials: 0, graded: 0, successes: 0, bestReward: null, bestTrialId: null };
+      const digest = totalDigest(trialId, outcome, run);
+      if (!digest || typeof taskId !== "string") continue;
+      const key = configurationTotalKey(taskId, digest);
+      const tally = tallies.get(key) ?? { taskId, digest, trials: 0, graded: 0, successes: 0, bestReward: null, bestTrialId: null };
       tally.trials += 1;
       if (outcome.graded) tally.graded += 1;
       if (outcome.solved === true) tally.successes += 1;

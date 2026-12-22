@@ -30,7 +30,7 @@ import { RepoBenchmarkPanel, repoImportKeys } from "@/components/repo-imports";
 import { ForkDialog } from "@/components/fork-dialog";
 import { ForkUpdateDialog, UpdateAllLoader } from "@/components/fork-update";
 import { benchmarkColumn, capabilityColumn, domainColumn, isSelectable, TaskRowActions, TaskSetTable } from "@/components/task-set-table";
-import { GradedRunsToggle, useGradedRunExpansion } from "@/components/task-graded-runs";
+import { GradedRunsToggle, opensGradedRuns, useGradedRunExpansion } from "@/components/task-graded-runs";
 import { useRowDrag } from "@/components/use-row-drag";
 import { PageSizeSelect } from "@/components/page-size-select";
 import { Button } from "@/components/ui/button";
@@ -830,9 +830,9 @@ function MemberTable({
     byId,
   });
   const gradedTaskIds = pageRows
-    .filter(/** Keep visible rows that have at least one graded trial. */ (row) => (row.gradedTrialCount ?? 0) > 0)
+    .filter(/** Keep visible rows with graded runs to open. */ (row) => opensGradedRuns(row.gradedTrialCount, row.runCount))
     .map(/** Extract task id for graded-run expansion tracking. */ (row) => row.task.id);
-  const graded = useGradedRunExpansion(devUserId, gradedTaskIds, visibleTaskIds, active, true);
+  const graded = useGradedRunExpansion(devUserId, gradedTaskIds, visibleTaskIds, active);
   const people = usePersonNames(visibleTaskIds.flatMap((id) => byId.get(id)?.task.org ?? []));
 
   // Every move (arrow, drag or menu) lands here: the page follows the row and the move is announced.

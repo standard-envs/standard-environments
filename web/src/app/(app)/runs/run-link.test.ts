@@ -55,6 +55,13 @@ describe("runDestination", () => {
     expect(runDestination(run(), VIEWER)).toBe(`/trials/${TRIAL_ID}`);
   });
 
+  it("opens a regraded import's own trial, which its run no longer lists", () => {
+    const imported = {
+      trialId: TRIAL_ID, sourceTrialId: null, label: null, executed: null, earned: 3, available: 5, usageUsd: null, unpriced: null, comparison: null,
+    };
+    expect(runDestination(run({ trialIds: [], imported }), VIEWER)).toBe(`/trials/${TRIAL_ID}`);
+  });
+
   /**
    * A stranger's row only reaches this client when the server's predicate
    * served it, which is when the task is public. Given such a row, the

@@ -1,4 +1,4 @@
-import { act, createEvent, fireEvent, screen, waitFor } from "@testing-library/react";
+import { createEvent, fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
@@ -7,7 +7,6 @@ import { TEST_TAXONOMY } from "@/data/custom-benchmarks.test-support";
 import * as repoSourcesApi from "@/data/repo-sources-client";
 import * as runsApi from "@/data/runs-client";
 import * as identityStore from "@/lib/identity-store";
-import { markReady, streamSubjects } from "@/lib/live-events.test-support";
 
 import { BENCHMARK_ID, member, renderDetail, rowNames, serve } from "./custom-benchmark-detail.test-support";
 
@@ -106,7 +105,6 @@ it("drops above a row on its top half", async () => {
 it("lands a drop on an expansion row after its parent", async () => {
   const first = { ...member(1), runCount: 1, gradedTrialCount: 1 };
   serve([first, member(2), member(3)]);
-  vi.spyOn(runsApi, "fetchImportedAttempts").mockResolvedValue([]);
   vi.spyOn(runsApi, "fetchTaskRunBatch").mockResolvedValue(new Map([[first.task.id, {
     items: [], configurations: [], gradeCounts: {}, scoresUpdating: false, scoresStale: false,
     hasMore: false, limit: 20, offset: 0,
@@ -115,8 +113,6 @@ it("lands a drop on an expansion row after its parent", async () => {
 
   renderDetail();
   await user.click(await screen.findByRole("button", { name: "1 graded trial" }));
-  await waitFor(() => expect(streamSubjects()).toContain("scores"));
-  act(() => markReady());
   const expansion = (await screen.findByText("No graded runs.")).closest("tr");
   if (!expansion) throw new Error("no expansion row");
   drag("dragStart", grip("task-3-fork"));

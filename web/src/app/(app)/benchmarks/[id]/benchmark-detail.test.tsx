@@ -117,7 +117,7 @@ import {
   selectionButton,
   task,
 } from "./benchmark-detail.test-support";
-import { emitChange, installFakeEventSource, LiveQueryProvider, markReady } from "@/lib/live-events.test-support";
+import { emitChange, installFakeEventSource, LiveQueryProvider } from "@/lib/live-events.test-support";
 import { revealInApp } from "@/lib/docs-reveal.test-support";
 import { useZeroCanonicalMemberPage, useZeroRunsByFamily } from "@/lib/zero-reads";
 
@@ -1333,27 +1333,33 @@ describe("BenchmarkDetail", () => {
     await waitFor(() => expect(within(screen.getAllByRole("table", { name: "Graded runs" })[0]).getAllByRole("row")).toHaveLength(3));
   });
 
-  it("batches visible counted-page trial counts independently of job counts", async () => {
+  it("opens every counted-page task with a run, graded trial or not", async () => {
     const tasks = [task(1), task(2), task(3)];
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
       items: tasks.map((item, index) => ({ ...item, memberCounts: {
-        runCount: index === 0 ? 0 : 7, gradedTrialCount: index === 0 ? 5 : 0,
+        runCount: index === 1 ? 7 : 0, gradedTrialCount: index === 0 ? 5 : 0,
       } })), total: 3, limit: 50, offset: 0,
     });
     const names = vi.spyOn(datasetApi, "fetchBenchmarkTaskNames");
     const batch = vi.spyOn(runsApi, "fetchTaskRunBatch").mockResolvedValue(new Map([[tasks[0].id, {
       items: [run({ taskId: tasks[0].id })], ...NO_RUN_TOTALS, hasMore: false, limit: 20, offset: 0,
+    }], [tasks[1].id, {
+      items: [run({ taskId: tasks[1].id, jobId: "3990fc52-2a51-4a02-9a8a-000000000002", reward: null, imported: { trialId: "55555555-5555-4555-8555-000000000002", sourceTrialId: null, label: "partial", executed: null,
+        earned: null, available: null, usageUsd: null, unpriced: null, comparison: null } })],
+      ...NO_RUN_TOTALS, hasMore: false, limit: 20, offset: 0,
     }]]));
     const user = userEvent.setup();
     renderDetail(APEX_AGENTS_ID);
     expect(await screen.findByRole("button", { name: "5 graded trials" })).toBeInTheDocument();
+    // Task 2 holds runs and no graded trial, as an unfinished import does; task 3 holds nothing.
     expect(screen.getAllByLabelText("0 graded trials")).toHaveLength(2);
-    expect(screen.getAllByRole("button", { name: "0 graded trials" })).toHaveLength(2);
+    expect(screen.getAllByRole("button", { name: "0 graded trials" })).toHaveLength(1);
     await user.click(screen.getByRole("button", { name: "Show all graded runs" }));
     await waitFor(() => expect(batch).toHaveBeenCalledTimes(1));
-    expect(batch).toHaveBeenCalledWith([tasks[0].id], 20, expect.anything(), 0);
-    expect(screen.getAllByRole("table", { name: "Graded runs" })).toHaveLength(1);
+    expect(batch).toHaveBeenCalledWith([tasks[0].id, tasks[1].id], 20, expect.anything(), 0);
+    expect(await screen.findAllByRole("table", { name: "Graded runs" })).toHaveLength(2);
+    expect(within(screen.getByRole("region", { name: `Graded runs for task ${tasks[1].id}` })).getByText("partial")).toBeInTheDocument();
     expect(screen.getByRole("columnheader", { name: "Graded trials" })).toBeInTheDocument();
     expect(names).not.toHaveBeenCalled();
   });
@@ -1364,8 +1370,7 @@ describe("BenchmarkDetail", () => {
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
       items: [{ ...item, memberCounts: { runCount: 1, gradedTrialCount: 0 } }], total: 1, limit: 50, offset: 0,
     });
-    const history = vi.spyOn(runsApi, "fetchImportedAttempts").mockResolvedValue([]);
-    const attempt = run({ taskId: item.id, imported: { version: null }, reward: null, costUsd: null });
+    const attempt = run({ taskId: item.id, imported: { trialId: "55555555-5555-4555-8555-000000000002", sourceTrialId: null, label: "ungraded", executed: null, earned: null, available: null, usageUsd: null, unpriced: null, comparison: null }, reward: null, costUsd: null });
     vi.spyOn(runsApi, "fetchTaskRunBatch").mockResolvedValue(new Map([[item.id, {
       items: [attempt], ...NO_RUN_TOTALS, hasMore: false, limit: 20, offset: 0,
     }]]));
@@ -1373,8 +1378,6 @@ describe("BenchmarkDetail", () => {
     await userEvent.setup().click(await screen.findByRole("button", { name: "0 graded trials" }));
     const table = await screen.findByRole("table", { name: "Graded runs" });
     expect(within(table).getByText("Version unknown")).toBeVisible();
-    await act(async () => { markReady(); });
-    expect(history).not.toHaveBeenCalled();
   });
 
   it("reads graded counts on a late canonical page without a membership walk", async () => {

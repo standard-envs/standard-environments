@@ -213,7 +213,8 @@ publish build finishes (2026-12-01, STA-135).
 The Benchmarks and Custom benchmarks guides explain the leaderboard's Columns control and
 its unsaved visibility choices; the Benchmarks guide also describes compact judge and contributor cells.
 The Custom benchmarks and repository guides describe imported grades in
-the usual trial count and direct owners to Runs for ungraded attempts.
+the usual trial count and say an owner's imports, ungraded ones too, sit in a
+task's graded runs and the Runs list.
 
 The Custom benchmarks guide's `custom-benchmarks-leaderboard-revisions` paragraph says which runs
 add an entry to a private benchmark's Benchmark revision menu for their launcher, the owner and

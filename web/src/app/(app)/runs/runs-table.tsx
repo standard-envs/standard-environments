@@ -1,7 +1,5 @@
 "use client";
 
-import { retainedCostLabel } from "@/lib/retained-metrics";
-
 import { RowLink } from "@/components/ui/row-link";
 import { useEffect, useRef, useState } from "react";
 
@@ -35,6 +33,7 @@ import { cn, formatViewerTimestamp } from "@/lib/utils";
 import { isOwnRun, runDestination, runLogsDestination, type RunDestination } from "./run-link";
 import { RunDestinationControl, useRunNavigation } from "./run-navigation";
 import { useIdentity } from "@/lib/identity";
+import { ImportedLabel, importedPoints, runCostLabel } from "@/components/imported-run";
 import { PreferenceOrReward } from "@/components/preference-or-reward";
 import { PreferenceVotesRow } from "@/components/preference-votes";
 import { soleTrialId } from "@/lib/human-preference";
@@ -461,7 +460,7 @@ function RunRow({
             ) : run.retryOfJobId ? (
               <Chip tone="accent">agent retry · {run.retryOfJobId}</Chip>
             ) : null}
-            {run.retryOfTrialId ? (
+            {run.retryOfTrialId && !run.imported ? (
               <RowLink
                 href={`/trials/${run.retryOfTrialId}`}
                 onClick={(event) => event.stopPropagation()}
@@ -513,12 +512,13 @@ function RunRow({
             : (
               <PreferenceOrReward preference={run.humanPreference} trialId={voteTrialId} reward={run.reward}
                 votes={{ shown: votesShown, onToggle: () => setVotesShown((shown) => !shown) }}>
-                {run.reward === null ? "not graded" : run.reward.toFixed(2)}
+                {run.imported ? importedPoints(run.imported) : run.reward === null ? "not graded" : run.reward.toFixed(2)}
               </PreferenceOrReward>
             )}
+          <ImportedLabel imported={run.imported} />
         </td>
         <td className="px-3.5 py-2.5 font-mono text-[11.5px] text-muted">
-          <span title={run.retainedMetrics?.pricing_basis ?? undefined}>{retainedCostLabel(run.costUsd, run.retainedMetrics, "—")}</span>
+          <span title={run.retainedMetrics?.pricing_basis ?? undefined}>{runCostLabel(run, "—")}</span>
         </td>
         <td className="px-3.5 py-2.5 font-mono text-[11px] text-faint">
           <time dateTime={run.submittedAt} suppressHydrationWarning>

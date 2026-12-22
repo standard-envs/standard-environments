@@ -1957,7 +1957,7 @@ it("keeps asking for every version on later pages", async () => {
   );
 });
 
-/** Custom batch expansion uses trial counts without substituting job counts. */
+/** An unknown count is no zero, and its runs still open. */
 it("opens a visible run from an unknown graded count without reporting zero", async () => {
   const item = { ...member(1), runCount: 1, gradedTrialCount: undefined };
   serve([item]);
@@ -1971,23 +1971,28 @@ it("opens a visible run from an unknown graded count without reporting zero", as
   expect(await screen.findByRole("table", { name: "Graded runs" })).toBeVisible();
 });
 
-it("batches custom trial counts independently of zero or unknown job counts", async () => {
+/** A run opens its task even with no graded trial or an unknown count; no run at all does not. */
+it("opens every custom task with a run, graded trial or not", async () => {
   const first = { ...member(1), runCount: 0, gradedTrialCount: 5 };
-  serve([first, { ...member(2), runCount: 7, gradedTrialCount: 0 }, { ...member(3), runCount: 7, gradedTrialCount: undefined }]);
+  serve([first, { ...member(2), runCount: 7, gradedTrialCount: 0 }, { ...member(3), runCount: 7, gradedTrialCount: undefined }, { ...member(4), runCount: 0, gradedTrialCount: 0 }]);
+  const unfinished: Run = { ...gradedRun(member(2).task.id), jobId: "3990fc52-2a51-4a02-9a8a-000000000002", reward: null, imported: { trialId: "55555555-5555-4555-8555-000000000002", sourceTrialId: null, label: "partial", executed: null,
+        earned: null, available: null, usageUsd: null, unpriced: null, comparison: null } };
+  const page = (item: Run) => ({ items: [item], ...NO_RUN_TOTALS, hasMore: false, limit: 20, offset: 0 });
   const batch = vi.spyOn(runsApi, "fetchTaskRunBatch").mockResolvedValue(
-    new Map([[first.task.id, { items: [gradedRun(first.task.id)], ...NO_RUN_TOTALS, hasMore: false, limit: 20, offset: 0 }]]),
+    new Map([[first.task.id, page(gradedRun(first.task.id))], [member(2).task.id, page(unfinished)]]),
   );
   const user = userEvent.setup();
   renderDetail();
   expect(await screen.findByRole("button", { name: "5 graded trials" })).toBeInTheDocument();
-  expect(screen.getByLabelText("0 graded trials")).toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "History" })).toBeNull();
-  expect(screen.getByRole("button", { name: "0 graded trials" })).toHaveTextContent(/^0$/);
+  expect(screen.getAllByLabelText("0 graded trials")).toHaveLength(2);
+  expect(screen.getAllByRole("button", { name: "0 graded trials" })).toHaveLength(1);
+  expect(screen.queryByRole("button", { name: "History" })).not.toBeInTheDocument();
   await user.click(screen.getByRole("button", { name: "Show all graded runs" }));
-  await waitFor(() => expect(batch).toHaveBeenCalledWith([first.task.id], 20, expect.anything(), 0));
-  expect(screen.getAllByRole("table", { name: "Graded runs" })).toHaveLength(1);
+  await waitFor(() => expect(batch).toHaveBeenCalledWith([first.task.id, member(2).task.id, member(3).task.id], 20, expect.anything(), 0));
+  expect(await screen.findAllByRole("table", { name: "Graded runs" })).toHaveLength(2);
+  expect(within(screen.getByRole("region", { name: `Graded runs for task ${member(2).task.id}` })).getByText("partial")).toBeInTheDocument();
   expect(screen.getAllByRole("columnheader", { name: "Graded trials" })).toHaveLength(1);
-  expect(screen.getAllByRole("columnheader", { name: "Trials" })).toHaveLength(1);
+  expect(screen.getAllByRole("columnheader", { name: "Trials" })).toHaveLength(2);
 });
 
 it("shows every graded task's runs from one read", async () => {

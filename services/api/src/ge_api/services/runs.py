@@ -1321,6 +1321,8 @@ async def read_trial_summaries(
     # run evidence without private cross-module dependencies or a broader refactor.
     if not trial_ids:
         return {}
+    # An alias: the visibility rules below query `job_submissions` themselves.
+    job = sa.orm.aliased(JobSubmission)
     rows = await session.execute(
         sa.select(
             Trial.trial_id,
@@ -1339,7 +1341,13 @@ async def read_trial_summaries(
             Trial.evaluation_config["reasoning_effort"].astext.label(
                 "configured_effort"
             ),
-        ).where(
+            Trial.evaluation_config_digest,
+            job.imported_history,
+            job.retry_of_trial_id,
+            job.status,
+        )
+        .join(job, job.job_id == Trial.job_id)
+        .where(
             Trial.trial_id == sa.any_(sa.literal(list(trial_ids), sa.ARRAY(sa.Uuid))),
             Trial.job_id.in_(
                 sa.select(JobSubmission.job_id).where(
@@ -1375,6 +1383,9 @@ async def read_trial_summaries(
             n_output_tokens=row.n_output_tokens,
             cost_usd=row.cost_usd,
             retained_metrics=metrics,
+            imported=imported_run_read(
+                row, row.trial_id, row.model_name, row.evaluation_config_digest
+            ),
         )
     return summaries
 
