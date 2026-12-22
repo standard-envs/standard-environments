@@ -93,6 +93,11 @@ def upgrade() -> None:
         sa.CheckConstraint(
             "estimated_cost_usd >= 0", name="estimated_cost_usd_nonnegative"
         ),
+        sa.CheckConstraint(
+            "estimated_cost_usd NOT IN "
+            "('NaN'::float8, 'Infinity'::float8, '-Infinity'::float8)",
+            name="estimated_cost_usd_finite",
+        ),
     )
     op.create_index(
         "ix_trace_sessions_trace_group_id",

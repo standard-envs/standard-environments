@@ -940,3 +940,19 @@ def test_a_step_id_past_its_column_is_invalid() -> None:
     assert _batch(1, last).steps[0]["step_id"] == last
     with pytest.raises(ValidationError):
         _batch(1, last, last + 1)
+
+
+def test_every_float_of_the_live_tables_must_be_finite() -> None:
+    """Postgres sorts NaN above every number, so `>= 0` alone would store it."""
+    unguarded = [
+        f"{table.name}.{column.name}"
+        for table in (TraceRun.__table__, TraceSession.__table__)
+        for column in table.columns
+        if isinstance(column.type, sa.Numeric)
+        and not any(
+            f"{column.name} NOT IN ('NaN'" in str(check.sqltext)
+            for check in table.constraints
+            if isinstance(check, sa.CheckConstraint)
+        )
+    ]
+    assert unguarded == []

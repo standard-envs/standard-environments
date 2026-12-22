@@ -344,6 +344,9 @@ async def notify_trace_run(
 ) -> None:
     """Queue `trace_run:<id>` for pages and `trace_session:<id>` for open streams; pass
     *workflow_id* when the run starts or ends, so the workflow's runs list re-reads."""
+    # Review (PR 4293), shown invalid: "add `trace_session` to `LIVE_KINDS`". Those are
+    # the subjects a browser asks `/live` for, and none asks for this one: the session
+    # stream (PR 4299) listens on the server and checks access to the workflow itself.
     subjects = [f"trace_run:{run_id}", *(f"trace_session:{i}" for i in session_ids)]
     changed = sa.func.unnest(text_array(subjects)).column_valued("subject")
     await session.execute(sa.select(sa.func.pg_notify(LIVE_CHANNEL, changed)))
