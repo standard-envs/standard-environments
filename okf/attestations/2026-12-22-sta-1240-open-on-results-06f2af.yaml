@@ -103,3 +103,24 @@
   status: pass
   method: "Read the paragraph's sentences on what openOnResults keeps for the visit, on a cached list and on deciding again against listStands and the opening block in leaderboard-group-bar.tsx, on 05d515db4. The rest of the note was not read."
   details: "STA-1240: a visit whose first list names no group stays on the first group when results land elsewhere later."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/STA-1240"
+  at: "2026-12-22T12:17:15.548827Z"
+  kind: reread
+  status: pass
+  method: "On 13045867a, read the opening-group paragraph against first_ranked_group, _live_opening_group and benchmark_opening_group in stored_leaderboard.py, the opening state, the delete and the opening block in leaderboard-group-bar.tsx, and the judge lines of _checked_group and _checked_dataset in analyze_stats.py. The rest of the note was not read."
+  details: "STA-1240 review round 1: the visit keeps the opened group's id until the group leaves the list; why the judge pairing is left out of the answer."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/STA-1240"
+  at: "2026-12-22T12:17:19.020123Z"
+  kind: reread
+  status: pass
+  method: "On 13045867a, read the handoff passage on no chosen group against openedGroup, effectiveGroupId, mismatch and unavailable in task-qa-analyze.ts. Other sections were not read."
+  details: "STA-1240 review round 1: a chosen, then cleared group is accepted when it is the first saved one; a link to the rule for which group Analyze opens."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/STA-1240"
+  at: "2026-12-22T12:17:21.926342Z"
+  kind: reread
+  status: pass
+  method: "On 13045867a, read the two opens_group_id sentences against read_dataset_groups_to_open in dataset_groups.py and _live_opening_group and dataset_opening_group in stored_leaderboard.py. The rest of the paragraph and note were not read."
+  details: "STA-1240 review round 1: with one group listed the answer is null and no board is read."
