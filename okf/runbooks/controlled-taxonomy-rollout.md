@@ -443,6 +443,12 @@ uv run ge-ingest controlled-taxonomy-backfill \
   --as-user dev-admin
 ```
 
+A new registry term leaves the tasks already labelled as they are. To offer it to the
+tasks it was added for, name them all in one command, one `--task-id` each, with
+`--max-tasks` and `--batch-size` both at least the number of tasks, or the command
+refuses to start. Keep the default `--budget-mode provider`: `application` refuses
+`--task-id`.
+
 ## Forks
 
 Forks and contributed drafts are outside this rollout: they have no canonical dataset

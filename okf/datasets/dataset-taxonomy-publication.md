@@ -189,14 +189,20 @@ leaderboard read, so `catalogViews` (`benchmarks/[id]/catalog-views.ts`) leaves 
 ## Controlled benchmark taxonomy
 
 Version `v1` separates subject matter, evaluated capability, and interaction
-environment. The registry contains 12 domains, 16 capabilities, and nine
+environment. The registry contains 13 domains, 16 capabilities, and nine
 environments with stable keys, definitions, display order, selection caps, and
 required primary assignments for domain and capability.
-The registry also defines each axis's meaning. Classifier v2 supplies those
+The registry also defines each axis's meaning. The classifier supplies those
 definitions to every Jev question and structured fallback: domain follows the
 substantive subject, capability follows the evaluated behavior, and environment
 follows the interface and external state. Incidental tool use, arithmetic and
 answer formatting do not replace the subject.
+
+The thirteenth domain, `robotics`, joined `v1` on 2026-12-22 (STA-1079,
+`okf/adrs/adr-0084-robotics-domain.md`): robot manipulation, locomotion, navigation, control and
+embodied agents, real or simulated, while designing the machine itself stays `engineering`. Tasks
+labelled before it keep their labels until they are published again or corrected by name
+(`okf/runbooks/controlled-taxonomy-rollout.md`).
 
 A user's custom benchmark takes its labels from `BENCHMARK_TAXONOMY_REGISTRY`:
 `TAXONOMY_REGISTRY` plus the benchmark-only domain `multiple`, with a capability cap of all 16
@@ -265,7 +271,8 @@ forces the fallback. The dataset worker can raise the primary bar with
 `taxonomy_primary_confidence_bar` (hidden, never below 0.75).
 The 2026-09-29 confidence change kept reports written under 0.90 valid without
 changing the classifier version. The 2026-10-01 axis-instruction change advances
-the classifier to v2, so earlier classifier decisions are not reused.
+the classifier to v2, and the robotics domain on 2026-12-22 to v3, so earlier
+classifier decisions are not reused.
 The controlled backfill CLI uses the constant. When both
 routes leave a task unresolved on confidence, publication proceeds on a best
 guess: the response whose weakest primary is strongest supplies every primary

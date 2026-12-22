@@ -84,6 +84,7 @@ import finishes saves nothing but still counts toward the storage limits.
 Both benchmark guides describe Download training data. The public guide requires write access. The custom guide limits the action to owners of editable benchmarks. Both cover task scope, reuse rights, exclusions, SFT and DPO records, review and local downloads.
 
 The Custom benchmarks guide explains how Community search and filters narrow published cards.
+Its Labels section says when to pick Robotics & Embodied AI and when Engineering (STA-1079).
 The Benchmarks guide describes the stale-score notice and its precedence over the updating notice.
 The Analyze guide covers model group editing in Metrics and custom SE Analyze, including
 dataset audiences, exact model selection and the Standard results shown when model statistics are unavailable.
