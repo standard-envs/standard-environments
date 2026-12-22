@@ -256,10 +256,16 @@ async def test_all_five_clis_and_subagent_write_valid_atif_and_run_json_last(
     real_open = LocalNamedObjectStore.open_write
     real_write_v = LocalNamedObjectStore.write_versioned
 
-    def track_open(self: Any, name: str, *, content_type: str = "text/plain") -> Any:
+    def track_open(
+        self: Any,
+        name: str,
+        *,
+        content_type: str = "text/plain",
+        atomic: bool = False,
+    ) -> Any:
         """Record streamed ATIF writes."""
         written.append(name)
-        return real_open(self, name, content_type=content_type)
+        return real_open(self, name, content_type=content_type, atomic=atomic)
 
     async def track_versioned(
         self: Any, name: str, data: bytes, expected: str | None
@@ -594,6 +600,24 @@ async def test_storage_error_propagates_and_aborts_open_writer(
 
     assert await world.names(f"{PREFIX}atif/") == []
     assert not await world.store.exists(f"{PREFIX}run.json")
+
+
+async def test_first_batch_step_failure_aborts_writer_and_leaves_no_partial_file(
+    world: World,
+) -> None:
+    """If step 2 of batch 1 fails after opening the writer, abort leaves no file."""
+    good = await world.session("good", [_step(1, source="user")])
+    await world.session("bad-b1", [_step(1, source="user"), _step(3, source="agent")])
+
+    await world.save()
+
+    atif_dir = world.core.data_dir / "workflow-traces" / f"{PREFIX}atif/claudeprojects"
+    assert [p.name for p in atif_dir.iterdir()] == ["good.json"]
+    summary = await world.summary()
+    assert [w["session"] for w in summary["without_atif"]] == ["bad-b1"]
+    assert [one["id"] for seat in summary["seats"] for one in seat["sessions"]] == [
+        good.cli_session_id
+    ]
 
 
 async def test_unlisted_cli_unsafe_session_id_and_session_level_metrics(

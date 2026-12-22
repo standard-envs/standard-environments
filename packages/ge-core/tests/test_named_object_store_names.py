@@ -439,14 +439,27 @@ async def test_local_open_write_is_atomic_and_versioned_writes_guard_races(
 
     with (
         pytest.raises(RuntimeError, match="boom"),
-        store.open_write("runs/a.json", content_type="application/json") as out,
+        store.open_write(
+            "runs/a.json", content_type="application/json", atomic=True
+        ) as out,
     ):
         out.write('{"partial":')
         raise RuntimeError("boom")
     assert [name async for name in store.names("runs/")] == []
     assert list((tmp_path / "runs").iterdir()) == []
 
-    with store.open_write("runs/a.json", content_type="application/json") as out:
+    # Default `atomic=False` keeps partial output for `plugin_exec` trace retention.
+    with (
+        pytest.raises(RuntimeError, match="cut"),
+        store.open_write("runs/partial.txt") as out,
+    ):
+        out.write("kept")
+        raise RuntimeError("cut")
+    assert await store.read("runs/partial.txt") == b"kept"
+
+    with store.open_write(
+        "runs/a.json", content_type="application/json", atomic=True
+    ) as out:
         out.write('{"ok":true}')
     assert await store.read("runs/a.json") == b'{"ok":true}'
 
@@ -506,6 +519,14 @@ async def test_gcs_open_write_abort_terminates_and_versioned_checks_generation()
             events.append("text_close")
             self.buffer.close()
 
+        def __enter__(self) -> FakeText:
+            """Enter context manager as `TextIOWrapper` does."""
+            return self
+
+        def __exit__(self, *_a: Any) -> None:
+            """Match `io.IOBase.__exit__`, which always calls `close()`."""
+            self.close()
+
     held: dict[str, tuple[bytes, int]] = {}
     opened_content_types: list[str] = []
 
@@ -562,12 +583,21 @@ async def test_gcs_open_write_abort_terminates_and_versioned_checks_generation()
 
     with (
         pytest.raises(RuntimeError, match="abort"),
-        store.open_write("run/s.json", content_type="application/json") as out,
+        store.open_write(
+            "run/s.json", content_type="application/json", atomic=True
+        ) as out,
     ):
         out.write("{")
         raise RuntimeError("abort")
     assert opened_content_types == ["application/json"]
     assert events == ["write", "detach", "terminate"]
+
+    # Default `atomic=False` returns the raw text writer without abort-on-error.
+    events.clear()
+    with pytest.raises(RuntimeError, match="cut"), store.open_write("run/p.txt") as out:
+        out.write("x")
+        raise RuntimeError("cut")
+    assert events == ["write", "text_close", "close"]
 
     assert await store.read_versioned("run/run.json") is None
     assert await store.write_versioned("run/run.json", b"v1", None) is True

@@ -184,44 +184,52 @@ def _write_batch_steps(
     agent_version: str,
 ) -> IO[str] | None:
     """Validate and stream one batch's steps into *writer*, opening it on step 1."""
-    for raw_step in batch.steps:
-        step = _validate_step(raw_step, totals.steps + 1)
-        if writer is None:
-            agent = Agent(
-                name=session.cli,
-                version=agent_version,
-                model_name=session.model_name or batch.model_name,
-            )
-            # Validate the envelope against `Trajectory` before emitting the header.
-            Trajectory(
-                schema_version=ATIF_SCHEMA_VERSION,
-                session_id=session.cli_session_id,
-                agent=agent,
-                steps=[step],
-            )
-            writer = store.open_write(target, content_type="application/json")
-            agent_json = json.dumps(
-                agent.model_dump(exclude_none=True, mode="json"),
+    opened = writer is None
+    try:
+        for raw_step in batch.steps:
+            step = _validate_step(raw_step, totals.steps + 1)
+            if writer is None:
+                agent = Agent(
+                    name=session.cli,
+                    version=agent_version,
+                    model_name=session.model_name or batch.model_name,
+                )
+                # Validate the envelope against `Trajectory` before emitting the header.
+                Trajectory(
+                    schema_version=ATIF_SCHEMA_VERSION,
+                    session_id=session.cli_session_id,
+                    agent=agent,
+                    steps=[step],
+                )
+                writer = store.open_write(
+                    target, content_type="application/json", atomic=True
+                )
+                agent_json = json.dumps(
+                    agent.model_dump(exclude_none=True, mode="json"),
+                    ensure_ascii=False,
+                    separators=(",", ":"),
+                )
+                sid_json = json.dumps(session.cli_session_id, ensure_ascii=False)
+                header = (
+                    f'{{"schema_version":{json.dumps(ATIF_SCHEMA_VERSION)},'
+                    f'"session_id":{sid_json},'
+                    f'"agent":{agent_json},'
+                    f'"steps":['
+                )
+                _emit(writer, digest, header)
+            else:
+                _emit(writer, digest, ",")
+            step_json = json.dumps(
+                step.model_dump(exclude_none=True, mode="json"),
                 ensure_ascii=False,
                 separators=(",", ":"),
             )
-            sid_json = json.dumps(session.cli_session_id, ensure_ascii=False)
-            header = (
-                f'{{"schema_version":{json.dumps(ATIF_SCHEMA_VERSION)},'
-                f'"session_id":{sid_json},'
-                f'"agent":{agent_json},'
-                f'"steps":['
-            )
-            _emit(writer, digest, header)
-        else:
-            _emit(writer, digest, ",")
-        step_json = json.dumps(
-            step.model_dump(exclude_none=True, mode="json"),
-            ensure_ascii=False,
-            separators=(",", ":"),
-        )
-        _emit(writer, digest, step_json)
-        totals.add(step)
+            _emit(writer, digest, step_json)
+            totals.add(step)
+    except BaseException:
+        if opened and writer is not None:
+            _close_writer(writer, True)
+        raise
     return writer
 
 

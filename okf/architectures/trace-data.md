@@ -726,8 +726,9 @@ one batch at a time into `atif/<cli folder>/<session>.json` (validating each ste
 `harbor.models.trajectories.step.Step`, sequential `step_id`, and `tool_calls` references, plus
 the `Trajectory` envelope and `FinalMetrics`; subfolder names come from `pinned_clis.toml`
 `traces[0]` stripped of `.` and `/`, or the percent-encoded CLI name when unlisted, with no CLI
-names in code). Stream writes commit atomically on clean close and abort on error (temp+replace
-locally; `TextIOWrapper.detach()` + `BlobWriter.terminate()` on GCS). A session whose ATIF
+names in code). Stream writes (`open_write(..., atomic=True)`) commit atomically on clean
+close and abort on error (temp+replace locally; `TextIOWrapper.detach()` + `BlobWriter.terminate()`
+on GCS), leaving `atomic=False` unchanged for `plugin_exec`. A session whose ATIF
 cannot be built (no steps, missing or oversized batch, or validation error) aborts cleanly and is
 listed in `without_atif` while sibling sessions still save. `run.json` is written last via a
 version-checked write (`read_versioned`/`write_versioned`) with `workflow`, `workflow_id`,

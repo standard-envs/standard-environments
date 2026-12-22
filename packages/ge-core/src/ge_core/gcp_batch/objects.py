@@ -62,8 +62,10 @@ class CreateOnlyObjectStore(NamedObjectStore, Protocol):
 class WorkflowSaveStore(NamedObjectStore, Protocol):
     """A named store with streaming writes and version-checked replaces."""
 
-    def open_write(self, name: str, *, content_type: str = "text/plain") -> IO[str]:
-        """Stream UTF-8 text into *name*; clean close commits, error aborts."""
+    def open_write(
+        self, name: str, *, content_type: str = "text/plain", atomic: bool = False
+    ) -> IO[str]:
+        """Stream UTF-8 text into *name*; with *atomic*, error aborts the write."""
         ...
 
     async def read_versioned(self, name: str) -> tuple[bytes, str] | None:
@@ -259,9 +261,15 @@ class LocalNamedObjectStore:
             raise NamedObjectMissing(name)
         return path.open("rb")
 
-    def open_write(self, name: str, *, content_type: str = "text/plain") -> IO[str]:
-        """A text file at *name*, written as it streams and replaced on clean close."""
-        return cast(IO[str], _AtomicTextWriter(self._path(name)))
+    def open_write(
+        self, name: str, *, content_type: str = "text/plain", atomic: bool = False
+    ) -> IO[str]:
+        """A text file at *name*, written as it streams; *atomic* replaces on close."""
+        target = self._path(name)
+        if atomic:
+            return cast(IO[str], _AtomicTextWriter(target))
+        target.parent.mkdir(parents=True, exist_ok=True)
+        return target.open("w", encoding="utf-8")
 
     async def read_versioned(self, name: str) -> tuple[bytes, str] | None:
         """Return `(bytes, sha256)` for *name*, or None when absent."""
@@ -409,13 +417,14 @@ class GcsNamedObjectStore:
         reader: IO[bytes] = blob.open("rb")
         return reader
 
-    def open_write(self, name: str, *, content_type: str = "text/plain") -> IO[str]:
-        """A text writer uploading *name* in resumable chunks; closing commits, error
-        aborts."""
+    def open_write(
+        self, name: str, *, content_type: str = "text/plain", atomic: bool = False
+    ) -> IO[str]:
+        """Stream chunks into *name*; with *atomic*, an error aborts the upload."""
         inner: IO[str] = self._bucket.blob(name).open(
             "w", content_type=content_type, encoding="utf-8"
         )
-        return cast(IO[str], _AbortableTextWriter(inner))
+        return cast(IO[str], _AbortableTextWriter(inner)) if atomic else inner
 
     async def read_versioned(self, name: str) -> tuple[bytes, str] | None:
         """Return `(bytes, generation)` for *name*, or None when absent."""
