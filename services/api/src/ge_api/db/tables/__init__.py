@@ -406,6 +406,8 @@ from ge_api.db.tables.traces import (
     TraceGroup,
     TraceGroupStatus,
     TraceLane,
+    TraceRun,
+    TraceSession,
     TraceSource,
 )
 from ge_api.db.tables.trial_records import (
@@ -781,6 +783,8 @@ __all__ = [
     "TraceGroup",
     "TraceGroupStatus",
     "TraceLane",
+    "TraceRun",
+    "TraceSession",
     "TraceSource",
     "Trial",
     "TrialAnalysis",

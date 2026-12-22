@@ -12,7 +12,14 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import TraceFolder, TraceFolderShare, TraceGroup, TraceLane, User
+from ge_api.db.tables import (
+    TraceFolder,
+    TraceFolderShare,
+    TraceGroup,
+    TraceLane,
+    TraceRun,
+    User,
+)
 from ge_api.services.deleted_analysis_trees import remember_deleted_cas_roots
 from ge_api.services.live_changes import notify_trace_folder
 from ge_api.services.transcript_projection import run_read_in_projection_slot
@@ -76,6 +83,20 @@ async def readable_trace_folders(
             )
         )
     )
+
+
+async def readable_trace_runs(
+    session: AsyncSession, principal: Principal, run_ids: set[UUID]
+) -> set[UUID]:
+    """The live runs among *run_ids* whose workflow folder the caller may read."""
+    rows = await session.execute(
+        sa.select(TraceRun.run_id, TraceRun.workflow_id).where(
+            TraceRun.run_id.in_(run_ids)
+        )
+    )
+    workflows = {run_id: workflow_id for run_id, workflow_id in rows}
+    readable = await readable_trace_folders(session, principal, set(workflows.values()))
+    return {run for run, workflow in workflows.items() if workflow in readable}
 
 
 async def read_trace_folder(

@@ -235,6 +235,21 @@ async def _require_owned_workflow(
         raise ApiKeyWorkflowNotFound("Workflow not found")
 
 
+async def key_opens_workflow(
+    session: AsyncSession, presented: str, key_prefix: str, workflow_id: UUID
+) -> str | None:
+    """The public prefix of an authenticated key made for *workflow_id*, else None."""
+    parsed = _parse(presented, key_prefix)
+    if parsed is None:
+        return None
+    prefix, _secret = parsed
+    return await session.scalar(
+        sa.select(ApiKey.prefix).where(
+            ApiKey.prefix == prefix, ApiKey.workflow_id == workflow_id
+        )
+    )
+
+
 async def list_own_keys_with_gateway_access(
     session: AsyncSession, user_id: str
 ) -> list[tuple[ApiKey, bool]]:

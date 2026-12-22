@@ -88,6 +88,31 @@ def plugin_live_prefix(analysis_id: UUID | str) -> str:
     return f"plugin-runs/{UUID(str(analysis_id))}/live/"
 
 
+def workflow_prefix(owner_id: str, workflow_id: UUID | str) -> str:
+    """The CAS bucket's named-object prefix holding all of a workflow's live batches."""
+    return f"users/{owner_id}/workflows/{UUID(str(workflow_id))}/"
+
+
+def workflow_sessions_prefix(
+    owner_id: str, workflow_id: UUID | str, run_id: UUID | str
+) -> str:
+    """The prefix a `LiveRelayReader` takes for one run; each session is a "trial"."""
+    run = UUID(str(run_id))
+    return f"{workflow_prefix(owner_id, workflow_id)}runs/{run}/sessions/"
+
+
+def workflow_batch_name(
+    owner_id: str,
+    workflow_id: UUID | str,
+    run_id: UUID | str,
+    session_id: UUID | str,
+    batch: int,
+) -> str:
+    """The object one numbered batch of a workflow session is stored as."""
+    sessions = workflow_sessions_prefix(owner_id, workflow_id, run_id)
+    return f"{sessions}{UUID(str(session_id))}/batches/{batch:08d}.jsonl"
+
+
 def _resolve_prefix(
     *, job_id: UUID | str | None, phase: str | None, prefix: str | None
 ) -> str:

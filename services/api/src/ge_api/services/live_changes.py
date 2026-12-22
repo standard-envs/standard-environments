@@ -79,6 +79,7 @@ LIVE_KINDS: dict[
     # (`okf/architectures/live-events.md`): an unshared reader's open stream still hears
     # this subject's name, never its data, until it reconnects; REST refuses the read.
     "trace_folder": "rest",
+    "trace_run": "rest",
     "user": "self",
     "user_runs": "self",
     "gateway_call_deletion": "self",
@@ -334,6 +335,22 @@ async def notify_trace_folder(session: AsyncSession, folder_id: UUID) -> None:
     )
 
 
+async def notify_trace_run(
+    session: AsyncSession,
+    run_id: UUID,
+    *,
+    session_ids: Iterable[UUID] = (),
+    workflow_id: UUID | None = None,
+) -> None:
+    """Queue `trace_run:<id>` for pages and `trace_session:<id>` for open streams; pass
+    *workflow_id* when the run starts or ends, so the workflow's runs list re-reads."""
+    subjects = [f"trace_run:{run_id}", *(f"trace_session:{i}" for i in session_ids)]
+    changed = sa.func.unnest(text_array(subjects)).column_valued("subject")
+    await session.execute(sa.select(sa.func.pg_notify(LIVE_CHANNEL, changed)))
+    if workflow_id is not None:
+        await notify_trace_folder(session, workflow_id)
+
+
 async def _rest_readable_analyses(
     session: AsyncSession, principal: Principal, ids: set[UUID]
 ) -> set[UUID]:
@@ -396,6 +413,15 @@ async def _rest_readable_trace_folders(
     return await readable_trace_folders(session, principal, ids)
 
 
+async def _rest_readable_trace_runs(
+    session: AsyncSession, principal: Principal, ids: set[UUID]
+) -> set[UUID]:
+    """The live runs whose workflow the viewer may read."""
+    from ge_api.services.traces import readable_trace_runs
+
+    return await readable_trace_runs(session, principal, ids)
+
+
 #: Kinds a page reads over REST (an analysis in any status, an issues list), so their
 #: subjects follow the REST read. The next such kind is one row here.
 REST_READS: dict[
@@ -405,6 +431,7 @@ REST_READS: dict[
     "benchmark_analyses": _rest_readable_benchmarks,
     "harbor_checks": _rest_readable_harbor_checks,
     "trace_folder": _rest_readable_trace_folders,
+    "trace_run": _rest_readable_trace_runs,
 }
 
 

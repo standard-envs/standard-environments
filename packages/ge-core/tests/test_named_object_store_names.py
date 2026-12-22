@@ -4,10 +4,16 @@ from __future__ import annotations
 
 import io
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
+from google.api_core.exceptions import PreconditionFailed
 
-from ge_core.gcp_batch.objects import LocalNamedObjectStore, NamedObjectStore
+from ge_core.gcp_batch.objects import (
+    GcsNamedObjectStore,
+    LocalNamedObjectStore,
+    NamedObjectStore,
+)
 
 
 async def test_local_store_lists_names_under_a_prefix_sorted(tmp_path: Path) -> None:
@@ -240,3 +246,42 @@ async def test_gcs_store_streams_a_kept_file_and_names_a_missing_one() -> None:
     with pytest.raises(NamedObjectMissing):
         store.open_read("plugin-runs/a/traces/none.jsonl")
     assert client.opened == ["rb"]
+
+
+async def test_local_write_new_keeps_the_first_bytes(tmp_path: Path) -> None:
+    """The second writer is told so, and leaves neither its bytes nor a temp file."""
+    store = LocalNamedObjectStore(tmp_path)
+
+    first = await store.write_new("users/u/a.jsonl", b"first")
+    second = await store.write_new("users/u/a.jsonl", b"second")
+
+    assert (first, second) == (True, False)
+    assert await store.read("users/u/a.jsonl") == b"first"
+    assert [name async for name in store.names("users/")] == ["users/u/a.jsonl"]
+
+
+async def test_gcs_write_new_asks_the_bucket_to_refuse_a_taken_name() -> None:
+    """Only a zero generation match makes the bucket itself settle two writers."""
+    held: dict[str, bytes] = {}
+
+    class Blob:
+        """One object of a bucket that honours `if_generation_match`."""
+
+        def __init__(self, name: str) -> None:
+            """Keep the object's name."""
+            self.name = name
+
+        def upload_from_string(
+            self, data: bytes, *, content_type: str, if_generation_match: int | None
+        ) -> None:
+            """Refuse a taken name when asked for generation zero."""
+            if if_generation_match == 0 and self.name in held:
+                raise PreconditionFailed("taken")
+            held[self.name] = data
+
+    client = SimpleNamespace(bucket=lambda _name: SimpleNamespace(blob=Blob))
+    store = GcsNamedObjectStore("bucket", project="p", client=client)
+
+    assert await store.write_new("a", b"first") is True
+    assert await store.write_new("a", b"second") is False
+    assert held == {"a": b"first"}

@@ -62,6 +62,11 @@ from ge_core.adapters.model_catalogs import (
     build_model_catalog_service,
 )
 from ge_core.config import IdentityBackend, Settings, get_settings
+from ge_core.gcp_batch.objects import (
+    CreateOnlyObjectStore,
+    GcsNamedObjectStore,
+    LocalNamedObjectStore,
+)
 from ge_core.github_app import GithubApp
 from ge_core.harbor.harness_registry import HarnessRegistryView
 from ge_core.ports.identity import (
@@ -150,6 +155,31 @@ def get_live_relay_store(request: Request) -> LiveRelayStore:
     live_relay_store = live_relay_store_for(services.settings)
     request.app.state.live_relay_store = live_relay_store
     return live_relay_store
+
+
+async def get_workflow_trace_store(request: Request) -> CreateOnlyObjectStore:
+    """The store of live workflow batches, one client per process: the CAS bucket's
+    named objects, or a data folder where the app keeps its files locally."""
+    # Async, so two first requests cannot each build a client in a worker thread.
+    cached = getattr(request.app.state, "workflow_trace_store", None)
+    if cached is not None:
+        return cast(CreateOnlyObjectStore, cached)
+    settings = get_services(request).settings
+    storage = settings.storage
+    store: CreateOnlyObjectStore = (
+        GcsNamedObjectStore(
+            storage.bucket,
+            project=storage.project,
+            http_pool_size=storage.http_pool_size,
+        )
+        if storage.bucket and storage.project
+        else LocalNamedObjectStore(settings.data_dir / "workflow-traces")
+    )
+    request.app.state.workflow_trace_store = store
+    return store
+
+
+WorkflowTraceStore = Annotated[CreateOnlyObjectStore, Depends(get_workflow_trace_store)]
 
 
 def get_original_artifact_storage(request: Request) -> ObjectStorage:
@@ -285,16 +315,21 @@ async def get_optional_user(request: Request) -> Principal | None:
 CurrentUser = Annotated[Principal, Depends(get_current_user)]
 
 
-def require_session(request: Request, principal: CurrentUser) -> Principal:
-    """The caller, refused with 403 when it signed in with an API key (TM-01).
-
-    Key management takes a browser session only, so a leaked key cannot mint more."""
+def presented_api_key(request: Request) -> str | None:
+    """The API key the request signed in with, or None for any other identity."""
     bearer = request.headers.get("authorization", "")
     token = (
         bearer[len("bearer ") :].strip() if bearer.lower().startswith("bearer ") else ""
     )
     prefix = get_services(request).settings.identity.api_key_prefix
-    if prefix and token.startswith(prefix):
+    return token if prefix and token.startswith(prefix) else None
+
+
+def require_session(request: Request, principal: CurrentUser) -> Principal:
+    """The caller, refused with 403 when it signed in with an API key (TM-01).
+
+    Key management takes a browser session only, so a leaked key cannot mint more."""
+    if presented_api_key(request) is not None:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail="this change takes a signed-in browser session, not an API key",

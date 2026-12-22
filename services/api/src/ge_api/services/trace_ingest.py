@@ -1,0 +1,494 @@
+"""Live workflow runs: numbered step batches from a user's own agents, and their end.
+
+No function here checks a key: its caller has settled the workflow and the run name."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Annotated, Any
+from uuid import UUID, uuid4
+
+import sqlalchemy as sa
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
+from sqlalchemy.dialects.postgresql import insert as pg_insert
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from ge_api.db.tables import TraceFolder, TraceRun, TraceSession
+from ge_api.services.live_changes import notify_trace_run
+from ge_api.services.local_transfer import LocalTransfer, record_upload
+from ge_cli_core.scrubber import scrub, scrub_structure
+from ge_core.gcp_batch.objects import CreateOnlyObjectStore
+from ge_core.live_relay import workflow_batch_name
+from ge_core.live_trajectory import MAX_LIVE_STREAM_BYTES, LiveStepBatch, LiveTailCursor
+from ge_core.models.self_hosted import MODEL_ID_MAX_BYTES
+
+#: A Postgres btree row's text budget, measured where the constant is defined.
+NAME_MAX_BYTES = MODEL_ID_MAX_BYTES
+_BIGINT_MAX = 2**63 - 1
+#: Stored batches name no file: the reader's model asks for a cursor, and the sender's
+#: path and inode stay on its machine.
+_NO_CURSOR = LiveTailCursor(
+    source="", device=0, inode=0, offset=0, checkpoint_sha256="", event_count=0
+)
+
+
+class WorkflowGone(Exception):
+    """The workflow does not exist, or was deleted while the request ran."""
+
+
+class RunNotFound(Exception):
+    """The workflow has no such run, or the run has no such session."""
+
+
+class BatchRefused(Exception):
+    """A batch that does not follow the last stored one; nothing was written."""
+
+    def __init__(self, code: str, last_batch: int, last_step_id: int) -> None:
+        """Keep the counters the sender resumes from."""
+        super().__init__(
+            f"the next batch is {last_batch + 1} and its first step is "
+            f"{last_step_id + 1}"
+        )
+        self.code = code
+        self.last_batch = last_batch
+        self.last_step_id = last_step_id
+
+
+def clean_name(value: str) -> str:
+    """*value* trimmed; ValueError when empty, unprintable or too long to index."""
+    name = value.strip()
+    if not name or not name.isprintable():
+        raise ValueError("must be printable text and not empty")
+    if len(name.encode()) > NAME_MAX_BYTES:
+        raise ValueError(f"must be at most {NAME_MAX_BYTES} bytes")
+    return name
+
+
+Name = Annotated[str, AfterValidator(clean_name)]
+
+
+def _require_indexable(cli: str | None, session: str | None) -> None:
+    """Refuse a CLI and session id that together pass one index row's budget."""
+    if len(f"{cli or ''}{session or ''}".encode()) > NAME_MAX_BYTES:
+        raise ValueError(
+            f"cli and session together must be at most {NAME_MAX_BYTES} bytes"
+        )
+
+
+class SessionBatch(BaseModel):
+    """One numbered batch of a session's finished steps, as the sender names it."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    run: Name
+    cli: Name
+    session: Name
+    seat: Name | None = None
+    parent_session: Name | None = None
+    batch: int = Field(ge=1)
+    #: Clears the end of the session and its run: the CLI resumed the session.
+    reopen: bool = False
+    steps: list[dict[str, Any]]
+    model_name: Name | None = None
+    agent_version: Name | None = None
+    total_tokens: int | None = Field(default=None, ge=0, le=_BIGINT_MAX)
+    estimated_cost_usd: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def _steps_run_on(self) -> SessionBatch:
+        """Require indexable names and step ids that count up by one."""
+        _require_indexable(self.cli, self.session)
+        first = self.steps[0].get("step_id") if self.steps else None
+        for offset, step in enumerate(self.steps):
+            step_id = step.get("step_id")
+            # `type`, since JSON's true is an int to Python.
+            if type(step_id) is not int or type(first) is not int or first < 1:
+                raise ValueError("each step needs a step_id counting from 1")
+            if step_id != first + offset:
+                raise ValueError("step ids must follow each other with no gap")
+        return self
+
+
+class RunEnd(BaseModel):
+    """The run to end, or with a CLI and session only that session of it."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    run: Name
+    cli: Name | None = None
+    session: Name | None = None
+
+    @model_validator(mode="after")
+    def _session_is_whole(self) -> RunEnd:
+        """Require the CLI and the session together, or neither."""
+        if (self.cli is None) != (self.session is None):
+            raise ValueError("cli and session go together")
+        _require_indexable(self.cli, self.session)
+        return self
+
+
+class BatchReceipt(BaseModel):
+    """What the server holds for the session after a batch."""
+
+    run_id: UUID
+    session_id: UUID
+    stored: bool
+    last_batch: int
+    last_step_id: int
+
+
+class EndReceipt(BaseModel):
+    """When the named run or session ended."""
+
+    run_id: UUID
+    ended_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class _Place:
+    """Where a batch belongs: ids are None until its first batch makes the rows."""
+
+    owner_id: str
+    run_id: UUID | None = None
+    session_id: UUID | None = None
+    last_batch: int | None = None
+    step_count: int | None = None
+
+
+async def start_run(
+    session: AsyncSession, workflow_id: UUID, run: str, *, source_url: str | None = None
+) -> TraceRun:
+    """The run named *run*, made if new; *source_url* fills an empty link only."""
+    name = clean_name(run)
+    if source_url is not None and not source_url.startswith(("https://", "http://")):
+        raise ValueError("source_url must be a web link")
+    await _ensure_run(session, workflow_id, name, datetime.now(UTC))
+    row = await session.scalar(
+        sa.select(TraceRun)
+        .where(TraceRun.workflow_id == workflow_id, TraceRun.name == name)
+        .with_for_update(key_share=True)
+        .execution_options(populate_existing=True)
+    )
+    if row is None:
+        raise WorkflowGone
+    if source_url is not None and row.source_url is None:
+        row.source_url = source_url
+        await session.flush()
+        await notify_trace_run(session, row.run_id)
+    return row
+
+
+async def add_batch(
+    sessions: async_sessionmaker[AsyncSession],
+    store: CreateOnlyObjectStore,
+    workflow_id: UUID,
+    batch: SessionBatch,
+    *,
+    n_bytes: int,
+    se_key_prefix: str | None = None,
+) -> BatchReceipt:
+    """Store the session's next batch once and wake its readers; a repeat changes
+    nothing, and no database connection is held while the object is written."""
+    async with sessions() as db:
+        place = await _place(db, workflow_id, batch)
+    last_batch, last_step = place.last_batch or 0, place.step_count or 0
+    if (
+        batch.batch <= last_batch
+        and place.run_id is not None
+        and place.session_id is not None
+    ):
+        return BatchReceipt(
+            run_id=place.run_id,
+            session_id=place.session_id,
+            stored=False,
+            last_batch=last_batch,
+            last_step_id=last_step,
+        )
+    if batch.batch != last_batch + 1:
+        raise BatchRefused("batch_gap", last_batch, last_step)
+    if batch.steps and batch.steps[0]["step_id"] != last_step + 1:
+        raise BatchRefused("step_gap", last_batch, last_step)
+    if place.session_id is None:
+        place = await _make_place(sessions, workflow_id, batch, se_key_prefix)
+    if place.run_id is None or place.session_id is None:
+        raise WorkflowGone
+
+    name = workflow_batch_name(
+        place.owner_id, workflow_id, place.run_id, place.session_id, batch.batch
+    )
+    record, body = await asyncio.to_thread(_stored_form, batch, last_step)
+    wrote = await store.write_new(name, body)
+    if not wrote:
+        # An earlier try stored this number and never reached the row. Its object is
+        # what readers see, so the row takes its counts and not this request's.
+        body = await store.read_prefix(name, MAX_LIVE_STREAM_BYTES)
+        record = await asyncio.to_thread(LiveStepBatch.model_validate_json, body)
+        n_bytes = len(body)
+    try:
+        return await _record(
+            sessions, workflow_id, place, batch, record, n_bytes=n_bytes, wrote=wrote
+        )
+    except WorkflowGone:
+        await store.delete_prefix(name)
+        raise
+
+
+async def end_run(
+    session: AsyncSession,
+    workflow_id: UUID,
+    run: str,
+    *,
+    cli: str | None = None,
+    cli_session_id: str | None = None,
+) -> EndReceipt:
+    """End the run and its open sessions, or only the session named; a second end
+    returns the first one's time."""
+    row = await session.scalar(
+        sa.select(TraceRun)
+        .where(TraceRun.workflow_id == workflow_id, TraceRun.name == run)
+        .with_for_update(key_share=True)
+        .execution_options(populate_existing=True)
+    )
+    if row is None:
+        raise RunNotFound
+    wanted = sa.select(TraceSession).where(TraceSession.run_id == row.run_id)
+    if cli_session_id is not None:
+        wanted = wanted.where(
+            TraceSession.cli == cli, TraceSession.cli_session_id == cli_session_id
+        )
+    named = list(
+        await session.scalars(
+            wanted.order_by(TraceSession.session_id)
+            .with_for_update(key_share=True)
+            .execution_options(populate_existing=True)
+        )
+    )
+    if cli_session_id is not None and not named:
+        raise RunNotFound
+    now = datetime.now(UTC)
+    ending = [one for one in named if one.ended_at is None]
+    for one in ending:
+        one.ended_at = now
+    run_ends = cli_session_id is None and row.ended_at is None
+    if run_ends:
+        row.ended_at = now
+    if ending or run_ends:
+        await session.flush()
+        await _record_volume(session, workflow_id, ending)
+        await notify_trace_run(
+            session,
+            row.run_id,
+            session_ids=[one.session_id for one in ending],
+            workflow_id=workflow_id if run_ends else None,
+        )
+    ended_at = named[0].ended_at if cli_session_id is not None else row.ended_at
+    assert ended_at is not None
+    return EndReceipt(run_id=row.run_id, ended_at=ended_at)
+
+
+async def _place(db: AsyncSession, workflow_id: UUID, batch: SessionBatch) -> _Place:
+    """Read the workflow's owner with the batch's run and session, in one query."""
+    row = (
+        await db.execute(
+            sa.select(
+                TraceFolder.owner_id,
+                TraceRun.run_id,
+                TraceSession.session_id,
+                TraceSession.last_batch,
+                TraceSession.step_count,
+            )
+            .select_from(TraceFolder)
+            .outerjoin(
+                TraceRun,
+                sa.and_(
+                    TraceRun.workflow_id == TraceFolder.folder_id,
+                    TraceRun.name == batch.run,
+                ),
+            )
+            .outerjoin(
+                TraceSession,
+                sa.and_(
+                    TraceSession.run_id == TraceRun.run_id,
+                    TraceSession.cli == batch.cli,
+                    TraceSession.cli_session_id == batch.session,
+                ),
+            )
+            .where(TraceFolder.folder_id == workflow_id)
+        )
+    ).one_or_none()
+    if row is None:
+        raise WorkflowGone
+    return _Place(*row)
+
+
+async def _ensure_run(
+    db: AsyncSession, workflow_id: UUID, name: str, now: datetime
+) -> None:
+    """Insert the run unless it exists, and tell the workflow's readers of a new one."""
+    try:
+        async with db.begin_nested():
+            made = await db.scalar(
+                pg_insert(TraceRun)
+                .values(
+                    run_id=uuid4(),
+                    workflow_id=workflow_id,
+                    name=name,
+                    started_at=now,
+                    last_event_at=now,
+                )
+                .on_conflict_do_nothing(
+                    index_elements=[TraceRun.workflow_id, TraceRun.name]
+                )
+                .returning(TraceRun.run_id)
+            )
+    except IntegrityError as exc:
+        # 23503 is foreign_key_violation: the workflow went after it was read.
+        if getattr(exc.orig, "sqlstate", None) != "23503":
+            raise
+        raise WorkflowGone from exc
+    if made is not None:
+        await notify_trace_run(db, made, workflow_id=workflow_id)
+
+
+async def _make_place(
+    sessions: async_sessionmaker[AsyncSession],
+    workflow_id: UUID,
+    batch: SessionBatch,
+    se_key_prefix: str | None,
+) -> _Place:
+    """Make the run and session a first batch names, since its object's path needs
+    their ids; rows another request made first are read, not replaced."""
+    now = datetime.now(UTC)
+    async with sessions() as db, db.begin():
+        await _ensure_run(db, workflow_id, batch.run, now)
+        run_id = await db.scalar(
+            sa.select(TraceRun.run_id)
+            .where(TraceRun.workflow_id == workflow_id, TraceRun.name == batch.run)
+            .with_for_update(key_share=True)
+        )
+        if run_id is None:
+            raise WorkflowGone
+        made = await db.scalar(
+            pg_insert(TraceSession)
+            .values(
+                session_id=uuid4(),
+                run_id=run_id,
+                cli=batch.cli,
+                cli_session_id=batch.session,
+                parent_cli_session_id=batch.parent_session,
+                seat=batch.seat,
+                se_key_prefix=se_key_prefix,
+                started_at=now,
+                last_event_at=now,
+            )
+            .on_conflict_do_nothing(
+                index_elements=[
+                    TraceSession.run_id,
+                    TraceSession.cli,
+                    TraceSession.cli_session_id,
+                ]
+            )
+            .returning(TraceSession.session_id)
+        )
+        if made is not None:
+            await notify_trace_run(db, run_id)
+        return await _place(db, workflow_id, batch)
+
+
+def _stored_form(batch: SessionBatch, last_step: int) -> tuple[LiveStepBatch, bytes]:
+    """The masked batch in the shape `LiveRelayReader` reads, and its bytes."""
+    record = LiveStepBatch(
+        cursor=_NO_CURSOR,
+        steps=scrub_structure(batch.steps, scrub),
+        last_step_id=last_step + len(batch.steps),
+        model_name=batch.model_name,
+        agent_version=batch.agent_version,
+        estimated_cost_usd=batch.estimated_cost_usd,
+        total_tokens=batch.total_tokens,
+    )
+    return record, record.model_dump_json().encode() + b"\n"
+
+
+async def _record(
+    sessions: async_sessionmaker[AsyncSession],
+    workflow_id: UUID,
+    place: _Place,
+    batch: SessionBatch,
+    record: LiveStepBatch,
+    *,
+    n_bytes: int,
+    wrote: bool,
+) -> BatchReceipt:
+    """Move the session on to the stored batch and wake its readers in one short
+    transaction, locking the run before its session as `end_run` does."""
+    now = datetime.now(UTC)
+    async with sessions() as db, db.begin():
+        run = await db.scalar(
+            sa.select(TraceRun)
+            .where(TraceRun.run_id == place.run_id)
+            .with_for_update(key_share=True)
+        )
+        if run is None:
+            raise WorkflowGone
+        row = await db.scalar(
+            sa.select(TraceSession)
+            .where(TraceSession.session_id == place.session_id)
+            .with_for_update(key_share=True)
+        )
+        if row is None:
+            raise WorkflowGone
+        # Another request with this number may have moved the row while this one wrote.
+        advanced = row.last_batch == batch.batch - 1
+        if advanced:
+            row.last_batch = batch.batch
+            row.step_count = record.last_step_id
+            row.byte_count += n_bytes
+            row.last_event_at = run.last_event_at = now
+            if record.total_tokens is not None:
+                row.total_tokens = record.total_tokens
+            if record.estimated_cost_usd is not None:
+                row.estimated_cost_usd = record.estimated_cost_usd
+            if record.model_name is not None:
+                row.model_name = record.model_name
+            reopened = batch.reopen and run.ended_at is not None
+            if batch.reopen:
+                row.ended_at = run.ended_at = None
+            await db.flush()
+            await notify_trace_run(
+                db,
+                run.run_id,
+                session_ids=[row.session_id],
+                workflow_id=workflow_id if reopened else None,
+            )
+        return BatchReceipt(
+            run_id=run.run_id,
+            session_id=row.session_id,
+            stored=wrote and advanced,
+            last_batch=row.last_batch,
+            last_step_id=row.step_count,
+        )
+
+
+async def _record_volume(
+    session: AsyncSession, workflow_id: UUID, ended: Sequence[TraceSession]
+) -> None:
+    """Record each ended session's received bytes once, as one upload session's are
+    (ADR-0048); the event is keyed by session, so a reopened one adds no second."""
+    owner_id = await session.scalar(
+        sa.select(TraceFolder.owner_id).where(TraceFolder.folder_id == workflow_id)
+    )
+    if owner_id is None:
+        return
+    for one in ended:
+        await record_upload(
+            session,
+            owner_id,
+            LocalTransfer.TRACE_PUSH,
+            one.session_id,
+            one.byte_count,
+            upload_id=one.session_id,
+        )

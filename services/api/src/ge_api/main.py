@@ -98,6 +98,7 @@ from ge_api.routers import (
     traces,
     trials,
     uploads,
+    workflows,
     workos_webhook,
 )
 from ge_api.routers import (
@@ -453,6 +454,7 @@ async def _ports_lifespan(
                     app.state.services.storage,
                     # The KMS vault holds a bucket client and an HTTP session.
                     app.state.services.secrets,
+                    getattr(app.state, "workflow_trace_store", None),
                 )
                 closed: set[int] = set()
                 for storage in storages:
@@ -851,6 +853,7 @@ def create_app(
     app.include_router(diagnostics.router)
     app.include_router(trials.router)
     app.include_router(traces.router)
+    app.include_router(workflows.router)
     app.include_router(observability.router)
     app.include_router(jobs.router)
     app.include_router(judges.router)
