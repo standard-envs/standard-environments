@@ -1298,6 +1298,21 @@ it("starts the lineup as one line below the desktop width and opens it in full, 
   expect(await screen.findByRole("button", { name: "Collapse lineup" })).toBeTruthy();
 });
 
+it("closes the lineup for a sector jump without saving that as the viewer's choice", async () => {
+  const resize = atWidth(true);
+  serve();
+  mount([row(A)]);
+  fireEvent.click(await screen.findByRole("button", { name: "Expand lineup" }));
+  fireEvent.click(within(screen.getByRole("navigation", { name: "Sectors" })).getByRole("link", { name: "Time and speed" }));
+  expect(localStorage.getItem("analyze-lineup-collapsed:owner")).toBe("false");
+  resize(false);
+  expect(screen.getByRole("button", { name: "Collapse lineup" })).toBeTruthy();
+  // Back below the width, the button still opens what the jump closed.
+  resize(true);
+  fireEvent.click(screen.getByRole("button", { name: "Expand lineup" }));
+  expect(screen.getByRole("button", { name: "Collapse lineup" })).toBeTruthy();
+});
+
 it.each([
   ["closes the open lineup below the desktop width before the jump", true, "Expand lineup", "122px"],
   ["leaves the lineup open at the desktop width", false, "Collapse lineup", "692px"],

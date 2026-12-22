@@ -57,13 +57,17 @@ function useCollapsedLineup(userId: string) {
   const narrow = useSyncExternalStore(watchDesktopWidth, belowDesktop, /** The server draws no lineup. */ () => false);
   const [saved, setSaved] = useState(() => ({ userId, collapsed: readCollapsedLineup(userId) }));
   if (saved.userId !== userId) setSaved({ userId, collapsed: readCollapsedLineup(userId) });
-  const collapsed = (saved.userId === userId ? saved.collapsed : null) ?? narrow;
+  const [jumped, setJumped] = useState(false);
+  const collapsed = (jumped && narrow) || ((saved.userId === userId ? saved.collapsed : null) ?? narrow);
   /** Toggle locally even when the browser cannot retain the preference. */
   const toggle = () => {
+    setJumped(false);
     setSaved({ userId, collapsed: !collapsed });
     try { localStorage.setItem(`analyze-lineup-collapsed:${userId}`, String(!collapsed)); } catch { /* The in-memory preference still applies. */ }
   };
-  return [collapsed, toggle, narrow] as const;
+  /** Close for a sector jump below the desktop width; nothing is saved, so the viewer's choice stands. */
+  const closeForJump = () => setJumped(true);
+  return [collapsed, toggle, narrow, closeForJump] as const;
 }
 
 /** A small (i) that shows what a chart's metric is and why it matters; none when there is no text. */
@@ -349,7 +353,7 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
   const [picking, setPicking] = useState(false);
   const [detailed, setDetailed] = useState(false);
   const detailsRef = useRef<HTMLDetailsElement>(null);
-  const [collapsed, toggleCollapsed, narrow] = useCollapsedLineup(userId);
+  const [collapsed, toggleCollapsed, narrow, closeForJump] = useCollapsedLineup(userId);
   const lineupControls = useId();
   const lineupElement = useRef<HTMLElement>(null);
   const [offsets, setOffsets] = useState({ header: 0, lineup: 0 });
@@ -449,7 +453,7 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
   /** Below the desktop width a sector link shows only in the open lineup: close and re-measure before the jump. */
   const clearForJump = () => {
     if (!narrow) return;
-    flushSync(toggleCollapsed);
+    flushSync(closeForJump);
     flushSync(() => setOffsets((was) => ({ ...was, lineup: lineupElement.current!.getBoundingClientRect().height })));
   };
   // Below the desktop width a closed lineup is one line, saying only how many rows it holds.

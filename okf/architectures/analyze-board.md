@@ -2101,8 +2101,8 @@ replaces only the kept order. Other controls are not among these choices.
 The lineup lives in the address (`lineup` on a public dataset board and `model_lineup` on a model
 setup's, through `selectLineup`; `compare` on a custom benchmark board, through `select`) and in
 the viewer's remembered selection for the benchmark (`rememberSelection`, browser storage), which
-fills an address that names none; whether the lineup is collapsed is kept in browser storage per
-viewer. The pass line, Show detailed statistics and the Add run group panel are `AnalyzeBoard`
+fills an address that names none; the viewer's Collapse lineup or Expand lineup choice is kept in
+browser storage. The pass line, Show detailed statistics and the Add run group panel are `AnalyzeBoard`
 state: they last while Metrics keeps it mounted and open on 0.5 and closed when it mounts again.
 The sector axis and term, coverage's line, pass@k's k and switch, and the reference judge and its
 measure (defaults: the first reference judge offered and ROC-AUC) are each card's own state: a pick
@@ -3016,7 +3016,8 @@ The lineup's Collapse lineup / Expand lineup button hides or restores the select
 export controls on every board kind. At 1280 px and wider a closed lineup keeps its guidance
 and sector links. Below that width (`BELOW_DESKTOP`, STA-1233) it draws one line, the number
 of rows in the lineup and the button, so the pinned bar leaves the charts in view. There a
-sector link, which shows only in the open lineup, closes it before the jump.
+sector link, which shows only in the open lineup, closes it before the jump without saving
+that: only the button writes the stored choice.
 The controls stay mounted, preserving the open picker and export settings, and the choice
 is remembered per signed-in user in this browser across boards. With none saved the lineup
 starts open at 1280 px and wider and closed below it, following a resize across that width.
