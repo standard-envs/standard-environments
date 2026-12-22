@@ -91,8 +91,7 @@ the historical amounts above or establish provider billing.
 
 ## Evaluation statistics (2026-10-22)
 
-`analysis-stats.ts` feeds the export's summary files and the Compare runs reliability
-panel. Formulas:
+`analysis-stats.ts` feeds the export's summary files. Formulas:
 
 - A counted run passes, at the default line of 1, on its task's pass verdict (`solved`, from
   the reward map), else on `reward >= 1`; a moved line compares the mean `reward` to it.

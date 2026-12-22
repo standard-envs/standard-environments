@@ -1073,8 +1073,10 @@ raw retained artifacts that do not override the projected outcome.
 Every benchmark's Metrics workspace has an Export CSV action in the board's lineup bar
 (public datasets since 2026-10-27). It exports the lineup's run groups as one store-only zip (`web/src/data/zip.ts`, no dependency) holding
 `executions.csv`, `steps.csv`, `criteria.csv`, the four summary files below and
-`manifest.json` (export time, run group ids, picker filter, `column_version` 1, the
-`statistics` pass line and method text, and each file's columns and row count). The
+`manifest.json` (export time, run group ids, picker filter, `column_version`, the
+`statistics` pass line and method text, and each file's columns and row count).
+`column_version` is 2 since STA-1228 (2026-12-22), when `failure_class`, `agent_failures`
+and `system_failures` moved from the billing class to the boards' failure rule. The
 filter is empty, since the board applies none. Each run group's rows are the trials the
 stored board lists for it (`trial_ids`), under the run and job a custom board's `trial_runs`
 names. A public export names no run, since the community pool has none.
@@ -1142,8 +1144,8 @@ is the trial's own, because Harbor keeps root dimensions verbatim. Rules that hi
 - A trial with no recorded steps is one `steps.csv` row with an empty `step_name`, carrying
   its top-level reward dimensions; its `step_count` is 1. If the trial failed, that row is
   `errored` with the trial's recorded error as its `exception_type`.
-- `import_commit` and `http_403/429/5xx` have no recorded source and are left out of
-  column version 1; `gateway_requests` and `gateway_failed_requests` come from
+- `import_commit` and `http_403/429/5xx` have no recorded source and no
+  column; `gateway_requests` and `gateway_failed_requests` come from
   `harbor_payload._ge_gateway_usage`. Ingest writes a job's whole usage into each trial
   (`scope: "job"`), so the counts are empty on trials of a job that ran more than one.
 
@@ -1190,35 +1192,48 @@ Until 2026-10-27 the per-run Metrics view's Compare runs showed a "By judge" pan
 `judgeMeans` table and a self-preference table (`selfPreference`). Both panels went with that
 view; `judgeMeans` still feeds Export's `judge_means.csv`, and `selfPreference` was deleted.
 
-The Compare runs view shows the same numbers in a "Reliability across rounds" panel, and
-each paired-change panel adds the Welch line for its two configurations. The export form
-and that panel each take a pass line, default 1 (full marks, matching Measurements). At the
+No page draws these numbers since the per-run Metrics view and its Compare runs went on
+2026-10-27. The export form takes a pass line, default 1 (full marks, matching Measurements). At the
 default line a run passes on its task's pass verdict (`solved`, carried on each snapshot trial
 from the reward map), as the leaderboard counts it; a moved line thresholds the mean `reward`.
 
 `executions.csv` gains `failure_kind`, `failure_class`, `grading_kind` and
-`graded_trial_of`, all read from the snapshot's job projection (`_project_jobs`).
-`failure_kind` (ge-core `retry_policy`) and `failure_class` (ge-core `metering.payer`)
-classify the job's own `failure_reason`. `graded_trial_of` is a regrade's root trial
-(`regrade_root_trial`). Rules that hide or relabel results in these statistics (all lanes):
+`graded_trial_of`. `failure_kind` (ge-core `retry_policy`) classifies the job's own
+`failure_reason`, and `graded_trial_of` is a regrade's root trial (`regrade_root_trial`);
+both come from the snapshot's job projection (`_project_jobs`). `failure_class` is the
+trial's own: `_project_trial` calls `board_inputs.class_of_failure`, the function the boards
+store a failed trial's class from, whose rules [Analyze board](../architectures/analyze-board.md)
+lists (STA-1228). A failed job with no trial takes the job projection's class, which
+reads the job's reason alone by the payer rule (`metering.payer`) and is `system` or `agent`.
+The summary files count each row by the first of these rules it matches (`roleOf`), on every
+lane. Only rules 6 and 7 enter a rate or a mean.
 
-- A failure whose kind is a system kind, or a platform reason in the payer rule, is
-  `failure_class=system`, counted in `system_failures` and left out of every rate and mean.
-- Any other failed attempt, one with no recorded reason included, is the agent's and
-  counts as reward 0.
-- Ungraded attempts and regrades (`grading_kind=regrade`) are counted and left out of rates.
-  A grading replacement that rewrote its original trial row in place is the slot's only
-  record, so `graded_trial_of` stays empty for it and it counts.
-- An attempt a later retry replaced (its run-group lineage row is no longer current) is
-  counted in `retried` and left out of rates, so a retried slot counts once, by its current attempt.
+1. `regrades`: a regrade (`grading_kind=regrade`), whatever its outcome or `failure_class`. A
+   grading replacement that rewrote its original trial row in place is the slot's only record,
+   so `graded_trial_of` stays empty for it and the rules below apply.
+2. `retried`: an attempt a later retry replaced (its run-group lineage row is no longer
+   current), so a retried slot counts once, by its current attempt.
+3. `ungraded`: a row that reads `failed` in `status` with an empty `failure_class`, which is a
+   trial with no recorded attempt failure that raised, has an errored reward (void), or is
+   unscored in a failed job. The boards count it in no rate either.
+4. `system_failures`: `failure_class=system`.
+5. `grading_failures`: `failure_class=grader`, an attempt that failed while being graded or a
+   failed regrade that rewrote its original row.
+6. `runs` and `agent_failures`: `failure_class=agent`, as reward 0. The boards score no failed
+   attempt at all, so their mean reward can differ from the export's.
+7. `runs`: a scored row, by its reward.
+8. `ungraded`: any other row, which has no grade.
+
+Other rules that hide or relabel results in these statistics (all lanes):
+
 - A round is one run group's repeat ordinal, so exported run groups of one configuration
   are separate rounds; an attempt with no recorded ordinal takes its order among the task's
   attempts, where a regrade or a replaced attempt takes no place (its slot belongs to the row
-  that replaced it) and a left-out system failure or ungraded attempt keeps its place. Each round is one observation, so an interval needs two rounds and is empty below that
+  that replaced it) and a left-out system failure, grading failure or ungraded attempt keeps its place. Each round is one observation, so an interval needs two rounds and is empty below that
   (the dashboard says "needs 2+ rounds"). Intervals are not clamped to [0, 1].
 - Per-round pass rates and mean rewards, and so the intervals and comparisons, use only the
-  tasks counted in every round; a task missing from one round (a system failure or an
-  ungraded attempt) is left out of them, and stays in the task rows and pass@k.
+  tasks counted in every round; a task missing from one round (a system or grading
+  failure or an ungraded attempt) is left out of them, and stays in the task rows and pass@k.
 - pass@k and pass^k use one k per configuration: its fewest counted runs on any task.
 - A comparison uses only the tasks counted in every round on both sides, the same set for
   each, so it cannot set one side's easy task against the other's hard one.

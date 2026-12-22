@@ -42,7 +42,7 @@ describe("pass@k and pass^k", () => {
 });
 
 /** An execution in the shape the run snapshot projects: one requested target, a repeat ordinal and a recorded reward. */
-function execution(model: string, task: string, round: number, reward: number | null, extra: { outcome?: string; failure_class?: "system" | "agent"; graded_trial_of?: string } = {}): ExecutionMetrics {
+function execution(model: string, task: string, round: number, reward: number | null, extra: { outcome?: string; failure_class?: "system" | "grader" | "agent" | null; graded_trial_of?: string } = {}): ExecutionMetrics {
   return metricsReportSchema.parse({ schema: 1, extractor_version: 1, scope: "test", executions: [{
     execution_id: `${model}-${task}-${round}-${extra.graded_trial_of ?? ""}`, trial_id: `${model}-${task}-${round}`, task_id: task, task_name: task,
     capability: null, harness: "codex", model, outcome: extra.outcome ?? (reward == null ? "ungraded" : "scored"), reward,
@@ -81,6 +81,17 @@ describe("summarize", () => {
     expect(luna.passRate.mean).toBeCloseTo(2 / 3, 9);
   });
 
+  it("leaves a grading failure and a void attempt out of every figure and counts each", () => {
+    const scored = [execution("luna", "t1", 0, 1), execution("luna", "t1", 1, 0.5)];
+    const rows = [...scored, execution("luna", "t1", 2, null, { outcome: "failed", failure_class: "grader" }),
+      execution("luna", "t1", 3, null, { outcome: "failed", failure_class: null })];
+    const [task] = summarize(rows).tasks, [luna] = summarize(rows).configurations;
+    expect([task.runs, task.meanReward, task.gradingFailures, task.ungraded, task.agentFailures, task.systemFailures]).toEqual([2, 0.75, 1, 1, 0, 0]);
+    expect([luna.gradingFailures, luna.ungraded]).toEqual([1, 1]);
+    const [alone] = summarize(scored).configurations;
+    expect([luna.passRate, luna.reward, luna.passAtK, luna.passHatK]).toEqual([alone.passRate, alone.reward, alone.passAtK, alone.passHatK]);
+  });
+
   it("counts a trial's pass verdict at the default line and its mean at a moved one", () => {
     // A grader whose `reward` is a mean and whose pass verdict is its own key (all_pass).
     const rows = [0, 1].map((round) => ({ ...execution("luna", "t1", round, 0.8), solved: true }));
@@ -111,7 +122,7 @@ describe("summarize", () => {
     expect(luna.passRate.sd).toBe(0);
   });
 
-  it("keeps an attempt's place when an earlier attempt of its task is left out and no ordinal was recorded", () => {
+  it.each(["system", "grader", null] as const)("keeps an attempt's place when an earlier %s failure of its task is left out and no ordinal was recorded", (failure_class) => {
     /** An attempt with no recorded repeat ordinal, started at this minute. */
     const unordered = (task: string, minute: number, reward: number | null, extra = {}) => {
       const e = execution("luna", task, minute, reward, extra);
@@ -119,7 +130,7 @@ describe("summarize", () => {
     };
     const rows = [
       unordered("a", 0, 1), unordered("a", 1, 0),
-      unordered("b", 0, null, { outcome: "failed", failure_class: "system" }), unordered("b", 1, 1), unordered("b", 2, 0),
+      unordered("b", 0, null, { outcome: "failed", failure_class }), unordered("b", 1, 1), unordered("b", 2, 0),
     ];
     // b's later attempts stay in rounds 1 and 2 rather than sliding into a's rounds 0 and 1, so no
     // task is counted in every round and there is no per-round figure to pair up.

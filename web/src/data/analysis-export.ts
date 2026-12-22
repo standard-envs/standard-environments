@@ -4,7 +4,7 @@ import { configurationLabels } from "./observability-labels";
 import { REQUESTED_FIELDS } from "./requested-target";
 
 /** Bumped whenever a column is renamed, removed or changes meaning; adding a column does not change it. */
-export const EXPORT_COLUMN_VERSION = 1;
+export const EXPORT_COLUMN_VERSION = 2;
 
 type Cell = string | number | boolean | null | undefined;
 /** One output column: its header and how to read it from a row context. A new metric is one more entry. */
@@ -69,7 +69,7 @@ export const EXECUTION_COLUMNS: Column<ExecutionMetrics>[] = [
   { name: "error_message", read: (e) => e.findings.weaknesses?.[0] },
   { name: "failure_reason", read: (e) => e.detail?.failure_reason },
   { name: "failure_kind", read: (e) => e.detail?.failure_kind },
-  // `system` failures (infrastructure, setup, task) are left out of the summary rates; `agent` ones count.
+  // Only `agent` failures count in the summary rates; `system` and `grader` ones, and a failed row with none, are left out.
   { name: "failure_class", read: (e) => e.detail?.failure_class },
   { name: "grading_kind", read: (e) => (e.trial_id ? (e.detail?.graded_trial_of ? "regrade" : "original") : null) },
   { name: "graded_trial_of", read: (e) => e.detail?.graded_trial_of },
@@ -197,7 +197,7 @@ export const TASK_SUMMARY_COLUMNS: Column<TaskSummary>[] = [
   { name: "runs", read: (t) => t.runs }, { name: "passes", read: (t) => t.passes }, { name: "mean_reward", read: (t) => t.meanReward }, { name: "sd_reward", read: (t) => t.sdReward },
   { name: "k", read: (t) => t.k }, { name: "pass_at_k", read: (t) => t.passAtK }, { name: "pass_hat_k", read: (t) => t.passHatK },
   { name: "agent_failures", read: (t) => t.agentFailures }, { name: "system_failures", read: (t) => t.systemFailures }, { name: "ungraded", read: (t) => t.ungraded }, { name: "regrades", read: (t) => t.regrades },
-  { name: "retried", read: (t) => t.retried },
+  { name: "retried", read: (t) => t.retried }, { name: "grading_failures", read: (t) => t.gradingFailures },
 ];
 
 export const CONFIGURATION_SUMMARY_COLUMNS: Column<ConfigurationSummary>[] = [
@@ -208,7 +208,7 @@ export const CONFIGURATION_SUMMARY_COLUMNS: Column<ConfigurationSummary>[] = [
   { name: "retry_gain", read: (c) => (c.passAtK != null && c.passAt1 != null ? c.passAtK - c.passAt1 : null) },
   { name: "consistency_gap", read: (c) => (c.passAt1 != null && c.passHatK != null ? c.passAt1 - c.passHatK : null) },
   { name: "agent_failures", read: (c) => c.agentFailures }, { name: "system_failures", read: (c) => c.systemFailures }, { name: "ungraded", read: (c) => c.ungraded }, { name: "regrades", read: (c) => c.regrades },
-  { name: "retried", read: (c) => c.retried },
+  { name: "retried", read: (c) => c.retried }, { name: "grading_failures", read: (c) => c.gradingFailures },
 ];
 
 /** Judge consistency over agent outputs judged two or more times (an original and its regrades). */
@@ -295,7 +295,8 @@ export function buildExport(reports: readonly MetricsReport[], options: ExportOp
     filters: { run_filter: options.filter, include_criterion_text: options.includeCriterionText },
     statistics: {
       pass_line: options.passLine,
-      method: "Attempts with failure_class=system, ungraded attempts, regrades and attempts a retry replaced are left out of rates; agent failures count as reward 0. "
+      method: "Attempts with failure_class=system or grader, failed attempts with no failure_class (counted in ungraded), ungraded attempts, regrades and attempts a retry replaced are left out of rates; "
+        + "failure_class=agent counts as reward 0. "
         + "Intervals are 95% Student's t over rounds (each run group's repeat ordinal, else attempt order per task); comparisons are Welch's t on the tasks both configurations ran. "
         + "pass@k (Chen et al. 2021) and pass^k (Yao et al. 2025) use one k per configuration: its fewest counted runs on any task. "
         + "Rows with grading_purpose=additional are other judges' grades of a run, read only by the judge files. "

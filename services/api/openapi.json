@@ -34801,6 +34801,22 @@
             ],
             "title": "Exception Type"
           },
+          "failure_class": {
+            "anyOf": [
+              {
+                "enum": [
+                  "agent",
+                  "grader",
+                  "system"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failure Class"
+          },
           "finished_at": {
             "anyOf": [
               {

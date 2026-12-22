@@ -109,6 +109,16 @@ it("splits system failures from the agent's and marks originals, then summarizes
   expect(Object.keys(manifest.files)).toEqual(expect.arrayContaining(["summary_tasks.csv", "summary_configurations.csv", "comparisons.csv", "judge_consistency.csv"]));
 });
 
+it("leaves a grading failure out of the summary files and counts it in its own column", async () => {
+  const { executions, tasks, configurations, manifest } = await exported(false, { attempt_outcome: "failed", failure_class: "grader", reward: null, criterion_results: [],
+    rewards: [{ dimension: "reward", value: null, status: "errored", error: "agent_failed" }] });
+  expect([executions[1].status, executions[1].failure_class]).toEqual(["failed", "grader"]);
+  expect(tasks.map((t) => [t.task_id, t.runs, t.mean_reward, t.agent_failures, t.system_failures, t.grading_failures])).toEqual([[FAILED_TASK, "0", "", "0", "1", "0"], [TASK, "0", "", "0", "0", "1"]]);
+  expect(configurations[0]).toMatchObject({ runs: "0", pass_rate_mean: "", reward_mean: "", agent_failures: "0", system_failures: "1", grading_failures: "1" });
+  // `failure_class` no longer means the billing class, so a reader can tell the files apart.
+  expect(manifest.column_version).toBe(2);
+});
+
 it("executions.csv has one row per execution, a failed launch slot included, with configuration cells from the requested target", async () => {
   const { executions, report } = await exported();
   expect(executions.map((r) => [r.job_id, r.status])).toEqual([[FAILED_JOB, "failed"], [JOB, "scored"]]);

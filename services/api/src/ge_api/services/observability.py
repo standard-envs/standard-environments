@@ -41,6 +41,7 @@ from ge_api.schemas import (
     TrialDetail,
     TrialRewardRead,
 )
+from ge_api.services.board_inputs import class_of_failure
 from ge_api.services.jobs import (
     JobSubmissionRefused,
     judge_selectors_for_jobs,
@@ -461,6 +462,16 @@ def _project_trial(
         rule,
         worked=worked,
         agent_name=trial.agent_name,
+    )
+    # Review finding (the board calls more trials failed than `attempt_outcome` does)
+    # does not hold: `failed_attempt` in `trial_policy.py` tests the same payload key,
+    # and an exception or errored grade without it is stored as `void`, with no class.
+    detail.failure_class = class_of_failure(  # type: ignore[assignment]
+        detail.attempt_outcome or "",
+        job.failure_reason if job else None,
+        trial.harbor_payload,
+        trial.n_output_tokens,
+        regrade=job is not None and job.retry_of_trial_id is not None,
     )
     detail.judge = judge
     # Unlike trial detail, this snapshot keeps only chart timing and step fields.

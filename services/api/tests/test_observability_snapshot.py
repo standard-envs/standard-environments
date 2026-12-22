@@ -16,12 +16,15 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from ge_api.db.tables import JobSubmission, Trial
+from ge_api.schemas import TrialDetail
 from ge_api.services import observability
 from ge_api.services.evaluation_config import UnrecordedReason
 from ge_api.services.observability import (
     _project_trial,
     trial_set,
 )
+from ge_api.services.trial_projection import trial_read
+from ge_core.harbor.attempt_outcome import ATTEMPT_FAILURE_KEY, ATTEMPT_OUTCOME_KEY
 from ge_core.models.market import CredentialSource
 from ge_core.ports.gateway_route import GatewayUsage
 from ge_core.ports.identity import Principal, Role
@@ -75,6 +78,66 @@ def _project(
         job_trial_count,
         False,
     )
+
+
+def _failed_payload(phase: str, code: str) -> dict[str, Any]:
+    """A failed attempt's payload as ingest stores it, its agent window started."""
+    record = {"phase": phase, "code": code, "message": None, "retryable": True}
+    return {
+        ATTEMPT_OUTCOME_KEY: "failed",
+        ATTEMPT_FAILURE_KEY: record,
+        "agent_execution": {"started_at": "2026-12-22T00:00:00Z", "finished_at": None},
+    }
+
+
+@pytest.mark.parametrize(
+    ("phase", "code", "output", "regrade", "expected"),
+    [
+        ("verifier", "verifier_not_scored", 9, False, "grader"),
+        ("agent", "agent_environment_error", 9, False, "agent"),
+        ("agent", "agent_environment_error", 0, False, "system"),
+        ("agent", "task_image_build_failed", None, False, "system"),
+        ("verifier", "capacity_unavailable", 9, False, "system"),
+        ("agent", "agent_environment_error", 9, True, "grader"),
+    ],
+)
+def test_a_failed_trial_names_whose_failure_it_was(
+    phase: str, code: str, output: int | None, regrade: bool, expected: str
+) -> None:
+    """The class reads the attempt's own record, output and regrade link."""
+    trial = _trial(harbor_payload=_failed_payload(phase, code), n_output_tokens=output)
+    job = JobSubmission(
+        job_id=trial.job_id,
+        purged_at=None,
+        failure_reason=code,
+        retry_of_trial_id=uuid4() if regrade else None,
+    )
+
+    assert _project(trial, job=job)["failure_class"] == expected
+    # A viewer who does not own the trial reads the same class.
+    assert _project(trial, job=job, principal=STRANGER)["failure_class"] == expected
+
+
+def test_a_failed_trial_with_no_job_is_classed_by_its_own_record() -> None:
+    """An imported trial has no job reason or regrade link to read."""
+    trial = _trial(
+        job_id=None, harbor_payload=_failed_payload("verifier", "verifier_not_scored")
+    )
+
+    assert _project(trial)["failure_class"] == "grader"
+
+
+@pytest.mark.parametrize("exception", [None, "VerifierTimeoutError"])
+def test_a_trial_with_no_failed_attempt_has_a_null_failure_class(
+    exception: str | None,
+) -> None:
+    """A scored or void trial says so with null; the standalone read omits the field."""
+    trial = _trial(exception_type=exception)
+    projected = _project(trial)
+
+    assert "failure_class" in projected and projected["failure_class"] is None
+    standalone = TrialDetail.model_validate(trial_read(trial, OWNER, scored=False))
+    assert "failure_class" not in standalone.model_dump(mode="json")
 
 
 def test_job_scoped_gateway_usage_is_retained_only_for_a_single_trial() -> None:
