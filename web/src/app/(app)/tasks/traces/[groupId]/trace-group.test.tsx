@@ -59,12 +59,6 @@ function serve(routes: Record<string, () => unknown>) {
   return request;
 }
 
-/** Answer the trace-to-skill switch with *refusal*, and whether a kept-out caller has *saved* conversations. */
-function launchSwitch(refusal: analysesApi.AnalysisLaunchOptions["refusal"], saved = false) {
-  vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions").mockResolvedValue({ plugin: "trace-to-skill", version: "0.1.0", targets: [], refusal });
-  vi.spyOn(qaApi, "hasSavedConversations").mockResolvedValue(saved);
-}
-
 /** Mount the group page with the tab's live stream. */
 function renderGroup() {
   const { Wrapper } = liveWrapper();
@@ -82,7 +76,6 @@ afterEach(() => {
 });
 
 it("plays the lead lane first, nests each subagent under its lead, and plays the lane picked", async () => {
-  launchSwitch(null);
   const explorer = lane("l-2", { parent_lane_id: "l-1", agent_id: "explorer", depth: 1 });
   serve({
     "/trace-groups/g-1": () => group("ready", [lane("l-1", { children: [explorer] })]),
@@ -106,7 +99,6 @@ it("plays the lead lane first, nests each subagent under its lead, and plays the
 });
 
 it("shows a converting group's lanes once its folder's subject reports the conversion", async () => {
-  launchSwitch(null);
   let stored = group("converting", []);
   const request = serve({ "/trace-groups/g-1": () => stored, "/trace-lanes/l-1/display": () => display("lead-session", 1) });
 
@@ -129,7 +121,6 @@ it("shows a converting group's lanes once its folder's subject reports the conve
 });
 
 it("says the lane is loading while its display is on the way", async () => {
-  launchSwitch(null);
   vi.stubGlobal("fetch", vi.fn(async (url: string) => (
     String(url).includes("/trace-lanes/")
       ? new Promise<Response>(() => {})
@@ -143,7 +134,6 @@ it("says the lane is loading while its display is on the way", async () => {
 });
 
 it("says a group is missing when the API answers 404, as it does for a group the caller may not read", async () => {
-  launchSwitch(null);
   serve({});
 
   renderGroup();
@@ -153,34 +143,23 @@ it("says a group is missing when the API answers 404, as it does for a group the
   expect(within(alert).queryByRole("button", { name: "Retry" })).toBeNull();
 });
 
-it.each(["legacy 404", "empty 204"])("says traces are not open when the plugin is absent (%s)", async (response) => {
-  const read = vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions");
-  if (response === "legacy 404") read.mockRejectedValue(new DatasetRequestError("unknown_plugin", 404));
-  else read.mockResolvedValue(null);
-  const request = serve({ "/trace-groups/g-1": () => group("ready", []) });
+it.each(["absent", "off", "failed"])("opens an authorized group when the plugin is %s", async (state) => {
+  const launch = vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions");
+  if (state === "failed") launch.mockRejectedValue(new DatasetRequestError("upstream down", 503));
+  else if (state === "off") launch.mockResolvedValue({ plugin: "trace-to-skill", version: "0.1.0", targets: [], refusal: "off" });
+  else launch.mockResolvedValue(null);
+  const saved = vi.spyOn(qaApi, "hasSavedConversations");
+  serve({ "/trace-groups/g-1": () => group("ready", []) });
 
   renderGroup();
 
-  expect(await screen.findByRole("alert")).toHaveTextContent("Agent traces are not open to your account.");
+  expect(await screen.findByRole("heading", { name: "Refactor session" })).toBeVisible();
   expect(screen.queryByText("Loading trace group…")).toBeNull();
-  expect(request).not.toHaveBeenCalled();
-});
-
-it.each([
-  ["saved nothing", false],
-  ["saved a trace-to-skill conversation", true],
-])("refuses the page, without reading the group, to a caller the switch keeps out who %s", async (_case, saved) => {
-  launchSwitch("off", saved);
-  const request = serve({ "/trace-groups/g-1": () => group("ready", []) });
-
-  renderGroup();
-
-  expect(await screen.findByRole("alert")).toHaveTextContent("Agent traces are not open to your account.");
-  expect(request).not.toHaveBeenCalled();
+  expect(launch).not.toHaveBeenCalled();
+  expect(saved).not.toHaveBeenCalled();
 });
 
 it("keeps a group that fails for a reason other than 404 retryable, and Retry shows it once the read succeeds", async () => {
-  launchSwitch(null);
   let down = true;
   vi.stubGlobal("fetch", vi.fn(async () => (down
     ? new Response(JSON.stringify({ detail: "upstream down" }), { status: 503 })
@@ -199,7 +178,6 @@ it("keeps a group that fails for a reason other than 404 retryable, and Retry sh
 });
 
 it("lists every lane of a 2,000-level subagent chain, each one level under the lane that started it", async () => {
-  launchSwitch(null);
   let chain: TraceLane | null = null;
   for (let depth = 1999; depth >= 0; depth -= 1) {
     chain = lane(`l-${depth}`, { parent_lane_id: depth ? `l-${depth - 1}` : null, depth, children: chain ? [chain] : [] });
@@ -215,7 +193,6 @@ it("lists every lane of a 2,000-level subagent chain, each one level under the l
 });
 
 it("plays the next group's lead lane, not the lane picked in the group before, when the page moves to it", async () => {
-  launchSwitch(null);
   serve({
     "/trace-groups/g-1": () => group("ready", [lane("l-1", { children: [lane("l-2", { parent_lane_id: "l-1", agent_id: "explorer", depth: 1 })] })]),
     "/trace-groups/g-2": () => ({ ...group("ready", [lane("l-9", { group_id: "g-2" })]), group_id: "g-2", label: "Second session" }),
@@ -236,7 +213,6 @@ it("plays the next group's lead lane, not the lane picked in the group before, w
 });
 
 it.each([503, 429])("keeps a lane whose display read fails with %i retryable, and Retry plays it once the read succeeds", async (code) => {
-  launchSwitch(null);
   let down = true;
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
     if (!String(url).includes("/trace-lanes/")) return new Response(JSON.stringify(group("ready", [lane("l-1")])), { status: 200 });
@@ -259,7 +235,6 @@ it.each([
   [404, "Trace not found"],
   [413, "Trace display exceeds the playback limit"],
 ])("shows a lane whose display read the route refuses with %i as final, with no Retry", async (code, detail) => {
-  launchSwitch(null);
   vi.stubGlobal("fetch", vi.fn(async (url: string) => (
     String(url).includes("/trace-lanes/")
       ? new Response(JSON.stringify({ detail }), { status: code })
@@ -273,21 +248,8 @@ it.each([
   expect(within(alert).queryByRole("button", { name: "Retry" })).toBeNull();
 });
 
-it("says the access check failed, without reading the group, when the launch switch cannot be read", async () => {
-  vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions").mockRejectedValue(new DatasetRequestError("upstream down", 503));
-  const request = serve({ "/trace-groups/g-1": () => group("ready", []) });
-
-  renderGroup();
-
-  expect(await screen.findByRole("alert")).toHaveTextContent("Could not check whether agent traces are open to your account.");
-  expect(request).not.toHaveBeenCalled();
-});
-
-it.each([
-  ["the launch switch", () => vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions").mockReturnValue(new Promise(() => {}))],
-  ["the group", () => { launchSwitch(null); vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => {}))); }],
-])("says the page is loading while %s is being read", async (_read, pending) => {
-  pending();
+it("says the page is loading while the group is being read", async () => {
+  vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => {})));
 
   renderGroup();
 
@@ -296,7 +258,6 @@ it.each([
 
 /** Load g-1 ready with lane l-1 playing, then answer the group's next read with *code*. */
 async function reReadGroupAs(code: number) {
-  launchSwitch(null);
   let answer = 200;
   vi.stubGlobal("fetch", vi.fn(async (url: string) => (
     String(url).includes("/trace-lanes/")
@@ -337,22 +298,10 @@ it("says the group is gone when a re-read answers 404, as it does once the group
 });
 
 it("says a group with no lanes has none, instead of an empty viewer", async () => {
-  launchSwitch(null);
   serve({ "/trace-groups/g-1": () => ({ ...group("failed", []), failure: "no events in trace" }) });
 
   renderGroup();
 
   expect(await screen.findByText("no events in trace")).toBeInTheDocument();
   expect(screen.getByRole("status")).toHaveTextContent("This group has no lanes.");
-});
-
-it("says traces are not open when the switch keeps the caller out, even if their saved chats cannot be read", async () => {
-  vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions").mockResolvedValue({ plugin: "trace-to-skill", version: "0.1.0", targets: [], refusal: "off" });
-  vi.spyOn(qaApi, "hasSavedConversations").mockRejectedValue(new DatasetRequestError("upstream down", 503));
-  const request = serve({ "/trace-groups/g-1": () => group("ready", []) });
-
-  renderGroup();
-
-  expect(await screen.findByRole("alert")).toHaveTextContent("Agent traces are not open to your account.");
-  expect(request).not.toHaveBeenCalled();
 });

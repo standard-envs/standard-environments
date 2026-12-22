@@ -99,7 +99,7 @@ async def test_refused_trace_never_uses_storage_or_projection_slot(
     session = AsyncMock(spec=AsyncSession)
     session.scalar.return_value = (
         None
-        if access == "denied"
+        if access in {"denied", "operator"}
         else TraceLane(
             lane_id=LANE_ID,
             atif_digest=None if access == "no_atif" else "sha256:" + "a" * 64,
@@ -120,10 +120,7 @@ async def test_refused_trace_never_uses_storage_or_projection_slot(
     storage.stat.assert_not_awaited()
     storage.get_prefix.assert_not_awaited()
     slot.assert_not_awaited()
-    if access == "operator":
-        session.scalar.assert_not_awaited()
-    else:
-        session.scalar.assert_awaited_once()
+    session.scalar.assert_awaited_once()
 
 
 async def test_trace_waits_for_projection_admission_before_stat_or_read(
