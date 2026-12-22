@@ -482,13 +482,13 @@ so Run 2 shares Antigravity off-idle wakes and Grok `results/` and `send` lock).
 After `done`, closing-turn bytes flush to the ended run as late batches without
 `reopen`; a deferred `end_pending` sends `/end` once batch 1 lands (without
 running `on_ended`, so leftover Grok results clear only at CLI session end) and
-clears on permanent 401/403/413/422 refusal. Once a `new_work_events` wake arrives at or after `done_at`
-(or on any wake for Antigravity/Pi with empty `new_work_events`), the uploader cuts
-at the first prompt record at or after `done_at` via `WorkflowCli.prompt_time`
-(Claude slash commands included, skipping `tool_result`, `isMeta`,
-`isCompactSummary`, `isVisibleInTranscriptOnly`, local-command/bash output,
-`[Request interrupted by user`, `<task-notification>`, and Codex injected
-context/notification blocks; Antigravity `USER_INPUT`; Pi `message`/`user` after
+clears on permanent 401/403/413/422 refusal. Once a `new_work_events` wake
+arrives at or after `done_at` (or on any wake for Antigravity/Pi with empty
+`new_work_events`), the uploader cuts at the first prompt record at or after
+`done_at` via `WorkflowCli.prompt_time` (Claude slash commands included,
+skipping `tool_result`, `isMeta`, `isCompactSummary`,
+`isVisibleInTranscriptOnly`, local-command/bash output, `[Request interrupted
+by user`, `<task-notification>`, and Codex injected context/notification blocks; Antigravity `USER_INPUT`; Pi `message`/`user` after
 any `parentSession` fork cutoff; Grok `role=="user"` matched against hook-saved
 `turns` with `pos` backfilled from the known transcript path when omitted).
 The new run (`<session>-2`, …) starts at `start_offset` (batch 1, step 1, 0 tokens),
