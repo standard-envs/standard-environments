@@ -58,3 +58,15 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched okf/architectures/campaigns.md for store_reader_model_pages, store_reader_group_pages, store_readers, store_reader_totals, backfill_reader_totals, store_model_group_settings, build_model_group_settings, build_model_setup, first_coverage_writes, analyze_reader_model_stats, analyze_reader_group_stats, lock_setup; 0 matches; full note not read."
+- note: "okf/adrs/adr-0056-benchmark-reader-totals.md"
+  by: "antigravity/sta-879-ask-reader-stamp-rebuilds"
+  at: "2026-12-22T14:42:31.064666Z"
+  kind: reread
+  status: pass
+  method: "Targeted reread of ADR-0056 lines 215-248 and analyze-board.md lines 1475-1505 against analyze_stats.py (_ask_reader_setup_rebuild deleted=True checks only AnalyzeReaderModelStats.settings_id; build_model_setup page write triggers on not had_page or computed_at moved beside AnalyzeReaderModelStats or ordinary manifest); unrelated sections not re-read."
+- note: "okf/architectures/analyze-board.md"
+  by: "antigravity/sta-879-ask-reader-stamp-rebuilds"
+  at: "2026-12-22T14:42:31.064666Z"
+  kind: reread
+  status: pass
+  method: "Targeted reread of ADR-0056 lines 215-248 and analyze-board.md lines 1475-1505 against analyze_stats.py (_ask_reader_setup_rebuild deleted=True checks only AnalyzeReaderModelStats.settings_id; build_model_setup page write triggers on not had_page or computed_at moved beside AnalyzeReaderModelStats or ordinary manifest); unrelated sections not re-read."

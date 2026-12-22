@@ -1482,8 +1482,11 @@ to a covered reader (STA-880, below). The Standard read path is unchanged.
   `lock_owners`, falling back to asking remaining live writes if the lookup fails so the drain's
   owner writes still commit), `_store_reader_gap` on live `backfill_reader_totals`
   writes (skipping orphan cleanups), and `store_model_group_settings` (`ask_reader_rebuild=True` in
-  `build_model_setup` under `lock_setup` when `AnalyzeModelStats.computed_at` moved or the row was
-  deleted beside a reader row or ordinary manifest); `rebuild_model_group_settings` and
+  `build_model_setup` under `lock_setup`: on a benchmark page write when there was no prior stored
+  page (`not had_page`, even without a `computed_at` change) or `AnalyzeModelStats.computed_at`
+  moved and either `AnalyzeReaderModelStats` holds `settings_id` or `LeaderboardTotalsAudience`
+  holds `(benchmark_id, 'audience:ordinary')`, and on deleting an existing `AnalyzeModelStats` row
+  only when `AnalyzeReaderModelStats` holds `settings_id`); `rebuild_model_group_settings` and
   `store_reader_debt` emit no self-ask. When the
   readers get no page (no saved group, or a setup their live read refuses with
   `BenchmarkRevisionNotFound`), the row keeps its stamp with no page, empty coverage and both score

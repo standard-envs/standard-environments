@@ -230,9 +230,13 @@ record holds the parts later PRs build on.
     dropped (`RebuildPass()`), and one whose fresh stamp moved is dropped with
     `RebuildPass(again=True)`. External setup stores outside `rebuild_benchmark`
     (`store_model_group_settings`, opting in via `ask_reader_rebuild=True`) check under `lock_setup`
-    and ask a benchmark rebuild (`cause="model_setup"`) when a benchmark `AnalyzeModelStats` row's
-    stamp moved or was deleted and a stored reader setup row (or, on a page write, an ordinary
-    manifest) exists; `rebuild_model_group_settings` and `store_reader_debt` keep no self-ask. A row with no page
+    and ask a benchmark rebuild (`cause="model_setup"`): on a benchmark page write (`page is not None`)
+    when there was no prior stored page (`kept is None` or `kept.page is None`, even without a
+    `computed_at` change) or `AnalyzeModelStats.computed_at` moved and either `AnalyzeReaderModelStats`
+    holds `settings_id` or `LeaderboardTotalsAudience` holds `(benchmark_id, 'audience:ordinary')`,
+    and on deleting an existing `AnalyzeModelStats` row (`page is None` and `kept is not None`) only
+    when `AnalyzeReaderModelStats` holds `settings_id` (`deleted=True`); `rebuild_model_group_settings`
+    and `store_reader_debt` keep no self-ask. A row with no page
     (no saved group, or a setup the readers' read refuses with `BenchmarkRevisionNotFound`) means
     readers have no stored page and are scored live; it never means an empty leaderboard.
 
