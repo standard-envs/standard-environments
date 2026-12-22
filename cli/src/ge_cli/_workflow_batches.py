@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -86,6 +87,8 @@ class Session:
     file: Path
     root: Path
     row: dict[str, Any]
+    #: Files the session filled before `file`; the byte cursor runs through them all.
+    earlier: tuple[Path, ...] = ()
 
     @property
     def started(self) -> bool:
@@ -94,9 +97,14 @@ class Session:
 
     def read(self) -> bytes:
         """Read from the last complete piece, retaining pending lines on disk."""
-        with open_confined_bytes(self.file, root=self.root) as stream:
-            stream.seek(self.row["offset"])
-            return stream.read()
+        skip, parts = self.row["offset"], []
+        for file in (*self.earlier, self.file):
+            with open_confined_bytes(file, root=self.root) as stream:
+                size = stream.seek(0, os.SEEK_END)
+                stream.seek(min(skip, size))
+                parts.append(stream.read())
+                skip = max(skip - size, 0)
+        return b"".join(parts)
 
     def save(self, **changes: Any) -> None:
         """Publish counters and their cursor together for status and recovery."""

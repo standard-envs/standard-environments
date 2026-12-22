@@ -296,23 +296,15 @@ def _codex_parent(data: bytes) -> str | None:
 def _codex_read_group(
     lead: Session, target: Destination, load_session: SessionLoader
 ) -> list[tuple[Session, bytes]]:
-    """Collect unread bytes from each log a hook has named for this lead."""
+    """Collect unread bytes from each log a hook has named for this lead. A rewind
+    starts another file of later records, read as the rest of the same log."""
     del target
     group: list[tuple[Session, bytes]] = []
-    for name, log in lead.row.get("files", {}).items():
+    for name, logs in lead.row.get("files", {}).items():
         child = name != lead.row["session"]
-        session = load_session(lead.root, lead.root / log, name) if child else lead
-        known = session.row.get("file", log)
-        if known != log and not session.row.get("pending"):
-            # A rewind's file holds only later records, so read it from its start.
-            session.row.update(
-                offset=0, interval=None, base_step=session.row["last_step_id"]
-            )
-            if name in lead.row["stopped"]:
-                lead.row["stopped"][name] = None
-            known = log
-        # An unanswered request is about the old file, so it is finished from there.
-        session.file, session.row["file"] = lead.root / known, known
+        *earlier, file = (lead.root / log for log in logs)
+        session = load_session(lead.root, file, name) if child else lead
+        session.file, session.earlier = file, tuple(earlier)
         try:
             data = session.read()
         except (FileNotFoundError, ConfinedReadRefusedError, NotADirectoryError):

@@ -173,7 +173,8 @@ For Codex, each hook names the log to read: the lead's, or the sub-agent's own,
 which the lead's saved state keeps, so a child uploads from its `SubagentStart` on.
 The child's own log names its parent and marks where its copy of the parent's
 history ends; the copy is skipped. A rewind gives the session a new file holding only
-later records, read from its start with step numbers going on. A reply is sent whole,
+later records. The uploader reads a session's files in the order hooks named them, as
+one log, so turns the first still held go out before the new ones. A reply is sent whole,
 with the usage Codex recorded for it. Only files under `sessions` in the hook's own
 Codex home are read, never through a link.
 Codex runs every terminal's hooks in one background process with the variables of the

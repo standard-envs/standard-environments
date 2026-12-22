@@ -127,8 +127,10 @@ def _take_wakes(folder: Path, lead: Session) -> bool:
         event = json.loads(wake.read_text())
         send = send or not event.get("local", False)
         kind = event["kind"]
-        if files := event.get("files"):
-            lead.row["files"] = {**lead.row.get("files", {}), **files}
+        for name, file in event.get("files", {}).items():
+            files = lead.row.setdefault("files", {}).setdefault(name, [])
+            if file not in files:
+                files.append(file)
         if (kind == "SessionStart" and event["resume"]) or (
             kind == "UserPromptSubmit" and lead.row.get("ended")
         ):

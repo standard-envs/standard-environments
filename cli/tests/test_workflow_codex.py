@@ -258,6 +258,39 @@ def test_rewind_continues_in_the_new_file_without_repeats(
     assert sent[-1][1]["total_tokens"] == 30
 
 
+@pytest.mark.parametrize("trouble", ["signed out", "server down"])
+def test_rewind_sends_what_the_first_file_still_held(
+    codex: Codex, sent: list[Any], monkeypatch: pytest.MonkeyPatch, trouble: str
+) -> None:
+    """Turns no hook could send before the rewind go out before the new file's."""
+    old, new = codex.file(LEAD), codex.file(LEAD, GRANDCHILD)
+    codex.open(old, LEAD)
+    codex.turn(old, "first", "one")
+    with monkeypatch.context() as broken:
+        if trouble == "signed out":
+            missing = codex.home / "auth.json"
+            broken.setattr(_push, "login_path", lambda: missing)
+        else:
+            down = httpx.MockTransport(lambda request: httpx.Response(503))
+            broken.setattr(_push, "client", lambda: httpx.Client(transport=down))
+        codex.hook("Stop", old)
+        codex.write(old, _said("user", "second"), _said("assistant", "interrupted"))
+        codex.hook("SessionEnd", old)
+    assert not sent
+    codex.ordinals[new] = 15
+    codex.open(new, LEAD)
+    codex.hook("SessionStart", new, source="resume")
+    codex.turn(new, "again", "two")
+    codex.hook("Stop", new)
+    # A hook delivered late still names the first file.
+    codex.hook("PostToolUse", old)
+    codex.turn(new, "more", "three")
+    codex.hook("Stop", new)
+    expected = ["first", "one", "second", "interrupted", "again", "two"]
+    assert _shown(sent, LEAD) == [*expected, "more", "three"]
+    assert sent[-1][1]["total_tokens"] == 45
+
+
 def test_clear_starts_its_own_run_and_a_late_end_closes_only_the_old_one(
     codex: Codex, sent: list[Any]
 ) -> None:

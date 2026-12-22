@@ -26,3 +26,10 @@
   status: unknown
   method: "Dependency-only: Named only because docs_seed/cli.json gained one paragraph, cli-workflow-codex. Searched the note for cli-workflow, se workflow, CODEX_HOME, hooks.json and live workflow: the only hits are the Codex sign-in steps at lines 368, 371 and 383, which this does not touch. The note was not read in full."
   details: "No change: one guide paragraph."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1145-codex-live"
+  at: "2026-12-22T10:27:51.091779Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:138-155 against _workflow_cli.py:286-318 (_codex_read_group), Session.read in _workflow_batches.py and _take_wakes in _workflow_upload.py. The rest was not read again."
+  details: "A rewound Codex session's files are read in order as one log."
