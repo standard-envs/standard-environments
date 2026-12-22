@@ -10,3 +10,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named by the impact check only because a note it depends on changed (analyze-board.md or zero-display-sync.md, for STA-1392's values parts beside the Analyze cells). Searched the whole file with rg -i for analyze_board_parts, analyze_parts, task_values, first_view, BOARD_SECTIONS, analyzeBoards, publicSelection, drain_public_asks, ADR-0061, ADR-0089 and assemble: no match. The note was not re-read."
+- note: "okf/adrs/adr-0089-analyze-first-view-parts.md"
+  by: "claude/sta-1392-store-compact-values"
+  at: "2026-12-22T22:45:23.518222Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note against c7cb958b0: split, assemble, assemble_text, store_parts and document_parts in analyze_parts.py, BOARD_SECTIONS, backfill_board_sections, FRONTIER_MEASURES and the cell readers in analyze_stats.py, drain_public_asks in board_keys.py, the three board queries in queries.ts, publication.json, the page's cell readers in board-model.ts, board-cards.tsx, board-charts.ts and worth-analyzing.tsx, boardFromParts in analyze-board.ts, and the Zero release order in deploy.yml. The sizes and timings were compared with this ticket's design and proof records, not measured again. The second and third changes have no code yet, so Decision 5 and the last row of the release table were not checked against any."
+  details: "Two Context and Decision 5 statements were corrected in this read: which page parts read cells, and why a values part's digest is checked."

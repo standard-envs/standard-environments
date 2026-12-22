@@ -34,11 +34,12 @@ The second adds the Zero queries that read them. The third has the page open fro
 
 ## Context
 
-A page that opens an Analyze board receives every part of it. On RandomBench's board that
-is 6,172 parts and 34.5 MB decoded, of which 5,792 parts and 31.1 MB are cells, one part per
-run group and task. The first view uses the cells for three small things: each measure's
-range, the task counts the frontier cards print for a group they leave out, and the two By
-task cards, which sit further down and read only a cell's mean and count.
+A page that opens an Analyze board receives every part of its document. On RandomBench's
+board that is 6,172 parts and 34.5 MB decoded, of which 5,792 parts and 31.1 MB are cells, one
+part per run group and task. The first view needs two small things from the cells: each
+measure's range, and the task counts the frontier cards print for a group they leave out. The
+two By task cards, which sit further down, and the tasks under Worth analyzing, in a closed
+fold, read no more of a cell than its mean and count.
 
 A local test on 2026-12-22 gave a client the same board both ways, through zero-cache 1.12.0
 with this repo's settings (12 pairs of reads, medians). Reading every part took 1,907 ms to
@@ -60,8 +61,8 @@ decoded. The board was synthetic, the client was Node, and the test read
    an open tab receives the parts it received before; `first_view` arrives inside the
    board-wide part, and the page's schema drops it.
 5. **A values part is drawn only when its digest is the one `first_view` names.** This is the
-   rule for the page change. Parts of one commit can reach a page apart, and the digest keeps
-   it from mixing two builds.
+   rule for the page change. The page will read the two through separate queries, and the
+   digest keeps it from drawing the values of one build beside the board of another.
 6. **Boards stored before this are rebuilt once,** by the start-up pass that does so for
    every such key (`BOARD_SECTIONS`).
 
