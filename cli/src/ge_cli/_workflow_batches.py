@@ -1,4 +1,4 @@
-"""Send a Claude session's projected steps in acknowledged workflow batches."""
+"""Send a session's projected steps in acknowledged workflow batches."""
 
 from __future__ import annotations
 
@@ -8,14 +8,17 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import httpx
 
 from ge_cli import _workflow_state as state
-from ge_cli_core.claude_code_projection import TracingPeriods, project_claude_session
+from ge_cli_core.claude_code_projection import TracingPeriods
 from ge_cli_core.harbor.safe_read import open_confined_bytes
 from ge_cli_core.scrubber import Scrubber, scrub_structure
+
+if TYPE_CHECKING:
+    from ge_cli._workflow_cli import WorkflowCli
 
 
 class UploadFailed(Exception):
@@ -38,6 +41,7 @@ class Destination:
     project: Path
     run: dict[str, str]
     periods: TracingPeriods
+    cli: WorkflowCli
 
     def check_periods(self) -> None:
         """Discard stale reads even when the project was reconnected during a send."""
@@ -46,6 +50,9 @@ class Destination:
 
     def post(self, route: str, body: dict[str, Any]) -> httpx.Response:
         """Send to the login URL while this project is enabled."""
+        # Review #4333: turning tracing off can overtake a request past this check;
+        # any steps in its body were written while tracing was on, and holding the
+        # switch lock across the request would make `off` wait for the network.
         self.check_periods()
         try:
             return self.client.post(
@@ -173,7 +180,7 @@ class Session:
                 )
             final = final_at is not None
             limit = final_at - row["offset"] if final_at is not None else None
-            piece = project_claude_session(
+            piece = target.cli.project_session(
                 data[:length],
                 next_step_id=row["base_step"] + 1,
                 subagent=bool(row.get("parent_session")),

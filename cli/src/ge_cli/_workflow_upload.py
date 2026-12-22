@@ -1,4 +1,4 @@
-"""Detached se workflow hook worker for Claude Code."""
+"""Detached se workflow hook worker driven by the per-CLI registry."""
 
 from __future__ import annotations
 
@@ -13,6 +13,7 @@ from uuid import uuid4
 
 if TYPE_CHECKING:
     from ge_cli._workflow_batches import Destination, Session
+    from ge_cli._workflow_cli import WorkflowCli
 
 
 def _digest(*names: str) -> str:
@@ -21,15 +22,19 @@ def _digest(*names: str) -> str:
 
 
 def _session(
-    root: Path, file: Path, project: Path, workflow: str, run: dict[str, str], name: str
+    cli: str,
+    root: Path,
+    file: Path,
+    project: Path,
+    workflow: str,
+    run: dict[str, str],
+    name: str,
 ) -> Session:
-    """Load the checkpoint for this workflow, lane, run and Claude session."""
+    """Load the checkpoint for this workflow, lane, run, CLI and session."""
     from ge_cli import _workflow_state as state
     from ge_cli._workflow_batches import Session
 
-    identity = _digest(
-        workflow, run.get("lane", "default"), run["run"], "claude-code", name
-    )
+    identity = _digest(workflow, run.get("lane", "default"), run["run"], cli, name)
     path = state.home() / "sessions" / f"{identity}.json"
     try:
         row = json.loads(path.read_text())
@@ -38,7 +43,7 @@ def _session(
             project=str(project),
             workflow_id=workflow,
             **run,
-            cli="claude-code",
+            cli=cli,
             session=name,
             seat=os.environ.get("SE_WORKFLOW_SEAT") or None,
             last_batch=0,
@@ -50,99 +55,6 @@ def _session(
     return Session(path, file, root, row)
 
 
-def _calls(data: bytes) -> set[str]:
-    """Index spawners even when their tool call still awaits a result."""
-    calls = set()
-    for line in data.splitlines():
-        if b'"tool_use"' not in line:
-            continue
-        try:
-            event = json.loads(line)
-        except ValueError:
-            continue
-        if not isinstance(event, dict) or event.get("type") != "assistant":
-            continue
-        message = event.get("message")
-        if not isinstance(message, dict) or not isinstance(
-            message.get("content"), list
-        ):
-            continue
-        for block in message["content"]:
-            if (
-                isinstance(block, dict)
-                and block.get("type") == "tool_use"
-                and block.get("name") in ("Agent", "Task")
-                and isinstance(block.get("id"), str)
-            ):
-                calls.add(block["id"])
-    return calls
-
-
-def _parent(session: Session, calls: dict[str, str]) -> str | None:
-    """Link a sidechain to its spawner even when their files are siblings."""
-    from ge_cli_core.harbor.safe_read import read_confined_text
-
-    try:
-        meta = json.loads(
-            read_confined_text(
-                session.file.with_suffix(".meta.json"), root=session.root
-            )
-        )
-        return calls[meta["toolUseId"]]
-    except (OSError, KeyError, ValueError, TypeError):
-        return None
-
-
-def _read_group(lead: Session, target: Destination) -> list[tuple[Session, bytes]]:
-    """Collect unread bytes from the lead and both Claude subagent layouts."""
-    from ge_cli_core.harbor.safe_read import ConfinedReadRefusedError
-
-    folder = lead.file.with_suffix("") / "subagents"
-    files = {lead.row["session"]: lead}
-    for pattern in ("agent-*.jsonl", "workflows/wf_*/agent-*.jsonl"):
-        for path in folder.glob(pattern):
-            name = path.stem.removeprefix("agent-")
-            if name and name not in files:
-                files[name] = _session(
-                    lead.root,
-                    path,
-                    target.project,
-                    lead.row["workflow_id"],
-                    target.run,
-                    name,
-                )
-
-    group = []
-    calls = {}
-    for name, session in files.items():
-        try:
-            data = session.read()
-        except (FileNotFoundError, ConfinedReadRefusedError, NotADirectoryError):
-            if session is lead:
-                raise
-            continue
-        group.append((session, data))
-        spawned = set(session.row.get("spawned", [])) | _calls(data)
-        if spawned:
-            session.row["spawned"] = sorted(spawned)
-            calls.update(dict.fromkeys(spawned, name))
-
-    resolved = group[:1]
-    for child, data in group[1:]:
-        if not child.started:
-            parent = _parent(child, calls)
-            if parent is None:
-                if (
-                    not lead.row.get("ending")
-                    and child.row["session"] not in lead.row["stopped"]
-                ):
-                    continue
-                parent = lead.row["session"]
-            child.row["parent_session"] = parent
-        resolved.append((child, data))
-    return resolved
-
-
 def _flush(lead: Session, target: Destination) -> None:
     """Flush every file before ending the lead's session or implicit run."""
     from ge_cli import _workflow_state as state
@@ -151,7 +63,20 @@ def _flush(lead: Session, target: Destination) -> None:
     row = lead.row
     force = row.get("ending", False)
     named = bool(state.run_name())
-    group = _read_group(lead, target)
+
+    def load_session(root: Path, file: Path, name: str) -> Session:
+        """Load a sibling session under this workflow, run and CLI."""
+        return _session(
+            target.cli.name,
+            root,
+            file,
+            target.project,
+            row["workflow_id"],
+            target.run,
+            name,
+        )
+
+    group = target.cli.read_group(lead, target, load_session)
     stopped = dict(row["stopped"])
     # Snapshot after the wait. Later hooks can complete this turn or start another.
     for active, data in group:
@@ -160,7 +85,6 @@ def _flush(lead: Session, target: Destination) -> None:
             stopped[name] = active.row["offset"] + len(data)
     if stopped != row["stopped"]:
         lead.save(stopped=stopped.copy())
-
     try:
         for active, data in group:
             name = active.row["session"]
@@ -193,7 +117,9 @@ def _take_wakes(folder: Path, lead: Session) -> bool:
     wakes = sorted(folder.glob("*.wake"))
     if not wakes:
         return False
-    # Give later wakes a full second too. Claude can write after Stop.
+    # Review #4333: `next` is already released here, so a hook during this wait
+    # queues behind this sender (later hooks leave wakes for it) and reads its
+    # own wake after us with a full second for records flushed after Stop.
     time.sleep(1)
     stopped = lead.row.get("stopped", {}).copy()
     send = False
@@ -218,7 +144,12 @@ def _take_wakes(folder: Path, lead: Session) -> bool:
 
 
 def _enqueue(
-    lead: Session, event: dict[str, Any], run: dict[str, str], *, local: bool
+    adapter: WorkflowCli,
+    lead: Session,
+    wake_payload: dict[str, Any],
+    run: dict[str, str],
+    *,
+    local: bool,
 ) -> None:
     """Leave a wake before electing one sender and at most one waiter per lead."""
     import fcntl
@@ -232,15 +163,7 @@ def _enqueue(
 
     folder = lead.path.with_suffix("")
     wake = folder / f"{time.time_ns()}-{uuid4()}.wake"
-    state.write_state(
-        wake,
-        dict(
-            kind=event["hook_event_name"],
-            local=local,
-            resume=event.get("source") == "resume",
-            agent=event.get("agent_id"),
-        ),
-    )
+    state.write_state(wake, {**wake_payload, "local": local})
     with (folder / "send").open("a") as sender:
         with (folder / "next").open("a") as waiter:
             try:
@@ -254,7 +177,13 @@ def _enqueue(
         if workflow != lead.row["workflow_id"]:
             return
         lead = _session(
-            lead.root, lead.file, resolved, workflow, run, lead.row["session"]
+            adapter.name,
+            lead.root,
+            lead.file,
+            resolved,
+            workflow,
+            run,
+            lead.row["session"],
         )
         if not _take_wakes(folder, lead):
             return
@@ -277,55 +206,51 @@ def _enqueue(
                 resolved,
                 run,
                 periods,
+                adapter,
             )
             _flush(lead, target)
 
 
-def upload(event: dict[str, Any]) -> None:
-    """Accept a Claude hook for a connected project and its own lead transcript."""
+def upload(event: dict[str, Any], *, cli: str | None = None) -> None:
+    """Accept a hook payload for a registered CLI and connected project."""
+    from ge_cli import _workflow_cli as registry
     from ge_cli import _workflow_state as state
-    from ge_cli_core.harbor.safe_read import resolve_chosen_root
 
+    adapter = registry.WORKFLOW_CLIS.get(registry.DEFAULT_CLI if cli is None else cli)
+    if adapter is None:
+        return
     project, workflow = state.connection(Path.cwd())
     # Review #4333: ADR-0079 lets a clone name a workflow whose key the user saved.
     # Binding that key to one project would require reconnecting each checkout.
     # Code rule 14 reserves that new refusal for the principal.
     if not state.key_path(workflow).is_file():
         return
+    accepted = adapter.accept_hook(event)
+    if accepted is None:
+        return
     off = state.off_periods(project).off
-    kind = event["hook_event_name"]
+    kind = accepted.wake["kind"]
     if (
         off
         and kind != "SessionEnd"
-        and not (kind == "SessionStart" and event.get("source") == "resume")
+        and not (kind == "SessionStart" and accepted.wake.get("resume"))
     ):
         return
-    name = event["session_id"]
-    chosen = Path(
-        os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude"
-    ).absolute()
-    root = resolve_chosen_root(chosen)
-    path = Path(event["transcript_path"])
-    try:
-        relative = path.relative_to(chosen / "projects")
-    except ValueError:
-        relative = path.relative_to(root / "projects")
-    path = root / "projects" / relative
-    if (
-        len(relative.parts) != 2
-        or ".." in relative.parts
-        or not isinstance(name, str)
-        or not name
-        or path.name != f"{name}.jsonl"
-    ):
-        return
-    run = {"run": state.run_name() or name}
+    run = {"run": state.run_name() or accepted.session_id}
     if lane := state.lane_name():
         run["lane"] = lane
-    lead = _session(root, path, project, workflow, run, name)
+    lead = _session(
+        adapter.name,
+        accepted.root,
+        accepted.file,
+        project,
+        workflow,
+        run,
+        accepted.session_id,
+    )
     if off and kind == "SessionStart" and not lead.started:
         return
-    _enqueue(lead, event, run, local=off)
+    _enqueue(adapter, lead, accepted.wake, run, local=off)
 
 
 def main() -> None:
