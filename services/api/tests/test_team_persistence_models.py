@@ -111,6 +111,11 @@ def test_new_team_persistence_models_exported_with_expected_keys_and_fks() -> No
     ]
     assert _fk_specs(JobSeatCredential) == {
         (("job_id",), ("job_submissions.job_id",), "CASCADE"),
+        (
+            ("job_id", "seat_name"),
+            ("job_team_seats.job_id", "job_team_seats.seat_name"),
+            "CASCADE",
+        ),
         (("credential_id",), ("user_credentials.credential_id",), "CASCADE"),
     }
     cred_indexes = {

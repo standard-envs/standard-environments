@@ -635,6 +635,8 @@ async def compute_family(
         }
         # A regrade's trial is a grade even without a reward: stored, not counted.
         if trial_rewards or trial.retry_of_trial_id is not None:
+            # Review (PR 4301), shown invalid: STA-1075B wires Trial ingest; copying
+            # these nullable columns keeps `_write_projection` from raising KeyError.
             grades[trial.trial_id] = {
                 "grade_trial_id": trial.trial_id,
                 "run_trial_id": root,

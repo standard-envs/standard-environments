@@ -202,6 +202,11 @@ def upgrade() -> None:
             nullable=False,
             server_default=sa.func.now(),
         ),
+        sa.ForeignKeyConstraint(
+            ("job_id", "seat_name"),
+            ("job_team_seats.job_id", "job_team_seats.seat_name"),
+            ondelete="CASCADE",
+        ),
         sa.CheckConstraint("length(btrim(seat_name)) > 0", name="seat_name_nonempty"),
         if_not_exists=True,
     )
