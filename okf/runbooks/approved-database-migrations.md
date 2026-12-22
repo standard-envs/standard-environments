@@ -135,26 +135,34 @@ schema needs no upgrade. Only a migration that runs opens a database
 Deployment. A later code-only release checks its expected heads against
 the latest migration record.
 
-The job exchanges GitHub's OIDC token for the dedicated Cloud SQL
-migrator identity. When `pending` selects a paired hosted SHA (and checks private `migrations/versions/`,
-`ge_hosted/features.toml`, or `hosted_web/**/zero/**` changes alongside public
-changes via `require-migration-head.sh --hosted-changed`), the `migrate` job
-mints a read-only GitHub App token (`actions/create-github-app-token`), checks
-out `.hosted` with `persist-credentials: false`, verifies roots and revisions
-with `scripts/hosted_checkout.py verify`, runs `require-migration-head.sh`
-against both repositories (public behind-main plus CI; hosted main or a commit
-behind it, without a duplicate CI query since Build already qualified the pair,
-and without refusing one that lacks hosted main's newer migrations, because Build
-keeps the last checked hosted revision while the tip is unchecked), records
-`public_commit`, `private_commit`, `release_id` and the control-plane image's
-comma-joined effective heads (`alembic_head`) on the `task=database-migration`
-Deployment payload, and stages the two-chain tree via `.hosted/scripts/assemble_migrations.py`
-before upgrading (and removes `.hosted` under `always()`). A pair older than the
-hosted head already in the database stops at `Can't locate revision` and applies
-nothing. Migrate's Deployment is already open by then, so that failure holds
-releases until a later run migrates. When no hosted pair
-is recorded, the workflow runs public-only as before. The job starts the pinned
-Cloud SQL Auth Proxy, installs the locked API environment, runs `scripts/migrate.py`
+The first hosted revision requires migration. If the other checks found
+nothing pending and the hosted SHA changed, `pending` compares the last
+applied hosted commit with the selected one using
+`require-migration-head.sh --hosted-changed`. Changes under `migrations/versions/`
+or `hosted_web/**/zero/**`, or to `ge_hosted/features.toml`, trigger migration.
+A rename counts if either name matches. The job also requests migration if
+the comparison returns at least 300 files or a status other than `ahead` or
+`identical`.
+
+For a pair, the `migrate` job mints a read-only GitHub App token, checks out
+`.hosted` with `persist-credentials: false` and verifies both checkout roots
+and revisions with `scripts/hosted_checkout.py verify`. The public guard
+still checks CI and the schema files against public `main`. The hosted guard
+accepts hosted `main` or an ancestor. Build already checked the hosted
+revision, so a newer migration on hosted `main` can wait for its own release.
+
+For a pair, the `task=database-migration` Deployment records `public_commit`,
+`private_commit`, `release_id` and the control-plane image's comma-joined
+effective heads (`alembic_head`). The job stages both chains with
+`.hosted/scripts/assemble_migrations.py` and removes `.hosted` under `always()`.
+If the selected scripts lack a hosted revision already in the database,
+Alembic stops at `Can't locate revision` before applying migrations. The
+Deployment is open by then, so the failure holds releases until a later
+migration succeeds. Without a pair the workflow uses public scripts.
+
+The job installs the locked API environment before assembly. It exchanges
+GitHub's OIDC token for the dedicated Cloud SQL migrator identity, starts
+the pinned Cloud SQL Auth Proxy, runs `scripts/migrate.py`
 (`alembic upgrade heads`, with `env.py`'s `_targets_head()` matching
 `context.get_head_revisions()`), and requires `migrations_report.py` to report
 the effective head(s) (`head <rev>` or `heads <r1>,<r2>`) with zero pending

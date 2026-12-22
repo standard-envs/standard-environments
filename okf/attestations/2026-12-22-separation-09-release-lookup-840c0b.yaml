@@ -19,3 +19,10 @@
   status: pass
   method: "Reread lines 111\u2013124, 618\u2013641, 673\u2013675, 978\u20131005, 1018\u20131037 and 1078\u20131087 against build-images.yml, hosted_build_record.py, deploy_decide.py, deploy.yml and last-release.sh. Checked the release paths only. Did not review unrelated VM procedures or run a live deployment."
   details: "Paired releases reuse recorded digests and heads. A skipped build can retain the deployed pair while infrastructure uses the requested commit. Release ID rollback still requires matching heads."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "codex/separation/09-release-lookup"
+  at: "2026-12-22T22:32:08.697401Z"
+  kind: reread
+  status: pass
+  method: "Reread lines 127\u2013165 after the guard change against require-migration-head.sh, the pending and migrate jobs in migrate-database.yml and schema-sha in last-release.sh. Did not review the other sections or use a live database."
+  details: "The hosted guard checks ancestry. Pending checks schema changes since the applied hosted commit, including both names of renamed files. The migration Deployment stores the pair, release ID and effective heads."
