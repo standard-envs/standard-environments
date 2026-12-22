@@ -7,9 +7,12 @@ private repository. This root holds names only, and Deploy's log is public.
 | Account | May |
 |---|---|
 | `ge-refinement`, the service | start Batch jobs as the job account, use the bucket, sign in to the database |
-| `ge-refinement-job`, a job's VM | use the bucket, sign in to the database, read the images, report to Batch, write logs |
+| `ge-refinement-job`, a job's VM | read the images, report to Batch, write logs |
 | `ge-refinement-deployer`, the private repository's `deploy.yml` on `main` | write images, update the service and call it, act as the service's account |
 | `ge-refinement-push`, Pub/Sub | call the service with job events |
+
+Every job runs as the same account and works on files an agent wrote, so that account reaches no
+file and no database. How a job gets its own run's data is not built yet.
 
 The app's API (`ge-dev-runtime`) and worker (`ge-batch-worker`) may call the service, and the
 worker pulls its own copy of the job events.
@@ -33,14 +36,14 @@ cloud-sql-proxy --port 55432 --auto-iam-authn \
 psql "host=127.0.0.1 port=55432 user=<migrator_database_user> dbname=refinement sslmode=disable" \
   -v database_name=refinement \
   -v service_user=ge-refinement@general-envs-poc-20260824.iam \
-  -v job_user=ge-refinement-job@general-envs-poc-20260824.iam \
   -f infra/refinement/grant_refinement.sql
 ```
 
 It stops before changing anything if that user cannot create roles, if Terraform has not made the
-two logins, or if either login could connect to another database. It names those databases. Close
-each one, or, once that is agreed, pass it in `-v left_open=<name>,<name>`.
+service's login, or if that login could connect to another database. It names those databases. Close
+each one, or, once that is agreed, pass it in `-v left_open=<name>,<name>`. It also undoes itself if
+any other role was granted the database, or could open people's schemas, and names that role.
 
-The script lets both logins call `t2s_shared.make_owner('t2s_<32 hex digits>')`, which makes one
-person's role and schema. A login then switches to that role, which can reach no other person's
-schema. The login itself can read no table.
+The script lets the service call `t2s_shared.make_owner('t2s_<32 hex digits>')`, which makes one
+person's role and schema. The service then switches to that role, which can reach no other person's
+schema. Its own login can read no table.

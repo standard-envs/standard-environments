@@ -94,7 +94,7 @@ run "the_service_has_exactly_three_callers" {
   }
 }
 
-run "the_bucket_is_open_to_the_service_and_its_jobs_alone" {
+run "the_bucket_is_open_to_the_service_alone" {
   command = plan
 
   assert {
@@ -111,18 +111,18 @@ run "the_bucket_is_open_to_the_service_and_its_jobs_alone" {
         },
         {
           role    = "projects/test/roles/geRefinementObjects"
-          members = ["serviceAccount:ge-refinement@test.iam.gserviceaccount.com", "serviceAccount:ge-refinement-job@test.iam.gserviceaccount.com"]
+          members = ["serviceAccount:ge-refinement@test.iam.gserviceaccount.com"]
         },
       ]
     )
-    error_message = "The whole policy is the owner, the service and the job: no project editor or viewer."
+    error_message = "The whole policy is the owner and the service: no job, which could read every other job's files, and no project editor or viewer."
   }
 
   assert {
     condition = google_project_iam_custom_role.objects.permissions == toset([
       "storage.objects.create", "storage.objects.get", "storage.objects.list", "storage.objects.delete",
     ])
-    error_message = "They create, read, list and delete files and never manage the bucket."
+    error_message = "The service creates, reads, lists and deletes files and never manages the bucket."
   }
 }
 
@@ -136,8 +136,6 @@ run "each_account_holds_only_its_own_project_roles" {
         "serviceAccount:ge-refinement@test.iam.gserviceaccount.com roles/cloudsql.client",
         "serviceAccount:ge-refinement@test.iam.gserviceaccount.com roles/cloudsql.instanceUser",
         "serviceAccount:ge-refinement-job@test.iam.gserviceaccount.com roles/batch.agentReporter",
-        "serviceAccount:ge-refinement-job@test.iam.gserviceaccount.com roles/cloudsql.client",
-        "serviceAccount:ge-refinement-job@test.iam.gserviceaccount.com roles/cloudsql.instanceUser",
         "serviceAccount:ge-refinement-job@test.iam.gserviceaccount.com roles/logging.logWriter",
       ])
     )
@@ -251,20 +249,19 @@ run "no_grant_or_output_names_the_private_repository" {
   }
 }
 
-run "the_database_has_two_logins" {
+run "the_service_signs_in_to_its_database_as_itself" {
   command = plan
 
   assert {
     condition = (
       google_sql_database.refinement.name == "refinement"
       && google_sql_database.refinement.instance == "ge-dev-pg"
-      && toset([for user in google_sql_user.logins : "${user.name} ${user.type} ${user.instance}"]) == toset([
-        "ge-refinement@test.iam CLOUD_IAM_SERVICE_ACCOUNT ge-dev-pg",
-        "ge-refinement-job@test.iam CLOUD_IAM_SERVICE_ACCOUNT ge-dev-pg",
-      ])
-      && alltrue([for user in google_sql_user.logins : length(coalesce(user.database_roles, [])) == 0])
+      && google_sql_user.service.name == "ge-refinement@test.iam"
+      && google_sql_user.service.type == "CLOUD_IAM_SERVICE_ACCOUNT"
+      && google_sql_user.service.instance == "ge-dev-pg"
+      && length(coalesce(google_sql_user.service.database_roles, [])) == 0
     )
-    error_message = "The service and the job sign in as themselves, with no password and no Postgres role."
+    error_message = "The service signs in as itself, with no password and no Postgres role."
   }
 }
 
@@ -277,4 +274,15 @@ run "an_unset_secret_stops_the_plan" {
   }
 
   expect_failures = [var.refinement_repository, var.refinement_repository_id]
+}
+
+# The id goes between quotes in the provider's condition, so one with a quote could admit every repository.
+run "an_owner_id_that_is_not_a_number_stops_the_plan" {
+  command = plan
+
+  variables {
+    github_repository_owner_id = "1' || assertion.repository != '"
+  }
+
+  expect_failures = [var.github_repository_owner_id]
 }

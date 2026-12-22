@@ -318,11 +318,15 @@ the service; the deployer can call it too, through its release role. A project e
 topic, and Google's default compute account is one until STA-1424 settles that. So the service
 also checks the app's signed claim, and that a job event came from the push account.
 
-Its database, `refinement`, is on `ge-dev-pg` and shares that instance's 400 connections. On
+Of these accounts, only the service reaches the bucket and signs in to the database. All its
+jobs run as one account and work on files an agent wrote, so that account may read the images,
+report to Batch and write logs, and nothing else: with more, one job could read every other
+job's data. How a job gets its own run's files and rows is not built yet.
+
+The database, `refinement`, is on `ge-dev-pg` and shares that instance's 400 connections. On
 2026-12-22 the instance held about 125 connections, and at most 200 over the seven days before
-(the sum of each database's highest hour). At an assumed three connections for each job, about
-65 jobs at once would use all the rest. Nothing has been measured with real jobs and nothing
-caps this, so count connections before running many jobs at once.
+(the sum of each database's highest hour). Nothing caps the service's share, so count
+connections before many jobs run at once.
 
 ## Billing export dataset (2026-10-04)
 

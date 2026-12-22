@@ -40,3 +40,24 @@
   status: unknown
   method: "Dependency-only: Searched both notes for connections, Cloud SQL, Cloud Run, Batch, quota and control plane, and read the matching lines; not otherwise re-read."
   details: "Named because gcp-control-plane.md changed. No text change: the refinement service's root starts no job and adds no metered run."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/sta-1363-service-infra"
+  at: "2026-12-22T20:17:57.091616Z"
+  kind: reread
+  status: pass
+  method: "Read the Refinement service section again against infra/refinement/main.tf, database.tf and grant_refinement.sql after the job account lost its bucket and database access. The rest was not re-read."
+  details: "Only the service reaches the bucket and the database; the shared job account does not."
+- note: "okf/adrs/adr-0086-refinement-service.md"
+  by: "claude/sta-1363-service-infra"
+  at: "2026-12-22T20:17:58.951452Z"
+  kind: reread
+  status: pass
+  method: "Read Decision and Consequences against infra/refinement/main.tf and database.tf after that change. The rest was not re-read this time."
+  details: "The job account reaches no stored data; the service opens only the claimed owner's."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-1363-service-infra"
+  at: "2026-12-22T20:18:00.776398Z"
+  kind: reread
+  status: pass
+  method: "Read only the TB6 and TB14 rows against infra/refinement/main.tf, database.tf and job_events.tf. The rest was not re-read."
+  details: "TB6 says the refinement jobs share one account, which is granted no bucket, database or secret."

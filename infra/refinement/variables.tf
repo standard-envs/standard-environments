@@ -16,6 +16,10 @@ variable "event_deployments" {
 variable "github_repository_owner_id" {
   description = "Numeric id of the organization that owns the service's repository."
   type        = string
+  validation {
+    condition     = can(regex("^[0-9]+$", var.github_repository_owner_id))
+    error_message = "github_repository_owner_id must be numeric."
+  }
 }
 
 # Deploy passes this and the id from secrets, because its logs are public. An unset secret

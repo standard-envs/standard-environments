@@ -85,3 +85,6 @@ processes that serve every page.
 - To start jobs, the service holds Google's Batch job role, which exists only for the whole
   project. The service could therefore cancel the app's own jobs. We accept that: only the
   service runs as that account, and a second project would need its own network and quota.
+- All jobs run as one account and work on files an agent wrote, so that account reaches no
+  stored data. The service itself can open every person's data, and opens only that of the
+  owner the app's claim names.
