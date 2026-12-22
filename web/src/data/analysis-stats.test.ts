@@ -261,9 +261,10 @@ describe("figures over every scored task (STA-1299)", () => {
   });
 
   it.each([[4, true], [5, false]] as const)("gives round figures of 2 tasks out of %s scored ones: %s", (tasks, kept) => {
-    // t0 and t1 ran twice at 0.5 and 0; every other task ran once at 1.
-    const [luna] = summarize(field("luna", [[0.5, 0], [0.5, 0], ...Array.from({ length: tasks - 2 }, () => [1])])).configurations;
-    expect([luna.scoredTasks, luna.roundTasks]).toEqual([tasks, 2]);
+    // t0 and t1 ran twice at 0.5 and 0; every other task ran once at 1, and one more only failed on the platform, so it is not among the scored.
+    const failed = execution("luna", "unscored", 0, null, { outcome: "failed", failure_class: "system" });
+    const [luna] = summarize([...field("luna", [[0.5, 0], [0.5, 0], ...Array.from({ length: tasks - 2 }, () => [1])]), failed]).configurations;
+    expect([luna.tasks, luna.scoredTasks, luna.roundTasks]).toEqual([tasks + 1, tasks, 2]);
     expect(luna.meanReward).toBeCloseTo((0.25 * 2 + tasks - 2) / tasks, 9);
     // The interval sits around the round tasks' own mean, 0.25, and not the mean over every task.
     if (kept) expect([luna.reward.mean, (luna.reward.low! + luna.reward.high!) / 2]).toEqual([0.25, expect.closeTo(0.25, 9)]);
