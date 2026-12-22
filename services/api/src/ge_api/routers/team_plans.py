@@ -48,6 +48,7 @@ from ge_cli_core.team import (
     SeatTarget,
     TeamJudge,
     command_inputs,
+    team_model_is_self_hosted,
     workflow,
 )
 from ge_core.adapters.model_catalogs import OpenRouterPriceIndex
@@ -258,6 +259,8 @@ def _price_route(
     """Resolve a selection to its provider and exact catalog model ID."""
     if isinstance(selection, TeamJudge):
         selector = selection.env["REWARDKIT_JUDGE"]
+        if team_model_is_self_hosted(selector):
+            return None
         if selection.credential_id is not None:
             env = _judge_key_through_gateway(
                 selection.env,
@@ -279,7 +282,11 @@ def _price_route(
         slug = selector.removeprefix(f"{row.judge_route_prefix}/")
         model = row.harbor_model_name(slug)
     else:
-        if selection.gateway != "litellm" or not selection.provider_model_id:
+        if (
+            selection.gateway != "litellm"
+            or not selection.provider_model_id
+            or team_model_is_self_hosted(selection.provider_model_id)
+        ):
             return None
         if selection.credential_id is not None:
             if seat_key is None:

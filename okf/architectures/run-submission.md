@@ -5647,8 +5647,13 @@ must enable own-key routing. The preview resolves seats and judges to the
 provider and catalog model ID. For saved keys it checks the stored OpenRouter
 snapshot, using the exact OpenRouter ID or a unique match in the provider's
 registered public namespace. A missing match leaves the rate unavailable.
-Unknown, authored-only, scripted and OAuth seats count as unpriced. Rates are
-per million tokens. The route releases the database session after reading
+Unknown, authored-only, scripted and OAuth seats count as unpriced.
+The team preview also leaves seats and judges unpriced when the model names
+the `self-hosted/` namespace or ends in a reserved self-hosted alias, even
+inside a provider or judge route. This applies before lane selection.
+Preview does not call the [hosted credential resolver](../adrs/adr-0082-team-credentials.md).
+Rates are per million tokens.
+The route releases the database session after reading
 credential metadata and again after catalog snapshots. With authorized keys,
 one worker call prices the page's seats. Each keyed seat requires its own
 credential check before reusing a route for the same harness, selected model ID

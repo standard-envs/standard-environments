@@ -53,6 +53,9 @@ Keep the rubric with its task. Store the judge selectors and credential ID
 outside the seats so changing a judge keeps each lineup digest and trial count.
 Only credential IDs enter the plan. A preview cannot establish runtime
 compatibility or spend on providers.
+The [hosted credential resolver](adr-0082-team-credentials.md) checks each
+seat and judge separately against the selected account's listing. Scripted
+members receive no model credential.
 
 The CLI can also select the authored team, replace every model-backed
 seat, replace particular seats, or cross independent choices. Seats on one axis

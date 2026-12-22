@@ -1021,6 +1021,8 @@ A single oversized set of overrides shows a preview error.
 The planner counts only team tasks when ordinary versions are selected
 alongside them. A preview saves no run group and starts no trial. The judge selection applies to every team across pages. Each download contains
 one version's seat choices and the shared judge when selected.
+The preview counts self-hosted seats as unpriced and shows no rate for
+a self-hosted judge, including when the model ID has a provider prefix.
 
 Runs using private Task QA skill revisions retain owner-only groups and execution
 evidence. The ordinary admin override does not expose those revisions through

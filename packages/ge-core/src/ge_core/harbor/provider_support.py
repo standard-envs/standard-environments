@@ -8,13 +8,34 @@ import hashlib
 import inspect
 import textwrap
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any, cast
+from uuid import UUID
 
 from ge_cli_core.harbor.pin import HARBOR_PINNED_VERSION
+from ge_cli_core.models.job_env import (
+    judge_provider_for_selector,
+    refused_job_env_selector_names,
+)
+from ge_cli_core.models.model_providers import (
+    MODEL_PROVIDERS,
+    TEAM_CLI_CAPABILITIES,
+    ModelProvider,
+    ModelSurface,
+    TeamCliCapability,
+    TeamCliRoute,
+    own_key_judge_model,
+    own_key_judge_row,
+)
+from ge_cli_core.team import (
+    SeatCredential,
+    SeatTarget,
+    TeamJudge,
+    team_model_is_self_hosted,
+)
 from ge_core.harbor.compaction import CompactionSetting
 from ge_core.harbor.custom_agent_loader import (
     custom_agent_binding,
@@ -23,11 +44,13 @@ from ge_core.harbor.custom_agent_loader import (
 from ge_core.harbor.custom_agents import CUSTOM_AGENT_BINDINGS, CustomAgentBinding
 from ge_core.harbor.source_identity import custom_agent_source_sha256
 from ge_core.models.agent_roster import HarnessRoutingClass, HarnessRoutingMechanism
+from ge_core.models.credential import CredentialKind, CredentialProvider, CredentialRole
 from ge_core.ports.gateway_route import (
     GatewayChannel,
     GatewayProtocol,
     gateway_protocol_definition,
 )
+from ge_core.ports.model_gateway import CatalogFreshness, CatalogModel, ModelCatalog
 
 __all__ = [
     "HARBOR_PINNED_VERSION",
@@ -37,6 +60,10 @@ __all__ = [
     "GateKind",
     "HarnessProviderSupport",
     "KeyResolution",
+    "TeamCredential",
+    "TeamModelChoice",
+    "resolve_team_judge",
+    "resolve_team_seat",
     "harness_accepts_provider",
     "credentialless_harnesses",
     "direct_route_records_no_provider",
@@ -176,6 +203,302 @@ def gateway_channel_for(harness: str) -> GatewayChannel:
     if row.gateway_protocol is GatewayProtocol.UNPROVEN:
         raise ValueError(f"{harness} has no source-proven gateway route")
     return row.gateway_channel or gateway_protocol_definition(row.gateway_protocol)
+
+
+@dataclass(frozen=True)
+class TeamCredential:
+    """Role-specific evidence supplied by the caller, without credential material."""
+
+    credential_id: UUID
+    role: CredentialRole
+    provider: CredentialProvider
+    kind: CredentialKind
+    route: str
+    catalog: ModelCatalog = field(repr=False)
+    protocol: str | None = None
+
+
+@dataclass(frozen=True)
+class TeamModelChoice:
+    """One compatible selection. This neither authorizes nor launches a client."""
+
+    role: CredentialRole
+    credential_id: UUID
+    provider: CredentialProvider
+    kind: CredentialKind
+    route: str
+    protocol: str
+    harness: str | None
+    version: str | None
+    requested_model: str
+    model: str
+    effort: str | None
+    effort_args: tuple[str, ...]
+    channel: GatewayChannel | None
+
+
+def _team_funding(
+    credential: TeamCredential | None, selected: UUID | None, role: CredentialRole
+) -> TeamCredential:
+    """Require an explicit role binding and its own current catalog."""
+    if (
+        credential is None
+        or selected is None
+        or credential.role is not role
+        or credential.credential_id != selected
+    ):
+        raise ValueError(f"expected the selected {role} credential")
+    catalog = credential.catalog
+    if (
+        catalog.credential_id != selected
+        or catalog.provider is not credential.provider
+        or catalog.freshness is not CatalogFreshness.FRESH
+        or catalog.reason is not None
+    ):
+        raise ValueError("expected a fresh catalog for the selected credential")
+    return credential
+
+
+def _team_route(
+    cli: str, version: str | None, funding: TeamCredential
+) -> tuple[TeamCliCapability, TeamCliRoute]:
+    """Match the requested executable and mode without substituting a key or login."""
+    capabilities = [
+        c
+        for c in TEAM_CLI_CAPABILITIES
+        if cli in (c.harness, *c.aliases) and c.version == version
+    ]
+    if len(capabilities) != 1:
+        raise ValueError("unsupported team executable or version")
+    (capability,) = capabilities
+    routes = [
+        r
+        for r in capability.routes
+        if r.mode == funding.route
+        and r.kind is funding.kind
+        and MODEL_PROVIDERS[r.provider_id].credential_provider is funding.provider
+    ]
+    if len(routes) != 1:
+        raise ValueError("unsupported team provider, credential kind or route")
+    (route,) = routes
+    if funding.protocol != route.protocol and (
+        funding.protocol is not None or route.mode == "proxy"
+    ):
+        raise ValueError("missing or incompatible team protocol")
+    return capability, route
+
+
+def _team_catalog_model(
+    funding: TeamCredential,
+    provider: ModelProvider,
+    version: str | None,
+    model: str,
+    effort: str | None,
+    *,
+    fold_effort: bool = False,
+) -> tuple[CatalogModel, str | None]:
+    """Match the complete catalog ID or a reviewed tier alias."""
+    from ge_core.cli_listing import listing_provider_id, listing_row
+
+    listing = listing_row(listing_provider_id(provider))
+    versioned = funding.route != "proxy" and listing is not None and listing.per_version
+    if funding.catalog.listed_release != (version if versioned else None):
+        raise ValueError("catalog does not match the selected executable version")
+    if team_model_is_self_hosted(model):
+        raise ValueError("self-hosted team models are unsupported")
+    matches: list[tuple[CatalogModel, str | None]] = []
+    for item in funding.catalog.models:
+        slug = item.provider_model_id
+        if model in (slug, item.harbor_model_name):
+            matches.append((item, None))
+        if fold_effort:
+            for level in item.efforts:
+                if model in (f"{slug}-{level}", f"{item.harbor_model_name}-{level}"):
+                    matches.append((item, level))
+    if len(matches) != 1:
+        raise ValueError("expected one exact team model in the credential catalog")
+    ((item, tier),) = matches
+    if (
+        not item.available
+        or not item.provider_model_id
+        or (
+            item.provider != funding.provider.value
+            and not (versioned and item.provider is None)
+        )
+        or item.harbor_model_name != provider.harbor_model_name(item.provider_model_id)
+        or team_model_is_self_hosted(item.provider_model_id)
+    ):
+        raise ValueError("unavailable or inconsistent team model")
+    if tier is not None and effort is not None and tier != effort:
+        raise ValueError("model suffix conflicts with the selected effort")
+    effort = tier if tier is not None else effort
+    if item.efforts and effort not in item.efforts:
+        raise ValueError("choose an explicit effort listed for this model")
+    return item, effort
+
+
+def _team_cli_choice(
+    cli: str,
+    version: str | None,
+    requested: str | None,
+    effort: str | None,
+    funding: TeamCredential,
+) -> TeamModelChoice:
+    """Map a selected model and effort to this executable's reviewed arguments."""
+    from ge_core.harbor.launch_options import (
+        EFFORT_OPTION,
+        admit_launch_options,
+        catalog_choices_for,
+    )
+
+    capability, route = _team_route(cli, version, funding)
+    provider = route.catalog_provider
+    if not isinstance(requested, str) or not requested:
+        raise ValueError("team CLI requires an explicit model")
+    if effort is not None and (not isinstance(effort, str) or not effort):
+        raise ValueError("expected a named reasoning effort")
+    if route.mode == "gemini" and not requested.startswith("gemini-api://gemini-"):
+        raise ValueError("native Gemini requires a Gemini API model")
+    if route.mode != "gemini" and requested.startswith("gemini-api://"):
+        raise ValueError("native Gemini requires a Google key")
+    model = requested.removeprefix("gemini-api://")
+    if "{reasoning}" in model:
+        if (
+            not route.fold_effort
+            or effort is None
+            or not model.endswith("-{reasoning}")
+        ):
+            raise ValueError("unsupported team model effort template")
+        model = model.replace("{reasoning}", effort)
+    item, effort = _team_catalog_model(
+        funding,
+        provider,
+        version,
+        model,
+        effort,
+        fold_effort=route.fold_effort,
+    )
+    mediated = route.mode in ("proxy", "byok")
+    channel = gateway_channel_for(capability.harness) if mediated else None
+    if route.mode != "proxy" and not provider.admits_model(item.provider_model_id):
+        raise ValueError("model does not match the selected provider")
+    if route.mode == "byok" and provider.upstream is None:
+        raise ValueError("team key requires a gateway upstream")
+    args: tuple[str, ...] = ()
+    if effort is not None:
+        admit_launch_options(
+            capability.harness,
+            {EFFORT_OPTION: effort},
+            catalog_choices=catalog_choices_for([item]),
+            gateway_provider=funding.provider.value if mediated else None,
+        )
+        args = tuple(arg.format(effort=effort) for arg in capability.effort_args)
+    return TeamModelChoice(
+        funding.role,
+        funding.credential_id,
+        funding.provider,
+        funding.kind,
+        route.mode,
+        route.protocol,
+        capability.harness,
+        version,
+        requested,
+        item.harbor_model_name if route.mode == "byok" else item.provider_model_id,
+        effort,
+        args,
+        channel,
+    )
+
+
+def resolve_team_seat(
+    member: Mapping[str, Any],
+    selection: SeatCredential | SeatTarget | None,
+    *,
+    version: str | None,
+    credential: TeamCredential | None,
+) -> TeamModelChoice | None:
+    """Use the authored seat or its replacement. Scripts get no grant."""
+    if member.get("cli") == "script":
+        if (
+            selection is not None
+            or credential is not None
+            or member.get("model") is not None
+            or member.get("reasoning") is not None
+        ):
+            raise ValueError("script seats cannot select a model or credential")
+        return None
+    funding = _team_funding(
+        credential, selection.credential_id if selection else None, CredentialRole.AGENT
+    )
+    if isinstance(selection, SeatTarget):
+        if selection.compaction is not None or selection.options.keys() - {
+            "reasoning_effort"
+        }:
+            raise ValueError("unsupported team seat option")
+        if (selection.gateway == "litellm") != (funding.route == "byok"):
+            raise ValueError("seat gateway and credential route disagree")
+        member = selection.runtime()
+    return _team_cli_choice(
+        member.get("cli", ""),
+        version,
+        member.get("model"),
+        member.get("reasoning"),
+        funding,
+    )
+
+
+def resolve_team_judge(
+    judge: TeamJudge,
+    *,
+    version: str | None,
+    credential: TeamCredential | None,
+) -> TeamModelChoice:
+    """Resolve the verifier from its own selectors, never a seat or a rubric default."""
+    funding = _team_funding(credential, judge.credential_id, CredentialRole.JUDGE)
+    selector = judge.env.get("REWARDKIT_JUDGE")
+    provider = judge_provider_for_selector(selector)
+    if (
+        not selector
+        or not provider
+        or refused_job_env_selector_names(judge.env)
+        or provider.credential_provider is not funding.provider
+        or not provider.serves(ModelSurface.JUDGE)
+    ):
+        raise ValueError("unsupported team judge selector or credential")
+    effort = judge.env.get(provider.judge_effort_env or "")
+    if provider.harness:
+        if funding.route == "byok":
+            raise ValueError("a keyed judge requires its own gateway selector")
+        return _team_cli_choice(
+            provider.harness, version, judge.env.get("REWARDKIT_MODEL"), effort, funding
+        )
+    if (
+        version is not None
+        or funding.kind is not CredentialKind.API_KEY
+        or funding.route != "byok"
+        or own_key_judge_row(selector) is None
+        or funding.protocol not in (None, "chat_completions")
+    ):
+        raise ValueError("unsupported keyed team judge route or protocol")
+    model = own_key_judge_model(selector)
+    item, effort = _team_catalog_model(funding, provider, None, model, effort)
+    if item.provider_model_id != model or (effort and effort not in item.efforts):
+        raise ValueError("judge model or effort does not match the catalog")
+    return TeamModelChoice(
+        funding.role,
+        funding.credential_id,
+        funding.provider,
+        funding.kind,
+        funding.route,
+        "chat_completions",
+        None,
+        None,
+        selector,
+        model,
+        effort,
+        (),
+        None,
+    )
 
 
 def proxy_launch(

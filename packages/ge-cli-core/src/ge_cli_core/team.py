@@ -17,9 +17,19 @@ from uuid import UUID
 from pydantic import BaseModel, Field, FiniteFloat, PositiveInt, field_validator
 
 from ge_cli_core.models.job_env import refused_job_env_selector_names
+from ge_cli_core.models.model_shapes import (
+    SELF_HOSTED_MODEL_PREFIX,
+    is_self_hosted_alias,
+)
 
 TEAM_HARNESS = "team-harness"
 SEAT_PATH = re.compile(r"agent/([A-Za-z0-9][A-Za-z0-9_.-]*)/trajectory\.json")
+
+
+def team_model_is_self_hosted(model: str) -> bool:
+    """Recognize an endpoint namespace or alias inside a provider or judge route."""
+    parts = model.split("/")
+    return SELF_HOSTED_MODEL_PREFIX in parts[:-1] or is_self_hosted_alias(parts[-1])
 
 
 def workflow(task: bytes) -> dict[str, Any]:
@@ -95,6 +105,14 @@ class SeatTarget(BaseModel, extra="forbid"):
     gateway: Literal["litellm"] | None = None
     options: dict[str, str | bool | int | FiniteFloat] = Field(default_factory=dict)
     compaction: bool | None = None
+
+    def runtime(self) -> dict[str, Any]:
+        """Replace the authored executable, model and reasoning together."""
+        return {
+            "cli": self.harness,
+            "model": self.provider_model_id,
+            "reasoning": self.options.get("reasoning_effort"),
+        }
 
 
 class SeatChoices(BaseModel, extra="forbid"):
@@ -378,9 +396,7 @@ class LineupPlan:
                 if target := self.overrides.get(name):
                     member = {
                         **{k: v for k, v in member.items() if k not in _RUNTIME},
-                        "cli": target.harness,
-                        "model": target.provider_model_id,
-                        "reasoning": target.options.get("reasoning_effort"),
+                        **target.runtime(),
                     }
                 elif name in assignment and assignment[name] != self.base[name]:
                     member = {
