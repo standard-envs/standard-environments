@@ -48,6 +48,7 @@ sources:
   - resource: "services/api/src/ge_api/services/deleted_analysis_trees.py"
   - resource: "web/src/components/agent-traces.tsx"
   - resource: "web/src/components/trace-drop-zone.tsx"
+  - resource: "web/src/components/workflow-keys.tsx"
   - resource: "web/src/data/traces-client.ts"
   - resource: "web/src/app/(app)/tasks/traces/[groupId]/trace-group.tsx"
   - resource: "services/worker/src/ge_worker/trace_conversions.py"
@@ -540,22 +541,26 @@ disk directory pickers). `CreateWorkflowForm` and `WorkflowSetupPanel`
 (`web/src/components/workflow-keys.tsx`) let any signed-in user create a
 workflow via `POST /trace-folders` (`createTraceFolder`). For write-capable
 accounts (`capabilitiesFor(identity).canWrite`), creating a workflow also calls
-`POST /settings/api-keys` with `workflow_id` (label trimmed to 100 chars,
-90-day expiry) and displays the new secret once in local component state; a
-failed key creation keeps the workflow and shows the error so the owner can
-retry. Each owned workflow row shows its copyable workflow id, live keys
-(filtered from `useApiKeys(userId)` by `workflowId`, with no extra request per
-row), inline key-creation form (for write-capable accounts), step 1 install-only
-Claude Code setup prompt (running `uv tool install standardenvs==<version>` from
-`WORKFLOW_CLI_VERSION`, `claude plugin marketplace add
-standard-envs/live-traces`, and `claude plugin install live-traces`, never
-containing or asking for the key), and step 2 terminal connect commands
-(derived from `window.location.origin` + `API_BASE_URL`) behind a `Setup`
-toggle; the panel opens automatically right after creation. `AgentTraces` owns
-the pending key request and one-time secret so unmounting a panel cannot drop
-it, and one `keyLocked` boolean disables `Close`, the open `Setup` toggle,
-`Create workflow`, and `Create key` until **I have copied it**. Shared rows
-show no `Setup` toggle, workflow id, or keys.
+`POST /settings/api-keys` with `workflow_id` (label trimmed to 100 chars, 90-day
+expiry); a failed key creation keeps the workflow and shows the error in its
+setup panel so the owner can retry. Each owned workflow row shows its copyable
+workflow id, live keys (filtered from `useApiKeys(userId)` by `workflowId`, with
+no extra request per row), inline key-creation form (for write-capable
+accounts), step 1 install-only Claude Code setup prompt (running `uv tool
+install standardenvs==<version>` from `WORKFLOW_CLI_VERSION`, `claude plugin
+marketplace add standard-envs/live-traces`, and `claude plugin install
+live-traces`, never containing or asking for the key), and step 2 terminal
+connect commands (derived from `window.location.origin` + `API_BASE_URL`) behind
+a `Setup` toggle; the panel opens automatically right after creation.
+`AgentTraces` owns one key slot: idle, creating (a workflow, or a key for one
+workflow) or shown. The slot is taken before the first request, and `Create
+workflow` and `Create key` are disabled until it is idle again. The new secret
+is held in component state and drawn once in a notice at the top of the section,
+outside every panel, so closing a panel or losing a row to a 404 does not remove
+it; **I have copied it** does, and so does a reload or leaving the Workflows
+section. The latest attempt's error shows in its own workflow's panel and clears
+when an attempt starts. Shared rows show no `Setup` toggle, workflow id, or
+keys.
 The target workflow selector includes only workflows the caller owns (`owner_id === userId`)
 plus a "New workflow…" option (or a direct "New workflow name" field when the caller owns
 none), keeping shared workflows read-only; a blank new workflow name shows an inline alert

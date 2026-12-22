@@ -104,7 +104,8 @@ workflow and environment.
    `README.md` and `WORKFLOW_CLI_VERSION` in `web/src/components/workflow-keys.tsx`
    to match. Its version badge reads from PyPI automatically.
    Update the expected commands in
-   `landing/tests/landing-build.test.mjs` and `services/api/tests/test_docs_seed_content.py`.
+   `landing/tests/landing-build.test.mjs` and `services/api/tests/test_docs_seed_content.py`,
+   and the expected version in `web/src/components/agent-traces.test.tsx`.
 
 ## Recover a partial upload
 

@@ -1,39 +1,32 @@
 "use client";
 
-import { useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 
 import { Button } from "@/components/ui/button";
-import type { ApiKey } from "@/data/api-keys-client";
-import { createTraceFolder, traceKeys, type TraceFolder } from "@/data/traces-client";
+import type { useApiKeys } from "@/data/api-keys-hooks";
+import type { TraceFolder } from "@/data/traces-client";
 import { API_BASE_URL } from "@/lib/api-base";
 import { formatViewerDate } from "@/lib/utils";
 
 const COPIED_MS = 1500;
-const DEFAULT_KEY_DAYS = 90;
-const MAX_KEY_LABEL_LENGTH = 100;
+export const DEFAULT_KEY_DAYS = 90;
+export const MAX_KEY_LABEL_LENGTH = 100;
 /** Pinned `standardenvs` version for `se workflow`; updated per `okf/runbooks/cli-pypi-release.md`. */
 export const WORKFLOW_CLI_VERSION = "0.2.0";
 
-/** A newly minted key secret held in memory only until the owner dismisses it. */
+/** A new key's secret, held in memory only until the owner has copied it. */
 export interface ShownWorkflowKey {
-  readonly workflowId: string;
+  readonly workflowName: string;
   readonly key: string;
-  readonly prefix: string;
   readonly reachesModels: boolean;
   readonly gatewayBaseUrl: string | null;
 }
 
-/** Input passed to the section-owned key creator so unmounts never drop secrets. */
-export interface RequestWorkflowKeyInput {
-  readonly workflowId: string;
-  readonly label: string;
-  readonly expiresInDays: number;
-}
-
 /** Derive the public `/api/ge` base address from the current page origin. */
 export function workflowApiBaseUrl(): string {
+  // Review note (#4291): no hydration mismatch. Only a mounted Setup panel calls this, and a panel
+  // renders only after a click or a create, so never on the server or in the first render.
   return typeof window === "undefined"
     ? API_BASE_URL
     : `${window.location.origin}${API_BASE_URL}`;
@@ -86,8 +79,13 @@ function CopyButton({ text, label }: { readonly text: string; readonly label: st
   );
 }
 
-/** One-time key banner matching Settings -> API keys. */
-function OneTimeKeyNotice({
+/** Bring a new key's notice into view: the row that asked for it can be far below. */
+function revealNotice(node: HTMLDivElement | null) {
+  node?.scrollIntoView?.({ block: "nearest" });
+}
+
+/** The one-time notice for a new workflow key, worded as Settings -> API keys words it. */
+export function OneTimeKeyNotice({
   shownKey,
   onDismiss,
 }: {
@@ -95,8 +93,8 @@ function OneTimeKeyNotice({
   readonly onDismiss: () => void;
 }) {
   return (
-    <div role="status" className="space-y-1.5 rounded border border-border-soft bg-elev/60 p-2.5 text-[12px]">
-      <p>Copy this key now. It is not shown again.</p>
+    <div ref={revealNotice} role="status" className="space-y-1.5 border-b border-warn bg-warn-dim px-4 py-3 text-[12px]">
+      <p className="text-warn">{`Copy this key for ${shownKey.workflowName} now. It is not shown again.`}</p>
       <div className="flex flex-wrap items-center gap-2">
         <code className="min-w-0 flex-1 break-all rounded bg-surface px-2 py-1 font-mono text-[11.5px]">
           {shownKey.key}
@@ -113,66 +111,39 @@ function OneTimeKeyNotice({
   );
 }
 
-/** Button and inline form to create a workflow and, when allowed, its first SE key. */
+/** Button and inline form that names a workflow for AgentTraces to create. */
 export function CreateWorkflowForm({
-  userId,
-  canWrite,
-  keyLocked,
-  onRequestKey,
-  onCreated,
+  pending,
+  keyBusy,
+  onCreate,
 }: {
-  readonly userId: string;
-  readonly canWrite: boolean;
-  readonly keyLocked: boolean;
-  readonly onRequestKey: (input: RequestWorkflowKeyInput) => Promise<string | null>;
-  readonly onCreated: (workflow: TraceFolder, keyError: string | null) => void;
+  readonly pending: boolean;
+  readonly keyBusy: boolean;
+  /** Resolves false when another request holds the key slot; rejects when the workflow is not created. */
+  readonly onCreate: (name: string) => Promise<boolean>;
 }) {
-  const queryClient = useQueryClient();
   const inputId = useId();
   const [open, setOpen] = useState(false);
   const [name, setName] = useState("");
-  const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const busyRef = useRef(false);
 
-  /** Create the workflow first, then delegate its initial key request to AgentTraces. */
+  /** Submit the trimmed name, and close the form once its workflow exists. */
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (busyRef.current || keyLocked) return;
     const trimmed = name.trim();
     if (!trimmed) {
       setError("Enter a workflow name.");
       return;
     }
-    busyRef.current = true;
-    setPending(true);
     setError(null);
-    let workflow: TraceFolder;
     try {
-      workflow = await createTraceFolder(trimmed);
+      if (!(await onCreate(trimmed))) return;
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not create workflow.");
-      busyRef.current = false;
-      setPending(false);
       return;
     }
-    void queryClient.invalidateQueries({ queryKey: traceKeys.folders(userId) });
-
-    let keyError: string | null = null;
-    if (canWrite) {
-      const keyLabel = workflow.name.trim().slice(0, MAX_KEY_LABEL_LENGTH) || "workflow";
-      keyError = await onRequestKey({
-        workflowId: workflow.folder_id,
-        label: keyLabel,
-        expiresInDays: DEFAULT_KEY_DAYS,
-      });
-    }
-
     setName("");
     setOpen(false);
-    busyRef.current = false;
-    setPending(false);
-    onCreated(workflow, keyError);
   }
 
   if (!open) {
@@ -181,7 +152,7 @@ export function CreateWorkflowForm({
         type="button"
         variant="primary"
         size="sm"
-        disabled={keyLocked}
+        disabled={keyBusy}
         onClick={() => { setError(null); setOpen(true); }}
       >
         Create workflow
@@ -203,7 +174,7 @@ export function CreateWorkflowForm({
           onChange={(event) => { setError(null); setName(event.target.value); }}
         />
       </label>
-      <Button type="submit" variant="primary" disabled={pending || keyLocked}>
+      <Button type="submit" variant="primary" disabled={keyBusy}>
         {pending ? "Creating…" : "Create"}
       </Button>
       <Button type="button" disabled={pending} onClick={() => { setError(null); setOpen(false); }}>
@@ -214,45 +185,37 @@ export function CreateWorkflowForm({
   );
 }
 
-/** Workflow id, optional one-time secret, setup prompt, terminal commands, and keys. */
+/** Workflow id, setup prompt, terminal commands, and keys. */
 export function WorkflowSetupPanel({
   workflow,
-  allKeys,
-  keysLoading,
-  keysError,
+  apiKeys,
   canWrite,
   now,
-  keyLocked,
+  keyBusy,
   keyPending,
-  shownKey,
   keyError,
-  onRequestKey,
-  onDismissKey,
+  onCreateKey,
   onClose,
 }: {
   readonly workflow: TraceFolder;
-  readonly allKeys: readonly ApiKey[] | undefined;
-  readonly keysLoading: boolean;
-  readonly keysError: boolean;
+  readonly apiKeys: Pick<ReturnType<typeof useApiKeys>, "data" | "isLoading" | "isError">;
   readonly canWrite: boolean;
   readonly now: number;
-  readonly keyLocked: boolean;
+  readonly keyBusy: boolean;
   readonly keyPending: boolean;
-  readonly shownKey: ShownWorkflowKey | null;
   readonly keyError: string | null;
-  readonly onRequestKey: (input: RequestWorkflowKeyInput) => Promise<string | null>;
-  readonly onDismissKey: () => void;
+  /** Resolves true once the key exists. */
+  readonly onCreateKey: (label: string, expiresInDays: number) => Promise<boolean>;
   readonly onClose?: () => void;
 }) {
   const labelId = useId();
   const daysId = useId();
   const [label, setLabel] = useState("");
   const [days, setDays] = useState(String(DEFAULT_KEY_DAYS));
-  const [formError, setFormError] = useState<string | null>(null);
   const parsedDays = Number(days);
   const validDays = days.trim() !== "" && Number.isInteger(parsedDays) && parsedDays >= 1 && parsedDays <= 365;
 
-  const liveKeys = (allKeys ?? []).filter(
+  const liveKeys = (apiKeys.data ?? []).filter(
     (key) =>
       key.workflowId === workflow.folder_id
       && key.revokedAt === null
@@ -260,21 +223,10 @@ export function WorkflowSetupPanel({
   );
   const terminalCommands = buildWorkflowTerminalCommands(workflow.folder_id);
   const setupPrompt = buildWorkflowSetupPrompt(workflow.folder_id);
-  const displayedError = keyError ?? formError;
 
-  /** Submit key creation through the mounted section owner so closing cannot drop secrets. */
+  /** Ask AgentTraces for the key, and clear the form once it exists. */
   async function handleCreateKey() {
-    if (keyLocked || !label.trim() || !validDays) return;
-    setFormError(null);
-    const error = await onRequestKey({
-      workflowId: workflow.folder_id,
-      label: label.trim(),
-      expiresInDays: parsedDays,
-    });
-    if (error) {
-      setFormError(error);
-      return;
-    }
+    if (!(await onCreateKey(label.trim(), parsedDays))) return;
     setLabel("");
     setDays(String(DEFAULT_KEY_DAYS));
   }
@@ -292,14 +244,13 @@ export function WorkflowSetupPanel({
         </code>
         <CopyButton text={workflow.folder_id} label="Copy id" />
         {onClose ? (
-          <Button type="button" size="sm" className="ml-auto" disabled={keyLocked} onClick={onClose}>
+          <Button type="button" size="sm" className="ml-auto" onClick={onClose}>
             Close
           </Button>
         ) : null}
       </div>
 
-      {shownKey ? <OneTimeKeyNotice shownKey={shownKey} onDismiss={onDismissKey} /> : null}
-      {displayedError ? <p role="alert" className="font-mono text-[11.5px] text-err">{displayedError}</p> : null}
+      {keyError ? <p role="alert" className="font-mono text-[11.5px] text-err">{keyError}</p> : null}
 
       <div className="space-y-1">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -338,9 +289,9 @@ export function WorkflowSetupPanel({
             Manage in Settings
           </Link>
         </div>
-        {keysLoading ? <p className="font-mono text-[11px] text-faint">Loading keys…</p> : null}
-        {keysError ? <p role="alert" className="font-mono text-[11px] text-err">Could not load your API keys.</p> : null}
-        {!keysLoading && !keysError && liveKeys.length === 0 ? (
+        {apiKeys.isLoading ? <p className="font-mono text-[11px] text-faint">Loading keys…</p> : null}
+        {apiKeys.isError ? <p role="alert" className="font-mono text-[11px] text-err">Could not load your API keys.</p> : null}
+        {!apiKeys.isLoading && !apiKeys.isError && liveKeys.length === 0 ? (
           <p className="font-mono text-[11px] text-faint">No active keys for this workflow.</p>
         ) : null}
         {liveKeys.length > 0 ? (
@@ -370,7 +321,7 @@ export function WorkflowSetupPanel({
                 placeholder="laptop"
                 className="input h-7 w-40 max-w-full"
                 value={label}
-                onChange={(event) => { if (!keyPending) setFormError(null); setLabel(event.target.value); }}
+                onChange={(event) => setLabel(event.target.value)}
               />
             </label>
             <label htmlFor={daysId} className="grid gap-1 font-mono text-[10.5px] text-faint">
@@ -388,8 +339,7 @@ export function WorkflowSetupPanel({
             <Button
               type="button"
               size="sm"
-              // One pending or unacknowledged secret at a time so no panel can drop or replace it.
-              disabled={!label.trim() || !validDays || keyLocked}
+              disabled={!label.trim() || !validDays || keyBusy}
               onClick={() => void handleCreateKey()}
             >
               {keyPending ? "Creating…" : "Create key"}

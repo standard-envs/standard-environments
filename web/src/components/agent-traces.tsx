@@ -1,15 +1,15 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Chip, type ChipProps } from "@/components/ui/chip";
-import type { ApiKey } from "@/data/api-keys-client";
 import { useApiKeys, useCreateApiKey } from "@/data/api-keys-hooks";
 import { DatasetRequestError } from "@/data/dataset-client";
 import {
+  createTraceFolder,
   fetchTraceFolder,
   fetchTraceFolders,
   traceKeys,
@@ -25,8 +25,10 @@ import { formatRelative } from "@/lib/utils";
 import { TraceDropZone } from "./trace-drop-zone";
 import {
   CreateWorkflowForm,
+  DEFAULT_KEY_DAYS,
+  MAX_KEY_LABEL_LENGTH,
+  OneTimeKeyNotice,
   WorkflowSetupPanel,
-  type RequestWorkflowKeyInput,
   type ShownWorkflowKey,
 } from "./workflow-keys";
 import { WorkflowRepository } from "./workflow-repository";
@@ -59,22 +61,29 @@ function TracesSection({ count, action, children }: { count?: number; action?: R
   );
 }
 
+/** The section's one key slot: free, held by a request, or holding a secret until it is copied.
+ * `workflowId` is null while the request is creating the workflow itself. */
+type KeySlot =
+  | { readonly step: "idle" }
+  | { readonly step: "creating"; readonly workflowId: string | null }
+  | { readonly step: "shown"; readonly secret: ShownWorkflowKey };
+
 /** The caller's own and shared workflows, re-read when one changes. */
 export function AgentTraces() {
   const { identity } = useIdentity();
   const { canWrite } = capabilitiesFor(identity);
+  const queryClient = useQueryClient();
   const key = traceKeys.folders(identity.userId);
   const folders = useQuery({ queryKey: key, queryFn: ({ signal }) => fetchTraceFolders(signal) });
   const apiKeys = useApiKeys(identity.userId);
   const createKey = useCreateApiKey(identity.userId, apiKeys.data);
   useLiveSubjects([liveSubject.traceFolders(identity.userId)], key);
-  const [createdBanner, setCreatedBanner] = useState<{ workflow: TraceFolder; keyError: string | null } | null>(null);
-  const [pendingKeyWorkflowId, setPendingKeyWorkflowId] = useState<string | null>(null);
-  const [shownKey, setShownKey] = useState<ShownWorkflowKey | null>(null);
-  const [openSetup, setOpenSetup] = useState<ReadonlySet<string>>(new Set());
+  const [createdWorkflow, setCreatedWorkflow] = useState<TraceFolder | null>(null);
+  const [slot, setSlot] = useState<KeySlot>({ step: "idle" });
+  // The slot's synchronous side: two clicks before a re-render both read the old `slot`.
+  const slotHeld = useRef(false);
+  const [keyError, setKeyError] = useState<{ workflowId: string; message: string } | null>(null);
   const [now, setNow] = useState(() => Date.now());
-  // One derived lock drives Create workflow, Close, the open Setup toggle, and Create key.
-  const keyLocked = pendingKeyWorkflowId !== null || shownKey !== null;
 
   // One wait at the nearest live key expiry, matching Settings -> API keys (Code rule 11).
   useEffect(() => {
@@ -88,40 +97,76 @@ export function AgentTraces() {
     return () => clearTimeout(timer);
   }, [apiKeys.data, now]);
 
-  /** Create a workflow key inside this mounted section so unmounting a panel cannot drop its secret. */
-  async function requestWorkflowKey({ workflowId, label, expiresInDays }: RequestWorkflowKeyInput): Promise<string | null> {
-    setPendingKeyWorkflowId(workflowId);
+  /** Take the key slot before any request is sent; false when another request or secret holds it. */
+  function takeSlot(workflowId: string | null): boolean {
+    if (slotHeld.current) return false;
+    slotHeld.current = true;
+    setSlot({ step: "creating", workflowId });
+    setKeyError(null);
+    return true;
+  }
+
+  /** Free the key slot once its request ends without a secret or the owner has copied it. */
+  function freeSlot() {
+    slotHeld.current = false;
+    setSlot({ step: "idle" });
+  }
+
+  /** Mint a key in the slot already taken: its secret stays there, or its error frees it. */
+  async function mintKey(workflow: TraceFolder, label: string, expiresInDays: number): Promise<boolean> {
     try {
-      const created = await createKey.mutateAsync({ label, expiresInDays, workflowId });
-      setShownKey({
-        workflowId,
-        key: created.key,
-        prefix: created.apiKey.prefix,
-        reachesModels: created.reachesModels,
-        gatewayBaseUrl: created.gatewayBaseUrl,
+      const created = await createKey.mutateAsync({ label, expiresInDays, workflowId: workflow.folder_id });
+      setSlot({
+        step: "shown",
+        secret: {
+          workflowName: workflow.name,
+          key: created.key,
+          reachesModels: created.reachesModels,
+          gatewayBaseUrl: created.gatewayBaseUrl,
+        },
       });
-      setCreatedBanner((current) => (current?.workflow.folder_id === workflowId ? { ...current, keyError: null } : current));
-      return null;
+      return true;
     } catch (cause) {
-      return cause instanceof Error ? cause.message : "Could not create an API key for this workflow.";
-    } finally {
-      setPendingKeyWorkflowId(null);
+      const message = cause instanceof Error ? cause.message : "Could not create an API key for this workflow.";
+      setKeyError({ workflowId: workflow.folder_id, message });
+      freeSlot();
+      return false;
     }
   }
 
-  /** Clear the active one-time secret once the owner confirms copying it. */
-  function dismissKey() {
-    setShownKey(null);
+  /** Create a workflow, open its setup, and mint its first key when the account can write. */
+  async function createWorkflow(name: string): Promise<boolean> {
+    if (!takeSlot(null)) return false;
+    let workflow: TraceFolder;
+    try {
+      workflow = await createTraceFolder(name);
+    } catch (cause) {
+      freeSlot();
+      throw cause;
+    }
+    void queryClient.invalidateQueries({ queryKey: key });
+    setCreatedWorkflow(workflow);
+    if (canWrite) await mintKey(workflow, workflow.name.trim().slice(0, MAX_KEY_LABEL_LENGTH) || "workflow", DEFAULT_KEY_DAYS);
+    else freeSlot();
+    return true;
   }
 
-  /** Toggle the inline Setup panel on an owned workflow row unless a key lock holds it open. */
-  function toggleSetup(workflowId: string) {
-    setOpenSetup((current) => {
-      if (current.has(workflowId) && keyLocked) return current;
-      const next = new Set(current);
-      if (next.has(workflowId)) next.delete(workflowId); else next.add(workflowId);
-      return next;
-    });
+  /** One owned workflow's setup panel, the same after a create and behind its row's Setup. */
+  function setupPanel(workflow: TraceFolder, onClose?: () => void) {
+    const { folder_id: workflowId } = workflow;
+    return (
+      <WorkflowSetupPanel
+        workflow={workflow}
+        apiKeys={apiKeys}
+        canWrite={canWrite}
+        now={now}
+        keyBusy={slot.step !== "idle"}
+        keyPending={slot.step === "creating" && slot.workflowId === workflowId}
+        keyError={keyError?.workflowId === workflowId ? keyError.message : null}
+        onCreateKey={async (label, days) => takeSlot(workflowId) && mintKey(workflow, label, days)}
+        onClose={onClose}
+      />
+    );
   }
 
   return (
@@ -129,33 +174,17 @@ export function AgentTraces() {
       count={folders.data?.length}
       action={
         <CreateWorkflowForm
-          userId={identity.userId}
-          canWrite={canWrite}
-          keyLocked={keyLocked}
-          onRequestKey={requestWorkflowKey}
-          onCreated={(workflow, keyError) => {
-            setCreatedBanner({ workflow, keyError });
-          }}
+          pending={slot.step === "creating" && slot.workflowId === null}
+          keyBusy={slot.step !== "idle"}
+          onCreate={createWorkflow}
         />
       }
     >
-      {createdBanner ? (
+      {/* Drawn here, not in a panel: a panel can close, and a row can go on a 404. */}
+      {slot.step === "shown" ? <OneTimeKeyNotice shownKey={slot.secret} onDismiss={freeSlot} /> : null}
+      {createdWorkflow ? (
         <div className="border-b border-border-soft px-4 pb-3 pt-1">
-          <WorkflowSetupPanel
-            workflow={createdBanner.workflow}
-            allKeys={apiKeys.data}
-            keysLoading={apiKeys.isLoading}
-            keysError={apiKeys.isError}
-            canWrite={canWrite}
-            now={now}
-            keyLocked={keyLocked}
-            keyPending={pendingKeyWorkflowId === createdBanner.workflow.folder_id}
-            shownKey={shownKey?.workflowId === createdBanner.workflow.folder_id ? shownKey : null}
-            keyError={createdBanner.keyError}
-            onRequestKey={requestWorkflowKey}
-            onDismissKey={dismissKey}
-            onClose={() => { if (!keyLocked) setCreatedBanner(null); }}
-          />
+          {setupPanel(createdWorkflow, () => setCreatedWorkflow(null))}
         </div>
       ) : null}
       {/* A failed re-read keeps the workflows it showed, as My tasks' other lists do. */}
@@ -178,18 +207,7 @@ export function AgentTraces() {
               key={folder.folder_id}
               folder={folder}
               userId={identity.userId}
-              allKeys={apiKeys.data}
-              keysLoading={apiKeys.isLoading}
-              keysError={apiKeys.isError}
-              canWrite={canWrite}
-              now={now}
-              keyLocked={keyLocked}
-              keyPending={pendingKeyWorkflowId === folder.folder_id}
-              setupOpen={openSetup.has(folder.folder_id)}
-              shownKey={shownKey?.workflowId === folder.folder_id ? shownKey : null}
-              onToggleSetup={() => toggleSetup(folder.folder_id)}
-              onRequestKey={requestWorkflowKey}
-              onDismissKey={dismissKey}
+              setup={folder.owner_id === identity.userId ? setupPanel(folder) : null}
             />
           ))}
         </ul>
@@ -198,39 +216,10 @@ export function AgentTraces() {
   );
 }
 
-/** One workflow and its groups, re-read when its own `trace_folder` subject changes. */
-function TraceFolderRow({
-  folder,
-  userId,
-  allKeys,
-  keysLoading,
-  keysError,
-  canWrite,
-  now,
-  keyLocked,
-  keyPending,
-  setupOpen,
-  shownKey,
-  onToggleSetup,
-  onRequestKey,
-  onDismissKey,
-}: {
-  folder: TraceFolder;
-  userId: string;
-  allKeys: readonly ApiKey[] | undefined;
-  keysLoading: boolean;
-  keysError: boolean;
-  canWrite: boolean;
-  now: number;
-  keyLocked: boolean;
-  keyPending: boolean;
-  setupOpen: boolean;
-  shownKey: ShownWorkflowKey | null;
-  onToggleSetup: () => void;
-  onRequestKey: (input: RequestWorkflowKeyInput) => Promise<string | null>;
-  onDismissKey: () => void;
-}) {
-  const owned = folder.owner_id === userId;
+/** One workflow and its groups, re-read when its own `trace_folder` subject changes.
+ * *setup* is the panel its Setup button opens, null on a workflow shared with the caller. */
+function TraceFolderRow({ folder, userId, setup }: { folder: TraceFolder; userId: string; setup: ReactNode }) {
+  const [setupOpen, setSetupOpen] = useState(false);
   const [runsShown, setRunsShown] = useState(false);
   const reportRuns = useCallback((count: number) => setRunsShown(count > 0), []);
   const key = traceKeys.folder(userId, folder.folder_id);
@@ -244,37 +233,19 @@ function TraceFolderRow({
     <li aria-label={folder.name} className="px-4 py-3">
       <div className="mb-1.5 flex flex-wrap items-center gap-2">
         <h3 className="text-[13px] font-medium">{folder.name}</h3>
-        {owned ? (
+        {setup ? (
           <Button
             type="button"
             size="sm"
             aria-expanded={setupOpen}
-            disabled={setupOpen && keyLocked}
             className="ml-auto"
-            onClick={onToggleSetup}
+            onClick={() => setSetupOpen((open) => !open)}
           >
             Setup
           </Button>
         ) : null}
       </div>
-      {owned && setupOpen ? (
-        <div className="mb-2">
-          <WorkflowSetupPanel
-            workflow={folder}
-            allKeys={allKeys}
-            keysLoading={keysLoading}
-            keysError={keysError}
-            canWrite={canWrite}
-            now={now}
-            keyLocked={keyLocked}
-            keyPending={keyPending}
-            shownKey={shownKey}
-            keyError={null}
-            onRequestKey={onRequestKey}
-            onDismissKey={onDismissKey}
-          />
-        </div>
-      ) : null}
+      {setup && setupOpen ? <div className="mb-2">{setup}</div> : null}
       {detail.isError ? (
         <p role="alert" className="flex flex-wrap items-center gap-2 font-mono text-[11.5px] text-err">
           Could not load this workflow.
@@ -298,7 +269,7 @@ function TraceFolderRow({
         <WorkflowRuns
           workflowId={folder.folder_id}
           userId={userId}
-          owned={owned}
+          owned={folder.owner_id === userId}
           onRuns={reportRuns}
         />
       ) : null}
