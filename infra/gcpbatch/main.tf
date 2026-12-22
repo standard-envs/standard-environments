@@ -167,13 +167,20 @@ resource "google_project_iam_member" "worker_roles" {
   member  = "serviceAccount:${google_service_account.worker.email}"
 }
 
-# This project's repositories that hold a trial's images. The runner builder publishes the runner
-# image to a repository of its own (infra/runner-builder), which no Terraform declares.
+# A grant on a repository that does not exist fails the apply, so a project names its own.
+variable "runner_image_repositories" {
+  description = "Repositories a runner builder publishes the runner image to (infra/runner-builder), beyond the one here."
+  type        = set(string)
+  default     = []
+}
+
+# This project's repositories that hold a trial's images. Review note: the project-wide
+# reader role above still covers them on purpose. IAM changes take minutes to spread, so
+# these grants ship first and that role goes in a later release (STA-1416).
 locals {
-  trial_image_repositories = toset([
+  trial_image_repositories = setunion(var.runner_image_repositories, [
     google_artifact_registry_repository.ge.repository_id,
     google_artifact_registry_repository.source_mirror.repository_id,
-    "ge-runner-validate-output",
   ])
 }
 
