@@ -7,10 +7,10 @@
   details: "No change: one guide paragraph."
 - note: "okf/architectures/trace-data.md"
   by: "agent/sta-1145-pi-live"
-  at: "2026-12-22T11:29:28.486982Z"
+  at: "2026-12-22T11:32:27.269512Z"
   kind: reread
   status: pass
-  method: "Re-read trace-data.md:157-169 against _workflow_cli.py _pi_accept_hook, _pi_session_root, _pi_read_group, _pi_add_hooks and PI, pi_session.py, _workflow.py connect and hook. The rest of the note was not read again."
+  method: "Re-read trace-data.md:157-169 against _workflow_cli.py _pi_session_root, _pi_accept_hook (accepts chosen and resolved session folder spellings), _pi_read_group, _pi_add_hooks and PI, pi_session.py, _workflow.py connect and hook. The rest of the note was not read again."
   details: "Pi extension install, named session file read, fork history skip, usage metric names and lifecycle."
 - note: "okf/adrs/adr-0079-live-agent-tracing.md"
   by: "agent/sta-1145-pi-live"

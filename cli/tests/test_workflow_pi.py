@@ -503,6 +503,35 @@ def test_accept_hook_confines_paths_and_maps_wakes(
     assert accepted_envless.root == (pi.home / "sessions").resolve()
 
 
+def test_linked_pi_session_folder_accepts_both_spellings_and_refuses_links_below(
+    pi: Pi, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A linked Pi folder accepts both spellings; a link below the root is refused."""
+    from ge_cli._workflow_cli import _pi_accept_hook  # noqa: PLC2701
+
+    real = tmp_path / "real-sessions"
+    real.mkdir()
+    linked = tmp_path / "linked-sessions"
+    linked.symlink_to(real, target_is_directory=True)
+    monkeypatch.setenv("PI_CODING_AGENT_SESSION_DIR", str(linked))
+    filename = f"2026-12-22T10-52-09-957Z_{SESSION}.jsonl"
+    resolved = real / filename
+    pi.header(resolved)
+    through = linked / filename
+
+    for path in (through, resolved):
+        accepted = _pi_accept_hook(_payload(path, kind="turn_end"))
+        assert accepted is not None
+        assert (accepted.root, accepted.file) == (real.resolve(), resolved)
+
+    linked_file = real / f"2026-12-22T10-52-10-000Z_{OTHER_SESSION}.jsonl"
+    linked_file.symlink_to(resolved)
+    assert (
+        _pi_accept_hook(_payload(linked_file, name=OTHER_SESSION, kind="turn_end"))
+        is None
+    )
+
+
 def test_turn_end_sends_once_with_pi_identity_and_metrics(
     pi: Pi, sent: list[tuple[str, dict[str, Any], str]]
 ) -> None:

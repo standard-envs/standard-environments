@@ -690,12 +690,9 @@ def _pi_agent_home() -> Path:
 
 
 def _pi_session_root() -> Path:
-    """The configured Pi session folder, resolved once as the read root."""
+    """The Pi session folder as the user spells it, before resolving it."""
     configured = os.environ.get("PI_CODING_AGENT_SESSION_DIR")
-    chosen = (
-        Path(configured).absolute() if configured else _pi_agent_home() / "sessions"
-    )
-    return resolve_chosen_root(chosen)
+    return Path(configured).absolute() if configured else _pi_agent_home() / "sessions"
 
 
 def _pi_accept_hook(event: dict[str, Any]) -> AcceptedHook | None:
@@ -718,12 +715,16 @@ def _pi_accept_hook(event: dict[str, Any]) -> AcceptedHook | None:
         return None
     if any(char in name for char in ("/", "\\", "\x00")):
         return None
-    root = _pi_session_root()
+    chosen = _pi_session_root()
+    root = resolve_chosen_root(chosen)
     path = Path(raw_path)
     try:
-        relative = path.relative_to(root)
+        relative = path.relative_to(chosen)
     except ValueError:
-        return None
+        try:
+            relative = path.relative_to(root)
+        except ValueError:
+            return None
     if ".." in relative.parts or len(relative.parts) not in (1, 2):
         return None
     if len(relative.parts) == 2:
