@@ -13,19 +13,21 @@ from uuid import UUID, uuid4
 
 import pytest
 import sqlalchemy as sa
-from custom_benchmarks_unit_support import OWNER, Result, Session, benchmark
+from custom_benchmarks_unit_support import ADMIN, OWNER, Result, Session, benchmark
 
 import ge_api.services.custom_benchmark_run_scores as rs
 from ge_api.db.tables import (
     CustomBenchmark,
     StoredBenchmarkRoundRow,
     StoredBenchmarkRounds,
+    TrialOutcome,
 )
 from ge_api.leaderboard_serialization import public_configuration
 from ge_api.schemas import CustomBenchmarkRoundRead, LeaderboardComparisonGroup
 from ge_api.services import analyze_stats
 from ge_api.services.evaluation_config import round_identity_digest
 from ge_api.services.retained_metrics import RETAINED_METRIC_FIELDS
+from ge_core.ports.identity import Principal, Role
 
 AT = datetime(2026, 11, 2, 9, tzinfo=UTC)
 JUDGE = {
@@ -1093,6 +1095,76 @@ async def test_visible_omissions_need_exact_group_and_lineage_checks(
     for call in session.scalar.await_args_list[1:]:
         args = bound_values(call.args[0])
         assert str(run) in args and [late] in args
+
+
+@pytest.mark.parametrize(
+    "viewer", [Principal(user_id="reader", role=Role.CONTRIBUTOR), ADMIN]
+)
+@pytest.mark.parametrize("filtered", [False, True])
+@pytest.mark.parametrize("matched", [False, True])
+async def test_public_candidates_share_one_exact_check(
+    viewer: Principal, filtered: bool, matched: bool
+) -> None:
+    """Both kinds of omission share the published scope and held IDs."""
+    held, run, late, saved = benchmark(visibility="public"), uuid4(), uuid4(), uuid4()
+    page = rs.HeldRounds.capture(header(held, page_trial_ids=[saved]))
+    session: Any = RoundSession(
+        gets={(CustomBenchmark, held.benchmark_id): held},
+        executes=[[proof(omissions={str(run): [str(late)]})]],
+        scalars=[[late]],
+        scalar=[matched, None],
+    )
+    session.scalar = AsyncMock(wraps=session.scalar)
+    result = await rs._finished_trial_missing(
+        session, page, viewer, run if filtered else None, repeatable=True
+    )
+    assert result is matched
+    session.scalar.assert_awaited_once()
+    query = session.scalar.await_args.args[0]
+    args = bound_values(query)
+    assert [late] in args and [saved] in args
+    assert (str(run) in args) is filtered
+    assert viewer.user_id not in args
+    assert any(
+        {getattr(getattr(term, "element", term), "key", None) for term in node.clauses}
+        == {TrialOutcome.eligible.key, TrialOutcome.ungraded.key}
+        for node in sa.sql.visitors.iterate(query)
+        if isinstance(node, sa.sql.elements.BooleanClauseList)
+        and node.operator is sa.sql.operators.or_
+    )
+
+
+@pytest.mark.parametrize("state", ["archived", "deleting", "malformed", "pause"])
+async def test_public_candidate_shortcut_requires_live_repeatable_proof(
+    state: str,
+) -> None:
+    """Closed benchmarks and uncertain reads still check ungraded trials separately."""
+    held = benchmark(
+        visibility="public",
+        archived_at=AT if state == "archived" else None,
+        deletion_started_at=AT if state == "deleting" else None,
+    )
+    late = uuid4()
+    missing = "malformed" if state == "malformed" else str(late)
+    session: Any = RoundSession(
+        gets={(CustomBenchmark, held.benchmark_id): held},
+        executes=[[proof(omissions={str(uuid4()): [missing]})]],
+        scalars=[[late]],
+        scalar=[None, True],
+    )
+    session.scalar = AsyncMock(wraps=session.scalar)
+    assert await rs._finished_trial_missing(
+        session,
+        rs.HeldRounds.capture(header(held)),
+        OWNER,
+        None,
+        repeatable=state != "pause",
+    )
+    assert session.scalar.await_count == 2
+    for call in session.scalar.await_args_list:
+        assert ([late] in bound_values(call.args[0])) is (
+            state in {"archived", "deleting"}
+        )
 
 
 @pytest.mark.parametrize("change", ["pending", "omission", "legacy", "malformed"])

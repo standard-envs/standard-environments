@@ -805,12 +805,13 @@ def family_round_rows(scope: RoundScope) -> sa.Subquery:
 def _scoped_stored_trials(
     scope: RoundScope,
     *columns: Any,
-    ungraded: bool = False,
+    ungraded: bool | None = False,
     cte_name: str = "scoped_trials",
     root_alias_name: str = "root_agent_job",
     candidate_ids: Collection[UUID] | None = None,
 ) -> sa.Select[Any]:
-    """Select *columns* over unpurged in-scope trials whose lineage stays in scope."""
+    """Select unpurged trials whose lineage stays in scope. With ungraded=None,
+    include both eligible graded trials and ungraded trials."""
     # A trial and its lineage root must both fall in scope, as the rebuilt lineage
     # requires: a root outside it leaves the trial with no root there.
     in_scope = scope.restrict_lineage(
@@ -829,6 +830,7 @@ def _scoped_stored_trials(
         )
     lineage = in_scope.cte(cte_name)
     root_agent_job = sa.orm.aliased(JobSubmission, name=root_alias_name)
+    outcome = TrialOutcome.ungraded if ungraded else TrialOutcome.eligible
     scoped = scope.restrict_rounds(
         sa.select(*columns)
         .select_from(TrialOutcome)
@@ -836,7 +838,9 @@ def _scoped_stored_trials(
         .join(JobSubmission, JobSubmission.job_id == Trial.job_id)
         .join(root_agent_job, root_agent_job.job_id == TrialOutcome.root_agent_job_id)
         .where(
-            TrialOutcome.ungraded if ungraded else TrialOutcome.eligible,
+            sa.or_(TrialOutcome.eligible, TrialOutcome.ungraded)
+            if ungraded is None
+            else outcome,
             # A purge hides the run when it commits, not at its next projection.
             JobSubmission.purged_at.is_(None),
             TrialOutcome.trial_id.in_(sa.select(lineage.c.trial_id)),

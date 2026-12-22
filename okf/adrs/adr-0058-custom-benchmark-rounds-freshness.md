@@ -95,7 +95,7 @@ pass 3 and a per-header coverage proof captured atomically with the stored page.
    serialization against score projection and requires family-lock serialization or quiesced repair
    with certificate invalidation.
 
-## Reader contracts (STA-868B)
+## Reader contracts (STA-868B and STA-868C)
 
 Revisions and coverage together can rule out missing trials. Access still comes from benchmark,
 group, trial and task checks. A grant change or newly settled retry can make an omitted
@@ -132,8 +132,12 @@ discovering outcomes. Organization access may itself consult jobs and trials.
   against the held IDs. Empty arrays are valid. A NULL element in the held IDs
   preserves PostgreSQL's unknown result for an absent ID under `!= ALL`.
 
-Exact checks ask for a graded match first, then an ungraded one. Both retain live
-visibility, purge, slot, version, lineage, group and settlement rules with
+When a live published benchmark has candidates, the rounds GET uses
+`shared_group_scope` and checks graded and ungraded candidates in one query.
+The snapshot fixes the same publication, archive and deletion state that the
+per-viewer scope would check at each join. Other exact checks still ask for a
+graded match first, then an ungraded one. Both paths retain the same visibility,
+purge, slot, version, lineage, group and settlement rules with
 `paused=False`. Private slots have a constant version rank, so every ordinal in
 a configuration, pool and slot has just one representative. Existence uses
 `_scoped_stored_trials` without the two ranking windows. Page ranking is unchanged.
