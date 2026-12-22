@@ -135,16 +135,16 @@ jobs:
         if: needs.pending.outputs.pair != ''
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: ${{ fromJSON(needs.pending.outputs.pair).private.repository }}
-          ref: ${{ fromJSON(needs.pending.outputs.pair).private.sha }}
+          repository: ${{ fromJSON(needs.pending.outputs.pair || '{}').private.repository }}
+          ref: ${{ fromJSON(needs.pending.outputs.pair || '{}').private.sha }}
           token: ${{ steps.reader.outputs.token }}
           path: .hosted
           persist-credentials: false
       - name: Verify both checkout roots and revisions
         if: needs.pending.outputs.pair != ''
         env:
-          PUBLIC_SHA: ${{ fromJSON(needs.pending.outputs.pair).public.sha }}
-          PRIVATE_SHA: ${{ fromJSON(needs.pending.outputs.pair).private.sha }}
+          PUBLIC_SHA: ${{ fromJSON(needs.pending.outputs.pair || '{}').public.sha }}
+          PRIVATE_SHA: ${{ fromJSON(needs.pending.outputs.pair || '{}').private.sha }}
         run: |
           set -euo pipefail
           # RS-02 supplies the checkout verifier and must merge before RS-04.

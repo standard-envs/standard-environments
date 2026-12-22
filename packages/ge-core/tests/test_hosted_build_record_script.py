@@ -532,12 +532,21 @@ def test_workflow_checks_out_only_the_selected_pair_with_scoped_reader():
     assert inner["with"]["persist-credentials"] is False
     assert inner["if"] == "needs.pending.outputs.pair != ''"
     assert inner["with"]["path"] == ".hosted"
-    assert (
-        inner["with"]["ref"]
-        == "${{ fromJSON(needs.pending.outputs.pair).private.sha }}"
+    assert inner["with"]["repository"] == (
+        "${{ fromJSON(needs.pending.outputs.pair || '{}').private.repository }}"
+    )
+    assert inner["with"]["ref"] == (
+        "${{ fromJSON(needs.pending.outputs.pair || '{}').private.sha }}"
     )
     assert inner["with"]["token"] == "${{ steps.reader.outputs.token }}"
     verify = next(s for s in steps if "hosted_checkout.py verify" in s.get("run", ""))
+    assert verify["if"] == "needs.pending.outputs.pair != ''"
+    assert verify["env"]["PUBLIC_SHA"] == (
+        "${{ fromJSON(needs.pending.outputs.pair || '{}').public.sha }}"
+    )
+    assert verify["env"]["PRIVATE_SHA"] == (
+        "${{ fromJSON(needs.pending.outputs.pair || '{}').private.sha }}"
+    )
     images = next(s for s in steps if "build_hosted_image.py" in s.get("run", ""))
     assert steps.index(inner) < steps.index(verify) < steps.index(images)
     assert images["env"]["HOSTED_PAIR"] == "${{ needs.pending.outputs.pair }}"

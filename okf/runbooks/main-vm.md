@@ -619,10 +619,12 @@ a previous pair might exist. With no App ID, Build uses the public diff alone.
 
 The first checked pair or a change to its hosted SHA starts a build even if the
 public diff is empty. Beast checks out both full SHAs, verifies the independent
-Git roots and revisions, and removes `.hosted/` after the image step. The optional
-`pair` field records each repository, SHA and CI workflow run ID plus the Build
-run ID and attempt as `release_id`. This identifies a checkout. The image builder
-still archives public HEAD, and the record does not establish what was deployed.
+Git roots and revisions, and removes `.hosted/` after the image step. When no
+pair is set, the checkout and the verify step read an empty JSON object, so a
+skipped step still parses. The optional `pair` field records each repository,
+SHA and CI workflow run ID plus the Build run ID and attempt as `release_id`.
+This identifies a checkout. The image builder still archives public HEAD, and
+the record does not establish what was deployed.
 
 Each lookup reads the pages of unexpired `hosted-image-build` Actions artifacts
 in order of creation, newest first. A no-op Build has no artifact and does not
