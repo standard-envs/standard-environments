@@ -176,7 +176,8 @@ and trace-to-skill without slowing the single-process API.
      - `atif/<cli>/<session>.json` (one `ATIF-v1.8` `Trajectory` per session,
        including subagents, streamed by the control worker straight from the stored
        double-masked `live/` batches — one conversion done once on the user's machine —
-       using the percent-encoded CLI name and session id) and `run.json` (written last
+       using the percent-encoded CLI name and session id, or its SHA-256 when that name
+       passes 200 bytes) and `run.json` (written last
        whenever any session had steps, carrying per-session `session_batches` counters and
        `without_atif` reasons) under the same run folder once the run ends (STA-1144).
        `live/` stays intact so the run page plays as before; late batches and resumed runs

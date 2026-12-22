@@ -8,9 +8,9 @@ named store: GCS in production, a directory in tests.
 from __future__ import annotations
 
 import asyncio
+import fcntl
 import hashlib
 import os
-import threading
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import IO, Any, Protocol, cast, runtime_checkable
@@ -194,12 +194,11 @@ class _AtomicTextWriter:
 
 class LocalNamedObjectStore:
     def __init__(self, root: Path) -> None:
-        """Create the local root directory and version lock."""
+        """Create the local root directory."""
         # Absolute, as `_path` compares each name's file with it as text; `resolve`
         # follows a symlink before a `..`, so the folder is the one the disk means.
         self._root = Path(root).resolve()
         self._root.mkdir(parents=True, exist_ok=True)
-        self._version_lock = threading.Lock()
 
     def _path(self, name: str) -> Path:
         """*name*'s file, refused when the name climbs or lands outside the root."""
@@ -280,12 +279,11 @@ class LocalNamedObjectStore:
         return await asyncio.to_thread(self._read_versioned, name)
 
     def _read_versioned(self, name: str) -> tuple[bytes, str] | None:
-        """Read *name* and its hash under the version lock."""
+        """Read *name* and its hash; a replace swaps the whole file, so no lock."""
         path = self._path(name)
-        with self._version_lock:
-            if not path.is_file():
-                return None
-            data = path.read_bytes()
+        if not path.is_file():
+            return None
+        data = path.read_bytes()
         return data, hashlib.sha256(data).hexdigest()
 
     async def write_versioned(
@@ -299,7 +297,12 @@ class LocalNamedObjectStore:
         if expected is None:
             return self._write_new(name, data)
         path = self._path(name)
-        with self._version_lock:
+        if not path.is_file():
+            return False
+        # Another process has its own store, so the lock is on the folder they share.
+        folder = os.open(path.parent, os.O_RDONLY)
+        try:
+            fcntl.flock(folder, fcntl.LOCK_EX)
             if not path.is_file():
                 return False
             if hashlib.sha256(path.read_bytes()).hexdigest() != expected:
@@ -312,6 +315,8 @@ class LocalNamedObjectStore:
                 tmp.unlink(missing_ok=True)
                 raise
             return True
+        finally:
+            os.close(folder)
 
     async def exists(self, name: str) -> bool:
         return self._path(name).is_file()

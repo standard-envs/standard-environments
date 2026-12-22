@@ -744,20 +744,39 @@ async def test_unlisted_cli_unsafe_session_id_and_session_level_metrics(
     assert summary["seats"][0]["sessions"][0]["atif"] == rel
 
 
-async def test_long_220_char_session_id_writes_atif_and_run_json_through_local_store(
+async def test_long_names_are_saved_under_their_hash_one_file_each(
     world: World,
 ) -> None:
-    """A 220-character session id (225-byte ATIF basename) writes cleanly through the
-    local store without tripping NAME_MAX on a temp file."""
-    sid = "s" * 220
-    await world.session(sid, [_step(1, source="user")])
+    """A disk takes 255 bytes for one name. A long id or CLI is saved by its hash, a
+    name no other id can spell, and `run.json` keeps the real one."""
+
+    def hashed(name: str) -> str:
+        """The short file or folder name expected for a long *name*."""
+        return f"{hashlib.sha256(name.encode()).hexdigest()}.sha256"
+
+    long, accents, tool = "s" * 251, "\u00e9" * 45, "t" * 300
+    twin = hashed(long)
+    expected = {
+        ("claude-code", "s" * 195): f"claude-code/{'s' * 195}",
+        ("claude-code", "s" * 196): f"claude-code/{hashed('s' * 196)}",
+        ("claude-code", long): f"claude-code/{twin}",
+        ("claude-code", accents): f"claude-code/{hashed(accents)}",
+        ("claude-code", twin): f"claude-code/{twin.replace('.', '%2E')}",
+        (tool, "s1"): f"{hashed(tool)}/s1",
+    }
+    for cli, sid in expected:
+        await world.session(sid, [_step(1, source="user")], cli=cli)
 
     await world.save()
 
-    rel = f"atif/claude-code/{sid}.json"
-    traj = Trajectory.model_validate_json(await world.store.read(PREFIX + rel))
-    assert traj.session_id == sid
     summary = await world.summary()
-    assert [one["id"] for seat in summary["seats"] for one in seat["sessions"]] == [sid]
-    atif_dir = world.core.data_dir / "workflow-traces" / f"{PREFIX}atif/claude-code"
-    assert [p.name for p in atif_dir.iterdir()] == [f"{sid}.json"]
+    assert summary["without_atif"] == []
+    named = {
+        (seat["cli"], one["id"]): one["atif"]
+        for seat in summary["seats"]
+        for one in seat["sessions"]
+    }
+    assert named == {key: f"atif/{path}.json" for key, path in expected.items()}
+    for (cli, sid), atif in named.items():
+        traj = Trajectory.model_validate_json(await world.store.read(PREFIX + atif))
+        assert (traj.agent.name, traj.session_id) == (cli, sid)

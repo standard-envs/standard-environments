@@ -33,6 +33,8 @@ from ge_core.live_trajectory import MAX_LIVE_STREAM_BYTES, LiveStepBatch
 
 #: Schema version emitted for every streamed ATIF document (matches `Trajectory`).
 ATIF_SCHEMA_VERSION = "ATIF-v1.8"
+#: Longest file or folder name saved as it is; a disk takes at most 255 bytes.
+MAX_SEGMENT_BYTES = 200
 
 
 class RunChanged(Exception):
@@ -118,15 +120,19 @@ class _MetricsTotals:
         )
 
 
-def _safe_segment(value: str) -> str:
-    """Percent-encode *value* into one safe path segment (dots encoded too)."""
-    return quote(value, safe="-_").replace(".", "%2E")
+def _safe_segment(value: str, suffix: str = "") -> str:
+    """Percent-encode *value* (dots too) into one safe path segment, or hash it when
+    long; the hash's own dot keeps that name apart from every encoded one."""
+    name = quote(value, safe="-_").replace(".", "%2E")
+    if len(name + suffix) > MAX_SEGMENT_BYTES:
+        name = f"{hashlib.sha256(value.encode()).hexdigest()}.sha256"
+    return name + suffix
 
 
 def _atif_relpath(session: Any) -> str:
     """Relative path under the run folder for one session's ATIF document."""
-    cli = _safe_segment(session.cli)
-    return f"atif/{cli}/{_safe_segment(session.cli_session_id)}.json"
+    name = _safe_segment(session.cli_session_id, ".json")
+    return f"atif/{_safe_segment(session.cli)}/{name}"
 
 
 def _validate_step(raw_step: dict[str, Any], expected_step_id: int) -> Step:

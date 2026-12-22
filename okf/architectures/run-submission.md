@@ -3460,7 +3460,8 @@ The API in #4293 names each batch under its workflow, lane and dated run folder,
 `users/<owner>/workflows/<workflow>/<lane>/<YYYY-MM-DD-HHMMSS>-<id8>/live/<session_id>/batches/NNNNNNNN.jsonl`.
 When a run ends, the control worker streams each session's batches into
 `atif/<cli>/<session>.json` and writes `run.json` last in that same folder
-while leaving `live/` intact (STA-1144).
+while leaving `live/` intact (STA-1144). A CLI or session name too long for a file
+is saved under its SHA-256, and `run.json` names the path.
 Existing `se traces push` uploads stay in the shared CAS.
 
 2026-12-21. Only the owner can read an imported job in the shared CAS.

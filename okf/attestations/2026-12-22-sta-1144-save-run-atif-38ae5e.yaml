@@ -40,3 +40,24 @@
   status: unknown
   method: "Dependency-only: Searched all 6 dependency-only notes with rg for run_save, workflow-traces, run.json, gateway_call_work, settle_run_save; 0 matches, full note text not re-read."
   details: "No downstream claims affected by ended-run ATIF save under workflow-traces."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1144-save-run-atif"
+  at: "2026-12-22T19:29:28.904606Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:645-684, adr-0079:164-180 and run-submission.md:3456-3468 against run_save.py (whole file) and LocalNamedObjectStore and GcsNamedObjectStore in objects.py. The rest of each note was not read."
+  details: "Long CLI and session names are saved under their SHA-256; the local version check locks the folder."
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "claude/sta-1144-save-run-atif"
+  at: "2026-12-22T19:29:28.904606Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:645-684, adr-0079:164-180 and run-submission.md:3456-3468 against run_save.py (whole file) and LocalNamedObjectStore and GcsNamedObjectStore in objects.py. The rest of each note was not read."
+  details: "Long CLI and session names are saved under their SHA-256; the local version check locks the folder."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1144-save-run-atif"
+  at: "2026-12-22T19:29:28.904606Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:645-684, adr-0079:164-180 and run-submission.md:3456-3468 against run_save.py (whole file) and LocalNamedObjectStore and GcsNamedObjectStore in objects.py. The rest of each note was not read."
+  details: "Long CLI and session names are saved under their SHA-256; the local version check locks the folder."

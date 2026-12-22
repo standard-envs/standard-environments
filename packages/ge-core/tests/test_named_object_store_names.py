@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import errno
+import fcntl
 import io
 import os
 import threading
@@ -473,6 +474,52 @@ async def test_local_open_write_is_atomic_and_versioned_writes_guard_races(
     assert await store.write_versioned("runs/r.json", b"v2", ver) is True
     assert await store.write_versioned("runs/r.json", b"v3", ver) is False
     assert await store.read("runs/r.json") == b"v2"
+
+
+@pytest.mark.parametrize("stores", [1, 2])
+async def test_local_versioned_write_lets_one_of_two_racing_writers_win(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, stores: int
+) -> None:
+    """Two processes each hold their own store on one folder, so the lock is on the
+    folder and leaves no file. The first writer waits until the second has come."""
+    made = [LocalNamedObjectStore(tmp_path) for _ in range(stores)]
+    assert await made[0].write_versioned("runs/run.json", b"v1", None) is True
+    found = await made[0].read_versioned("runs/run.json")
+    assert found is not None
+    came, writers = threading.Condition(), set()
+    flock, write_bytes = fcntl.flock, Path.write_bytes
+
+    def arrive() -> None:
+        """Count this writer once."""
+        with came:
+            writers.add(threading.get_ident())
+            came.notify_all()
+
+    def lock(descriptor: int, operation: int) -> None:
+        """Count the writer, then wait for the folder as usual."""
+        arrive()
+        flock(descriptor, operation)
+
+    def write(path: Path, data: bytes) -> int:
+        """Hold a writer that passed its check until the other has come."""
+        arrive()
+        with came:
+            came.wait_for(lambda: len(writers) == 2, WAIT_SECONDS)
+        return write_bytes(path, data)
+
+    monkeypatch.setattr(fcntl, "flock", lock)
+    monkeypatch.setattr(Path, "write_bytes", write)
+    bodies = (b"one", b"another")
+    wrote = await asyncio.gather(
+        *(
+            store.write_versioned("runs/run.json", body, found[1])
+            for store, body in zip((made * 2)[:2], bodies, strict=True)
+        )
+    )
+
+    assert sorted(wrote) == [False, True]
+    assert (tmp_path / "runs/run.json").read_bytes() == bodies[wrote.index(True)]
+    assert [file.name for file in (tmp_path / "runs").iterdir()] == ["run.json"]
 
 
 async def test_local_open_write_atomic_handles_225_byte_basename(

@@ -725,14 +725,17 @@ The control worker (`run_save.settle_run_save`) streams each session's stored `l
 one batch at a time into `atif/<cli>/<session>.json` (validating each step against
 `harbor.models.trajectories.step.Step`, sequential `step_id`, and `tool_calls` references, plus
 the `Trajectory` envelope and `FinalMetrics`; subfolder and file names are percent-encoded from
-`cli` and `cli_session_id` with no hardcoded CLI names). On re-saves after late batches or a
+`cli` and `cli_session_id` with no hardcoded CLI names; one over 200 bytes, `.json` included, is
+the value's SHA-256 plus `.sha256` instead, and `run.json` keeps the real id and names the path).
+On re-saves after late batches or a
 resume, any session already listed in `run.json` with the same `batches` count whose ATIF file
 streams to the recorded `sha256` is reused without reopening a writer. Stream writes (`open_write(..., atomic=True)`)
 commit atomically on clean close and abort on error (temp+replace locally;
 `TextIOWrapper.detach()` + `BlobWriter.terminate()` on GCS), leaving `atomic=False` unchanged
 for `plugin_exec`. A session whose ATIF cannot be built (no steps, missing or oversized batch,
 or validation error) aborts cleanly and is listed in `without_atif` while sibling sessions still
-save. `run.json` is written last via a version-checked write (`read_versioned`/`write_versioned`)
+save. `run.json` is written last via a version-checked write (`read_versioned`/`write_versioned`;
+GCS checks the object's generation, a local disk compares the hash under a lock on the folder)
 whenever any session in the run had steps, with `workflow`, `workflow_id`, `lane`, `run`,
 `session`, `seats` (each saved session naming `atif`, `sha256`, `batches`, `steps`, and optional
 `parent`, never nonexistent raw log files; failed sessions with steps keep their seat with an
