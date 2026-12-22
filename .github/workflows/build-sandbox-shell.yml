@@ -1,7 +1,7 @@
 name: Build sandbox shell image
 run-name: Build sandbox shell ${{ github.sha }}
 
-# Manual build and publish of our Ubuntu 26.04 sandbox shell base image (ACP-BASE).
+# Manual build and publish of our Ubuntu 26.04 sandbox shell base image (ADR-0090).
 # Runs on beast, pushes to the dedicated public Artifact Registry repository, verifies an
 # anonymous pull by digest, and uploads shell.digest as an artifact for a digest-pin PR.
 on:

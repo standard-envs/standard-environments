@@ -1,4 +1,4 @@
-# Platform-owned Ubuntu 26.04 sandbox shell base image (ACP-BASE).
+# Platform-owned Ubuntu 26.04 sandbox shell base image (ADR-0090).
 # Replaces discontinued docker.io/sbx/shell-image for linux/amd64 sandboxes.
 
 FROM --platform=linux/amd64 ubuntu:26.04@sha256:59ece4bf6b7ecc5850550e13c2703fd252715fa4b0108bddb402651f68274c4c AS node
