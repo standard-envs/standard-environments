@@ -314,7 +314,7 @@ be a symlink. The worker refuses links below it. Before sending completed
 steps, it masks known credential shapes, your login and workflow keys,
 provider keys set in your environment, and the values of environment
 variables whose names end in KEY, SECRET, TOKEN or PASSWORD. Exact masking
-skips values too short or repetitive to replace safely, and cannot find a
+skips values too short or repetitive to replace safely, and may miss a
 value that a tool has re-encoded, for example as base64.
 
 If the API is unavailable, the next hook retries the outstanding batch.
@@ -366,6 +366,6 @@ before you check or end a Codex run. For the same reason, exact masking covers o
 that process has: its provider keys, and the values of environment variables whose names
 end in KEY, SECRET, TOKEN or PASSWORD. Known credential shapes and your login and
 workflow keys are masked too. Exact masking skips values too short or repetitive to
-replace safely, and cannot find a value that a tool has re-encoded, for example as
-base64. The worker reads only the session files Codex names, under `sessions` in that
-Codex folder.
+replace safely, and may miss a value that a tool has re-encoded, for example as base64.
+The worker reads only the session files Codex names, under `sessions` in that Codex
+folder.

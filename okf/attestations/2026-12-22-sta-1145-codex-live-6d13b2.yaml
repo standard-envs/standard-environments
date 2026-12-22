@@ -116,4 +116,4 @@
   kind: reread
   status: pass
   method: "Read trace-data.md:189-202, 214-222 and 549-565 against codex_session.py, _workflow_batches.py, _traces.py and _step_cost in trace_ingest.py, and the versions against Codex's released protocol.rs. The rest was not read again."
-  details: "Codex steps name their model and carry cache writes; a reply cut short counts zero; re-encoded secrets are not found."
+  details: "Codex steps name their model and carry cache writes; a cut reply whose Codex total did not grow counts zero; masking may miss re-encoded secrets."

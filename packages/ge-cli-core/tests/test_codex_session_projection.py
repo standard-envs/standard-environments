@@ -86,6 +86,13 @@ class Log:
         }
         return self.add("event_msg", type="token_count", info=info)
 
+    def stopped(self) -> Log:
+        """Append what Codex writes once the user stops a turn."""
+        text = "<turn_aborted>\nThe user interrupted the turn.\n</turn_aborted>"
+        content = [{"type": "input_text", "text": text}]
+        self.add("response_item", type="message", role="user", content=content)
+        return self.add("event_msg", type="turn_aborted")
+
 
 def _texts(steps: list[dict[str, Any]]) -> list[str]:
     """The messages of *steps*, in order."""
@@ -158,7 +165,7 @@ def _session(*, records: bool) -> Log:
         # A reply cut short leaves both counts as the reply before it set them.
         log.counted(total, last)
         if not prompt:
-            log.message("user", "<turn_aborted>").add("event_msg", type="turn_aborted")
+            log.stopped()
     return log
 
 
@@ -189,9 +196,26 @@ def test_a_first_reply_cut_short_counts_nothing() -> None:
     log = Log().meta().prompt("one").message("assistant", "cut").close()
     unknown = project_codex_session(log.data)
     assert "metrics" not in unknown.steps[-1]
-    log.message("user", "<turn_aborted>").add("event_msg", type="turn_aborted")
-    cut = project_codex_session(log.data).steps[1]
+    cut = project_codex_session(log.stopped().data).steps[1]
     assert (cut["message"], cut["metrics"]["prompt_tokens"]) == ("cut", 0)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "what does <turn_aborted> mean?",
+        "<turn_aborted> is what I see",
+        "it ends in </turn_aborted>",
+    ],
+)
+def test_a_prompt_that_quotes_the_stop_tag_stops_nothing(text: str) -> None:
+    """The reply before it is whole, and its provider reports no usage."""
+    log = Log().meta().prompt("one").message("assistant", "whole").close()
+    content = [{"type": "input_text", "text": text}]
+    log.add("response_item", type="message", role="user", content=content)
+    piece = project_codex_session(log.data)
+    assert _texts(piece.steps) == ["one", "whole", text]
+    assert "metrics" not in piece.steps[1]
 
 
 @pytest.mark.parametrize("total", [None, 300])

@@ -217,7 +217,7 @@ provider environment values, other environment secrets and nested tokens as
 `se traces push` (`credential_materials`), plus the workflow key. Other secrets are
 the values of variables whose names end in KEY, SECRET, TOKEN or PASSWORD, in any case.
 It skips exact matches shorter than eight characters or with fewer than five distinct
-characters, and does not find a value that a tool re-encoded, for example as base64.
+characters, and may miss a value that a tool has re-encoded, for example as base64.
 Manual push still refuses such a login or provider key, and skips the rest.
 The uploader saves each session's byte position, token count, batch and
 step numbers under the user's workflow config. It retries interrupted

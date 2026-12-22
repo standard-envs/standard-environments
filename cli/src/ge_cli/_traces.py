@@ -32,8 +32,8 @@ from ge_cli_core.trace_layout import (
 #: How the name of an environment variable that holds a secret ends, in any case.
 #: Names with AUTH or CREDENTIALS are left out: they usually hold a socket or a path.
 _SECRET_NAMES = ("KEY", "SECRET", "TOKEN", "PASSWORD")
-# Review #4352 (5020662698): a value that a tool re-encodes, as in base64, is not found.
-# There is no end to the encodings, so the README and the guide say so instead.
+# Review #4352 (5020662698): masking may miss a value that a tool has re-encoded, for
+# example as base64. There is no end to the encodings, so the README and guide say so.
 
 
 def _identity(info: os.stat_result) -> tuple[int, ...]:

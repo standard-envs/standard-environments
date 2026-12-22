@@ -51,7 +51,15 @@ class _Record:
     @property
     def tells_of_stop(self) -> bool:
         """Whether this is the message Codex adds once the user stops a turn."""
-        return self.is_input and "<turn_aborted>" in self.raw
+        parts = self.payload.get("content") if self.is_input else None
+        return any(
+            isinstance(part, dict)
+            and part.get("type") == "input_text"
+            and isinstance(text := part.get("text"), str)
+            and text.strip().startswith("<turn_aborted>")
+            and text.strip().endswith("</turn_aborted>")
+            for part in (parts if isinstance(parts, list) else ())
+        )
 
 
 def _records(
