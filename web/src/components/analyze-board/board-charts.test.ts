@@ -1558,6 +1558,27 @@ it("measures upright two-line label widths with canvas measureText so wide glyph
   }
 });
 
+it("measures a name holding braces as it is drawn, in full-width braces, under a bar and beside a scatter", () => {
+  const [a, b] = stored.configurations;
+  // A full-width brace is twice as wide as a typed one, as in the fonts the board uses.
+  const spy = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(() => ({ font: "",
+    measureText: (text: string) => ({ width: [...text].reduce((n, c) => n + (c > "\uFF00" ? 12 : 6), 0) }) }) as unknown as CanvasRenderingContext2D);
+  /** The bar name's lean and the scatter's space right of its plot, with one run group's model named *model*. */
+  const room = (model: string) => {
+    const v = patched({ configurations: [{ ...a, model }, b] });
+    return { lean: ranked(v, [{ config: a.key, value: 1 }, { config: b.key, value: 2 }], "cost_usd", { unit: "usd", upright: wide }).fit?.lean,
+      right: (frontierScatter(v, "cost", "cost_frontier", { scope: "all", unit: "usd", xName: "Cost" }).opt.grid as { right: number }).right };
+  };
+  try {
+    const typed = room("{{odd}}model"), drawn = room("\uFF5B\uFF5Bodd\uFF5D\uFF5Dmodel"), plain = room("((odd))model");
+    expect(typed).toEqual(drawn);
+    expect(typed.lean).toBeGreaterThan(plain.lean!);
+    expect(typed.right).toBeGreaterThan(plain.right);
+  } finally {
+    spy.mockRestore();
+  }
+});
+
 it("measures upright bar value labels with the label's own monospace font rather than the body font", () => {
   const [a] = stored.configurations;
   const v = { ...patched({}), T: { ...patched({}).T, font: "PropSans", mono: "WideMono" } };

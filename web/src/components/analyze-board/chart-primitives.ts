@@ -49,8 +49,10 @@ export const empty = (v: View, text: string, h = 160): Built => {
   return { h, empty: said, opt: { ...base(v), graphic: { type: "text", left: "center", top: "middle", style: { text: said, fill: v.T.muted, fontSize: 13, fontFamily: v.T.font, width: 520, overflow: "break", align: "center" } } } };
 };
 
-/** *text* as an ECharts rich-text span in *style*, escaping braces and line breaks. */
-export const richSpan = (style: string, text: string) => `{${style}|${text.replaceAll("{", "\uFF5B").replaceAll("}", "\uFF5D").replaceAll("\n", " ")}}`;
+/** *text* as a rich-text label draws it, and so as it is measured: braces, which would end its span, full width, and line breaks as spaces. */
+export const drawnText = (text: string) => text.replaceAll("{", "\uFF5B").replaceAll("}", "\uFF5D").replaceAll("\n", " ");
+/** *text* as an ECharts rich-text span in *style*. */
+export const richSpan = (style: string, text: string) => `{${style}|${drawnText(text)}}`;
 /** Rich-text styles for two-line upright labels: model name above muted harness and reasoning. */
 function uprightRich(v: View): Option {
   return {
@@ -87,10 +89,10 @@ function uprightWidthPx(line1: string, line2: string, font: string): number {
   const pen = measurePen();
   if (!pen) return Math.max(line1.length, Math.ceil(line2.length * 0.88)) * NAME_CHAR;
   pen.font = `600 12px ${font}`;
-  const w1 = pen.measureText(line1).width;
+  const w1 = pen.measureText(drawnText(line1)).width;
   if (!line2) return w1;
   pen.font = `400 10.5px ${font}`;
-  return Math.max(w1, pen.measureText(line2).width);
+  return Math.max(w1, pen.measureText(drawnText(line2)).width);
 }
 /** The first of *labels* fitting within *room* px in 600 12px *font*, else the most compact candidate. */
 export function fitted(labels: string[], room: number, font: string): string {

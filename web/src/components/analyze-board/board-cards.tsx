@@ -221,6 +221,8 @@ export const CARDS: Card[] = [
     build: (v, c) => stacked(v, [{ key: "setup_seconds", label: "Environment setup", color: "#d7dce2" }, { key: "agent_setup_seconds", label: "Agent setup", color: "#a9b4c2" },
       { key: "agent_execution_seconds", label: "Agent working", color: "#3fa7d6" }], { scope: c.scope, sortKey: "wall_seconds", unit: "seconds", infoKey: "time_split", share: true,
       after: { key: "verifier_seconds", label: "Grading", color: "#8f7be0" } }) },
+  // Review finding (PR 4290, keep this card full width when all its percentiles hold one value) does not hold: before that PR such a
+  // card drew at half width too, it still counts as its neighbour's partner, and `alone` gives it the whole row when it has none.
   { sector: "time", id: "t-first-token", scope: true, showSingleMetric: true, title: "Time to first token by configuration",
     ...ranking(firstToken),
     detail: () => `Each bar shows the median of the task means for that configuration. ${TASK_PERCENTILE}`,

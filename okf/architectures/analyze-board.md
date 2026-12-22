@@ -3083,11 +3083,13 @@ lists holds one value and it draws no chart. Each scatter names every run group 
 plot (`frontierScatter` in `board-charts.ts`), highest reward first, with the group's swatch and a line in its colour
 to its dot. ECharts' `moveOverlap: "shiftY"` keeps the names apart, but only when a label's layout also sets x or y.
 The scatters' labels set neither before this change, so names printed over each other. A name is cut at 180 px
-(`NAME_WIDTH`) at every width, and the chart grows past 440 px when its names need more. A name outside the lineup and
-off the frontier used to be hidden where names collided; now every name is drawn. The x axis runs from the lowest to
-the highest drawn value with 15% to spare at each end (`fittedLogAxis`), or out to the nearest ticks when fewer than
-two fall inside. Cost ticks are 1, 2 and 5 of each power of ten, and time ticks 1, 2, 5, 10 and 30 of each second,
-minute and hour. This holds on Standard and Model groups, for custom benchmarks and public datasets alike.
+(`NAME_WIDTH`) at every width. The chart is 440 px tall, and taller from the 29th run group drawn, at 15 px a name
+(`NAME_LINE`). A name outside the lineup and off the frontier used to be hidden where names collided; now every name
+is drawn. The x axis runs from the lowest to the highest drawn value with 15% to spare at each end (`fittedLogAxis`),
+or out to the nearest ticks when fewer than two fall inside. Cost ticks are 1, 2 and 5 of each power of ten. Time
+ticks are 1, 2, 5, 10 and 30 of each second and minute, and 1, 2 and 5 of each power of ten of a second below 1 s and
+of an hour from 1 h (`logTicks`). This holds on Standard and Model groups, for custom benchmarks and public datasets
+alike.
 
 ## Rules that hide or relabel results
 

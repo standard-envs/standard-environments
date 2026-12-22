@@ -4,7 +4,7 @@ import { displayModelName } from "@/lib/self-hosted";
 import { allEqual, bad, failedBy, fmt, fp, gapN, meta, pIs, rawP, say, setName, signed, whatWhy } from "./board-model";
 import { alpha, PALETTE } from "./board-theme";
 import {
-  base, empty, esc, fitted, hot, measurePen, richSpan, tooltip, uprightBarOption, uprightLabels,
+  base, drawnText, empty, esc, fitted, hot, measurePen, richSpan, tooltip, uprightBarOption, uprightLabels,
   type Built, type Fit, type KeyItem, type Option, type Params, type View,
 } from "./chart-primitives";
 
@@ -99,12 +99,17 @@ function valueAxis(v: View, unit: string, x: AxisOpts = {}): Option {
     nameTextStyle: { color: v.T.muted, fontSize: 11.5, align: x.nameEnd ? "left" : "center" },
   };
 }
-/** The ticks a log axis in *unit* may print from *lo* to *hi*: 1, 2 and 5 of each power of ten, or 1, 2, 5, 10 and 30 of
-    each second, minute and hour. */
-function logTicks(unit: string, lo: number, hi: number): number[] {
-  if (unit === "seconds") return [1, 60, 3600].flatMap((u) => [1, 2, 5, 10, 30].map((n) => n * u));
+/** 1, 2 and 5 of each power of ten from the one at or under *lo* to the one at or over *hi*. */
+function decades(lo: number, hi: number): number[] {
   const from = Math.floor(Math.log10(lo)), to = Math.ceil(Math.log10(hi));
   return Array.from({ length: to - from + 1 }, (_, i) => [1, 2, 5].map((n) => n * 10 ** (from + i))).flat();
+}
+/** The ticks a log axis in *unit* may print from *lo* to *hi*: `decades`, but in time 1, 2, 5, 10 and 30 of each second and
+    minute between `decades` of a second below 1 s and of an hour from 1 h. */
+function logTicks(unit: string, lo: number, hi: number): number[] {
+  if (unit !== "seconds") return decades(lo, hi);
+  return [...decades(Math.min(lo, 1), 1).filter((t) => t < 1), ...[1, 60].flatMap((u) => [1, 2, 5, 10, 30].map((n) => n * u)),
+    ...decades(1, Math.max(hi / 3600, 1)).map((h) => h * 3600)];
 }
 /** A log axis over *values* with 15% to spare at each end, or out to the nearest ticks when fewer than two fall inside. */
 function fittedLogAxis(v: View, unit: string, name: string, values: number[]): Option {
@@ -389,7 +394,7 @@ const NAME_LINE = 15, NAME_SWATCH = 15, NAME_LEAD = 22;
 function nameWidths(v: View, ids: string[]): number[] {
   const pen = measurePen();
   if (pen) pen.font = `600 12px ${v.T.font}`;
-  return ids.map((id) => (pen ? pen.measureText(v.m.label[id]).width : v.m.label[id].length * CHAR_PX));
+  return ids.map((id) => drawnText(v.m.label[id])).map((name) => (pen ? pen.measureText(name).width : name.length * CHAR_PX));
 }
 
 /** Reward against a cost on a log axis, with the frontier of run groups nothing beats. */

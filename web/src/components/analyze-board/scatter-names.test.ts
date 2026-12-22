@@ -112,6 +112,15 @@ it("fits the cost and time axes to their points, with ticks a reader counts in",
   expect(time.texts.map((t) => t.text).filter((t) => / (s|min|h)$/.test(t))).toEqual(["2 min", "5 min", "10 min"]);
 });
 
+it.each([[0.2, 0.5], [0.004, 0.007], [40 * 3600, 50 * 3600], [30 * 3600, 900 * 3600]])("marks at least two different times around waits of %d to %d seconds", (low, high) => {
+  const v = view([["quick", 1, low, 0.6], ["slow", 2, high, 0.7]]), built = scatter(SCATTERS[1], v);
+  const { min, max } = built.opt.xAxis as { min: number; max: number }, marks = drawn(built, 647).texts.map((t) => t.text).filter((t) => / (s|min|h)$/.test(t));
+  expect(min).toBeLessThan(low);
+  expect(max).toBeGreaterThan(high);
+  expect(new Set(marks).size).toBeGreaterThan(1);
+  expect(new Set(marks).size).toBe(marks.length);
+});
+
 it("gives a lone point's axis a tick on each side of it", () => {
   const [cost, time] = SCATTERS.map((card) => drawn(scatter(card, view(GROUPS.slice(0, 1))), 647));
   expect(cost.texts.map((t) => t.text).filter((t) => t.startsWith("$"))).toEqual(["$1.00", "$2.00", "$5.00"]);
