@@ -180,7 +180,7 @@ _CLAUDE_NON_PROMPT = (
     "<bash-stdout>",
     "<bash-stderr>",
     "<task-notification>",
-    "[Request interrupted by user]",
+    "[Request interrupted by user",
 )
 _CODEX_NON_PROMPT = (
     "<subagent_notification>",

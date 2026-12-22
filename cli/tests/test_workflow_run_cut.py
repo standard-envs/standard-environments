@@ -535,6 +535,7 @@ def test_non_prompt_user_records_between_done_and_next_prompt_do_not_cut(
             + _line("user", "<local-command-stdout>ok</local-command-stdout>")
             + _line("user", "<bash-stdout>Ended run</bash-stdout>")
             + _line("user", "[Request interrupted by user]")
+            + _line("user", "[Request interrupted by user for tool use]")
             + _line("user", "<task-notification>subagent done</task-notification>")
             + _assistant("m2", [{"type": "text", "text": "All done."}])
         )

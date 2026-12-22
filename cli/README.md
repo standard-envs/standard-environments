@@ -390,20 +390,21 @@ splits between steps. If one step is too large, status gives its ID and size.
 A malformed batch or oversized step pauses that session.
 Other sessions can still upload and the run can end.
 
-A run is one piece of work, cut by `se workflow done`. If nobody runs `done`,
-the lead session and its subagents share one run that ends with the lead and
-reopens on resume. After `done`, the rest of that turn arrives as late batches
-(leaving the run ended), subagents already running stay with the run that
-started them, resuming keeps the run closed, and the next prompt starts a new
-run (`<session>-2`, …) from batch 1, step 1, and 0 tokens. After `/clear`, a new
+A run is one piece of work. `se workflow done` ends the run. What the agent
+still writes in that turn is added to it, and subagents already running stay
+with the run that started them. Your next prompt starts a new run, with its own
+steps and token count. If nobody runs `done`, the lead session and its subagents
+share one run that ends with the lead and reopens on resume; after `done`,
+resuming leaves the run closed until your next prompt. After `/clear`, a new
 session starts a new run. Set `SE_WORKFLOW_RUN` to group sessions under one run
 (including across `/clear`), with optional `SE_WORKFLOW_SEAT` and
 `SE_WORKFLOW_LANE`. Blank run and lane values count as unset. `se workflow done`
 ends `SE_WORKFLOW_RUN`, or the calling session's current run
-(`CLAUDE_CODE_SESSION_ID` / `CODEX_THREAD_ID`), or in a plain terminal the
-project's sole open run (refusing and listing open runs when more than one is
-open). After `done` on a named run, later batches still send without reopening
-it and `status` tells you to set a new `SE_WORKFLOW_RUN` for new work.
+(`CLAUDE_CODE_SESSION_ID` or `CODEX_THREAD_ID`), or in a plain terminal the
+project's one open run (if more than one run is open, it ends none and lists
+them). Reusing a run name joins the existing run, so choose a new name for each
+run; after `done` on a named run, further work is added without reopening it and
+`status` reminds you to set a new `SE_WORKFLOW_RUN` for new work.
 
 #### Codex
 
