@@ -5,6 +5,7 @@ No function here checks a key: its caller has settled the workflow and the run n
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
@@ -22,6 +23,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.tables import TraceFolder, TraceRun, TraceSession
+from ge_api.db.tables.gateway_routes import GatewayCallWork
 from ge_api.services.live_changes import notify_trace_run
 from ge_api.services.local_transfer import LocalTransfer, record_upload
 from ge_cli_core.scrubber import scrub, scrub_structure
@@ -288,8 +290,19 @@ async def add_batch(
             sessions, workflow_id, place, batch, record, n_bytes=n_bytes, wrote=wrote
         )
     except WorkflowGone:
-        with _batch_store():
+        try:
             await store.delete_prefix(name)
+        except Exception:  # noqa: BLE001 -- retry any failed storage delete
+            # The folder's original cleanup may have finished before this write.
+            async with sessions() as db, db.begin():
+                db.add(
+                    GatewayCallWork(
+                        kind="workflow",
+                        subject=json.dumps(
+                            [place.owner_id, str(workflow_id)], ensure_ascii=False
+                        ),
+                    )
+                )
         raise
 
 

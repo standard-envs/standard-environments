@@ -1,0 +1,60 @@
+- note: "okf/adrs/adr-0047-stripe-usage-meter-delivery.md"
+  by: "codex/sta-1207-workflow-delete"
+  at: "2026-12-22T04:54:08.505401Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: STA-1207 searched for gateway_call_work, queue:gateway-sync, record handlers, workflow traces, trace folders, call-record deletion and worker/main.py or live-events.md references. Compared the two changed passages. The new private prefix handler uses the existing control worker wake. Other sections were not read."
+- note: "okf/architectures/capacity-model.md"
+  by: "codex/sta-1207-workflow-delete"
+  at: "2026-12-22T04:54:08.505401Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: STA-1207 searched for gateway_call_work, queue:gateway-sync, record handlers, workflow traces, trace folders, call-record deletion and worker/main.py or live-events.md references. Compared the two changed passages. The new private prefix handler uses the existing control worker wake. Other sections were not read."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "codex/sta-1207-workflow-delete"
+  at: "2026-12-22T04:54:08.505401Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: STA-1207 searched for gateway_call_work, queue:gateway-sync, record handlers, workflow traces, trace folders, call-record deletion and worker/main.py or live-events.md references. Compared the two changed passages. The new private prefix handler uses the existing control worker wake. Other sections were not read."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/sta-1207-workflow-delete"
+  at: "2026-12-22T04:54:08.505401Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: STA-1207 searched for gateway_call_work, queue:gateway-sync, record handlers, workflow traces, trace folders, call-record deletion and worker/main.py or live-events.md references. Compared the two changed passages. The new private prefix handler uses the existing control worker wake. Other sections were not read."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-1207-workflow-delete"
+  at: "2026-12-22T04:54:08.505401Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: STA-1207 searched for gateway_call_work, queue:gateway-sync, record handlers, workflow traces, trace folders, call-record deletion and worker/main.py or live-events.md references. Compared the two changed passages. The new private prefix handler uses the existing control worker wake. Other sections were not read."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/sta-1207-workflow-delete"
+  at: "2026-12-22T04:54:08.505401Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: STA-1207 searched for gateway_call_work, queue:gateway-sync, record handlers, workflow traces, trace folders, call-record deletion and worker/main.py or live-events.md references. Compared the two changed passages. The new private prefix handler uses the existing control worker wake. Other sections were not read."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-1207-workflow-delete"
+  at: "2026-12-22T04:54:08.505401Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: STA-1207 searched for gateway_call_work, queue:gateway-sync, record handlers, workflow traces, trace folders, call-record deletion and worker/main.py or live-events.md references. Compared the two changed passages. The new private prefix handler uses the existing control worker wake. Other sections were not read."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/sta-1207-workflow-delete"
+  at: "2026-12-22T04:54:08.505401Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: STA-1207 searched for gateway_call_work, queue:gateway-sync, record handlers, workflow traces, trace folders, call-record deletion and worker/main.py or live-events.md references. Compared the two changed passages. The new private prefix handler uses the existing control worker wake. Other sections were not read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-1207-workflow-delete"
+  at: "2026-12-22T04:54:08.505401Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: STA-1207 searched for gateway_call_work, queue:gateway-sync, record handlers, workflow traces, trace folders, call-record deletion and worker/main.py or live-events.md references. Compared the two changed passages. The new private prefix handler uses the existing control worker wake. Other sections were not read."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/sta-1207-workflow-delete"
+  at: "2026-12-22T04:54:08.505401Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: STA-1207 searched for gateway_call_work, queue:gateway-sync, record handlers, workflow traces, trace folders, call-record deletion and worker/main.py or live-events.md references. Compared the two changed passages. The new private prefix handler uses the existing control worker wake. Other sections were not read."

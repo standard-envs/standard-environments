@@ -122,7 +122,7 @@ and trace-to-skill without slowing the single-process API.
      unless the batch carries `reopen: true` (for resumed CLI sessions), which clears
      `ended_at` on the session and its run and emits start notices.
 6. **Live ingest, placement, storage, and transfer metering (ingest, `live/` batches and
-   metering implemented in STA-1139; the rest decided for STA-1144 and STA-1207).**
+   metering implemented in STA-1139, deletion in STA-1207, conversion planned for STA-1144).**
    - `POST /workflows/{workflow_id}/batches` and `POST /workflows/{workflow_id}/end`
      accept an SE key whose `api_keys.workflow_id` equals the path `workflow_id` (any
      other key gets 403; `end` also accepts the workflow owner's browser session). The
@@ -148,15 +148,19 @@ and trace-to-skill without slowing the single-process API.
        `packages/ge-core/src/ge_core/trace_convert.py`, keeping raw logs and `live/` batches if conversion
        fails), and `run.json` (written last) under the same run folder once the run
        ends (STA-1144, with additional CLIs in STA-1145 to STA-1148)
-     - If the workflow is deleted while a batch is in flight, `add_batch` deletes the
-       written object and returns 403.
+     - If the workflow disappears during a write, `add_batch` tries to delete the
+       batch, queues a fresh cleanup if that fails and returns 403.
    - Live batches skip the prepaid credit check; session-end uploads (`se traces push`
      via STA-1144) keep it so live copies stay viewable without credit.
    - Per ADR-0048, accepted batch bytes accumulate in `trace_sessions.byte_count`, and
      each end of a session records the bytes since its last end as one zero-cost
      `LocalTransfer.TRACE_PUSH` ingress event (`metered_bytes` holds how far they got).
-   - Deleting a workflow or account cascades its database rows and deletes every object
-     under `users/<owner_id>/workflows/<workflow_id>/` (STA-1207).
+   - Deleting a trace folder directly or by deleting its owner’s `users` row cascades
+     its runs and sessions. A folder trigger queues deletion of the private prefix
+     `users/<owner_id>/workflows/<workflow_id>/` in the same transaction. The control
+     worker retries failures through `gateway_call_work` (STA-1207). A WorkOS
+     tombstone requests removal of recorded gateway calls and keeps trace folders and
+     their files.
 7. **Live reading and streaming without polling (routes implemented in STA-1209; pages
    decided for STA-1142 and STA-1143).**
    - Workflow owners and sharees read `GET /workflows/{workflow_id}/runs` (optional
