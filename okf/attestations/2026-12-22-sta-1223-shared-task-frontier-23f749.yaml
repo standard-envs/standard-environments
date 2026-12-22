@@ -47,3 +47,10 @@
   status: pass
   method: "Read the start-up pass passage against backfill_board_sections and FRONTIER_FIELDS, the empty-card and waiting-time axis sentences and the two frontier rules against FRONTIER_MEASURES, _covers_half, _frontier_points, _on_frontier and frontier_rows in analyze_stats.py and frontierPoint, restsOn, scoredWith and frontierScatter in board-charts.ts. The RandomBench figures come from running frontier_rows on its saved board. The rest of the note was not re-read."
   details: "STA-1223: the frontier cards read the tasks every ranked run group has both figures for, leave out a group under half, and rank none when the shared tasks are under half of the board's; stored boards without points are rebuilt once."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1223-shared-task-frontier"
+  at: "2026-12-22T03:30:00.418468Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched campaigns.md for frontier, cost per 0.1, cost_per_tenth and shared task. Only line 126 matched, on the campaign Compare tab's own shared-task count, which this change does not touch. The note was not re-read."
+  details: "Only the Analyze page's frontier cards and their stored rows changed; no campaign behaviour did."
