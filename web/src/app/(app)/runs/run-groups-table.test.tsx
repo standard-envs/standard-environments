@@ -3313,16 +3313,14 @@ it.each(["detail", "lineage"] as const)("retires an invalidated %s action while 
 
 /** Alerts whose text is exactly the recheck's message, in document order. */
 function recheckAlerts(message: string) {
-  return screen.getAllByRole("alert").filter((alert) => alert.textContent === message);
+  return screen.queryAllByRole("alert").filter((alert) => alert.textContent === message);
 }
 
 /** The table inside the tab's live stream, so a recheck can finish. */
 function renderLiveTable() {
   installFakeEventSource();
-  const client = createQueryClient();
-  const { Wrapper } = liveWrapper(client);
-  const view = render(<Wrapper><RunGroupsTable devUserId="dev-contributor" source={datasetSource(DATASET_ID)} /></Wrapper>);
-  return { client, view };
+  const { Wrapper } = liveWrapper(createQueryClient());
+  render(<Wrapper><RunGroupsTable devUserId="dev-contributor" source={datasetSource(DATASET_ID)} /></Wrapper>);
 }
 
 it("shows one alert when a lineage workbench recheck answers 404", async () => {
@@ -3345,7 +3343,9 @@ it("shows one alert when a lineage workbench recheck answers 404", async () => {
 
   fail = true;
   act(() => { fireEvent.click(button); });
-  await waitFor(() => expect(recheckAlerts(message)).toHaveLength(1));
+  await appears(() => recheckAlerts(message)[0] ?? null);
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+  expect(recheckAlerts(message)).toHaveLength(1);
   expect(push).not.toHaveBeenCalled();
 });
 
@@ -3373,7 +3373,9 @@ it("shows one alert when a detail workbench recheck answers 404", async () => {
 
   fail = true;
   act(() => { fireEvent.click(button); });
-  await waitFor(() => expect(recheckAlerts(message)).toHaveLength(1));
+  await appears(() => recheckAlerts(message)[0] ?? null);
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+  expect(recheckAlerts(message)).toHaveLength(1);
   expect(push).not.toHaveBeenCalled();
 });
 
