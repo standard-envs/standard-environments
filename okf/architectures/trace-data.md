@@ -738,7 +738,7 @@ for `plugin_exec`. A session whose ATIF cannot be built (no steps, missing or ov
 or validation error) aborts cleanly and is listed in `without_atif` while sibling sessions still
 save. `run.json` is written last via a version-checked write (`read_versioned`/`write_versioned`;
 GCS checks the object's generation, a local disk compares the hash under a lock on the folder)
-whenever any session in the run had steps, with `workflow`, `workflow_id`, `lane`, `run`,
+whenever any session in the run had steps, with `workflow`, `workflow_id`, `lane`, `folder`, `run`,
 `session`, `seats` (each saved session naming `atif`, `sha256`, `batches`, `steps`, and optional
 `parent`, never nonexistent raw log files; failed sessions with steps keep their seat with an
 empty `sessions` list), `started_at`, `ended_at`, `saved_at`, `session_batches` (per-session
@@ -747,6 +747,16 @@ existing `run.json`'s `session_batches` exit without writing; passes that see a 
 `run.json` version conflict re-queue a fresh `workflow` ask and raise `RunChanged`; passes that
 find the run or workflow deleted (locking `trace_folders` -> `trace_runs` -> `trace_sessions` in
 `delete_trace_folder` order) sweep the run folder or workflow prefix so nothing is left behind.
+
+Two control workers can overlap, for example during a deploy, so each save holds a Postgres
+advisory lock for its run (`_run_lock`) from before its first read until it ends, on errors and
+in that sweep too. The lock sits on its own autocommit connection, so no transaction stays open.
+A worker that finds it taken raises `RunBusy` without waiting: the ask stays for the usual
+backoff, and the drain goes on to its other asks, deletions included. If the lock's connection
+drops mid-save, Postgres frees the lock and another worker can save the run and delete the
+shared ask while the first still writes. The first worker's unlock then fails, so it queues a
+fresh ask before raising, and that save checks each file against its recorded `sha256` and
+writes again any that differs. Until then a file can differ from `run.json`.
 
 **Deletion (STA-1207).** Deleting a trace folder directly or through a hard delete of
 its owner's `users` row cascades the runs and sessions. A user delete blocked by

@@ -68,3 +68,17 @@
   status: pass
   method: "Read trace-data.md:655-664 against _MetricsTotals in run_save.py, _record in trace_ingest.py and _session_read in trace_reads.py. The rest was not read again."
   details: "The saved token total and cost are the session row's own."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1144-save-run-atif"
+  at: "2026-12-22T20:05:03.836563Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:645-692 and adr-0079:160-186 against run_save.py:455-585 (_requeue, _run_lock, settle_run_save, _save_run), _summary in the same file, settle_ask in se_key_access.py and drain_record_work in call_record_deletion.py. The rest of each note was not read again."
+  details: "One worker saves a run at a time under an advisory lock, what a dropped lock connection does, and run.json names its folder."
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "claude/sta-1144-save-run-atif"
+  at: "2026-12-22T20:05:03.836563Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:645-692 and adr-0079:160-186 against run_save.py:455-585 (_requeue, _run_lock, settle_run_save, _save_run), _summary in the same file, settle_ask in se_key_access.py and drain_record_work in call_record_deletion.py. The rest of each note was not read again."
+  details: "One worker saves a run at a time under an advisory lock, what a dropped lock connection does, and run.json names its folder."

@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import json
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from typing import IO, Any
+from typing import IO, Any, cast
 from urllib.parse import quote
 from uuid import UUID
 
@@ -17,7 +19,7 @@ from harbor.models.trajectories.final_metrics import FinalMetrics
 from harbor.models.trajectories.step import Step
 from harbor.models.trajectories.trajectory import Trajectory
 from pydantic import ValidationError
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 
 from ge_api.db.tables import TraceFolder, TraceRun, TraceSession
 from ge_api.db.tables.gateway_routes import GatewayCallWork
@@ -38,6 +40,10 @@ MAX_SEGMENT_BYTES = 200
 
 class RunChanged(Exception):
     """The run changed while its ATIF folder was being written, so retry it."""
+
+
+class RunBusy(Exception):
+    """Another worker is saving this run, so the ask waits for the next try."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -436,6 +442,7 @@ def _summary(
             "workflow": seen.run.workflow,
             "workflow_id": str(workflow_id),
             "lane": seen.run.lane,
+            "folder": seen.run.folder,
             "run": seen.run.name,
             "session": lead.cli_session_id,
             "seats": list(seats.values()),
@@ -474,9 +481,41 @@ async def _requeue(db: AsyncSession, subject: str) -> None:
     await db.commit()
 
 
+@contextlib.asynccontextmanager
+async def _run_lock(db: AsyncSession, subject: str) -> AsyncIterator[None]:
+    """Hold this run's save lock on an autocommit connection of its own, so workers
+    that overlap save it in turn; `RunBusy` when another one holds it."""
+    key = {"k": f"ge:workflow-run-save:{UUID(json.loads(subject)[2])}"}
+    engine = cast(AsyncEngine, db.bind).execution_options(isolation_level="AUTOCOMMIT")
+    async with engine.connect() as connection:
+        if not await connection.scalar(
+            sa.text("SELECT pg_try_advisory_lock(hashtextextended(:k, 0))"), key
+        ):
+            raise RunBusy("another worker is saving this workflow run")
+        try:
+            yield
+        finally:
+            try:
+                await connection.execute(
+                    sa.text("SELECT pg_advisory_unlock(hashtextextended(:k, 0))"), key
+                )
+            except Exception:
+                # The lock went with its connection, so another worker may have saved
+                # this run meanwhile and deleted the ask both of them read.
+                await db.rollback()
+                await _requeue(db, subject)
+                raise
+
+
 async def settle_run_save(
     db: AsyncSession, subject: str, store: WorkflowSaveStore
 ) -> None:
+    """Save an ended run, or sweep a deleted one, while no other worker does."""
+    async with _run_lock(db, subject):
+        await _save_run(db, subject, store)
+
+
+async def _save_run(db: AsyncSession, subject: str, store: WorkflowSaveStore) -> None:
     """Stream an ended run's live batches into `atif/` and write `run.json` last."""
     owner, workflow, run = json.loads(subject)
     workflow_id, run_id = UUID(workflow), UUID(run)

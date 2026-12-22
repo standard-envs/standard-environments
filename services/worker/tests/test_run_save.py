@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -15,6 +16,7 @@ from uuid import UUID, uuid4
 import pytest
 from harbor.models.trajectories.trajectory import Trajectory
 from sqlalchemy.dialects import postgresql
+from sqlalchemy.exc import OperationalError
 
 from ge_api.db.tables import TraceFolder, TraceRun, TraceSession
 from ge_api.db.tables.gateway_routes import GatewayCallWork
@@ -23,7 +25,7 @@ from ge_core.gcp_batch.objects import LocalNamedObjectStore
 from ge_core.live_relay import workflow_batch_name, workflow_run_prefix
 from ge_core.live_trajectory import LiveStepBatch, LiveTailCursor
 from ge_worker.call_record_deletion import settle_storage_work
-from ge_worker.run_save import RunChanged
+from ge_worker.run_save import RunBusy, RunChanged
 
 OWNER = "owner"
 WORKFLOW = UUID(int=1)
@@ -77,6 +79,46 @@ def _step(
     return step
 
 
+class LockEngine:
+    """Stand-in for the engine's own connection that holds the run's save lock."""
+
+    def __init__(self, log: list[str]) -> None:
+        """A free lock on a healthy connection."""
+        self.log = log
+        self.free = True
+        self.lost: Exception | None = None
+        self.isolation: str | None = None
+        self.keys: list[str] = []
+
+    def execution_options(self, *, isolation_level: str) -> LockEngine:
+        """Note the isolation the lock's connection runs under."""
+        self.isolation = isolation_level
+        return self
+
+    @contextlib.asynccontextmanager
+    async def connect(self) -> AsyncIterator[LockEngine]:
+        """Lend the connection and note when it goes back."""
+        try:
+            yield self
+        finally:
+            self.log.append("closed")
+
+    async def scalar(self, statement: Any, params: dict[str, str]) -> bool:
+        """Answer the try-lock."""
+        assert "pg_try_advisory_lock(hashtextextended(:k, 0))" in str(statement)
+        self.keys.append(params["k"])
+        self.log.append("lock" if self.free else "busy")
+        return self.free
+
+    async def execute(self, statement: Any, params: dict[str, str]) -> None:
+        """Release the lock, or fail as a dropped connection does."""
+        assert "pg_advisory_unlock(hashtextextended(:k, 0))" in str(statement)
+        self.keys.append(params["k"])
+        if self.lost is not None:
+            raise self.lost
+        self.log.append("unlock")
+
+
 class Database:
     """In-memory stand-in for `trace_folders`, `trace_runs`, `trace_sessions`."""
 
@@ -99,6 +141,8 @@ class Database:
         self.work: list[GatewayCallWork] = []
         self.locks: list[tuple[str, str]] = []
         self.reads = 0
+        self.log: list[str] = []
+        self.bind = LockEngine(self.log)
         #: Callback fired before the Nth read of `trace_runs`, keyed by 1-based count.
         self.on_read: dict[int, Callable[[], Any]] = {}
 
@@ -123,6 +167,7 @@ class Database:
         names = [column["name"] for column in columns]
         if TraceRun in entities:
             self.reads += 1
+            self.log.append("read")
             if (hook := self.on_read.get(self.reads)) is not None:
                 hook()
             found: list[tuple[Any, ...]] = (
@@ -814,3 +859,79 @@ async def test_long_names_are_saved_under_their_hash_one_file_each(
     for (cli, sid), atif in named.items():
         traj = Trajectory.model_validate_json(await world.store.read(PREFIX + atif))
         assert (traj.agent.name, traj.session_id) == (cli, sid)
+
+
+async def test_a_save_reads_and_writes_only_while_it_holds_the_runs_lock(
+    world: World,
+) -> None:
+    """The lock is taken before the first read and given back after the last one, on a
+    connection that keeps no transaction open."""
+    await world.session("s1", [_step(1, source="user")])
+
+    await world.save()
+
+    log, engine = world.db.log, world.db.bind
+    assert (log[0], log[-2:]) == ("lock", ["unlock", "closed"])
+    assert log.count("read") == 3
+    assert engine.isolation == "AUTOCOMMIT"
+    assert len(engine.keys) == 2 and len(set(engine.keys)) == 1
+    assert str(RUN) in engine.keys[0]
+
+
+@pytest.mark.parametrize("deleted", [False, True])
+async def test_a_run_another_worker_is_saving_is_left_alone(
+    world: World, deleted: bool
+) -> None:
+    """A held lock raises, so the drain keeps the ask: nothing is read, written or
+    swept, a deleted workflow's files included."""
+    await world.session("s1", [_step(1, source="user")])
+    before = await world.names()
+    if deleted:
+        world.db.run = world.db.folder = None
+    world.db.bind.free = False
+
+    with pytest.raises(RunBusy):
+        await world.save()
+
+    assert world.db.log == ["busy", "closed"]
+    assert await world.names() == before
+
+
+async def test_a_failed_save_gives_the_lock_back(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A storage error reaches the drain and the next try finds the lock free."""
+
+    async def refuse(*_: Any) -> None:
+        """Fail as an unreachable bucket does."""
+        raise OSError("bucket unreachable")
+
+    await world.session("s1", [_step(1, source="user")])
+    monkeypatch.setattr(LocalNamedObjectStore, "read_versioned", refuse)
+
+    with pytest.raises(OSError, match="bucket unreachable"):
+        await world.save()
+
+    assert world.db.log == ["lock", "read", "unlock", "closed"]
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        OperationalError("unlock", {}, ConnectionError("dropped")),
+        ConnectionResetError(),
+    ],
+)
+async def test_a_save_that_lost_its_lock_asks_for_another(
+    world: World, error: Exception
+) -> None:
+    """Postgres frees the lock with its connection, so another worker may have saved
+    the run and deleted the shared ask. A new ask checks every file's hash again."""
+    await world.session("s1", [_step(1, source="user")])
+    world.db.bind.lost = error
+
+    with pytest.raises(type(error)):
+        await world.save()
+
+    asked = [(one.kind, json.loads(one.subject)) for one in world.db.work]
+    assert asked == [("workflow", [OWNER, str(WORKFLOW), str(RUN)])]

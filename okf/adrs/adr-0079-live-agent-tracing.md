@@ -178,8 +178,10 @@ and trace-to-skill without slowing the single-process API.
        double-masked `live/` batches — one conversion done once on the user's machine —
        using the percent-encoded CLI name and session id, or its SHA-256 when that name
        passes 200 bytes) and `run.json` (written last
-       whenever any session had steps, carrying per-session `session_batches` counters and
-       `without_atif` reasons) under the same run folder once the run ends (STA-1144).
+       whenever any session had steps, carrying its lane and folder, per-session `session_batches`
+       counters and `without_atif` reasons) under the same run folder once the run ends
+       (STA-1144). One worker saves a run at a time, under a Postgres advisory lock that is
+       tried, never waited for; a worker that finds it taken leaves the ask for a later try.
        `live/` stays intact so the run page plays as before; late batches and resumed runs
        rewrite only changed sessions' `atif/` files plus `run.json` under version checks
        without a second upload or migration. Raw masked logs and checksums are deferred to
