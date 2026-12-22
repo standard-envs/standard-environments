@@ -1,0 +1,42 @@
+- note: "okf/adrs/adr-0061-public-analyze-boards.md"
+  by: "claude/sta-1034-p1b-stale-public-states"
+  at: "2026-12-21T23:59:43.347590Z"
+  kind: reread
+  status: pass
+  method: "Read lines 76-110 (worker paragraph and Rollout) against migration 20261221_public_analyze_stale_states.py (_AFTER adds stale CTE deleting public_analyze_states USING targets after pg_advisory_xact_lock(1034, 1); upgrade takes the lock then DELETE ... WHERE NOT waiting RETURNING board_id into the ask upsert with a new generation) and board_keys.drain_public_asks (generation check under the lock, _replace_public writes only changed rows). Decision section and the measurements after Rollout's paragraphs were not re-read."
+  details: "Pass five now deletes each target's public_analyze_states row in the ask commit (revision 1e2ab0933b2e); the revision re-asks every waiting=false board once under lock (1034, 1), leaving waiting=true rows."
+- note: "okf/adrs/adr-0061-public-analyze-boards.md"
+  by: "claude/sta-1034-p1b-stale-public-states"
+  at: "2026-12-21T23:59:55.825359Z"
+  kind: reread
+  status: pass
+  method: "After dropping the 'Zero sees a change' clause (states are not in the Zero publication yet, zero-display-sync.md:616-620): read lines 82-118, the worker paragraph and all three Rollout paragraphs including the new revision 1e2ab0933b2e paragraph, against migration 20261221_public_analyze_stale_states.py (stale CTE after the (1034, 1) lock; upgrade lock then DELETE WHERE NOT waiting RETURNING board_id into the ask upsert). Decision section and the measurement paragraph were not re-read."
+  details: "Worker paragraph no longer claims a Zero change; states are still unpublished."
+- note: "okf/adrs/adr-0054-deferred-settlement-lock-order.md"
+  by: "claude/sta-1034-p1b-stale-public-states"
+  at: "2026-12-22T00:00:07.762909Z"
+  kind: reread
+  status: pass
+  method: "Read the Pass 4 and Pass 5 bullets (lines 76-90) against settle_public_analyze in migration 20261221_public_analyze_stale_states.py: still four marker hops (NEW.stage < 5), lock (1034, 1) before the closed and stale deletes and the ask upsert. Passes 1-3 and section 2 onward were not re-read."
+  details: "Pass 5 now also deletes the asked boards' non-grant outcomes (revision 1e2ab0933b2e)."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1034-p1b-stale-public-states"
+  at: "2026-12-22T00:00:10.615421Z"
+  kind: reread
+  status: pass
+  method: "Read the 'Stored public benchmark status' section (lines 2762-2784) against board_keys.public_answers/_state_row (waiting=True on a pending mismatch, False on AnalyzeStatsUnavailable or a hidden-task alias), drain_public_asks (states deleted for done - wanted_states) and migration 20261221_public_analyze_stale_states.py (pass five stale CTE; one-time DELETE WHERE NOT waiting into asks). The rest of the note was not re-read."
+  details: "Pass five deletes a board's state row in the ask commit, so a repeated identical denial is a new row; the revision asked once for every board stored as denied."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1034-p1b-stale-public-states"
+  at: "2026-12-22T00:00:13.976189Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by ge-okf impact through analyze-board.md. Searched campaigns.md for public_analyze, settle_public and 1034 with no match; this diff changes no campaign code or campaign note text. The note was not read."
+  details: "No campaign behavior changes."
+- note: "okf/adrs/adr-0061-public-analyze-boards.md"
+  by: "claude/sta-1034-p1b-stale-public-states"
+  at: "2026-12-22T00:41:31.634191Z"
+  kind: reread
+  status: pass
+  method: "Read the revision 1e2ab0933b2e paragraph (lines 108-116) against migration 20261221_public_analyze_stale_states.py lines 50-75: the stale CTE deletes every target's public_analyze_states row with no waiting predicate, after pg_advisory_xact_lock(1034, 1); the upgrade deletes WHERE NOT waiting under the same lock; and board_keys.drain_public_asks writes the row back only at its next answer. The rest of the note was not re-read."
+  details: "Names the window after either delete: an asked board without a grant has no states row, waiting or not, until the worker answers; the reader behavior is left to the delivery change (PR 4275 review r5009947102)."
