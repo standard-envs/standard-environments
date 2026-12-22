@@ -2,9 +2,9 @@ import type { CustomSeriesRenderItemAPI, CustomSeriesRenderItemParams } from "ec
 import type { BoardJudge, ReferenceAgreement } from "@/data/analyze-board";
 import { displayModelName } from "@/lib/self-hosted";
 import { allEqual, bad, failedBy, fmt, fp, gapN, isMatched, meta, pIs, rawP, say, setName, signed, whatWhy } from "./board-model";
-import { alpha, PALETTE } from "./board-theme";
+import { alpha, PALETTE, stackFills } from "./board-theme";
 import {
-  base, drawnText, empty, esc, fitted, hot, measurePen, richSpan, tooltip, uprightBarOption, uprightLabels,
+  base, chartFmt, drawnText, empty, esc, hot, measurePen, richSpan, tooltip, uprightBarOption, uprightFormat,
   type Built, type Fit, type KeyItem, type Option, type Params, type View,
 } from "./chart-primitives";
 
@@ -71,6 +71,8 @@ function tip(v: View, id: string, lines: [string, string][], key?: string): stri
   return `<div style="font-weight:600;margin-bottom:2px">${esc(v.m.label[id])}</div><div style="color:${v.T.muted};font-size:11.5px;margin-bottom:6px">${esc(harnessOf(v, id))}</div>`
     + lines.map(([k, x]) => `<div style="display:flex;justify-content:space-between;gap:18px"><span style="color:${v.T.muted}">${esc(k)}</span><span style="font-family:${v.T.mono}">${esc(x)}</span></div>`).join("") + tipNote(v, key);
 }
+// Review finding (PR 4345, a figure drops the measure's What/Why) does not hold: the same card's heading (i) shows both
+// for `card.info ?? metric`, and the figure would print that text a second time, always visible.
 /** Run group *id*'s figure, which stands in for a chart of one bar or dot: the first *large* of its hover *lines* in large type. */
 const figure = (v: View, id: string, lines: [string, string][], large = 1): Built => ({ h: 0, opt: {},
   figure: { config: id, name: v.m.label[id], under: harnessOf(v, id).trim(), color: v.colorOf(id), values: lines.slice(0, large), lines: lines.slice(large) } });
@@ -97,7 +99,8 @@ function valueAxis(v: View, unit: string, x: AxisOpts = {}): Option {
     // A log time axis steps by 60, so its ticks land on 1 s, 1 min and 1 h.
     type: x.log ? "log" : "value", logBase: x.log && u === "seconds" ? 60 : undefined, min: x.min, max: x.max, scale: x.scale,
     axisLabel: { color: v.T.muted, fontFamily: v.T.mono, fontSize: 11, hideOverlap: true,
-      formatter: (n: number) => (x.fmt ? x.fmt(n) : PLAIN_TICKS.has(u) ? tick(n) : u === "seconds" ? timeTick(n) : fmt(u, n)) },
+      formatter: (n: number) => (x.fmt ? x.fmt(n) : PLAIN_TICKS.has(u) ? tick(n) : u === "percent" ? `${tick(n * 100)}%`
+        : u === "usd" && !x.log ? `$${tick(n)}` : u === "seconds" ? timeTick(n) : fmt(u, n)) },
     splitLine: { lineStyle: { color: v.T.rule } }, axisLine: { show: false }, axisTick: { show: false }, splitNumber: x.splitNumber,
     name: x.name, nameLocation: x.nameEnd ? "end" : "middle", nameGap: x.nameEnd ? 10 : (x.nameGap ?? 28),
     nameTextStyle: { color: v.T.muted, fontSize: 11.5, align: x.nameEnd ? "left" : "center" },
@@ -166,8 +169,6 @@ export function ranked(v: View, input: Row[], key: string, o: { unit?: string; d
   const missing = v.lineup.filter((id) => !ids.includes(id));
   const thin = Object.fromEntries(input.flatMap((r) => (r.thin ? [[r.config, r.thin]] : [])));
   if (!rows.length) return { ...empty(v, nothing(thin)), missing, thin };
-  /** A value in the ranking's unit. */
-  const fv = (n: number | null | undefined) => fmt(unit, n);
   // A mean of 0-1 values stays in 0-1: a fraction or reward measure (unit "reward" covers counts)
   // whose stored and drawn values all lie there. The registry carries no range for a grader's
   // dimension, so the values decide; on 2026-10-27 no count on any of production's 8 boards held
@@ -176,6 +177,8 @@ export function ranked(v: View, input: Row[], key: string, o: { unit?: string; d
     && rows.every((r) => r.value! >= 0 && r.value! <= 1);
   /** An interval end as shown: a bounded measure's whisker, printed interval and tooltip stop at 0 and 1. */
   const end = (n: number | null | undefined) => (bounded ? held(n) : n);
+  /** A value in the ranking's unit, in one form across the chart's values and interval ends. */
+  const fv = chartFmt(unit, rows.flatMap((r) => [r.value, ...(o.ci ? [end(r.low), end(r.high)] : [])]));
   /** A row's hover lines: its value, its interval when drawn, its note where none is printed beside it, and extra lines. */
   const linesOf = (r: Row): [string, string][] => [[o.label ?? whatWhy(v.m, key).label, fv(r.value)],
     ...(o.ci && !bad(r.low) ? [["95% interval", `${fv(end(r.low))} to ${fv(end(r.high))}`] as [string, string]] : []),
@@ -185,8 +188,10 @@ export function ranked(v: View, input: Row[], key: string, o: { unit?: string; d
   /** A row's tooltip. */
   const tipFor = (r: Row) => tip(v, r.config, linesOf(r), key);
   if (o.upright && !o.ci) {
+    // Bars of a lower-is-better rate fit their values: at 0 to 1, failure rates of 0.004 to 0.073 read as nothing.
+    const whole = bounded && (o.dir ?? meta(v.m, key).direction) !== "lower";
     return { ...uprightBarOption(v, rows.map((r) => ({ config: r.config, value: r.value! })), {
-      unit, bounded, fit: o.upright, missing, xAxisTooltip: groupNames(v).tooltip, tip: (i) => tipFor(rows[i]),
+      unit, bounded: whole, fit: o.upright, missing, xAxisTooltip: groupNames(v).tooltip, tip: (i) => tipFor(rows[i]),
     }), thin };
   }
   const series: Option[] = [];
@@ -382,6 +387,8 @@ export function stacked(v: View, parts: Part[], o: { scope: string; sortKey?: st
   const later = (id: string) => (o.after && !bad(val(o.after, id)) ? fmt(o.unit, val(o.after, id)) : "");
   /** A share as a whole percent. */
   const pct = (x: number) => `${Math.round(x * 100)}%`;
+  /** The axis's length in the parts' unit: 1 for shares, else the longest bar. */
+  const span = o.share || o.unit === "fraction" ? 1 : Math.max(...ids.map(total));
   // A part a run group did not record is unknown, not zero, one recorded on under half of its tasks is not drawn, and one measured on
   // fewer tasks than the rest is another sample; all three are named.
   // Review finding (PR 4292, Tool mix drops a thin share unnamed) does not hold: each share is a trace's calls of one class over all
@@ -408,8 +415,9 @@ export function stacked(v: View, parts: Part[], o: { scope: string; sortKey?: st
     grid: { left: 18, right, top: LEGEND_TOP, bottom: 28, containLabel: true },
     media: belowLegend(parts.map((p) => p.label)),
     legend: { top: 0, left: 0, itemWidth: 10, itemHeight: 10, icon: "roundRect", textStyle: { color: v.T.ink, fontSize: 12 } },
-    // Quarter steps end on 100%; four automatic splits put 90% against it.
-    xAxis: o.share ? { ...valueAxis(v, "fraction", { min: 0, max: 1, fmt: pct }), interval: 0.25 } : valueAxis(v, o.unit, { min: 0, max: o.unit === "fraction" ? 1 : undefined, splitNumber: 4 }),
+    // Quarter steps end on 100% or on 1; four automatic splits put 90% against it, or ticked 0.3, 0.6 and 0.9.
+    xAxis: o.share ? { ...valueAxis(v, "fraction", { min: 0, max: 1, fmt: pct }), interval: 0.25 }
+      : o.unit === "fraction" ? { ...valueAxis(v, o.unit, { min: 0, max: 1 }), interval: 0.25 } : valueAxis(v, o.unit, { min: 0, splitNumber: 4 }),
     yAxis: configAxis(v, ids),
     tooltip: tooltip(v, { trigger: "axis", axisPointer: { type: "shadow", shadowStyle: { color: alpha(v.T.muted, 0.08) } },
       formatter: (ps: Params[]) => {
@@ -422,8 +430,10 @@ export function stacked(v: View, parts: Part[], o: { scope: string; sortKey?: st
       } }),
     series: parts.map((p, j) => ({
       type: "bar", stack: "s", name: p.label, barWidth: "62%", itemStyle: { color: p.color }, emphasis: { focus: "series" },
-      data: ids.map((id) => { const x = val(p, id);
-        return { value: o.share && !bad(x) ? x / total(id) : x, name: v.m.label[id], cfg: id, itemStyle: { opacity: hot(v, id) || !v.lineup.length ? 1 : 0.42, borderRadius: j === parts.length - 1 ? [0, 3, 3, 0] : 0 } }; }),
+      data: ids.map((id) => { const x = val(p, id), value = o.share && !bad(x) ? x / total(id) : x;
+        // A panel-colour line parts the segments, dimmed ones too; one under 1% of the axis takes none, which would paint it out.
+        return { value, name: v.m.label[id], cfg: id, itemStyle: { opacity: hot(v, id) || !v.lineup.length ? 1 : 0.65,
+          borderColor: v.T.panel, borderWidth: (value ?? 0) < span / 100 ? 0 : 1, borderRadius: j === parts.length - 1 ? [0, 3, 3, 0] : 0 } }; }),
       label: o.share ? { show: true, position: "right", color: v.T.ink, fontFamily: v.T.mono, fontSize: 11,
         formatter: (q: Params) => (last(ids[q.dataIndex]) === j ? endLabel(ids[q.dataIndex]) : "") } : undefined,
     })) } };
@@ -532,9 +542,9 @@ export function frontierScatter(v: View, field: "cost" | "wall", flag: "cost_fro
   series.push({ type: "line", name: "Frontier", silent: true, z: 2, step: "end", symbol: "none", lineStyle: { color: v.T.ink, width: 1.6, type: [6, 4] }, data: front.map((r) => [r.p.value, r.p.reward]) });
   return { h: Math.max(440, (rows.length + 1) * NAME_LINE), skipped, missing, key, note, opt: { ...base(v),
     grid: { left: 20, right: room + NAME_LEAD, top: 34, bottom: 36, containLabel: true },
-    // The reward axis fits the points, a tenth past each, so five groups between 0.62 and 0.73 do not share one band.
-    xAxis: fittedLogAxis(v, o.unit, o.xName, rows.map((r) => r.p.value)), yAxis: valueAxis(v, "fraction", { min: (e) => Math.max(0, Math.floor(e.min * 10) / 10 - 0.1),
-      max: (e) => Math.min(1, Math.ceil(e.max * 10) / 10 + 0.1), name: "Mean reward", nameEnd: true }),
+    // The reward axis fits the dots and their intervals out to the next 0.05, a hundredth clear so no dot sits on an end.
+    xAxis: fittedLogAxis(v, o.unit, o.xName, rows.map((r) => r.p.value)), yAxis: valueAxis(v, "fraction", { min: (e) => Math.max(0, Math.floor((e.min - 0.01) * 20) / 20),
+      max: (e) => Math.min(1, Math.ceil((e.max + 0.01) * 20) / 20), name: "Mean reward", nameEnd: true }),
     tooltip: tooltip(v, { formatter: (p: Params) => {
       const cfg = item(p)?.cfg; if (!cfg) return "";
       return tip(v, cfg, linesOf(rows.find((r) => r.config === cfg)!), field === "cost" ? "cost_frontier" : "time_frontier");
@@ -572,8 +582,15 @@ export function headToHead(v: View): Built {
   if (!v.lineup.length) return empty(v, "Add a run group to compare it", 200);
   /** A Holm-adjusted p, or undefined when the pair is outside the Holm family. */
   const pHolm = (p: number | undefined | null) => (p === undefined || p === null ? undefined : p);
-  /** A pair's interval as printed; equal differences on a rebuilt board have none. */
-  const interval = (r: { ci_low: number | null; ci_high: number | null }) => (bad(r.ci_low) ? "none" : `${signed(r.ci_low)} to ${signed(r.ci_high)}`);
+  /** A pair's interval as printed, to decimals that keep a nonzero end from reading 0.00; equal differences on a rebuilt board have none. */
+  const interval = (r: { ci_low: number | null; ci_high: number | null }) => {
+    if (bad(r.ci_low)) return "none";
+    const ends = [r.ci_low, r.ci_high];
+    // An end still zero at 6 decimals is rounding noise.
+    const places = [2, 3, 4, 5].find(/** Whether *p* decimals keep each nonzero end from reading zero. */ (p) =>
+      ends.every(/** Whether *x* is zero or survives rounding. */ (x) => !x || Math.abs(x) >= 0.5 * 10 ** -p)) ?? 6;
+    return ends.map((x) => signed(x, places)).join(" to ");
+  };
   /** What a pair's interval is called: only a Holm family pair's is widened, and equal differences have none to widen. */
   const kind = (r: { ci_low: number | null; p_holm?: number | null }) => (bad(r.ci_low) ? "Paired t" : isMatched(v.m) && pHolm(r.p_holm) !== undefined ? "Adjusted paired t" : "95% paired t");
   if (one(v)) {
@@ -670,15 +687,15 @@ export function taskQuality(v: View): Built {
   const rows = v.m.d.stats.tasks.filter((t) => !bad(t.discrimination)).sort((a, b) => a.discrimination! - b.discrimination!);
   // A task with no discrimination is named, not dropped: saturated, scored alike, or ranked against a flat rest.
   const noDiscrimination = v.m.d.stats.tasks.filter((t) => bad(t.discrimination)).map((t) => v.m.taskName(t.task));
-  const groups = v.m.d.stats.omnibus?.configs ?? v.m.compared.length;
+  const groups = `${v.m.d.stats.omnibus?.configs ?? v.m.compared.length} ${setName(v.m, "run groups")}`;
   if (!rows.length) return empty(v, noDiscrimination.length ? `Every task is saturated, scored alike by every ${setName(v.m, "compared run group", true)}, or ranked against other tasks that do not vary, so no task discriminates` : `Needs three or more ${setName(v.m, "run groups")} sharing two or more tasks`);
   return { h: rowsHeight(Math.min(rows.length, TASK_WINDOW)), listed: noDiscrimination.length ? { summary: `${noDiscrimination.length} task${noDiscrimination.length === 1 ? "" : "s"} with no discrimination: saturated, scored alike by every ${setName(v.m, "compared run group", true)}, or ranked against other tasks that do not vary`, items: noDiscrimination } : undefined, opt: { ...base(v),
     // The right margin holds a bar's "-0.75  saturated" label, about 106 px, and the slider beside it.
     grid: { left: 18, right: rows.length > TASK_WINDOW ? 130 : 110, top: 8, bottom: 30, containLabel: true }, dataZoom: taskSlider(v, rows.length, "y"),
-    xAxis: valueAxis(v, "plain", { min: -1, max: 1, fmt: (n) => n.toFixed(1), name: rows.some((r) => !significant(r)) ? `Item-rest correlation (grey: not significant for ${groups} run groups)` : "Item-rest correlation", nameGap: 26 }),
+    xAxis: valueAxis(v, "plain", { min: -1, max: 1, fmt: (n) => n.toFixed(1), name: rows.some((r) => !significant(r)) ? `Item-rest correlation (grey: not significant for ${groups})` : "Item-rest correlation", nameGap: 26 }),
     yAxis: { type: "category", inverse: true, data: rows.map((r) => v.m.taskShort(r.task)), ...taskNames, axisLabel: { ...taskNames.axisLabel, color: v.T.muted, fontFamily: v.T.mono, fontSize: 11 }, axisLine: { lineStyle: { color: v.T.rule } }, axisTick: { show: false } },
     tooltip: tooltip(v, { formatter: (p: Params) => { const r = rows[p.dataIndex];
-      return `<b style="font-family:${v.T.mono}">${esc(v.m.taskName(r.task))}</b><br>Discrimination ${fmt("fraction", r.discrimination)}${significant(r) ? "" : ` · not significant for ${groups} run groups`}<br>Field mean ${fmt("fraction", r.field_mean)} · spread ${fmt("p", r.spread)}`
+      return `<b style="font-family:${v.T.mono}">${esc(v.m.taskName(r.task))}</b><br>Discrimination ${fmt("fraction", r.discrimination)}${significant(r) ? "" : ` · not significant for ${groups}`}<br>Field mean ${fmt("fraction", r.field_mean)} · spread ${fmt("p", r.spread)}`
         + (r.snr ? `<br>Signal-to-noise ${r.snr.toFixed(2)}` : "") + (r.saturated ? "<br><b>Saturated</b>" : "") + tipNote(v, "discrimination"); } }),
     series: [{ type: "bar", barWidth: "58%", data: rows.map((r) => ({ value: r.discrimination, itemStyle: { color: !significant(r) ? NOT_SIGNIFICANT : r.saturated ? "#d6a53a" : r.discrimination! < 0.2 ? "#ef9a5f" : "#3fa7d6", borderRadius: 3 } })),
       label: { show: true, position: "right", color: v.T.ink, fontFamily: v.T.mono, fontSize: 11, formatter: (p: Params) => (p.value as number).toFixed(2) + (rows[p.dataIndex].saturated ? "  saturated" : "") } }] } };
@@ -715,12 +732,12 @@ export function outcomes(v: View, scope: string): Built {
   const classes: { label: string; color: string; test: (o: O) => boolean }[] = [
     { label: "Scored", color: "#7cc3e4", test: (o) => o.outcome_class === "scored" && !o.no_answer && !o.refusal },
     { label: "Scored, no answer", color: "#d6a53a", test: (o) => o.outcome_class === "scored" && o.no_answer },
-    { label: "Scored, refusal", color: "#c96b6b", test: (o) => o.outcome_class === "scored" && o.refusal },
+    { label: "Scored, refusal", color: "#b0508a", test: (o) => o.outcome_class === "scored" && o.refusal },
     { label: "Failed (agent)", color: "#f68079", test: (o) => failedBy(o) === "agent" },
     { label: "Failed (grading)", color: "#7b61c4", test: (o) => failedBy(o) === "grader" },
     { label: "Failed (system)", color: "#9aa4b0", test: (o) => failedBy(o) === "system" },
     { label: "Unscored", color: "#b9a7d6", test: (o) => o.outcome_class === "unscored" },
-    { label: "Void", color: "#d7dce2", test: (o) => o.outcome_class === "void" },
+    { label: "Void", color: stackFills(v.T).void, test: (o) => o.outcome_class === "void" },
   ];
   /** Run group *id*'s trials whose outcome passes *test*, or null when it has none. */
   const count = (id: string, test: (o: O) => boolean) => {
@@ -823,6 +840,7 @@ export function referenceJudgeBars(v: View, entry: ReferenceAgreement, metric: R
       + tipNote(v, "judge_reference_agreement");
   };
   const h = Math.max(320, Math.ceil(26 + 180 + Math.max(...names.map((n) => n.length)) * 6.5));
+  const format = uprightFormat("fraction", rows.map((r) => r[metric]!), layout.slot, v.T.mono);
   return {
     h, w: layout.chart, fit: layout,
     opt: {
@@ -848,7 +866,7 @@ export function referenceJudgeBars(v: View, entry: ReferenceAgreement, metric: R
         })),
         label: {
           show: true, position: "top", distance: 4, color: v.T.ink, fontFamily: v.T.mono, fontSize: 12, fontWeight: 600,
-          formatter: (p: Params) => fitted(uprightLabels("fraction", p.value as number), layout.slot, v.T.mono),
+          formatter: (p: Params) => format(p.value as number),
         },
       }],
     },

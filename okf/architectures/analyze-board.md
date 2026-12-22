@@ -3093,12 +3093,16 @@ that previously drew log dot plots, horizontal boxplots or horizontal bars (`c-r
 `c-tenth`, `t-spread`, `b-rank`, `r-fail`) now draw landing-style upright linear-from-0 bars via
 `Card.upright` and `BarsRow` (`ranked(..., { upright: fit })`, with `BoxplotChart` removed from
 `echart.tsx`), keeping `$0` self-hosted runs on the axis rather than skipping them. Upright bars
-fit their top value labels to each slot width (`fitted()` and `uprightLabels()` in `chart-primitives.ts`, stepping compact precision down to fit
-40 px slots, with exact values on hover) and print two-line rotated labels (`model` above muted
+print one chart's counts, fractions, percentages, rewards and times in one form (`uprightFormat` in `chart-primitives.ts`, 2026-12-22, STA-1234: the most
+precise that fits every bar's slot and shows no nonzero value as zero, else the most compact such one, with the decimals the finest value needs and a time on two
+lines on every bar where one needs it), while money, token and other units take each bar's most precise form that fits its slot; exact values are on hover. Ranked's
+other printed values share their decimals too (`chartFmt`), as the reference-judge bars do (`uprightFormat`). A count, fraction or percentage `fmt` writes
+with an exponent (under 0.000001 as printed) keeps that form in both, so it does not read 0; a reward under 0.005 still reads
+0.00, as `fmt` prints it. The bars print two-line rotated labels (`model` above muted
 `harness · reasoning`) via `chart-primitives.uprightBarOption`. Since 2026-12-11 (STA-801), layout (`rowFit`, `ROW_GAP`),
-label fitting (`fitted`, `uprightLabels`), the upright bar option (`uprightBarOption`), and the sector ring
+label forms (`chartFmt`, `uprightFormat`), the upright bar option (`uprightBarOption`), and the sector ring
 (`sectorSlices`, `sectorPie`) live together in `web/src/components/analyze-board/chart-primitives.ts` while `board-theme.ts`
-stays in place for `landing/`'s palette test; dead legacy chart exports in `observability-charts.tsx` and `observability-label.tsx`
+stays in place for `landing/`'s ring shade test; dead legacy chart exports in `observability-charts.tsx` and `observability-label.tsx`
 were deleted with `PassLineField` moved into `benchmark-analyze.tsx`. `t-spread`, titled Median wall time per trial since 2026-12-22 (STA-1224), draws that median as an upright
 bar with Highest/Upper quartile/Lower quartile/Lowest spread lines in the hover tooltip. Per round
 still sums each task's mean over counted attempts (`usage.rounds`) with "Tasks summed" on hover,
@@ -3108,7 +3112,8 @@ By task's chart draws upright bars from 0 on a linear axis, as the public page's
 (2026-12-01, STA-109); its table still compares by ratio where `logScale` holds over the values it shows (`taskGaps`). Where the time goes draws each part as
 its share of the run group's total, with that total printed at the bar's end (it
 shares only setup, agent setup and the agent working, each out of the three together, not out of wall time; grading
-runs after the agent finishes, so it follows the bar as its own span, 2026-11-03), so a
+runs after the agent finishes, so it follows the bar as its own span, 2026-11-03; the setup parts are greys stepped by theme, `stackFills`, each 3:1 or more on the
+panel), so a
 run group whose trials ran 5.6 hours no longer flattens the rest. Medians of phases do not add up, so `stacked`
 reads each part's `mean` and orders the rows by mean wall time, whatever the registry's aggregate. The card's title says
 "mean per trial" and the hover calls the end "Mean total" (2026-12-22, STA-1224), as it can be several times the median beside it. A part a run group did not record is unknown, not
@@ -3117,7 +3122,8 @@ chart names it (on RandomBench, environment setup for three run groups). A part 
 (STA-1218) is not drawn either: the bar shares out the others, and the hover and the note give its count.
 A part that passes it on fewer tasks than the run group's other parts is a different sample, and the note
 names it with both counts. A fraction under 0.1 keeps
-a third decimal and one under 0.001 a significant digit, so a stored edit share of 0.0002 does not
+a third decimal and one under 0.001 a significant digit (a count under 0.005 and a percent under 0.05% keep one too,
+2026-12-22, STA-1234), so a stored edit share of 0.0002 does not
 print as 0.000, nor one of 0.0005 as 0.001, and RandomBench's failure rates of 0.0121 and 0.0144 no
 longer both print 0.01 (2026-11-02). Axis ticks print to three significant digits, so ticks at
 0.010 and 0.015 are told apart too.
@@ -3149,7 +3155,7 @@ measure passes the half rule on fewer tasks than it was scored on (368 stored ro
 grader criteria, 2026-11-01) prints "recorded on n of N tasks" (`board-charts.shortOf`, from `covered_tasks`).
 Every run group keeps one colour on every card, set by its place on the board, so joining
 or leaving the lineup never repaints it. The lineup adds weight instead: its members are
-drawn heavier and labelled, and stacked bars dim the rest.
+drawn heavier and labelled, and stacked bars dim the rest to 0.65 opacity, with a line of the panel's colour parting every segment but one under 1% of the axis (2026-12-22, STA-1234).
 A card with an All/Lineup switch draws only the lineup while the lineup holds at least
 one run group but fewer than the board, and every run group when the lineup is empty or
 holds them all, so narrowing the lineup to one run group shows that run group on its own, as a figure
@@ -3244,7 +3250,10 @@ and the `Head to head and significance`, `Grader agreement` and `Tasks` sections
 `t-frontier` Pareto scatters stay in the main view). Folded section anchors (`data-docs-target`)
 stay mounted inside the `<details>` so `DocsProvider.showInApp` opens the ancestor `<details>`,
 which a `MutationObserver` on its `open` attribute syncs into React state, and clicking a folded
-sector's jump link under the lineup opens the fold as well. Output speed is drawn in the Time and speed sector.
+sector's jump link under the lineup opens the fold as well. Output speed is drawn in the Time and speed sector. The tables built on `Table` and `PagedTable` read words from the left and figures from the right (`headClass`,
+`cellClass`; a column of words is marked on its heading, `{ words }`, so a renamed heading keeps the mark) and never break a figure over lines. They and the grader table scroll sideways in a `.table-scroll` frame, where
+`globals.css` hands the bar to the app's `::-webkit-scrollbar` rules: Chromium draws that bar at all times (measured with overlay
+scrollbars on), and Firefox and Safari are unmeasured. A head-to-head interval prints two decimals, or up to six where an end would otherwise read as zero (2026-12-22, STA-1234).
 Each chart gives screen readers its data (ECharts `aria`), or the
 reason it has none, under its card title, and a grader-pair card's (i)
 explains the card, since the pair it shows has no description of its own. A frontier card with nothing to
@@ -3263,7 +3272,9 @@ The scatters' labels set neither before this change, so names printed over each 
 (`NAME_WIDTH`) at every width. The chart is 440 px tall, and taller from the 29th run group drawn, at 15 px a name
 (`NAME_LINE`). A name outside the lineup and off the frontier used to be hidden where names collided; now every name
 is drawn. The x axis runs from the lowest to the highest drawn value with 15% to spare at each end (`fittedLogAxis`),
-or out to the nearest ticks when fewer than two fall inside. Cost ticks are 1, 2 and 5 of each power of ten. Time
+or out to the nearest ticks when fewer than two fall inside. Since 2026-12-22 (STA-1234) the reward axis runs from the
+lowest dot or interval end less 0.01 to the highest plus 0.01, each rounded out to 0.05 and held inside 0 to 1; until
+then it rounded to a tenth and added another, so RandomBench's 0.49 to 0.73 sat on an axis from 0.3 to 0.9. Cost ticks are 1, 2 and 5 of each power of ten. Time
 ticks are 1, 2, 5, 10 and 30 of each second and minute, and 1, 2 and 5 of each power of ten of a second below 1 s and
 of an hour from 1 h (`logTicks`). This holds on Standard and Model groups, for custom benchmarks and public datasets
 alike.
@@ -3278,8 +3289,11 @@ a stacked chart's `belowLegend` width rules, which would reset it. A figure wide
 spaces and a longer axis title at its spaces; a name wider than that is cut and shows whole on hover. Where two rows share a name no figure moves: end
 labels stay at their bars, and a chart with a right-hand column is drawn unchanged. The gap matrix makes each cell as
 wide as its longest line plus 12 px, wraps its names in a 100 px column, and scrolls sideways in its card when wider
-than it. Below 640 px a card's (i) box spans the card's header. Upright bars, rings and scatters with a value on both
-axes (reward against cost or time, difficulty against discrimination) are drawn as before.
+than it. Below 640 px a card's (i) box spans the card's header. A frontier scatter, the one scatter that ties names to dots
+with label lines, gives its name column up (2026-12-22, STA-1234): the names stand in a legend under a full-width plot
+440 px tall, dots are 7 px and 9 px in the lineup, and a legend entry is its dot's series, so a tap picks the group as a
+tap on a name does (`namesUnder`; the click path is `echart.tsx`'s `legendselectchanged`). A name too long for the card
+is cut there and shows whole on hover. Upright bars, rings and difficulty against discrimination are drawn as before.
 
 A chart with nothing to draw is not drawn. `EChart` prints the reason (`Built.empty`) as page text, in a space at least
 as tall as the chart, with lines of at most 520 px that wrap to a narrower card. Until 2026-12-22 (STA-1291) it was
@@ -3324,16 +3338,16 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   that grows into the space they leave, room for 20 run groups). `SectorMix` measures the
   row's width with a `ResizeObserver` before paint and lays it out from the fit: ring and
   bars side by side, 40 px apart (`ROW_GAP`), when the row holds the ring's 320 px least
-  twice plus the gap (680 px); stacked, ring over bars, below that. Beside the bars the ring is
-  28% of the row (`RING_SHARE`), held to 320 to 472 px (`RING_MIN`, `RING_MAX`), at any
+  twice plus the gap (680 px); stacked, ring over bars, below that. Beside the bars the ring's chart is
+  28% of the row tall (`RING_SHARE`), held to 320 to 472 px (`RING_MIN`, `RING_MAX`), at any
   run group count. Stacked, it is the row's width or 472 px. A run group's slot is the
   room for bars (the row less the ring and the gap when side by side, the whole row
-  when stacked or without a ring axis) less the plot's 16 px sides, split by `n`, held to 40
-  to 64 px; each bar is three-quarters of its slot, rounded, and the gap the rest. The bars
+  when stacked or without a ring axis) less the plot's 16 px sides, split by `n`, held to 38
+  to 64 px; each bar is three-quarters of its slot, rounded, and the gap the rest. Beside the ring the bars also thin to leave its box 120 px more than
+  that height for the sector names (`RING_NAMES`, `rowFit`'s `spare`), never into scrolling. The bars
   block is the row's last part, exactly `n` slots plus 16 px wide, or the room when its bars
-  need more, and only then (slots at 40 px) its frame scrolls sideways. The app draws no edge
-  fade on any scrolling frame, this one included. The ring is centred in the space left of the bars. At a 1440 px page (a 1374 px
-  row, measured 2026-11-14) 11 run groups get 64 px slots and 20 get 46 px slots unscrolled, both beside a 385 px ring. The Axis switch, Domain first and pressed on open, sits
+  need more, and only then (slots at 38 px) its frame scrolls sideways. The app draws no edge
+  fade on any scrolling frame, this one included. The ring's box is the row left of the bars and the gap (half the row beside a notice, the whole row stacked). The Axis switch, Domain first and pressed on open, sits
   above the chips, outside the ring (in the ring's hole from 2026-11-14 to 2026-11-15). The switch and
   chips are its controls: a pick redraws the bars and lights the term's slice in the ring
   (`axis.terms.indexOf(term)`, handed to `EChart`'s `highlight`); a switch of axis returns the chips to All, and a
@@ -3350,34 +3364,31 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   own `value` over the board (`overallScores`), so a term, All and the ranking cards use the registry's aggregate for a measure
   (STA-1224). A board stored before 2026-12-22 has no `value` on its cells, so its bars, on a term and on All, are means until it is rebuilt. A term bar's hover names its scored tasks for reward or tasks
   measured otherwise, and its 95% interval where the cell stores one. The sector table, the card naming one sector under
-  the ring and the slice pick are gone; a thin term draws no bars and gives its task count and the least it needs instead (`termScores`, 2026-12-22, STA-1235). Every sector is a slice, plus a grey "No label" slice for unlabelled tasks, so the
+  the ring and the slice pick are gone; a thin term draws no bars and gives its task count and the least it needs instead (`termScores`, 2026-12-22, STA-1235). Every sector is a slice, plus a translucent grey "No label" slice for unlabelled tasks, so the
   slices sum to the board's tasks (`chart-primitives.sectorSlices`), and that total sits in the
-  ring's middle. `chart-primitives.sectorPie(v, axis, size, definitions)` draws the ring from 56%
-  to 88% of its radius, starting at 90 degrees, `size` pixels square, the `ring` `rowFit`
-  gives `SectorRing`. Each slice carries its share as an inside label, printed in whichever
+  ring's middle, in the larger size only under 1,000 tasks so four digits stay inside the hole. `chart-primitives.sectorPie(v, axis, size, definitions, width)` draws the ring `size` px tall in a `width` px box, the `ring` `rowFit`
+  gives `SectorRing` and its box, starting at 90 degrees. Its outer radius is 22.5% to 33% of `size`, smaller in a narrow box to leave a 90 px name column and a
+  10 px leader each side (`RING_EDGE`, `RING_NAME`, `RING_LEAD`), and its hole 56/88 of that (`RING_HOLE`). A slice whose name has every word fitting that column
+  is named outside the ring with its share while its side's names, at 12 px a line, stay within `size - 2`: ECharts squeezes a longer column and `hideOverlap` then hides a
+  name, share and all. The lines go to ECharts already broken and uncut (`overflow: "none"`): zrender's own wrap can give a space a line of its own, and the pie's default
+  cuts a line 1 px short of its width. Where the box shrinks the ring the names are also
+  aligned to the box's edges, since along a small ring ECharts pushed one over it;
+  any other slice carries its share inside it where its arc spans a 28 px label (`RING_LABEL_PX`), printed in whichever
   of the theme's text colour and the darker of its page (`--bg`, `Theme.bg`) and panel colours
   has the higher WCAG contrast on that slice (`board-theme.darkest` and `inkOn`, with `contrast`
   laying the translucent No label grey over the panel): the dark page is darker than its panel,
   the light page is white and lighter, so only the dark theme's dark ink changes,
-  as the landing ring does since 2026-11-14 (white on amber and pink had read at 2.0 to 2.8:1); ECharts'
-  `minShowLabelAngle`, set to the angle a 28 px label spans on the ring's middle circle,
-  hides the label of a slice too narrow for it, and `labelLayout.hideOverlap` drops any that
-  still collide. Hover, or a tap on touch, shows the original pie's card: the sector's name,
+  as the landing ring does since 2026-11-14 (white on amber and pink had read at 2.0 to 2.8:1). `labelLayout.hideOverlap` drops any label that would
+  collide, name or share. Hover, or a tap on touch, shows the original pie's card: the sector's name,
   registry definition, tasks and share. The ring is also a focusable group ("Sectors by
   <axis>"): ArrowRight and ArrowLeft step that card through the slices with `EChart`'s `tip`
   (ECharts `showTip`, `hideTip` on blur), and a hidden list it is described by names every
   slice with its tasks, share and definition, the No label slice included. A visually hidden polite live region
   (`aria-live="polite"`, `sr-only`) says the slice the arrow keys reach, its name, tasks and share, and empties on blur
-  (2026-11-14); nothing visible changes. Slices run largest first and each takes one solid
-  colour by place: `SECTOR_HUES`, the charting skill's eight hues in light and dark, then
-  `SECTOR_SECOND_STEPS`, a second step of each hue (the landing lane's `SECOND_STEPS`), so the taxonomy's 16
-  capabilities (its largest ring axis) all differ; a longer axis would repeat them in order. The steps come in
-  `SECTOR_STEP_ORDER` (1, 3, 4, 5, 0, 2, 6, 7; 2026-11-15), the landing's `STEP_ORDER` too, which keeps neighbouring
-  slices, the last beside the first, ΔE 15 apart and 8 under simulated colour blindness, in both themes, on every ring
-  of 9 to 16 slices but 15; none of the 40,320 orders holds 15 as well.
-  The stripes from the ninth slice on, and the label outline that kept shares legible over
-  them, are gone (2026-11-14). The hues pass the palette checker only as neighbours in that order, so a
-  sector's colour follows its place, not the sector, and can differ between boards. The ring
+  (2026-11-14); nothing visible changes. Slices run largest first and take three neutral greys per theme by
+  place (`board-theme.RING_SHADES`, the landing ring's too), none a run group's colour, parted by a 2 px panel-colour border; a last slice that would meet the
+  first in one grey takes the second grey (with a No label slice after it they do not meet), and the slice hovered or picked takes the text colour (on the landing ring the hovered one, its pick staying an outline; 2026-12-22,
+  STA-1234; sixteen hues before, which the run group bars wore too). A sector's grey follows its place and says nothing about it. The ring
   keeps its own chart hub, so its hover highlights no run group elsewhere; `EChart` no longer
   takes `onHover`. Every sector name on the Sector tab (the term chips,
   the strong and weak list and the order table) shows the term's one-line registry definition on hover
@@ -3405,7 +3416,8 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   is the card's own state, so a lineup or pass-line change keeps it, and a pick a rebuild drops falls back to All. An axis
   with no scored term shows no chip, All included, and draws the ring alone. `board-sector-charts.overallScores` builds All's bars from each run group's
   `m.row("reward", id)`, the Outcome card's figure, through the same `ranked(..., { upright: fit })`; a bar's hover gives
-  its "Scored tasks" as the run group's task count out of the board's.
+  its "Scored tasks" as the run group's task count out of the board's. Both print their measure in
+  `board-model.barUnit`'s unit, so a sector's failure rate is the percent Failure signals prints (2026-12-22, STA-1234).
   `board-sector-charts.termScores` builds the bars: each run group's reward cell on the term (its `cells` row with that
   `term` and key `reward`) goes through
   `ranked(v, rows, "reward", { upright: fit })`, where `fit(n, chars)` is the card's `rowFit` for the
@@ -3418,19 +3430,20 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   whole name hanging under it, leaning to read up (`NAME_LEAN`, 20 degrees off vertical, so ECharts
   rotates it 70; never cut) on two lines with no swatch, the model over its muted harness and reasoning
   (`uprightMarkup`), a 0 to 1 axis with
-  dotted lines every 0.25 and no tick labels. Since 2026-12-22 (STA-1035) every upright chart on the board has the same
+  dotted lines every 0.25 and no tick labels for a rate or reward where higher is better; one where lower is better fits its own values from 0 (`ranked`,
+  2026-12-22, STA-1234). Since 2026-12-22 (STA-1035) every upright chart on the board has the same
   240 px plot (`PLOT_HEIGHT`, the public page's least plot) at every width, and the chart is that plus the 26 px the means
   use and the band the longest name needs: the 10 px margin, cos 20 degrees of its length and sin 20 degrees of its two 13 px
   lines (`nameDrop`). Until then the chart was 472 px tall and the plot took what the names left, 343 px beside a ring drawn
-  339 px across on RandomBench at 1440 px and 285 px across at 390 px. The ring is drawn across 88% of its box
-  (`RING_RADIUS`), so stacked in a row under about 273 px, on a page under about 340 px wide, it is still drawn under 240 px.
+  339 px across on RandomBench at 1440 px and 285 px across at 390 px. The ring is drawn across 45% to two thirds of its
+  height, so on a phone it is well under the 240 px plot (142 px across in a 316 px row).
   A leaning name reaches left of its bar by sin 20 degrees of its length, at about 7 px a character, and cos 20 degrees of
   one 13 px line, since the tick sits between its two lines (`nameReach`), so `rowFit`
   takes each name's length, left to right, and widens the bars by `lean`, what the first names reach past the plot's
   8 px side. The lean comes out of the bars' room in every layout, never the ring's: beside the ring that room is the row
   less the ring and the gap, and stacked or with no ring it is the whole row. `rowFit` takes the widest slot, from 64 px
-  down to 40, whose bars and lean fit that room, so the ring keeps its size however long a name is and the bars scroll
-  only at 40 px slots. The grid starts `lean` px in and drops `containLabel` for ECharts 6's
+  down to 38, whose bars and lean fit that room, less beside a ring what its names need (`spare`), so the ring keeps its height however long a name is and the bars scroll
+  only at 38 px slots. The grid starts `lean` px in and drops `containLabel` for ECharts 6's
   `outerBoundsMode: "auto"`, which keeps the names inside the canvas (so never under the ring or past the card) and
   shrinks only the plot's bottom for them. The bar and slot are `rowFit`'s, so `Built.w` is its `chart`, the run
   groups times the slot plus 16 plus `lean`; `EChart` draws a chart that names its

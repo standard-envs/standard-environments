@@ -2,7 +2,7 @@ import { useMemo, type ReactNode } from "react";
 import { displayModelName } from "@/lib/self-hosted";
 import { hasTask, taskGaps } from "./board-charts";
 import { bad, coversHalf, fmt, meta, say, setName, signed } from "./board-model";
-import { chip, NoValue, OutsideLineup, Swatch, Table, TD, TH } from "./board-ui";
+import { cellClass, chip, headClass, headText, NoValue, OutsideLineup, Swatch, Table, type Head } from "./board-ui";
 import type { View } from "./chart-primitives";
 import { taskNames, useCardChoice, useCardInput } from "./card-choices";
 
@@ -14,7 +14,7 @@ interface TaskRow { key: string; search: string; sort: Record<string, number | n
 
 /** A table of tasks that opens on its first rows, with a search over task names and a way to show every row. */
 function PagedTable({ v, noun, headers, rows, names, sorts, empty, matchesAll }: {
-  v: View; noun: string; headers: ReactNode[]; rows: TaskRow[];
+  v: View; noun: string; headers: Head[]; rows: TaskRow[];
   /** What the search can name, the board's tasks unless given; the search clears once one of them is gone. */
   names?: ReadonlySet<string>;
   /** The orders the reader may pick, the first being the opening one; each sorts descending, nulls last. */
@@ -51,9 +51,9 @@ function PagedTable({ v, noun, headers, rows, names, sorts, empty, matchesAll }:
       {!query && rows.length > FIRST ? <button type="button" className="text-accent underline" onClick={() => setAll(!all)}>{all ? `Show the first ${FIRST}` : `Show all ${rows.length}`}</button> : null}
     </div>
     {notice}
-    {rows.length ? <div className={`overflow-auto ${all ? "max-h-[36rem]" : ""}`}><table className="w-full text-sm">
-      <thead className="sticky top-0 bg-panel"><tr className="border-b border-border-soft">{headers.map((h, i) => <th key={i} className={i ? `${TH} text-right` : TH}>{h}</th>)}</tr></thead>
-      <tbody>{shown.map((r) => <tr key={r.key} className="border-b border-border-soft">{r.cells.map((c, i) => i ? <td key={i} className={TD}>{c}</td>
+    {rows.length ? <div className={`table-scroll overflow-auto ${all ? "max-h-[36rem]" : ""}`}><table className="w-full text-sm">
+      <thead className="sticky top-0 bg-panel"><tr className="border-b border-border-soft">{headers.map((h, i) => <th key={i} className={headClass(h, i)}>{headText(h)}</th>)}</tr></thead>
+      <tbody>{shown.map((r) => <tr key={r.key} className="border-b border-border-soft">{r.cells.map((c, i) => i ? <td key={i} className={cellClass(headers[i], i)}>{c}</td>
         : <td key={i} className="max-w-[22rem] truncate px-2 py-1.5 font-mono text-xs" title={r.search}>{c}</td>)}</tr>)}</tbody>
     </table></div> : null}
   </div>;
@@ -98,7 +98,7 @@ export function WeakTasks({ v }: { v: View }) {
   return <div className="space-y-2">
     <p className="text-sm">{say(v.m, `${scored.length} of ${stats.length} tasks discriminate, ${low} of them below 0.2${without}.`)}{" "}
       {signif === 0 && scored.length ? <span className="text-muted">{say(v.m, `None is significant: with ${groups} ${setName(v.m, "run groups")} a task's correlation with the rest needs to be very high to clear chance.`)}</span> : null}</p>
-    <PagedTable v={v} noun="tasks" headers={["Task", "Discrimination", "Field mean", "Flag", "Significant"]} rows={rows} empty="No task discriminates."
+    <PagedTable v={v} noun="tasks" headers={["Task", "Discrimination", "Field mean", { words: "Flag" }, { words: "Significant" }]} rows={rows} empty="No task discriminates."
       sorts={[["weak", "Weakest first"], ["mean", "Easiest first"]]} />
   </div>;
 }
@@ -130,7 +130,7 @@ export function ToolTable({ v, ids: lineup }: { v: View; ids: readonly string[] 
   if (!v.m.d.tool_names?.length) return <p className="text-sm text-muted">{say(v.m, "No trace was read for these run groups, or this board was built before tool names were stored.")}</p>;
   const noCalls = kind === "tool" ? "No tool calls recorded." : "No MCP server calls recorded.";
   const traced = ids.map((id) => all.find((r) => r.config === id)?.traced ?? 0);
-  const headers: ReactNode[] = [kind === "tool" ? "Tool" : "MCP server", ...(kind === "tool" ? ["Class"] : []),
+  const headers: Head[] = [kind === "tool" ? "Tool" : "MCP server", ...(kind === "tool" ? [{ words: "Class" }] : []),
     ...ids.map((id, i) => <Swatch key={id} v={v} id={id} title={`${traced[i]} read traces`} />)];
   return <div className="space-y-2">
     <div role="group" aria-label="Kind" className="flex gap-1 text-xs">{(["tool", "server"] as const).map((k) =>
@@ -139,7 +139,7 @@ export function ToolTable({ v, ids: lineup }: { v: View; ids: readonly string[] 
     <PagedTable key={kind} v={v} noun={kind === "tool" ? "tools" : "servers"} headers={headers} rows={rows} names={names}
       matchesAll={(q) => all.some((r) => r.kind === kind && v.m.order.includes(r.config) && r.name.toLowerCase().includes(q))}
       empty={ids.length ? noCalls : lineup.length ? "Traces were read for under half of these run groups' scored attempts." : "Add a run group to see its calls."}
-      sorts={[["peak", "Most calls per trial"], ["groups", "Most run groups"]]} />
+      sorts={[["peak", "Most calls per trial"], ["groups", say(v.m, "Most run groups")]]} />
     <NoValue v={v} ids={lineup.filter((id) => thin[id])} thin={thin} />
   </div>;
 }

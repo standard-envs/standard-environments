@@ -191,8 +191,8 @@ test("a reader on Capability whose part loses its capabilities is moved back to 
 
 test("the tile gives All's no-score notice the bars' room", async () => {
   const unscored = withBoard(/** No row has a mean score. */ () => ({ mean_score: null }));
-  // The ring keeps 28% of the 1254px row (351px) beside the notice, which takes the rest less the 40px gap.
-  for (const [stored, columns, ring] of [[unscored, "minmax(0, 1fr) 863px", "351px"]]) {
+  // The ring keeps 28% of the 1254px row (351px) tall beside the notice, its box 120px wider for its names; the notice takes the rest.
+  for (const [stored, columns, box] of [[unscored, "minmax(0, 1fr) 743px", "471px"]]) {
     const { root, view } = page();
     const row = () => section(root).querySelector(".analysisRow");
     view.setParts(stored, true);
@@ -201,7 +201,8 @@ test("the tile gives All's no-score notice the bars' room", async () => {
     view.setParts(structuredClone(stored), true);
     await settle();
     assert.equal(row().style.gridTemplateColumns, columns);
-    assert.equal(section(root).querySelector(".pieFrame").style.width, ring);
+    assert.equal(section(root).querySelector(".pieFrame").style.width, box);
+    assert.equal(section(root).querySelector(".pieFrame").style.height, "351px");
   }
 });
 
