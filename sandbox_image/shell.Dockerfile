@@ -7,7 +7,9 @@ ARG DEBIAN_FRONTEND=noninteractive
 ARG TARGETARCH=amd64
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends ca-certificates python3 \
+    && apt-get install -y --no-install-recommends \
+      ca-certificates=20261130ubuntu0.26.04.1 \
+      python3=3.14.3-0ubuntu2 \
     && rm -rf /var/lib/apt/lists/*
 
 COPY .nvmrc images/web/fetch_node.py images/web/node-releases.json /build/
@@ -27,24 +29,24 @@ ARG GH_SHA256=4c806978ffce1cec70853302a56d70ac6da4f19bae7adca4e1a8ab00633dd91d
 RUN set -eux; \
     apt-get update; \
     apt-get install -y --no-install-recommends \
-      build-essential \
-      ca-certificates \
-      curl \
-      git \
-      gnupg \
-      jq \
-      make \
-      openssh-client \
-      procps \
-      psmisc \
-      python3 \
-      python3-pip \
-      ripgrep \
-      rsync \
-      socat \
-      sudo \
-      tini \
-      unzip; \
+      build-essential=12.12ubuntu2.26.04.2 \
+      ca-certificates=20261130ubuntu0.26.04.1 \
+      curl=8.18.0-1ubuntu2.9 \
+      git=1:2.53.0-1ubuntu1.2 \
+      gnupg=2.4.8-4ubuntu3.2 \
+      jq=1.8.1-4ubuntu2.2 \
+      make=4.4.1-3 \
+      openssh-client=1:10.2p1-2ubuntu3.8 \
+      procps=2:4.0.4-9ubuntu1 \
+      psmisc=23.7-2ubuntu2 \
+      python3=3.14.3-0ubuntu2 \
+      python3-pip=25.1.1+dfsg-1ubuntu2 \
+      ripgrep=15.1.0-1ubuntu1 \
+      rsync=3.5.2+ds1-2ubuntu0.26.04.1 \
+      socat=1.8.1.1-1ubuntu0.1 \
+      sudo=1.9.17p2-1ubuntu3.3 \
+      tini=0.19.0-6 \
+      unzip=6.0-29ubuntu1; \
     mkdir -p /etc/apt/keyrings /opt/fetch; \
     curl -fsSL --retry 8 -o /opt/fetch/docker.gpg https://download.docker.com/linux/ubuntu/gpg; \
     echo "${DOCKER_GPG_SHA256}  /opt/fetch/docker.gpg" | sha256sum -c -; \

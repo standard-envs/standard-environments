@@ -118,7 +118,9 @@ def test_shell_dockerfile_sets_runtime_entrypoint_env_and_toolchain() -> None:
     assert "ARG GH_VERSION=" in text
     assert "ARG GH_SHA256=" in text
     for pkg in BASE_PACKAGES:
-        assert re.search(rf"\b{re.escape(pkg)}\b", text), f"missing package: {pkg}"
+        assert re.search(rf"\b{re.escape(pkg)}=[^\s\"\\]+", text), (
+            f"unpinned or missing package: {pkg}"
+        )
     for dropped in DROPPED_PACKAGES:
         assert dropped not in text, f"dropped package present: {dropped}"
 
