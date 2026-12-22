@@ -93,7 +93,7 @@ class QaEvidencePartMeta(QaModel):
 
 
 class QaEvidenceGroupMeta(QaModel):
-    """Metadata for one selectable comparison group, without reading executions."""
+    """Metadata for one selectable comparison group, without execution inventory."""
 
     id: str
     name: str

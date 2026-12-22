@@ -104,8 +104,10 @@ STA-1070 adds `GET /runs/imported/{task_id}` as a page read from
 owner’s imported attempts across versions without fetching the raw traces.
 
 STA-1132-A adds `GET /task-qa/benchmarks/{benchmark_id}/evidence-groups` for
-Stage 1 comparison group metadata without scanning executions. It stays
-`api-read` until the web picker migrates in a later PR.
+Stage 1 comparison group metadata. The inventory classifies it as `page-read`
+attributed to `src/data/task-qa-client.ts` because `qaRequest` uses the glued
+literal `/task-qa${path}`, which matches every operation under `/task-qa` even
+before the web picker calls this route directly.
 
 ## Drift
 

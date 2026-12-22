@@ -127,7 +127,7 @@ async def benchmark_evidence_groups(
     principal: ReadOnlyTaskQaUser,
     db: DbSession,
 ) -> dict[str, Any]:
-    """Read selectable comparison group metadata without scanning executions."""
+    """Read selectable comparison group metadata without execution inventory."""
     from ge_api.services.task_qa_choices import evidence_groups
 
     return await evidence_groups(db, principal, benchmark_id)

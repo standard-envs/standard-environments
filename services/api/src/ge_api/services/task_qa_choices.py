@@ -620,7 +620,7 @@ def _visible_family_aliases(
 async def _load_standard_catalog(
     db: AsyncSession, principal: Principal, benchmark: CustomBenchmark
 ) -> _StandardCatalog:
-    """Resolve Standard and Legacy group availability without reading executions."""
+    """Resolve Standard and Legacy group availability without scoring CTEs."""
     stored = await benchmark_owner(benchmark).definitions(db)
     groups = saved_groups(stored)
     visible_tasks = await visible_benchmark_group_tasks(db, benchmark, principal)
@@ -705,7 +705,7 @@ async def _load_standard_catalog(
 async def _load_model_catalog(
     db: AsyncSession, principal: Principal, benchmark: CustomBenchmark
 ) -> _ModelCatalog | None:
-    """Resolve saved Model groups metadata without reading executions."""
+    """Resolve saved Model groups metadata without running scoring CTEs."""
     owner = ModelGroupOwner(benchmark.benchmark_id, principal, benchmark)
     if await default_audience(db, {"custom": owner}) is None:
         return None
@@ -733,7 +733,7 @@ async def _load_model_catalog(
 async def evidence_groups(
     db: AsyncSession, principal: Principal, benchmark_id: UUID
 ) -> dict[str, Any]:
-    """Return Stage 1 comparison group metadata with zero execution reads."""
+    """Return Stage 1 comparison group metadata without execution inventory."""
     try:
         benchmark = await load_owned(db, principal, benchmark_id)
     except CustomBenchmarkNotFound as exc:

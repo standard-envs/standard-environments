@@ -216,7 +216,7 @@ async def test_evidence_groups_returns_404_when_benchmark_not_owned(
 async def test_evidence_groups_lists_all_standard_and_model_parts_without_executions(
     monkeypatch: pytest.MonkeyPatch,
 ):
-    """Stage 1 returns group catalog metadata without reading executions."""
+    """Stage 1 returns group catalog metadata without execution inventory or CTEs."""
     from unittest.mock import AsyncMock
 
     from ge_api.services import task_qa_choices
