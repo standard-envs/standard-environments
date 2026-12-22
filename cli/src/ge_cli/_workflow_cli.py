@@ -8,11 +8,14 @@ import re
 import shlex
 import site
 import sys
+import time
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
+from uuid import uuid4
 
+from ge_cli_core.antigravity_session import project_antigravity_session
 from ge_cli_core.claude_code_projection import (
     SessionPiece,
     TracingPeriods,
@@ -21,6 +24,7 @@ from ge_cli_core.claude_code_projection import (
 from ge_cli_core.codex_session import project_codex_session
 from ge_cli_core.harbor.safe_read import (
     ConfinedReadRefusedError,
+    open_confined_bytes,
     read_confined_text,
     resolve_chosen_root,
 )
@@ -82,6 +86,14 @@ class WorkflowCli:
     #: Returns the user's hook file and its new content, for `connect --cli`.
     add_hooks: Callable[[], tuple[Path, str]] | None = None
     approval: str = ""
+    note_wake: Callable[[Session, dict[str, Any]], None] | None = None
+    prepare_read: (
+        Callable[[Session, Session, Destination, bytes], bytes | None] | None
+    ) = None
+    record_off_hook: Callable[[Session, AcceptedHook], None] | None = None
+    project_stateful: (
+        Callable[[Session, bytes, dict[str, Any]], SessionPiece] | None
+    ) = None
 
 
 #: Our own package, without Python settings (`-E`) or the folder a hook runs in (`-P`):
@@ -405,4 +417,182 @@ CODEX = WorkflowCli(
     ),
 )
 
-WORKFLOW_CLIS: dict[str, WorkflowCli] = {row.name: row for row in (CLAUDE_CODE, CODEX)}
+ANTIGRAVITY_COMMAND = "se workflow hook antigravity"
+
+
+def _antigravity_accept_hook(event: dict[str, Any]) -> AcceptedHook | None:
+    """Use the hook's own transcript and the top-level conversation it names."""
+    kind, name, root_name = (
+        event.get(key)
+        for key in ("hookEventName", "conversationId", "rootConversationId")
+    )
+    raw = event.get("transcriptPath")
+    if not (
+        isinstance(kind, str)
+        and kind
+        and isinstance(name, str)
+        and name
+        and isinstance(root_name, str)
+        and root_name
+        and isinstance(raw, str)
+        and raw
+    ):
+        return None
+    if any(
+        Path(value).name != value or value in (".", "..") for value in (name, root_name)
+    ):
+        return None
+    chosen = (Path.home() / ".gemini" / "antigravity-cli").absolute()
+    root = resolve_chosen_root(chosen)
+    path = Path(raw)
+    relative = Path("brain") / name / ".system_generated/logs/transcript_full.jsonl"
+    if ".." in relative.parts or path not in (chosen / relative, root / relative):
+        return None
+    idle = kind == "Stop" and event.get("fullyIdle") is True
+    boundary = None
+    if idle:
+        try:
+            with open_confined_bytes(root / relative, root=root) as stream:
+                boundary = stream.seek(0, os.SEEK_END)
+        except (OSError, ConfinedReadRefusedError):
+            pass
+    return AcceptedHook(
+        root=root,
+        file=root / relative if name == root_name else root,
+        session_id=root_name,
+        wake={
+            "kind": "AntigravityActivity",
+            "resume": False,
+            "agent": name,
+            "files": {name: relative.as_posix()},
+            "idle": idle,
+            "idle_boundary": boundary,
+        },
+    )
+
+
+def _antigravity_read_group(
+    lead: Session, target: Destination, load_session: SessionLoader
+) -> list[tuple[Session, bytes]]:
+    """Read only conversation logs that an Antigravity hook explicitly named."""
+    del target
+    group: list[tuple[Session, bytes]] = []
+    for name, logs in lead.row.get("files", {}).items():
+        path = lead.root / logs[-1]
+        session = (
+            lead if name == lead.row["session"] else load_session(lead.root, path, name)
+        )
+        session.file = path
+        if session is not lead and not session.started:
+            session.row["parent_session"] = lead.row["session"]
+        try:
+            group.append((session, session.read()))
+        except (FileNotFoundError, ConfinedReadRefusedError, NotADirectoryError):
+            continue
+    return group
+
+
+def _antigravity_add_hooks() -> tuple[Path, str]:
+    """Append our named hook without replacing any existing user hooks."""
+    path = Path.home() / ".gemini/config/hooks.json"
+    try:
+        settings = json.loads(path.read_text())
+    except FileNotFoundError:
+        settings = {}
+    except ValueError as exc:
+        raise ValueError(f"{path} is not valid JSON") from exc
+    if not isinstance(settings, dict):
+        raise ValueError(f"{path} does not hold Antigravity hooks")
+    hook = settings.setdefault("standardenvs-workflow", {"enabled": True})
+    if not isinstance(hook, dict):
+        raise ValueError(f"{path} does not hold our Antigravity hook")
+    for event in ("PostInvocation", "PostToolUse", "Stop"):
+        entries = hook.setdefault(event, [])
+        if not isinstance(entries, list):
+            raise ValueError(f"{path} does not hold a list for {event}")
+        handler: dict[str, Any] = {"command": ANTIGRAVITY_COMMAND}
+        if event == "PostToolUse":
+            handler = {
+                "matcher": ".*",
+                "hooks": [{"type": "command", "command": ANTIGRAVITY_COMMAND}],
+            }
+        if handler not in entries:
+            entries.append(handler)
+    return path, json.dumps(settings, indent=2, ensure_ascii=False) + "\n"
+
+
+def _antigravity_note_wake(lead: Session, event: dict[str, Any]) -> None:
+    """Save the subject, generation and byte boundary of an idle Stop."""
+    subject, generation, boundary = (
+        event.get(key) for key in ("agent", "generation", "idle_boundary")
+    )
+    if (
+        event.get("idle")
+        and isinstance(subject, str)
+        and type(generation) is int
+        and type(boundary) is int
+    ):
+        stops = lead.row.setdefault("antigravity_idle", {}).setdefault(subject, [])
+        marker = {"generation": generation, "boundary": boundary}
+        if marker not in stops:
+            stops.append(marker)
+
+
+def _antigravity_record_off(lead: Session, accepted: AcceptedHook) -> None:
+    """Save only an idle wake while off, without reading or sending its text."""
+    from ge_cli import _workflow_state as state
+
+    if not accepted.wake.get("idle"):
+        return
+    folder = lead.path.with_suffix("")
+    path = folder / f"{time.time_ns()}-{uuid4()}.wake"
+    state.write_state(path, accepted.wake)
+
+
+def _antigravity_prepare_read(
+    lead: Session, session: Session, target: Destination, data: bytes
+) -> bytes:
+    """Move idle boundaries to the subject before its receipt can advance."""
+    del target
+    pending = lead.row.get("antigravity_idle", {})
+    markers = pending.get(session.row["session"], [])
+    if markers:
+        saved = session.row.get("antigravity_idle_stops", [])
+        session.save(
+            antigravity_idle_stops=saved
+            + [stop for stop in markers if stop not in saved]
+        )
+        pending.pop(session.row["session"])
+        lead.save(antigravity_idle=pending)
+    return data
+
+
+def _antigravity_project(
+    session: Session, data: bytes, options: dict[str, Any]
+) -> SessionPiece:
+    """Project using the last acknowledged privacy state and idle boundaries."""
+    return project_antigravity_session(
+        data,
+        privacy=session.row.get("antigravity_privacy"),
+        idle_stops=session.row.get("antigravity_idle_stops"),
+        start_offset=session.row["offset"],
+        **options,
+    )
+
+
+ANTIGRAVITY = WorkflowCli(
+    name="antigravity",
+    accept_hook=_antigravity_accept_hook,
+    read_group=_antigravity_read_group,
+    project_session=project_antigravity_session,
+    add_hooks=_antigravity_add_hooks,
+    approval="Trust the workspace in Antigravity to allow the workflow hooks to run.",
+    note_wake=_antigravity_note_wake,
+    prepare_read=_antigravity_prepare_read,
+    record_off_hook=_antigravity_record_off,
+    project_stateful=_antigravity_project,
+)
+
+WORKFLOW_CLIS: dict[str, WorkflowCli] = {
+    row.name: row for row in (CLAUDE_CODE, CODEX, ANTIGRAVITY)
+}

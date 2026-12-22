@@ -292,8 +292,9 @@ have a saved key for, the project sends sessions there unless you run
 
 `se workflow off` stops tracing for this project for your user. Work done
 while it is off is never sent.
-Connect again to resume. The uploader skips a turn that spans either switch,
-including its tool results. If an uploaded lead session ends while tracing
+Connect again to resume. The uploader excludes work recorded while tracing is off.
+Antigravity keeps steps already sent and drops the rest of a turn that spans a
+switch. If an uploaded lead session ends while tracing
 is off, its next hook after reconnect sends the end unless the session resumes.
 Without another hook, end the run on the run page. A wholly private session
 sends nothing.
@@ -373,3 +374,14 @@ credential shapes and your login and workflow keys are masked too. Exact masking
 values too short or repetitive to replace safely, and may miss a value that a tool has
 re-encoded, for example as base64. The worker reads only the session files Codex names,
 under `sessions` in that Codex folder.
+
+#### Antigravity
+
+Run `se workflow connect <workflow-id> --cli antigravity` to add workflow hooks to
+`~/.gemini/config/hooks.json`, keeping your existing hooks. Trust the project in
+Antigravity, then work in `agy`. The worker reads only the named transcript in the
+Antigravity folder. Tool results with no recorded call link appear separately, and
+subagents show under the session you started. Without a named run, `/clear` starts
+a new run; resume continues the existing session. A Stop does not end the run: use
+`se workflow done` or **End run** on the page. If work spans a tracing switch, sending waits until Antigravity reports that
+session idle; an idle stop while tracing is off also counts.

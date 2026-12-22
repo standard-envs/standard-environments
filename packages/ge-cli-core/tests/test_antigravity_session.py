@@ -1,0 +1,286 @@
+"""Made-up Antigravity logs project to independent ordered workflow steps."""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime
+from itertools import product
+from typing import Any
+
+import pytest
+
+from ge_cli_core.antigravity_session import project_antigravity_session
+from ge_cli_core.claude_code_projection import TracingPeriods
+
+
+def record(kind: str, text: str, **fields: Any) -> bytes:
+    """Encode one invented record in the captured transcript shape."""
+    return (
+        json.dumps(
+            {
+                "type": kind,
+                "content": text,
+                "created_at": "2026-12-22T10:00:00Z",
+                "status": "DONE",
+                "source": "fixture",
+                "step_index": 1,
+                **fields,
+            }
+        )
+        + "\n"
+    ).encode()
+
+
+def test_tools_and_results_remain_independent_complete_steps() -> None:
+    """An unlinked result must not be attached to either of two made-up calls."""
+    log = b"".join(
+        [
+            record("USER_INPUT", "question"),
+            record(
+                "PLANNER_RESPONSE",
+                "working",
+                model="made-up-model",
+                thinking="thinking",
+                input_tokens=12,
+                output_tokens=7,
+                cache_read_tokens=3,
+                tool_calls=[
+                    {"name": "read_file", "args": {"path": "a"}},
+                    {"name": "read_file", "args": {"path": "b"}},
+                ],
+            ),
+            record("GENERIC", "file contents", status="RUNNING"),
+            record("SYSTEM_MESSAGE", "background finished"),
+        ]
+    )
+    result = project_antigravity_session(log)
+    assert [step["message"] for step in result.steps] == [
+        "question",
+        "working",
+        "file contents",
+        "background finished",
+    ]
+    assert [step["source"] for step in result.steps] == [
+        "user",
+        "agent",
+        "system",
+        "system",
+    ]
+    assert len(result.steps[1]["tool_calls"]) == 2
+    assert "observation" not in result.steps[1]
+    assert result.steps[2]["extra"]["status"] == "RUNNING"
+    assert result.steps[1]["metrics"]["prompt_tokens"] == 12
+    assert result.steps[1]["metrics"]["completion_tokens"] == 7
+    assert result.total_tokens == 19
+    assert result.consumed == len(log)
+
+
+def test_partial_record_waits_for_its_rest_without_repeating_previous_step() -> None:
+    """A partial JSON line is not projected or counted in the saved cursor."""
+    first = record("USER_INPUT", "question")
+    second = record("PLANNER_RESPONSE", "answer")
+    part = project_antigravity_session(first + second[:-8])
+    assert [step["message"] for step in part.steps] == ["question"]
+    assert part.consumed == len(first)
+    rest = project_antigravity_session(second, next_step_id=part.next_step_id)
+    assert [(step["step_id"], step["message"]) for step in rest.steps] == [
+        (2, "answer")
+    ]
+    assert rest.total_tokens is None
+
+
+def expected_sequence(sequence: tuple[str, ...]) -> list[str] | None:
+    """Independently apply the stated on/off, idle and command rules."""
+    on, opened, held, command = True, False, False, False
+    output: list[str] = []
+    for index, event in enumerate(sequence):
+        if event == "off":
+            if not on:
+                return None
+            on = False
+            held |= opened
+        elif event == "on":
+            if on:
+                return None
+            on = True
+            held |= opened
+        elif event == "idle":
+            if command:
+                return None
+            opened, held = False, False
+        else:
+            if event == "start":
+                if command:
+                    return None
+                command = True
+            elif event == "result":
+                if not command:
+                    return None
+                command = False
+            if on and not held:
+                output.append(f"{event}-{index}")
+            opened = True
+    return output
+
+
+def replay_sequence(sequence: tuple[str, ...], cuts: int) -> list[str]:
+    """Replay the same records with persisted state at each selected wake."""
+    switches: list[float] = []
+    stops: list[dict[str, int]] = []
+    pending = b""
+    absolute = 0
+    privacy: dict[str, Any] | None = None
+    output: list[str] = []
+    next_step = 1
+    for index, event in enumerate(sequence):
+        instant = float(index + 1)
+        if event in ("on", "off"):
+            switches.append(instant)
+        elif event == "idle":
+            stops.append(
+                {"generation": len(switches), "boundary": absolute + len(pending)}
+            )
+        else:
+            kind = {
+                "prompt": "USER_INPUT",
+                "start": "PLANNER_RESPONSE",
+                "result": "GENERIC",
+                "answer": "PLANNER_RESPONSE",
+            }[event]
+            entry = {
+                "type": kind,
+                "content": f"{event}-{index}",
+                "created_at": datetime.fromtimestamp(instant, UTC).isoformat(),
+                "source": "fixture",
+                "status": "DONE",
+                "step_index": index,
+            }
+            if event == "start":
+                entry["tool_calls"] = [{"name": "command", "args": {}}]
+            pending += (json.dumps(entry) + "\n").encode()
+        if cuts & (1 << index) or index == len(sequence) - 1:
+            piece = project_antigravity_session(
+                pending,
+                next_step_id=next_step,
+                periods=TracingPeriods(tuple(switches)),
+                privacy=privacy,
+                idle_stops=stops,
+                start_offset=absolute,
+            )
+            output.extend(step["message"] for step in piece.steps)
+            privacy, stops = piece.privacy, piece.idle_stops
+            absolute += piece.consumed
+            pending = pending[piece.consumed :]
+            next_step = piece.next_step_id
+    return output
+
+
+def test_all_short_event_sequences_agree_across_wake_boundaries() -> None:
+    """Replay all valid sequences through length four with every wake cut."""
+    choices = ("prompt", "start", "result", "answer", "idle", "off", "on")
+    for length in range(1, 5):
+        for sequence in product(choices, repeat=length):
+            want = expected_sequence(sequence)
+            if want is None:
+                continue
+            for cuts in range(1 << (length - 1)):
+                assert replay_sequence(sequence, cuts) == want, (sequence, cuts)
+
+
+@pytest.mark.parametrize("first", ["prompt", "start", "answer", "idle", "off"])
+def test_five_event_reader_sequences_by_first_event(first: str) -> None:
+    """Replay all valid length-five sequences with each possible wake cut."""
+    choices = ("prompt", "start", "result", "answer", "idle", "off", "on")
+    for suffix in product(choices, repeat=4):
+        sequence = (first, *suffix)
+        want = expected_sequence(sequence)
+        if want is not None:
+            for cuts in range(16):
+                assert replay_sequence(sequence, cuts) == want, (sequence, cuts)
+
+
+@pytest.mark.parametrize("first", ["prompt", "start", "answer", "idle", "off"])
+def test_rule_all_valid_sequences_through_seven(first: str) -> None:
+    """Check the bare transition rule on every possible valid short history."""
+    from ge_cli_core import antigravity_session
+
+    advance = getattr(antigravity_session, "advance_privacy", None)
+    assert callable(advance)
+    checked = 0
+
+    def walk(
+        sequence: tuple[str, ...],
+        state: dict[str, Any],
+        on: bool,
+        opened: bool,
+        held: bool,
+        command: bool,
+        tainted: bool,
+        position: int,
+    ) -> None:
+        """Build only feasible next events and copy saved state at every cut."""
+        nonlocal checked
+        checked += 1
+        if len(sequence) == 7:
+            return
+        choices = ["prompt", "answer", "off" if on else "on"]
+        choices += ["result"] if command else ["start", "idle"]
+        if not sequence:
+            choices = [first]
+        for event in choices:
+            current = dict(state)
+            now_on, now_open, now_held, now_command, now_tainted = (
+                on,
+                opened,
+                held,
+                command,
+                tainted,
+            )
+            next_position = position
+            if event in ("off", "on"):
+                advance(current, "switch", position)
+                now_on = not on
+                now_held = held or opened
+                now_tainted = tainted or command
+            elif event == "idle":
+                advance(current, "idle", position)
+                now_open, now_held = False, False
+            else:
+                visible = advance(current, "record", position)
+                assert visible == (on and not held), (*sequence, event)
+                if event == "start":
+                    now_command, now_tainted = True, not on
+                elif event == "result":
+                    if tainted:
+                        assert not visible, (*sequence, event)
+                    now_command, now_tainted = False, False
+                now_open = True
+                next_position += 1
+            assert current["held"] == now_held, (*sequence, event)
+            assert (current["switches"] % 2 == 0) == now_on, (*sequence, event)
+            assert (next_position > current["idle_boundary"]) == now_open, (
+                *sequence,
+                event,
+            )
+            walk(
+                (*sequence, event),
+                current,
+                now_on,
+                now_open,
+                now_held,
+                now_command,
+                now_tainted,
+                next_position,
+            )
+
+    walk(
+        (),
+        {"idle_boundary": 0, "held": False, "switches": 0},
+        True,
+        False,
+        False,
+        False,
+        False,
+        0,
+    )
+    assert checked > 1

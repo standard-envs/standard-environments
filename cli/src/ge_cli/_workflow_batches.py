@@ -188,6 +188,12 @@ class Session:
             if length > len(data):
                 raise UploadFailed("transcript shortened during retry")
             target.check_periods()
+            if pending and target.cli.project_stateful is not None:
+                probe = target.cli.project_stateful(
+                    self, data, {"periods": target.periods}
+                )
+                if getattr(probe, "privacy", {}).get("held"):
+                    return
             periods = target.periods
             if pending:
                 periods = TracingPeriods(
@@ -198,8 +204,7 @@ class Session:
             named = pending.get("batches") if pending else batches
             # Only a CLI whose hooks name finished replies has a reader that takes them.
             extra: dict[str, Any] = {"batches": named} if named else {}
-            piece = target.cli.project_session(
-                data[:length],
+            options = dict(
                 next_step_id=row["base_step"] + 1,
                 subagent=bool(row.get("parent_session")),
                 final=pending["final"] if pending else final,
@@ -210,6 +215,10 @@ class Session:
                 carried=row.get("carried"),
                 **extra,
             )
+            if target.cli.project_stateful is not None:
+                piece = target.cli.project_stateful(self, data[:length], options)
+            else:
+                piece = target.cli.project_session(data[:length], **options)
             skip = row["last_step_id"] - row["base_step"]
             steps = piece.steps[skip:]
             # Usage with no step of its own still has to reach the server.
@@ -227,7 +236,7 @@ class Session:
                 )
                 and not pending
             ):
-                if skip == len(piece.steps) and piece.consumed:
+                if skip == len(piece.steps) and (piece.consumed or target.cli.project_stateful):
                     self._advance(piece)
                 return
 
@@ -338,10 +347,17 @@ class Session:
 
     def _advance(self, piece: SessionPiece) -> None:
         """Advance the byte cursor only when every step in its piece was accepted."""
+        privacy = getattr(piece, "privacy", None)
+        extra = (
+            {"antigravity_privacy": privacy, "antigravity_idle_stops": piece.idle_stops}
+            if privacy is not None
+            else {}
+        )
         self.save(
             offset=self.row["offset"] + piece.consumed,
             interval=piece.interval,
             carried=piece.carried,
             base_step=self.row["last_step_id"],
             base_tokens=self.row["base_tokens"] + (piece.total_tokens or 0),
+            **extra,
         )

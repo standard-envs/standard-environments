@@ -118,12 +118,13 @@ and trace-to-skill without slowing the single-process API.
    no line in that file marks a reply's last call. Claude Code ships first through its
    own small public marketplace repository (`standard-envs/live-traces`). Codex follows in
    STA-1145: `se workflow connect --cli codex` adds the hooks to the user's Codex
-   settings after their own, and the user approves them in Codex. Antigravity, Grok,
-   and Pi come later.
+   settings after their own, and the user approves them in Codex. Antigravity uses
+   its own named hooks and transcript reader; Grok and Pi are separate work.
    The client keeps per-project off periods in private user state. It excludes
-   lead and subagent messages written while off or spanning a switch, including
-   their tool results. It records the acknowledged byte offset and interval
-   together so reconnecting and retrying preserve those exclusions.
+   lead and subagent messages written while off, including their tool results.
+   Antigravity retains steps sent before a switch and drops the unsent remainder.
+   It records the acknowledged byte offset and interval together so reconnecting
+   and retrying preserve those exclusions.
 5. **Where a run starts and stops (decided for STA-1139, STA-1140, STA-1143).**
    - With `SE_WORKFLOW_RUN` set (and optional `SE_WORKFLOW_LANE` and `SE_WORKFLOW_SEAT`),
      every session sharing that lane and run name joins one run across seats, CLIs, and

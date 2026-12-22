@@ -1,0 +1,621 @@
+"""Antigravity workflow tracing with made-up hook events and transcript records."""
+
+from __future__ import annotations
+
+import json
+import time
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+
+from ge_cli import _push
+from ge_cli import _workflow_state as state
+from ge_cli._workflow_upload import upload
+
+WORKFLOW = "12345678-1234-4234-8234-123456789abc"
+SESSION = "made-up-session"
+
+
+def test_background_output_from_off_period_stays_private_after_worker_reload(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A late off-period result and a reply quoting it remain private until idle."""
+    project = tmp_path / "project"
+    (project / ".se").mkdir(parents=True)
+    (project / ".se" / "workflow.json").write_text(
+        json.dumps({"workflow_id": WORKFLOW})
+    )
+    monkeypatch.chdir(project)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("SE_CONFIG_HOME", str(tmp_path / "config"))
+    for name in (
+        "SE_WORKFLOW_ID",
+        "SE_WORKFLOW_RUN",
+        "SE_WORKFLOW_LANE",
+        "SE_WORKFLOW_SEAT",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    _push.save_login(_push.Login(url="https://example.test/api", key="login-key"))
+    key = state.key_path(WORKFLOW)
+    key.parent.mkdir(parents=True)
+    key.write_text("made-up-workflow-key")
+    state.write_state(state.marker(project), {"boundaries": [100.0, 200.0]})
+    monkeypatch.setattr(time, "sleep", lambda seconds: None)
+    batches: list[dict[str, Any]] = []
+
+    def accept(request: httpx.Request) -> httpx.Response:
+        """Return receipts for consecutively accepted made-up batches."""
+        body = json.loads(request.content)
+        batches.append(body)
+        count = sum(len(batch["steps"]) for batch in batches)
+        return httpx.Response(
+            200,
+            json={
+                "run_id": "run",
+                "session_id": "session",
+                "stored": True,
+                "last_batch": body["batch"],
+                "last_step_id": count,
+            },
+        )
+
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(accept))
+    )
+    path = (
+        tmp_path
+        / ".gemini/antigravity-cli/brain"
+        / SESSION
+        / ".system_generated/logs/transcript_full.jsonl"
+    )
+    path.parent.mkdir(parents=True)
+
+    def write(kind: str, text: str, timestamp: str, **fields: Any) -> None:
+        """Append one invented record in the captured Antigravity shape."""
+        with path.open("a") as stream:
+            stream.write(
+                json.dumps(
+                    {
+                        "type": kind,
+                        "content": text,
+                        "created_at": timestamp,
+                        "source": "fixture",
+                        "status": "DONE",
+                        "step_index": 1,
+                        **fields,
+                    }
+                )
+                + "\n"
+            )
+
+    def hook(kind: str, **fields: Any) -> None:
+        """Deliver a captured-shape event to the real workflow uploader."""
+        upload(
+            {
+                "hookEventName": kind,
+                "conversationId": SESSION,
+                "rootConversationId": SESSION,
+                "transcriptPath": str(path),
+                **fields,
+            },
+            cli="antigravity",
+        )
+
+    write("USER_INPUT", "private question", "1970-01-01T00:02:30+00:00")
+    write(
+        "PLANNER_RESPONSE",
+        "",
+        "1970-01-01T00:02:31+00:00",
+        tool_calls=[{"name": "run_command", "args": {"command": "private command"}}],
+    )
+    write("GENERIC", "running", "1970-01-01T00:02:32+00:00", status="RUNNING")
+    write("SYSTEM_MESSAGE", "private result", "1970-01-01T00:03:30+00:00")
+    write("PLANNER_RESPONSE", "private result quoted", "1970-01-01T00:03:31+00:00")
+    hook("PostInvocation")
+    hook("Stop", fullyIdle=False)
+    assert not any(batch["steps"] for batch in batches)
+    import importlib
+
+    from ge_cli import _workflow_upload
+
+    importlib.reload(_workflow_upload)
+    hook("Stop", fullyIdle=True)
+    write("USER_INPUT", "public question", "1970-01-01T00:03:40+00:00")
+    write("PLANNER_RESPONSE", "public answer", "1970-01-01T00:03:41+00:00")
+    hook("PostInvocation")
+    assert [step["message"] for batch in batches for step in batch["steps"]] == [
+        "public question",
+        "public answer",
+    ]
+    assert "private" not in json.dumps(batches)
+
+
+def test_connect_preserves_other_hooks_and_is_idempotent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Connecting twice keeps an existing user's named hook and its settings."""
+    from typer.testing import CliRunner
+
+    from ge_cli.main import app
+
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("SE_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.chdir(tmp_path)
+    path = tmp_path / ".gemini/config/hooks.json"
+    path.parent.mkdir(parents=True)
+    theirs = {"enabled": True, "Stop": [{"command": "existing"}]}
+    path.write_text(json.dumps({"my-hooks": theirs}))
+    result = CliRunner().invoke(
+        app,
+        ["workflow", "connect", WORKFLOW, "--cli", "antigravity"],
+        input="made-up-workflow-key\n",
+    )
+    assert result.exit_code == 0, result.output
+    saved = json.loads(path.read_text())
+    assert saved["my-hooks"] == theirs
+    assert len(saved) == 2
+    before = path.read_bytes()
+    again = CliRunner().invoke(
+        app,
+        ["workflow", "connect", WORKFLOW, "--cli", "antigravity"],
+        input="made-up-workflow-key\n",
+    )
+    assert again.exit_code == 0, again.output
+    assert path.read_bytes() == before
+
+
+class FixtureSession:
+    """A made-up transcript and an in-memory receipt server for workflow hooks."""
+
+    def __init__(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Connect a scratch project and isolate all settings under tmp_path."""
+        self.project = tmp_path / "project"
+        (self.project / ".se").mkdir(parents=True)
+        (self.project / ".se/workflow.json").write_text(
+            json.dumps({"workflow_id": WORKFLOW})
+        )
+        monkeypatch.chdir(self.project)
+        monkeypatch.setenv("HOME", str(tmp_path))
+        monkeypatch.setenv("SE_CONFIG_HOME", str(tmp_path / "config"))
+        for name in (
+            "SE_WORKFLOW_ID",
+            "SE_WORKFLOW_RUN",
+            "SE_WORKFLOW_LANE",
+            "SE_WORKFLOW_SEAT",
+        ):
+            monkeypatch.delenv(name, raising=False)
+        _push.save_login(_push.Login(url="https://example.test/api", key="login-key"))
+        key = state.key_path(WORKFLOW)
+        key.parent.mkdir(parents=True)
+        key.write_text("made-up-workflow-key")
+        monkeypatch.setattr(time, "sleep", lambda _: None)
+        self.batches: list[dict[str, Any]] = []
+
+        def accept(request: httpx.Request) -> httpx.Response:
+            """Accept batches with independently counted contiguous steps."""
+            body = json.loads(request.content)
+            self.batches.append(body)
+            return httpx.Response(
+                200,
+                json={
+                    "run_id": "run",
+                    "session_id": "session",
+                    "stored": True,
+                    "last_batch": body["batch"],
+                    "last_step_id": sum(
+                        len(batch["steps"])
+                        for batch in self.batches
+                        if batch["session"] == body["session"]
+                    ),
+                },
+            )
+
+        monkeypatch.setattr(
+            _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(accept))
+        )
+        self.path = (
+            tmp_path
+            / ".gemini/antigravity-cli/brain"
+            / SESSION
+            / ".system_generated/logs/transcript_full.jsonl"
+        )
+        self.path.parent.mkdir(parents=True)
+
+    def write(self, kind: str, text: str, second: int, **fields: Any) -> None:
+        """Append a captured-shape record at a pinned Unix time."""
+        from datetime import UTC, datetime
+
+        with self.path.open("a") as stream:
+            stream.write(
+                json.dumps(
+                    {
+                        "type": kind,
+                        "content": text,
+                        "created_at": datetime.fromtimestamp(second, UTC).isoformat(),
+                        "source": "fixture",
+                        "status": "DONE",
+                        "step_index": 1,
+                        **fields,
+                    }
+                )
+                + "\n"
+            )
+
+    def hook(self, kind: str, **fields: Any) -> None:
+        """Wake the real uploader with a captured-shape event."""
+        upload(
+            {
+                "hookEventName": kind,
+                "conversationId": SESSION,
+                "rootConversationId": SESSION,
+                "transcriptPath": str(self.path),
+                **fields,
+            },
+            cli="antigravity",
+        )
+
+    def switches(self, *boundaries: float) -> None:
+        """Set a pinned tracing history without waiting for wall time."""
+        state.write_state(state.marker(self.project), {"boundaries": list(boundaries)})
+
+    def messages(self) -> list[str]:
+        """Return the messages accepted by the local receipt server."""
+        return [step["message"] for batch in self.batches for step in batch["steps"]]
+
+
+@pytest.fixture
+def agy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FixtureSession:
+    """Provide a scratch Antigravity session using invented data."""
+    return FixtureSession(tmp_path, monkeypatch)
+
+
+def test_no_running_call_sends_first_prompt_after_reconnect(
+    agy: FixtureSession,
+) -> None:
+    """A completed text-only off turn does not wait for a later idle Stop."""
+    agy.switches(100.0)
+    agy.write("USER_INPUT", "private question", 150)
+    agy.write("PLANNER_RESPONSE", "private answer", 151)
+    agy.hook("Stop", fullyIdle=True)
+    assert not agy.batches
+    saved = "".join(path.read_text() for path in state.home().rglob("*.wake"))
+    assert "private question" not in saved
+    assert "private answer" not in saved
+    agy.switches(100.0, 200.0)
+    agy.write("USER_INPUT", "public question", 210)
+    agy.hook("PostInvocation")
+    assert agy.messages() == ["public question"]
+    agy.write("PLANNER_RESPONSE", "public answer", 211)
+    agy.hook("PostInvocation")
+    assert agy.messages() == ["public question", "public answer"]
+
+
+def test_sent_steps_remain_when_the_turn_crosses_a_switch(agy: FixtureSession) -> None:
+    """A switch keeps accepted on-period steps and hides the remaining crossing turn."""
+    agy.write("USER_INPUT", "on question", 90)
+    agy.write("PLANNER_RESPONSE", "on answer", 95)
+    agy.hook("PostInvocation")
+    assert agy.messages() == ["on question", "on answer"]
+    agy.switches(100.0, 200.0)
+    agy.write("GENERIC", "private running", 150, status="RUNNING")
+    agy.write("SYSTEM_MESSAGE", "private result", 210)
+    agy.write("PLANNER_RESPONSE", "private answer", 211)
+    agy.hook("PostInvocation")
+    assert agy.messages() == ["on question", "on answer"]
+    agy.hook("Stop", fullyIdle=True)
+    agy.write("USER_INPUT", "new question", 220)
+    agy.write("PLANNER_RESPONSE", "new answer", 221)
+    agy.hook("PostInvocation")
+    assert agy.messages() == ["on question", "on answer", "new question", "new answer"]
+
+
+def test_named_log_rejects_other_homes_and_symlinks(
+    agy: FixtureSession, tmp_path: Path
+) -> None:
+    """A hook cannot read another session or follow a link out of the CLI home."""
+    other = tmp_path / "other" / "transcript_full.jsonl"
+    other.parent.mkdir()
+    other.write_text(
+        json.dumps(
+            {
+                "type": "USER_INPUT",
+                "content": "other private",
+                "created_at": "1970-01-01T00:01:30Z",
+                "source": "fixture",
+                "status": "DONE",
+                "step_index": 1,
+            }
+        )
+        + "\n"
+    )
+    upload(
+        {
+            "hookEventName": "PostInvocation",
+            "conversationId": SESSION,
+            "rootConversationId": SESSION,
+            "transcriptPath": str(other),
+        },
+        cli="antigravity",
+    )
+    agy.path.symlink_to(other)
+    agy.hook("PostInvocation")
+    assert not agy.batches
+
+
+def test_an_old_idle_wake_cannot_release_a_later_off_period(
+    agy: FixtureSession,
+) -> None:
+    """An idle marker from before the switch cannot release a new quarantine."""
+    agy.write("USER_INPUT", "on question", 90)
+    agy.hook("Stop", fullyIdle=True)
+    assert agy.messages() == ["on question"]
+    agy.switches(100.0, 200.0)
+    agy.write("GENERIC", "private running", 150, status="RUNNING")
+    agy.write("SYSTEM_MESSAGE", "private result", 210)
+    agy.hook("PostInvocation")
+    assert agy.messages() == ["on question"]
+    agy.hook("Stop", fullyIdle=False)
+    assert agy.messages() == ["on question"]
+
+
+def test_idle_boundary_waits_for_a_partial_record(agy: FixtureSession) -> None:
+    """The suffix of an off-period record never escapes after an idle Stop."""
+    agy.switches(100.0, 200.0)
+    agy.write("GENERIC", "private running", 150, status="RUNNING")
+    with agy.path.open("ab") as stream:
+        stream.write(b'{"type":"SYSTEM_MESSAGE","content":"private')
+    agy.hook("Stop", fullyIdle=True)
+    assert not agy.messages()
+    with agy.path.open("ab") as stream:
+        stream.write(b' result","created_at":"1970-01-01T00:03:30Z"}\n')
+    agy.write("USER_INPUT", "public question", 220)
+    agy.hook("PostInvocation")
+    assert agy.messages() == ["public question"]
+    assert "private" not in json.dumps(agy.batches)
+
+
+def test_running_before_switch_stays_private_after_reconnect(
+    agy: FixtureSession,
+) -> None:
+    """An uncompleted on-period command can still run throughout an off interval."""
+    agy.write("USER_INPUT", "on question", 90)
+    agy.write("GENERIC", "on running", 95, status="RUNNING")
+    agy.hook("PostInvocation")
+    assert agy.messages() == ["on question", "on running"]
+    agy.switches(100.0, 200.0)
+    agy.write("USER_INPUT", "private question", 150)
+    agy.write("PLANNER_RESPONSE", "private answer", 151)
+    agy.write("USER_INPUT", "new question", 210)
+    agy.write("SYSTEM_MESSAGE", "private result", 211)
+    agy.hook("PostInvocation")
+    assert agy.messages() == ["on question", "on running"]
+    agy.hook("Stop", fullyIdle=True)
+    agy.write("USER_INPUT", "safe question", 220)
+    agy.hook("PostInvocation")
+    assert agy.messages() == ["on question", "on running", "safe question"]
+
+
+def test_child_idle_does_not_release_the_lead(agy: FixtureSession) -> None:
+    """Only the lead's idle event can release its private background result."""
+    agy.switches(100.0, 200.0)
+    agy.write("GENERIC", "private running", 150, status="RUNNING")
+    agy.write("SYSTEM_MESSAGE", "private result", 210)
+    agy.hook("PostInvocation")
+    child = (
+        agy.path.parents[3]
+        / "made-up-child/.system_generated/logs/transcript_full.jsonl"
+    )
+    child.parent.mkdir(parents=True)
+    child.write_text(
+        json.dumps(
+            {
+                "type": "USER_INPUT",
+                "content": "child private",
+                "created_at": "1970-01-01T00:02:30Z",
+                "source": "fixture",
+                "status": "DONE",
+                "step_index": 1,
+            }
+        )
+        + "\n"
+    )
+    upload(
+        {
+            "hookEventName": "Stop",
+            "conversationId": "made-up-child",
+            "rootConversationId": SESSION,
+            "transcriptPath": str(child),
+            "fullyIdle": True,
+        },
+        cli="antigravity",
+    )
+    agy.write("USER_INPUT", "later question", 220)
+    agy.hook("PostInvocation")
+    assert "private result" not in json.dumps(agy.batches)
+    assert "later question" not in agy.messages()
+    agy.hook("Stop", fullyIdle=True)
+    agy.write("USER_INPUT", "safe question", 230)
+    agy.hook("PostInvocation")
+    assert agy.messages() == ["safe question"]
+
+
+def test_lost_reply_is_replayed_without_repeating_steps(
+    agy: FixtureSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A stored batch with a lost answer is retried and advances only once."""
+    calls: list[dict[str, Any]] = []
+    accepted: dict[int, dict[str, Any]] = {}
+
+    def accept(request: httpx.Request) -> httpx.Response:
+        """Store the first batch but lose its reply, then return its receipt."""
+        body = json.loads(request.content)
+        calls.append(body)
+        batch = body["batch"]
+        if batch not in accepted:
+            accepted[batch] = body
+            if len(calls) == 1:
+                raise httpx.ReadError("lost response", request=request)
+        count = sum(len(item["steps"]) for item in accepted.values())
+        return httpx.Response(
+            200,
+            json={
+                "run_id": "run",
+                "session_id": "session",
+                "stored": False,
+                "last_batch": batch,
+                "last_step_id": count,
+            },
+        )
+
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(accept))
+    )
+    agy.write("USER_INPUT", "question", 90)
+    agy.write("PLANNER_RESPONSE", "answer", 95)
+    agy.hook("PostInvocation")
+    agy.hook("PostInvocation")
+    assert len(calls) == 2
+    assert calls[0] == calls[1]
+    assert [
+        step["message"] for body in accepted.values() for step in body["steps"]
+    ] == ["question", "answer"]
+
+
+def test_pending_receipt_survives_an_off_period(
+    agy: FixtureSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A lost on-period reply is reconciled after idle without exposing off text."""
+    calls: list[dict[str, Any]] = []
+    accepted: dict[int, dict[str, Any]] = {}
+
+    def accept(request: httpx.Request) -> httpx.Response:
+        """Store each new batch once, dropping the first response."""
+        body = json.loads(request.content)
+        calls.append(body)
+        batch = body["batch"]
+        fresh = batch not in accepted
+        accepted.setdefault(batch, body)
+        if len(calls) == 1:
+            raise httpx.ReadError("lost response", request=request)
+        return httpx.Response(
+            200,
+            json={
+                "run_id": "run",
+                "session_id": "session",
+                "stored": fresh,
+                "last_batch": batch,
+                "last_step_id": sum(len(item["steps"]) for item in accepted.values()),
+            },
+        )
+
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(accept))
+    )
+    agy.write("USER_INPUT", "on question", 90)
+    agy.hook("PostInvocation")
+    agy.switches(100.0, 200.0)
+    agy.write("GENERIC", "private running", 150, status="RUNNING")
+    agy.write("SYSTEM_MESSAGE", "private result", 210)
+    agy.hook("PostInvocation")
+    assert len(calls) == 1
+    agy.hook("Stop", fullyIdle=True)
+    agy.write("USER_INPUT", "safe question", 220)
+    agy.hook("PostInvocation")
+    assert [
+        step["message"] for body in accepted.values() for step in body["steps"]
+    ] == ["on question", "safe question"]
+    assert "private" not in json.dumps(calls)
+
+
+def test_completed_on_period_call_does_not_delay_next_prompt(
+    agy: FixtureSession,
+) -> None:
+    """An idle Stop closes earlier calls before a later text-only off interval."""
+    agy.write("USER_INPUT", "on question", 90)
+    agy.write(
+        "PLANNER_RESPONSE",
+        "checking",
+        91,
+        tool_calls=[{"name": "read_file", "args": {"path": "made-up"}}],
+    )
+    agy.write("GENERIC", "on result", 92)
+    agy.hook("Stop", fullyIdle=True)
+    assert agy.messages() == ["on question", "checking", "on result"]
+    agy.switches(100.0)
+    agy.write("USER_INPUT", "private question", 150)
+    agy.write("PLANNER_RESPONSE", "private answer", 151)
+    agy.hook("Stop", fullyIdle=True)
+    agy.switches(100.0, 200.0)
+    agy.write("USER_INPUT", "public question", 210)
+    agy.hook("PostInvocation")
+    assert agy.messages() == ["on question", "checking", "on result", "public question"]
+
+
+def test_call_after_idle_during_wake_window_remains_active(
+    agy: FixtureSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An idle Stop cannot clear a new call appended during its one-second window."""
+    agy.write("USER_INPUT", "first question", 90)
+    agy.write("PLANNER_RESPONSE", "first answer", 91)
+    appended = False
+
+    def append_next_turn(_: float) -> None:
+        """Write a new turn after the Stop was captured but before its read."""
+        nonlocal appended
+        if not appended:
+            appended = True
+            agy.write("USER_INPUT", "second question", 92)
+            agy.write("GENERIC", "second running", 93, status="RUNNING")
+
+    monkeypatch.setattr(time, "sleep", append_next_turn)
+    agy.hook("Stop", fullyIdle=True)
+    agy.switches(100.0, 200.0)
+    agy.write("USER_INPUT", "private question", 150)
+    agy.write("PLANNER_RESPONSE", "private answer", 151)
+    agy.write("USER_INPUT", "new question", 210)
+    agy.write("SYSTEM_MESSAGE", "private output", 211)
+    agy.hook("PostInvocation")
+    assert "private output" not in agy.messages()
+    assert "new question" not in agy.messages()
+
+
+def test_second_switch_does_not_release_earlier_unresolved_call(
+    agy: FixtureSession,
+) -> None:
+    """Another off/on cycle cannot discard an earlier unresolved command barrier."""
+    agy.switches(100.0, 200.0)
+    agy.write("GENERIC", "private running", 150, status="RUNNING")
+    agy.write("PLANNER_RESPONSE", "private quote", 210)
+    agy.hook("PostInvocation")
+    assert not agy.messages()
+    agy.switches(100.0, 200.0, 250.0, 300.0)
+    agy.write("USER_INPUT", "another private prompt", 260)
+    agy.write("PLANNER_RESPONSE", "another private answer", 261)
+    agy.write("USER_INPUT", "premature question", 310)
+    agy.write("SYSTEM_MESSAGE", "private result", 311)
+    agy.hook("PostInvocation")
+    assert not agy.messages()
+    agy.hook("Stop", fullyIdle=True)
+    agy.write("USER_INPUT", "safe question", 320)
+    agy.hook("PostInvocation")
+    assert agy.messages() == ["safe question"]
+
+
+def test_multiple_switches_before_first_wake_keep_earlier_running_call_private(
+    agy: FixtureSession,
+) -> None:
+    """An unread earlier off interval is considered alongside the latest one."""
+    agy.switches(100.0, 200.0, 250.0, 300.0)
+    agy.write("GENERIC", "private running", 150, status="RUNNING")
+    agy.write("USER_INPUT", "private next question", 260)
+    agy.write("PLANNER_RESPONSE", "private next answer", 261)
+    agy.write("USER_INPUT", "premature question", 310)
+    agy.write("SYSTEM_MESSAGE", "private result", 311)
+    agy.hook("PostInvocation")
+    assert not agy.messages()
+    agy.hook("Stop", fullyIdle=True)
+    agy.write("USER_INPUT", "safe question", 320)
+    agy.hook("PostInvocation")
+    assert agy.messages() == ["safe question"]

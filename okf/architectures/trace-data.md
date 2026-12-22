@@ -24,6 +24,7 @@ sources:
   - resource: "packages/ge-cli-core/src/ge_cli_core/trace_layout.py"
   - resource: "packages/ge-cli-core/src/ge_cli_core/claude_code_projection.py"
   - resource: "packages/ge-cli-core/src/ge_cli_core/codex_session.py"
+  - resource: "packages/ge-cli-core/src/ge_cli_core/antigravity_session.py"
   - resource: "services/api/src/ge_api/db/session.py"
   - resource: "services/api/src/ge_api/db/tables/traces.py"
   - resource: "services/api/src/ge_api/db/tables/uploads.py"
@@ -163,8 +164,8 @@ its original stdin and inherited environment, with `-PE` as above for every CLI,
 package reached only through `PYTHONPATH` sends nothing; that uploader owns
 session state and dispatches per-CLI hook validation, child discovery and
 session projection through `ge_cli._workflow_cli.WORKFLOW_CLIS` (the
-`claude-code` and `codex` rows). `se workflow hook <cli>` names the row and no
-name means `claude-code`; the fast entry does not import that registry.
+`claude-code`, `codex` and `antigravity` rows). `se workflow hook <cli>` names
+the row and no name means `claude-code`; the fast entry does not import that registry.
 
 For Claude Code, each worker records the hook event before trying the lead's
 waiter lock. One waiter can block on the send lock. It releases the waiter
@@ -223,6 +224,18 @@ stays open until someone ends it. The next hook whose caller can be read sends t
 what it missed.
 `status` and `done` run in the user's own terminal: of these, `status` reads
 only `SE_WORKFLOW_ID`, and `done` reads the ID, run and lane.
+
+For Antigravity, `connect --cli antigravity` adds a named handler in
+`~/.gemini/config/hooks.json`. PostInvocation, PostToolUse and Stop name one
+conversation's transcript under `~/.gemini/antigravity-cli/brain`; only named
+files are read and links below the chosen root are refused. Children use the
+root conversation as their displayed parent. The log has no reliable call ID
+on its GENERIC results, so results are independent steps. Stop flushes but
+does not end the run. Without a named run, a new conversation starts a new run.
+A switch while work is open holds that session until its own idle Stop, even
+when the Stop arrives while tracing is off. The worker saves the idle boundary,
+held state and switch count with the byte cursor, and saves off-period idle
+wakes without transcript text or a network request.
 
 The worker resolves the configured Claude home once and accepts paths under
 either spelling. It refuses links below that root. When an enabled hook
