@@ -29,13 +29,18 @@ PINS = {"work:1": TASK, "grade:1": VERIFIER}
 
 
 def _package(
-    root: Path, *, prebuilt_verifier: bool = False, allowlist: bool = False
+    root: Path,
+    *,
+    prebuilt_verifier: bool = False,
+    allowlist: bool = False,
+    dockerfile: str = "FROM work:1\n",
+    step: str | None = None,
 ) -> TeamExecutionDescriptor:
     """Stamp a launcher package and freeze its two seats against the stored archive."""
     for directory in ("environment", "tests", "team/launcher"):
-        (root / directory).mkdir(parents=True)
+        (root / directory).mkdir(parents=True, exist_ok=True)
     (root / "team/launcher/start.sh").write_text("exit 1\n")
-    (root / "environment/Dockerfile").write_text("FROM work:1\n")
+    (root / "environment/Dockerfile").write_text(dockerfile)
     (root / "instruction.md").write_text("Work together.\n")
     declaration = f"""
 [task]
@@ -67,6 +72,17 @@ environment_mode = "separate"
         declaration += '[verifier.environment]\ndocker_image = "grade:1"\n'
     else:
         (root / "tests/Dockerfile").write_text("FROM grade:1\n")
+    if step:
+        declaration += '[[steps]]\nname = "fallback"\n[[steps]]\nname = "review"\n'
+        if step == "recipe":
+            declaration = declaration.replace('docker_image = "local-task:1"\n', "")
+            folder = root / "steps/review/tests"
+            folder.mkdir(parents=True)
+            (folder / "Dockerfile").write_text("FROM another-grader:1\n")
+        else:
+            declaration += (
+                '[steps.verifier.environment]\ndocker_image = "another-grader:1"\n'
+            )
     stamped = package_version(
         declaration.encode(),
         ((entry.path, entry.digest) for entry in tree_entries(root) if entry.digest),
@@ -80,6 +96,55 @@ environment_mode = "separate"
         package_fingerprint=stamped.decode().strip().rsplit("=", 1)[1],
     )
     return contract.descriptor()
+
+
+@pytest.mark.parametrize("step", ["recipe", "prebuilt"])
+def test_separate_step_verifier_cannot_disappear(tmp_path: Path, step: str) -> None:
+    """A root fallback grader must not conceal a second step-specific grader."""
+    team = _package(tmp_path, step=step)
+    with pytest.raises(ImageSourceError, match="step verifier"):
+        source_approval.approved_team_images(tmp_path, team.task_digest, team, PINS)
+
+
+@pytest.mark.parametrize(
+    "dockerfile",
+    [
+        "FROM --platform=linux/arm64 work:1\n",
+        "ARG P=linux/arm64\nFROM --platform=$P work:1 AS Base\nFROM base\n",
+        "FROM --platform=$UNKNOWN work:1\n",
+        'FROM --platform="linux/arm64" work:1\n',
+    ],
+)
+def test_wrong_team_output_platform(tmp_path: Path, dockerfile: str) -> None:
+    """The output cannot override the requested architecture or leave it unknown."""
+    team = _package(tmp_path, dockerfile=dockerfile)
+    with pytest.raises(ImageSourceError, match="linux/amd64"):
+        source_approval.approved_team_images(tmp_path, team.task_digest, team, PINS)
+
+
+@pytest.mark.parametrize("platform", ["linux/amd64", "linux/arm64"])
+def test_team_platform_follows_compose_target(tmp_path: Path, platform: str) -> None:
+    """Check the output stage, leaving a foreign build tool stage alone."""
+    (tmp_path / "environment").mkdir()
+    (tmp_path / "environment/docker-compose.yaml").write_text(
+        "services:\n  main:\n    build:\n      context: .\n      target: output\n"
+    )
+    team = _package(
+        tmp_path,
+        dockerfile=(
+            "FROM --platform=linux/arm64 work:1 AS tools\n"
+            f"FROM --platform={platform} work:1 AS output\n"
+            "COPY --from=tools /data /data\nFROM --platform=$TARGETPLATFORM work:1\n"
+        ),
+    )
+    if platform == "linux/arm64":
+        with pytest.raises(ImageSourceError, match="linux/amd64"):
+            source_approval.approved_team_images(tmp_path, team.task_digest, team, PINS)
+    else:
+        selected = source_approval.approved_team_images(
+            tmp_path, team.task_digest, team, PINS
+        )
+        assert selected.task_images == {"work:1": TASK}
 
 
 def test_changed_archive_invalidates_identical_pins(tmp_path: Path) -> None:

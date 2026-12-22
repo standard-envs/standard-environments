@@ -126,3 +126,17 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched for approved_team_images, hosted_team_image, inspect_team_sources, team_bundle_images and ApprovedTeamImages. No matches. Did not verify the rest of this note."
+- note: "okf/adrs/adr-0080-hosted-team-harness-execution.md"
+  by: "codex/sta-1072d"
+  at: "2026-12-22T11:06:11.404872Z"
+  kind: reread
+  status: pass
+  method: "Checked the hosted image sections against approved_team_images, inspect_team_sources, TaskImageBuilder, hosted_team_image, run_phase and the stored API checks. Scope excludes the rest of the Batch note and live execution."
+  details: "Checked the selected FROM chain and the exclusion of separate step verifiers for hosted teams."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/sta-1072d"
+  at: "2026-12-22T11:06:11.404872Z"
+  kind: reread
+  status: pass
+  method: "Checked the hosted image sections against approved_team_images, inspect_team_sources, TaskImageBuilder, hosted_team_image, run_phase and the stored API checks. Scope excludes the rest of the Batch note and live execution."
+  details: "Checked the selected FROM chain and the exclusion of separate step verifiers for hosted teams."

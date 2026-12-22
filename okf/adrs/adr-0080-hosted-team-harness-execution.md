@@ -101,8 +101,11 @@ in `task.toml` against `package_fingerprint`. A different archive needs a
 new descriptor even when the Dockerfiles and image pins stay the same.
 
 Use the version's [source approvals](../architectures/source-image-approval.md)
-for both roles. The verifier must have its own recipe or image and cannot
-depend on the task image. Keep verifier-only dependencies out of the task
+for both roles. The selected Dockerfile stage and its base stages must
+support the hosted `linux/amd64` target. The verifier must have its own
+recipe or image and cannot depend on the task image. Hosted image
+preparation selects the `tests` role and rejects separate step verifiers.
+Keep verifier-only dependencies out of the task
 build policy. The [image preparation helper](../architectures/two-vm-gcp-batch.md#hosted-team-image-preparation)
 returns the local Docker image ID for the hub and members and keeps the
 verifier pins separate. Submission and execution remain disabled.

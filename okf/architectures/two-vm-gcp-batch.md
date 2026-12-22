@@ -1417,8 +1417,15 @@ source approvals. A selected mirror must keep the approved digest.
 The environment must have one main recipe at `environment/Dockerfile`,
 use `environment/` as its context and omit the platform or set it to
 `linux/amd64`. An image-only environment service would add an import
-build and is refused. The separate verifier needs a main recipe or image
-under the `tests` role. Its dependencies cannot include an environment recipe.
+build and is refused.
+
+Inspection starts at the Compose build target or the last Dockerfile stage
+and follows its `FROM` chain. Each explicit platform there must resolve to
+`linux/amd64`. A tool stage used solely by `COPY --from` may use another
+platform. The separate verifier needs a main recipe or image under the
+`tests` role. Its dependencies cannot include an environment recipe.
+Hosted preparation rejects separate step verifiers even when a fallback
+grader exists under `tests/`.
 
 The VM helper `hosted_team_image` requires the team descriptor and source
 build protocol 3. It materializes the manifest's archive and runs

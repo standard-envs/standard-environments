@@ -480,6 +480,26 @@ def dockerfile_stage_platforms(
     target_platform: str | None = None,
 ) -> list[tuple[int, str | None, str, str | None]]:
     """Return each FROM's index, alias, expanded source and optional platform."""
+    return [
+        (
+            index,
+            alias,
+            source,
+            raw if raw and _LITERAL_PLATFORM.fullmatch(raw) else None,
+        )
+        for index, alias, source, raw in _dockerfile_stages(
+            text, args, build_platform, target_platform
+        )
+    ]
+
+
+def _dockerfile_stages(
+    text: str,
+    args: Mapping[str, str] | None,
+    build_platform: str | None,
+    target_platform: str | None,
+) -> list[tuple[int, str | None, str, str | None]]:
+    """Keep an unresolved platform distinct from an omitted flag."""
     stages: list[tuple[int, str | None, str, str | None]] = []
     with image_work_budget() as budget:
         from_args = _FromArgs(args or {}, build_platform, target_platform)
@@ -494,13 +514,12 @@ def dockerfile_stage_platforms(
             if alias:
                 budget.candidate(alias)
             # The optional platform flag precedes the scanner's first capture.
-            raw = line[: match.start(1)].partition("=")[2].strip()
+            raw = line[: match.start(1)].partition("=")[2].strip() or None
             if raw:
                 budget.candidate(raw)
                 if "$" in raw:
                     raw = from_args.resolve(raw)
-            platform = raw if _LITERAL_PLATFORM.fullmatch(raw) else None
-            stages.append((len(stages), alias, source, platform))
+            stages.append((len(stages), alias, source, raw))
     return stages
 
 
@@ -962,6 +981,23 @@ def inspect_image_sources(root: TaskPath) -> ImageSources | None:
         raise ImageSourceError(f"invalid image source declaration: {exc}") from exc
 
 
+def _require_team_platform(recipe: ImageRecipe, platform: str) -> None:
+    """Check the selected output and its FROM ancestry, excluding COPY sources."""
+    stages = _dockerfile_stages(
+        recipe.dockerfile.read_text(encoding="utf-8"), recipe.args, platform, platform
+    )
+    names = {alias.lower(): i for i, alias, _, _ in stages if alias}
+    index = names[recipe.target.lower()] if recipe.target else len(stages) - 1
+    while True:
+        _, _, source, declared = stages[index]
+        if declared is not None and _platform_key(declared) != _platform_key(platform):
+            raise ImageSourceError(f"hosted team output must use {platform}")
+        parent = int(source) if source.isdigit() else names.get(source.lower())
+        if parent is None or parent >= index:
+            return
+        index = parent
+
+
 def inspect_team_sources(root: TaskPath) -> ImageSources:
     """Select the hosted contract's one environment recipe and independent verifier."""
     from ge_core.harbor.team_contract import TaskImageBuild
@@ -970,6 +1006,10 @@ def inspect_team_sources(root: TaskPath) -> ImageSources:
     sources = inspect_image_sources(root)
     if sources is None:
         raise ImageSourceError("hosted team requires on_demand image sources")
+    if step_verifier_roles(
+        tomllib.loads((root / "task.toml").read_text(encoding="utf-8"))
+    ):
+        raise ImageSourceError("hosted team does not support separate step verifiers")
     recipes = sources.ordered("environment")
     if (
         len(recipes) != 1
@@ -982,6 +1022,7 @@ def inspect_team_sources(root: TaskPath) -> ImageSources:
         raise ImageSourceError(
             "hosted team requires one linux/amd64 environment/Dockerfile"
         )
+    _require_team_platform(recipes[0], build.platform)
     verifier = sources.ordered("tests")
     if any(r.role != "tests" for r in verifier) or (
         not any(r.service == "main" for r in verifier)
