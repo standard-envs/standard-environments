@@ -84,6 +84,11 @@ class WorkflowCli:
     approval: str = ""
 
 
+#: Emptied for each hook, which Python reads as unset. With a value such as `.`, Python
+#: loads the project's own files before our code, outside the CLI's sandbox.
+_CLEARED = ("PYTHONPATH=", "PYTHONHOME=", "PYTHONPYCACHEPREFIX=")
+
+
 def hook_command(cli: str) -> str:
     """The command a CLI runs at each event: this installation's `se` by full path, as
     a project can put its own `se` on PATH and hooks run outside the CLI's sandbox."""
@@ -94,14 +99,16 @@ def hook_command(cli: str) -> str:
     places = [path.with_name("se") for path in (started, Path(sys.executable))]
     for se in places:
         if se.is_file():
-            return f"{shlex.quote(str(se))} workflow hook {cli}"
+            return " ".join((*_CLEARED, shlex.quote(str(se)), "workflow hook", cli))
     raise ValueError(f"no `se` found at {places[0]} or {places[1]}")
 
 
 def is_hook_command(command: Any, cli: str) -> bool:
     """Whether *command* is one `hook_command` wrote, from any installation."""
     try:
-        program, *arguments = shlex.split(command)
+        program, *arguments = [
+            word for word in shlex.split(command) if word not in _CLEARED
+        ]
     except (AttributeError, TypeError, ValueError):
         return False
     return Path(program).name == "se" and arguments == ["workflow", "hook", cli]
@@ -388,7 +395,8 @@ CODEX = WorkflowCli(
     read_group=_codex_read_group,
     project_session=project_codex_session,
     # Codex runs hooks in one background process shared by every terminal, with the
-    # variables of whichever terminal started it.
+    # variables of whichever terminal started it. Review #4352 (5018645374): its tools
+    # run there too, so a variable only another terminal has never reaches their output.
     terminal_settings=False,
     add_hooks=_codex_add_hooks,
     approval=(

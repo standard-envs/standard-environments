@@ -341,9 +341,11 @@ and, when it asks or under `/hooks`, trust the nine that end in `workflow hook c
 Approving during a session, or resuming an older one, sends that session from its start.
 Codex ties approval to a hook's place in the list, so approve again if you add or remove
 a hook above ours. The hooks name the full path of the `se` that ran `connect`, so a
-project cannot put its own `se` in its place. If you move to another `se` installation,
-connect again: that updates our hooks where they are, and Codex asks you to approve them
-again. Anyone who can write to a project can still change a `se` installed inside it.
+project cannot put its own `se` in its place. They ignore `PYTHONPATH`, `PYTHONHOME` and
+`PYTHONPYCACHEPREFIX`, which could make Python load the project's own files. If you move
+to another `se` installation, connect again: that updates our hooks where they are, and
+Codex asks you to approve them again. Anyone who can write to a project can still change
+a `se` installed inside it.
 
 The hooks run at session start, at each prompt, after each tool result and model reply,
 at each stop or interrupt, when a sub-agent starts or stops, and at session end.

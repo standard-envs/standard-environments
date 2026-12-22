@@ -120,9 +120,10 @@ Each hook names the full path of the `se` that ran `connect` (`hook_command`), b
 CLI looks a bare name up on PATH, outside its sandbox, and a project can put its own `se`
 there. It takes the `se` beside the program that was started, or else the one beside the
 interpreter: `pip install --user` keeps the two apart, and Python's folder can hold the
-`se` of another installation. With neither, `connect` says
-where it looked and changes nothing. Connecting again from another installation updates
-our own entry in its place.
+`se` of another installation. With neither, `connect` says where it looked and changes
+nothing. The command also empties `PYTHONPATH`, `PYTHONHOME` and `PYTHONPYCACHEPREFIX`, as
+a value inside the project has Python load the project's files before our code. Connecting
+again from another installation updates our own entry in its place.
 A nonempty `SE_WORKFLOW_ID` overrides
 the project file and must be a UUID.
 The project's file contains no key or server URL. A clone naming a workflow

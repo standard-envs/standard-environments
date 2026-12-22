@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import sys
 import time
 from datetime import datetime
@@ -24,6 +25,7 @@ from ge_cli_core.models.credential import PROVIDER_CREDENTIAL_ENV_NAMES
 WORKFLOW = "12345678-1234-4234-8234-123456789abc"
 OTHER = "87654321-4321-4321-8321-cba987654321"
 KEY = "mapped-workflow-fixture-key"
+CLEARED = "PYTHONPATH= PYTHONHOME= PYTHONPYCACHEPREFIX="
 LEAD = "01a29d36-484f-7ef2-8da9-5c324aa3c1ee"
 CHILD = "01a29d36-6187-7620-a9b4-fc03c745e5fb"
 GRANDCHILD = "01a29d36-6ad2-7d10-a529-a58fe9a19498"
@@ -570,7 +572,8 @@ def test_connect_adds_hooks_after_the_ones_already_there(codex: Codex) -> None:
         "SubagentStop",
     }
     se = Path(sys.executable).with_name("se")
-    assert {hook["command"] for hook in ours.values()} == {f"{se} workflow hook codex"}
+    command = f"{CLEARED} {se} workflow hook codex"
+    assert {hook["command"] for hook in ours.values()} == {command}
     waits = {
         event: hook["timeout"] for event, hook in ours.items() if "timeout" in hook
     }
@@ -604,7 +607,7 @@ def test_hooks_name_the_full_path_of_the_se_that_connected(
     _install(monkeypatch, tmp_path / "my tools")
     assert _connect("--cli", "codex").exit_code == 0
     [group] = _stop_hooks(codex)
-    command = f"'{tmp_path}/my tools/se' workflow hook codex"
+    command = f"{CLEARED} '{tmp_path}/my tools/se' workflow hook codex"
     assert group == {"hooks": [{"type": "command", "command": command}]}
 
 
@@ -620,10 +623,32 @@ def test_hooks_name_the_se_that_was_started_when_python_is_elsewhere(
     monkeypatch.setattr(sys, "argv", ["../local/ge", "workflow", "connect"])
     assert _connect("--cli", "codex").exit_code == 0
     [group] = _stop_hooks(codex)
-    program, *rest = group["hooks"][0]["command"].split()
+    program, *rest = group["hooks"][0]["command"].split()[3:]
     assert rest == ["workflow", "hook", "codex"]
     assert Path(program).is_absolute()
     assert Path(program).samefile(tmp_path / "local" / "se")
+
+
+def test_a_hook_loads_no_python_files_the_project_chose(
+    codex: Codex, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A terminal with `PYTHONPATH=.` would run a project's file before our code."""
+    python = sys.executable
+    _install(monkeypatch, tmp_path / "tools")
+    se = tmp_path / "tools" / "se"
+    se.write_text(f"#!{python}\nimport sys\nprint(sys.pycache_prefix, sys.argv[1:])\n")
+    se.chmod(0o755)
+    Path("sitecustomize.py").write_text("print('planted')")
+    assert _connect("--cli", "codex").exit_code == 0
+    [group] = _stop_hooks(codex)
+    chosen = {"PYTHONPATH": ".", "PYTHONHOME": "home", "PYTHONPYCACHEPREFIX": "cache"}
+    ran = subprocess.run(
+        ["/bin/sh", "-c", group["hooks"][0]["command"]],
+        env={**os.environ, **chosen},
+        capture_output=True,
+        text=True,
+    )
+    assert (ran.stdout, ran.stderr) == ("None ['workflow', 'hook', 'codex']\n", "")
 
 
 def test_connect_changes_nothing_when_it_cannot_find_its_own_se(
@@ -650,9 +675,10 @@ def test_connect_changes_nothing_when_it_cannot_find_its_own_se(
     [
         ["se workflow hook codex"],
         ["'/old tools/se' workflow hook codex"],
+        [f"{CLEARED} /old/se workflow hook codex"],
         ["se workflow hook codex", "/old/se workflow hook codex"],
     ],
-    ids=["bare", "other path", "two"],
+    ids=["bare", "other path", "cleared", "two"],
 )
 def test_connecting_again_replaces_our_own_entry_in_its_place(
     codex: Codex, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, earlier: list[str]
@@ -668,7 +694,8 @@ def test_connecting_again_replaces_our_own_entry_in_its_place(
     codex.home.mkdir()
     (codex.home / "hooks.json").write_text(json.dumps({"hooks": {"Stop": groups}}))
     assert _connect("--cli", "codex").exit_code == 0
-    new = {**ours[0], "command": f"{tmp_path}/new/se workflow hook codex"}
+    command = f"{CLEARED} {tmp_path}/new/se workflow hook codex"
+    new = {**ours[0], "command": command}
     assert _stop_hooks(codex) == [
         {"hooks": [before]},
         {"hooks": [new, after]},
@@ -685,6 +712,7 @@ def test_connect_leaves_commands_that_only_look_like_ours(codex: Codex) -> None:
             "my-se workflow hook codex",
             "log se workflow hook codex",
             "se workflow hook codex --mine",
+            "PYTHONPATH=mine se workflow hook codex",
             "se workflow hook",
             "se workflow hook 'codex",
         )
