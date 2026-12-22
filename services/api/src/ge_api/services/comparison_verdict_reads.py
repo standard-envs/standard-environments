@@ -25,6 +25,8 @@ _ORDER = {measure.key: index for index, measure in enumerate(VERDICT_MEASURES)}
 
 def _paired(row: ComparisonVerdict) -> dict[str, Any]:
     """A stored row's paired test, its raw p taken back from the gap and its spread."""
+    # Review finding (PR 4310, a stored `mde` is already widened) does not hold: rows
+    # hold `pair()`'s plain figures, and only the boards and `_read` call `match_holm`.
     p_t = None
     if row.delta is not None and row.mde is not None:
         sd = gap_error(row.mde, row.tasks) * math.sqrt(row.tasks)
