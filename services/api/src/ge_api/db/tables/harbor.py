@@ -168,6 +168,12 @@ class Trial(Base):
         # is stored verbatim because it is Harbor's field, in Harbor's shape.
         digest_check("task_digest"),
         digest_check("artifacts_digest"),
+        digest_check("grader_task_digest"),
+        sa.CheckConstraint(
+            "grade_status IS NULL OR grade_status IN "
+            "('complete', 'incomplete', 'withheld', 'errored')",
+            name="grade_status_known",
+        ),
         sa.Index("ix_trials_task_id_started_at", "task_id", "started_at"),
         sa.Index("ix_trials_agent_model", "agent_name", "model_name"),
         sa.Index(
@@ -242,6 +248,12 @@ class Trial(Base):
     #: hash, in `sha256:<hex>` form, and the value their own deprecation notice
     #: points at. This is what joins to `tasks.digest`.
     task_digest: Mapped[str | None] = mapped_column(sa.Text, index=True)
+    #: Grader rubric task digest when distinct from the executed `task_digest`.
+    grader_task_digest: Mapped[str | None] = mapped_column(sa.Text)
+    #: Explicit rubric revision identifier captured at grading ingest.
+    rubric_revision: Mapped[str | None] = mapped_column(sa.Text)
+    #: Structured grading completeness state; null on legacy rows.
+    grade_status: Mapped[str | None] = mapped_column(sa.Text)
     #: `TrialResult.source` -- the dataset a trial came from, and the key
     #: `JobStats` aggregates on. Promoted so "this suite's results" is a filter.
     dataset_source: Mapped[str | None] = mapped_column(sa.Text, index=True)
@@ -453,6 +465,73 @@ class TrialReward(Base):
     error: Mapped[str | None] = mapped_column(sa.Text)
     attempts: Mapped[int | None] = mapped_column(sa.Integer)
     kind: Mapped[str | None] = mapped_column(sa.Text)
+
+
+class TrialTeamMember(Base):
+    """Per-seat lifecycle, assignment evidence, usage, and trace ref for a trial."""
+
+    __tablename__ = "trial_team_members"
+    __table_args__ = (
+        digest_check("trace_digest"),
+        sa.CheckConstraint("length(btrim(seat_name)) > 0", name="seat_name_nonempty"),
+        sa.CheckConstraint(
+            "lifecycle_status IN ('completed', 'unassigned', 'startup_failed', "
+            "'errored', 'timed_out', 'unknown')",
+            name="lifecycle_status_known",
+        ),
+        sa.CheckConstraint(
+            "assignment_count IS NULL OR assignment_count >= 0",
+            name="assignment_count_nonnegative",
+        ),
+        sa.CheckConstraint(
+            "n_steps IS NULL OR n_steps >= 0", name="n_steps_nonnegative"
+        ),
+        sa.CheckConstraint(
+            "n_input_tokens IS NULL OR n_input_tokens >= 0",
+            name="n_input_tokens_nonnegative",
+        ),
+        sa.CheckConstraint(
+            "n_cache_tokens IS NULL OR n_cache_tokens >= 0",
+            name="n_cache_tokens_nonnegative",
+        ),
+        sa.CheckConstraint(
+            "n_output_tokens IS NULL OR n_output_tokens >= 0",
+            name="n_output_tokens_nonnegative",
+        ),
+        sa.CheckConstraint(
+            "cost_usd IS NULL OR cost_usd >= 0", name="cost_usd_nonnegative"
+        ),
+        sa.CheckConstraint(
+            "unpriced_requests IS NULL OR unpriced_requests >= 0",
+            name="unpriced_requests_nonnegative",
+        ),
+    )
+
+    trial_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("trials.trial_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    seat_name: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    role: Mapped[str | None] = mapped_column(sa.Text)
+    planned_cli: Mapped[str | None] = mapped_column(sa.Text)
+    planned_model: Mapped[str | None] = mapped_column(sa.Text)
+    planned_reasoning: Mapped[str | None] = mapped_column(sa.Text)
+    observed_cli: Mapped[str | None] = mapped_column(sa.Text)
+    observed_model: Mapped[str | None] = mapped_column(sa.Text)
+    observed_version: Mapped[str | None] = mapped_column(sa.Text)
+    lifecycle_status: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    assigned: Mapped[bool | None] = mapped_column(sa.Boolean)
+    assignment_count: Mapped[int | None] = mapped_column(sa.Integer)
+    startup_error: Mapped[str | None] = mapped_column(sa.Text)
+    trajectory_path: Mapped[str | None] = mapped_column(sa.Text)
+    n_steps: Mapped[int | None] = mapped_column(sa.Integer)
+    n_input_tokens: Mapped[int | None] = mapped_column(sa.BigInteger)
+    n_cache_tokens: Mapped[int | None] = mapped_column(sa.BigInteger)
+    n_output_tokens: Mapped[int | None] = mapped_column(sa.BigInteger)
+    cost_usd: Mapped[float | None] = mapped_column(sa.Float)
+    unpriced_requests: Mapped[int | None] = mapped_column(sa.Integer)
+    trace_digest: Mapped[str | None] = mapped_column(sa.Text)
 
 
 #: A dataset's name, organization and description in the pinned Python 3.13 lowercase

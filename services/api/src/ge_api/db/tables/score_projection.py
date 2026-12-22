@@ -9,7 +9,7 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
-from ge_api.db.base import Base, created_at
+from ge_api.db.base import Base, created_at, digest_check
 
 
 class TrialOutcome(Base):
@@ -127,7 +127,10 @@ class TrialGrade(Base):
     ones included; `counted` marks the grade the run is scored by."""
 
     __tablename__ = "trial_grades"
-    __table_args__ = (sa.Index("ix_trial_grades_run", "run_trial_id"),)
+    __table_args__ = (
+        sa.Index("ix_trial_grades_run", "run_trial_id"),
+        digest_check("grader_task_digest"),
+    )
     grade_trial_id: Mapped[UUID] = mapped_column(
         sa.ForeignKey("trials.trial_id", ondelete="CASCADE"), primary_key=True
     )
@@ -137,6 +140,9 @@ class TrialGrade(Base):
     status: Mapped[str] = mapped_column(sa.Text)
     submitted_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True))
     counted: Mapped[bool] = mapped_column(sa.Boolean)
+    #: Grader rubric digest and revision so regrades keep both revisions distinct.
+    grader_task_digest: Mapped[str | None] = mapped_column(sa.Text)
+    rubric_revision: Mapped[str | None] = mapped_column(sa.Text)
 
 
 class JobOutcome(Base):

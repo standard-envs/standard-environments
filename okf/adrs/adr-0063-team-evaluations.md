@@ -5,9 +5,13 @@ description: "A workflow declares its roster. An experiment varies the runtime o
 resource: "packages/ge-cli-core/src/ge_cli_core/team.py"
 tags: [adr, harbor, evaluations, teams]
 status: stable
-timestamp: "2026-12-17"
+timestamp: "2026-12-22"
 sources:
   - "packages/ge-cli-core/src/ge_cli_core/team.py"
+  - "services/api/src/ge_api/db/tables/run_groups.py"
+  - "services/api/src/ge_api/db/tables/jobs.py"
+  - "services/api/src/ge_api/db/tables/harbor.py"
+  - "services/api/src/ge_api/db/tables/score_projection.py"
   - "services/api/src/ge_api/services/bundles.py"
   - "services/api/src/ge_api/routers/team_plans.py"
   - "web/src/components/team-planner.tsx"
@@ -80,6 +84,12 @@ and reasoning arguments it consumes, including reasoning inside a model name.
 An implicit command takes a model. Preserve original fields on unchanged seats. It counts explicit choices outside the grid once. Count from changed seats and
 linked group membership. Build full rosters only when streaming CLI targets.
 `--summary` returns these counts directly. Full output streams each distinct target. Import, stored version identity, seat playback
-and grade display can be checked independently of a hosted run. The private runtime
+and grade display can be checked independently of a hosted run. The normalized
+persistence schema (`run_group_team_target_seats`, `job_team_lineups`,
+`job_team_seats`, `job_seat_credentials`, `trial_team_members`, and nullable
+`lineup_digest`/`lineup_label`/`grader_task_digest`/`rubric_revision`/`grade_status`
+columns on `run_group_targets`, `trials`, and `trial_grades`) is shipped in place
+while keeping `run_groups.planned_trials_exact`, `job_credentials`, and Zero
+publications untouched. Hosted ingest/projection wiring, private runtime
 distribution, provider routing, Batch launch, experiment scheduling and comparison
 UI are separate acceptance steps on STA-1070. A preview does not allocate compute.
