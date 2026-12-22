@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from types import SimpleNamespace
+from typing import cast
 from uuid import uuid4
 
 from pydantic import SecretStr
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables.repo_sources import RepoSource
 from ge_api.services.repo_sources import (
@@ -19,6 +20,7 @@ from ge_api.settings import ApiSettings
 from ge_cli_core.repo_manifest import DEFAULT_MANIFEST_PATH
 from ge_core.github_app import (
     Connection,
+    GithubApp,
     GithubFileMissing,
     Installation,
     Repository,
@@ -57,7 +59,7 @@ def test_a_manifest_path_an_import_cannot_name_is_skipped() -> None:
 
 def test_a_re_add_that_moves_the_manifest_path_clears_the_old_snapshot() -> None:
     """The previous path's sets must not stay stored as a clean snapshot."""
-    row = SimpleNamespace(
+    row = RepoSource(
         manifest_path="new/se.toml",
         default_branch="main",
         snapshot={"status": "found", "sets": []},
@@ -72,7 +74,7 @@ def test_a_re_add_that_moves_the_manifest_path_clears_the_old_snapshot() -> None
 
 def test_a_re_add_with_the_same_manifest_path_keeps_the_snapshot() -> None:
     """Nothing changed, so the stored snapshot stays valid."""
-    row = SimpleNamespace(
+    row = RepoSource(
         manifest_path="se.toml",
         default_branch="main",
         snapshot={"status": "found", "sets": []},
@@ -87,7 +89,7 @@ def test_a_re_add_with_the_same_manifest_path_keeps_the_snapshot() -> None:
 
 def test_a_re_add_that_moves_the_default_branch_clears_the_old_snapshot() -> None:
     """A branch move is a new set of sets even when the path is unchanged."""
-    row = SimpleNamespace(
+    row = RepoSource(
         manifest_path="se.toml",
         default_branch="next",
         snapshot={"status": "found", "sets": []},
@@ -129,7 +131,7 @@ def test_a_complete_app_config_unwraps_the_made_up_key() -> None:
     assert config.private_key == pem
 
 
-class _Git:
+class _Git(GithubApp):
     """The commit, tree, and manifest bytes an eval-set read asks for."""
 
     def __init__(
@@ -153,21 +155,21 @@ class _Git:
             raise GithubFileMissing("no such ref")
         return COMMIT
 
-    async def tree(self, token: str, full_name: str, commit: str) -> list[TreeEntry]:
+    async def tree(self, token: str, full_name: str, tree_ish: str) -> list[TreeEntry]:
         """The tree, or a truncated listing."""
-        del token, full_name, commit
+        del token, full_name, tree_ish
         if self.truncated:
             raise ValueError("truncated")
         return self.entries
 
     async def read_file(
-        self, token: str, full_name: str, name: str, commit: str, limit: int
+        self, token: str, full_name: str, path: str, ref: str, max_bytes: int
     ) -> bytes:
         """One file, or a missing path."""
-        del token, full_name, commit, limit
-        if name not in self.files:
-            raise GithubFileMissing(name)
-        return self.files[name]
+        del token, full_name, ref, max_bytes
+        if path not in self.files:
+            raise GithubFileMissing(path)
+        return self.files[path]
 
 
 def _source(path: str = DEFAULT_MANIFEST_PATH) -> RepoSource:
@@ -270,9 +272,9 @@ async def test_added_repos_are_the_ones_the_previous_grant_did_not_list() -> Non
 
     added = (
         await connect_github(
-            _Grants([(7, [11])]),
+            cast(AsyncSession, _Grants([(7, [11])])),
             Principal(user_id="owner", role=Role.CONTRIBUTOR),
-            _GitHub(),
+            cast(GithubApp, _GitHub()),
             code="made-up-code",
         )
     ).added
@@ -280,3 +282,30 @@ async def test_added_repos_are_the_ones_the_previous_grant_did_not_list() -> Non
     # Review note (github-actions, PR 3453): the grant delete and upsert are SQL.
     # This epic does not assert those statements. This test owns `added`, the
     # repo ids the previous grant did not list.
+
+
+async def test_metadata_reason_survives_a_missing_older_name() -> None:
+    """An explicit path reports which metadata it skipped."""
+    for raw, reason in (
+        (b"[sandbox]", "sandbox manifest only, not an eval set"),
+        (b"schema=2\n[team]", "schema 2 describes a team plugin"),
+    ):
+        path = "custom/se.toml"
+        github = _Git(files={path: raw})
+        (report,) = await eval_sets(_source(path), github, "token", "main")
+        assert (report.status, report.path, report.reason) == ("missing", path, reason)
+
+
+async def test_sandbox_does_not_mask_an_eval_or_break_the_default_set() -> None:
+    """Filter metadata during full and snapshot reads, retaining older eval files."""
+    files = {"se.toml": b"[sandbox]"}
+    for keep in (True, False):
+        github = _Git(tree=[_blob(p) for p in files], files=files)
+        (report,) = await eval_sets(
+            _source(), github, "token", "main", keep_manifests=keep
+        )
+        assert (report.status, report.tasks_root()) == ("missing", "evals")
+    files.update({"ge.toml": MANIFEST, "other/se.toml": b"[sandbox]"})
+    github = _Git(tree=[_blob(p) for p in files], files=files)
+    (report,) = await eval_sets(_source(), github, "token", "main")
+    assert (report.status, report.path) == ("found", "se.toml")

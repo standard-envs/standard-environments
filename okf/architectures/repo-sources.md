@@ -28,6 +28,10 @@ depends_on: []
 covers:
   - "packages/ge-core/src/ge_core/github_app.py"
   - "packages/ge-cli-core/src/ge_cli_core/repo_manifest.py"
+  - "packages/ge-cli-core/src/ge_cli_core/sandbox_manifest.py"
+  - "packages/ge-cli-core/tests/test_sandbox_manifest.py"
+  - "cli/src/ge_cli/_sandbox.py"
+  - "cli/tests/test_sandbox.py"
   - "packages/ge-core/tests/test_github_app.py"
   - "packages/ge-core/tests/test_repo_manifest.py"
   - "services/api/src/ge_api/db/tables/repo_sources.py"
@@ -102,7 +106,7 @@ The callback page posts `code` and `state` to `POST /repo-sources/github/connect
 
 ## Tokens and the manifest
 
-`GithubApp.installation_token` signs the App JWT (RS256, issued a minute back, valid ten) and mints a token scoped to one repository with `contents: read` and `metadata: read` (`github_app.py`, `installation_token`). Nothing caches it; each use mints its own. A 404 there means the App was uninstalled, and the source's manifest reads as `disconnected`. `GET /repo-sources/{id}/manifest?ref=` resolves the ref (the default branch when absent) to a commit and reads every eval set there, each manifest capped at 64 KiB (`eval_sets`). Each `se.toml` is an eval set, imported and kept by a benchmark of its own (`repo-imports.md`). A source left at the default `se.toml` reads every `se.toml` or `ge.toml` in that commit's tree (`_manifests_listed`); a folder holding both is one set, read from `se.toml` whose path an import can name (relative, no `..`, at most 255 characters, `nameable_manifest_path`), such as one per plugin in a monorepo (one recursive tree read; a truncated tree reads only the root's); a repository with none has one set, `evals`, under the key `se.toml`. A path the owner set is the source's only set, so the tree's other files are not read. The answer's `sets` lists each set's path and its own status, `found` with the parsed manifest, `missing` or `invalid` with the reason, so one invalid file spoils no other set; the top-level `status`, `reason`, `manifest` and `path` describe the one set when there is one; with several, `status` is `found` when any set is, else the first set's status with its reason, and `manifest` and `path` stay null. A read of the default branch (no `ref`) also names the set of imports and links made before eval sets (`resolve_legacy`, `repo-imports.md`); a read of another ref names none, since its sets may sit elsewhere. Imports and links pick their set from this list (`[generate] output` is then that manifest's folder, relative to the repository root), and the Prompts tab reads its import's set with `manifest_at`. Every read first reads the repository by id and checks the owner's access (below). Only then does it store a moved name or default branch, so a user without access learns nothing new about the repository. A ref with no commit (GitHub 422, or 409 for an empty repository) reads as `missing`. The answer also carries the source's name and branch as now stored, and the page reloads its list when they moved. It answers `found` with the parsed manifest, `missing`, `invalid` with the reason, `disconnected` (App removed, or the repository left the installation), or `no-access`. Any other GitHub error or timeout on these routes is a 502 naming GitHub's status.
+`GithubApp.installation_token` signs the App JWT (RS256, issued a minute back, valid ten) and mints a token scoped to one repository with `contents: read` and `metadata: read` (`github_app.py`, `installation_token`). Nothing caches it; each use mints its own. A 404 there means the App was uninstalled, and the source's manifest reads as `disconnected`. `GET /repo-sources/{id}/manifest?ref=` resolves the ref (the default branch when absent) to a commit and reads every eval set there, each manifest capped at 64 KiB (`eval_sets`). Each evaluation manifest in `se.toml` defines an eval set, imported and kept by a benchmark of its own (`repo-imports.md`). A source left at the default `se.toml` reads every `se.toml` or `ge.toml` in that commit's tree (`_manifests_listed`); a folder holding both is one set, read from `se.toml` whose path an import can name (relative, no `..`, at most 255 characters, `nameable_manifest_path`), such as one per plugin in a monorepo (one recursive tree read; a truncated tree reads only the root's); a repository with none has one set, `evals`, under the key `se.toml`. A path the owner set is the source's only set, so the tree's other files are not read. The answer's `sets` lists each set's path and its own status, `found` with the parsed manifest, `missing` or `invalid` with the reason, so one invalid file spoils no other set; the top-level `status`, `reason`, `manifest` and `path` describe the one set when there is one; with several, `status` is `found` when any set is, else the first set's status with its reason, and `manifest` and `path` stay null. A read of the default branch (no `ref`) also names the set of imports and links made before eval sets (`resolve_legacy`, `repo-imports.md`); a read of another ref names none, since its sets may sit elsewhere. Imports and links pick their set from this list (`[generate] output` is then that manifest's folder, relative to the repository root), and the Prompts tab reads its import's set with `manifest_at`. Every read first reads the repository by id and checks the owner's access (below). Only then does it store a moved name or default branch, so a user without access learns nothing new about the repository. A ref with no commit (GitHub 422, or 409 for an empty repository) reads as `missing`. The answer also carries the source's name and branch as now stored, and the page reloads its list when they moved. It answers `found` with the parsed manifest, `missing`, `invalid` with the reason, `disconnected` (App removed, or the repository left the installation), or `no-access`. Any other GitHub error or timeout on these routes is a 502 naming GitHub's status.
 
 `authorize_source_write` returns a second token, which can push a branch and open a pull
 request in that one repository as the App (`GithubApp.write_token`: `contents: write`,
@@ -115,13 +119,32 @@ approves them. Every read keeps the read token, and nothing calls this one yet
 ([ADR-0085](../adrs/adr-0085-app-write-token.md)).
 
 During set discovery, only integer schema 2 manifests containing a `[team]` table describe
-plugin workflows. Both Import and CLI push skip those files and try the
+plugin workflows. A `[sandbox]` table without `[tasks]`, `[generate]` or
+`[pipeline]` also puts a file outside eval discovery. The team check runs first.
+Both Import and CLI push skip these metadata files and try the
 older manifest name in the same directory, including at the root. If no
-repository manifest remains, read `evals/`. Other invalid manifests still have
+repository manifest remains, Import reads `evals/` and push searches for task
+folders. Other invalid manifests still have
 a diagnostic. For committed team collections, use `tasks.root` for both the
 full read and the stored snapshot. With `kind = "team-package"`, that root
 holds the launcher directories. A package import captures the manifest for
 worker reads so its `launcher_files` mapping stays fixed at the selected commit.
+
+`se sandbox check [PATH]` reads `[sandbox]` independently of eval settings in
+the repository root (the current folder by default). It checks `se.toml` or
+the older `ge.toml` and the Dockerfile locally. A missing file, missing table
+or invalid configuration exits with code 2. A valid check prints the settings
+for `linux/amd64`. Rebuild ARM-only images for that platform.
+
+Set `name` and `size`. The disk default and minimum are 50 GB for `micro`,
+`small` and `medium`, or 100 GB for `large` and `xl`. The default Dockerfile
+is `Dockerfile`, `stop_after` defaults to `1h` and `privileged` defaults to
+`true`. A blank start command opens an idle shell and skips the image's CMD.
+Write `{name}`, `{repo}`, `{branch}` and `{prompt}` bare in the start command.
+The renderer quotes their environment references and supplies `SE_PROMPT`
+only when the command requests it. Keep secret values out of the file.
+The check rejects known credential shapes and invalid connection names.
+It cannot recognize arbitrary passwords.
 
 An eval set is keyed by its manifest's path under the newest name (`MANIFEST_PREFIXES`, `se` then `ge`), whichever file the commit holds. So `a/ge.toml` is the set `a/se.toml`, read from `a/ge.toml` until the repository renames it. A source naming its own file reads that file or, while it is missing, the older-named file beside it (`manifest_candidates`). Renaming `ge.toml` to `se.toml` keeps a set's imports, benchmark links and prompt picks. Migration `20261104_se_toml_manifest_paths.py` rewrote the stored `manifest_path` of sources, imports and benchmark links (71 rows on 2026-11-04) and the `repo_sources` default from `ge` names to `se`. It also rewrote the copy each skill refinement froze in `target.prompt_snapshot` and in its apply receipts (21 refinements, 5 receipts), because applying a Prompts refinement compares that snapshot with the import's current path and answers 409 on any difference. Its downgrade restores all of them.
 The manifest migration test uses the shared reflected-table insert at the prior revision

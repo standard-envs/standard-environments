@@ -275,7 +275,11 @@ class RepoManifest(BaseModel):
 
 
 class WorkflowManifest(ManifestInvalid):
-    """A plugin's team loader declaration has its own schema."""
+    """A workflow declaration that eval discovery skips."""
+
+
+class SandboxOnlyManifest(WorkflowManifest):
+    """A sandbox definition without an evaluation source."""
 
 
 def parse_manifest(raw: bytes) -> RepoManifest:
@@ -293,6 +297,10 @@ def parse_manifest(raw: bytes) -> RepoManifest:
         and isinstance(document.get("team"), dict)
     ):
         raise WorkflowManifest("schema 2 describes a team plugin")
+    if isinstance(document.get("sandbox"), dict) and document.keys().isdisjoint(
+        {"generate", "pipeline", "tasks"}
+    ):
+        raise SandboxOnlyManifest("sandbox manifest only, not an eval set")
     try:
         return RepoManifest.model_validate(document)
     except ValidationError as exc:

@@ -5,6 +5,8 @@ import pytest
 from ge_cli_core.repo_manifest import (
     DEFAULT_MANIFEST_PATH,
     ManifestInvalid,
+    SandboxOnlyManifest,
+    WorkflowManifest,
     canonical_manifest_path,
     manifest_candidates,
     manifest_path,
@@ -203,3 +205,25 @@ root='cases\\teams'
     for root in (b"", b"C:", b".."):
         with pytest.raises(ManifestInvalid, match="tasks.root"):
             parse_manifest(raw.replace(b"cases", root))
+
+
+def test_sandbox_only_skips_eval_validation() -> None:
+    """A standalone sandbox must not become a broken eval set."""
+    with pytest.raises(
+        SandboxOnlyManifest, match="sandbox manifest only, not an eval set"
+    ):
+        parse_manifest(b'[sandbox]\nname="build"\nsize="micro"')
+
+
+def test_sandbox_does_not_hide_eval_sources_or_team_metadata() -> None:
+    """Keep both kinds of eval and give the schema 2 team reader priority."""
+    sandbox = b'\n[sandbox]\nname="build"\nsize="micro"'
+    tasks = b'schema=1\n[tasks]\nroot="cases"\nkind="team"'
+    assert parse_manifest(tasks + sandbox).tasks_root == "cases"
+    assert parse_manifest(VALID + sandbox).tasks_root == "build/tasks"
+    with pytest.raises(WorkflowManifest, match="team plugin"):
+        parse_manifest(b"schema=2\n[team]" + sandbox)
+    for raw in (b"schema=1\n[generate]" + sandbox, b"sandbox=1", b"[team]"):
+        with pytest.raises(ManifestInvalid) as error:
+            parse_manifest(raw)
+        assert not isinstance(error.value, WorkflowManifest)
