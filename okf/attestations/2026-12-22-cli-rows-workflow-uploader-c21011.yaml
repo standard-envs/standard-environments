@@ -1,0 +1,7 @@
+- note: "okf/architectures/trace-data.md"
+  by: "agy/cli-rows-workflow-uploader"
+  at: "2026-12-22T10:50:12.967031Z"
+  kind: reread
+  status: pass
+  method: "Re-read trace-data.md:17-27,48-57,120-145 against cli/src/ge_cli/_entry.py:1-29, _workflow_cli.py:64-75,204-211, _workflow_upload.py:75-85,114-144,211-256, and _workflow_batches.py:50-65,175-190 after rebasing onto origin/main (e3f05fd1d). The rest of the note was not re-read."
+  details: "Added cli/src/ge_cli/_workflow_cli.py and test_workflow_cli_rows.py and noted per-CLI registry dispatch for claude-code with _entry.py not importing _workflow_cli."

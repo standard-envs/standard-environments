@@ -18,6 +18,7 @@ sources:
   - resource: "cli/src/ge_cli/_entry.py"
   - resource: "cli/src/ge_cli/_workflow.py"
   - resource: "cli/src/ge_cli/_workflow_state.py"
+  - resource: "cli/src/ge_cli/_workflow_cli.py"
   - resource: "cli/src/ge_cli/_workflow_upload.py"
   - resource: "cli/src/ge_cli/_workflow_batches.py"
   - resource: "packages/ge-cli-core/src/ge_cli_core/trace_layout.py"
@@ -50,6 +51,7 @@ covers:
   - "cli/tests/test_trace_discovery.py"
   - "cli/tests/test_traces_push.py"
   - "cli/tests/test_traces_cli.py"
+  - "cli/tests/test_workflow_cli_rows.py"
   - "cli/tests/test_workflow_upload.py"
   - "packages/ge-core/tests/test_trace_layout.py"
   - "packages/ge-cli-core/tests/test_claude_session_projection.py"
@@ -122,7 +124,9 @@ a 404 means nothing to end.
 The fast `se workflow hook` entry starts `ge_cli._workflow_upload` detached with
 its original stdin and inherited environment, with `-P` preventing the project
 directory from being prepended to the module search path; that uploader owns
-session state.
+session state and dispatches per-CLI hook validation, child discovery and
+session projection through `ge_cli._workflow_cli.WORKFLOW_CLIS` (holding only
+the `claude-code` row; the fast entry does not import that registry).
 
 For Claude Code, each worker records the hook event before trying the lead's
 waiter lock. One waiter can block on the send lock. It releases the waiter
