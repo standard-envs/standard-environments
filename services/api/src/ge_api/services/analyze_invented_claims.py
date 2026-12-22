@@ -75,7 +75,7 @@ async def board_invented_claims(
         board_id,
         AnalyzeBoardTrial.trial_id == sa.any_(uuid_array(list(trial_ids))),
         TrialOutcome.outcome_class == "scored",
-        TrialOutcome.eligible,
+        TrialOutcome.eligible.is_(True),
     )
     if not configs:
         return summarize({}, configs)
