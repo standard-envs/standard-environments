@@ -704,7 +704,7 @@ it("lists the flat first-token configuration value with its unit instead of rank
   const card = configurationCard();
   expect(card.queryByRole("img")).toBeNull();
   expect(card.queryByRole("button")).toBeNull();
-  fireEvent.click(card.getByText(/same rounded value for every run group/));
+  fireEvent.click(card.getByText(/no difference between the run groups drawn, once rounded/));
   expect(card.getByText(/Time to first token, p50 \(875 ms\)/)).toBeVisible();
 });
 
@@ -920,6 +920,50 @@ it("leaves the invented-claim card out until a report the viewer can read has as
   expect(screen.queryByRole("heading", { name: /^Model-judged hallucination/ })).toBeNull();
 });
 
+/** The board with a third run group, and *key* at *figures*, one per run group, on every task. */
+function threeGroups(rows: Record<string, number[]>, metrics: unknown[] = []) {
+  const C = { ...B, id: "sha256:third", key: "c2", model: "model-c" }, groups = [A, B, C];
+  const like = stored.configs.find((r) => r.key === "cost_usd")!;
+  /** Every figure as its measure, its run group and itself. */
+  const figures = Object.entries(rows).flatMap(([key, xs]) => xs.map((x, i) => ({ key, config: groups[i].key, x })));
+  serve({ board: { ...stored, configurations: groups, metrics: [...stored.metrics, ...metrics],
+    configs: [...stored.configs, ...figures.map(({ key, config, x }) => ({ ...like, key, config, value: x, mean: x, median: x }))],
+    cells: [...stored.cells, ...figures.flatMap(({ key, config, x }) => stored.tasks.map((t) => ({ config, task: t.task, key, mean: x, n: 1, lo: x, hi: x, sd: null })))] } });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  /** The page with the first *n* run groups in its lineup. */
+  const page = (n: number) => <QueryClientProvider client={client}><AnalyzeBoard source={SOURCE} userId="owner" selected={groups.slice(0, n).map((c) => row(c))} select={vi.fn()} limit={20} /></QueryClientProvider>;
+  const { rerender } = render(page(3));
+  return (n: number) => rerender(page(n));
+}
+
+it("lists a picked measure while the lineup's bars read the same, shows the first one offered, and returns to the pick", async () => {
+  const narrow = threeGroups({ turns: [5, 9, 12], skill_calls: [0, 0, 3] });
+  const section = await screen.findByRole("region", { name: "Behaviour" });
+  for (const title of ["Ranked", "By task"]) {
+    const card = within(within(section).getByRole("heading", { name: new RegExp(`^${title}`) }).closest("article")!);
+    fireEvent.click(card.getByRole("button", { name: "Skill calls" }));
+    expect(card.getByRole("img", { name: title }).dataset.values).toBe("3,0,0");
+    narrow(2);
+    expect(card.queryByRole("button", { name: "Skill calls" })).toBeNull();
+    expect(card.getByRole("img", { name: title }).dataset.values).toBe("9,5");
+    fireEvent.click(card.getByText("1 measure not offered: no difference between the run groups drawn, once rounded"));
+    expect(card.getByText(/^Skill calls \(0\.00\)/)).toBeVisible();
+    narrow(3);
+    expect(card.getByRole("button", { name: "Skill calls" })).toHaveAttribute("aria-pressed", "true");
+    expect(card.getByRole("img", { name: title }).dataset.values).toBe("3,0,0");
+  }
+});
+
+it("keeps All and Lineup on a card the lineup leaves with no measure, so All draws it again", async () => {
+  const narrow = threeGroups({ ttft_p50_ms: [875, 875, 100] }, [tokenMetric(50)]);
+  await screen.findByRole("region", { name: "Time and speed" });
+  narrow(2);
+  expect(configurationCard().queryByRole("img")).toBeNull();
+  expect(configurationCard().getByRole("button", { name: "Lineup" })).toHaveAttribute("aria-pressed", "true");
+  fireEvent.click(configurationCard().getByRole("button", { name: "All" }));
+  expect(configurationCard().getByRole("img").dataset.values).toBe("100,875,875");
+});
+
 it("keeps a card whose every measure holds one value, naming them instead of dropping the card", async () => {
   // The stored board's agent failure rate is 0 on every task for both run groups, and it is Failure signals' only measure.
   serve();
@@ -927,7 +971,7 @@ it("keeps a card whose every measure holds one value, naming them instead of dro
   const section = await screen.findByRole("region", { name: "Consistency and reruns" });
   expect(within(section).getByText("Failure signals")).toBeTruthy();
   // A long list (110 grader dimensions on Writing Output Bench) opens from its count.
-  const count = within(section).getByText("1 measure not offered: the same rounded value for every run group with a value");
+  const count = within(section).getByText("1 measure not offered: no difference between the run groups drawn, once rounded");
   expect(count.tagName).toBe("SUMMARY");
   expect(count.closest("details")!.textContent).toContain("Agent failure rate (0%)");
 });

@@ -3,12 +3,12 @@ import { createElement, Fragment } from "react";
 import { expect, it, vi } from "vitest";
 import { boardSchema } from "@/data/analyze-board";
 import { buildModel, fmt, gapN, labelFor, meta, pIs, rawP, say, whatWhy } from "./board-model";
-import { CARDS, flatValue, SECTORS } from "./board-cards";
+import { CARDS, SECTORS } from "./board-cards";
 import { coverBars, frontierScatter, outliers, passBars, referenceJudgeBars, spread, taskBars, taskDifficulty, taskGaps, stacked, headToHead, judgeCases, judgeDumbbell, metricRows, outcomes, rankChart, ranked, taskQuality, tick, typicalTask } from "./board-charts";
 import { overallScores, termScores } from "./board-sector-charts";
 import { contrast, PALETTE } from "./board-theme";
 import * as echarts from "echarts";
-import { rowFit, type Built, type FigureOf, type Option, type View } from "./chart-primitives";
+import { rowFit, uprightFormat, type Built, type FigureOf, type Option, type View } from "./chart-primitives";
 import { moved } from "./fixtures/frontier-rows";
 import stored from "./fixtures/stored-board.json";
 import { rewardMetricBoard } from "./fixtures/reward-metric-board";
@@ -1033,7 +1033,7 @@ it("leaves out a measure holding one value for every run group on every task, an
   const card = CARDS.find((c) => c.id === "b-rank")!;
   expect(card.list!(v, null)).toContain("turns");
   expect(card.list!(v, null)).not.toContain("models_used");
-  expect(card.flat!(v)).toEqual(["models_used"]);
+  expect(card.flat!(v)).toEqual([["models_used", "1.0"]]);
   // A model group's lone row on two tasks with one value is flat as well; a single cell is not.
   const [, other] = modelTasks();
   expect(patched({ cells: [...stored.cells, taskCell("models_used", "c0", task, 1), taskCell("models_used", "c0", other, 1)] }).m.flat("models_used")).toBe(true);
@@ -1743,9 +1743,19 @@ it("compacts large reward counts, token rates, and ratios to fit a 40 px upright
   expect(labelOf("ratio", 12500)).toBe("13K×");
   expect(labelOf("milliseconds", 999.5)).toBe("999ms");
   expect(labelOf("milliseconds", 999.999)).toBe("999ms");
-  expect(labelOf("milliseconds", 1000)).toBe("1s");
+  expect(labelOf("milliseconds", 1000)).toBe("1.00s");
   expect(labelOf("milliseconds", 123456)).toBe("123s");
 });
+
+it.each([["milliseconds", 1050, 1150, ["1.05s", "1.15s"]], ["milliseconds", 875, 1220, ["875ms", "1.22s"]],
+  ["tokens_per_second", 4.6, 5.1, ["4.6/s", "5.1/s"]]] as [string, number, number, string[]][])(
+  "keeps two %s values apart in the narrowest slot, as they are with room to spare: %d and %d", (unit, a, b, labels) => {
+    // 16 and 20 bars take 38 px slots on a phone, and 38 or 39 px in Ranked's half of a 1440 px page.
+    for (const [n, width] of [[16, 324], [20, 324], [16, 662], [20, 662]]) {
+      const slot = rowFit(n, width, { ringed: false, chars: Array<number>(n).fill(13) }).slot, values = [a, b];
+      expect(values.map(uprightFormat(unit, values, slot, "monospace")), `${n} bars in ${width} px`).toEqual(labels);
+    }
+  });
 
 it("keeps every card free of card-face sub and why captions (UI rule 2)", () => {
   for (const card of CARDS) {
@@ -2062,9 +2072,60 @@ it("leaves a ranked measure out when every group's bar would print one value, an
   const [card, byTask] = ["b-rank", "b-task"].map((id) => CARDS.find((c) => c.id === id)!);
   // RandomBench's 16 groups average 1.000 to 1.039 models and every bar prints 1.0 (2026-12-22).
   const same = used(1, 1.039), differ = used(1, 1.2);
-  expect([card.list!(same, null).includes("models_used"), card.flat!(same)]).toEqual([false, ["models_used"]]);
+  expect([card.list!(same, null).includes("models_used"), card.flat!(same)]).toEqual([false, [["models_used", "1.0"]]]);
   expect([card.list!(differ, null).includes("models_used"), card.flat!(differ)]).toEqual([true, []]);
   expect(byTask.list!(same, null)).toContain("models_used");
+});
+
+/** The board with a third run group c2 and *key* at one figure per run group, each figure on every task unless *tasks* gives a task's own. */
+const three = (key: string, figures: number[], tasks = modelTasks().map(() => figures), metrics: unknown[] = []) => patched({
+  configurations: [...stored.configurations, { ...stored.configurations[1], id: "sha256:third", key: "c2", model: "model-c" }],
+  metrics: [...stored.metrics, ...metrics],
+  configs: [...stored.configs.filter((r) => r.key !== key), ...figures.map((x, i) => configRow(key, `c${i}`, x))],
+  cells: [...stored.cells.filter((c) => c.key !== key), ...modelTasks().flatMap((t, row) => tasks[row].map((x, i) => taskCell(key, `c${i}`, t, x)))] });
+
+it.each([["b-rank", "skill_calls", 3, "0.00"], ["r-fail", "tool_error_rate", 0.4, "0%"], ["t-first-token", "ttft_p50_ms", 90, "0 ms"]])(
+  "judges %s by the bars it draws: two groups at 0 are listed under Lineup, and offered under All or once a third differs", (id, key, other, value) => {
+    const ttft = { key: "ttft_p50_ms", label: "Time to first token, p50", unit: "milliseconds", direction: "lower", group: "Efficiency and cost", method: "The median first-token delay.", config_aggregate: "median" };
+    const card = CARDS.find((c) => c.id === id)!, v = three(key, [0, 0, other], undefined, [ttft]);
+    /** Whether the card offers *key* with *lineup* under *scope*, and how it lists it when not. */
+    const at = (lineup: string[], scope: string) => {
+      const board = { ...v, lineup };
+      return [card.list!(board, null, scope).includes(key), card.flat!(board, scope).filter(([k]) => k === key)];
+    };
+    expect(at(["c0", "c1"], "lineup")).toEqual([false, [[key, value]]]);
+    expect(at(["c0", "c1"], "all")).toEqual([true, []]);
+    expect(at(["c0", "c2"], "lineup")).toEqual([true, []]);
+    // One group is a figure, and an empty lineup draws nothing: neither is alike.
+    expect([at(["c0"], "lineup"), at([], "lineup")]).toEqual([[true, []], [true, []]]);
+  });
+
+it("opens By task on the nearest task whose bars print two values, not on a nearer one where they all print 1.0", () => {
+  // Every median is 1. The first task meets them all and the second prints 1.0 three times; only the third tells a group apart.
+  const [t0, , t2] = modelTasks(), v = three("skill_calls", [1, 1, 1], [[1, 1, 1], [1, 1.01, 1.02], [1, 1, 3]]);
+  expect(typicalTask(v, "skill_calls", ["c0", "c1", "c2"])).toBe(t2);
+  // c0 and c1 print one value on every task, and one group has none to differ from: the nearest task, as before.
+  expect([typicalTask(v, "skill_calls", ["c0", "c1"]), typicalTask(v, "skill_calls", ["c2"])]).toEqual([t0, t0]);
+});
+
+it("leaves a measure out of By task when no task tells the drawn groups apart, with its value or its range across tasks", () => {
+  const card = CARDS.find((c) => c.id === "b-task")!, key = "skill_calls";
+  /** Whether By task offers *key* over *tasks* to the run groups *lineup*, and how it lists it when not. */
+  const at = (tasks: number[][], lineup: string[]) => {
+    const v = { ...three(key, [0, 0, 0], tasks), lineup };
+    return [card.list!(v, null).includes(key), card.flat!(v).filter(([k]) => k === key)];
+  };
+  const tasks = [[0, 0, 0], [1, 1.01, 1], [1, 1, 3]];
+  expect(at(tasks, ["c0", "c1"])).toEqual([false, [[key, "0.0 to 1.0 across tasks"]]]);
+  expect(at([[1, 1, 1], [1, 1.01, 1], [1, 1, 3]], ["c0", "c1"])).toEqual([false, [[key, "1.0"]]]);
+  expect(at(tasks, ["c0", "c1", "c2"])).toEqual([true, []]);
+  expect([at(tasks, ["c0"]), at(tasks, [])]).toEqual([[true, []], [true, []]]);
+});
+
+it("lists a By task measure's value on a board of more cells than one call takes as arguments", () => {
+  const v = three("skill_calls", [0, 0, 0]), [t0] = modelTasks();
+  const large = { ...v, m: { ...v.m, tasks: Array<string>(200_000).fill(t0) } };
+  expect(CARDS.find((c) => c.id === "b-task")!.flat!(large)).toContainEqual(["skill_calls", "0.00"]);
 });
 
 it("judges a Failure signals rate by the percent its bars print, and lists it as that percent", () => {
@@ -2075,7 +2136,6 @@ it("judges a Failure signals rate by the percent its bars print, and lists it as
     cells: [...stored.cells, taskCell("tool_error_rate", "c0", t0, a), taskCell("tool_error_rate", "c1", t1, b)] });
   // As fractions 0.0006 and 0.0007 print apart; the bars draw percents, where both read 0.1%.
   const tiny = rates(0.0006, 0.0007), differ = rates(0.012, 0.014);
-  expect([card.list!(tiny, null).includes("tool_error_rate"), card.flat!(tiny).includes("tool_error_rate")]).toEqual([false, true]);
-  expect(flatValue(tiny, "tool_error_rate")).toBe("0.1%");
-  expect([card.list!(differ, null).includes("tool_error_rate"), card.flat!(differ).includes("tool_error_rate")]).toEqual([true, false]);
+  expect([card.list!(tiny, null).includes("tool_error_rate"), card.flat!(tiny).filter(([k]) => k === "tool_error_rate")]).toEqual([false, [["tool_error_rate", "0.1%"]]]);
+  expect([card.list!(differ, null).includes("tool_error_rate"), card.flat!(differ).filter(([k]) => k === "tool_error_rate")]).toEqual([true, []]);
 });

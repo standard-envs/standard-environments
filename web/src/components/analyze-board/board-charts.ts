@@ -4,7 +4,7 @@ import { displayModelName } from "@/lib/self-hosted";
 import { allEqual, bad, failedBy, fmt, fp, gapN, isMatched, meta, pIs, rawP, say, setName, signed, whatWhy } from "./board-model";
 import { alpha, PALETTE, stackFills } from "./board-theme";
 import {
-  base, chartFmt, drawnText, empty, esc, hot, measurePen, richSpan, tooltip, uprightBarOption, uprightFormat,
+  base, chartFmt, drawnText, empty, esc, hot, measurePen, richSpan, tellsApart, tooltip, uprightBarOption, uprightFormat,
   type Built, type Fit, type KeyItem, type Option, type Params, type View,
 } from "./chart-primitives";
 
@@ -312,15 +312,16 @@ export function taskGaps(v: View, key: string, ids: readonly string[]) {
 /** How far *x* is from its group's own median *mid*, as a share of their sizes: 0 when equal, 1 when one of them is 0. */
 const apart = (x: number, mid: number) => (x === mid ? 0 : Math.abs(x - mid) / (Math.abs(x) + Math.abs(mid)));
 
-/** The task By task opens on: of the tasks the most of run groups *ids* have a value of *key* on, the one where those values lie
-    closest to each group's own median across tasks, relative to size (`apart`); none when no task has a value. */
+/** The task By task opens on: of the tasks whose bars tell run groups *ids* apart, or all when none does, those the most groups have
+    a value of *key* on, then the one closest to each group's own median, relative to size (`apart`); none when no task has a value. */
 // By plain differences, RandomBench's costliest group alone picked the cost task on 7 of 26 public terms, and on 4 this way: the
 // groups' own median costs run from $0.005 to $0.72 (2026-12-22).
 export function typicalTask(v: View, key: string, ids: readonly string[]): string | undefined {
   const middle = ids.map((id) => v.m.stored(key, id)?.median);
-  const near = taskGaps(v, key, ids).gaps.map(({ task, values }) => ({ task, got: values.filter((x) => !bad(x)).length,
-    off: values.reduce<number>((sum, x, i) => { const mid = middle[i]; return bad(x) || bad(mid) ? sum : sum + apart(x, mid); }, 0) }));
-  return near.sort((a, b) => b.got - a.got || a.off - b.off)[0]?.task;
+  const near = taskGaps(v, key, ids).gaps.map(({ task, values }) => ({ task, values, got: values.filter((x) => !bad(x)).length,
+    off: values.reduce<number>((sum, x, i) => { const mid = middle[i]; return bad(x) || bad(mid) ? sum : sum + apart(x, mid); }, 0) }))
+    .sort((a, b) => b.got - a.got || a.off - b.off);
+  return (near.find(({ values }) => tellsApart(v, unitOf(v, key), values.filter((x): x is number => !bad(x)))) ?? near[0])?.task;
 }
 
 // Review finding (#3104 follow-up's local review, a log axis where a task's values span tenfold or more) does not hold: STA-109

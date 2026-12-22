@@ -1,0 +1,34 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1302-bars-that-differ"
+  at: "2026-12-22T14:35:54.284672Z"
+  kind: reread
+  status: pass
+  method: "Reread the By task opening passage (3230-3240) and 'A measure with one value everywhere is not offered' (3667-3685) after the edit, against typicalTask in board-charts.ts, printed and tellsApart in chart-primitives.ts, ranking, alikeByTask, taskRange and byTask in board-cards.tsx, and flatNote and the scope switch in analyze-board.tsx. The rest of the note was not reread."
+  details: "By task opens on a task whose bars print two values; measures left out are judged on the run groups drawn; the list's sentence and the kept All / Lineup switch."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1302-bars-that-differ"
+  at: "2026-12-22T14:36:56.561320Z"
+  kind: reread
+  status: pass
+  method: "Reread the lines on the Analyze guide's analyze-behaviour-p paragraph (151-152) against that paragraph and analyze-time-p in docs_seed/analyze.json; the rest of the note was not reread."
+  details: "The guide's opening-task and left-out-measure sentences."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1302-bars-that-differ"
+  at: "2026-12-22T14:36:59.147045Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named because analyze-board.md changed. Searched it for By task, Ranked, typical, not offered, Failure signals, Time to first token and analyze.json: only its link to analyze-board.md and an unrelated line on converting a round. The note was not reread."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1302-bars-that-differ"
+  at: "2026-12-22T15:25:24.942674Z"
+  kind: reread
+  status: pass
+  method: "Reread the lines on analyze-behaviour-p, analyze-time-p and analyze-time-first-token (152-153) against those three paragraphs in docs_seed/analyze.json; the rest of the note was not reread."
+  details: "The first-token paragraph now gives every reason a percentile is left out."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1302-bars-that-differ"
+  at: "2026-12-22T15:57:52.738401Z"
+  kind: reread
+  status: pass
+  method: "Reread the upright bar label passage (3117-3127) and 'A measure with one value everywhere is not offered' (3691-3707) after the edit, against uprightLabels and uprightFormat in chart-primitives.ts and alike, taskRange and byTask in board-cards.tsx. The rest of the note was not reread."
+  details: "Millisecond and token-rate bars keep their figure in the narrowest slot; what By task's range covers."

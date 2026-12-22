@@ -6,7 +6,7 @@ import {
   pairName, rankChart, ranked, retriedTotals, roundTotals, scopeIds, spread, stacked, taskDifficulty, taskQuality, tenthRow, thinRow,
 } from "./board-charts";
 import { stackFills } from "./board-theme";
-import { uprightFormat, type Built, type Fit, type View } from "./chart-primitives";
+import { printed, tellsApart, type Built, type Fit, type View } from "./chart-primitives";
 import { CoverBars, PassBars, ReferenceJudgeBars, TaskBars } from "./board-bars";
 import { bad, barUnit, coversHalf, failedBy, failSignals, fewN, fmt, INFO, isFullRounds, isMatched, meta, mixesHarnesses, pIs, say, setName, type Model } from "./board-model";
 import { JudgesCompared, TaskTable, ToolTable, WeakTasks } from "./board-tables";
@@ -24,11 +24,12 @@ export interface Card {
   detailed?: boolean;
   /** A card that draws only the lineup; its All draws every run group as the lineup. */
   widens?: boolean;
-  list?: (v: View, judge: BoardJudge | null) => string[];
+  /** The measures it offers for the rows *scope* draws; without one, for every run group. */
+  list?: (v: View, judge: BoardJudge | null, scope?: string) => string[];
   /** Name the chosen metric on a chip even when only one is recorded. */
   showSingleMetric?: boolean;
-  /** Measures the list leaves out because each holds one value everywhere; the card names them. */
-  flat?: (v: View) => string[];
+  /** Measures the list leaves out because the run groups drawn do not differ on them, each with its value; the card names them. */
+  flat?: (v: View, scope?: string) => [key: string, value: string][];
   /** Measures the list leaves out because no run group covers half of its scored tasks with one, each with its best count; the card names them. */
   thin?: (v: View) => [key: string, count: string][];
   /** Dynamic board-specific note appended inside the card's `(i)` tooltip, never on the card face. */
@@ -98,8 +99,6 @@ function withAttemptRate(v: View, row: ReturnType<typeof metricRows>[number]): R
 }
 /** The measures of a list that some run group has a stored value for, less those holding one value everywhere. */
 const avail = (v: View, keys: (v: View) => string[]) => keys(v).filter((k) => v.m.has(k) && !dropped(v, k));
-/** The measures of a list that hold one value in every cell, which a card names instead of offering. */
-const flatOf = (v: View, keys: (v: View) => string[]) => keys(v).filter((k) => v.m.has(k) && dropped(v, k));
 /** Whether some run group recorded a measure on at least half of its scored tasks, so a ranking may offer it. */
 const covered = (v: View, k: string) => v.m.ids.some((id) => v.m.row(k, id));
 /** The best cover any run group reached of its own scored tasks, as "10 of 166 tasks"; *count* gives the tasks a run group recorded. */
@@ -112,20 +111,42 @@ function bestCount(v: View, count: (id: string) => number | undefined): string {
 /** The measures of a list no run group covers half of its scored tasks with, each with its best count. */
 const thinOf = (v: View, keys: (v: View) => string[]) =>
   keys(v).filter((k) => v.m.has(k) && !covered(v, k)).map((k): [string, string] => [k, bestCount(v, (id) => v.m.stored(k, id)?.n)]);
-/** The value each run group's bar of a measure prints with room to spare, one per run group a ranking draws. */
-const printed = (v: View, k: string) => {
-  const values = v.m.ids.flatMap((id) => { const x = v.m.row(k, id)?.value; return bad(x) ? [] : [x]; });
-  return values.map(uprightFormat(barUnit(v.m, k), values, Infinity, v.T.mono));
-};
-/** The one value a measure left out as flat has, as its bars would print it. */
-export const flatValue = (v: View, k: string) => printed(v, k)[0] ?? fmt(barUnit(v.m, k), v.m.peak(k));
-/** Whether two or more run groups' bars would all print one value, as RandomBench's 16 at 1.000 to 1.039 models used print 1.0 (2026-12-22). */
-const alike = (v: View, k: string) => { const all = printed(v, k); return all.length > 1 && new Set(all).size === 1; };
-/** A ranking card's measures: those it offers, those left out because every run group has or prints one value (`flat`) and those left
-    out for too few tasks (`thin`); one that is both is `thin` alone. */
+/** The figures a ranking draws bars of in *scope*, one per run group that has one. */
+const drawn = (v: View, k: string, scope: string) => scopeIds(v, scope).flatMap((id) => { const x = v.m.row(k, id)?.value; return bad(x) ? [] : [x]; });
+/** Whether two or more bars would all print one value, as RandomBench's 16 at 1.000 to 1.039 models used print 1.0 (2026-12-22). */
+const alike = (v: View, k: string, scope: string) => { const values = drawn(v, k, scope); return values.length > 1 && !tellsApart(v, barUnit(v.m, k), values); };
+// Review finding (PR 4379, one run group drawn should keep a measure flat on the whole board) does not hold: STA-1302 leaves a
+// measure with one value in every trial out of all these cards at any lineup, as the guide says; `alike` spares one group.
+/** A ranking card's measures: those it offers, those left out because every run group has one value or every bar drawn prints one
+    (`flat`) and those left out for too few tasks (`thin`); one that is both is `thin` alone. */
 const ranking = (keys: (v: View) => string[]): Pick<Card, "list" | "flat" | "thin"> => ({
-  list: (v) => avail(v, keys).filter((k) => covered(v, k) && !alike(v, k)),
-  flat: (v) => keys(v).filter((k) => v.m.has(k) && covered(v, k) && (dropped(v, k) || alike(v, k))), thin: (v) => thinOf(v, keys) });
+  list: (v, _judge, scope = "all") => avail(v, keys).filter((k) => covered(v, k) && !alike(v, k, scope)),
+  flat: (v, scope = "all") => keys(v).filter((k) => v.m.has(k) && covered(v, k) && (dropped(v, k) || alike(v, k, scope)))
+    .map((k): [string, string] => { const values = drawn(v, k, scope); return [k, printed(v, barUnit(v.m, k), values.length ? values : [v.m.peak(k)])[0]]; }),
+  thin: (v) => thinOf(v, keys) });
+/** The lineup's task means of a measure on *task*, one per run group measured there. */
+const onTask = (v: View, k: string, task: string) => v.lineup.flatMap((id) => { const x = v.m.cell(k, id, task)?.mean; return bad(x) ? [] : [x]; });
+/** Whether some task draws two or more bars of a measure and no task's bars print two values. */
+function alikeByTask(v: View, k: string): boolean {
+  const { unit } = meta(v.m, k);
+  let compared = false;
+  for (const task of v.m.tasks) {
+    const values = onTask(v, k, task);
+    if (tellsApart(v, unit, values)) return false;
+    compared ||= values.length > 1;
+  }
+  return compared;
+}
+/** The one value a measure By task leaves out prints on every task, or its lowest and highest across tasks. */
+function taskRange(v: View, k: string): string {
+  const values = v.m.tasks.flatMap((task) => onTask(v, k, task)), first = values[0] ?? v.m.peak(k);
+  const [lo, hi] = printed(v, meta(v.m, k).unit, [values.reduce((a, b) => Math.min(a, b), first), values.reduce((a, b) => Math.max(a, b), first)]);
+  return lo === hi ? lo : `${lo} to ${hi} across tasks`;
+}
+/** A By task card's measures: those it offers, and those left out because every cell holds one value or no task tells the lineup apart. */
+const byTask = (keys: (v: View) => string[]): Pick<Card, "list" | "flat"> => ({
+  list: (v) => avail(v, keys).filter((k) => !alikeByTask(v, k)),
+  flat: (v) => keys(v).filter((k) => v.m.has(k) && (dropped(v, k) || alikeByTask(v, k))).map((k): [string, string] => [k, taskRange(v, k)]) });
 /** The usage measures the board totals per round, in reading order. */
 const USAGE = ["cost_usd", "total_tokens", "input_tokens", "cached_tokens", "output_tokens", "reasoning_tokens"];
 /** The usage measures this board has covered totals for; one stored before them lists cost alone, so its cards say it is rebuilding. */
@@ -240,7 +261,7 @@ export const CARDS: Card[] = [
     ...ranking(firstToken),
     detail: () => `Each bar shows the median of the task means for that configuration. ${TASK_PERCENTILE}`,
     upright: (v, c, fit) => ranked(v, metricRows(v, c.metric, c.scope), c.metric, { upright: fit }) },
-  { sector: "time", id: "t-task", wide: true, scope: true, widens: true, views: true, table: taskTable, list: (v) => avail(v, TIME), flat: (v) => flatOf(v, TIME), title: "By task",
+  { sector: "time", id: "t-task", wide: true, scope: true, widens: true, views: true, table: taskTable, ...byTask(TIME), title: "By task",
     detail: (_v, k) => FIRST_TOKEN.has(k) ? TASK_PERCENTILE : undefined, chart: taskChart },
 
   { sector: "behaviour", id: "b-rank", scope: true, ...ranking(BEHAV), title: "Ranked",
@@ -251,7 +272,7 @@ export const CARDS: Card[] = [
       { key: "share_run", label: "Run", color: "#8f7be0" }, { key: "share_other", label: "Other", color: stackFills(v.T).other }], { scope: c.scope, sortKey: mixesHarnesses(v.m) ? undefined : "share_read", unit: "fraction", infoKey: "tool_mix" }) },
   { sector: "behaviour", id: "b-tools", wide: true, detailed: true, scope: true, widens: true, info: "tools_called", title: "Tools called",
     table: (v) => <ToolTable v={v} ids={v.lineup} /> },
-  { sector: "behaviour", id: "b-task", wide: true, scope: true, widens: true, views: true, table: taskTable, list: (v) => avail(v, BEHAV), flat: (v) => flatOf(v, BEHAV), title: "By task",
+  { sector: "behaviour", id: "b-task", wide: true, scope: true, widens: true, views: true, table: taskTable, ...byTask(BEHAV), title: "By task",
     chart: taskChart },
 
   { sector: "sectors", id: "sec-gate", wide: true, title: "Sectors", show: (v) => !v.m.d.sectors?.gate.ok, table: (v) => <SectorGate v={v} /> },

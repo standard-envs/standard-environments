@@ -255,10 +255,11 @@ function uprightLabels(unit: string, value: number, places: number): string[] {
     return [full, `${Number(figure)} ${name}`, `${figure}\n${name}`];
   }
   if (unit === "milliseconds") {
-    const full = fmt(unit, value), tight = value < 1000 ? full.replace(" ", "") : `${Number((value / 1000).toFixed(1))}s`;
-    return [full, tight, value < 1000 ? tight : `${Math.round(value / 1000)}s`];
+    // "1.05 s", then "1.05s", so two values the full form tells apart still read apart in the narrowest slot.
+    const full = fmt(unit, value), close = full.replace(" ", ""), tight = value < 1000 ? close : `${Number((value / 1000).toFixed(1))}s`;
+    return [full, close, tight, value < 1000 ? close : `${Math.round(value / 1000)}s`];
   }
-  if (unit === "tokens_per_second") return [fmt(unit, value), `${Math.round(value)}/s`, `${Math.round(value)}`, ...compact()];
+  if (unit === "tokens_per_second") return [fmt(unit, value), fmt(unit, value).replace(" tok", ""), `${Math.round(value)}/s`, `${Math.round(value)}`, ...compact()];
   if (unit === "ratio") return [fmt(unit, value), `${Math.round(value)}×`, ...compact().map((s) => `${s}×`)];
   return [fmt(unit, value), ...compact()];
 }
@@ -285,6 +286,12 @@ export function uprightFormat(unit: string, values: number[], room: number, font
   const pick = honest.find((i) => bars.every((labels) => fits(labels[i]))) ?? honest.at(-1) ?? 0;
   return /** *value* in the form picked for every bar. */ (value) => uprightLabels(unit, value, places)[pick];
 }
+
+/** What the upright bars of *values* in *unit* print with room to spare. */
+export const printed = (v: View, unit: string, values: number[]): string[] => values.map(uprightFormat(unit, values, Infinity, v.T.mono));
+/** Whether the bars of *values* print two or more different values; equal values are never formatted. */
+export const tellsApart = (v: View, unit: string, values: number[]): boolean =>
+  values.some((x) => x !== values[0]) && new Set(printed(v, unit, values)).size > 1;
 
 /** The ring's largest size: a layout size that limits no data, keeping the composition card on one 1440x900 screen with the
     lineup collapsed. */
