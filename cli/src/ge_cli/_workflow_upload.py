@@ -89,11 +89,12 @@ def _flush(lead: Session, target: Destination, batches: list[list[str]]) -> None
     try:
         for active, data in group:
             name = active.row["session"]
-            if target.cli.prepare_read is not None:
-                data = target.cli.prepare_read(lead, active, target, data)
             boundary = stopped.get(name)
             finished = False
             with active.record_refusal():
+                data = active.reset_history(target, data)
+                if target.cli.prepare_read is not None:
+                    data = target.cli.prepare_read(lead, active, target, data)
                 active.send(
                     target, data, final_at=boundary, force=force, batches=batches
                 )

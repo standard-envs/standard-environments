@@ -164,16 +164,8 @@ class Session:
         row["carried"] = pending.get("carried")
         return data[consumed:]
 
-    def send(
-        self,
-        target: Destination,
-        data: bytes,
-        *,
-        final_at: int | None,
-        force: bool,
-        batches: list[list[str]],
-    ) -> None:
-        """Replay an outstanding request before processing bytes appended since it."""
+    def reset_history(self, target: Destination, data: bytes) -> bytes:
+        """Discard old checkpoints before transferring newly captured wakes."""
         row = self.row
         reset = state.reset_time(target.periods)
         if reset is not None and row.get("reset") != reset:
@@ -186,6 +178,20 @@ class Session:
                 base_step=row["last_step_id"],
                 saved={},
             )
+        return data
+
+    def send(
+        self,
+        target: Destination,
+        data: bytes,
+        *,
+        final_at: int | None,
+        force: bool,
+        batches: list[list[str]],
+    ) -> None:
+        """Replay an outstanding request before processing bytes appended since it."""
+        row = self.row
+        data = self.reset_history(target, data)
         while True:
             pending = row.get("pending")
             length = pending["length"] if pending else len(data)
@@ -193,6 +199,8 @@ class Session:
                 raise UploadFailed("transcript shortened during retry")
             target.check_periods()
             if pending and target.cli.project_stateful is not None:
+                # The current switches reveal whether later private work is still
+                # active; the pending receipt can wait until an idle wake.
                 probe = target.cli.project_stateful(
                     self, data, {"periods": target.periods}
                 )

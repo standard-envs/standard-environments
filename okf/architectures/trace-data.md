@@ -244,7 +244,8 @@ by connect; reconnecting updates existing commands in place.
 A switch while work is open holds that session until its own idle Stop, even
 when the Stop arrives while tracing is off. The worker saves the idle boundary,
 held state and switch count with the byte cursor, and saves off-period idle
-wakes without transcript text or a network request. A whole-second timestamp
+wakes without transcript text or a network request. After history repair, the worker
+clears old session state before transferring new idle wakes to the session. A whole-second timestamp
 that overlaps a switch is private; a fractional timestamp is treated as an instant.
 
 The worker resolves the configured Claude home once and accepts paths under

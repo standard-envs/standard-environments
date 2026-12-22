@@ -308,6 +308,28 @@ def test_repaired_history_releases_a_running_session_after_idle(
     assert agy.messages() == ["before repair", "after idle"]
 
 
+def test_first_idle_after_history_repair_releases_later_work(
+    agy: FixtureSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A first idle wake after repair must survive the reset of old state."""
+    agy.switches(10.0, 20.0, 30.0, 40.0)
+    agy.write("USER_INPUT", "before repair", 45)
+    agy.hook("Stop", fullyIdle=True)
+    assert agy.messages() == ["before repair"]
+    state.marker(agy.project).write_text("damaged")
+    monkeypatch.setattr(time, "time", lambda: 100.0)
+    with state.tracing_switch(agy.project, off=True):
+        pass
+    with state.tracing_switch(agy.project, off=False):
+        pass
+    agy.write("GENERIC", "private running", 90, status="RUNNING")
+    agy.write("SYSTEM_MESSAGE", "private result", 110)
+    agy.hook("Stop", fullyIdle=True)
+    agy.write("USER_INPUT", "after idle", 120)
+    agy.hook("PostInvocation")
+    assert agy.messages() == ["before repair", "after idle"]
+
+
 def test_no_running_call_sends_first_prompt_after_reconnect(
     agy: FixtureSession,
 ) -> None:
