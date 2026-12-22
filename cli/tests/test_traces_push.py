@@ -217,3 +217,15 @@ def test_upload_refusal_names_group_not_temporary_ordinal(traces):
         pytest.raises(_push.PushRefused, match="lead.jsonl: upload refused"),
     ):
         _traces.push(LOGIN, client, list(traces.values()), folder="Work")
+
+
+def test_short_provider_credential_still_refuses_staging(traces, monkeypatch):
+    """Manual trace uploads refuse unsafe exact masking before sending any request."""
+    monkeypatch.setenv("GOOGLE_API_KEY", "tiny")
+    with (
+        httpx.Client(
+            transport=httpx.MockTransport(lambda _: pytest.fail("unexpected network"))
+        ) as client,
+        pytest.raises(_push.PushRefused, match="safely staged"),
+    ):
+        _traces.push(LOGIN, client, list(traces.values()), folder="Work")

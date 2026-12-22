@@ -109,13 +109,23 @@ reads the lead file and `agent-*.jsonl` under both `<session>/subagents/`
 and its `workflows/wf_*/` directories. A sidecar's `toolUseId` identifies
 the spawning Agent or Task call. Without a match the parent is the lead.
 
-Steps are masked locally, including exact matches for the workflow key.
+The worker resolves the configured Claude home once and accepts paths under
+either spelling. It refuses links below that root. Without a saved login,
+status tells the user to run `se auth`.
+
+The uploader masks known credential shapes and uses the same login key,
+provider environment values and nested tokens as `se traces push`, plus
+the workflow key. It skips exact matches shorter than eight characters or
+with fewer than five distinct characters. Manual push still refuses them.
 The uploader saves each session's byte position, token count, batch and
 step numbers under the user's workflow config. It retries interrupted
 requests on the next hook, using the saved byte boundary. A 200 or 409
 sets the counters from the receipt. A 413 splits a batch between steps.
-If a single step is refused, status shows its ID and byte size and the
-cursor stays behind that step.
+If a single step is too large, status shows its ID and byte size and the
+cursor stays behind that step. A 413 that cannot split or a 422 leaves
+the error on that session and lets other sessions and end requests proceed.
+A transport failure, 401, 403 or server error stops the group and preserves
+the stop and end events for the next hook.
 
 `Stop` and `SubagentStop` flush a completed turn. `SessionEnd` flushes
 remaining turns before ending the implicit run or just its sessions when

@@ -142,18 +142,18 @@ def _flush(lead: Session, target: Destination) -> None:
     stopped = set(row.get("stopped", []))
     named = bool(os.environ.get("SE_WORKFLOW_RUN"))
     group = _read_group(lead, target)
-    active = lead
     try:
         for active, data in group:
             final = active.row["session"] in stopped
-            active.send(target, data, final=final, force=force)
+            with active.record_refusal():
+                active.send(target, data, final=final, force=force)
             if active is not lead and (final or (force and named)):
-                active.end(target)
+                with active.record_refusal():
+                    active.end(target)
         if force:
-            active = lead
-            lead.end(target, whole_run=not named)
-    except UploadFailed as exc:
-        active.error(exc)
+            with lead.record_refusal():
+                lead.end(target, whole_run=not named)
+    except UploadFailed:
         return
     if force or stopped:
         # A stop may precede the creation of its transcript.
@@ -192,9 +192,10 @@ def _enqueue(lead: Session, event: dict[str, Any], run: dict[str, str]) -> None:
 
     from ge_cli import _push
     from ge_cli import _workflow_state as state
-    from ge_cli._workflow_batches import Destination
+    from ge_cli._traces import credential_materials
+    from ge_cli._workflow_batches import Destination, UploadFailed
     from ge_cli_core.harbor.safe_read import read_confined_text
-    from ge_cli_core.scrubber import Scrubber
+    from ge_cli_core.scrubber import Scrubber, has_credential_shape
 
     folder = lead.path.with_suffix("")
     wake = folder / f"{time.time_ns()}-{uuid4()}.wake"
@@ -226,13 +227,18 @@ def _enqueue(lead: Session, event: dict[str, Any], run: dict[str, str]) -> None:
         key = read_confined_text(state.key_path(workflow), root=state.home()).strip()
         if not key or state.marker(resolved).exists():
             return
-        login = _push.load_login()
+        try:
+            login = _push.load_login()
+        except _push.PushRefused:
+            lead.error(UploadFailed("not signed in: run se auth"))
+            return
+        materials = credential_materials(login.key, key)
         with _push.client() as client:
             target = Destination(
                 client,
                 f"{login.url}/workflows/{workflow}",
                 key,
-                Scrubber([key]),
+                Scrubber(value for value in materials if has_credential_shape(value)),
                 resolved,
                 run,
             )
@@ -242,16 +248,22 @@ def _enqueue(lead: Session, event: dict[str, Any], run: dict[str, str]) -> None:
 def upload(event: dict[str, Any]) -> None:
     """Accept a Claude hook for a connected project and its own lead transcript."""
     from ge_cli import _workflow_state as state
+    from ge_cli_core.harbor.safe_read import resolve_chosen_root
 
     project, workflow = state.connection(Path.cwd())
     if state.marker(project).exists() or not state.key_path(workflow).is_file():
         return
     name = event["session_id"]
-    root = Path(
+    chosen = Path(
         os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude"
     ).absolute()
+    root = resolve_chosen_root(chosen)
     path = Path(event["transcript_path"])
-    relative = path.relative_to(root / "projects")
+    try:
+        relative = path.relative_to(chosen / "projects")
+    except ValueError:
+        relative = path.relative_to(root / "projects")
+    path = root / "projects" / relative
     if (
         len(relative.parts) != 2
         or ".." in relative.parts
@@ -273,12 +285,7 @@ def main() -> None:
         event = json.load(sys.stdin)
         if not isinstance(event, dict):
             return
-        from ge_cli import _push
-
-        try:
-            upload(event)
-        except _push.PushRefused:
-            return
+        upload(event)
     except (OSError, ValueError, TypeError, KeyError):
         return
 

@@ -15,6 +15,7 @@ import pytest
 
 from ge_cli import _entry, _push
 from ge_cli import _workflow_state as state
+from ge_cli_core.models.credential import PROVIDER_CREDENTIAL_ENV_NAMES
 
 WORKFLOW = "12345678-1234-4234-8234-123456789abc"
 KEY = "mapped-workflow-fixture-key"
@@ -47,6 +48,7 @@ def transcript(tmp_path, monkeypatch):
     monkeypatch.setenv("SE_CONFIG_HOME", str(tmp_path / "config"))
     monkeypatch.setenv("SE_WORKFLOW_ID", WORKFLOW)
     for name in (
+        *PROVIDER_CREDENTIAL_ENV_NAMES,
         "CLAUDE_CONFIG_DIR",
         "SE_WORKFLOW_RUN",
         "SE_WORKFLOW_LANE",
@@ -437,12 +439,14 @@ def test_refusal_preserves_cursor_and_end(transcript, monkeypatch, code):
     )
     transcript.write_text(_answer("done").rstrip())
     upload(_event(transcript, "SessionEnd"))
-    assert routes == ["batches"]
+    assert routes == (["batches", "end"] if code == 422 else ["batches"])
     [(path, row)] = state.sessions(Path.cwd(), WORKFLOW)
     assert row["last_error"]["status"] == code
     assert row["offset"] == 0 and "sensitive" not in path.read_text()
     upload(_event(transcript, "PostToolUse"))
-    assert routes == ["batches", "batches", "end"]
+    assert routes == (
+        ["batches", "end", "batches"] if code == 422 else ["batches", "batches", "end"]
+    )
     assert json.loads(path.read_text())["last_error"] is None
 
 
@@ -566,3 +570,166 @@ def test_resume_does_not_reset_tokens_while_file_catches_up(transcript, monkeypa
     assert [b["batch"] for b in sent] == [1, 3]
     assert sent[1]["steps"] == [] and sent[1]["reopen"]
     assert "total_tokens" not in sent[1]
+
+
+def test_tool_result_masks_available_credentials(transcript, sent, monkeypatch):
+    """One short provider value must not disable masking of the other credentials."""
+    from ge_cli._workflow_upload import upload
+
+    provider = "unpatterned-provider-value"
+    nested = "opaque-refresh-material"
+    monkeypatch.setenv("OPENAI_API_KEY", provider)
+    monkeypatch.setenv("CODEX_AUTH_JSON", json.dumps({"refresh_token": nested}))
+    monkeypatch.setenv("GOOGLE_API_KEY", "tiny")
+    secrets = [provider, nested, "login-key-never-sent", KEY]
+    call = {"type": "tool_use", "id": "tool-1", "name": "Bash", "input": {}}
+    result = {
+        "type": "tool_result",
+        "tool_use_id": "tool-1",
+        "content": "output " + " ".join(secrets),
+    }
+    transcript.write_text(
+        _line("assistant", [call], id="msg-1", stop_reason="tool_use")
+        + _line("user", [result])
+    )
+    upload(_event(transcript, "SessionEnd"))
+    body = sent[0][1]
+    assert "output" in body["steps"][0]["observation"]["results"][0]["content"]
+    assert all(secret not in json.dumps(body) for secret in secrets)
+
+
+@pytest.mark.parametrize("resolved", [False, True])
+def test_linked_claude_home(transcript, sent, tmp_path, resolved):
+    """Claude can report either spelling of the chosen root, but no linked child."""
+    from ge_cli._workflow_upload import upload
+
+    home = tmp_path / ".claude"
+    moved = home.rename(tmp_path / "dotfiles")
+    home.symlink_to(moved, target_is_directory=True)
+    transcript.write_text(_line("user", "inside"))
+    folder = transcript.with_suffix("") / "subagents"
+    folder.mkdir(parents=True)
+    (folder / "agent-linked.jsonl").symlink_to(transcript)
+    path = transcript.resolve() if resolved else transcript
+    upload(_event(path, "PostToolUse"))
+    assert [(b["session"], b["steps"][0]["message"]) for _, b in sent] == [
+        (transcript.stem, "inside")
+    ]
+
+
+@pytest.mark.parametrize("code", [413, 422])
+@pytest.mark.parametrize("named", [False, True])
+def test_refused_lead_does_not_block_child_or_end(transcript, monkeypatch, code, named):
+    """A bad lead batch retains its error while the child and end still arrive."""
+    from typer.testing import CliRunner
+
+    from ge_cli._workflow_upload import upload
+    from ge_cli.main import app
+
+    if named:
+        monkeypatch.setenv("SE_WORKFLOW_RUN", "shared")
+    transcript.write_text(_line("user", "lead"))
+    folder = transcript.with_suffix("") / "subagents"
+    folder.mkdir(parents=True)
+    (folder / "agent-child.jsonl").write_text(_line("user", "child"))
+    ends = []
+    messages: list[str] = []
+
+    def accept(request):
+        """Refuse the lead, including when a named run ends sessions separately."""
+        body = json.loads(request.content)
+        if request.url.path.endswith("/end"):
+            ends.append(body)
+            return httpx.Response(200)
+        if body["session"] == transcript.stem:
+            return httpx.Response(code)
+        messages.extend(step["message"] for step in body["steps"])
+        return _receipt(1, 1)
+
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(accept))
+    )
+    upload(_event(transcript, "SessionEnd"))
+    assert messages == ["child"]
+    assert ends == (
+        [
+            {"run": "shared", "cli": "claude-code", "session": name}
+            for name in ("child", transcript.stem)
+        ]
+        if named
+        else [{"run": transcript.stem}]
+    )
+    result = CliRunner().invoke(app, ["workflow", "status"])
+    assert result.exit_code == 0 and str(code) in result.output
+    if code == 413:
+        assert "step 1" in result.output
+    lead = next(
+        row
+        for _, row in state.sessions(Path.cwd(), WORKFLOW)
+        if row["session"] == transcript.stem
+    )
+    assert not lead["ending"] and lead["offset"] == 0
+
+
+def test_missing_login_records_error_and_retains_end(transcript, sent, monkeypatch):
+    """Missing login shows a remedy and a later hook can still send the last turn."""
+    from typer.testing import CliRunner
+
+    from ge_cli._workflow_upload import main, upload
+    from ge_cli.main import app
+
+    login = _push.load_login()
+    _push.login_path().unlink()
+    transcript.write_text(_answer("final"))
+    monkeypatch.setattr(
+        sys, "stdin", io.StringIO(json.dumps(_event(transcript, "SessionEnd")))
+    )
+    main()
+    assert not sent
+    result = CliRunner().invoke(app, ["workflow", "status"])
+    assert result.exit_code == 0 and "not signed in: run se auth" in result.output
+    _push.save_login(login)
+    upload(_event(transcript, "PostToolUse"))
+    assert sent[0][1]["steps"][0]["message"] == "final"
+    assert sent[1] == ("end", {"run": transcript.stem})
+    assert state.sessions(Path.cwd(), WORKFLOW)[0][1]["last_error"] is None
+
+
+def test_child_stop_survives_temporary_end_failure(transcript, monkeypatch):
+    """Retry the child's end after a 503 without repeating accepted steps."""
+    from ge_cli._workflow_upload import upload
+
+    transcript.write_text(_line("user", "lead"))
+    folder = transcript.with_suffix("") / "subagents"
+    folder.mkdir(parents=True)
+    child = folder / "agent-child.jsonl"
+    child.write_text(_answer("final"))
+    calls = []
+
+    def accept(request):
+        """Drop the first child end, then allow the next hook to retry it."""
+        body = json.loads(request.content)
+        calls.append((request.url.path.split("/")[-1], body["session"]))
+        if "batch" in body:
+            return _receipt(1, 1)
+        return httpx.Response(503 if len(calls) == 3 else 200)
+
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(accept))
+    )
+    upload(
+        _event(
+            transcript,
+            "SubagentStop",
+            agent_id="child",
+            agent_transcript_path=str(child),
+        )
+    )
+    upload(_event(transcript, "PostToolUse"))
+    upload(_event(transcript, "PostToolUse"))
+    assert calls == [
+        ("batches", transcript.stem),
+        ("batches", "child"),
+        ("end", "child"),
+        ("end", "child"),
+    ]

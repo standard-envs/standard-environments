@@ -122,8 +122,9 @@ the child's environment only, and `trial` follows a hosted trial's steps and exi
 unless it completes. The command table lists all three.
 The workflow tracing section covers connecting a project, the user-held key,
 status, off, the detached hook, named runs, seats, lanes and ending a run.
-It also explains how Claude Code uploads masked session and subagent steps,
-reopens a session, retries interrupted uploads and reports an oversized step.
+It lists the credentials the uploader masks, the symlink rules and how
+to sign back in. It covers resumed sessions, retries and which session pauses
+when a batch is malformed or a step is too large.
 The API keys guide's CLI example prints the signed-in user ID. The Credentials
 guide says each role can list its own keys while contributors and admins can
 create them. The Harnesses guide says init updates a supported manifest or

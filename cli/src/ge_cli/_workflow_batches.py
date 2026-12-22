@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -92,6 +94,16 @@ class Session:
             )
         )
 
+    @contextmanager
+    def record_refusal(self) -> Iterator[None]:
+        """Keep malformed or oversized requests local to this session."""
+        try:
+            yield
+        except UploadFailed as exc:
+            self.error(exc)
+            if exc.status not in (413, 422):
+                raise
+
     def end(self, target: Destination, *, whole_run: bool = False) -> None:
         """End a session or its implicit run after the final batches."""
         body = target.run.copy()
@@ -100,7 +112,8 @@ class Session:
         response = target.post("end", body)
         if response.status_code not in (200, 404):
             raise _refused("end", response.status_code)
-        self.save(last_error=None)
+        if not self.row.get("pending"):
+            self.save(last_error=None)
 
     def send(
         self, target: Destination, data: bytes, *, final: bool, force: bool

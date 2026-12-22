@@ -66,6 +66,16 @@ def _stage(source: Path, destination: Path, scrubber: Scrubber) -> dict[str, Any
     return {"digest": f"sha256:{digest.hexdigest()}", "size": size, "executable": False}
 
 
+def credential_materials(*keys: str) -> list[str]:
+    """Collect trace credentials and the tokens inside provider JSON bundles."""
+    materials = [
+        *keys,
+        *(os.environ[n] for n in PROVIDER_CREDENTIAL_ENV_NAMES if os.environ.get(n)),
+    ]
+    materials += [child for material in materials for child in nested_secrets(material)]
+    return materials
+
+
 def push(
     login: _push.Login,
     client: httpx.Client,
@@ -78,15 +88,10 @@ def push(
     folder = folder.strip()
     if not folder:
         raise _push.PushRefused("trace folder must not be empty")
-    materials = [
-        login.key,
-        *(os.environ[n] for n in PROVIDER_CREDENTIAL_ENV_NAMES if os.environ.get(n)),
-    ]
-    materials += [child for material in materials for child in nested_secrets(material)]
     cache = Path.home() / ".cache" / "general-environments" / "tmp"
     try:
         cache.mkdir(parents=True, exist_ok=True, mode=0o700)
-        scrubber = Scrubber(materials)
+        scrubber = Scrubber(credential_materials(login.key))
         with tempfile.TemporaryDirectory(prefix="se-traces-", dir=cache) as temporary:
             staged = []
             for ordinal, group in enumerate(discover_groups(paths)):
