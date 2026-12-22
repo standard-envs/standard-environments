@@ -681,7 +681,7 @@ A pick a rebuild drops from its axis falls back to All, a picked term left with 
 has a score yet.", and a leaderboard change alone redraws the tile. The part's `pairs` is still written but no longer read. `analysisLayout` in
 `landing/src/lib/public-benchmark/analysis.ts` sizes that row from its width and bar count: the bars frame against the right edge
 as wide as its bars need, each slot the widest from 64px down to 38px at which the bars fit (a bar three-quarters of it) beside a ring chart 28% of the row tall
-(`RING_SHARE`, held to 300 to 460px, at any bar count); the bars also thin to leave the ring's box 120px more than that height (`RING_NAMES`), never into
+(`RING_SHARE`, held to 320 to 460px, at any bar count); the bars also thin to leave the ring's box 120px more than that height (`RING_NAMES`), never into
 scrolling, and the ring and its names sit in the box left of them. Bars past the 38px floor scroll inside their frame. `fadeFrame` puts that frame in the leaderboard's
 `tableFade` host, so its right edge fades while bars sit past it. `markEdges` marks the edges on each scroll. `markFrame` marks
 them on each layout and also gives the host `--bar`, the frame's scrollbar height, so the fade stops above a classic

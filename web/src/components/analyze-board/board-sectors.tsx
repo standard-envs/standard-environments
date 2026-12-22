@@ -79,9 +79,9 @@ function SectorRing({ v, axis, defs, lit, size, width }: { v: View; axis: Sector
     <ul id={said} hidden>{slices.map((s) => <li key={s.key || "none"}>{`${slice(s)}${s.definition ? ` ${s.definition}` : ""}`}</li>)}</ul>
     {/* The slice the arrow keys reached, for a screen reader to announce once idle; visually hidden, so nothing on the page changes. */}
     <span aria-live="polite" className="sr-only">{tip === null || !slices[tip] ? "" : slice(slices[tip])}</span>
-    {/* The hole passes hovers through to the ring. */}
+    {/* The hole passes hovers through to the ring; a total of four digits or more stays at the smaller size, to fit inside it. */}
     <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
-      <strong aria-hidden className="text-3xl font-semibold tabular-nums sm:text-4xl">{total}</strong><span aria-hidden className="text-sm text-muted">tasks</span></div>
+      <strong aria-hidden className={`text-3xl font-semibold tabular-nums ${total < 1000 ? "sm:text-4xl" : ""}`}>{total}</strong><span aria-hidden className="text-sm text-muted">tasks</span></div>
   </div>;
 }
 

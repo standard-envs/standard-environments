@@ -3363,9 +3363,9 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   measured otherwise, and its 95% interval where the cell stores one. The sector table, the card naming one sector under
   the ring and the slice pick are gone; a thin term draws no bars and gives its task count and the least it needs instead (`termScores`, 2026-12-22, STA-1235). Every sector is a slice, plus a translucent grey "No label" slice for unlabelled tasks, so the
   slices sum to the board's tasks (`chart-primitives.sectorSlices`), and that total sits in the
-  ring's middle. `chart-primitives.sectorPie(v, axis, size, definitions, width)` draws the ring `size` px tall in a `width` px box, the `ring` `rowFit`
-  gives `SectorRing` and its box, starting at 90 degrees. Its outer radius is 25% to 33% of `size`, smaller in a narrow box to leave a 90 px name column and a
-  16 px leader each side (`RING_EDGE`, `RING_NAME`, `RING_LEAD`), and its hole 56/88 of that (`RING_HOLE`). A slice whose name has every word fitting that column
+  ring's middle, in the larger size only under 1,000 tasks so four digits stay inside the hole. `chart-primitives.sectorPie(v, axis, size, definitions, width)` draws the ring `size` px tall in a `width` px box, the `ring` `rowFit`
+  gives `SectorRing` and its box, starting at 90 degrees. Its outer radius is 22.5% to 33% of `size`, smaller in a narrow box to leave a 90 px name column and a
+  10 px leader each side (`RING_EDGE`, `RING_NAME`, `RING_LEAD`), and its hole 56/88 of that (`RING_HOLE`). A slice whose name has every word fitting that column
   is named outside the ring with its share while its side's names, at 12 px a line, stay within `size - 2`: ECharts squeezes a longer column and `hideOverlap` then hides a
   name, share and all. The lines go to ECharts already broken and uncut (`overflow: "none"`): zrender's own wrap can give a space a line of its own, and the pie's default
   cuts a line 1 px short of its width. Where the box shrinks the ring the names are also
@@ -3431,8 +3431,8 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   240 px plot (`PLOT_HEIGHT`, the public page's least plot) at every width, and the chart is that plus the 26 px the means
   use and the band the longest name needs: the 10 px margin, cos 20 degrees of its length and sin 20 degrees of its two 13 px
   lines (`nameDrop`). Until then the chart was 472 px tall and the plot took what the names left, 343 px beside a ring drawn
-  339 px across on RandomBench at 1440 px and 285 px across at 390 px. The ring is drawn across half to two thirds of its
-  height, so on a phone it is well under the 240 px plot (158 px across in a 316 px row).
+  339 px across on RandomBench at 1440 px and 285 px across at 390 px. The ring is drawn across 45% to two thirds of its
+  height, so on a phone it is well under the 240 px plot (142 px across in a 316 px row).
   A leaning name reaches left of its bar by sin 20 degrees of its length, at about 7 px a character, and cos 20 degrees of
   one 13 px line, since the tick sits between its two lines (`nameReach`), so `rowFit`
   takes each name's length, left to right, and widens the bars by `lean`, what the first names reach past the plot's

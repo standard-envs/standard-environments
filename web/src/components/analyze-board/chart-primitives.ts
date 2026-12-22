@@ -403,9 +403,9 @@ export type SectorAxis = NonNullable<View["m"]["d"]["sectors"]>["axes"][number];
 /** About the width in pixels of a share label such as "26%" at the ring's 11 px type; a slice's arc shorter than it hides its label. */
 const RING_LABEL_PX = 28;
 /** The ring's outer edge as a share of its height, least and most, and its hole as a share of that edge. */
-const RING_EDGE = [0.25, 0.33] as const, RING_HOLE = 56 / 88;
+const RING_EDGE = [0.225, 0.33] as const, RING_HOLE = 56 / 88;
 /** The name column a ring makes room for on each side, and its leader line before the name, in px: layout sizes. */
-const RING_NAME = 90, RING_LEAD = 16;
+const RING_NAME = 90, RING_LEAD = 10;
 
 /** One slice of a sector ring: the sector, its primary tasks, its solid colour, and its registry definition. */
 export interface SectorSlice { key: string; name: string; tasks: number; color: string; definition?: string }
@@ -454,7 +454,7 @@ export function sectorPie(v: View, axis: SectorAxis, size: number, definitions?:
       stacked[side] += lines.length * 12;
       // The lines go in broken and are left alone: zrender's wrap adds blank lines, and its default cuts one 1 px short of the room.
       return { ...slice, labelLine: { show: true },
-        label: { position: "outside", ...(narrow ? { alignTo: "edge", edgeDistance: 0, bleedMargin: 0 } : {}), color: v.T.ink, width: room, overflow: "none",
+        label: { position: "outside", ...(narrow ? { alignTo: "edge", edgeDistance: 0, bleedMargin: 0 } : {}), distanceToLabelLine: 2, color: v.T.ink, width: room, overflow: "none",
           formatter: () => lines.join("\n") } };
     }
     return { ...slice, label: { show: (s.tasks / total) * 360 >= least, color: inkOn(s.color, [darkest([v.T.panel, v.T.bg]), v.T.ink], v.T.panel) },
@@ -470,7 +470,7 @@ export function sectorPie(v: View, axis: SectorAxis, size: number, definitions?:
   return { h: size, opt: { ...base(v), tooltip: tooltip(v, { formatter: card }),
     series: [{ type: "pie", radius: [inner, outer], center: ["50%", "50%"], startAngle: 90, labelLayout: { hideOverlap: true },
       label: { show: true, position: "inside", formatter: (p: { value: number }) => share(p.value), fontSize: 11, lineHeight: 12, fontWeight: 600 },
-      labelLine: { show: false, length: 6, length2: 6, lineStyle: { color: v.T.muted } }, itemStyle: { borderColor: v.T.panel, borderWidth: 2 },
+      labelLine: { show: false, length: 4, length2: 4, lineStyle: { color: v.T.muted } }, itemStyle: { borderColor: v.T.panel, borderWidth: 2 },
       // The slice hovered or picked takes the text colour, which no grey of the ring is.
       emphasis: { scale: true, scaleSize: 6, itemStyle: { color: v.T.ink } }, data }] } };
 }

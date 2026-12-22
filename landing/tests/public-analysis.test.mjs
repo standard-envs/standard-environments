@@ -120,18 +120,18 @@ async function capabilityRing(width, pen, content) {
 test("on a phone a slice whose name does not fit keeps its share, and a thin one only its card, while the ring shrinks to fit names", /** Fails if a name that would break is printed, a thin unnamed slice prints a share, or no name is printed. */ async () => {
   const { charts } = await capabilityRing(ROW[390]);
   const series = chartOf(charts, "pie").last.series[0];
-  // A 316px box: the ring's 79px radius leaves each side 63px for a name, about 8 characters a word with no canvas.
-  assert.deepEqual(series.radius, [50, 79]);
+  // A 316px box: the ring's 71px radius leaves each side 77px for a name, about 10 characters a word with no canvas.
+  assert.deepEqual(series.radius, [45, 71]);
   const named = series.data.filter(slice => slice.label.position === "outside");
   assert.ok(named.length > 0 && named.length < series.data.length, `${named.length} of ${series.data.length} named`);
   for (const slice of series.data) {
     const longest = Math.max(...slice.name.split(" ").map(word => word.length));
-    assert.equal(slice.label.position === "outside", longest * 7.2 <= 63, slice.name);
+    assert.equal(slice.label.position === "outside", longest * 7.2 <= 77, slice.name);
   }
   const total = series.data.reduce((sum, slice) => sum + slice.value, 0);
-  // A share needs 28px of arc on the ring's 64.5px middle circle, 6.9% of the ring.
+  // A share needs 28px of arc on the ring's 58px middle circle, 7.7% of the ring.
   for (const slice of series.data.filter(each => each.label.position !== "outside")) {
-    assert.equal(slice.label.show, slice.value / total >= 28 / (2 * Math.PI * 64.5), slice.name);
+    assert.equal(slice.label.show, slice.value / total >= 28 / (2 * Math.PI * 58), slice.name);
   }
 });
 
@@ -148,10 +148,27 @@ test("a ring name is measured at the weight it prints, so no word breaks beside 
   // A bold face is wider than a normal one: 9px a character here, against 5.
   const pen = { font: "", measureText: /** *text* at the set weight. */ text => ({ width: text.length * (pen.font.startsWith("600 ") ? 9 : 5) }) };
   const { charts } = await capabilityRing(ROW[390], pen);
-  // Each side has 63px: a word of 8 characters fits at 5px a character and not at 9.
+  // Each side has 77px: a word of 9 to 15 characters fits at 5px a character and not at 9.
   const { data } = chartOf(charts, "pie").last.series[0];
-  for (const slice of data) assert.equal(slice.label.position === "outside", Math.max(...slice.name.split(" ").map(word => word.length)) * 9 <= 63, slice.name);
+  for (const slice of data) assert.equal(slice.label.position === "outside", Math.max(...slice.name.split(" ").map(word => word.length)) * 9 <= 77, slice.name);
   assert.ok(data.some(slice => slice.label.position === "outside"));
+});
+
+test("the ring names every domain and the five biggest capabilities whole, on a phone and a 1024px page", /** Fails if one of those names is left off for want of room beside the ring. */ async () => {
+  // The widest words' px as Chrome drew them on 2026-12-22 at 600 11px in the Arial-metric face; other words run 5.5px a character.
+  const widths = { "Cross-domain": 74, Cybersecurity: 73.4, Mathematics: 66.6, Maintenance: 66.6, Engineering: 63.6, Accounting: 60.5,
+    Information: 60.5, Operations: 58.1, Computing: 58, Reasoning: 56.2 };
+  const pen = { font: "", measureText: /** *text*'s words at those widths, 3px a space. */ text => ({
+    width: text.split(" ").reduce((sum, word) => sum + (widths[word] ?? word.length * 5.5), 3 * (text.split(" ").length - 1)) }) };
+  for (const width of [ROW[390], ROW[1024]]) {
+    const { root, charts } = await capabilityRing(width, pen);
+    /** The drawn ring's slices, biggest first, and where each label stands. */
+    const stands = () => [...chartOf(charts, "pie").last.series[0].data].sort((a, b) => b.value - a.value).map(slice => [slice.name, slice.label.position]);
+    for (const [name, position] of stands().slice(0, 5)) assert.equal(position, "outside", `${width}px ${name}`);
+    axisButton(root, "Domain").click();
+    assert.equal(stands().length, 12);
+    for (const [name, position] of stands()) assert.equal(position, "outside", `${width}px ${name}`);
+  }
 });
 
 test("after All, every domain is a chip, biggest first, naming it and its tasks, none picked, one no model has a mean on too", async () => {

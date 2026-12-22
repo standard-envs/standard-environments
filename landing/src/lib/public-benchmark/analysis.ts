@@ -102,7 +102,7 @@ const SLOT = { min: 38, max: 64, alone: 96 } as const;
 /** The share of a slot its bar takes. */
 const BAR_SHARE = 0.75;
 /** The smallest and largest ring beside the bars, in px; the largest keeps the tile from towering over the page. */
-const RING = { min: 300, max: 460 } as const;
+const RING = { min: 320, max: 460 } as const;
 /** The ring's share of the row beside the bars, at any bar count. Measured live on 2026-11-17, 13 models drew a
  *  352px ring in a 1254px row; this share gives that row a 351px ring as bars join. */
 const RING_SHARE = 0.28;
@@ -127,9 +127,9 @@ export const NAME_CHAR = 7.2;
 /** See `NAME_CHAR`. */
 const META_CHAR = 6.2;
 /** The ring's outer edge as a share of its height, least and most, and its hole as a share of that edge, as the app's ring has them. */
-const RING_EDGE = [0.25, 0.33] as const, RING_HOLE = 56 / 88;
+const RING_EDGE = [0.225, 0.33] as const, RING_HOLE = 56 / 88;
 /** The name column a ring makes room for on each side, and its leader line before the name, in px: layout sizes. */
-const RING_NAME = 90, RING_LEAD = 16;
+const RING_NAME = 90, RING_LEAD = 10;
 /** The px bars beside the ring leave it past its size, for the names on both sides: a layout size. */
 const RING_NAMES = 120;
 /** The px a slice's printed share needs along the ring; ECharts prints no share on a slice narrower than that. */
@@ -365,7 +365,7 @@ function pieOption(analysis: PublicAnalysis, axis: Axis, t: Tokens, pick: string
       stacked[side] += lines.length * 12;
       // The lines go in broken and are left alone: zrender's wrap adds blank lines, and its default cuts one 1 px short of the room.
       return { ...slice, labelLine: { show: true },
-        label: { position: "outside", ...(narrow ? { alignTo: "edge", edgeDistance: 0, bleedMargin: 0 } : {}), color: t.fg, width: room, overflow: "none",
+        label: { position: "outside", ...(narrow ? { alignTo: "edge", edgeDistance: 0, bleedMargin: 0 } : {}), distanceToLabelLine: 2, color: t.fg, width: room, overflow: "none",
           formatter: () => lines.join("\n") } };
     }
     // A share on its slice takes the theme's darkest or lightest token, whichever reads better on it.
@@ -386,7 +386,7 @@ function pieOption(analysis: PublicAnalysis, axis: Axis, t: Tokens, pick: string
       type: "pie", id: "sectors", radius: [inner, outer], center: ["50%", "50%"], startAngle: 90, cursor: "default",
       labelLayout: { hideOverlap: true },
       label: { show: true, position: "inside", fontFamily: t.font, fontSize: 11, lineHeight: 12, fontWeight: 600, formatter: (point: { data: Slice }) => share(point.data.value) },
-      labelLine: { show: false, length: 6, length2: 6, lineStyle: { color: t.muted } },
+      labelLine: { show: false, length: 4, length2: 4, lineStyle: { color: t.muted } },
       itemStyle: { borderColor: t.raised, borderWidth: 2 },
       // The slice under the pointer takes the text colour, which no grey of the ring is, as in the app.
       emphasis: { scale: true, scaleSize: 5, itemStyle: { color: t.fg } }, data,

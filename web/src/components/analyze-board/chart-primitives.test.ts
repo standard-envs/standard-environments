@@ -169,6 +169,27 @@ it("measures a ring name at the weight it prints, so no word breaks beside the r
   } finally { spy.mockRestore(); }
 });
 
+it("names the biggest sectors of both axes whole, on a phone's ring and a 1024 px page's", () => {
+  // The widest words' px as Chrome drew them on 2026-12-22 at 600 11px in the Arial-metric face; other words run 5.5 px a character.
+  const widths: Record<string, number> = { "Cross-domain": 74, Cybersecurity: 73.4, Mathematics: 66.6, Maintenance: 66.6, Engineering: 63.6,
+    Accounting: 60.5, Information: 60.5, Operations: 58.1, Computing: 58, Reasoning: 56.2 };
+  const drawn = (text: string) => text.split(" ").reduce((sum, word) => sum + (widths[word] ?? word.length * 5.5), 3 * (text.split(" ").length - 1));
+  const spy = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ font: "", measureText: (text: string) => ({ width: drawn(text) }) } as unknown as CanvasRenderingContext2D);
+  // Both axes of the 362-task board measured: the domains' five biggest end in a tie, so every one of the twelve is named.
+  const domains: [string, number][] = [["Software & Computing", 66], ["General & Cross-domain", 29], ["Mathematics", 29], ["Finance & Accounting", 28],
+    ["Natural Sciences", 27], ["Engineering", 27], ["Business & Operations", 27], ["Cybersecurity", 27], ["Health & Medicine", 26],
+    ["Law & Public Policy", 26], ["Social Sciences", 26], ["Humanities & Creative Arts", 24]];
+  const biggest: [string, number][] = [["Coding & Software Maintenance", 85], ["Analysis & Reasoning", 77], ["Data Analysis & Modeling", 49],
+    ["Workflow Execution", 33], ["Research & Information Retrieval", 26], ["The rest", 92]];
+  try {
+    for (const size of [324, 320]) for (const [sectors, count] of [[domains, 12], [biggest, 5]] as const) {
+      const [series] = sectorPie(view(), capabilities(sectors), size, undefined, size).opt.series as Ring[];
+      expect(series.data.slice(0, count).map((d) => [d.name, d.label.position]), `${size}px`)
+        .toEqual(sectors.slice(0, count).map(([name]) => [name, "outside"]));
+    }
+  } finally { spy.mockRestore(); }
+});
+
 it("colours the ring in shades no model bar wears, each at 3:1 on the card, with no shade beside itself", () => {
   const v = view();
   const dark = { ...T, panel: "#21272d", bg: "#191f23", ink: "#edf3f7" };

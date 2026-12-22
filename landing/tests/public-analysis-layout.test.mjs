@@ -19,7 +19,7 @@ test("the row's sizing: every slot is 38 to 64px, a bar three-quarters of it, an
       assert.equal(layout.frameWidth, Math.min(layout.barsWidth, layout.stacked ? width : width - 40 - layout.ring), at);
       assert.ok(layout.barsWidth <= layout.frameWidth || layout.slot === 38, `${at}: only bars at the 38px floor scroll`);
       if (layout.stacked) assert.equal(layout.ring, Math.min(width, 460), at);
-      else assert.ok(layout.ring >= 300 && layout.ring <= 460, `${at}: ring ${layout.ring}`);
+      else assert.ok(layout.ring >= 320 && layout.ring <= 460, `${at}: ring ${layout.ring}`);
       if (last) {
         assert.ok(layout.slot <= last.slot, `${at}: more rows never widen a slot`);
         assert.equal(layout.ring, last.ring, `${at}: more rows never resize the ring`);
@@ -29,10 +29,10 @@ test("the row's sizing: every slot is 38 to 64px, a bar three-quarters of it, an
   }
 });
 
-test("the ring beside the bars keeps one size at any number of bars, 28% of the row from 300 to 460px, and the bars thin instead", /** Fails if the ring beside the bars changes size with the bar count, or is not 28% of the row held to 300 to 460px. */ () => {
+test("the ring beside the bars keeps one size at any number of bars, 28% of the row from 320 to 460px, and the bars thin instead", /** Fails if the ring beside the bars changes size with the bar count, or is not 28% of the row held to 320 to 460px. */ () => {
   for (const width of [700, 880, 1000, 1254, 1500, 1700, 2000]) {
     const rings = new Set([1, 2, 5, 11, 13, 20, 30, 60].map(/** The ring beside *rows* bars. */ rows => analysisLayout(width, rows).ring));
-    assert.deepEqual([...rings], [Math.min(460, Math.max(300, Math.round(width * 0.28)))], `${width}px`);
+    assert.deepEqual([...rings], [Math.min(460, Math.max(320, Math.round(width * 0.28)))], `${width}px`);
   }
   // At the 1440px page's row, 13 bars thin to 55px slots to leave the ring's names 120px, 20 to the 38px floor, and 30 scroll.
   assert.deepEqual([13, 20, 30].map(/** *rows*' slot and whether they scroll. */ rows => {
@@ -49,8 +49,8 @@ test("the row's sizing at the page's widths: 20 rows fit a 1440px page with no s
   assert.deepEqual(seen(ROW[1440], 13), { stacked: false, ring: 351, slot: 55, bar: 41, barsWidth: 731, frameWidth: 731 });
   assert.deepEqual(seen(ROW[1440], 30), { stacked: false, ring: 351, slot: 38, bar: 29, barsWidth: 1156, frameWidth: 863 });
   assert.deepEqual(seen(ROW[1440], 1), { stacked: false, ring: 351, slot: 64, bar: 48, barsWidth: 80, frameWidth: 80 });
-  assert.deepEqual(seen(ROW[1024], 13), { stacked: false, ring: 300, slot: 38, bar: 29, barsWidth: 510, frameWidth: 510 });
-  assert.deepEqual(seen(ROW[1024], 20), { stacked: false, ring: 300, slot: 38, bar: 29, barsWidth: 776, frameWidth: 540 });
+  assert.deepEqual(seen(ROW[1024], 13), { stacked: false, ring: 320, slot: 38, bar: 29, barsWidth: 510, frameWidth: 510 });
+  assert.deepEqual(seen(ROW[1024], 20), { stacked: false, ring: 320, slot: 38, bar: 29, barsWidth: 776, frameWidth: 520 });
   assert.deepEqual(seen(ROW[390], 5), { stacked: true, ring: 316, slot: 60, bar: 45, barsWidth: 316, frameWidth: 316 });
   assert.deepEqual(seen(ROW[390], 11), { stacked: true, ring: 316, slot: 38, bar: 29, barsWidth: 434, frameWidth: 316 });
 });
@@ -120,7 +120,7 @@ test("a leaning name: its band is cos(20°) of the longest name, and the bars bl
   };
   assert.deepEqual(seen(ROW[1440], 11), { stacked: false, ring: 351, slot: 63, left: 34, barsWidth: 735, frameWidth: 735, names: 159, height: 425, plot: 240, ringTop: 37 });
   assert.deepEqual(seen(ROW[1440], 20), { stacked: false, ring: 351, slot: 38, left: 46, barsWidth: 814, frameWidth: 814, names: 159, height: 425, plot: 240, ringTop: 37 });
-  assert.deepEqual(seen(ROW[1024], 11), { stacked: false, ring: 300, slot: 38, left: 46, barsWidth: 472, frameWidth: 472, names: 159, height: 425, plot: 240, ringTop: 62 });
-  assert.deepEqual(seen(ROW[1024], 20), { stacked: false, ring: 300, slot: 38, left: 46, barsWidth: 814, frameWidth: 540, names: 159, height: 425, plot: 240, ringTop: 62 });
+  assert.deepEqual(seen(ROW[1024], 11), { stacked: false, ring: 320, slot: 38, left: 46, barsWidth: 472, frameWidth: 472, names: 159, height: 425, plot: 240, ringTop: 52 });
+  assert.deepEqual(seen(ROW[1024], 20), { stacked: false, ring: 320, slot: 38, left: 46, barsWidth: 814, frameWidth: 520, names: 159, height: 425, plot: 240, ringTop: 52 });
   assert.deepEqual(seen(ROW[390], 11), { stacked: true, ring: 316, slot: 38, left: 46, barsWidth: 472, frameWidth: 316, names: 159, height: 425, plot: 240, ringTop: 0 });
 });

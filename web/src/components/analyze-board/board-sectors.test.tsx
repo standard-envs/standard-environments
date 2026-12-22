@@ -358,6 +358,19 @@ it("gives a chip with no bars the row's width when the row is stacked, so its no
   expect(screen.getByText("No values recorded for these run groups").parentElement!.className.split(" ")).toContain("w-full");
 });
 
+it("sets the ring's total in the smaller size from four digits, so it stays inside the hole", () => {
+  /** The class of the total the ring prints for *view*'s first axis with *more* unlabelled tasks. */
+  const sized = (more: number) => {
+    const v = view();
+    v.m.d.sectors!.axes[0].unlabelled += more;
+    render(<SectorMix v={v} metric="reward" scope="all" draw={draw} />);
+    const total = screen.getByText(String(33 + more), { selector: "strong" }).className;
+    cleanup();
+    return total.split(" ").filter((name) => name.includes("text-"));
+  };
+  expect([sized(0), sized(966), sized(967)]).toEqual([["text-3xl", "sm:text-4xl"], ["text-3xl", "sm:text-4xl"], ["text-3xl"]]);
+});
+
 it("lets a keyboard read every slice: the ring takes focus, describes each sector, and the arrow keys walk its hover card", () => {
   render(<SectorMix v={view()} metric="reward" scope="all" draw={draw} />);
   const group = screen.getByRole("group", { name: "Sectors by domain" });
