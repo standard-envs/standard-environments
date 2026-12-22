@@ -120,19 +120,12 @@ def _send_one(
     batches: list[list[str]],
     end_child: bool,
     end_on_force: bool = True,
-    max_offset: int | None = None,
 ) -> tuple[bool, bool]:
     """Send one session's unread bytes and optionally end it."""
     finished = False
-    active.cutting = max_offset is not None
-    try:
-        with active.record_refusal():
-            active.send(
-                target, data, final_at=boundary, force=force, max_offset=max_offset, batches=batches
-            )
-            finished = boundary is not None and active.row["offset"] >= boundary
-    finally:
-        active.cutting = False
+    with active.record_refusal():
+        active.send(target, data, final_at=boundary, force=force, batches=batches)
+        finished = boundary is not None and active.row["offset"] >= boundary
     ended = False
     if end_child and active.started and (finished or (force and end_on_force)):
         with active.record_refusal():
@@ -236,7 +229,6 @@ def _flush(
     target: Destination,
     *,
     batches: list[list[str]],
-    max_offset: int | None = None,
 ) -> list[tuple[Session, bytes]] | None:
     """Flush one run's lead and subagent group; return the group on success."""
     from ge_cli import _workflow_state as state
@@ -258,21 +250,12 @@ def _flush(
             target.seat,
         )
 
-    if max_offset is not None:
-        row["_cut_limit"] = max_offset
-    try:
-        group = target.cli.read_group(lead, target, load_session)
-    finally:
-        row.pop("_cut_limit", None)
+    group = target.cli.read_group(lead, target, load_session)
 
     stopped = dict(row.get("stopped", {}))
     for active, data in group:
         name = active.row["session"]
-        if (
-            (max_offset is None or active is not lead)
-            and name in stopped
-            and stopped[name] is None
-        ):
+        if not active.cutting and name in stopped and stopped[name] is None:
             stopped[name] = active.row["offset"] + len(data)
     if stopped != row.get("stopped", {}):
         lead.save(stopped=stopped.copy())
@@ -281,23 +264,21 @@ def _flush(
             name = active.row["session"]
             if target.cli.prepare_read is not None:
                 data = target.cli.prepare_read(lead, active, target, data)
-            cut_lead = max_offset is not None and active is lead
             finished, _ = _send_one(
                 active,
                 target,
                 data,
-                boundary=None if cut_lead else stopped.get(name),
-                force=True if cut_lead else ending,
+                boundary=None if active.cutting else stopped.get(name),
+                force=active.cutting or ending,
                 batches=batches,
                 end_child=active is not lead,
                 end_on_force=named,
-                max_offset=max_offset if cut_lead else None,
             )
             if finished:
                 stopped.pop(name, None)
         _flush_end_pending(meta_path, meta, lead, target)
         if (
-            max_offset is None
+            not lead.cutting
             and ending
             and not meta.get("done")
             and (lead.started or (not named and any(s.started for s, _ in group)))
@@ -308,12 +289,12 @@ def _flush(
                 if not named:
                     meta["ended"] = True
                     state.write_state(meta_path, meta)
-        elif max_offset is None and ending and target.cli.on_ended is not None:
+        elif not lead.cutting and ending and target.cli.on_ended is not None:
             target.cli.on_ended(lead)
     except UploadFailed:
         return None
-    if (max_offset is None and ending) or stopped != row.get("stopped", {}):
-        lead.save(ending=False if max_offset is None else ending, stopped=stopped)
+    if (not lead.cutting and ending) or stopped != row.get("stopped", {}):
+        lead.save(ending=lead.cutting and ending, stopped=stopped)
     return group
 
 
@@ -329,26 +310,28 @@ def _cut_and_flush(
         meta_path, meta, lead, target, force=bool(lead.row.get("ending"))
     )
     done_at = meta.get("done_at")
-    if (
-        meta.get("done")
-        and isinstance(done_at, (int, float))
-        and not meta.get("named")
-        and (
-            float(meta.get("last_prompt_at") or 0.0) >= float(done_at)
-            or not target.cli.new_work_events
-        )
-    ):
+    if meta.get("done") and isinstance(done_at, (int, float)) and not meta.get("named"):
         if logs := meta.get("files", {}).get(lead.row["session"]):
             *earlier, current = (lead.root / rel for rel in logs)
             lead.file, lead.earlier = current, tuple(earlier)
         try:
             lead_data = lead.read()
-        except (FileNotFoundError, ConfinedReadRefusedError, NotADirectoryError):
+        except (
+            FileNotFoundError,
+            ConfinedReadRefusedError,
+            NotADirectoryError,
+            IsADirectoryError,
+        ):
             lead_data = b""
-        rel_split = find_next_prompt(target.cli, lead, lead_data, float(done_at))
-        if rel_split is not None:
-            split_at = lead.row["offset"] + rel_split
-            group = _flush(meta_path, meta, lead, target, batches=batches, max_offset=split_at)
+        checked, found = find_next_prompt(target.cli, lead, lead_data, done_at)
+        # A group read or retry can see bytes appended after this scan.
+        split_at = lead.read_through = lead.row["offset"] + checked
+        if found and (
+            float(meta.get("last_prompt_at") or 0.0) >= done_at
+            or not target.cli.new_work_events
+        ):
+            lead.cutting = True
+            group = _flush(meta_path, meta, lead, target, batches=batches)
             if group is None or lead.row.get("pending"):
                 return
             active_children: dict[str, dict[str, Any]] = meta.setdefault(

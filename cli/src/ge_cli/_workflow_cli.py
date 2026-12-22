@@ -15,7 +15,7 @@ from contextlib import suppress
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any, Literal, Protocol
 from uuid import UUID, uuid4
 
 from ge_cli._entry import (
@@ -135,9 +135,13 @@ class WorkflowCli:
     session_env_vars: tuple[str, ...] = ()
     #: Wake kinds announcing a new prompt after `done`; empty cuts on prompt records.
     new_work_events: frozenset[str] = frozenset({"UserPromptSubmit"})
-    #: Return the UTC epoch timestamp of a genuine user-prompt record, or None.
+    #: Prompt time in UTC, "pending" while awaiting its hook, or None otherwise.
     prompt_time: (
-        Callable[[dict[str, Any], dict[str, Any], int, int], float | None] | None
+        Callable[
+            [dict[str, Any], dict[str, Any], int, int],
+            float | Literal["pending"] | None,
+        ]
+        | None
     ) = None
 
 
@@ -221,10 +225,10 @@ def _content_text(content: object, block_types: tuple[str, ...]) -> str:
 
 def find_next_prompt(
     cli: WorkflowCli, lead: Session, data: bytes, done_at: float
-) -> int | None:
-    """Return the byte start of the first prompt record at or after *done_at*."""
+) -> tuple[int, bool]:
+    """Return the checked prefix length and whether the next prompt starts there."""
     if cli.prompt_time is None:
-        return None
+        return len(data), False
     base, pos = lead.row["offset"], 0
     for raw in data.splitlines(keepends=True):
         if not raw.endswith(b"\n"):
@@ -235,10 +239,12 @@ def find_next_prompt(
             event = None
         if isinstance(event, dict):
             ts = cli.prompt_time(event, lead.row, base + pos, base + pos + len(raw))
+            if ts == "pending":
+                break
             if ts is not None and ts >= done_at:
-                return pos
+                return pos, True
         pos += len(raw)
-    return None
+    return pos, False
 
 
 def _claude_prompt_time(event: dict[str, Any], *_rest: Any) -> float | None:
@@ -389,7 +395,6 @@ def _claude_read_group(
     group: list[tuple[Session, bytes]] = []
     calls: dict[str, str] = {}
     own: dict[str, str | None] = {}
-    max_offset = lead.row.get("_cut_limit")
     for name, session in files.items():
         try:
             data = session.read()
@@ -397,8 +402,6 @@ def _claude_read_group(
             if session is lead:
                 raise
             continue
-        if session is lead and isinstance(max_offset, int):
-            data = data[: max(0, max_offset - session.row["offset"])]
         if session is lead and lead.unread and "fork_at" in lead.row:
             end = _claude_copy_end(lead.row["fork_at"], data)
             if end is None:
@@ -424,7 +427,7 @@ def _claude_read_group(
         if not child.started:
             parent = calls.get(own[child.row["session"]] or "")
             if parent is None:
-                if isinstance(max_offset, int) or (
+                if lead.cutting or (
                     not lead.row.get("ending")
                     and child.row["session"] not in lead.row["stopped"]
                 ):
@@ -1676,7 +1679,7 @@ def _grok_add_hooks() -> tuple[Path, str]:
 
 def _grok_prompt_time(
     event: dict[str, Any], row: dict[str, Any], start: int, stop: int
-) -> float | None:
+) -> float | Literal["pending"] | None:
     """Match a Grok user record to its saved UserPromptSubmit hook timestamp."""
     msg = event.get("message")
     if (
@@ -1686,7 +1689,9 @@ def _grok_prompt_time(
     ):
         return None
     turns = _grok_turns(row.get("turns"))
-    return max((e.prompt_ts for e in turns if start <= e.pos <= stop), default=None)
+    return max(
+        (e.prompt_ts for e in turns if start <= e.pos <= stop), default="pending"
+    )
 
 
 GROK = WorkflowCli(

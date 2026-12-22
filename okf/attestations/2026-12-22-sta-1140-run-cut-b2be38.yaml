@@ -47,3 +47,10 @@
   status: pass
   method: "Read the Codex usage and run boundary paragraphs against _cut_and_flush, Session.send, Session._advance and project_codex_session."
   details: "The next run keeps SessionPiece.carried for Codex model and token deltas and starts its own totals at zero."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1140-run-cut"
+  at: "2026-12-22T20:17:48.894423Z"
+  kind: reread
+  status: pass
+  method: "Reread lines 345-375 against _cut_and_flush, Session.read, find_next_prompt and _grok_prompt_time. Did not reread the rest of the note."
+  details: "After done the checked prefix bounds the old run even before the prompt wake. Grok waits for its hook timestamp."

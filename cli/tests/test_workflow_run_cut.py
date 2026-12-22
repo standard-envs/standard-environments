@@ -837,6 +837,100 @@ def test_resume_after_plain_close_reopens_but_after_done_stays_closed(
     ]
 
 
+@pytest.mark.parametrize("stored", [False, True], ids=["before-store", "after-store"])
+@pytest.mark.parametrize(
+    "before_done", [False, True], ids=["after-done", "before-done"]
+)
+def test_pending_closing_batch_stops_before_next_prompt(
+    env: tuple[Path, _FakePlatform],
+    monkeypatch: pytest.MonkeyPatch,
+    stored: bool,
+    before_done: bool,
+) -> None:
+    """A lost closing reply must retry within Run 1 even if the prompt wake is late."""
+    from ge_cli._workflow_upload import upload
+
+    root, platform = env
+    path = _claude_log(root)
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", path.stem)
+    monkeypatch.setattr(time, "time", lambda: 1_766_410_000.0)
+    path.write_text(_line("user", "first"))
+    upload(_event(path, "Stop"))
+    closing = _assistant("m1", [{"type": "text", "text": "closing"}])
+    with path.open("a") as handle:
+        handle.write(closing)
+
+    original = platform.handle
+    attempted = []
+
+    def disconnect(request: httpx.Request) -> httpx.Response:
+        """Lose the reply at either side of the receiver's commit."""
+        attempted.append(json.loads(request.content))
+        if stored:
+            original(request)
+        raise httpx.ReadError("lost reply")
+
+    if before_done:
+        with monkeypatch.context() as patch:
+            patch.setattr(platform, "handle", disconnect)
+            upload(_event(path, "Stop"))
+    assert CliRunner().invoke(app, ["workflow", "done"]).exit_code == 0
+    with path.open("a") as handle:
+        handle.write(_line("user", "second", timestamp=_iso_at(time.time())))
+    if not before_done:
+        with monkeypatch.context() as patch:
+            patch.setattr(platform, "handle", disconnect)
+            upload(_event(path, "Stop"))
+
+    _, row = state.sessions(root, WORKFLOW)[0]
+    assert row["pending"]["length"] == len(closing.encode())
+    assert [s["message"] for s in attempted[0]["steps"]] == ["closing"]
+    upload(_event(path, "UserPromptSubmit", prompt="second"))
+    upload(_event(path, "Stop"))
+    retried = [b for b in platform.batches if b["run"] == path.stem and b["batch"] == 2]
+    assert retried == [attempted[0]] * (2 if stored else 1)
+    assert platform.runs[("default", path.stem)]["ended"]
+    assert [
+        (b["batch"], s["step_id"], s["message"])
+        for b in platform.batches
+        if b["run"] == f"{path.stem}-2"
+        for s in b["steps"]
+    ] == [(1, 1, "second")]
+
+
+def test_prompt_appended_after_cut_scan_waits_for_the_next_read(
+    env: tuple[Path, _FakePlatform], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A prompt appended between the scan and the group read cannot enter Run 1."""
+    from ge_cli import _workflow_cli
+    from ge_cli._workflow_upload import upload
+
+    root, platform = env
+    path = _claude_log(root)
+    path.write_text(_line("user", "first"))
+    upload(_event(path, "Stop"))
+    monkeypatch.setenv("CLAUDE_CODE_SESSION_ID", path.stem)
+    assert CliRunner().invoke(app, ["workflow", "done"]).exit_code == 0
+    scan = _workflow_cli.find_next_prompt
+
+    def append_after_scan(*args: Any) -> Any:
+        """Append the next prompt after the hook worker checked EOF."""
+        split = scan(*args)
+        with path.open("a") as handle:
+            handle.write(_line("user", "second"))
+        return split
+
+    with monkeypatch.context() as patch:
+        patch.setattr(_workflow_cli, "find_next_prompt", append_after_scan)
+        upload(_event(path, "UserPromptSubmit", prompt="second"))
+    upload(_event(path, "Stop"))
+    assert [
+        (b["run"], s["step_id"], s["message"])
+        for b in platform.batches
+        for s in b["steps"]
+    ] == [(path.stem, 1, "first"), (f"{path.stem}-2", 1, "second")]
+
+
 def test_lost_reply_at_cut_and_start_offset_rewind(
     env: tuple[Path, _FakePlatform], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -1932,6 +2026,37 @@ def test_pi_resumed_and_forked_sessions_keep_skipped_history_out_of_run_2(
         if b["run"] == "pi-res-2"
         for s in b["steps"]
     ] == ["res job 2", "res ans 2"]
+
+
+def test_grok_waits_for_next_prompt_timestamp_after_done(
+    env: tuple[Path, _FakePlatform], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A previous Stop can see an undated Grok prompt before its hook arrives."""
+    from ge_cli._workflow_upload import upload
+
+    root, platform = env
+    now = 1_766_450_000.0
+    monkeypatch.setattr(time, "time", lambda: now)
+    path = _grok_log(root, "delayed")
+    upload(_grok_event("user_prompt_submit", "delayed", now - 5), cli="grok")
+    path.write_text(_grok_rec("user", [{"type": "text", "text": "first"}]))
+    upload(_grok_event("pre_tool_use", "delayed", now - 3, path), cli="grok")
+    monkeypatch.setenv("GROK_SESSION_ID", "delayed")
+    assert CliRunner().invoke(app, ["workflow", "done"]).exit_code == 0
+    with path.open("a") as handle:
+        handle.write(_grok_rec("assistant", [{"type": "text", "text": "closing"}]))
+        handle.write(_grok_rec("user", [{"type": "text", "text": "second"}]))
+    upload(_grok_event("stop", "delayed", now + 1, path, reason="end_turn"), cli="grok")
+    upload(_grok_event("user_prompt_submit", "delayed", now + 2, path), cli="grok")
+    assert [
+        (b["run"], s["step_id"], s["message"])
+        for b in platform.batches
+        for s in b["steps"]
+    ] == [
+        ("delayed", 1, "first"),
+        ("delayed", 2, "closing"),
+        ("delayed-2", 1, "second"),
+    ]
 
 
 def test_grok_done_cuts_run_using_hook_prompt_time_and_selects_run(
