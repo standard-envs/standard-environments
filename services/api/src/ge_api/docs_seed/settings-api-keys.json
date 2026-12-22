@@ -64,5 +64,5 @@
     {"key": "settings-api-keys-call-records", "block_id": "settings-api-keys-call-records"},
     {"key": "settings-api-keys-call-records-deletion", "block_id": "settings-api-keys-call-records-deletion"}
   ],
-  "source_refs": ["okf/architectures/run-submission.md", "okf/adrs/adr-0040-cli-api-proxy.md", "okf/adrs/adr-0013-self-service-api-keys.md", "okf/adrs/adr-0078-live-agent-tracing.md", "okf/adrs/adr-0029-cli-live-gateway-tracing.md", "okf/architectures/live-events.md", "okf/architectures/organizations.md", "okf/architectures/platform-gateway.md"]
+  "source_refs": ["okf/architectures/run-submission.md", "okf/adrs/adr-0040-cli-api-proxy.md", "okf/adrs/adr-0013-self-service-api-keys.md", "okf/adrs/adr-0079-live-agent-tracing.md", "okf/adrs/adr-0029-cli-live-gateway-tracing.md", "okf/architectures/live-events.md", "okf/architectures/organizations.md", "okf/architectures/platform-gateway.md"]
 }

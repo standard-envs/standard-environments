@@ -39,6 +39,10 @@ def upgrade() -> None:
         postgresql_not_valid=True,
     )
     # Commit NOT VALID add first so VALIDATE and CONCURRENTLY avoid blocking writes.
+    # Review note (cubic #4282), shown invalid: env.py's bound_lock_waits omits
+    # lock_timeout in AUTOCOMMIT (migration_retry.py:32-36); a 2 s timeout here can
+    # abort CREATE INDEX CONCURRENTLY into an invalid index, and both statements take
+    # only SHARE UPDATE EXCLUSIVE (matches 20261204 and 20261211 migrations).
     with op.get_context().autocommit_block():
         # bounded: DDL only; validates FK under SHARE UPDATE EXCLUSIVE.
         op.execute(f"ALTER TABLE api_keys VALIDATE CONSTRAINT {_FK_NAME}")

@@ -61,10 +61,10 @@
   status: pass
   method: "Read decision 8 (lines 123-131) of adr-0013-self-service-api-keys.md against services/api/src/ge_api/services/api_keys.py, routers/settings.py, routers/traces.py, schemas.py, and test_api_key_workflows.py at bbcde41a7; earlier decisions 1-7 not re-read."
   details: "Added decision 8 for optional workflow_id on POST /settings/api-keys, ON DELETE SET NULL, and browser-session owner-only GET /trace-folders/{folder_id}/api-keys."
-- note: "okf/adrs/adr-0078-live-agent-tracing.md"
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
   by: "agent9/sta-1138-workflow-api-key"
-  at: "2026-12-22T01:21:30.586765Z"
+  at: "2026-12-22T01:56:39.312011Z"
   kind: reread
   status: pass
-  method: "Read adr-0078-live-agent-tracing.md in full (lines 1-188) against plans/issues/PLAN.md, plans/contract.md (sections 1-13), and STA-1138 implementation at bbcde41a7 (identity.py, api_keys.py, settings.py, traces.py, schemas.py, zero/src/schema.ts, migration 20261222_api_key_workflow_id.py)."
-  details: "New ADR recording the decided live agent tracing architecture and the STA-1138 workflow_id key mapping implemented in this PR."
+  method: "Read adr-0079-live-agent-tracing.md in full (lines 1-188) against plans/issues/PLAN.md, plans/contract.md (sections 1-13), and STA-1138 implementation rebased onto origin/main 8f6774a2a (identity.py, api_keys.py, settings.py, traces.py, schemas.py, zero/src/schema.ts, migration 20261222_api_key_workflow_id.py)."
+  details: "Renumbered ADR to 0079 after origin/main e8ae23e28 took adr-0078-dataset-recovery.md."

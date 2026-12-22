@@ -105,7 +105,7 @@ owner’s imported attempts across versions without fetching the raw traces.
 
 STA-1138 (2026-12-22) adds `GET /trace-folders/{folder_id}/api-keys` (tagged
 `traces`, `page-read`, called by `web/src/data/api-keys-client.ts`) and adds
-optional `workflow_id` to `ApiKeyCreate` and `ApiKeyRead`. [ADR-0078](../adrs/adr-0078-live-agent-tracing.md)
+optional `workflow_id` to `ApiKeyCreate` and `ApiKeyRead`. [ADR-0079](../adrs/adr-0079-live-agent-tracing.md)
 
 ## Drift
 

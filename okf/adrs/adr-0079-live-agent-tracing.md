@@ -1,6 +1,6 @@
 ---
 type: adr
-title: "ADR-0078: Live Tracing for External Coding Agents"
+title: "ADR-0079: Live Tracing for External Coding Agents"
 description: "Decided architecture for live agent tracing: a workflow is a trace folder, an SE API key carries an optional immutable workflow_id, clients project and mask steps locally into create-only CAS batches, and the API streams them over database-woken SSE without polling."
 resource: "services/api/src/ge_api/services/api_keys.py"
 tags:
@@ -29,7 +29,7 @@ links:
   - "https://linear.app/standard-environments/document/plan-live-tracing-for-your-own-coding-agents-sta-1104-42a207e18190"
 ---
 
-# ADR-0078: Live Tracing for External Coding Agents
+# ADR-0079: Live Tracing for External Coding Agents
 
 ## Status
 
@@ -53,8 +53,12 @@ and trace-to-skill without slowing the single-process API.
 1. **A workflow is a trace folder.** There is no second workflow container: `workflow_id`
    is `trace_folders.folder_id`. Folder naming, sharing, deletion, and live folder
    notices (`trace_folder:<id>`, `trace_folders:<user>`) already exist in
-   `services/traces.py`. STA-1136 opens `/tasks?section=workflows` to folder owners
-   regardless of role (admins and devs still get 404 on other users' folders).
+   `services/api/src/ge_api/services/traces.py` and
+   `services/api/src/ge_api/services/live_changes.py`. On `main` today,
+   `_require_reader` denies admins and devs their own folders; STA-1136 (PR #4280)
+   changes `_require_reader` and `okf/architectures/trace-data.md` so folder owners of
+   any role can read and upload to their own folders while admins and devs still get
+   404 on other users' folders.
 2. **SE API key to workflow mapping (implemented in STA-1138).** `api_keys` carries a
    nullable `workflow_id` foreign key referencing `trace_folders.folder_id` with
    `ON DELETE SET NULL` and a partial index (`WHERE workflow_id IS NOT NULL`).
@@ -132,7 +136,7 @@ and trace-to-skill without slowing the single-process API.
        paths and inodes are not stored)
      - `.claude/projects/...`, `.codex/sessions/...` (masked finished logs),
        `atif/<cli log folder>/...` (the finished logs converted to ATIF by the existing
-       `ge_core/trace_convert.py`, keeping raw logs and `live/` batches if conversion
+       `packages/ge-core/src/ge_core/trace_convert.py`, keeping raw logs and `live/` batches if conversion
        fails), and `run.json` (written last) under the same run folder once the run
        ends (STA-1144, with additional CLIs in STA-1145 to STA-1148)
      - If the workflow is deleted while a batch is in flight, `add_batch` deletes the

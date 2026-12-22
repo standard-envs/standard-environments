@@ -467,7 +467,7 @@ the shared initiate-login URL with one developer's localhost address.
    on a `dev_header` deployment, whose backend never reads stored keys. Only an
    account that can push (contributor, or an admin) may create one (403 for a lab
    account), and the page hides the create form from the rest. The list shows
-   live keys only. Since 2026-12-22 (STA-1138, ADR-0078), `POST /settings/api-keys`
+   live keys only. Since 2026-12-22 (STA-1138, ADR-0079), `POST /settings/api-keys`
    also accepts an optional `workflow_id` for a `trace_folders.folder_id` owned by
    the caller (404 otherwise), and `GET /trace-folders/{folder_id}/api-keys` lists
    a workflow's live keys for its owner over a browser session only.

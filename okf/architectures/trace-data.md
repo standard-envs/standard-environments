@@ -9,7 +9,7 @@ related:
   - "okf/architectures/run-submission.md"
   - "okf/architectures/task-qa.md"
   - "okf/architectures/prepared-display-reads.md"
-  - "okf/adrs/adr-0078-live-agent-tracing.md"
+  - "okf/adrs/adr-0079-live-agent-tracing.md"
 depends_on: []
 sources:
   - resource: "packages/ge-core/src/ge_core/trace_convert.py"
@@ -80,7 +80,7 @@ or a dev returns 409.
 
 `GET /trace-folders/{folder_id}/api-keys` lists the owner's live SE API keys
 mapped to that folder (`api_keys.workflow_id`, FK `ON DELETE SET NULL`, STA-1138,
-ADR-0078). That route requires a browser session (`SessionUser`, 403 for API keys)
+ADR-0079). That route requires a browser session (`SessionUser`, 403 for API keys)
 and exact folder ownership (`TraceFolder.owner_id == principal.user_id`, 404 for
 sharees, strangers, or non-owning operators). Deleting the folder clears
 `api_keys.workflow_id` to `NULL` without revoking the keys.

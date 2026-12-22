@@ -2464,7 +2464,7 @@ class ApiKeyCreate(BaseModel):
     label: str = Field(min_length=1, max_length=100)
     #: Every self-service key expires: 90 days unless chosen, a year at most (ADR-0013).
     expires_in_days: int = Field(default=90, ge=1, le=365)
-    #: Optional trace folder this key is scoped to; immutable after creation.
+    #: Optional trace folder for this key; set only at creation, cleared on delete.
     workflow_id: UUID | None = None
 
 
