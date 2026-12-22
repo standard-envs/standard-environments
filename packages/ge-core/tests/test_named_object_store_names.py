@@ -43,6 +43,8 @@ async def test_local_store_lists_names_under_a_prefix_sorted(tmp_path: Path) -> 
     assert isinstance(store, NamedObjectStore)
 
 
+# `_path` no longer looks for a leading slash, so only its containment check refuses the
+# last two names: without that check both are accepted and this test fails.
 @pytest.mark.parametrize(
     "name", ["../", "../bucket-2/a", "a/../b", "/etc/hosts", "{root}-2/a"]
 )
