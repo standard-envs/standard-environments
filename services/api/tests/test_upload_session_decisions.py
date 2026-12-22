@@ -924,3 +924,27 @@ async def test_team_finalize_retry_returns_the_prepared_manifest(
     assert again.size_bytes == first.size_bytes
     assert record.await_count == 1
     assert record.await_args.args[4] == sum(map(len, contents.values()))
+
+
+async def test_history_reuses_first_staged_content(monkeypatch):
+    """Two trial paths share one staged blob and both reach history projection."""
+    from ge_api.services import task_history
+
+    version, gate = version_and_gate()
+    row = upload_row(history_task_id=version.task_id)
+    first = upload_file(row, path="jobs/job/a/result.json", data=b"{}")
+    other = upload_file(
+        row, ordinal=1, path="jobs/job/b/result.json", data=b"{}", needed=False
+    )
+    db = UploadRows(row, version, gate, first, other)
+    store = MemoryUploads()
+    store.staged[uploads.staged_name(row.session_id, 0)] = ("v1", b"{}")
+    project = AsyncMock(return_value={"imported": 2})
+    monkeypatch.setattr(task_history, "import_history", project)
+    monkeypatch.setattr(uploads, "_history_target", AsyncMock(return_value=version))
+    await uploads._finalize(db, store, OWNER, row, "synthetic")
+    assert store.objects == {first.digest: b"{}"}
+    assert [e.path for e in project.await_args.args[-1] if e.digest] == [
+        first.path,
+        other.path,
+    ]

@@ -832,7 +832,7 @@ function MemberTable({
   const gradedTaskIds = pageRows
     .filter(/** Keep visible rows that have at least one graded trial. */ (row) => (row.gradedTrialCount ?? 0) > 0)
     .map(/** Extract task id for graded-run expansion tracking. */ (row) => row.task.id);
-  const graded = useGradedRunExpansion(devUserId, gradedTaskIds, visibleTaskIds, active);
+  const graded = useGradedRunExpansion(devUserId, gradedTaskIds, visibleTaskIds, active, true);
   const people = usePersonNames(visibleTaskIds.flatMap((id) => byId.get(id)?.task.org ?? []));
 
   // Every move (arrow, drag or menu) lands here: the page follows the row and the move is announced.
@@ -1105,6 +1105,7 @@ function MemberTable({
               cell: ({ task, gradedTrialCount }) => (
                 <GradedRunsToggle
                   count={gradedTrialCount}
+                  includeHistory
                   expanded={graded.isExpanded(task.id)}
                   onToggle={() => graded.toggleTask(task.id)}
                 />

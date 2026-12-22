@@ -268,6 +268,14 @@ it("stops reading REST once a replica answers, dropping its pages and their scor
   expect(load).toHaveBeenCalledTimes(reads);
 });
 
+it("waits for imported history before claiming a family is empty", async () => {
+  vi.mocked(useZeroRunsByFamily).mockReturnValue([]);
+  const history = vi.spyOn(api, "fetchImportedAttempts").mockReturnValueOnce(new Promise(() => {}));
+  setup({ includeHistory: true });
+  await waitFor(() => expect(history).toHaveBeenCalled());
+  expect(screen.queryByText("No graded runs.")).toBeNull();
+});
+
 it("shows an empty family as no graded runs", async () => {
   vi.mocked(useZeroRunsByFamily).mockReturnValue([]);
   setup();

@@ -2901,3 +2901,22 @@ Comparison readers keep their existing focus rules through the ordinary query cl
 Leaderboard pages that a save invalidates are re-read by their query keys; comparison
 settings stay in memory and are not persisted. The browser no longer records a
 `benchmark-cache-restore` measure or keeps cache diagnostics.
+
+## Imported attempts
+
+Private imports retain earned and available points on the submission. The
+history reader verifies an explicit weighted total against the criteria.
+For a flat verifier with a matching unit score for every dimension it adds
+the normalized sum as the primary reward. Matching dimension scores allow
+floating-point roundoff. Legacy criterion lists without a dimension score
+remain evidence and supply no reconstructed total. Missing or conflicting totals
+stay out of comparisons, as do controls, incomplete records and trials whose
+executed task digest has no match in the owner's family. The importer records
+the regrade parent before ingest so the grader inherits source failures.
+Incomplete regrades and contradictory reward files retain their evidence
+without superseding the previous grade. Regrades omit copied agent usage
+from both the trial and its individual steps.
+History groups authoritative scored outcomes by their recorded configuration
+without inferring credentials. Uploaded grades never enter community
+rankings, even if the task becomes public. Hosted jobs keep their existing
+eligibility rules.

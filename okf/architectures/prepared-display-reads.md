@@ -11,6 +11,7 @@ sources:
   - "services/api/src/ge_api/services/display_limits.py"
   - "services/api/src/ge_api/services/display_purge.py"
   - "services/api/src/ge_api/services/trial_display.py"
+  - "packages/ge-cli-core/src/ge_cli_core/job_history.py"
   - "services/api/src/ge_api/services/trial_artifacts.py"
   - "services/api/src/ge_api/routers/trials.py"
   - "web/src/data/trial-stream.ts"
@@ -70,6 +71,8 @@ steps. A normal step fits one chunk; larger steps use ordered fragments, each no
 than 128 KiB of UTF-8. The browser requests eight chunks at a time and renders complete
 steps as they arrive. The root trajectory, retained step trajectories and each
 `team-harness` member's `agent/<member>/trajectory.json` use the same contract.
+The CLI, Git importer and playback reader share the path matcher. A retained
+root, step or member trajectory can identify an incomplete trial by itself.
 The artifact API pages local and stored catalogs by step or member. Each request
 checks visibility, selects at most 1,000 groups plus one lookahead by path digest
 and stats only the selected groups and first-page trial files. A step's files

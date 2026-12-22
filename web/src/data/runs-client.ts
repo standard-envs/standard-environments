@@ -910,3 +910,19 @@ export function displayRunModels(model: string | null | undefined): string | nul
 export function passes(reward: number, solved: boolean | null | undefined): boolean {
   return solved ?? reward >= 1;
 }
+
+const importedAttempt = z.object({
+  trial_id: z.string(), job_id: z.string(), source_trial_id: z.string().nullable(),
+  version: z.number().nullable(), executed: z.string().nullable(), grader: z.string().nullable(),
+  revision: z.string().nullable(), status: z.string(), agent: z.string(), models: z.array(z.string()),
+  started_at: z.string().nullable(), earned: z.number().nullable(), available: z.number().nullable(),
+  cost_usd: z.number().nullable(), unpriced: z.number().nullable(), comparison: z.string().nullable(),
+  pass_at_k: z.record(z.string(), z.number()),
+});
+
+export type ImportedAttempt = z.infer<typeof importedAttempt>;
+
+/** Fetch only the signed-in owner's imported trial summaries for this family. */
+export async function fetchImportedAttempts(taskId: string, signal: AbortSignal) {
+  return z.array(importedAttempt).parse(await runsJson(`/runs/imported/${encodeURIComponent(taskId)}`, signal));
+}

@@ -110,6 +110,7 @@ from ge_core.repo_tasks import (
     StorePointer,
     at_or_under,
     folder_files,
+    history_folders,
     task_folders,
 )
 from ge_core.storage_stream import TooLarge
@@ -343,8 +344,19 @@ async def start_import(
                 manifest=manifest.model_dump(mode="json", by_alias=True),
             )
         )
+    with_jobs = history_folders(tree)
     for folder in folders:
         prior, prior_task = earlier.get((folder.path, folder.tree_sha), (None, None))
+        if (
+            prior
+            and folder.path in with_jobs
+            and (
+                not prior.history_summary
+                or prior.history_summary.get("conflicting")
+                or prior.history_summary.get("incomplete")
+            )
+        ):
+            prior, prior_task = None, None
         binding = None
         if prior_task is not None:
             try:
@@ -370,6 +382,16 @@ async def start_import(
                 import_id=imported.import_id,
                 path=folder.path,
                 tree_sha=folder.tree_sha,
+                history_summary=(
+                    {
+                        "reused": sum(prior.history_summary.values()),
+                        "imported": 0,
+                        "incomplete": 0,
+                        "conflicting": 0,
+                    }
+                    if prior and getattr(prior, "history_summary", None)
+                    else None
+                ),
                 state="done" if prior else "pending",
                 task_id=prior.task_id if prior else None,
                 trusted=trusted,
@@ -477,6 +499,7 @@ class FolderRead:
 
     prepared: PreparedBundle
     gate: dict[str, Any] | str | None
+    history: tuple[LayerEntry, ...] = ()
 
 
 def _is_archive(path: str) -> bool:
@@ -730,8 +753,11 @@ async def read_folder(
         )
         if refusal := _tree_refusal(listing):
             raise TaskImportRefused(refusal)
+        # Review: the GitHub tree bounds discovery and the worker streams blobs.
+        # Code rules 12 and 14 prohibit a new unmeasured history cap or refusal.
+        all_files = listing.files + listing.history
         kept = await kept_blobs(
-            session, source.source_id, (entry.sha for entry in listing.files)
+            session, source.source_id, (entry.sha for entry in all_files)
         )
         await session.commit()
         parsed_pointers = await parse_folder_pointers(
@@ -757,8 +783,8 @@ async def read_folder(
                 parsed_pointers,
                 allowed,
             )
-        missing = {e.sha: e for e in listing.files if e.sha not in kept}
-        scanned = {e.sha for e in listing.files if not _is_archive(e.path)}
+        missing = {e.sha: e for e in all_files if e.sha not in kept}
+        scanned = {e.sha for e in all_files if not _is_archive(e.path)}
         kept |= await _copy_blobs(
             session,
             storage,
@@ -794,6 +820,21 @@ async def read_folder(
             unpacked_bytes=streamed.unpacked_bytes,
             review=source.review_settings,
         )
+        history = tuple(
+            LayerEntry(e.path, kept[e.sha].digest, e.size, mode=REGULAR_MODES[e.mode])
+            for e in listing.history
+        )
+        if history:
+            from ge_api.services.upload_secrets import check_entry_secrets
+
+            await check_entry_secrets(
+                storage,
+                history,
+                await _flags(session, storage, history, key_prefix),
+                source.allow,
+                # Keep native sessions opaque under the repository scan policy.
+                archives=False,
+            )
         gate = await _gate_document(github, token, source, listing.evidence)
     except httpx.HTTPStatusError as exc:
         if _retryable(exc.response):
@@ -813,7 +854,7 @@ async def read_folder(
         ValueError,
     ) as exc:
         raise TaskImportRefused(str(exc)) from exc
-    return source, FolderRead(prepared, gate)
+    return source, FolderRead(prepared, gate, history)
 
 
 async def index_folder(
@@ -920,7 +961,7 @@ async def import_task(
     reads: asyncio.Semaphore | None = None,
 ) -> None:
     """Read one pending folder at its import's commit into the owner's private versions
-    and record its gate result; three short transactions, none across GitHub reads."""
+    and commit the version, optional history and trust separately."""
     found = await read_folder(
         session, storage, github, import_id, path, key_prefix, reads=reads
     )
@@ -929,6 +970,28 @@ async def import_task(
     source, read = found
     task_id = await index_folder(session, import_id, path, source, read)
     if task_id is not None:
+        if read.history:
+            from ge_api.services.task_history import import_history
+
+            task = await session.get_one(Task, task_id)
+            principal = Principal(user_id=source.owner_id, role=Role.CONTRIBUTOR)
+            summary = await import_history(
+                session, storage, principal, task, read.history, source.commit_sha
+            )
+            updated = await session.execute(
+                sa.update(RepoImportTask)
+                .where(
+                    RepoImportTask.import_id == import_id,
+                    RepoImportTask.path == path,
+                    RepoImportTask.state == "pending",
+                )
+                .values(history_summary=summary)
+                .returning(RepoImportTask.path)
+            )
+            if updated.scalar_one_or_none() is None:
+                await session.rollback()
+                return
+            await session.commit()
         await trust_folder(
             session, storage, import_id, path, source, task_id, read.gate
         )

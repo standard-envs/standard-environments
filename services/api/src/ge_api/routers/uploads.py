@@ -22,6 +22,7 @@ from ge_api.routers.bundles import ingest_refusals, ingest_response
 from ge_api.routers.traces import TraceGroupRead
 from ge_api.schemas import (
     BundleIngestResponse,
+    HistoryImportRead,
     UploadSessionCreate,
     UploadSessionRead,
     UploadTargetPage,
@@ -164,12 +165,12 @@ async def put_upload_file(
 
 @router.post(
     "/{session_id}/finalize",
-    response_model=BundleIngestResponse | TraceGroupRead,
+    response_model=BundleIngestResponse | TraceGroupRead | HistoryImportRead,
     status_code=status.HTTP_201_CREATED,
     summary="Verify the upload's files and index the task or create the trace group",
     responses={
         200: {
-            "model": BundleIngestResponse | TraceGroupRead,
+            "model": BundleIngestResponse | TraceGroupRead | HistoryImportRead,
             "description": "Already finalized: the same task or trace group again",
         },
         **_refusals(402, 403, 404, 409, 429),
@@ -183,7 +184,7 @@ async def finalize_upload(
     services: CoreServices,
     response: Response,
     _slot: UploadSlot,
-) -> BundleIngestResponse | TraceGroupRead:
+) -> BundleIngestResponse | TraceGroupRead | HistoryImportRead:
     """Verify digests, publish to CAS, and index a task or create a trace group."""
     with _session_errors(), ingest_refusals():
         result = await finalize(
@@ -195,6 +196,8 @@ async def finalize_upload(
         )
     if not result.created:
         response.status_code = status.HTTP_200_OK
+    if isinstance(result, HistoryImportRead):
+        return result
     if isinstance(result, TraceUploadResult):
         return TraceGroupRead.model_validate(result.group)
     return await ingest_response(session, result, principal)
