@@ -357,14 +357,101 @@ async def test_a_cache_creation_without_an_hour_count_still_prices(
 ) -> None:
     """A cache_creation dict that names no 1-hour writes prices the 5-minute rate."""
     step = _priced_step(1, "claude-sonnet-5-6")
-    step["metrics"]["extra"]["cache_creation"] = {"ephemeral_5m_input_tokens": 0}
+    step["metrics"]["prompt_tokens"] = 10_000
+    step["metrics"]["extra"]["cache_creation_input_tokens"] = 10_000
+    step["metrics"]["extra"]["cache_creation"] = {"ephemeral_5m_input_tokens": 10_000}
     await _add(
         database,
         store,
         SessionBatch(run="r", cli="claude-code", session="s", batch=1, steps=[step]),
     )
     row = database.session
+    # 10,000 tokens at the 5-minute write rate of $2.50 per million.
+    assert row is not None and row.estimated_cost_usd == pytest.approx(0.025)
+
+
+async def test_a_step_with_no_extra_and_no_cached_tokens_prices_its_input(
+    database: Database, store: LocalNamedObjectStore
+) -> None:
+    """A missing extra and a missing cached_tokens both count as nothing cached."""
+    step = _priced_step(1, "claude-sonnet-5-6")
+    del step["metrics"]["extra"]
+    del step["metrics"]["cached_tokens"]
+    await _add(
+        database,
+        store,
+        SessionBatch(run="r", cli="claude-code", session="s", batch=1, steps=[step]),
+    )
+    row = database.session
+    # 1,000,000 input tokens at $2 per million.
     assert row is not None and row.estimated_cost_usd == pytest.approx(2.0)
+
+
+async def test_an_extra_that_is_not_a_dict_leaves_the_step_unpriced(
+    database: Database, store: LocalNamedObjectStore
+) -> None:
+    """An extra that is present but not a mapping has no price."""
+    step = _priced_step(1, "claude-sonnet-5-6")
+    step["metrics"]["extra"] = "notes"
+    await _add(
+        database,
+        store,
+        SessionBatch(run="r", cli="claude-code", session="s", batch=1, steps=[step]),
+    )
+    row = database.session
+    assert row is not None and row.estimated_cost_usd is None
+
+
+async def test_the_projectors_cache_writes_are_priced_at_the_write_rate(
+    database: Database, store: LocalNamedObjectStore
+) -> None:
+    """The metrics the shared projector writes are priced at the 5-minute write rate."""
+    from ge_cli_core.universal_projection import _metrics
+
+    step = {
+        "step_id": 1,
+        "source": "agent",
+        "model_name": "claude-sonnet-5-6",
+        "message": "ok",
+        "metrics": _metrics(
+            {
+                "input_tokens": 0,
+                "cache_creation_input_tokens": 10_000,
+                "output_tokens": 0,
+            }
+        ),
+    }
+    await _add(
+        database,
+        store,
+        SessionBatch(run="r", cli="claude-code", session="s", batch=1, steps=[step]),
+    )
+    row = database.session
+    # 10,000 cache-write tokens at $2.50 per million.
+    assert row is not None and row.estimated_cost_usd == pytest.approx(0.025)
+
+
+async def test_a_batch_whose_prices_overflow_leaves_the_session_empty(
+    database: Database, store: LocalNamedObjectStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two finite step prices that add past the largest finite float price nothing."""
+    monkeypatch.setattr(trace_ingest, "estimate_live_cost", lambda *_a, **_k: 1e308)
+    await _add(
+        database,
+        store,
+        SessionBatch(
+            run="r",
+            cli="claude-code",
+            session="s",
+            batch=1,
+            steps=[
+                _priced_step(1, "claude-sonnet-5-6"),
+                _priced_step(2, "claude-sonnet-5-6"),
+            ],
+        ),
+    )
+    row = database.session
+    assert row is not None and row.estimated_cost_usd is None
 
 
 async def test_a_repeated_batch_adds_its_cost_once(

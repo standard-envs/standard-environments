@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import re
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
@@ -493,7 +494,9 @@ def _step_cost(step: dict[str, Any]) -> float | None:
     if not isinstance(metrics, dict):
         return None
     extra = metrics.get("extra")
-    if not isinstance(extra, dict):
+    if extra is None:
+        extra = {}
+    elif not isinstance(extra, dict):
         return None
     creation = extra.get("cache_creation")
     hour = (
@@ -501,11 +504,14 @@ def _step_cost(step: dict[str, Any]) -> float | None:
         if isinstance(creation, dict)
         else 0
     )
+    writes = extra.get("cache_creation_input_tokens")
+    if writes is None:
+        writes = extra.get("cache_write_input_tokens", 0)
     usage = {
         "input_tokens": metrics.get("prompt_tokens"),
         "output_tokens": metrics.get("completion_tokens"),
-        "cached_input_tokens": metrics.get("cached_tokens"),
-        "cache_write_input_tokens": extra.get("cache_creation_input_tokens", 0),
+        "cached_input_tokens": metrics.get("cached_tokens", 0),
+        "cache_write_input_tokens": writes,
         "cache_write_1h_input_tokens": hour,
     }
     return estimate_live_cost(step.get("model_name"), usage)
@@ -525,7 +531,7 @@ def _price_steps(steps: list[dict[str, Any]]) -> float | None:
         if cost is None:
             return None
         total += cost
-    return total
+    return total if math.isfinite(total) else None
 
 
 def _stored_form(
@@ -593,7 +599,8 @@ async def _record(
                 # A session that stored batches before it had a figure stays empty.
                 row.estimated_cost_usd = None
             else:
-                row.estimated_cost_usd = (row.estimated_cost_usd or 0.0) + priced
+                added = (row.estimated_cost_usd or 0.0) + priced
+                row.estimated_cost_usd = added if math.isfinite(added) else None
             if record.model_name is not None:
                 row.model_name = record.model_name
             reopened = batch.reopen and run.ended_at is not None

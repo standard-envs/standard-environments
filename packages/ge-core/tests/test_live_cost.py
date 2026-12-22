@@ -236,7 +236,16 @@ def test_bundled_price_wins_over_the_published_table(monkeypatch) -> None:
 
     assert live_cost.estimate_live_cost(
         "gpt-5-mini", {"input_tokens": 1_000_000, "output_tokens": 0}
-    ) != pytest.approx(9_000_000)
+    ) == pytest.approx(0.25)
+
+
+def test_an_anthropic_slash_name_uses_the_published_price() -> None:
+    """anthropic/<model> gets the published price; another provider stays unpriced."""
+    usage = {"input_tokens": 1_000_000, "output_tokens": 0}
+    assert live_cost.estimate_live_cost(
+        "anthropic/claude-sonnet-5-6", usage
+    ) == pytest.approx(2.0)
+    assert live_cost.estimate_live_cost("other/claude-sonnet-5-6", usage) is None
 
 
 def test_unknown_model_is_unpriced() -> None:

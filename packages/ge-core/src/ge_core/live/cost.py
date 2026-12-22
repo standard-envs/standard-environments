@@ -115,6 +115,8 @@ def estimate_live_cost(model_name: str | None, usage: dict[str, Any]) -> float |
         published = None if pricing_name else _current_claude_price(named)
         if pricing_name is None and published is None and "/" in model_name:
             provider, bare_name = model_name.split("/", 1)
+            if provider == "anthropic":
+                published = _current_claude_price(bare_name)
             bare_pricing = litellm.model_cost.get(bare_name)
             if (
                 isinstance(bare_pricing, dict)

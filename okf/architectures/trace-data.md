@@ -479,10 +479,10 @@ its own model from LiteLLM's bundled list, then from a small table in `ge_core/l
 for the current Claude models that list lacks: Sonnet 5.6, Opus 5.6 and Fable 5.2, read
 2026-12-22 from Anthropic's pricing page and LiteLLM's published list, which agree. The
 `us.`, `eu.`, `apac.`, `au.`, `jp.`, `ca.` and `in.` Bedrock forms are 1.1x and `global.`
-and the plain `anthropic.` form are 1x, as the bundled list prices Sonnet 5.5 and Haiku
+and the plain `anthropic.` and `anthropic/` forms are 1x, as the bundled list prices Sonnet 5.5 and Haiku
 5.5. AWS's Bedrock offer file of that day lists no Claude 5 model, so the Bedrock rows
 rest on those two sources. A user step costs nothing. One step whose model or usage has
-no price clears the session's figure, and a session that stored a batch while it had no
+no price, or a total that is not finite, clears the session's figure, and a session that stored a batch while it had no
 figure stays empty. A run has no total while any session has stored a batch and has no
 figure; a session with no batch yet does not blank it. A cost the client sends is stored
 as sent.
