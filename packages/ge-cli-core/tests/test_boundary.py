@@ -35,6 +35,7 @@ _MODULES = (
     "ge_cli_core.gateway_protocol",
     "ge_cli_core.goose_projection",
     "ge_cli_core.grok_build_projection",
+    "ge_cli_core.grok_session",
     "ge_cli_core.harbor",
     "ge_cli_core.harbor.agy_models",
     "ge_cli_core.harbor.errors",
