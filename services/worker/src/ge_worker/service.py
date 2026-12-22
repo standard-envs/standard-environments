@@ -1584,8 +1584,12 @@ class JobService:
         self, job_id: UUID, run_id: str
     ) -> dict[str, tuple[str, GatewayRuntime]]:
         """Return each BYOK seat's served model and runtime after committing its key."""
+        # Review (STA-1073): hosted lanes still refuse teams. Launch must wait for
+        # terminal seat cleanup and a runner that can deliver each key privately.
         async with self._sessionmaker() as session:
-            job = await session.get(JobSubmission, job_id, with_for_update=True)
+            job = await session.get(
+                JobSubmission, job_id, with_for_update={"key_share": True}
+            )
             if job is None:
                 raise store.StaleRun(f"job {job_id} vanished before activation")
             store.require_run(job, run_id)

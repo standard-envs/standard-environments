@@ -673,6 +673,8 @@ async def add_team_rows(
         except (JobSubmissionRefused, ValueError) as exc:
             raise refusal(f"seat {seat.seat_name!r}: {exc}") from exc
         if route is not None:
+            # Review (STA-1073): this intent has no live key. Job completion ends
+            # only the judge in this table until seat cleanup lands.
             session.add(route)
     await session.flush()
 
