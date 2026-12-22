@@ -630,6 +630,8 @@ def test_paired_web_and_zero_fingerprints_isolate_hosted_changes(
     monkeypatch.setattr(mod, "local_image_id", lambda *_a: None)
 
     def run_build(image_name: str, sha: str) -> str:
+        _git(hosted_dir, "checkout", "--quiet", sha)
+
         def fake_call(cmd, *_a, **_k):
             actual = list(cmd)
             if actual and actual[0].endswith("retry_network.sh"):
@@ -855,3 +857,24 @@ def test_build_images_workflow_passes_hosted_flags_only_to_combined_images(
     pub_calls, pub_record = run_step("")
     assert all("--hosted-dir" not in a for a in pub_calls.values())
     assert "pair" not in pub_record
+
+
+def test_resolve_hosted_pair_refuses_head_mismatch_when_clean(tmp_path: Path) -> None:
+    """Clean paired builds refuse --hosted-sha when the checkout HEAD differs."""
+    module = _load()
+    hosted = tmp_path / "hosted"
+    hosted.mkdir()
+    _git(hosted, "init", "-b", "main")
+    _git(hosted, "config", "user.name", "Test")
+    _git(hosted, "config", "user.email", "test@example.com")
+    (hosted / "marker.txt").write_text("first\n", encoding="utf-8")
+    _git(hosted, "add", "marker.txt")
+    _git(hosted, "commit", "-m", "first")
+    first_sha = _git(hosted, "rev-parse", "HEAD").strip()
+
+    (hosted / "marker.txt").write_text("second\n", encoding="utf-8")
+    _git(hosted, "add", "marker.txt")
+    _git(hosted, "commit", "-m", "second")
+
+    with pytest.raises(SystemExit, match="expected --hosted-sha"):
+        module.resolve_hosted_pair(hosted, first_sha, "production", allow_dirty=False)

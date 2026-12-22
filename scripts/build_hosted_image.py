@@ -182,6 +182,17 @@ def resolve_hosted_pair(
         ).stdout.strip()
         if resolved != hosted_sha:
             raise SystemExit(f"--hosted-sha {hosted_sha} not found in {root}")
+        head = subprocess.run(
+            ["git", "-C", str(root), "rev-parse", "HEAD"],
+            check=True,
+            capture_output=True,
+            text=True,
+            env=env,
+        ).stdout.strip()
+        if not allow_dirty and head != resolved:
+            raise SystemExit(
+                f"hosted checkout {root} is at {head}, expected --hosted-sha {resolved}"
+            )
         sha = resolved
     else:
         sha = subprocess.run(
@@ -1362,6 +1373,7 @@ def main(argv: list[str] | None = None) -> int:
         capture_output=True,
         text=True,
     ).stdout.strip()
+    # Refusing first keeps a dirty build from reading the registry or package indexes.
     if not args.print_only:
         try:
             _refuse_if_dirty(allow_dirty=args.allow_dirty)
@@ -1388,7 +1400,10 @@ def main(argv: list[str] | None = None) -> int:
     uses_commit_tag = bool(
         args.image_version or image.apt_packages or image.base or paired is not None
     )
-    # Never take the U-only commit-tag shortcut for a combined image (paired is set).
+    # Review (Code 14) invalid: main's plugin-run already took this commit-tag fast
+    # return; a moved base changes its content tag (extra["base"]) so a Build rerun
+    # rebuilds derived images. Reuse is existing behavior, not a new deploy gate.
+    # Paired builds (paired is set) never take this public-only shortcut.
     if (
         paired is None
         and args.build_record is None

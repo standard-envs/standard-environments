@@ -68,3 +68,10 @@
   status: pass
   method: "Re-read updated lines 308-317 against .githooks/pre-push, scripts/test_hosted_pair.py and CLAUDE.md Git rule 17; 4 tests in test_hosted_pair_script.py and real .hosted pair check pass; rest of runbook not re-read."
   details: "Confirmed .githooks/pre-push handoff to scripts/test_hosted_pair.py."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "agent9/separation/07-combined-candidate"
+  at: "2026-12-22T20:20:48.250328Z"
+  kind: reread
+  status: pass
+  method: "Re-read updated lines 308-317 after local-review fix against .githooks/pre-push, scripts/test_hosted_pair.py and CLAUDE.md Git rule 17; 5 tests in test_hosted_pair_script.py pass; rest of runbook not re-read."
+  details: "Updated pre-push handoff description to reflect snapshotting test_paths_file into pair_paths_file before run_gate unlinks it."

@@ -83,12 +83,14 @@ lock_file="$git_common_dir/ge-prepush.lock"
 gate_pid=
 updates_file=
 test_paths_file=
+pair_paths_file=
 cleanup() {
   if [ -n "$gate_pid" ] && kill -0 "$gate_pid" 2>/dev/null; then
     return
   fi
   [ -z "$updates_file" ] || rm -f "$updates_file"
   [ -z "$test_paths_file" ] || rm -f "$test_paths_file"
+  [ -z "$pair_paths_file" ] || rm -f "$pair_paths_file"
 }
 trap cleanup EXIT
 trap 'exit 129' HUP
@@ -164,13 +166,19 @@ run_gate() {
   echo "pre-push: changed-surface classifier is unavailable; restore it and retry" >&2
   exit 1
 }
+pair_runner="$tooling/test_hosted_pair.py"
+if [ -f "$pair_runner" ] && [ -e "$repo_root/.hosted/.git" ]; then
+  # run_touched_tests --run-gate unlinks test_paths_file, so snapshot it first.
+  pair_paths_file=$(mktemp "$git_common_dir/ge-prepush-pair-paths.XXXXXX")
+  cp "$test_paths_file" "$pair_paths_file"
+fi
+
 # The gate child keeps its kernel lock if the hook shell exits first.
 (run_gate) &
 gate_pid=$!
 wait "$gate_pid"
 
-pair_runner="$tooling/test_hosted_pair.py"
-if [ -f "$pair_runner" ] && [ -e "$repo_root/.hosted/.git" ]; then
+if [ -n "$pair_paths_file" ]; then
   SE_CORE_DIR="$repo_root" SE_HOSTED_DIR="$repo_root/.hosted" \
-    "$python" "$pair_runner" --side public --paths-file "$test_paths_file"
+    "$python" "$pair_runner" --side public --paths-file "$pair_paths_file"
 fi

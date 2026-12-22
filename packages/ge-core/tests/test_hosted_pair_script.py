@@ -284,6 +284,72 @@ def test_public_pre_push_hook_hands_off_to_pair_runner_when_hosted_exists() -> N
     assert "--side public" in hook_text
 
 
+def test_public_pre_push_hook_preserves_manifest_after_run_gate_unlinks_it(
+    tmp_path: Path,
+) -> None:
+    """Hook hands off intact changed-paths manifest even after --run-gate unlinks it."""
+    core = tmp_path / "core"
+    core_sha = _init_repo(core, {"services/api/src/ge_api/main.py": "x = 1\n"})
+    hosted = core / ".hosted"
+    _init_repo(hosted, {"pyproject.toml": "[project]\nname='hosted'\n"})
+
+    hook_copy = core / ".githooks" / "pre-push"
+    hook_copy.parent.mkdir(parents=True, exist_ok=True)
+    hook_copy.write_text(PUBLIC_HOOK.read_text(encoding="utf-8"), encoding="utf-8")
+    hook_copy.chmod(0o755)
+
+    scripts_dir = core / "scripts"
+    scripts_dir.mkdir(parents=True, exist_ok=True)
+    (scripts_dir / "test_hosted_pair.py").write_text(
+        RUNNER.read_text(encoding="utf-8"), encoding="utf-8"
+    )
+    (scripts_dir / "suite_lock.py").write_text(
+        "import os, sys\n"
+        "idx = sys.argv.index('--') + 1\n"
+        "os.execv(sys.argv[idx], sys.argv[idx:])\n",
+        encoding="utf-8",
+    )
+    (scripts_dir / "run_touched_tests.py").write_text(
+        "import json, sys\n"
+        "from pathlib import Path\n"
+        "args = sys.argv[1:]\n"
+        "if args[0] == '--collect':\n"
+        "    Path(args[3]).write_text(json.dumps({'version': 2, 'groups': [\n"
+        f"        {{'sha': {core_sha!r}, 'paths': ['services/api/src/ge_api/main.py']}}"
+        "\n"
+        "    ]}), encoding='utf-8')\n"
+        "    raise SystemExit(0)\n"
+        "if args[0] == '--has-paths':\n"
+        "    raise SystemExit(0)\n"
+        "if args[0] == '--run-gate':\n"
+        "    Path(args[1]).unlink(missing_ok=True)\n"
+        "    raise SystemExit(0)\n"
+        "raise SystemExit(2)\n",
+        encoding="utf-8",
+    )
+
+    bin_dir = tmp_path / "bin"
+    log = tmp_path / "uv.jsonl"
+    _write_recording_uv(bin_dir, log)
+
+    res = subprocess.run(
+        ["sh", str(hook_copy), "origin", "https://example.invalid/repo.git"],
+        input=f"refs/heads/feat {core_sha} refs/heads/feat {core_sha}\n",
+        cwd=core,
+        text=True,
+        capture_output=True,
+        env=_runner_env(bin_dir, {"GE_PRE_PUSH_PYTHON": sys.executable}),
+        check=False,
+    )
+    assert res.returncode == 0, res.stderr
+    calls = [json.loads(line) for line in log.read_text().splitlines()]
+    assert [c["argv"] for c in calls] == [
+        ["run", "--project", str(hosted.resolve()), "ruff", "check", "."],
+        ["run", "--project", str(core.resolve()), "--frozen", "mypy"],
+        ["run", "--project", str(core.resolve()), "--frozen", "pytest"],
+    ]
+
+
 def test_claude_md_git_rule_17_describes_public_hook_handoff_without_ticket_name() -> (
     None
 ):
