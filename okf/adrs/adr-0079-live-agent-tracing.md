@@ -159,7 +159,8 @@ and trace-to-skill without slowing the single-process API.
      its runs and sessions. A folder trigger queues deletion of the private prefix
      `users/<owner_id>/workflows/<workflow_id>/` in the same transaction. The control
      worker retries failures through `gateway_call_work` (STA-1207). A WorkOS
-     tombstone requests removal of recorded gateway calls and keeps trace folders.
+     tombstone requests removal of recorded gateway calls and keeps trace folders and
+     their files.
 7. **Live reading and streaming without polling (routes implemented in STA-1209; pages
    decided for STA-1142 and STA-1143).**
    - Workflow owners and sharees read `GET /workflows/{workflow_id}/runs` (optional
