@@ -222,3 +222,17 @@
   status: pass
   method: "Read in this command: the two sentences changed this round in zero-display-sync.md (readiness: a listening line logged from the keepalive read on, followed by one more /keepalive read that answers), against ge-zero-release.sh slot_ready from line 368 to 383 at this tree: read_at before the first /keepalive read, docker logs --since read_at, and after a matched line one more request 5 /keepalive read that sets rc=1 when it does not answer. Only those two sentences were reread; the rest of the note was not."
   details: "PR 4210 round 4: a matched listening line counts only if one more /keepalive read answers, since zero-cache's SelfDrain can fail /keepalive just after the line."
+- note: "okf/runbooks/main-vm.md"
+  by: "agent1/sta-1058-s4-events"
+  at: "2026-12-22T15:15:06.458343Z"
+  kind: reread
+  status: pass
+  method: "Read in this command: the swap sentences changed this round in main-vm.md (196-206) and live-events.md (1748-1756), against ge-release.sh at this tree: binds() at 176-184 (docker top <container> -o pid, one ss -Hltnp 'sport = :<port>' read, matched by pid= against any of the container's pids) and swap at 236-241 (the old container is stopped only when logged and then binds both succeed, else the new one is removed). Plain uvicorn logging the startup line before its bind failure was reproduced locally with uvicorn 0.52.3 (Errno 98, rc 3). Only these sentences were reread; the rest of each note was not."
+  details: "PR 4210 round 4: a swap stops the old api or web only after one ss read shows one of the new container's processes listening on the port, since plain uvicorn on a rollback image logs its ready line before binding."
+- note: "okf/architectures/live-events.md"
+  by: "agent1/sta-1058-s4-events"
+  at: "2026-12-22T15:15:06.458343Z"
+  kind: reread
+  status: pass
+  method: "Read in this command: the swap sentences changed this round in main-vm.md (196-206) and live-events.md (1748-1756), against ge-release.sh at this tree: binds() at 176-184 (docker top <container> -o pid, one ss -Hltnp 'sport = :<port>' read, matched by pid= against any of the container's pids) and swap at 236-241 (the old container is stopped only when logged and then binds both succeed, else the new one is removed). Plain uvicorn logging the startup line before its bind failure was reproduced locally with uvicorn 0.52.3 (Errno 98, rc 3). Only these sentences were reread; the rest of each note was not."
+  details: "PR 4210 round 4: a swap stops the old api or web only after one ss read shows one of the new container's processes listening on the port, since plain uvicorn on a rollback image logs its ready line before binding."
