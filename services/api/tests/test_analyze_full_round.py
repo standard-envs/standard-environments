@@ -1756,7 +1756,8 @@ async def test_document_full_rounds_marker_held_updates_parts_and_backfill_predi
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Verify full_rounds marker, SCORED hold, split, backfill, and _SHAPE_DIGEST."""
-    assert {"full_rounds", "matched_intervals", "tested_leaders"} <= set(BOARD_SECTIONS)
+    markers = {"matched_intervals", "tested_leaders", "shuffled_marks"}
+    assert {"full_rounds"} | markers <= set(BOARD_SECTIONS)
     # _document holds cleanly under SCORED on an empty complete set.
     board_id = UUID("90000000-0000-0000-0000-000000000001")
     source = BoardSource(
@@ -1815,6 +1816,7 @@ async def test_document_full_rounds_marker_held_updates_parts_and_backfill_predi
     assert board_part.content["full_rounds"] is True
     assert board_part.content["matched_intervals"] is True
     assert board_part.content["tested_leaders"] is True
+    assert board_part.content["shuffled_marks"] is True
     assert (
         analyze_parts.assemble([(p.part, p.content) for p in parts])["full_rounds"]
         is True
@@ -1861,6 +1863,7 @@ async def test_document_full_rounds_marker_held_updates_parts_and_backfill_predi
     assert "full_rounds" in str(group_ds_params.values())
     assert "matched_intervals" in str(group_ds_params.values())
     assert "tested_leaders" in str(group_ds_params.values())
+    assert "shuffled_marks" in str(group_ds_params.values())
     assert "retried" in str(group_ds_params.values())
     assert "complete" in str(group_ds_params.values())
     # A board stored while the registry gave a time's mean lacks these `metrics` rows. A

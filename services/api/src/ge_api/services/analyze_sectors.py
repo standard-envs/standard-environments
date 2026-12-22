@@ -14,9 +14,10 @@ import numpy as np
 from scipy import stats as scipy_stats
 
 from ge_api.services.analyze_statistics import (
-    RESAMPLES,
+    FLAT,
     benjamini_hochberg,
     family_p,
+    mean_interval,
     pair,
 )
 from ge_api.services.metric_registry import MEDIAN_KEYS
@@ -30,6 +31,11 @@ GATE_TASKS, GATE_SECTORS = 30, 3
 #: The false discovery rate under which a sector is marked strong or weak, or another
 #: leader there is taken as real.
 MARK_Q = 0.10
+#: Shuffles behind each sector's p. The smallest p is 1 in 10,000, so on an axis of more
+#: than about 1,000 tests one real mark alone cannot show (RandomBench has 224).
+DRAWS = 20_000
+#: Shuffles held at once: 3 MB on 362 tasks, and faster than all of them together.
+BLOCK = 1_000
 #: The measures a sector figure is given for, where the board holds them.
 KEYS = (
     "reward",
@@ -83,28 +89,31 @@ def term_label(axis: TaxonomyAxis, key: str) -> str:
 
 
 def _seed(*parts: str) -> int:
-    """A seed fixed by its parts, so one sector's draws never move with another's."""
+    """A seed fixed by its parts, so every build of a board draws the same shuffles."""
     return zlib.crc32("|".join(parts).encode())
 
 
-def _interval(values: np.ndarray, seed: int) -> tuple[float | None, float | None]:
-    """A 95% bootstrap interval of the mean of *values*, none under two values."""
-    if len(values) < 2:
-        return None, None
-    rng = np.random.default_rng(seed)
-    means = values[rng.integers(0, len(values), (RESAMPLES, len(values)))].mean(axis=1)
-    return float(np.quantile(means, 0.025)), float(np.quantile(means, 0.975))
+def _shuffled(
+    values: np.ndarray, member: np.ndarray, seed: int
+) -> tuple[np.ndarray, np.ndarray]:
+    """Per sector, its tasks' mean less the other tasks' and the two-sided p of that gap
+    with *values* shuffled between tasks; *member* is tasks by sectors, 1 inside."""
+    inside, total = member.sum(axis=0), values.sum()
 
+    def gap(held: np.ndarray) -> np.ndarray:
+        """The gap of each sector whose tasks sum to *held*."""
+        return held / inside - (total - held) / (len(values) - inside)
 
-def _contrast(inside: np.ndarray, rest: np.ndarray, seed: int) -> tuple[float, float]:
-    """The mean of *inside* less the mean of *rest*, and its two-sided bootstrap p."""
-    diff = float(inside.mean() - rest.mean())
+    diff = gap(values @ member)
     rng = np.random.default_rng(seed)
-    a = inside[rng.integers(0, len(inside), (RESAMPLES, len(inside)))].mean(axis=1)
-    b = rest[rng.integers(0, len(rest), (RESAMPLES, len(rest)))].mean(axis=1)
-    d = a - b
-    p = 2 * min(float((d <= 0).mean()), float((d >= 0).mean()))
-    return diff, min(p, 1.0)
+    block = np.tile(values, (BLOCK, 1))
+    below = above = np.zeros(len(inside))
+    for _ in range(DRAWS // BLOCK):
+        drawn = gap(rng.permuted(block, axis=1) @ member)
+        below = below + (drawn <= diff + FLAT).sum(axis=0)
+        above = above + (drawn >= diff - FLAT).sum(axis=0)
+    # The real order counts as one shuffle, so a p is never 0.
+    return diff, np.minimum(1.0, 2 * (1 + np.minimum(below, above)) / (DRAWS + 1))
 
 
 def _axis(
@@ -136,7 +145,8 @@ def _axis(
         found = (cells.get((config, task, key)) for task in among)
         return np.array([x for x in found if x is not None], dtype=float)
 
-    out_cells, marks = [], []
+    out_cells = []
+    tests: list[tuple[str, str, float, float, int]] = []
     for config in configs:
         for term in terms:
             for key in KEYS:
@@ -154,34 +164,43 @@ def _axis(
                     "sd": float(xs.std(ddof=1)) if len(xs) > 1 else None,
                 }
                 if key == "reward":
-                    lo, hi = _interval(xs, _seed(config, axis, term))
+                    # The t interval a group's own reward has. On five tasks it held
+                    # the mean 89% of the time, a bootstrap 84% (2026-12-22).
+                    lo, hi = (
+                        mean_interval(cell["mean"], cell["sd"], len(xs))
+                        if len(xs) >= THIN
+                        else (None, None)
+                    )
                     cell |= {"lo": lo, "hi": hi}
                 out_cells.append(cell)
-        # Strong or weak against the run group's own other tasks, BH over its sectors.
-        mine = [t for t in terms if t not in thin]
-        tests = []
-        for term in mine:
-            inside = value(config, "reward", members[term])
-            rest = value(
-                config, "reward", [t for t in tasks if t not in set(members[term])]
+        # Strong or weak against the run group's own other tasks.
+        ran = [t for t in tasks if cells.get((config, t, "reward")) is not None]
+        within = {t: set(members[t]).intersection(ran) for t in terms}
+        mine = [t for t in terms if THIN <= len(within[t]) <= len(ran) - THIN]
+        if mine:
+            member = np.array(
+                [[t in within[m] for m in mine] for t in ran], dtype=float
             )
-            if len(inside) >= THIN and len(rest) >= THIN:
-                diff, p = _contrast(inside, rest, _seed("mark", config, axis, term))
-                tests.append((term, diff, p))
-        qs = benjamini_hochberg([p for _, _, p in tests]) if tests else []
-        for (term, diff, p), q in zip(tests, qs, strict=True):
-            mark = ("strong" if diff > 0 else "weak") if q < MARK_Q else None
-            marks.append(
-                {
-                    "config": config,
-                    "term": term,
-                    "diff": diff,
-                    "p": p,
-                    "q": q,
-                    "mark": mark,
-                    "contrasts": len(tests),
-                }
+            diffs, ps = _shuffled(
+                value(config, "reward", ran), member, _seed("mark", config, axis)
             )
+            for term, diff, p in zip(mine, diffs, ps, strict=True):
+                tests.append((config, term, float(diff), float(p), len(mine)))
+    # Corrected once over the axis, the table a reader sees. With RandomBench's tasks
+    # shuffled between sectors, a bootstrap marked 60 of 60 boards, this 38 of 300.
+    qs = benjamini_hochberg([p for _, _, _, p, _ in tests]) if tests else []
+    marks = [
+        {
+            "config": config,
+            "term": term,
+            "diff": diff,
+            "p": p,
+            "q": q,
+            "mark": ("strong" if diff > 0 else "weak") if q < MARK_Q else None,
+            "contrasts": contrasts,
+        }
+        for (config, term, diff, p, contrasts), q in zip(tests, qs, strict=True)
+    ]
     # Ranks on the tasks every compared group covers in a sector, against the overall
     # on the tasks they all cover, so a task one group alone ran moves neither order.
     overall = {c: value(c, "reward", common) for c in compared}

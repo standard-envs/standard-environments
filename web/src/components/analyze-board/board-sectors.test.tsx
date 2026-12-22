@@ -53,7 +53,7 @@ function view({ axes = true, scores = true } = {}): View {
     // Largest first as the build writes them; the first pair has no cell for the second run group.
     cross: [{ domain: "s1", capability: "s1", tasks: 6, cells: [{ config: a, mean: 0.9, n_tasks: 6 }] },
       { domain: "s2", capability: "s1", tasks: 5, cells: [{ config: a, mean: 0.4, n_tasks: 5 }, { config: b, mean: 0.7, n_tasks: 5 }] }] };
-  const m = buildModel({ ...base, sectors });
+  const m = buildModel({ ...base, shuffled_marks: true, sectors });
   // Every colour `readTheme` returns, as the page passes it.
   const T = { ink: "rgb(13,24,36)", muted: "rgb(91,107,122)", rule: "rgb(217,222,228)", panel: "rgb(252,253,254)", bg: "rgb(255,255,255)",
     grey: "rgba(91,107,122,0.4)", dot: "rgba(91,107,122,0.75)", font: "sans-serif", mono: "monospace" };
@@ -82,6 +82,12 @@ it("lists each run group's strong and weak sectors with the count tested", () =>
   render(<SectorMarks v={v} />);
   const [a] = rows();
   expect(a.slice(1)).toEqual(["–", "Second sector -0.40", "2"]);
+});
+
+it("shows no mark from a board stored before the marks were tested by shuffling", () => {
+  const v = view();
+  render(<SectorMarks v={{ ...v, m: buildModel({ ...v.m.d, shuffled_marks: undefined }) }} />);
+  expect(rows()[0].slice(1)).toEqual(["–", "–", "2"]);
 });
 
 it("orders the sectors whose order disagrees with the overall first", () => {

@@ -1420,6 +1420,9 @@ it("gives a term's reward bar its stored interval on hover, which the bars do no
   const [axis] = base.m.d.sectors!.axes;
   const v = patched({ sectors: { ...base.m.d.sectors!, axes: [{ ...axis, cells: axis.cells.map((c) => ({ ...c, lo: 0.42, hi: 0.61 })) }] } });
   expect(barsOf(v)[a].tip).toMatch(/95% interval[\s\S]*0\.42 to 0\.61/);
+  // A t interval over a few tasks can pass 0 and 1, where a mean of rewards cannot go.
+  const wide = patched({ sectors: { ...base.m.d.sectors!, axes: [{ ...axis, cells: axis.cells.map((c) => ({ ...c, lo: -0.12, hi: 1.12 })) }] } });
+  expect(barsOf(wide)[a].tip).toMatch(/95% interval[\s\S]*0\.00 to 1\.00/);
 });
 
 it("draws a term's bars upright as the public page does: best first from the left, in each run group's colour, value above", () => {

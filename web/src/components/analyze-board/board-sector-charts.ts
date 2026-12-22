@@ -1,4 +1,4 @@
-import { ranked, scopeIds, thinRow } from "./board-charts";
+import { held, ranked, scopeIds, thinRow } from "./board-charts";
 import { bad, coversHalf, fmt, meta } from "./board-model";
 import type { Built, Fit, SectorAxis, View } from "./chart-primitives";
 
@@ -24,7 +24,7 @@ export function termScores(v: View, axis: SectorAxis, term: SectorTerm, metric: 
     // Review finding (PR 4307, count hover tasks against the group's scored ones) does not hold: a reward bar's cell is that
     // count, so it would always read "4 of 4" and hide the sector tasks the bar leaves out; `cellCovers` applies the half rule.
     return cell ? [{ config: id, value: cell.value ?? cell.mean, extra: [counted(metric, cell.n_tasks, term.tasks),
-      ...(bad(cell.lo) ? [] : [["95% interval", `${fmt(unit, cell.lo)} to ${fmt(unit, cell.hi)}`]])] as [string, string][] }] : [];
+      ...(bad(cell.lo) ? [] : [["95% interval", `${fmt(unit, held(cell.lo))} to ${fmt(unit, held(cell.hi))}`]])] as [string, string][] }] : [];
   });
   const built = ranked(v, rows, metric, { upright: fit });
   // A thin term's values print muted, as its chip does.
