@@ -1,0 +1,42 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1224-one-wall-time"
+  at: "2026-12-22T04:02:44.674563Z"
+  kind: reread
+  status: pass
+  method: "Checked the five passages this PR edits (lines 556-562, 1007-1013, 1532-1538, 2940-2956 and 3146-3153) against MEDIAN_KEYS in metric_registry.py, _axis in analyze_sectors.py, _binds, _with_intervals and backfill_board_sections in analyze_stats.py, stacked and spread in board-charts.ts, termScores and overallScores in board-sector-charts.ts, and the t-spread and t-split titles in board-cards.tsx. The rest of the note was not re-read."
+  details: "STA-1224: wall and agent time are medians of task means, sector cells store the registry's aggregate as value, old boards are found by their stored metrics rows, and Where the time goes keeps means."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1224-one-wall-time"
+  at: "2026-12-22T04:02:47.613777Z"
+  kind: reread
+  status: pass
+  method: "Checked line 87 against the analyze-time-p and analyze-sectors-scores-p paragraphs in docs_seed/analyze.json. The rest of the note was not checked."
+  details: "STA-1224: names the sentences on which measures the Sector card takes as medians and why Where the time goes shows means."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-1224-one-wall-time"
+  at: "2026-12-22T04:02:50.654468Z"
+  kind: reread
+  status: pass
+  method: "Checked the four sentences this PR edits (lines 616-618, 722-723, 739 and 753) against _measures in public_benchmarks.py, MEDIAN_KEYS in metric_registry.py and WALL, median and mountMore in landing's analysis-more.ts. The rest of the note was not re-read."
+  details: "STA-1224: the public measures part's value is a median for wall time too, and the tile is titled Median wall time per trial."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-1224-one-wall-time"
+  at: "2026-12-22T04:03:09.606683Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the three notes for wall time, wall_seconds, agent_execution, config_aggregate, metric_registry, analysis-more, median, See more and sector. main-vm.md line 378 lists the See more tiles' token switches and names no wall time title, campaigns.md's one hit is a load time, and adr-0035's is its source path. The notes were not re-read."
+  details: "STA-1224 retitles a public tile and changes two time measures' aggregate; none of the three states either."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1224-one-wall-time"
+  at: "2026-12-22T04:03:09.606683Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the three notes for wall time, wall_seconds, agent_execution, config_aggregate, metric_registry, analysis-more, median, See more and sector. main-vm.md line 378 lists the See more tiles' token switches and names no wall time title, campaigns.md's one hit is a load time, and adr-0035's is its source path. The notes were not re-read."
+  details: "STA-1224 retitles a public tile and changes two time measures' aggregate; none of the three states either."
+- note: "okf/adrs/adr-0035-gateway-ttft-read-time-attribution.md"
+  by: "claude/sta-1224-one-wall-time"
+  at: "2026-12-22T04:03:09.606683Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the three notes for wall time, wall_seconds, agent_execution, config_aggregate, metric_registry, analysis-more, median, See more and sector. main-vm.md line 378 lists the See more tiles' token switches and names no wall time title, campaigns.md's one hit is a load time, and adr-0035's is its source path. The notes were not re-read."
+  details: "STA-1224 retitles a public tile and changes two time measures' aggregate; none of the three states either."

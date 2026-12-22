@@ -69,7 +69,7 @@ test("a picked term sends every See more figure to its tasks: sums for a round, 
   /** Ranked: median of the tasks run, so row 1's output is the mean of its two. */
   const ranked = [["Input tokens", [2000, 4000, 10000]], ["Output tokens", [200, 300, 1000]], ["Cached tokens", [800, 1600, 4000]], ["Reasoning tokens", [20, 40, 100]], ["Cost", [1, 2, 5]]];
   for (const [button, expected] of ranked) close(read(root, charts, "Ranked", button), expected, `Ranked ${button}`);
-  close(drawn(root, charts, "Wall time per trial"), [40, 80, 200], "Wall time per trial");
+  close(drawn(root, charts, "Median wall time per trial"), [40, 80, 200], "Median wall time per trial");
   /** Score per $100: the term's mean, 0.9, 0.8 and 0.6, over the sum of its cost, 3.5, 7 and 10, times 100. */
   close(drawn(root, charts, "Score per $100"), [(0.9 / 3.5) * 100, (0.8 / 7) * 100, 6], "Score per $100");
 });
@@ -81,7 +81,7 @@ test("each term figure sits on its own model", /** Fails if a figure is attached
   const byRow = figures => Object.fromEntries(Object.entries(figures).map(/** Row *row*'s model and figure. */ ([row, figure]) => [who(content, Number(row)), figure]));
   closeBy(named(root, charts, "Per round"), byRow({ 0: 3.5, 1: 7, 3: 10 }), "Per round Cost");
   closeBy(named(root, charts, "Ranked"), byRow({ 0: 2000, 1: 4000, 3: 10000 }), "Ranked Input tokens");
-  closeBy(named(root, charts, "Wall time per trial"), byRow({ 0: 40, 1: 80, 3: 200 }), "Wall time per trial");
+  closeBy(named(root, charts, "Median wall time per trial"), byRow({ 0: 40, 1: 80, 3: 200 }), "Median wall time per trial");
   closeBy(named(root, charts, "Score per $100"), byRow({ 0: (0.9 / 3.5) * 100, 1: (0.8 / 7) * 100, 3: 6 }), "Score per $100");
 });
 
@@ -146,7 +146,7 @@ test("a chart that cannot draw leaves its table under its own button, so a switc
 
 test("a listing with no bytask parts hides the tiles a picked term would read, and All shows them again", /** Fails if a tile keeps the whole benchmark's figures under a term it cannot read, or All does not bring it back. */ async () => {
   const { root, charts, more, view } = await opened(listing(undefined, termContent()));
-  const titles = ["Per round", "Ranked", "Wall time per trial", "Score per $100"];
+  const titles = ["Per round", "Ranked", "Median wall time per trial", "Score per $100"];
   more.asks.length = 0;
   chip(root, "Software").click();
   // Every part the page asks for answers empty, as on such a listing, including the other measures a tile asks for once its shown one is empty.
@@ -167,9 +167,9 @@ test("a part the listing lacks hides only the tiles it feeds, and the others kee
   chip(root, "Software").click();
   view.setByTask("reasoning_tokens", null);
   for (const key of ["cost_usd", "wall_seconds"]) view.setByTask(key, partOf(key));
-  for (const title of ["Per round", "Wall time per trial", "Score per $100"]) assert.equal(tile(root, title).hidden, false, `${title} has its own part`);
+  for (const title of ["Per round", "Median wall time per trial", "Score per $100"]) assert.equal(tile(root, title).hidden, false, `${title} has its own part`);
   close(drawn(root, charts, "Per round"), [3.5, 7, 10], "the term's cost");
-  close(drawn(root, charts, "Wall time per trial"), [40, 80, 200], "the term's wall time");
+  close(drawn(root, charts, "Median wall time per trial"), [40, 80, 200], "the term's wall time");
 });
 
 test("a tile whose shown measure has no figure asks for its other measures, and stays while one of them has", /** Fails if an empty Cost leaves one of the tile's other parts unasked, or hides a tile that still has a measure to show. */ async () => {
@@ -202,7 +202,7 @@ test("a page that already holds every part draws the term's figures from one pic
   chip(root, "Software").click();
   close(drawn(root, charts, "Per round"), [3.5, 7, 10], "Per round");
   close(drawn(root, charts, "Ranked"), [2000, 4000, 10000], "Ranked");
-  close(drawn(root, charts, "Wall time per trial"), [40, 80, 200], "Wall time per trial");
+  close(drawn(root, charts, "Median wall time per trial"), [40, 80, 200], "Median wall time per trial");
   close(drawn(root, charts, "Score per $100"), [(0.9 / 3.5) * 100, (0.8 / 7) * 100, 6], "Score per $100");
 });
 
@@ -252,7 +252,7 @@ test("a term holding every task draws the figures All draws, in every tile and b
   Object.assign(content.domains[0], { tasks: 3, task_keys: keys, means: content.models.map(/** Model *row*'s mean, the board's. */ (_, row) => ({ mean: scored(row), scored: 3 })) });
   const { root, charts, view } = await opened(listing(/** Row *row*'s leaderboard figures. */ row => board(row), content));
   const buttons = [["Per round", ["Cost", "Input tokens", "Cached tokens", "Output tokens", "Reasoning tokens", "Total tokens"]],
-    ["Ranked", ["Input tokens", "Output tokens", "Cached tokens", "Reasoning tokens", "Cost"]], ["Wall time per trial", []], ["Score per $100", []]];
+    ["Ranked", ["Input tokens", "Output tokens", "Cached tokens", "Reasoning tokens", "Cost"]], ["Median wall time per trial", []], ["Score per $100", []]];
   /** Every figure each tile and button draws now. */
   const all = () => buttons.flatMap(/** *title*'s figures, one set per button. */ ([title, names]) => (names.length ? names.map(/** *name*'s figures. */ name => read(root, charts, title, name)) : [drawn(root, charts, title)]));
   const whole = all();

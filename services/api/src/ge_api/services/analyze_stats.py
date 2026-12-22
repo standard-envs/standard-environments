@@ -160,6 +160,7 @@ from ge_api.services.leaderboard_scoring import (
 )
 from ge_api.services.lock_order import lock_owners
 from ge_api.services.metric_registry import (
+    MEDIAN_KEYS,
     REWARD_PREFIX,
     STORED_METRICS,
     USAGE_KEYS,
@@ -791,7 +792,7 @@ def _binds(chosen: Mapping[str, Any]) -> dict[str, Any]:
     return {
         "configs": chosen["configs"],
         "trials": chosen["trials"],
-        "medians": [m.key for m in STORED_METRICS if m.config_aggregate == "median"],
+        "medians": list(MEDIAN_KEYS),
         "lower": [m.key for m in STORED_METRICS if m.direction == "lower"],
         "run_keys": [m.key for m in STORED_METRICS if not m.graded],
         "reward": REWARD_PREFIX,
@@ -2456,8 +2457,8 @@ SAVED_ORDER = "saved_order"
 
 
 async def backfill_board_sections(sessions: async_sessionmaker[AsyncSession]) -> int:
-    """Mark each built board (a model setup's too) missing a `BOARD_SECTIONS`, round or
-    frontier field, or a group page's `task_keys` or `SAVED_ORDER`; a count."""
+    """Mark each built board (a model setup's too) missing a section, round or frontier
+    field, `MEDIAN_KEYS` median, or a page's `task_keys` or `SAVED_ORDER`; a count."""
     # Group, dataset and model setup boards get these sections; a judge board's never.
     # Review finding (PR 1371, batch or cap these rebuilds) does not hold: on production
     # (read-only, 2026-11-01) the pass finds 15 boards of 9 owners, once, and this repo
@@ -2476,12 +2477,16 @@ async def backfill_board_sections(sessions: async_sessionmaker[AsyncSession]) ->
     # in 48 to 58 ms.
     unranked = " || ".join(f"!(exists(@.{field}))" for field in FRONTIER_FIELDS)
     unflagged = sa.cast(f"$.frontier[*] ? ({unranked})", JSONPATH)
+    # A board stored while the registry gave one of these its mean holds that figure and
+    # no sector `value`; a rebuilt one names every median, so each is marked once.
+    medians = [{"key": key, "config_aggregate": "median"} for key in MEDIAN_KEYS]
     old = (
         AnalyzeBoardPart.part == BOARD_PART,
         sa.or_(
             sa.not_(AnalyzeBoardPart.content.has_all(array(BOARD_SECTIONS))),
             sa.func.jsonb_path_exists(AnalyzeBoardPart.content, unfielded),
             sa.func.jsonb_path_exists(AnalyzeBoardPart.content, unflagged),
+            sa.not_(AnalyzeBoardPart.content["metrics"].contains(medians)),
             # A board built before its configurations, trials and cells were stored.
             # One naming none stores no rows (4 on production, 2026-11-04): skipped.
             sa.and_(

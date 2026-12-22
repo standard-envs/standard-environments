@@ -605,6 +605,7 @@ STORED_METRICS: tuple[MetricRow, ...] = (
         _EFFICIENCY,
         "Trial finish minus trial start.",
         _column("runtime_seconds"),
+        "median",
     ),
     _row(
         "agent_execution_seconds",
@@ -614,6 +615,7 @@ STORED_METRICS: tuple[MetricRow, ...] = (
         _EFFICIENCY,
         "Harbor's agent execution time, or the sum over the steps that recorded one.",
         _agent_time,
+        "median",
     ),
     _row(
         "output_tokens_per_second",
@@ -779,6 +781,8 @@ STORED_METRICS: tuple[MetricRow, ...] = (
     ),
 )
 _BY_KEY = {row.key: row for row in STORED_METRICS}
+#: The measures whose one figure for a run group is the median of its task means.
+MEDIAN_KEYS = tuple(m.key for m in STORED_METRICS if m.config_aggregate == "median")
 
 
 @dataclass(frozen=True)

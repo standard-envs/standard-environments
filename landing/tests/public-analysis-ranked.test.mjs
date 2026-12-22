@@ -1,4 +1,4 @@
-// See more's Ranked, Wall time per trial and Score per $100 tiles, and Per round's measures that read the measures part.
+// See more's Ranked, Median wall time per trial and Score per $100 tiles, and Per round's measures that read the measures part.
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { tokens } from "../src/lib/public-benchmark/analysis.ts";
@@ -66,7 +66,7 @@ test("a round total or median recorded on under half of a group's scored tasks d
   const barred = title => barsOf(root, charts, title).last.series[0].data.map(/** *bar*'s model. */ bar => bar.model);
   measure(root, "Reasoning tokens").click();
   measure(root, "Reasoning tokens", "Ranked").click();
-  for (const title of ["Per round", "Ranked", "Wall time per trial"]) {
+  for (const title of ["Per round", "Ranked", "Median wall time per trial"]) {
     assert.equal(barred(title).length, 9, title);
     assert.ok(!barred(title).includes(models[0]) && barred(title).includes(models[1]), `${title} leaves out the group on 57 tasks and keeps the one on 181`);
   }
@@ -120,11 +120,11 @@ test("two groups of one identity draw their leaderboard totals without a count, 
   assert.equal(barred("Per round").filter(/** Whether *model* is the shared one. */ model => model === twin).length, 1, "a total beside its own count follows it");
 });
 
-test("Wall time per trial draws each group's stored median as the app prints a duration, on a tile with no switch", /** Fails if wall time prints as a bare number, is read from another key, or the tile grows a one-button switch. */ async () => {
+test("Median wall time per trial draws each group's stored median as the app prints a duration, on a tile with no switch", /** Fails if wall time prints as a bare number, is read from another key, or the tile grows a one-button switch. */ async () => {
   const { root, charts } = await opened();
-  const wallTile = tile(root, "Wall time per trial");
+  const wallTile = tile(root, "Median wall time per trial");
   assert.equal(wallTile.querySelector(".pairChips"), null, "one measure, no switch");
-  const series = barsOf(root, charts, "Wall time per trial").last.series[0];
+  const series = barsOf(root, charts, "Median wall time per trial").last.series[0];
   const seconds = storedMedian("wall_seconds");
   assert.deepEqual(values(series.data).slice(0, 2), [seconds, seconds * 2]);
   assert.equal(series.data[0].figures, `${formatDuration(seconds * 1000)} per trial`);

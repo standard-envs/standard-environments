@@ -2,7 +2,7 @@ import { render, screen } from "@testing-library/react";
 import { createElement, Fragment } from "react";
 import { expect, it, vi } from "vitest";
 import { boardSchema } from "@/data/analyze-board";
-import { buildModel, fmt, gapN, labelFor, pIs, rawP, say, whatWhy } from "./board-model";
+import { buildModel, fmt, gapN, labelFor, meta, pIs, rawP, say, whatWhy } from "./board-model";
 import { CARDS, SECTORS } from "./board-cards";
 import { coverBars, frontierScatter, outliers, passBars, referenceJudgeBars, spread, taskBars, taskDifficulty, taskGaps, stacked, headToHead, judgeCases, judgeDumbbell, metricRows, outcomes, rankChart, ranked, taskQuality, tick } from "./board-charts";
 import { overallScores, termScores } from "./board-sector-charts";
@@ -814,7 +814,34 @@ it("names a time bar's end the total of its parts' means", () => {
     const series = opt.series as { name: string; data: { value: number }[] }[], label = (opt.yAxis as { data: string[] }).data[0];
     return (opt.tooltip as { formatter: (ps: unknown[]) => string }).formatter(series.map((s) => ({ seriesName: s.name, value: s.data[0].value, axisValue: label })));
   };
-  expect(hover("t-split")).toMatch(/Total/);
+  expect(hover("t-split")).toMatch(/Mean total/);
+});
+
+it("shares, totals and orders a trial's time by means, whose parts add up, though wall and agent time are medians elsewhere", () => {
+  // One runaway task gives c0 the longer mean and the shorter median.
+  const row = (key: string, config: string, mean: number, median: number) => ({ ...configRow(key, config, median), mean });
+  const configs = [...stored.configs.filter((r) => r.key !== "wall_seconds"),
+    ...["setup_seconds", "agent_setup_seconds"].flatMap((key) => ["c0", "c1"].map((id) => configRow(key, id, 60))),
+    row("agent_execution_seconds", "c0", 480, 60), row("agent_execution_seconds", "c1", 120, 90),
+    row("wall_seconds", "c0", 600, 180), row("wall_seconds", "c1", 240, 210)];
+  const v = patched({ configs });
+  const { opt } = CARDS.find((c) => c.id === "t-split")!.build!(v, { scope: "all", metric: "", tau: "0.5" }, null);
+  expect((opt.yAxis as { data: string[] }).data).toEqual([v.m.label.c0, v.m.label.c1]);
+  const series = opt.series as { data: { value: number }[]; label: { formatter: (p: unknown) => string } }[];
+  expect(series.map((s) => s.data[0].value)).toEqual([0.1, 0.1, 0.8]);
+  expect([0, 1].map((dataIndex) => series.map((s) => s.label.formatter({ dataIndex })).join(""))).toEqual(["10.0 min", "4.0 min"]);
+});
+
+it("says in each time card's title which statistic it draws", () => {
+  const title = (id: string) => CARDS.find((c) => c.id === id)!.title;
+  expect([title("t-spread"), title("t-split")]).toEqual(["Median wall time per trial", "Where the time goes, mean per trial"]);
+});
+
+it("ranks total tokens fewest first by the one direction its measure states", () => {
+  const usage = { rounds: [["c0", 900], ["c1", 300]].map(([config, total]) => ({ config, key: "total_tokens", total, tasks: 3, retried: 0, retried_tasks: 0 })) };
+  const v = patched({ usage });
+  expect(meta(v.m, "total_tokens").direction).toBe("lower");
+  expect(drawnBars(CARDS.find((c) => c.id === "c-round")!.upright!(v, { scope: "all", metric: "total_tokens", tau: "0.5" }, wide))).toEqual([["c1", 300], ["c0", 900]]);
 });
 
 it("keeps a share bar whose run group did not record every part, and names the part it lacks", () => {
@@ -1215,7 +1242,7 @@ it("says how the two intervals are drawn, and keeps the old wording until a boar
 it("splits a trial's wall time into setup and agent work and puts grading after it as its own span", () => {
   const timed = ["setup_seconds", "agent_setup_seconds", "agent_execution_seconds", "verifier_seconds", "wall_seconds"].flatMap((key) =>
     // RandomBench's shape (2026-11-03): about ten minutes of agent work, then 75 s of grading.
-    ["c0", "c1"].map((config) => ({ ...stored.configs[0], key, config, value: { verifier_seconds: 75, agent_execution_seconds: 600 }[key] ?? 10, mean: 10 })));
+    ["c0", "c1"].map((config) => ({ ...stored.configs[0], key, config, mean: { verifier_seconds: 75, agent_execution_seconds: 600 }[key] ?? 10 })));
   const v = patched({ configs: [...stored.configs.filter((c) => c.key !== "wall_seconds"), ...timed] });
   const built = CARDS.find((c) => c.id === "t-split")!.build!(v, { scope: "all", metric: "", tau: "0.5" }, null);
   const series = built.opt.series as { name: string; label?: { formatter: (p: unknown) => string } }[];
@@ -1341,16 +1368,23 @@ it("draws the All chip's bars as a term's, from each run group's overall mean re
   });
 });
 
-it("draws any stored sector measure: a term's cells and, on All, the mean of each run group's task means, best first by direction", () => {
-  // A sector cell averages task means (`analyze_sectors`), so All takes a config row's `mean`, not a median-aggregated `value`.
+it("draws any stored sector measure by the registry's aggregate, on All and on a term, best first by direction", () => {
+  // Each figure's mean orders the two run groups the other way, as RandomBench's wall time does (2026-12-22).
   const [a, b] = stored.configurations.map((c) => c.key), base = withTerm([a, b].map((config) => ({ config, mean: 0.5, n_tasks: 6 })));
   const [axis] = base.m.d.sectors!.axes;
-  const cells = [...axis.cells, { config: a, term: "s1", key: "output_tokens", mean: 900, n_tasks: 6, sd: null }, { config: b, term: "s1", key: "output_tokens", mean: 300, n_tasks: 5, sd: null }];
-  const configs = [...stored.configs.filter((r) => r.key !== "output_tokens"), { ...configRow("output_tokens", a, 100), mean: 800 }, { ...configRow("output_tokens", b, 900), mean: 200 }];
-  const v = patched({ configs, sectors: { ...base.m.d.sectors!, axes: [{ ...axis, cells }] } });
   const fit = (n: number, chars: number[]) => rowFit(n, 1440, { chars });
-  expect(drawnBars(termScores(v, v.m.d.sectors!.axes[0], v.m.d.sectors!.axes[0].terms[0], "output_tokens", "all", fit))).toEqual([[b, 300], [a, 900]]);
-  expect(drawnBars(overallScores(v, "output_tokens", "all", fit))).toEqual([[b, 200], [a, 800]]);
+  /** The bars of *key* on All and on the one term, whose cells are *cells*. */
+  const drawn = (key: string, cells: { config: string; value?: number; mean: number }[]) => {
+    const configs = [...stored.configs.filter((r) => r.key !== key), { ...configRow(key, a, 100), mean: 800 }, { ...configRow(key, b, 200), mean: 500 }];
+    const v = patched({ configs, sectors: { ...base.m.d.sectors!, axes: [{ ...axis, cells: [...axis.cells, ...cells.map((c) => ({ ...c, term: "s1", key, n_tasks: 6, sd: null }))] }] } });
+    const [at] = v.m.d.sectors!.axes;
+    return [drawnBars(overallScores(v, key, "all", fit)), drawnBars(termScores(v, at, at.terms[0], key, "all", fit))];
+  };
+  for (const key of ["wall_seconds", "agent_execution_seconds", "output_tokens"]) {
+    expect(drawn(key, [{ config: a, value: 30, mean: 900 }, { config: b, value: 40, mean: 300 }]), key).toEqual([[[a, 100], [b, 200]], [[a, 30], [b, 40]]]);
+  }
+  // A board stored before cells kept `value` draws the mean it has until its rebuild.
+  expect(drawn("wall_seconds", [{ config: a, mean: 900 }, { config: b, mean: 300 }])[1]).toEqual([[b, 300], [a, 900]]);
 });
 
 it("gives a term's reward bar its stored interval on hover, which the bars do not draw", () => {

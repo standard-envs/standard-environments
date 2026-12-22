@@ -1,4 +1,4 @@
-// The public Benchmarks page's "See more" under the Analysis tile: Per round, Ranked, Wall time per trial and Score per $100
+// The public Benchmarks page's "See more" under the Analysis tile: Per round, Ranked, Median wall time per trial and Score per $100
 // bars, from the leaderboard and measures parts.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -24,7 +24,7 @@ test("one See more button sits under the tile, closed, with no further chart and
   assert.equal(more.loads, 0);
 });
 
-test("See more opens Per round, Ranked, Wall time per trial and Score per $100 under the tile, loads their code once, and closes again", /** Fails if the button loses its expanded state or its link to the area it opens. */ async () => {
+test("See more opens Per round, Ranked, Median wall time per trial and Score per $100 under the tile, loads their code once, and closes again", /** Fails if the button loses its expanded state or its link to the area it opens. */ async () => {
   const { root, more } = await opened();
   const button = moreButton(root);
   assert.equal(button.getAttribute("aria-expanded"), "true");
@@ -50,7 +50,7 @@ test("the opened tiles carry no caption or note: only each title, the switch and
   assert.deepEqual(words, [
     ["Per round", "Cost", "Total tokens", "Input tokens", "Cached tokens", "Output tokens", "Reasoning tokens"],
     ["Ranked", "Input tokens", "Output tokens", "Cached tokens", "Reasoning tokens", "Cost"],
-    ["Wall time per trial"], ["Score per $100"], [BY_TASK, ...RANKED_KEYS.map(/** The button. */ ([name]) => name)],
+    ["Median wall time per trial"], ["Score per $100"], [BY_TASK, ...RANKED_KEYS.map(/** The button. */ ([name]) => name)],
   ]);
   for (const node of host.querySelectorAll(".moreTile p, .moreTile figcaption")) assert.ok(node.closest(".srOnly"), node.textContent);
 });
@@ -393,12 +393,12 @@ test("a live update redraws every chart in place with the new figures, the measu
   assert.equal(charts.made.length, made, "no chart is rebuilt");
   assert.deepEqual(values(perRound(root, charts).last.series[0].data).slice(0, 3), [100, 101, 102]);
   assert.ok(scoreBars(root, charts).last.series[0].data.some(/** Whether *bar* divides by the new top cost. */ bar => bar.value === (0.5 + 9 / 40) / 109 * 100));
-  assert.deepEqual(values(barsOf(root, charts, "Wall time per trial").last.series[0].data).slice(0, 2), [60, 120]);
+  assert.deepEqual(values(barsOf(root, charts, "Median wall time per trial").last.series[0].data).slice(0, 2), [60, 120]);
 });
 
 test("screen readers get each chart's figures as a hidden table", /** Fails if either table shows on screen, loses a row or renames its columns. */ async () => {
   const { root } = await opened();
-  const words = ["Cost per round", "Input tokens per trial", "Wall time per trial", "Score per $100"];
+  const words = ["Cost per round", "Input tokens per trial", "Median wall time per trial", "Score per $100"];
   TITLES.forEach(/** Tile *title*'s table, named by its first measure's *words*. */ (title, index) => {
     const table = tile(root, title).querySelector(`table[aria-label='${words[index]} by model']`);
     assert.ok(table.closest(".srOnly"), title);
@@ -841,7 +841,7 @@ test("each tile's title carries an (i) that opens on focus or hover and closes o
   assert.deepEqual(of("Ranked"), ["What it is", ABOUT.input_tokens.what, "Why it matters", ABOUT.input_tokens.why]);
   measure(root, "Cost", "Ranked").click();
   assert.deepEqual(of("Ranked"), ["What it is", ABOUT.cost_usd.what, "Why it matters", ABOUT.cost_usd.why]);
-  assert.deepEqual(of("Wall time per trial")[1], ABOUT.wall_seconds.what);
+  assert.deepEqual(of("Median wall time per trial")[1], ABOUT.wall_seconds.what);
   assert.deepEqual(of("Score per $100"), ["What it is", ABOUT.score_per_100.what]);
   const info = tile(root, "Per round").querySelector(".aboutButton");
   const card = tile(root, "Per round").querySelector(".aboutCard");
