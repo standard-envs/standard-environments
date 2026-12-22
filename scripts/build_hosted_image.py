@@ -527,6 +527,10 @@ def _stage_app(
             text=True,
         ).stdout.strip()
     )
+    # Review finding shown invalid: running this script unsandboxed adds no trust,
+    # because private main's writers can all write public main, whose scripts run
+    # here the same way, and this step's environment carries only the read-only
+    # workflow token.
     assemble_cmd = [
         sys.executable,
         str(hosted.root / "scripts" / "assemble_migrations.py"),
