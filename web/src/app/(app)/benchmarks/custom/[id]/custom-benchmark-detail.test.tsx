@@ -165,9 +165,10 @@ afterEach(() => {
 /** The id `runGroupWith` gives a group when none is named. */
 const GROUP = "11111111-0000-4000-8000-0000000000aa";
 
-/** Mark the tab's stream ready once it asks for the viewer's comparison definitions, which the first group read waits on. */
-async function readyDefinitions(userId = identityStore.PRESETS.contributor.userId, subject = `comparison_definition:${BENCHMARK_ID}:${userId}`) {
-  await waitFor(() => expect(streamSubjects()).toContain(subject));
+/** Mark the tab's stream ready once it asks for the benchmark's group changes, which the first group read waits on:
+ *  for a viewer who is neither owner nor admin that is the page's second stream. */
+async function readyDefinitions() {
+  await waitFor(() => expect(streamSubjects()).toContain(`benchmark_groups:${BENCHMARK_ID}`));
   await act(async () => { markReady(); });
 }
 
@@ -2327,7 +2328,7 @@ it("loads Leaderboard lazily right after Tasks and mirrors its tab in the URL", 
   expect(tabs[1]).toBe("Leaderboard");
   expect(fetchLeaderboard).not.toHaveBeenCalled();
   await userEvent.setup().click(tab);
-  await readyDefinitions(identityStore.PRESETS.admin.userId);
+  await readyDefinitions();
   expect(await screen.findByText(/No configuration has completed/)).toBeVisible();
   expect(window.location.search).toBe("?view=leaderboard");
   expect(routerReplace).not.toHaveBeenCalled();
@@ -2582,8 +2583,7 @@ it("keeps Standard readable and disables editing after a live share downgrade", 
     items: [], total: 0, limit: 50, offset: 0, revision: "current", revisions: [], incomplete: [], unresolved_group_ids: [], building: false, partitions: [], exclusions: {}, ignore_task_versions: false, source_unavailable: false,
   });
   const { client } = renderDetail("leaderboard");
-  // The detail page's stream opens first; the group list waits for the one that hears the benchmark.
-  await readyDefinitions(undefined, `benchmark_groups:${BENCHMARK_ID}`);
+  await readyDefinitions();
   expect(await screen.findByText(/No configuration has completed/)).toBeVisible();
   const create = await screen.findByRole<HTMLButtonElement>("button", { name: "Create group" });
   expect(create).toBeEnabled();
