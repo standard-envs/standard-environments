@@ -291,7 +291,7 @@ LEFT_OUT = {
         "the landing site's deploy, no release",
     ),
     "scripts/hosted_build_record.py": (1, "a failed read rebuilds; its zip is binary"),
-    "scripts/release_healer.py": (4, "a five-minute timer pass; the next tick retries"),
+    "scripts/release_healer.py": (4, "an explicit repair can be started again"),
     "scripts/harbor_update.py": (4, "a developer's local tool, not a release job"),
     "scripts/merge_check.py": (2, "a developer's local tool, not a release job"),
     "scripts/watch_pr.py": (2, "a developer's local tool, not a release job"),

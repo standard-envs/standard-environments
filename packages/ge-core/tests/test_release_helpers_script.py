@@ -809,6 +809,16 @@ FAKE_SYSTEMCTL = """#!/usr/bin/env bash
 echo "systemctl $* @ $PWD" >>"$FAKE_LOG"
 echo "${XDG_RUNTIME_DIR:-unset}" >>"$FAKE_LOG.xdg"
 case " $* " in
+  *" is-active --quiet ge-release-healer.timer "*)
+    [[ "${FAKE_TIMER_ACTIVE:-0}" == 1 ]] ;;
+  *" show -p LoadState "*)
+    if [[ -e "${XDG_CONFIG_HOME}/systemd/user/ge-release-healer.service" ]]; then
+      echo loaded
+    else
+      echo not-found
+    fi ;;
+  *" show -p ExecStart "*)
+    echo 'ExecStart={ path=/old/python ; argv[]=/old/python ; }' ;;
   *" show "*)
     count=0
     if [[ -n "${FAKE_CRASHLOOP:-}" ]]; then
@@ -905,6 +915,39 @@ def _release(beast: dict[str, object], commit: str) -> subprocess.CompletedProce
     )
 
 
+@pytest.mark.parametrize("linked", [False, True])
+@pytest.mark.parametrize("active", [False, True])
+def test_timer_state_is_independent_of_its_link(
+    beast: dict[str, object], linked: bool, active: bool
+) -> None:
+    """Timer activity, not installation, decides whether release stops it."""
+    root: Path = beast["root"]  # type: ignore[assignment]
+    env: dict[str, str] = beast["env"]  # type: ignore[assignment]
+    env["FAKE_TIMER_ACTIVE"] = "1" if active else "0"
+    units = root / "config/systemd/user"
+    units.mkdir(parents=True)
+    if linked:
+        timer = root / "timer"
+        timer.touch()
+        (units / "ge-release-healer.timer").symlink_to(timer)
+
+    result = _release(beast, beast["commits"][0])  # type: ignore[index]
+
+    assert result.returncode == 0, result.stderr
+    calls = (root / "tools.log").read_text().splitlines()
+    assert any("stop ge-release-healer.timer" in c for c in calls) == active
+    assert any("disable ge-release-healer.timer" in c for c in calls) == linked
+    restart = next(
+        i for i, c in enumerate(calls) if "restart ge-dataset-orchestrator" in c
+    )
+    for i, call in enumerate(calls):
+        if (
+            "stop ge-release-healer.timer" in call
+            or "disable ge-release-healer.timer" in call
+        ):
+            assert i < restart
+
+
 def test_the_first_release_makes_the_worktree_then_syncs_and_restarts(
     beast: dict[str, object],
 ) -> None:
@@ -919,6 +962,12 @@ def test_the_first_release_makes_the_worktree_then_syncs_and_restarts(
     assert _git(worktree, "rev-parse", "HEAD") == first
     assert (worktree / ".env").resolve() == (root / "checkout" / ".env").resolve()
     calls = (root / "tools.log").read_text().splitlines()
+    assert calls[0].startswith(
+        "systemctl --user is-active --quiet ge-release-healer.timer "
+    )
+    assert calls[1].startswith("systemctl --user show -p LoadState ")
+    assert calls[2].startswith("systemctl --user daemon-reload @ ")
+    calls = calls[3:]
     assert calls[0] == f"uv sync --frozen --quiet @ {worktree}"
     # The pinned CLIs the unit's PATH names are installed and checked before restart.
     pinned = "uv run --frozen python -m ge_core.pinned_clis"
@@ -1183,14 +1232,18 @@ def test_a_rollback_to_a_release_without_the_healer_still_restarts(
 
     assert _release(beast, healer).returncode == 0
     log = root / "tools.log"
-    # A release that carries the units links them from its worktree after the restart.
+    # A release that carries the service links it without enabling a timer.
     linked = f"{root}/ge-release/infra/beast/ge-release-healer"
     installed = [call.split(" @ ")[0] for call in log.read_text().splitlines()]
-    assert installed[-3:] == [
-        f"systemctl --user link {linked}.service {linked}.timer",
+    assert installed[-2:] == [
+        f"systemctl --user link {linked}.service",
         "systemctl --user daemon-reload",
-        "systemctl --user enable --now ge-release-healer.timer",
     ]
+    assert not any("enable --now ge-release-healer.timer" in call for call in installed)
+    units_dir = root / "config" / "systemd" / "user"
+    (units_dir / "ge-release-healer.timer").symlink_to(f"{linked}.timer")
+    env: dict[str, str] = beast["env"]  # type: ignore[assignment]
+    env["FAKE_TIMER_ACTIVE"] = "1"
     log.write_text("")
     rolled_back = _release(beast, first)
 
@@ -1199,14 +1252,17 @@ def test_a_rollback_to_a_release_without_the_healer_still_restarts(
     assert [call for call in calls if " link " in call] == []
     assert "systemctl --user restart ge-dataset-orchestrator" in calls
     # Codex review: the timer it can no longer run is stopped and unlinked.
-    assert calls[-3:] == [
-        "systemctl --user stop ge-release-healer.timer",
-        "systemctl --user disable ge-release-healer.timer ge-release-healer.service",
-        "systemctl --user daemon-reload",
-    ]
+    assert "systemctl --user stop ge-release-healer.timer" in calls
+    assert "systemctl --user disable ge-release-healer.timer" in calls
+    stop = calls.index("systemctl --user stop ge-release-healer.timer")
+    disable = calls.index("systemctl --user disable ge-release-healer.timer")
+    restart = calls.index("systemctl --user restart ge-dataset-orchestrator")
+    assert stop < disable < restart
+    assert calls[-1] == "systemctl --user daemon-reload"
     assert not (
         root / "config" / "systemd" / "user" / "ge-release-healer.timer"
     ).exists()
+    assert not (units_dir / "ge-release-healer.service").is_symlink()
 
 
 def _bash_version(bash: str) -> str | None:
