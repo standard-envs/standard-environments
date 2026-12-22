@@ -217,6 +217,49 @@ def test_grid_dry_run_uses_local_task_without_http(
     assert "unavailable" in result.output
 
 
+@pytest.mark.parametrize(
+    "seat_choice", ["", f'\n[seats.lead]\ncredential_id="{KEY}"\n']
+)
+def test_empty_authored_dry_run_does_not_preview_a_default_lineup(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, seat_choice: str
+) -> None:
+    """An explicit false authored selection cannot preview an authored lineup."""
+    config = tmp_path / "experiment.toml"
+    config.write_text("authored=false\n" + seat_choice)
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """Offer the single default lineup the preview endpoint would return."""
+        requests.append(request)
+        return httpx.Response(
+            200,
+            json={"tasks": {TASK: {"lineups": "1", "trials": "1"}}, "trials": "1"},
+        )
+
+    monkeypatch.setattr(
+        _push, "load_login", lambda: _push.Login("https://ge.test/api/ge", "token")
+    )
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(handler))
+    )
+    result = CliRunner().invoke(
+        app,
+        [
+            "task",
+            "team-run",
+            TASK,
+            "--benchmark",
+            BENCHMARK,
+            "--experiment",
+            str(config),
+            "--dry-run",
+        ],
+    )
+    assert result.exit_code == 2
+    assert "must select at least one lineup" in result.output
+    assert requests == []
+
+
 def test_lane_refusal_is_reported(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

@@ -62,6 +62,8 @@ def run(
     if credentials and plan.seats:
         raise ValueError("profile_credentials cannot be combined with seat selections")
     grid = bool(plan.profiles or plan.uniform or plan.mixed or plan.axes)
+    if dry_run and not grid and next(plan.explicit(), None) is None:
+        raise ValueError("the experiment must select at least one lineup")
     if dry_run and grid:
         if task_dir is None:
             raise ValueError("--task-dir is required for a local grid preview")
