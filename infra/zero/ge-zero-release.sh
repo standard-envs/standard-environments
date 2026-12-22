@@ -347,37 +347,50 @@ compose_with_images() {
   GE_ZERO_BLUE_IMAGE="$blue_img" GE_ZERO_GREEN_IMAGE="$green_img" compose "$@"
 }
 
-# Wait until a slot's zero-cache answers, else logs from then on that it listens and answers once more (its stream ends
+# A new fifo in its own temp folder; a follower streams into it, as macOS bash 3.2 sets no $! for <(...).
+new_fifo() {
+  local dir
+  dir="$(mktemp -d)" && mkfifo "$dir/stream" && echo "$dir/stream" || { [ -z "${dir:-}" ] || rm -rf "$dir"; return 1; }
+}
+
+# Stop follower $1 and remove its fifo $2 with the fifo's folder.
+stop_follower() {
+  kill "$1" 2>/dev/null
+  wait "$1" 2>/dev/null
+  rm -rf "${2%/*}"
+}
+
+# Wait until a slot's zero-cache answers, else logs since its start that it listens and answers once more (its stream ends
 # if the container exits, moby monitor.go Reset); a slot not running first waits for Docker's next start, in one ready_seconds.
 slot_ready() {
-  local name since read_at rc=1 end left
+  local name since started rc=1 end left fifo pid
   name="$(slot_container "$1")"
   # Review note (PR 4210, 2026-12-22), shown invalid: end is set before the start-event wait, so the log wait
   # below gets only what that wait left (the 600/100 harness test); the event wait is the first, so it has it all.
   since="$(date +%s.%N)" end=$(($(date +%s) + ready_seconds))
   if [ "$(docker inspect -f '{{.State.Status}}' "$name" 2>/dev/null)" != running ]; then
-    read -r _ < <(exec timeout "$ready_seconds" docker events --since "$since" --filter "container=$name" --filter event=start) || rc=2
-    kill "$!" 2>/dev/null
+    fifo="$(new_fifo)" || return 1
+    timeout "$ready_seconds" docker events --since "$since" --filter "container=$name" --filter event=start >"$fifo" &
+    pid=$!
+    read -r _ <"$fifo" || rc=2
+    stop_follower "$pid" "$fifo"
     [ "$rc" -ne 2 ] || return 1
   fi
   # The slot's own port answers only once it listens, which its log, rotated since, may no longer say.
   # Review note (local review, 2026-12-19), shown invalid: the 5 s read is a one-shot deadline (CLAUDE.md
   # Code 11), not a cap; it bounds one read under the swap lock, as serves and REQUEST_SECONDS do in ge-release.sh.
-  # Taken before that read, so the log is followed from it: a line logged earlier came from a listener that has
-  # since stopped accepting (zero-cache's stopAccepting), as the read's failure shows.
-  read_at="$(date +%s.%N)"
   request 5 -fsS -o /dev/null "http://127.0.0.1:$(slot_port "$1")/keepalive" 2>/dev/null && return 0
   # What the start and that read left of the deadline, at least 1 s, since timeout 0 never ends.
   left=$((end - $(date +%s))); [ "$left" -gt 0 ] || left=1
-  # On fd 7, which nothing else here opens, as macOS bash 3.2 (release-harness.test.ts) has no {fd}. Opened by exec
-  # so $! names the stream on bash 4.4+, where grep leaves it running; older bash leaves $! empty and the stream to its timeout.
+  # Followed from the container's own start, so a line logged before that read still counts once a read answers.
+  started="$(docker inspect -f '{{.State.StartedAt}}' "$name")" && fifo="$(new_fifo)" || return 1
   # Review note (PR 4210, 2026-12-21), shown invalid: the pinned @rocicorp/zero 1.12.0 logs this line,
   # `${this.id} listening at` (http-service.js:52) with id `zero-dispatcher` (zero-dispatcher.js:11).
-  exec 7< <(exec timeout "$left" docker logs --follow --since "$read_at" "$name" 2>&1)
-  grep -qF 'zero-dispatcher listening' <&7 && rc=0
-  exec 7<&-
-  kill "$!" 2>/dev/null
-  # A line logged while that read was in flight may come from a listener that drained since (SelfDrain answers
+  timeout "$left" docker logs --follow --since "$started" "$name" >"$fifo" 2>&1 &
+  pid=$!
+  grep -qF 'zero-dispatcher listening' <"$fifo" && rc=0
+  stop_follower "$pid" "$fifo"
+  # A line logged before or during that read may come from a listener that drained since (SelfDrain answers
   # /keepalive 503, http-service.js:44, run-worker.js:55), so it counts only if one more read answers.
   [ "$rc" -ne 0 ] || request 5 -fsS -o /dev/null "http://127.0.0.1:$(slot_port "$1")/keepalive" 2>/dev/null || rc=1
   return "$rc"
