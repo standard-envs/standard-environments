@@ -605,9 +605,9 @@ dataset owners. Unavailable stream coverage releases the read, and a stored row
 that arrives first supplies the page. The existing fallback and freshness
 boundaries still apply to slow, hidden, historical, uncut and withdrawn pages.
 
-Custom Standard Analyze keeps the benchmark's leaderboard subscription
-across group changes once REST can answer for a missing row. Zero supplies
-updates again when it delivers a stored row. With no Zero URL, the tab
+Standard Analyze keeps the leaderboard subscription of a custom benchmark or
+dataset across group changes once REST can answer for a missing row. Zero supplies
+updates again when it delivers a stored row. With no Zero URL, a custom benchmark's tab
 starts listening while it waits for the grouping choice. The choice still
 controls when the page and summary can load. See
 [ADR-0049](../adrs/adr-0049-leaderboard-first-read.md).

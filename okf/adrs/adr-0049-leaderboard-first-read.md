@@ -29,6 +29,8 @@ links:
   - "https://linear.app/standard-environments/issue/STA-1288"
   - "https://linear.app/standard-environments/issue/STA-1240"
   - "https://linear.app/standard-environments/issue/STA-1304"
+  - "https://linear.app/standard-environments/issue/STA-1352"
+  - "https://linear.app/standard-environments/issue/STA-1353"
 ---
 
 # ADR-0049: Subscribe before the first cold leaderboard fallback
@@ -77,9 +79,9 @@ Zero's page answer. Analyze starts them only once Model groups is neither
 deciding nor on screen (`standardComparisonEnabled`), so a delayed opening
 choice reads no Standard summary or page.
 
-## Changing the Standard group in custom Analyze (2026-12-22)
+## Changing the Standard group in Analyze (2026-12-22)
 
-The leaderboard subject names the benchmark. Changing groups changes the
+The leaderboard subject names the benchmark or dataset. Changing groups changes the
 page query key, but the stream can keep listening to the same subject.
 Dropping it while Zero checks the next group made the next ready frame
 repeat the page read. That second answer could refresh the summary, board
@@ -94,6 +96,21 @@ ends that extra coverage. Refused reads keep their usual recovery rules.
 With no Zero URL, custom Analyze subscribes while the opening grouping
 choice is pending. A linked page still starts as soon as Standard opens.
 If it starts before coverage, the next ready frame still catches it up.
+
+Datasets follow the first two paragraphs too
+([STA-1353](https://linear.app/standard-environments/issue/STA-1353)). A dataset's
+page always names its group, and the first group has no id until the list answers. So
+Zero was not asked for a row, the wait at the top of this record did not apply, and an
+opening that read the page over REST read it and the list twice. Now one ready covers
+both reads, with no added wait.
+
+When Zero holds the page of a later group the visit opens, the stream first asks for the
+leaderboard subject and reopens once without it when the row arrives. This record keeps
+the Leaderboard tab from subscribing early to avoid that reopening. In Analyze it is
+accepted for a dataset, because it costs little and spares every other reader the second
+reads. On a local stack it moved an administrator's first drawn board by a median of 9 ms
+on about 725 (95% interval 1 to 16, 135 paired visits). With 100 ms of network delay the
+median was 6 ms (-18 to 13, 55 pairs), which shows no difference.
 
 ## Standard Metrics on a custom benchmark (2026-12-22)
 
@@ -135,6 +152,16 @@ first group has the results, or none has, the browser makes the same requests
 as before. When a later group has them, it reads that group's page. The opened
 group's first stored row counts as the page already read, so opening it asks
 for no second list.
+
+That group's page gets a wait of its own
+([STA-1352](https://linear.app/standard-environments/issue/STA-1352)). A visit had one
+wait, and the first group used it up before the page moved to the later one. When
+Zero holds a row for a custom benchmark's first group, the early subscription above does
+not start. If it holds none for the later group, that page was then requested together
+with the stream that first asks for its subject. The ready that followed read the page
+again, and that answer read the list, status and board again.
+The second read stays for a late ready, a change and a recovered stream. A group
+picked by hand gets no wait of its own, so its read starts at the click as before.
 
 Metrics can draw a first group from Zero before the list answers (above). It does
 so only when that group ranks a row, and the group then counts as the one the

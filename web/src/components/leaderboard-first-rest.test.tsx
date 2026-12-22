@@ -1,12 +1,12 @@
 import { QueryClient, QueryClientProvider, QueryObserver } from "@tanstack/react-query";
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import standardPage from "@/data/__fixtures__/code-review-leaderboard-group-page.json";
 import standardGroups from "@/data/__fixtures__/code-review-leaderboard-groups-summary.json";
 import { modelGroupKey, modelGroupScopes, modelGroupSummarySchema } from "@/data/leaderboard-model-groups";
 import { FakeSource, installFakeEventSource, LiveQueryProvider } from "@/lib/live-events.test-support";
-import { pageReplica } from "@/lib/zero-leaderboard-page.test-support";
+import { pageReplica, pageRow } from "@/lib/zero-leaderboard-page.test-support";
 import { resetVisibility, showDocument } from "@/test/visibility";
 import { CustomBenchmarkLeaderboard } from "./custom-benchmark-leaderboard";
 import { useLeaderboardComparison } from "./leaderboard-group-bar";
@@ -384,4 +384,94 @@ it.each([
   await board.answer(0, 0.321);
   expect(board.pages).toHaveLength(1);
   expect(screen.getAllByText("0.3210").length).toBeGreaterThan(0);
+});
+
+const [FIRST_GROUP] = standardGroups.groups;
+const LATER_GROUP = { ...FIRST_GROUP, group_id: "33333333-0000-4000-8000-000000000003", name: "Later" };
+const PICKED_GROUP = { ...FIRST_GROUP, group_id: "44444444-0000-4000-8000-000000000004", name: "Picked" };
+
+/** Draw Standard as Analyze does, on the group its list names when none is chosen. */
+function OpeningStandard({ owner }: { owner: "custom" | "dataset" }) {
+  const { settings: bar, query } = useLeaderboardComparison({ benchmarkId: ID, ownerKind: owner, devUserId: "owner", completeEvidence: owner === "custom", openOnResults: true });
+  return <>{bar}<output>{query.data?.items[0]?.mean_score?.toFixed(4)}</output></>;
+}
+
+/** Visit with no group chosen, a list naming the group it *opens* and Zero rows for the *stored* groups, up to the list's answer. */
+async function openStandard(owner: "custom" | "dataset", stored: string[] = [], opens: string | null = LATER_GROUP.group_id) {
+  synced.zero = pageReplica((args) => stored.includes(args.groupId ?? FIRST_GROUP.group_id) ? { ...pageRow(args, args.groupId ? {} : { items: [] }), datasetId: ID } : undefined);
+  const reads: string[] = [], pages: ((response: Response) => void)[] = [];
+  vi.stubGlobal("fetch", vi.fn(/** Answer the list at once and hold each page, noting the group it asked for. */ (input: string) => {
+    const { pathname, searchParams } = new URL(input, "http://localhost");
+    if (/\/groups(\/summary)?$/.test(pathname)) {
+      reads.push("list");
+      return Promise.resolve(Response.json({ ...standardGroups, version: "v1", tasks: [], run_groups: [], task_versions: [], harness_versions: {},
+        groups: [FIRST_GROUP, LATER_GROUP, PICKED_GROUP], opens_group_id: opens }));
+    }
+    reads.push(searchParams.get("group_id") ?? pathname.split("/").at(-2)!);
+    return new Promise<Response>((resolve) => { pages.push(resolve); });
+  }));
+  render(<LiveQueryProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><OpeningStandard owner={owner} /></LiveQueryProvider>);
+  await flushQueries();
+  await ready(newestStream());
+  return { reads, /** Settle one page read with this score. */ answer: async (read: number, score: number) => {
+    await act(async () => { pages[read](Response.json(scoredPage(false, score))); });
+    await flushQueries();
+  } };
+}
+
+it("reads the later group a custom benchmark opens once, after the stream covers it, when Zero holds the first group", async () => {
+  const { reads, answer } = await openStandard("custom", [FIRST_GROUP.group_id]);
+  expect(reads).toEqual(["list"]);
+  await ready(leaderboardStream());
+  expect(reads).toEqual(["list", LATER_GROUP.group_id]);
+  await answer(0, 0.321);
+  expect(screen.getByText("0.3210")).toBeInTheDocument();
+  expect(reads).toEqual(["list", LATER_GROUP.group_id]);
+});
+
+it.each([["custom", LATER_GROUP.group_id], ["dataset", LATER_GROUP.group_id], ["dataset", null]] as const)(
+  "reads a %s benchmark's list and the group it opens (named: %s) once each after one ready, with no stored page", async (owner, opens) => {
+    const { reads, answer } = await openStandard(owner, [], opens);
+    expect(reads).toEqual(["list", opens ?? FIRST_GROUP.group_id]);
+    await answer(0, 0.321);
+    expect(screen.getByText("0.3210")).toBeInTheDocument();
+    expect(reads).toEqual(["list", opens ?? FIRST_GROUP.group_id]);
+    expect(FakeSource.instances).toEqual([leaderboardStream()]);
+  });
+
+it("reads a dataset's group picked by hand once, on the stream the visit opened with", async () => {
+  const { reads, answer } = await openStandard("dataset");
+  await answer(0, 0.321);
+  fireEvent.change(screen.getByRole("combobox", { name: "Leaderboard group" }), { target: { value: PICKED_GROUP.group_id } });
+  await flushQueries();
+  await answer(1, 0.654);
+  expect(screen.getByText("0.6540")).toBeInTheDocument();
+  expect(reads).toEqual(["list", LATER_GROUP.group_id, PICKED_GROUP.group_id, "list"]);
+  expect(FakeSource.instances).toEqual([leaderboardStream()]);
+});
+
+it("leaves the stream to Zero once a dataset's stored page arrives", async () => {
+  const { reads } = await openStandard("dataset", [LATER_GROUP.group_id]);
+  await ready(newestStream());
+  expect(reads).toEqual(["list"]);
+  expect(new URL(newestStream().url, "http://localhost").searchParams.getAll("s")).not.toContain(SUBJECT);
+});
+
+it("shows a change made before a late ready to the group a visit opened", async () => {
+  const { reads, answer } = await openStandard("custom", [FIRST_GROUP.group_id]);
+  await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+  expect(reads).toEqual(["list", LATER_GROUP.group_id]);
+  await answer(0, 0.321);
+  await ready(leaderboardStream());
+  await answer(1, 0.654);
+  expect(screen.getByText("0.6540")).toBeInTheDocument();
+});
+
+it("reads a group picked by hand at once, though the visit opened another", async () => {
+  const { reads } = await openStandard("custom", [FIRST_GROUP.group_id, LATER_GROUP.group_id]);
+  expect(reads).toEqual(["list"]);
+  fireEvent.change(screen.getByRole("combobox", { name: "Leaderboard group" }), { target: { value: PICKED_GROUP.group_id } });
+  await flushQueries();
+  leaderboardStream();
+  expect(reads).toEqual(["list", PICKED_GROUP.group_id]);
 });
