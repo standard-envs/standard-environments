@@ -1,0 +1,28 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1287-score-commit-deadlock"
+  at: "2026-12-22T09:20:07.289084Z"
+  kind: reread
+  status: pass
+  method: "Re-read the rounds header paragraph this PR edits (lines 654-670) against _lock_rounds, _rebuild_step and _rebuild_rounds_header in analyze_stats.py, lock_marks and clear_mark in analyze_parts.py, _project_and_mark in score_projection.py, refresh_publication_run_counts in publication_ranking.py and the settle function in stored_dataset_round_withdrawal.py. The lock order was also raced on a scratch Postgres. The rest of the note was not re-read."
+  details: "STA-1287: the rounds store takes the board's mark row before the header, and a score holds the publication row FOR NO KEY UPDATE."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-1287-score-commit-deadlock"
+  at: "2026-12-22T09:20:09.880177Z"
+  kind: reread
+  status: pass
+  method: "Checked the lock mode this PR edits on line 1117 against refresh_publication_run_counts in publication_ranking.py. The rest of the note was not checked."
+  details: "STA-1287: the recount locks publication rows FOR NO KEY UPDATE."
+- note: "okf/adrs/adr-0053-stored-dataset-rounds-withdrawal.md"
+  by: "claude/sta-1287-score-commit-deadlock"
+  at: "2026-12-22T09:20:12.461362Z"
+  kind: reread
+  status: pass
+  method: "Re-read decision 3's lock clause and the two consequences this PR rewrites (lines 104-109 and 172-181) against _lock_rounds and _rebuild_rounds_header in analyze_stats.py and settle_stored_dataset_rounds in stored_dataset_round_withdrawal.py. The six failed steps are from the production log read recorded for STA-1287 on 2026-12-22. The rest of the ADR was not re-read."
+  details: "STA-1287: corrects the deadlock-free claim and states the lock order."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1287-score-commit-deadlock"
+  at: "2026-12-22T09:20:30.108363Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for deadlock, FOR UPDATE, NO KEY, mark row, publication row, refresh_publication_run_counts, stored_dataset_rounds, lock_marks and rounds header. Every hit is about campaign or tile locks, apart from one line saying a drain follows campaigns after the Analyze mark rows, which this change keeps. The note was not re-read."
+  details: "STA-1287 changes the lock order of a dataset's rounds store, which this note does not state."

@@ -308,7 +308,7 @@ async def test_get_publication_reads_stored_column_per_audience() -> None:
 async def test_refresh_publication_run_counts_locks_only_affected_rows_in_order() -> (
     None
 ):
-    """Recount resolves families + forks, locks affected rows FOR UPDATE."""
+    """Recount resolves families + forks, locks affected rows FOR NO KEY UPDATE."""
     d1, d2 = sorted((uuid4(), uuid4()))
     session = Mock()
     session.scalars = AsyncMock(
@@ -337,9 +337,10 @@ async def test_refresh_publication_run_counts_locks_only_affected_rows_in_order(
     assert "task_run_returns.parent_name" in resolve_sql
     assert "unnest(" in resolve_sql
 
-    # 2. FOR UPDATE locks ONLY the affected publication rows in deterministic order.
+    # 2. Locks ONLY the affected publication rows in deterministic order, in a mode a
+    # rebuild's foreign-key check passes (STA-1287).
     lock_sql = _compile(session.scalars.await_args_list[1].args[0])
-    assert "FOR UPDATE" in lock_sql
+    assert "FOR NO KEY UPDATE" in lock_sql
     assert "ORDER BY canonical_dataset_publications.dataset_id" in lock_sql
     assert "canonical_dataset_publications.dataset_id = ANY" in lock_sql
 

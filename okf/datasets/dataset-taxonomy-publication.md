@@ -1114,7 +1114,7 @@ for signed-out visitors, with zero `job_submissions` or `run_list_rows` reads on
 `GET /datasets` and `GET /datasets/{id}`. Which publications a viewer may list under
 task filters stays filtered by `publication_conditions(principal, filters)`.
 `publication_ranking.refresh_publication_run_counts` keeps both columns exact by
-locking only the affected publication rows in `dataset_id` order (`FOR UPDATE`) and
+locking only the affected publication rows in `dataset_id` order (`FOR NO KEY UPDATE`) and
 recomputing both distinct counts in one statement from `score_projection`
 (`_project_and_mark`, `_mark_skipped`, `skip_unscored` — covering scoring, regrade,
 purge, retry, returned forks, and `ScoreRefreshQueue` entries queued by

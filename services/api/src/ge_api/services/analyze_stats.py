@@ -97,6 +97,7 @@ from ge_api.services.analyze_parts import (
     document_parts,
     hold_mark,
     holding,
+    lock_marks,
     mark_boards,
     marks_of,
     read_digests,
@@ -2108,6 +2109,15 @@ async def _lock_dataset(session: AsyncSession, dataset_id: UUID) -> None:
     await _take(session, f"analyze-dataset:{dataset_id}")
 
 
+async def _lock_rounds(
+    session: AsyncSession, dataset_id: UUID, boards: Sequence[UUID]
+) -> None:
+    """Take the dataset's board lock, then its header board's mark row, before the
+    header: a score marks the board first and its commit locks the header last."""
+    await _lock_dataset(session, dataset_id)
+    await lock_marks(session, boards)
+
+
 async def _lock_dataset_group(session: AsyncSession, dataset_id: UUID) -> None:
     """Take the dataset's board lock as a group's step does, counted as lock time."""
     # Review finding shown invalid: the group step's deadlock needs an editor that holds
@@ -3370,6 +3380,7 @@ async def _rebuild_rounds_header(
     needs_publish = any(not (row.published and row.public_rows) for row in rows)
     if not marks and not needs_publish:
         return RebuildPass()
+    boards = [row.board_id for row in rows]
 
     async def refresh(session: AsyncSession) -> Computed:
         """Capture `withdrawal_seq` before scoring; skip store if it moves first."""
@@ -3386,7 +3397,7 @@ async def _rebuild_rounds_header(
         )
 
         async def fresh(writer: AsyncSession) -> bool:
-            """Lock the header after `_lock_dataset` and check `withdrawal_seq`."""
+            """Lock the header after `_lock_rounds` and check `withdrawal_seq`."""
             if (
                 built is None
                 or await writer.get(CanonicalDatasetPublication, dataset_id) is None
@@ -3405,10 +3416,11 @@ async def _rebuild_rounds_header(
                 await write_dataset_rounds(writer, dataset_id, built)
 
         return Computed(
-            partial(_lock_dataset, dataset_id=dataset_id), store, fresh=fresh
+            partial(_lock_rounds, dataset_id=dataset_id, boards=boards),
+            store,
+            fresh=fresh,
         )
 
-    boards = [row.board_id for row in rows]
     with pass_lap("rounds"):
         done = await _rebuild_step(
             sessions,

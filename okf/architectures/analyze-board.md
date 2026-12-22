@@ -656,11 +656,16 @@ the `rounds` lap of the timing line). It scores them (`dataset_rounds_for_store`
 transaction open, then one short commit under the dataset's advisory lock
 (`write_dataset_rounds`) takes the header row and replaces the rows, and `clear_mark` settles
 the mark by its digest, so a mark made while the rows score outlives the pass and the pass
-asks another. That commit writes nothing when a mark the step saw is gone or a `definition`
+asks another. The commit takes the board's mark row before the header (`_lock_rounds`),
+because a score marks the board first and locks the header when it commits. It also needs the
+publication row, for the header's foreign-key check, which passes while a score holds that row
+`FOR NO KEY UPDATE` (`refresh_publication_run_counts`). Until STA-1287 (2026-12-22) the store
+took the header before the mark and the score held the publication `FOR UPDATE`, so the two
+could deadlock. That commit writes nothing when a mark the step saw is gone or a `definition`
 mark moved (`_rebuild_step`), or when the dataset is no longer published. A failed build keeps
-the old rows and the mark and reports the pass failed. A family event marks without the dataset lock and without locking an existing
-header row, so it never waits for a build, which a two-connection test shows with a lock
-timeout. A publish or group save takes the dataset lock as before, so it waits behind a
+the old rows and the mark and reports the pass failed. A family event marks without the
+dataset lock, so it does not wait while a build scores. It does wait for a build's short store
+commit, which holds the mark row. A publish or group save takes the dataset lock as before, so it waits behind a
 header write as it waits behind a group board's store. A NaN cost never gets this far: the
 family's projection fails first, for every board, and the queue row stays.
 The start-up pass (`backfill_dataset_headers`) creates missing unbuilt headers in one
