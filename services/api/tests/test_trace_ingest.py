@@ -6,6 +6,7 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from unittest.mock import AsyncMock
 from uuid import UUID
 
 import httpx
@@ -21,6 +22,7 @@ from ge_api.db.tables import TraceRun, TraceSession
 from ge_api.main import _validation_error_without_echo
 from ge_api.routers import workflows
 from ge_api.services import trace_ingest
+from ge_api.services.live_changes import readable_subjects
 from ge_api.services.trace_ingest import BatchRefused, SessionBatch, WorkflowGone
 from ge_core.gcp_batch.objects import LocalNamedObjectStore
 from ge_core.live_relay import LiveRelayReader, workflow_sessions_prefix
@@ -281,6 +283,70 @@ async def test_a_workflow_deleted_during_the_write_leaves_no_object(
         await _add(database, store, _batch(1, 1))
 
     assert await _names(store) == []
+
+
+async def test_a_batch_another_request_recorded_first_is_not_counted_twice(
+    database: Database, store: LocalNamedObjectStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two requests with one number: the later one leaves the row as it found it."""
+    write = store.write_new
+
+    async def beaten(name: str, data: bytes) -> bool:
+        """Write, while the other request moves the row on to the same batch."""
+        wrote = await write(name, data)
+        assert database.session is not None
+        database.session.last_batch = database.session.step_count = 1
+        database.session.byte_count = 100
+        database.subjects.clear()
+        return wrote
+
+    monkeypatch.setattr(store, "write_new", beaten)
+    receipt = await _add(database, store, _batch(1, 1))
+
+    assert (receipt.stored, receipt.last_batch, receipt.last_step_id) == (False, 1, 1)
+    assert database.session is not None and database.session.byte_count == 100
+    assert database.subjects == []
+
+
+async def test_ending_one_session_leaves_its_run_open(
+    database: Database, store: LocalNamedObjectStore
+) -> None:
+    """Other seats may still be sending to the run, and the runs list need not know."""
+    await _add(database, store, _batch(1, 1))
+    database.subjects.clear()
+
+    await trace_ingest.end_run(
+        database,  # type: ignore[arg-type]
+        WORKFLOW,
+        "r",
+        cli="claude-code",
+        cli_session_id="s",
+    )
+
+    assert database.session is not None and database.session.ended_at is not None
+    assert database.run is not None and database.run.ended_at is None
+    assert f"trace_folder:{WORKFLOW}" not in database.subjects
+
+
+@pytest.mark.parametrize("may_read", [True, False])
+async def test_a_runs_notice_follows_the_right_to_read_its_workflow(
+    monkeypatch: pytest.MonkeyPatch, may_read: bool
+) -> None:
+    """A run's id alone must not let a stranger hear when its agents work."""
+    run_id = UUID(int=7)
+
+    async def readable(_session, _principal, folder_ids: set[UUID]) -> set[UUID]:
+        """The folder rule, for a viewer who may or may not read this workflow."""
+        return folder_ids & ({WORKFLOW} if may_read else set())
+
+    monkeypatch.setattr("ge_api.services.traces.readable_trace_folders", readable)
+    session = AsyncMock()
+    session.execute.return_value = [(run_id, WORKFLOW)]
+    viewer = Principal(user_id="viewer", role=Role.CONTRIBUTOR)
+
+    heard = await readable_subjects(session, viewer, [f"trace_run:{run_id}"])
+
+    assert heard == ({f"trace_run:{run_id}"} if may_read else set())
 
 
 async def test_ending_twice_keeps_the_first_time_and_records_volume_once(
