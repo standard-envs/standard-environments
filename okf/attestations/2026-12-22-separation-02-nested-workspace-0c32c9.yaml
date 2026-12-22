@@ -1,0 +1,56 @@
+- note: "okf/adrs/adr-0033-hand-written-llms-txt.md"
+  by: "deepseek/rs-02-nested-workspace"
+  at: "2026-12-22T15:34:24.794775Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for CLAUDE.md, Git rule 15-17, hosted, .hosted, submodule and symlink; it names only In-app docs rule 1 in CLAUDE.md, which did not change. I did not reread the full note or check its implementation."
+  details: "CLAUDE.md gains Git rules 16-17 for the .hosted/ checkout and push-hook combined-release tests; Git rule 9 is unchanged."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "deepseek/rs-02-nested-workspace"
+  at: "2026-12-22T15:34:27.435659Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for CLAUDE.md, Git rule 15-17, hosted, .hosted, submodule and symlink; no hit names .hosted, hosted tasks or Git rules 16-17, and its CLAUDE.md citations are other rules. I did not reread the full note or check its implementation."
+  details: "CLAUDE.md gains Git rules 16-17 for the .hosted/ checkout and push-hook combined-release tests; Git rule 9 is unchanged."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "deepseek/rs-02-nested-workspace"
+  at: "2026-12-22T15:34:30.153235Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for CLAUDE.md, Git rule 15-17, hosted, .hosted, submodule and symlink; hits include symlink paths, a private repository mention, Git rule 15 and the test_build_hosted_image_script.py source path at line 542, none of which the new rules change. I did not reread the full note or check its implementation."
+  details: "CLAUDE.md gains Git rules 16-17 for the .hosted/ checkout and push-hook combined-release tests; Git rule 9 is unchanged."
+- note: "okf/architectures/live-events.md"
+  by: "deepseek/rs-02-nested-workspace"
+  at: "2026-12-22T15:34:32.846543Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for hosted:checkout, hosted:verify, .hosted and hosted_checkout; it names mise run web and main-vm:logs tasks only, which did not change. I did not reread the full note or check its implementation."
+  details: "mise.toml gains only the hosted:checkout and hosted:verify tasks."
+- note: "okf/runbooks/harbor-update.md"
+  by: "deepseek/rs-02-nested-workspace"
+  at: "2026-12-22T15:34:35.523762Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for hosted:checkout, hosted:verify, .hosted and hosted_checkout; it names the harbor and pre-push tasks only, which did not change. I did not reread the full note or check its implementation."
+  details: "mise.toml gains only the hosted:checkout and hosted:verify tasks."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "deepseek/rs-02-nested-workspace"
+  at: "2026-12-22T15:34:38.174426Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for hosted:checkout, hosted:verify, .hosted and hosted_checkout; it names dev:workos, dev and web tasks and the Terraform pin only, none of which changed. I did not reread the full note or check its implementation."
+  details: "mise.toml gains only the hosted:checkout and hosted:verify tasks."
+- note: "okf/runbooks/nightly-database-dumps.md"
+  by: "deepseek/rs-02-nested-workspace"
+  at: "2026-12-22T15:34:40.864641Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for hosted:checkout, hosted:verify, .hosted and hosted_checkout; it names the control-plane and db-dumps tasks only, which did not change. I did not reread the full note or check its implementation."
+  details: "mise.toml gains only the hosted:checkout and hosted:verify tasks."
+- note: "okf/adrs/adr-0062-public-core-private-hosted-boundary.md"
+  by: "deepseek/rs-02-nested-workspace"
+  at: "2026-12-22T15:34:43.556419Z"
+  kind: reread
+  status: pass
+  method: "Read okf/adrs/adr-0062-public-core-private-hosted-boundary.md in full after edits and compared its changed sections with ADR-0083, CLAUDE.md Git rules 16-17, scripts/hosted_checkout.py and the release-pair/migration rows. No live release or migration was tested."
+  details: "Adds the ADR-0083 backlink and aligns ownership, checkout, release-pair rows and two-branch migration wording with ADR-0083."

@@ -1,7 +1,7 @@
 ---
 type: adr
 title: "ADR-0062: The public core and the private hosted platform"
-description: "Which parts of Standard Environments stay in this Apache 2.0 repository and which move to a private hosted repository that pins a reviewed public commit and registers its own routes, activities, settings, queries and UI, with one extraction ticket owning each area."
+description: "Which parts of Standard Environments stay in this Apache 2.0 repository and which move to a private hosted repository cloned into `.hosted/` that registers its own routes, activities, settings, queries and UI, with one extraction ticket owning each area."
 tags:
   - adr
   - ownership
@@ -38,6 +38,11 @@ deliverable 01 of that plan,
 The public starting point is `f8acdff728a9ac155f08b92dd25ce4cb58ea5470`, the tip of `main`
 on 2026-12-17 at 05:07 UTC.
 
+On 2026-12-22, [ADR-0083](adr-0083-combined-hosted-release.md) supersedes this ADR's
+checkout layout, infrastructure ownership, release-transfer ownership and single
+assembled migration head. The registration interfaces, public artifact rules and
+separate Harbor pin below stand.
+
 ## Context
 
 This repository is public under Apache 2.0. It holds the evaluation engine and also the
@@ -54,9 +59,9 @@ running product or its data.
    | Keep public | Keep private |
    | --- | --- |
    | Evaluation engine, task and benchmark formats, generic Harbor integration, CLI and SDK | The existing patched Harbor and RewardKit fork, private dependency credentials |
-   | General UI, access checks, membership and ownership contracts, task publishing namespaces | WorkOS, hosted signup, invitations and customer organization administration |
-   | Reusable GCP Batch execution, runner interfaces and resource measurements | Our production Terraform, IAM, deployment, capacity policy and managed runner publication |
-   | Generic launch and usage interfaces | Pricing, bill reconciliation, ledger, admission policy, Stripe, commercial dashboards and future paid features |
+   | General UI, access checks, membership and ownership contracts, task publishing namespaces | Hosted attack surfaces: sign-up, authentication, invitations, account and organization administration |
+   | Reusable GCP Batch execution, runner interfaces, resource measurements, production Terraform, IAM, capacity policy, managed runner publication and deployment | Code that reveals how we charge: commercial usage, metering, pricing, markup, cost classes and Stripe |
+   | Generic launch and usage interfaces | Bill reconciliation, ledger, admission policy, commercial dashboards and future paid features |
 
 2. **Split areas.** Where a public contract stays and its implementation moves, the
    interface and every public caller stay here, and the policy or provider moves.
@@ -96,14 +101,19 @@ running product or its data.
      `TransferMeta`, byte count and event time. It owns pricing, the event
      insert and settlement in that transaction.
 
-3. **Composition.** A private hosted repository pins a reviewed public commit in
-   `core.lock`. Its build fetches that revision with the private source and the pinned
-   Harbor fork. A change to the public pin is reviewed in the private repository. The
-   private build composes the existing API, worker, Next.js and Zero application at build
-   and startup through explicit registrations for routes, activities, settings, queries
-   and UI. Each private feature owns its behavior, tests, migrations and internal docs.
-   A public interface is added only where a reusable contract is missing. There is no
-   permanent source fork, no code downloaded at runtime and no new service.
+3. **Composition.** The private hosted repository is a separate Git checkout in the
+   gitignored `.hosted/` directory of a public checkout, with its own commit, branch,
+   index, tests and push ([ADR-0083](adr-0083-combined-hosted-release.md)). Public
+   development builds, tests and deploys with `.hosted/` absent. The public release
+   pipeline selects one exact checked `main` commit from each repository, checks the
+   private one out into `.hosted/` with a read-only GitHub App token, builds the
+   combined pair and records both commits, check runs and image digests. Combined-release
+   tests run in the pre-push hooks only, never in GitHub Actions. The combined build
+   composes the existing API, worker, Next.js and Zero application at build and startup
+   through explicit registrations for routes, activities, settings, queries and UI. Each
+   private feature owns its behavior, tests, migrations and internal docs. A public
+   interface is added only where a reusable contract is missing. There is no permanent
+   source fork, no code downloaded at runtime and no new service.
 
    STA-1045 adds the public Python interfaces. The application calls
    `ge_api.main.create_app(settings, oidc_factory=...)`, attaches routers with
@@ -126,8 +136,8 @@ running product or its data.
    on the control queue only (STA-1057). `usage_delivery_consumers` and
    `usage_delivery_recovery` on that registration replace the built-in usage
    delivery drain and its reconcile wake on the control queue; leaving either
-   unset keeps it (STA-1053). STA-1044 owns the private repository and pin,
-   and STA-1046 owns web and Zero composition.
+   unset keeps it (STA-1053). STA-1044 owns the private repository and its
+   release-pair record, and STA-1046 owns web and Zero composition.
 
    Pass the same `launch_admission=`, `compute_accounting=` and
    `transfer_accounting=` bindings to
@@ -165,10 +175,13 @@ running product or its data.
    They check a composed list only for starting with its core list or for matching its
    composed query tree, so they hold with every `*-extensions.ts` filled.
 
-4. **One database.** Production keeps one database and one assembled Alembic head. The
-   existing migration lineage is carried forward in the private build. Production is never
-   restamped, and customer data is never recreated: identifiers, memberships, historical
-   prices, open attempts, balances and pending deliveries are kept as they are.
+4. **One database, two migration chains.** Production keeps one database, and each
+   repository owns one Alembic branch with one tip. Hosted revisions use `branch_labels`
+   and `depends_on` for required public revisions, assembly keeps each chain's
+   `down_revision` links, Migrate runs `alembic upgrade heads`, and the schema gate
+   compares the database's revision set with the effective script heads. Production is
+   never restamped, and customer data is never recreated: identifiers, memberships,
+   historical prices, open attempts, balances and pending deliveries are kept as they are.
 
 5. **Artifacts.** Commercial code stays out of plugin jobs, runner wheels, job images and
    every public artifact. Browser-delivered UI can be read by anyone who loads it, so all
@@ -192,11 +205,11 @@ running product or its data.
 
    | Area | Destination | Ticket |
    | --- | --- | --- |
-   | Private repository and its `core.lock` pin | private | STA-1044 |
+   | Private repository and its release-pair commit record (replaces `core.lock`) | private | STA-1044 |
    | Registration of API routes, worker activities and settings | public interface, private registrations | STA-1045 |
    | Registration of web routes, settings sections and Zero queries | public interface, private registrations | STA-1046 |
    | Hosted candidate builds from both revisions | private | STA-1047 |
-   | Production migration chain | private lineage, one assembled head | STA-1048 |
+   | Production migration chains | one tip per repository, effective heads compared to the database | STA-1048 |
    | Compute pricing and bill reconciliation | private; usage recording stays public | STA-1049 |
    | Transfer pricing | private; byte measurement stays public | STA-1050 |
    | Ledger, grants and prepaid admission policy | private; a public launch admission hook is added | STA-1051 |
@@ -206,9 +219,9 @@ running product or its data.
    | Owner markup scheduling | private | STA-1055 |
    | WorkOS identity and sessions | private; the identity port stays public | STA-1056 |
    | Hosted signup, invitations and organization administration | private; membership and ownership contracts stay public | STA-1057 |
-   | Production infrastructure and capacity policy | private; reusable GCP Batch execution stays public | STA-1058 |
+   | Production infrastructure and capacity policy | public | STA-1058 |
    | Job images and runner wheels | public, holding no private application code | STA-1059 |
-   | Build, migration and deployment ownership | private after one transfer | STA-1060 |
+   | Build, migration and deployment ownership | public; the private repository keeps only isolated candidate builds | STA-1060 |
    | Retired commercial code at the public tip | removed once its replacement is proven | STA-1061 |
    | Contributor docs and commercial operating details | split | STA-1062 |
    | Current public artifacts and hosted build outputs | audited | STA-1063 |
@@ -218,9 +231,11 @@ running product or its data.
 
 ## Consequences
 
-- Until STA-1060 transfers release ownership, the current release pipeline here stays
-  authoritative ([ADR-0028](adr-0028-deploys-ship-on-a-release.md)), and the old hosted
-  path keeps working until its private replacement is proven.
+- The public release pipeline here stays authoritative
+  ([ADR-0028](adr-0028-deploys-ship-on-a-release.md) during the transition,
+  [ADR-0083](adr-0083-combined-hosted-release.md) for the target design), and each
+  repository's isolated candidate build keeps working until the combined release
+  replaces its consumer.
 - Each extraction ticket updates the ADRs, architecture notes and guides of what it moves,
   in the repository that owns that behavior after the move. This ADR changes no other
   note.
