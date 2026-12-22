@@ -174,9 +174,10 @@ which the lead's saved state keeps, so a child uploads from its `SubagentStart` 
 The child's own log names its parent and marks where its copy of the parent's
 history ends; the copy is skipped. A rewind gives the session a new file holding only
 later records. The uploader reads a session's files in the order hooks named them, as
-one log, so turns the first still held go out before the new ones. A reply is sent whole,
-with the usage Codex recorded for it. Only files under `sessions` in the hook's own
-Codex home are read, never through a link.
+one log, so turns the first still held go out before the new ones. If an earlier file is
+deleted, or Codex compresses it (off by default in 0.179.0), that session sends nothing
+more. A reply is sent whole, with the usage Codex recorded for it. Only files under
+`sessions` in the hook's own Codex home are read, never through a link.
 Codex runs every terminal's hooks in one background process with the variables of the
 terminal that started it. The `codex` row therefore sets `terminal_settings` false: its
 uploads ignore `SE_WORKFLOW_ID`, `SE_WORKFLOW_RUN`, `SE_WORKFLOW_LANE` and

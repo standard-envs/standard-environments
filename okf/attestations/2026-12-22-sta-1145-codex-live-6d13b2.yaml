@@ -40,3 +40,10 @@
   status: pass
   method: "Read trace-data.md:148-156 against status, done and _connection in _workflow.py, which use the environment's workflow, run and lane. The rest was not read again."
   details: "Says status and done still read the terminal's settings."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1145-codex-live"
+  at: "2026-12-22T11:23:11.873742Z"
+  kind: reread
+  status: pass
+  method: "After the rebase onto ce55965ac, read the Codex paragraphs of trace-data.md against _codex_read_group in _workflow_cli.py and Session.read in _workflow_batches.py, and Codex 0.179.0's compression default in its source. The rest was not read again."
+  details: "Says a deleted or compressed earlier file stops that session."
