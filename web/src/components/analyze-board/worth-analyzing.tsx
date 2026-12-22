@@ -106,12 +106,14 @@ export function WorthAnalyzing({ model, board, source, computedAt, userId }: {
   const issues = maskRefusedQueryResult(queryClient, issuesOptions.queryKey, useQuery({ ...issuesOptions, enabled: trials.length > 0 }));
   if (read.isError) return <p className="text-sm text-muted">Could not read what is new.</p>;
   if (!read.data || !trials.length) return null;
-  const covered = new Set(model.ids.flatMap((id) => model.cfg[id].trial_ids ?? []));
+  // An attempt a retry replaced is never offered here, so the total leaves it out too.
+  const replaced = new Set(model.ids.flatMap((id) => model.cfg[id].replaced ?? []));
+  const covered = new Set(model.ids.flatMap((id) => model.cfg[id].trial_ids ?? []).filter((id) => !replaced.has(id)));
   const rows = worthRows(model, new Set(trials), issues.data ?? []);
   return <section aria-label="Worth analyzing" className="space-y-2 rounded border border-border-soft bg-panel p-3">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <p className="text-sm"><span className="font-medium">Worth analyzing</span>
-        <span className="text-muted"> · {trials.length} of the {covered.size} trials this board counts, attempts a retry replaced included, have no analysis yet</span></p>
+        <span className="text-muted"> · {trials.length} of the {covered.size} trials this board counts have no analysis yet</span></p>
       {read.data.launch_trial_ids.length
         ? <LaunchNew key={read.dataUpdatedAt} jobIds={read.data.launch_job_ids} trialIds={read.data.launch_trial_ids} />
         : null}

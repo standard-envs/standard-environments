@@ -1004,7 +1004,7 @@ $525.19 (the leaderboard no longer adds them); the query takes 85 to 334 ms on i
 `retried` the same way (`analyze-board.ts`), as their totals summed retries in. The
 worker's start-up pass (`project_queued`) marks every stored board whose `board` part lacks
 a section `BOARD_SECTIONS` names, holds a usage round without a field
-`USAGE_ROUND_FIELDS` names, or is a group board whose stored page lacks `task_keys` (2026-11-27, 23 group
+`USAGE_ROUND_FIELDS` names or a configuration without one `CONFIGURATION_FIELDS` names, or is a group board whose stored page lacks `task_keys` (2026-11-27, 23 group
 pages on production, scanned in 1.6 ms), or is a custom or dataset group board whose
 stored page lacks `saved_order` (added 2026-11-27; no earlier build wrote it, so each is
 rebuilt once), and asks its owner's rebuild, in one commit
@@ -1111,7 +1111,10 @@ The web reads the board's `compared` set; on a board stored before that set exis
 configuration's `compared`, and on an older board `complete`. Migration `e4a9c7d21f58` marked
 historical model setups so owner rebuilds stored their compared set (a definition mark stays one).
 Each configuration also lists `trial_ids`, every trial the board counts for that run
-group, its errored attempts included. A custom board adds `trial_runs`, the run and job of
+group, its errored attempts included and, since STA-1226, the attempts a retry replaced, which
+`replaced` names again (sorted, `[]` for none). A board stored without `replaced` is rebuilt once
+by `backfill_board_sections` (`CONFIGURATION_FIELDS`; 14 boards on production, read-only,
+2026-12-22). A custom board adds `trial_runs`, the run and job of
 each of those trials, since a trial-set read returns no lineage; a public board has none.
 Gap intervals and the smallest detectable gap use the paired t distribution. `pair` computes both
 at 95%, and `match_holm` restates them for a pair in the Holm family (STA-1231, 2026-12-22): at 5%
@@ -1620,7 +1623,8 @@ The board build adds three sections to the document, and the status read adds on
   as `regrades` is. Since STA-894 both come from one statement, `analyze_judging.visible_grades`:
   every `trial_grades` row of the board's runs the viewer may read (`job_visible_to`,
   `trial_visible_to`), counted and additional, null rewards included, in `submitted_at` order.
-  The runs are the roots of the board's trial ids: `visible_grades` returns `[]` without
+  The runs are the roots of the board's trial ids, less the attempts a retry replaced
+  (`held_by_a_round`, STA-1226): `visible_grades` returns `[]` without
   querying when `trial_ids` is empty, and otherwise joins a `DISTINCT`
   `trial_outcomes.root_trial_id` subquery (`grade_roots`) on `trial_grades.run_trial_id`
   with correlated `OFFSET 0` `LATERAL` lookups for `Trial` (`visible_trial`, applying
@@ -2099,7 +2103,8 @@ building or error state.
 
 `GET .../analyze/new-trials` (custom benchmark or dataset, same parameters and read rule as
 the status) lists the board's trials that no ready report this reader may read has read,
-by `analysis_attempts.trial_id`, whatever the report's target. `launch_job_ids` and
+by `analysis_attempts.trial_id`, whatever the report's target. An attempt a retry replaced is never
+new (`held_by_a_round`, STA-1226), and the card's total of counted trials leaves it out. `launch_job_ids` and
 `launch_trial_ids` name those in runs the reader submitted, or in any run an admin may
 read. `resolve_target` lets a launch name exactly those runs, and a public board's reader
 learns no other person's job id. It takes 15 to 34 ms on the largest board, 773 trials
@@ -2771,7 +2776,7 @@ uses `_store_board`, so it contributes to `parts_ms` and `inputs_ms` too.
   step's lock is not counted.
 - `leaderboard_ms`: the read of the group's whole leaderboard (`benchmark_leaderboard`,
   `score_saved_group`, `model_group_page`).
-- `selection_ms`: choosing the trials (`_selection` and `_failed_attempts` in `_document`,
+- `selection_ms`: choosing the trials (`_selection` and `_add_attempts` in `_document`,
   not the in-memory work after them).
 - `descriptive_ms`, `statistics_ms`, `sectors_ms`, `clean_ms`: the descriptive SQL and the
   reads after it, the statistics and sectors threads (timed from outside, so the hand-off
@@ -3133,7 +3138,9 @@ trials the board lists for each (`trial_ids`), read again after a recalculation
 (`computed_at`). On a model board each row is read under its group (`group:<key>`) and
 its configuration carries the group's name (`model_group`), so two groups of one model
 export as two configurations. On a custom board each execution carries the run and job `trial_runs`
-names; a public export names no run, since the community pool has none. A board export
+names; a public export names no run, since the community pool has none. A trial in the
+configuration's `replaced` exports with `is_current: false`, so the export's own statistics leave
+it out as they do any replaced attempt. A board export
 records no row filter, since the board applies none. A Ranked card over a measure with no better direction (`neutral`, such as
 tool calls) still sorts largest first, and its subtitle says the
 order is by size alone. The Trial outcomes stack has a Scored, refusal segment beside Scored, no answer, a Failed (grading)
@@ -3406,6 +3413,23 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   breakdown and the agent failure rate; a void, unscored, grading-failed or platform-failed
   attempt shows in the outcome breakdown only, a grading failure as Failed (grading). Reward, cost, tokens, time and criteria come from scored attempts, as the
   leaderboard's usage does.
+- **An attempt a retry replaced changes only the failure figures too (STA-1226).** The rounds
+  leave it out, so `_add_attempts` adds it after the errored attempts, on every lane, for custom
+  benchmarks, datasets and model setups alike. `agent_receipts.replaced_attempts` starts from the
+  runs of the trials the row already counts, keeps the runs whose job succeeded and is no regrade
+  (`replaces_its_ancestors`), and walks each one's retries back (`_retry_lineage`, the walk the
+  receipts use). It takes an earlier job's trial when all of these hold: the same task version and
+  the same `evaluation_config_digest`; a Harbor run that succeeded or failed, is not purged and is
+  no regrade; a stored outcome; and `BoardSource.counted`, the clause that says what the board's
+  builder may count. Each counts once per run group, under the counted trial's run and its own job,
+  by its own outcome, whoever regraded it later. It adds to `outcomes`, and to `agent_failure` when
+  its class is `agent` or when it was scored. A run whose retries all failed replaces nothing: its
+  attempts stay as the errored attempts above hold them.
+  Its `trial_outcomes` row is neither `eligible` nor `ungraded`, and that is what keeps a scored one
+  out of everything else: the reward and measure cells, the task field, tool names, retried spend and
+  invented claims ask for `eligible`, and regrade counts and New trials ask `held_by_a_round`.
+  On production (read-only, 2026-12-22) this adds 177 attempts on RandomBench (172 failed, 3 void, 2
+  scored) and 12 failed ones on one other board, and none on the other 12.
 - **A viewer who cannot read every covered trial, or whose leaderboard hides a covered
   run, is refused the board (404).** These are the existing trial-set rule
   (`authorize_trial_set`) and the leaderboard's run rule (`visible_run_scope`: no other

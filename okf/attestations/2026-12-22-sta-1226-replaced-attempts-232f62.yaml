@@ -1,0 +1,26 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1226-replaced-attempts"
+  at: "2026-12-22T03:36:45.060161Z"
+  kind: reread
+  status: pass
+  method: "Read the line on what the Analyze guide covers against the two edited paragraphs of docs_seed/analyze.json. The rest of the note was not re-read."
+  details: "Adds that both figures count an attempt a retry replaced."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1226-replaced-attempts"
+  at: "2026-12-22T03:36:47.758694Z"
+  kind: reread
+  status: pass
+  method: "Read the passages edited for STA-1226 (the start-up pass, trial_ids and replaced, visible grades, New trials, selection_ms, Export and the replaced-attempt rule) against replaced_attempts, replaces_its_ancestors and held_by_a_round in agent_receipts.py, _add_attempts in analyze_stats.py and the eligible clauses in analyze_queries.py. The rest of the note was not re-read."
+  details: "States which replaced attempts the outcomes and the agent failure rate count, what leaves them out, and the one rebuild of boards stored without them."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-1226-replaced-attempts"
+  at: "2026-12-22T03:36:50.606936Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because agent_receipts.py or analyze-board.md changed. Searched custom-benchmarks.md for agent_receipt, retried, a retry and replaced_by_retry, and campaigns.md for replaced, retry, retries, Trial outcomes and analyze-board; the lines found describe _parent_job, replaced_by_retry and spend, which did not change. The notes were not re-read."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1226-replaced-attempts"
+  at: "2026-12-22T03:36:50.606936Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because agent_receipts.py or analyze-board.md changed. Searched custom-benchmarks.md for agent_receipt, retried, a retry and replaced_by_retry, and campaigns.md for replaced, retry, retries, Trial outcomes and analyze-board; the lines found describe _parent_job, replaced_by_retry and spend, which did not change. The notes were not re-read."
