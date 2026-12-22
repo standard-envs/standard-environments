@@ -314,9 +314,12 @@ it.each(["pick", "closed"] as const)("skips benchmark evidence while %s blocks s
 });
 
 it("keeps an open precreate evidence read alive when blocked and the evidence key changes", async () => {
-  localStorage.setItem("ge.leaderboard-grouping:admin:custom:benchmark", "standard");
+  const settingsId = "b0b48ef2-67f2-4d72-9d93-193a74ea8660";
+  const opening = JSON.stringify(["custom", settingsId]);
+  const groupingKey = "ge.leaderboard-grouping:admin:custom:benchmark";
+  localStorage.setItem(groupingKey, JSON.stringify({ mode: "standard", opening }));
   localStorage.setItem("ge.leaderboard-group:admin:benchmark", JSON.stringify(["comparison", null]));
-  vi.mocked(modelGroups.fetchModelGroupDefault).mockResolvedValue({ audience: "custom", settings_ids: {} });
+  vi.mocked(modelGroups.fetchModelGroupDefault).mockResolvedValue({ audience: "custom", settings_ids: { custom: settingsId } });
   /** Build one completed execution row for the precreate fixture. */
   const execution = (id: string) => ({ run_id: id, job_id: `${id}-job`, task_id: `${id}-task`, task_name: id,
     trial_id: `${id}-trial`, model: "gpt-6-luna", harness: "codex", version: "1", status: "completed", created_at: "2026-10-30" });
@@ -350,10 +353,11 @@ it("keeps an open precreate evidence read alive when blocked and the evidence ke
       <TaskQa benchmarkId="benchmark" availableTasks={[{ id: "unrunnable", title: "Broken runtime task" }]} availableTasksPending />
     </QueryClientProvider>,
   );
-  localStorage.setItem("ge.leaderboard-grouping:admin:custom:benchmark", "models");
-  window.dispatchEvent(new Event("ge-leaderboard-grouping"));
   /** Find the Model groups start-evidence query in the client cache. */
   const modelsQuery = () => queryClient.getQueryCache().findAll({ predicate: (query) => query.queryKey[0] === "task-qa-start-evidence" && query.queryKey[4] === true })[0];
+  expect(modelsQuery()).toBeUndefined();
+  localStorage.setItem(groupingKey, JSON.stringify({ mode: "models", opening }));
+  window.dispatchEvent(new Event("ge-leaderboard-grouping"));
   await waitFor(() => expect(modelsQuery()?.state.status).toBe("success"));
   expect(modelsQuery()!.state.data).toBeDefined();
   await waitFor(() => expect(createButton).toBeEnabled());
