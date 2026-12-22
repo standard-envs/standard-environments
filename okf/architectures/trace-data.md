@@ -429,10 +429,11 @@ app that stores files locally keeps them under `<data_dir>/workflow-traces`. Del
 workflow deletes its run and session rows by cascade. Its stored batches stay until STA-1207
 deletes them.
 
-**Volume.** Each accepted batch adds its request's size to `trace_sessions.byte_count`. The first end
-of a session records that total as one zero-charge ingress event keyed by the session id
-([transfer metering](../adrs/adr-0048-per-user-transfer-metering.md)). A session nobody ends,
-and batches after that first end, add no event.
+**Volume.** Each accepted batch adds its request's size to `trace_sessions.byte_count`. Each end
+of a session, alone or with its run, records the bytes since its last end as one zero-charge
+ingress event ([transfer metering](../adrs/adr-0048-per-user-transfer-metering.md)), and
+`metered_bytes` keeps how many are recorded, so a repeated end adds none. A session nobody
+ends adds no event, and batches after an end wait for the next one.
 
 **Load.** The target, no measurable change in read p95 with 50 sessions each sending a batch a
 second, is not met. Measured on 2026-12-22 with the API held to two cores: with no batches, p95

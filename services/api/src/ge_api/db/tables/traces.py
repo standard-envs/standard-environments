@@ -236,6 +236,9 @@ class TraceSession(Base):
         sa.CheckConstraint("total_tokens >= 0", name="total_tokens_nonnegative"),
         sa.CheckConstraint("byte_count >= 0", name="byte_count_nonnegative"),
         sa.CheckConstraint(
+            "metered_bytes BETWEEN 0 AND byte_count", name="metered_bytes_were_received"
+        ),
+        sa.CheckConstraint(
             "estimated_cost_usd >= 0", name="estimated_cost_usd_nonnegative"
         ),
         sa.Index(
@@ -270,6 +273,10 @@ class TraceSession(Base):
     estimated_cost_usd: Mapped[float | None] = mapped_column(sa.Double)
     model_name: Mapped[str | None] = mapped_column(sa.Text)
     byte_count: Mapped[int] = mapped_column(
+        sa.BigInteger, nullable=False, server_default=sa.text("0")
+    )
+    #: The part of `byte_count` its ends have recorded as upload volume so far.
+    metered_bytes: Mapped[int] = mapped_column(
         sa.BigInteger, nullable=False, server_default=sa.text("0")
     )
     #: The finished session saved as an ordinary trace.

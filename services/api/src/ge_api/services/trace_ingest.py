@@ -333,9 +333,9 @@ async def end_run(
     run_ends = cli_session_id is None and row.ended_at is None
     if run_ends:
         row.ended_at = now
+    await _record_volume(session, workflow_id, named)
     if ending or run_ends:
         await session.flush()
-        await _record_volume(session, workflow_id, ending)
         await notify_trace_run(
             session,
             row.run_id,
@@ -543,19 +543,19 @@ async def _record(
 async def _record_volume(
     session: AsyncSession, workflow_id: UUID, ended: Sequence[TraceSession]
 ) -> None:
-    """Record each ended session's received bytes once, as one upload session's are
-    (ADR-0048); the event is keyed by session, so a reopened one adds no second."""
+    """Record the bytes each session took since its last end as one upload event
+    (ADR-0048); the caller's row locks keep two ends from recording the same bytes."""
+    unmetered = [one for one in ended if one.byte_count > one.metered_bytes]
+    if not unmetered:
+        return
     owner_id = await session.scalar(
         sa.select(TraceFolder.owner_id).where(TraceFolder.folder_id == workflow_id)
     )
     if owner_id is None:
         return
-    for one in ended:
+    for one in unmetered:
+        n_bytes = one.byte_count - one.metered_bytes
+        one.metered_bytes = one.byte_count
         await record_upload(
-            session,
-            owner_id,
-            LocalTransfer.TRACE_PUSH,
-            one.session_id,
-            one.byte_count,
-            upload_id=one.session_id,
+            session, owner_id, LocalTransfer.TRACE_PUSH, one.session_id, n_bytes
         )

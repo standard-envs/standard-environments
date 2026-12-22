@@ -173,7 +173,8 @@ class Database:
             key = ("run_id", "cli", "cli_session_id")
             if any(all(getattr(row, k) == values[k] for k in key) for row in kept):
                 return None
-            session = TraceSession(**values, last_batch=0, step_count=0, byte_count=0)
+            counts = ("last_batch", "step_count", "byte_count", "metered_bytes")
+            session = TraceSession(**values, **dict.fromkeys(counts, 0))
             kept.append(session)
             return session.session_id
         taken = values["folder"] == self.taken_folder
@@ -198,9 +199,16 @@ def database(monkeypatch: pytest.MonkeyPatch) -> Database:
     """A workflow with no runs, whose recorded upload volume is kept."""
     database = Database()
 
-    async def record(_session, _user, _transfer, _subject, n_bytes, **_kwargs) -> None:
-        """Keep the bytes one upload event would record."""
-        database.uploads.append(n_bytes)
+    keys: set[UUID] = set()
+
+    async def record(
+        _session, _user, _transfer, _subject, n_bytes, *, upload_id: UUID | None = None
+    ) -> None:
+        """Keep the bytes of one upload event, unless its key was recorded before."""
+        if upload_id is None or upload_id not in keys:
+            database.uploads.append(n_bytes)
+        if upload_id is not None:
+            keys.add(upload_id)
 
     async def folder(session: Database, folder_id: UUID) -> None:
         """Name the runs-list notice without the reader query behind it."""
@@ -636,6 +644,26 @@ async def test_ending_twice_keeps_the_first_time_and_records_volume_once(
         f"trace_session:{database.session.session_id}",
         f"trace_folder:{WORKFLOW}",
     ]
+
+
+@pytest.mark.parametrize("reopen", [True, False], ids=["resumed", "late"])
+@pytest.mark.parametrize("named", [{}, {"cli": "claude-code", "cli_session_id": "s"}])
+async def test_the_next_end_records_only_the_bytes_since_the_last_one(
+    database: Database,
+    store: LocalNamedObjectStore,
+    named: dict[str, str],
+    reopen: bool,
+) -> None:
+    """A session that sends on after its end, resumed or not, is metered in full."""
+    await _add(database, store, _batch(1, 1))
+    await trace_ingest.end_run(database, WORKFLOW, "r", **named)  # type: ignore[arg-type]
+    await _add(database, store, _batch(2, 2, reopen=reopen))
+    await _add(database, store, _batch(3, 3))
+
+    for _ in range(2):
+        await trace_ingest.end_run(database, WORKFLOW, "r", **named)  # type: ignore[arg-type]
+
+    assert database.uploads == [100, 200]
 
 
 @pytest.mark.parametrize("reopen", [False, True])

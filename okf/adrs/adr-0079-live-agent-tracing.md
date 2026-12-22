@@ -95,8 +95,8 @@ and trace-to-skill without slowing the single-process API.
      `parent_cli_session_id` (stored by name because a subagent's first batch may arrive
      before its parent's), `seat`, `se_key_prefix` (not returned on reads), `last_batch`,
      `step_count`, `total_tokens`, `estimated_cost_usd`, `model_name`, `byte_count`,
-     nullable `trace_group_id` (`ON DELETE SET NULL`, linked by STA-1144), `started_at`,
-     `last_event_at`, `ended_at`.
+     `metered_bytes`, nullable `trace_group_id` (`ON DELETE SET NULL`, linked by STA-1144),
+     `started_at`, `last_event_at`, `ended_at`.
 4. **Client-side step projection and local CLI commands (decided for STA-1137, STA-1140,
    STA-1141, STA-1208).** The step projectors move into `ge_cli_core` so the user's
    machine parses, masks, and builds ATIF steps; the single-process API never parses
@@ -152,8 +152,8 @@ and trace-to-skill without slowing the single-process API.
    - Live batches skip the prepaid credit check; session-end uploads (`se traces push`
      via STA-1144) keep it so live copies stay viewable without credit.
    - Per ADR-0048, accepted batch bytes accumulate in `trace_sessions.byte_count`, and
-     one zero-cost `LocalTransfer.TRACE_PUSH` ingress event is recorded when a session
-     first ends.
+     each end of a session records the bytes since its last end as one zero-cost
+     `LocalTransfer.TRACE_PUSH` ingress event (`metered_bytes` holds how far they got).
    - Deleting a workflow or account cascades its database rows and deletes every object
      under `users/<owner_id>/workflows/<workflow_id>/` (STA-1207).
 7. **Live reading and streaming without polling (decided for STA-1209, STA-1142,

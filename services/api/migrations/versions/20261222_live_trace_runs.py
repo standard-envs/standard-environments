@@ -69,6 +69,12 @@ def upgrade() -> None:
             "byte_count", sa.BigInteger(), server_default=sa.text("0"), nullable=False
         ),
         sa.Column(
+            "metered_bytes",
+            sa.BigInteger(),
+            server_default=sa.text("0"),
+            nullable=False,
+        ),
+        sa.Column(
             "trace_group_id",
             sa.Uuid(),
             sa.ForeignKey("trace_groups.group_id", ondelete="SET NULL"),
@@ -81,6 +87,9 @@ def upgrade() -> None:
         sa.CheckConstraint("step_count >= 0", name="step_count_nonnegative"),
         sa.CheckConstraint("total_tokens >= 0", name="total_tokens_nonnegative"),
         sa.CheckConstraint("byte_count >= 0", name="byte_count_nonnegative"),
+        sa.CheckConstraint(
+            "metered_bytes BETWEEN 0 AND byte_count", name="metered_bytes_were_received"
+        ),
         sa.CheckConstraint(
             "estimated_cost_usd >= 0", name="estimated_cost_usd_nonnegative"
         ),
