@@ -260,6 +260,45 @@ def test_empty_authored_dry_run_does_not_preview_a_default_lineup(
     assert requests == []
 
 
+def test_conflicting_credentials_reach_the_launch_api(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The launch API owns the refusal for mixed credential formats."""
+    config = tmp_path / "experiment.toml"
+    config.write_text(
+        f'[profile_credentials]\nlead="{KEY}"\n[seats.lead]\ncredential_id="{KEY}"\n'
+    )
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """Refuse the combination as the run-group schema does."""
+        requests.append(request)
+        return httpx.Response(422, json={"detail": "seat selection names its own key"})
+
+    monkeypatch.setattr(
+        _push, "load_login", lambda: _push.Login("https://ge.test/api/ge", "token")
+    )
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(handler))
+    )
+    result = CliRunner().invoke(
+        app,
+        [
+            "task",
+            "team-run",
+            TASK,
+            "--benchmark",
+            BENCHMARK,
+            "--experiment",
+            str(config),
+        ],
+    )
+    assert result.exit_code == 2
+    assert len(requests) == 1
+    assert requests[0].url.path == "/api/ge/run-groups"
+    assert "seat selection names its own key" in result.output
+
+
 def test_lane_refusal_is_reported(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

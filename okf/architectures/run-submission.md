@@ -5690,7 +5690,7 @@ source. It uses a deterministic key for the request, with an override for a new
 launch. A single-lineup dry run calls the hosted preview; a profile or grid dry
 run counts against a local task file and cannot estimate compute or prices. A
 dry run refuses an empty experiment when `authored` is false and no other lineup
-was selected. The
+was selected, or when profile credentials and seat selections are combined. The
 web planner makes one group per selected team task, keeping its reviewed choices
 and a separate key for retrying that task. It disables launch unless the chosen
 lane is ready and supports teams. Standalone task workbenches stay preview-only.

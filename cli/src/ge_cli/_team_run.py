@@ -59,7 +59,7 @@ def run(
         raise ValueError("choose exactly one of --benchmark or --dataset")
     source_id = str(UUID(benchmark or dataset or ""))
     plan, credentials = _experiment(experiment)
-    if credentials and plan.seats:
+    if dry_run and credentials and plan.seats:
         raise ValueError("profile_credentials cannot be combined with seat selections")
     grid = bool(plan.profiles or plan.uniform or plan.mixed or plan.axes)
     if dry_run and not grid and next(plan.explicit(), None) is None:
