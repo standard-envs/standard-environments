@@ -136,32 +136,36 @@ hour: four hours had been chosen only to deploy less often, and an hour is the w
    `gh workflow run migrate-database.yml`; a published release still ships one chosen
    commit at once, as decisions 2 and 3 say.
 9. **A private merge wakes Build and nothing else** (REPO-SEPARATION PR 10, 2026-12-22).
-   `build-images.yml` also runs on a `workflow_dispatch` with no inputs, admitted for the
-   owner and for the release-trigger App, whose actor id is the repository variable
-   `RELEASE_TRIGGER_ACTOR_ID`; unset admits no App. Both `pending` and `build` require the
-   `main` ref. The dispatch builds `main`'s tip as a CI push does, under the run title
-   `Build images <sha>` that Migrate's preflight and the release healer match on, and, once
-   Migrate's guard below passes, ships with the next tick, release or Release now like any
-   merge (decision 1). Migrate and Deploy still admit the owner's actor alone and no trust
-   policy changes, so a dispatch by the App migrates and deploys nothing. Build's
-   supersession lists only `workflow_run` runs (`deploy_decide.py`), so it never cancels a
-   running dispatch, and one whose tip has moved fails its own admission like a stale
-   CI-started run. Dispatched Builds share one concurrency group (`build-images-dispatch`,
-   `cancel-in-progress: false`): GitHub keeps one running and one waiting run and replaces
-   the waiting one when a newer arrives, so a burst of private merges queues one Build
-   rather than one per merge. A CI-started run has a group of its own, because CI can
-   finish out of commit order and an arrival-ordered queue could replace a newer commit's
-   Build; a dispatch builds `main`'s tip when GitHub creates the run, which only moves
-   forward, so its arrival order is commit order. A dispatch skips CI's `merged` marker;
-   Migrate's `require-migration-head.sh` still refuses a commit with no successful CI push
-   run. A dispatched Build's `hosted-image-build` record is read as the previous record,
-   like a CI-started run's (`hosted_build_record.py`). Until REPO-SEPARATION PR 04
-   compares the private commit, the `check` step builds nothing for a private-only
-   dispatch, because no deployable public path changed since the last release
-   (`pending_decision` in `deploy_decide.py`). Releases coalesce: GitHub keeps one waiting run per queue and
-   replaces it when a newer one arrives, and no change is lost because each Migrate and
-   Deploy run decides on everything since the last applied run. A waiting rollback is
-   replaceable, as before.
+   `build-images.yml` also runs on a `workflow_dispatch` with no inputs. Its `pending` job
+   admits a dispatch on `main` by the owner or by the release-trigger App, whose actor id
+   is the repository variable `RELEASE_TRIGGER_ACTOR_ID` (unset admits no App), and its
+   `build` job also requires the `main` ref. The run is titled `Build images <sha>`, the
+   title Migrate's preflight and the release healer match on, and it builds `main`'s tip:
+   `build_admission` (`deploy_decide.py:302`) refuses a head that is not the tip. Migrate
+   and Deploy still admit the owner's actor alone and no trust policy changes, so the
+   App's dispatch migrates and deploys nothing; what it built ships with the next tick,
+   release or Release now, as decision 1 says of any merge.
+
+   A dispatch skips CI's `merged` marker. The CI check (`require-migration-head.sh`) runs
+   only in Migrate's `migrate` job (`migrate-database.yml:150`), and `pending` checks only
+   that the commit is on `main` and has a successful Build run, so a release with no
+   migration pending can ship a dispatch-built commit without a CI check. No gate is
+   added: Code rule 14 asks for none and Git rule 9 makes CI on `main` only the merge
+   marker; the principal may ask for one.
+
+   Until REPO-SEPARATION PR 04 compares the private commit, the `check` step builds
+   nothing for a private-only dispatch, because no deployable public path changed
+   (`pending_decision`, `deploy_decide.py:78`). Build's cancel-older lists only
+   `workflow_run` runs (`deploy_decide.py:214, 241`), so it never cancels a dispatch; a
+   dispatch whose tip has moved is refused by `build_admission`. A dispatched Build's
+   `hosted-image-build` record is read like a CI-started run's (`hosted_build_record.py:54`).
+   Dispatches that `pending` admits share one concurrency group, `build-images-dispatch`
+   with `cancel-in-progress: false`, so a burst of private merges does not queue one Build
+   each; every other run has a group of its own. This decision does not rely on queue
+   order, and what GitHub does with the group was not observed. Releases coalesce: GitHub
+   keeps one waiting run per queue and replaces it when a newer one arrives, and no change
+   is lost because each Migrate and Deploy run decides on everything since the last
+   applied run. A waiting rollback is replaceable, as before.
 
 ## Alternatives considered
 

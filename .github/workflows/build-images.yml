@@ -4,18 +4,19 @@ name: Build images
 run-name: Build images ${{ github.event.workflow_run.head_sha || github.sha }}
 
 # Build the main tip CI passed on beast (older tips are superseded); a release deploys it.
-# A dispatch builds main's tip too (a private merge's wake-up); Migrate ships it if CI passed.
+# A dispatch builds main's tip too, as a private merge's wake-up (ADR-0028 decision 9).
 on:
   workflow_run:
     workflows: [CI]
     types: [completed]
     branches: [main]
+  # Review finding declined (PR 4372, timeout-minutes): no job here sets one, and no incident
+  # is named that a cap would answer (CLAUDE.md Code rule 12).
   workflow_dispatch:
 
-# Dispatches share one group: a burst leaves one Build running and one waiting, and a newer
-# waiting run replaces the older. Each CI-started run has a group of its own.
+# Dispatches that `pending` admits share one group; every other run has its own.
 concurrency:
-  group: ${{ github.event_name == 'workflow_dispatch' && 'build-images-dispatch' || format('build-images-{0}', github.run_id) }}
+  group: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && (github.actor_id == '130847618' || github.actor_id == vars.RELEASE_TRIGGER_ACTOR_ID) && 'build-images-dispatch' || format('build-images-{0}', github.run_id) }}
   cancel-in-progress: false
 
 permissions:
@@ -25,10 +26,10 @@ permissions:
 
 jobs:
   pending:
-    # Review note: a dispatch skips CI's `merged` marker on purpose. Migrate's
-    # require-migration-head.sh still refuses a commit with no successful CI push run,
-    # so a dispatched Build alone ships nothing (ADR-0028 decision 9).
-
+    # Review finding declined (PR 4372, CI before an App-built release): a dispatch builds only
+    # main's merged tip, and a new CI gate was not asked for (CLAUDE.md Code rule 14, Git
+    # rule 9). Migrate checks CI only in its `migrate` job, so a release with no migration
+    # pending ships such a commit without it (ADR-0028 decision 9).
     # When both jobs skip, Build concludes skipped. A release should name a Build success.
     # A dispatch is the owner's or vars.RELEASE_TRIGGER_ACTOR_ID's (unset admits no App).
     if: >-
@@ -84,6 +85,9 @@ jobs:
           # Control-plane reuse checks that the baked runner source is an ancestor.
           fetch-depth: 0
           persist-credentials: false
+      # CodeQL alert 62 (cache poisoning) is a false positive: this job needs `pending`'s
+      # admission and the main ref, and `build_admission` (deploy_decide.py) refuses a head
+      # that is not main's tip, so the checkout above is main's own merged commit.
       - name: Read the preceding successful Build's image record
         env:
           GH_TOKEN: ${{ github.token }}

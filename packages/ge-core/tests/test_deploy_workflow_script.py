@@ -1847,7 +1847,7 @@ def test_build_checkout_can_verify_an_older_images_runner_source() -> None:
 
 def test_build_avoids_an_arrival_ordered_concurrency_group() -> None:
     """CI can finish out of commit order, so a CI-started Build never joins a shared
-    queue; only dispatches do, and a dispatch builds main's tip at its creation."""
+    queue; only the dispatches `pending` admits do (a stale one fails admission)."""
     build = _workflow(WORKFLOWS / "build-images.yml")
     assert all("concurrency" not in job for job in build["jobs"].values())
     group = build["concurrency"]["group"]

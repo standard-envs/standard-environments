@@ -82,3 +82,17 @@
   status: pass
   method: "Read in this command ADR-0028 146-158 (decision 9, concurrency sentences) and main-vm.md 806-814 (the wake-up paragraph), against build-images.yml 14-22 (the concurrency group); earlier this session read the runbook's mid-chain section 968-985 and commit 5a985a91c's workflow diff (it replaced Build's group with commit-ordered supersession because CI can finish out of order). The claim that a dispatch's github.sha is main's tip at run creation is GitHub's documented behavior, not observed: nothing ran on GitHub. Not re-read: the rest of ADR-0028 and main-vm.md."
   details: "Decision 9 and the wake-up paragraph now say why only dispatches share a Build queue: CI-started runs can finish out of commit order, a dispatch builds main's tip at creation."
+- note: "okf/adrs/adr-0028-deploys-ship-on-a-release.md"
+  by: "claude/separation-10-public-release-queue"
+  at: "2026-12-22T16:00:58.147652Z"
+  kind: reread
+  status: pass
+  method: "Read in this command ADR-0028 138-176 (decision 9, rewritten) and the main-vm.md wake-up paragraph, against deploy_decide.py 76-79, 212-215, 239-242 and 300-304 (pending_decision, cancel-older's event filter, build_admission's head check), hosted_build_record.py 52-55, migrate-database.yml 24, 60-61, 76, 148-150 and 207 (pending, the Build-success preflight, the migrate job's if and its require-migration-head.sh call) and build-images.yml whole. Also read earlier this session: deploy.yml has no CI check (grep). GitHub's handling of the concurrency group was not observed; the ADR says so. Not re-read: the rest of ADR-0028 and main-vm.md."
+  details: "Decision 9 and the runbook paragraph now state only what the cited code does: the CI check runs only in Migrate's migrate job, so a no-migration release can ship a dispatch-built commit without it; queue order is not relied on; stale dispatches are refused by build_admission."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/separation-10-public-release-queue"
+  at: "2026-12-22T16:00:58.147652Z"
+  kind: reread
+  status: pass
+  method: "Read in this command ADR-0028 138-176 (decision 9, rewritten) and the main-vm.md wake-up paragraph, against deploy_decide.py 76-79, 212-215, 239-242 and 300-304 (pending_decision, cancel-older's event filter, build_admission's head check), hosted_build_record.py 52-55, migrate-database.yml 24, 60-61, 76, 148-150 and 207 (pending, the Build-success preflight, the migrate job's if and its require-migration-head.sh call) and build-images.yml whole. Also read earlier this session: deploy.yml has no CI check (grep). GitHub's handling of the concurrency group was not observed; the ADR says so. Not re-read: the rest of ADR-0028 and main-vm.md."
+  details: "Decision 9 and the runbook paragraph now state only what the cited code does: the CI check runs only in Migrate's migrate job, so a no-migration release can ship a dispatch-built commit without it; queue order is not relied on; stale dispatches are refused by build_admission."

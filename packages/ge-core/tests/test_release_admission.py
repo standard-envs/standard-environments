@@ -170,25 +170,66 @@ def test_build_job_restates_main_so_a_dispatch_from_another_branch_never_builds(
     assert _admits(build["if"], context) is runs
 
 
+MAIN, OTHER = "refs/heads/main", "refs/heads/other"
+SHARED = "build-images-dispatch"
+
+
 @pytest.mark.parametrize(
-    ("event", "run_id", "group"),
+    ("context", "group"),
     [
-        ("workflow_dispatch", "11", "build-images-dispatch"),
-        ("workflow_dispatch", "12", "build-images-dispatch"),
-        ("workflow_run", "11", "build-images-11"),
-        ("workflow_run", "12", "build-images-12"),
+        ({"github.event_name": "workflow_dispatch", "github.actor_id": OWNER}, SHARED),
+        (
+            {
+                "github.event_name": "workflow_dispatch",
+                "github.actor_id": APP,
+                "vars.RELEASE_TRIGGER_ACTOR_ID": APP,
+            },
+            SHARED,
+        ),
+        (
+            {"github.event_name": "workflow_dispatch", "github.actor_id": APP},
+            "build-images-12",
+        ),
+        (
+            {
+                "github.event_name": "workflow_dispatch",
+                "github.actor_id": STRANGER,
+                "vars.RELEASE_TRIGGER_ACTOR_ID": APP,
+            },
+            "build-images-12",
+        ),
+        (
+            {
+                "github.event_name": "workflow_dispatch",
+                "github.actor_id": OWNER,
+                "github.ref": OTHER,
+            },
+            "build-images-12",
+        ),
+        (
+            {"github.event_name": "workflow_run", "github.actor_id": OWNER},
+            "build-images-12",
+        ),
+        (
+            {
+                "github.event_name": "workflow_run",
+                "github.actor_id": OWNER,
+                "github.run_id": "13",
+            },
+            "build-images-13",
+        ),
     ],
 )
-def test_dispatched_builds_share_one_queue_and_ci_started_builds_never_wait(
-    event: str, run_id: str, group: str
+def test_only_dispatches_pending_would_admit_share_the_build_queue(
+    context: dict[str, str], group: str
 ) -> None:
-    """Dispatches share one group, so a burst leaves one running and one waiting Build;
-    each CI-started run keeps its own group."""
+    """A dispatch `pending` rejects keeps a group of its own and cannot evict a waiting
+    Build; so does every CI-started run."""
     concurrency = _workflow(WORKFLOWS / "build-images.yml")["concurrency"]
-    expression = concurrency["group"].removeprefix("${{").removesuffix("}}")
-    context = {"github.event_name": event, "github.run_id": run_id}
+    expression = concurrency["group"].removeprefix("${{").removesuffix("}}").strip()
+    context = {"github.ref": MAIN, "github.run_id": "12", **context}
 
-    assert _evaluate(expression.strip(), context) == group
+    assert _evaluate(expression, context) == group
     assert concurrency["cancel-in-progress"] is False
 
 
