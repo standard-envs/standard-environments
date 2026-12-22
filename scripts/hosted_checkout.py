@@ -186,13 +186,15 @@ def checkout_hosted(
             raise HostedCheckoutError(
                 f"{hosted_dir} is non-empty and not a Git checkout"
             )
-        origin_result = runner(["git", "remote", "get-url", "origin"], hosted_dir)
+        origin_result = runner(
+            ["git", "config", "--get", "remote.origin.url"], hosted_dir
+        )
         origin = origin_result.stdout.strip()
         if origin_result.returncode != 0 or not origin:
             detail = (origin_result.stderr or origin_result.stdout).strip()
             raise HostedCheckoutError(f"hosted checkout has no origin remote: {detail}")
-        expected = _resolve_repository(repository)
-        actual = _resolve_repository(origin)
+        expected = _repository_key(repository)
+        actual = _repository_key(origin)
         if actual != expected:
             raise HostedCheckoutError(
                 f"hosted checkout origin {actual} does not match {expected}"
@@ -219,6 +221,21 @@ def _resolve_repository(repository: str) -> str:
     if separator and "/" not in host:
         return repository
     return str(candidate.resolve())
+
+
+def _repository_key(repository: str) -> str:
+    """Return a comparable identity for a local path or remote repository address."""
+    resolved = _resolve_repository(repository)
+    if "://" in resolved:
+        _scheme, _separator, rest = resolved.partition("://")
+        user_host, _slash, path = rest.partition("/")
+        host = user_host.rsplit("@", 1)[-1].lower()
+        return f"{host}/{path.rstrip('/').removesuffix('.git')}"
+    host, separator, path = resolved.partition(":")
+    if separator and "/" not in host:
+        host = host.rsplit("@", 1)[-1].lower()
+        return f"{host}/{path.rstrip('/').removesuffix('.git')}"
+    return str(Path(resolved).resolve())
 
 
 def _build_parser() -> argparse.ArgumentParser:

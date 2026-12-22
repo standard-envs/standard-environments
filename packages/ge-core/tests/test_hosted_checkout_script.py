@@ -182,6 +182,46 @@ def test_repeated_checkout_accepts_equivalent_relative_repository_path(
     assert roots.hosted_root == hosted.resolve()
 
 
+def test_repeated_checkout_reads_raw_origin_with_insteadof_rewrite(
+    tmp_path: Path,
+) -> None:
+    """An insteadOf rewrite of origin must not make the same repository mismatch."""
+    module = _load()
+    public = _public_repo(tmp_path / "public")
+    private = _private_repo(tmp_path / "private")
+    hosted = public / ".hosted"
+    module.checkout_hosted(public, hosted, str(private))
+    url = "https://example.invalid/private.git"
+    _git(hosted, "remote", "set-url", "origin", url)
+    _git(hosted, "config", f"url.{private}.insteadOf", url)
+
+    roots = module.checkout_hosted(public, hosted, url)
+
+    assert roots.hosted_root == hosted.resolve()
+
+
+def test_repeated_checkout_matches_equivalent_remote_forms(tmp_path: Path) -> None:
+    """URL scheme, user, .git suffix and trailing slash do not change identity."""
+    module = _load()
+    public = _public_repo(tmp_path / "public")
+    private = _private_repo(tmp_path / "private")
+    hosted = public / ".hosted"
+    module.checkout_hosted(public, hosted, str(private))
+    _git(
+        hosted,
+        "remote",
+        "set-url",
+        "origin",
+        "git@github.com:standard-envs/cloud.git",
+    )
+
+    roots = module.checkout_hosted(
+        public, hosted, "https://github.com/standard-envs/cloud/"
+    )
+
+    assert roots.hosted_root == hosted.resolve()
+
+
 def test_verify_refuses_a_hosted_directory_with_no_own_git_root(tmp_path: Path) -> None:
     """A plain directory inside the outer checkout is not a nested workspace."""
     module = _load()
