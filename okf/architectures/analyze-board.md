@@ -2970,7 +2970,14 @@ rule, in `web/src`:
   new answer asks once and no timer asks again. A pending answer shows the building
   view, and says to reload when Zero does not serve the page.
 - A withdrawn grant hides the kept board and its held controls until a status GET
-  answers after the withdrawal.
+  answers after the withdrawal, which with no grant answers under the viewer's own
+  access, as the board read then does.
+- Each time a grant or a waiting outcome starts answering, a count shared by every view
+  of the board goes up (`useAnalyzeBoardStatus`), and the status key and the viewer's
+  own board REST key end with it (a grant's REST key ends with `grant` instead); neither
+  read takes a placeholder from an earlier count, so a later
+  return to the API never draws an answer from before. The first status GET after that
+  return hides the kept board until it answers.
 - The `benchmark_analyses` subject stays subscribed under every source; only the API
   source's read is enabled, so a report event asks nothing under a grant, and the
   report's own ask rebuilds the shared invented-claim rate.

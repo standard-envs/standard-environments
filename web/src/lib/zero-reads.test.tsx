@@ -349,8 +349,10 @@ it("returns a public selection's grant with its parts and its outcome, and a wit
   await waitFor(() => expect(sync.listeners).toHaveLength(2));
   expect(sync.queries).toEqual([{ benchmarkId: benchmark, groupId: group, partitionId: null }, { benchmarkId: benchmark, groupId: group, partitionId: null }]);
   const part = { boardId: "b1", part: '["board"]', digest: "d", content: { cells: [] } };
-  act(() => sync.listeners[0]({ boardId: "b1", key: "audience:signed_in", status: { board_id: "b1" }, parts: [part], judgeParts: [] }, "complete"));
-  expect(screen.getByTestId("grant")).toHaveTextContent(JSON.stringify({ status: { board_id: "b1" }, parts: [{ part: '["board"]', digest: "d", content: { cells: [] } }], judgeParts: [] }));
+  const judgePart = { boardId: "j1", part: '["board"]', digest: "jd", content: { pairs: [] } };
+  act(() => sync.listeners[0]({ boardId: "b1", key: "audience:signed_in", status: { board_id: "b1", judge_board_id: "j1" }, parts: [part], judgeParts: [judgePart] }, "complete"));
+  expect(screen.getByTestId("grant")).toHaveTextContent(JSON.stringify({ status: { board_id: "b1", judge_board_id: "j1" },
+    parts: [{ part: '["board"]', digest: "d", content: { cells: [] } }], judgeParts: [{ part: '["board"]', digest: "jd", content: { pairs: [] } }] }));
   act(() => sync.listeners[1]({ boardId: "b1", key: "audience:signed_in", waiting: true }, "complete"));
   expect(screen.getByTestId("state")).toHaveTextContent('{"waiting":true}');
   act(() => sync.listeners[0](undefined, "complete"));

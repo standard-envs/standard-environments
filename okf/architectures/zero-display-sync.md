@@ -643,7 +643,8 @@ row under one of the viewer's keys (`ctx.keys`), with the main board's and the
 judge's document parts through the row's `parts` and `judgeParts` relationships,
 evidence excluded. `analyzeBoards.publicState` returns the same selection's
 non-grant row. A withdrawal deletes the grant row at commit, which takes it and its
-parts off an open view. How the page reads both is in
+parts off an open view; the page then masks what it drew from the grant, and its next
+status or board read answers under the viewer's own access. How the page reads both is in
 `okf/architectures/analyze-board.md`, Stored public benchmark status. A board's own
 parts query still uses the keys below.
 

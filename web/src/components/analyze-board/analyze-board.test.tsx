@@ -2143,3 +2143,40 @@ it("keeps the drawn board through a waiting outcome only for the same viewer and
   expect(screen.queryByRole("heading", { name: "Outcome and quality" })).toBeNull();
   expect(urls(fetchMock)).toHaveLength(asked);
 });
+
+it("never draws a stale cached REST answer from before a grant once the replica stops answering, and draws the next stored answer", async () => {
+  const fetchMock = serve();
+  const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+  const statusUrl = SHARED_STATUS;
+  let hold = false;
+  let late: (response: Response) => void = () => {};
+  let current = STATUS;
+  fetchMock.mockImplementation((input) => String(input) === statusUrl && hold
+    ? new Promise<Response>((resolve) => { late = resolve; }) : Promise.resolve(json({ ...current, board: stored, judge: null })));
+  const old = `Calculated ${new Date(STATUS.computed_at).toLocaleString()}`;
+  const granted = `Calculated ${new Date(GRANT_STATUS.computed_at).toLocaleString()}`;
+  zero.shared = { grant: undefined, state: undefined };
+  const client = freshClient();
+  const { rerender } = render(sharedBoard(client));
+  expect(await screen.findByText(old)).toBeTruthy();
+  zero.shared = { grant: grant(), state: undefined };
+  rerender(sharedBoard(client));
+  expect(await screen.findByText(granted)).toBeTruthy();
+  hold = true;
+  zero.shared = { grant: undefined, state: undefined };
+  rerender(sharedBoard(client));
+  await waitFor(() => expect(urls(fetchMock).filter((url) => url === statusUrl)).toHaveLength(2));
+  expect(screen.queryByText(old)).toBeNull();
+  await act(async () => { late(json({ kind: "pending" })); });
+  expect(screen.queryByText(old)).toBeNull();
+  expect(screen.queryByText(granted)).toBeNull();
+  expect((await screen.findByRole("status")).textContent).toBe("Building this board; reload in a moment to see it.");
+  // The stored rebuild lands and the status is read again, as its live event asks.
+  hold = false;
+  current = { ...STATUS, computed_at: "2026-12-22T09:00:00Z" };
+  await act(async () => { await client.refetchQueries({ predicate: (query) => query.queryKey.includes("status") }); });
+  expect(await screen.findByText(`Calculated ${new Date(current.computed_at).toLocaleString()}`)).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "Outcome and quality" })).toBeTruthy();
+  expect(screen.queryByText(old)).toBeNull();
+  expect(screen.queryByText(granted)).toBeNull();
+});

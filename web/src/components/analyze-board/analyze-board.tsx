@@ -278,14 +278,24 @@ export function useAnalyzeBoardStatus(source: BoardSource, userId: string, revis
   const answering = grant ? "grant" : isRow(shared.state) && shared.state.waiting ? "waiting"
     : shared.grant === ZERO_PENDING || shared.state === ZERO_PENDING ? "zero" : "rest";
   const rest = answering === "rest";
-  const key = [...boardStatusKey(board, revision, scores), ...(source.shared ? [grant ? "grant" : observed(shared.grant), observed(shared.state)] : [])];
+  const served = !!grant || answering === "waiting";
+  // Each time the replica starts answering, the API's reads of this board take a new count shared by every view of it,
+  // so a return to the API asks anew, and its first answer hides what the page kept until it arrives.
+  const [answeredByReplica, setAnsweredByReplica] = useState(false);
+  if (served && !answeredByReplica) setAnsweredByReplica(true);
+  const scope = hashKey(board);
+  const epoch = useQuery({ queryKey: ["analyze-board-replica", scope], queryFn: () => 0, initialData: 0, enabled: false }).data;
+  useEffect(() => {
+    if (served) queryClient.setQueryData<number>(["analyze-board-replica", scope], /** One more count. */ (count) => (count ?? 0) + 1);
+  }, [served, queryClient, scope]);
+  const key = [...boardStatusKey(board, revision, scores), ...(source.shared ? [grant ? "grant" : observed(shared.grant), observed(shared.state), epoch] : [])];
   const asks = enabled && rest;
   // A report filed, projected or deleted moves no part, yet the viewer's invented-claim rate reads it; while a
   // grant or waiting outcome holds the read off, the report's own ask rebuilds the shared rate instead.
   const subject = liveSubject.benchmarkAnalyses(source.id);
   useLiveSubjects([subject], key);
   // A split page can arrive before the first ready frame, which would ask for status twice.
-  const readStatus = useLeaderboardRestEnabled({ key: hashKey(key), subject, scope: hashKey(board),
+  const readStatus = useLeaderboardRestEnabled({ key: hashKey(key), subject, scope,
     enabled: asks, eligible: splitPage, hasRow: false });
   const keep = keepSameBoard(queryClient, board, true);
   // The status is read again when the replica shows a part or the mark change, never on a timer; the
@@ -295,8 +305,9 @@ export function useAnalyzeBoardStatus(source: BoardSource, userId: string, revis
   const read = holdRefusal(queryClient, board, useQuery({
     queryKey: key,
     queryFn: ({ signal }) => fetchAnalyzeBoardStatus(source, signal),
-    // A pending answer, or any answer after a withdrawal, is never drawn in place of the next one.
-    placeholderData: (previous, query) => (withdrawn || (previous && "kind" in previous) ? undefined : keep(previous, query)),
+    // A pending answer, any answer after a withdrawal, or one from an earlier count is never drawn in place of the next one.
+    placeholderData: (previous, query) => (withdrawn || (previous && "kind" in previous) || (source.shared && query?.queryKey.at(-1) !== epoch)
+      ? undefined : keep(previous, query)),
     retry: boardRetry,
     enabled: readStatus,
   }), asks);
@@ -310,10 +321,10 @@ export function useAnalyzeBoardStatus(source: BoardSource, userId: string, revis
     refetch: rest ? read.refetch : noRefetch,
     queryKey: key,
     // The answer is owed and being prepared; the replica's own outcome says so when it is `served`.
-    pending, served: !!grant || answering === "waiting",
-    grant,
-    // A grant just taken away: nothing kept from it is drawn until the API answers.
-    withdrawn: withdrawn && (read.isPending || read.isPlaceholderData),
+    pending, served,
+    grant, epoch,
+    // A grant just taken away, or the API's first answer after the replica answered: nothing kept is drawn until it arrives.
+    masked: (withdrawn && (read.isPending || read.isPlaceholderData)) || (answeredByReplica && rest && read.isPending),
   };
 }
 
@@ -379,12 +390,14 @@ export function AnalyzeBoard({ source, revision, scores, splitPage, userId, sele
   // The board's one source: the viewer's own reads, REST for a grant whose parts are not drawn, or the grant; only
   // that source's data, error, refusal and refetch state count, and no REST answer carries over between the viewer and a grant.
   const answering = !grant ? "viewer" : viaRest ? "fallback" : "grant";
-  const restKey = [...board, revision ?? null, ids?.computed_at ?? null, ...(grant ? ["grant"] : [])] as const;
+  const restKey = [...board, revision ?? null, ids?.computed_at ?? null, ...(grant ? ["grant"] : source.shared ? [status.epoch] : [])] as const;
   const rest = holdRefusal(queryClient, board, useQuery({
     queryKey: restKey,
     queryFn: ({ signal }) => fetchAnalyzeBoard(source, signal),
     enabled: viaRest,
-    placeholderData: (previous, query) => (query && query.queryKey.includes("grant") === !!grant ? sameBoard(previous, query) : undefined),
+    // As with the status, the viewer's read from before the replica last answered is never drawn in place of the next one.
+    placeholderData: (previous, query) => (query && query.queryKey.includes("grant") === !!grant
+      && (!!grant || !source.shared || query.queryKey.at(-1) === status.epoch) ? sameBoard(previous, query) : undefined),
     retry: boardRetry,
   }), viaRest && answering === "viewer");
   // A drawn board stays on screen until a newer read of it arrives: a rebuild marks it building and
@@ -399,7 +412,7 @@ export function AnalyzeBoard({ source, revision, scores, splitPage, userId, sele
   const refused = answering === "viewer"
     ? refusal(status.error) || refusal(rest.error) || statusRefused || restRefused || boardScopeRefused
     : answering === "fallback" && (refusal(rest.error) || restRefused);
-  const masked = refused || status.withdrawn;
+  const masked = refused || status.masked;
   const fresh = masked ? undefined : (live ?? (restAnswering ? rest.data : undefined));
   if (masked && kept !== undefined) setKept(undefined);
   else if (fresh && (kept?.read !== fresh || kept.key !== keptKey)) setKept({ key: keptKey, read: fresh });

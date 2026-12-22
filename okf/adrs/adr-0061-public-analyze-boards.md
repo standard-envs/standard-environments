@@ -133,7 +133,11 @@ source's answer:
   queries' answers, so each new answer asks once and no timer asks again.
 
 A withdrawn grant hides the kept board and its held controls until a status GET
-answers after the withdrawal.
+answers after the withdrawal; with no grant, that GET and any board read answer under
+the viewer's own access. Each time the replica starts answering a selection, the
+page's API reads of that board take a new key, so no answer cached before is drawn
+again, and the first status GET after the replica stops answering (a dropped
+connection) hides the kept board the same way.
 
 ## Rollout and costs
 
