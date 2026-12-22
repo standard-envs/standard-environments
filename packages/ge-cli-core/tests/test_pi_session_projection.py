@@ -612,10 +612,99 @@ def test_one_hour_cache_write_is_a_subset_of_cache_write() -> None:
 
 
 def test_carried_state_is_accepted_and_ignored() -> None:
-    """Pi replies carry their own model and usage, so carried state is ignored."""
+    """A non-fork file ignores unknown carried keys and carries nothing."""
     log = Log().header().user("go", second=1).assistant("done", second=2)
     piece = project_pi_session(log.data, carried={"model": "stale", "usage": {}})
     assert _messages(piece) == ["go", "done"]
     assert piece.carried is None
     assert piece.model_name == "made-up-model"
     assert piece.steps[1]["metrics"] == METRICS
+
+
+def test_fork_cutoff_carries_across_reads_and_through_switch() -> None:
+    """A fork cutoff persists in carried across reads and across off/on switches."""
+    parent = "/example/parent.jsonl"
+    header = _line(
+        {
+            "type": "session",
+            "version": 3,
+            "id": "child-session",
+            "timestamp": "2026-12-22T00:00:10.000Z",
+            "cwd": "/example/project",
+            "parentSession": parent,
+        }
+    )
+    first = project_pi_session(header)
+    assert first.steps == []
+    assert first.consumed == len(header)
+    assert first.carried == {"fork_cutoff": "2026-12-22T00:00:10+00:00"}
+
+    old = Log().header(second=1).user("copied ask", second=2)
+    old.assistant("copied answer", second=3)
+    copied = old.data.split(b"\n", 1)[1]
+    later = Log()
+    later.data += copied
+    later.user("own ask", second=11).assistant("own answer", second=12)
+    later.user("off ask", second=16).assistant("off answer", second=17)
+    later.user("resumed ask", second=21).assistant("resumed answer", second=22)
+
+    periods = TracingPeriods((EPOCH + 15, EPOCH + 20))
+    second = project_pi_session(
+        later.data,
+        next_step_id=first.next_step_id,
+        periods=periods,
+        carried=first.carried,
+    )
+    assert _messages(second) == [
+        "own ask",
+        "own answer",
+        "resumed ask",
+        "resumed answer",
+    ]
+    assert second.carried == first.carried
+
+    third = project_pi_session(
+        copied,
+        next_step_id=second.next_step_id,
+        periods=periods,
+        previous=second.interval,
+        carried=second.carried,
+    )
+    assert third.steps == []
+    assert third.carried == first.carried
+
+
+def test_model_name_tracks_only_emitted_assistant_steps() -> None:
+    """Unemitted or empty assistant lines do not overwrite model_name."""
+    log = Log().header()
+    log.assistant("emitted", second=1, model="model-a")
+    log.assistant("", second=2, usage=ZERO_USAGE, stop_reason="error", model="model-b")
+    log.assistant(
+        "pending",
+        second=3,
+        calls=[("c1", "bash", {"cmd": "ls"})],
+        model=None,
+    )
+    piece = project_pi_session(log.data)
+    assert _messages(piece) == ["emitted"]
+    assert piece.model_name == "model-a"
+
+    named_pending = Log().header()
+    named_pending.assistant("emitted", second=1, model="model-a")
+    named_pending.assistant(
+        "pending",
+        second=2,
+        calls=[("c1", "bash", {"cmd": "ls"})],
+        model="model-c",
+    )
+    assert project_pi_session(named_pending.data).model_name == "model-a"
+
+    closed = Log().header()
+    closed.assistant("emitted", second=1, model="model-a")
+    closed.assistant(
+        "tool",
+        second=2,
+        calls=[("c1", "bash", {"cmd": "ls"})],
+        model="model-b",
+    ).result("c1", "ok", second=3)
+    assert project_pi_session(closed.data).model_name == "model-b"

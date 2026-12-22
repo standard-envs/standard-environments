@@ -66,10 +66,11 @@ def _lines(
     periods: TracingPeriods,
     previous: int | None,
     force: bool,
-) -> list[_Line]:
+    carried_cutoff: datetime | None = None,
+) -> tuple[list[_Line], datetime | None]:
     """Parse lines, drop a fork's copied records, and wait for a first date."""
     parsed = _raw_lines(data, force)
-    cutoff = None
+    cutoff = carried_cutoff
     if parsed and parsed[0][0].get("type") == "session":
         header = parsed[0][0]
         if isinstance(header.get("parentSession"), str) and header["parentSession"]:
@@ -85,7 +86,7 @@ def _lines(
                 previous = interval
         lines.append(_Line(event, start, stop, interval, dropped))
     if not periods.boundaries:
-        return lines
+        return lines, cutoff
     first = next(
         (
             line.interval
@@ -95,11 +96,11 @@ def _lines(
         None,
     )
     if first is None:
-        return []
+        return [], cutoff
     for line in lines:
         if line.interval is None:
             line.interval = first
-    return lines
+    return lines, cutoff
 
 
 def _visible(line: _Line, periods: TracingPeriods) -> bool:
@@ -271,10 +272,10 @@ def _close_pending(
     steps: list[dict[str, Any]],
     periods: TracingPeriods,
     next_step_id: int,
-) -> None:
+) -> bool:
     """Emit the held assistant step when every record touches an enabled interval."""
     if not _visible_group(pending["group"], periods):
-        return
+        return False
     results = [
         _observation(call, pending["results"], pending["errors"])
         for call in pending["calls"]
@@ -292,6 +293,7 @@ def _close_pending(
             metrics=pending["metrics"],
         )
     )
+    return True
 
 
 def project_pi_session(
@@ -308,10 +310,13 @@ def project_pi_session(
 ) -> SessionPiece:
     """Project a Pi session file from the last piece's end. `force` takes a
     trailing unanswered tool call and a whole last line with no newline."""
-    # Each Pi reply carries its own model and usage, so nothing carries across reads.
-    del subagent, final, final_before, carried
+    # Carry only the fork cutoff across reads; each reply carries its own usage.
+    del subagent, final, final_before
+    carried_cutoff = (
+        _instant(carried.get("fork_cutoff")) if isinstance(carried, dict) else None
+    )
     periods = periods or TracingPeriods()
-    lines = _lines(data, periods, previous, force)
+    lines, cutoff = _lines(data, periods, previous, force, carried_cutoff)
     steps: list[dict[str, Any]] = []
     consumed, interval = 0, previous
     model_name: str | None = None
@@ -334,12 +339,14 @@ def project_pi_session(
                         pending["errors"][call_id] = True
                     pending["group"].append(line)
                     if pending["call_ids"] <= pending["results"].keys():
-                        _close_pending(pending, steps, periods, next_step_id)
+                        if _close_pending(pending, steps, periods, next_step_id):
+                            model_name = pending["model"]
                         consumed, interval = line.stop, line.interval
                         pending = None
                 continue
             if event.get("type") == "message" and role in ("user", "assistant"):
-                _close_pending(pending, steps, periods, next_step_id)
+                if _close_pending(pending, steps, periods, next_step_id):
+                    model_name = pending["model"]
                 consumed = line.start
                 interval = lines[index - 1].interval
                 pending = None
@@ -364,14 +371,14 @@ def project_pi_session(
             continue
         text, reasoning, calls = _assistant_content(message)
         model = message.get("model")
-        model_name = model if isinstance(model, str) and model else None
+        step_model = model if isinstance(model, str) and model else None
         metrics = _metrics(message.get("usage"))
         if calls:
             pending = {
                 "timestamp": timestamp,
                 "message": text,
                 "reasoning": reasoning,
-                "model": model_name,
+                "model": step_model,
                 "metrics": metrics,
                 "calls": calls,
                 "call_ids": {call["tool_call_id"] for call in calls},
@@ -397,14 +404,16 @@ def project_pi_session(
                 timestamp,
                 text,
                 reasoning=reasoning,
-                model=model_name,
+                model=step_model,
                 metrics=metrics,
             )
             steps.append(step)
+            model_name = step_model
         consumed, interval = line.stop, line.interval
 
     if pending is not None and force:
-        _close_pending(pending, steps, periods, next_step_id)
+        if _close_pending(pending, steps, periods, next_step_id):
+            model_name = pending["model"]
         consumed = lines[-1].stop
         interval = lines[-1].interval
     with_metrics = [
@@ -418,6 +427,7 @@ def project_pi_session(
         if with_metrics
         else None
     )
+    next_carried = {"fork_cutoff": cutoff.isoformat()} if cutoff is not None else None
     return SessionPiece(
         steps=steps,
         consumed=consumed,
@@ -426,4 +436,5 @@ def project_pi_session(
         model_name=model_name,
         agent_version=None,
         interval=interval,
+        carried=next_carried,
     )

@@ -292,7 +292,7 @@ have a saved key for, the project sends sessions there unless you run
 
 `se workflow off` stops tracing for this project for your user. Work done
 while it is off is never sent.
-Connect again to resume. Claude Code and Codex skip a turn that spans either
+Connect again to resume. Claude Code, Codex and Pi skip a turn that spans either
 switch, including its tool results. If an uploaded lead session ends while tracing
 is off, its next hook after reconnect sends the end unless the session resumes.
 Without another hook, end the run on the run page. A wholly private session
