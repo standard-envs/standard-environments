@@ -259,7 +259,7 @@ def test_tasks_guide_describes_live_workflow_run_page():
         'If it cannot reconnect at once, it says "Stream lost. Reconnecting…" '
         "while it keeps trying." in stream
     )
-    assert "If it is refused, an alert says why." in stream
+    assert "If it stops with an error, an alert says why." in stream
     assert "Last-Event-ID" not in stream
 
 
