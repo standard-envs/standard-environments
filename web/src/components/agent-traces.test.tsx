@@ -52,6 +52,7 @@ it("hides 'No uploads yet' when the workflow has a live run and no uploaded grou
     run_id: "r-live", workflow_id: FOLDER.folder_id, lane: "mac", folder: "2026-12-22-000000-r-live",
     name: "live-run", source_url: null, started_at: "2026-12-22T00:00:00Z",
     last_event_at: "2026-12-22T00:02:00Z", ended_at: null, session_count: 1, step_count: 1, total_tokens: null,
+    estimated_cost_usd: null,
   }]);
 
   renderSection();
