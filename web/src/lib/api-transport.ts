@@ -401,7 +401,7 @@ export function presentedApiKey(request: Request): string | null {
   return match && API_KEY_SHAPE.test(match[1]) ? match[1] : null;
 }
 
-/** Unlimited POST upload routes whose size or streaming is bounded by the API rather than the bridge. */
+/** POST upload routes with no bridge body cap (archives, docs videos, and optional sandbox setups). */
 const UNLIMITED_POST_UPLOAD_ROUTES = [/^harnesses\/versions$/, /^mcp-catalog\/servers$/, /^docs\/videos$/, /^sandbox-setups$/, /^sandbox-setups\/[^/]+\/revisions$/];
 
 /** POST uploads streamed through the bridge: bundles, overlays, analyses, live workflow
@@ -442,6 +442,7 @@ const MAX_LIVE_BATCH_BYTES = 64 * 1024 * 1024;
 /** The body an upload session's file PUT or file list may carry, whoever sends it; undefined leaves a route its default cap. */
 function uploadBodyLimit(request: Request, path: string[]): number | undefined {
   const route = path.join("/");
+  // Archives parse on arrival with no compressed cap here; docs/videos has no cap (owner's call).
   if (request.method === "POST" && UNLIMITED_POST_UPLOAD_ROUTES.some((upload) => upload.test(route))) return Number.POSITIVE_INFINITY;
   if (request.method === "POST" && route === "docs/images") return MAX_DOC_IMAGE_REQUEST_BYTES;
   if (request.method === "POST" && /^workflows\/[^/]+\/batches$/.test(route)) return MAX_LIVE_BATCH_BYTES;

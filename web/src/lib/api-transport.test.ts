@@ -1033,7 +1033,7 @@ it("passes a harness or MCP server archive of any declared size on every bridge"
     await new Response(init?.body).arrayBuffer();
     return new Response("{}", { status: 201 });
   });
-  for (const path of [["harnesses", "versions"], ["mcp-catalog", "servers"], ["sandbox-setups"], ["sandbox-setups", "s1", "revisions"]]) {
+  for (const path of [["harnesses", "versions"], ["mcp-catalog", "servers"]]) {
     // Only the declared length is checked up front, so no body of that size is built here.
     /** Build an upload that declares *bytes* bytes. */
     const make = (bytes: number) => new Request(`https://ge.test/api/ge/${path.join("/")}`, {
@@ -1051,22 +1051,25 @@ it("passes a harness or MCP server archive of any declared size on every bridge"
   }
 });
 
-it("forwards streamed sandbox setup uploads past 1 MiB and keeps sibling API-key routes capped", async () => {
+it("forwards sandbox setup uploads of any declared size on every bridge and keeps sibling routes capped", async () => {
   const fetcher = vi.fn<typeof fetch>().mockImplementation(async (_url, init) => {
     await new Response(init?.body).arrayBuffer();
     return new Response("{}", { status: 201 });
   });
-  const send = (path: string[]) => forwardApiKeyRequest(
-    new Request(`https://ge.test/api/ge/${path.join("/")}`, {
-      method: "POST",
-      headers: { authorization: "Bearer ge-sk-0123456789ab.secret" },
-      body: new Uint8Array(2 * 1024 * 1024),
-    }),
-    path, configuration, "ge-sk-0123456789ab.secret", fetcher,
-  );
+  const make = (path: string[], bytes: number, length = true) => new Request(`https://ge.test/api/ge/${path.join("/")}`, {
+    method: "POST",
+    headers: { origin: configuration.origin, authorization: "Bearer ge-sk-0123456789ab.secret", ...(length ? { "content-length": String(bytes) } : {}) },
+    body: length ? "x" : new Uint8Array(bytes),
+  });
   for (const path of [["sandbox-setups"], ["sandbox-setups", "s1", "revisions"]]) {
-    expect((await send(path)).status).toBe(201);
+    expect((await forwardApiKeyRequest(make(path, 4 * 1024 ** 3), path, configuration, "ge-sk-0123456789ab.secret", fetcher)).status).toBe(201);
+    expect((await forwardApiKeyRequest(make(path, 2 * 1024 * 1024, false), path, configuration, "ge-sk-0123456789ab.secret", fetcher)).status).toBe(201);
+    expect((await forwardAuthenticatedRequest(make(path, 4 * 1024 ** 3), path, configuration, "token", fetcher)).status).toBe(201);
+    expect((await forwardDevHeaderRequest(make(path, 4 * 1024 ** 3), path, configuration, "dev-user", fetcher)).status).toBe(201);
   }
-  expect((await send(["sandbox-setups", "s1"])).status).toBe(413);
-  expect((await send(["sandbox-setups", "s1", "revisions", "1"])).status).toBe(413);
+  for (const sibling of [["sandbox-setups", "s1"], ["sandbox-setups", "s1", "revisions", "1"]]) {
+    expect((await forwardApiKeyRequest(make(sibling, 2 * 1024 * 1024), sibling, configuration, "ge-sk-0123456789ab.secret", fetcher)).status).toBe(413);
+    expect((await forwardAuthenticatedRequest(make(sibling, 258 * 1024 * 1024), sibling, configuration, "token", fetcher)).status).toBe(413);
+    expect((await forwardDevHeaderRequest(make(sibling, 258 * 1024 * 1024), sibling, configuration, "dev-user", fetcher)).status).toBe(413);
+  }
 });
