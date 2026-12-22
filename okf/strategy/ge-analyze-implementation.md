@@ -177,10 +177,10 @@ few days on the card-fixes branch it raised `TypeError` and failed the compariso
 A stored row keeps the plain 95% interval and detectable gap of one test. Since STA-1236 (2026-12-22)
 `_read` in `comparison_verdict_reads.py` restates both for every reader with the board's `match_holm`: it takes the
 standard error back from the stored detectable gap (`gap_error`) and the raw p from that (`paired_p`),
-then widens by `p_holm` over the raw p. The interval then excludes zero exactly when the verdict is
+then widens by `p_holm` over the raw p. An interval that is shown then excludes zero exactly when the verdict is
 `improved` or `regressed`, rows stored before the change included, and nothing is written. A comparison
 with one sibling keeps its plain interval, and a pair whose tasks all moved by the same non-zero amount
-shows no interval and no detectable gap. Verdicts and issue states are decided at write time from
+shows no interval and no detectable gap, even when the sign test calls it. Verdicts and issue states are decided at write time from
 the stored numbers, so neither moves. On 2026-12-22 production held 36 rows, 18 with numbers, and none
 had an interval that contradicted its verdict.
 
