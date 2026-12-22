@@ -195,8 +195,7 @@ def _take_wakes(folder: Path, lead: Session) -> bool:
         return False
     # Give later wakes a full second too. Claude can write after Stop.
     time.sleep(1)
-    saved = lead.row.get("stopped", {})
-    stopped = dict.fromkeys(saved) if isinstance(saved, list) else saved.copy()
+    stopped = lead.row.get("stopped", {}).copy()
     send = False
     for wake in wakes:
         event = json.loads(wake.read_text())

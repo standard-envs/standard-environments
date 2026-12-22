@@ -142,16 +142,7 @@ class Session:
         )
         batch, step, _ = self._receipt(target.post("batches", body), body)
         # The read can include an unfinished turn beyond the discarded piece.
-        consumed = pending.get("consumed")
-        if consumed is None:
-            # Older checkpoints stored the read length alone.
-            consumed = project_claude_session(
-                data[: pending["length"]],
-                subagent=bool(row.get("parent_session")),
-                final=pending["final"],
-                final_before=pending.get("final_before"),
-                force=pending["force"],
-            ).consumed
+        consumed = pending["consumed"]
         if step > row["last_step_id"]:
             row["base_tokens"] = pending.get("total_tokens", row["base_tokens"])
         row.update(last_batch=batch, last_step_id=step, offset=row["offset"] + consumed)
