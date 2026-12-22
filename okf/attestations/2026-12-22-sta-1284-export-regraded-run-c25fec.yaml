@@ -1,0 +1,42 @@
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/sta-1284-export-regraded-run"
+  at: "2026-12-22T08:47:02.460193Z"
+  kind: reread
+  status: pass
+  method: "Read the column_version passage and the list of rules that hide or relabel results against EXPORT_COLUMN_VERSION and the method text in analysis-export.ts, roleOf, rounds and summarize in analysis-stats.ts, boardTrials in benchmark-analyze.tsx, authoritative_trial in trial_policy.py, its use in dataset_leaderboard.py, trial_ids in analyze_stats.py and class_of_failure in board_inputs.py. The rest of the note was not re-read."
+  details: "The export's summary files count a regrade by its own outcome and add no second rule for which grade counts; a run and its regrades take one place in the round order; column_version is 3."
+- note: "okf/strategy/ge-analyze-math-audit.md"
+  by: "claude/sta-1284-export-regraded-run"
+  at: "2026-12-22T08:48:13.851544Z"
+  kind: reread
+  status: pass
+  method: "Read the Evaluation statistics section, from the counted run to the scipy check, against passed, passAtK, passHatK, estimate, welch, rounds, perRound, compare, judgeConsistency and judgedRows in analysis-stats.ts; no formula changed. Its lines on judge names, on how a snapshot collects gradings and on refetching were not checked against the code, and the rest of the note was not re-read."
+  details: "No text change: which attempts count is stated in ge-analyze-implementation.md; the formulas over the counted runs are the same."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1284-export-regraded-run"
+  at: "2026-12-22T08:48:16.469097Z"
+  kind: reread
+  status: pass
+  method: "Read the passage on what Export writes (trial_ids, computed_at, trial_runs) against boardTrials in benchmark-analyze.tsx and analyze_stats.py, and the five failure-class rules with the Export CSV sentence against class_of_failure in board_inputs.py, _project_trial in observability.py and roleOf in analysis-stats.ts. The rest of the note was not re-read."
+  details: "No text change: the board is untouched, and the export now counts the regrades the board already lists."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1284-export-regraded-run"
+  at: "2026-12-22T08:48:19.185144Z"
+  kind: reread
+  status: pass
+  method: "Read the Analyze guide lines against the edited analyze-metrics-export paragraph of docs_seed/analyze.json. The rest of the note was not re-read."
+  details: "No text change: the paragraph still lists the files and which attempts their summaries leave out; a regrade is no longer one of them."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/sta-1284-export-regraded-run"
+  at: "2026-12-22T09:34:18.584815Z"
+  kind: reread
+  status: pass
+  method: "After the rebase onto e40e9731a: read the column_version lines, the seven counting rules in order, the regrade paragraph and the round rule against EXPORT_COLUMN_VERSION and the method text in analysis-export.ts, and roleOf, rounds and the regrades column in analysis-stats.ts. The rest of the note was not re-read."
+  details: "Regrades leave the first-match list: a regrade is counted by its own outcome, and the regrades column counts it as well."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1284-export-regraded-run"
+  at: "2026-12-22T09:34:21.184704Z"
+  kind: reread
+  status: pass
+  method: "After the rebase onto e40e9731a: read the moved analyze-metrics-export sentence (line 138) against the edited paragraph of docs_seed/analyze.json. The rest of the note was not re-read."
+  details: "No text change: the sentence still holds; a regrade is no longer among the attempts left out."

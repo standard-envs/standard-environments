@@ -56,13 +56,13 @@ function execution(model: string, task: string, round: number, reward: number | 
 }
 
 describe("summarize", () => {
-  it("counts agent failures as misses and leaves system failures, ungraded runs and regrades out", () => {
+  it("counts agent failures as misses and a regraded run by its regrade, and leaves system failures and ungraded runs out", () => {
     const rows = [
-      execution("luna", "t1", 0, 1), execution("luna", "t1", 1, 0.5), execution("luna", "t1", 2, 1),
+      { ...execution("luna", "t1", 0, 1, { graded_trial_of: "luna-t1-0" }), trial_id: "regrade" },
+      execution("luna", "t1", 1, 0.5), execution("luna", "t1", 2, 1),
       execution("luna", "t2", 0, 0, { outcome: "failed", failure_class: "agent" }),
       execution("luna", "t2", 1, null, { outcome: "failed", failure_class: "system" }),
       execution("luna", "t2", 2, 1), execution("luna", "t2", 3, null),
-      execution("luna", "t1", 0, 0, { graded_trial_of: "luna-t1-0" }),
     ];
     const { tasks, configurations } = summarize(rows);
     const t1 = tasks.find((t) => t.taskId === "t1")!, t2 = tasks.find((t) => t.taskId === "t2")!;
@@ -185,7 +185,7 @@ describe("summarize", () => {
     // Production shape: one job runs all of a task's samples, so its slots disagree and the ordinal is null.
     const rows = ["g1", "g2"].flatMap((group) => [0, 1].map((order) => {
       const e = execution("luna", "t1", order, 1);
-      return { ...e, execution_id: `${group}-${order}`, lineage: { ...e.lineage!, run_group_id: group, sample_ordinal: null } };
+      return { ...e, execution_id: `${group}-${order}`, trial_id: `${group}-${order}`, lineage: { ...e.lineage!, run_group_id: group, sample_ordinal: null } };
     }));
     expect(summarize(rows).configurations[0].passRate.n).toBe(4);
   });
@@ -226,6 +226,44 @@ describe("summarize", () => {
     expect(comparisons[0].reward.delta).toBeCloseTo(0.16, 9);
     expect(comparisons[0].reward.low).toBeCloseTo(0.085919, 3);
     expect(comparisons[0].passRate.delta).toBe(0);
+  });
+});
+
+describe("regrades on a board's list", () => {
+  /** A listed attempt: a trial set carries no lineage, so its start minute orders it. */
+  const listed = (model: string, task: string, minute: number, reward: number | null, extra: Parameters<typeof execution>[4] = {}): ExecutionMetrics =>
+    ({ ...execution(model, task, minute, reward, extra), lineage: undefined });
+  /** A listed regrade of trial `of`: its own trial, started at this minute; with no reward, a failed one of this class. */
+  const regrade = (of: string, minute: number, reward: number | null, failure_class: "grader" | null = "grader"): ExecutionMetrics => ({
+    ...listed("luna", of.split("-")[1], minute, reward, { graded_trial_of: of, ...(reward == null ? { outcome: "failed", failure_class } : {}) }), trial_id: `${of}-regrade-${minute}` });
+
+  it("counts a regraded run by its regrade in the task, configuration and comparison rows", () => {
+    // The board lists the regrade in place of the original, luna-t1-0.
+    const rows = [regrade("luna-t1-0", 3, 1), listed("luna", "t1", 4, 0.5), listed("sol", "t1", 0, 0.5), listed("sol", "t1", 1, 0.5)];
+    const { tasks: [task], configurations: [luna], comparisons: [comparison] } = summarize(rows);
+    expect([task.runs, task.passes, task.meanReward, task.rewardMeans.recall, task.regrades]).toEqual([2, 1, 0.75, 0.75, 1]);
+    expect([luna.runs, luna.reward.mean, luna.reward.n, luna.regrades]).toEqual([2, 0.75, 2, 1]);
+    expect([comparison.sharedTasks, comparison.reward.delta]).toEqual([1, -0.25]);
+  });
+
+  it("counts a failed and a void regrade beside their failed original, each in its own column", () => {
+    const rows = [listed("luna", "t1", 0, null, { outcome: "failed", failure_class: "grader" }), regrade("luna-t1-0", 1, null), regrade("luna-t1-0", 2, null, null)];
+    const [task] = summarize(rows).tasks;
+    expect([task.runs, task.meanReward, task.gradingFailures, task.ungraded, task.agentFailures, task.regrades]).toEqual([0, null, 2, 1, 0, 2]);
+  });
+
+  it("counts a run once when a later regrade of it failed", () => {
+    const [task] = summarize([regrade("luna-t1-0", 3, 1), regrade("luna-t1-0", 4, null)]).tasks;
+    expect([task.runs, task.meanReward, task.gradingFailures, task.regrades]).toEqual([1, 1, 1, 2]);
+  });
+
+  it.each([
+    ["its original", listed("luna", "a", 0, 1)], ["an earlier regrade", regrade("luna-a-0", 0, 1)],
+  ])("gives a failed regrade beside %s no round of its own, so later attempts keep theirs", (_, first) => {
+    const rows = [first, regrade("luna-a-0", 1, null), listed("luna", "a", 2, 0), listed("luna", "b", 0, 1), listed("luna", "b", 1, 1)];
+    // Both tasks hold rounds 0 and 1; a round for the failed regrade would leave a with rounds 0 and 2.
+    const [luna] = summarize(rows).configurations;
+    expect([luna.passRate.n, luna.passRate.mean]).toEqual([2, 0.75]);
   });
 });
 

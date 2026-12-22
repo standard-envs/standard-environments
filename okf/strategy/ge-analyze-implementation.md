@@ -1076,7 +1076,8 @@ Every benchmark's Metrics workspace has an Export CSV action in the board's line
 `manifest.json` (export time, run group ids, picker filter, `column_version`, the
 `statistics` pass line and method text, and each file's columns and row count).
 `column_version` is 2 since STA-1228 (2026-12-22), when `failure_class`, `agent_failures`
-and `system_failures` moved from the billing class to the boards' failure rule. The
+and `system_failures` moved from the billing class to the boards' failure rule, and 3 since
+STA-1284 (2026-12-22), when the summary files began to count a regrade by its own outcome. The
 filter is empty, since the board applies none. Each run group's rows are the trials the
 stored board lists for it (`trial_ids`), under the run and job a custom board's `trial_runs`
 names. A public export names no run, since the community pool has none.
@@ -1206,31 +1207,38 @@ store a failed trial's class from, whose rules [Analyze board](../architectures/
 lists (STA-1228). A failed job with no trial takes the job projection's class, which
 reads the job's reason alone by the payer rule (`metering.payer`) and is `system` or `agent`.
 The summary files count each row by the first of these rules it matches (`roleOf`), on every
-lane. Only rules 6 and 7 enter a rate or a mean.
+lane. Only rules 5 and 6 enter a rate or a mean.
 
-1. `regrades`: a regrade (`grading_kind=regrade`), whatever its outcome or `failure_class`. A
-   grading replacement that rewrote its original trial row in place is the slot's only record,
-   so `graded_trial_of` stays empty for it and the rules below apply.
-2. `retried`: an attempt a later retry replaced (its run-group lineage row is no longer
+1. `retried`: an attempt a later retry replaced (its run-group lineage row is no longer
    current), so a retried slot counts once, by its current attempt.
-3. `ungraded`: a row that reads `failed` in `status` with an empty `failure_class`, which is a
+2. `ungraded`: a row that reads `failed` in `status` with an empty `failure_class`, which is a
    trial with no recorded attempt failure that raised, has an errored reward (void), or is
    unscored in a failed job. The boards count it in no rate either.
-4. `system_failures`: `failure_class=system`.
-5. `grading_failures`: `failure_class=grader`, an attempt that failed while being graded or a
-   failed regrade that rewrote its original row.
-6. `runs` and `agent_failures`: `failure_class=agent`, as reward 0. The boards score no failed
+3. `system_failures`: `failure_class=system`.
+4. `grading_failures`: `failure_class=grader`, an attempt that failed while being graded or a
+   failed regrade. Each such regrade the board lists adds one, as in its Trial outcomes.
+5. `runs` and `agent_failures`: `failure_class=agent`, as reward 0. The boards score no failed
    attempt at all, so their mean reward can differ from the export's.
-7. `runs`: a scored row, by its reward.
-8. `ungraded`: any other row, which has no grade.
+6. `runs`: a scored row, by its reward.
+7. `ungraded`: any other row, which has no grade.
+
+A regrade (`grading_kind=regrade`) is counted by the same rules, by its own outcome, and
+`regrades` counts it as well (STA-1284). The export adds no check for two scored grades of one
+run: `trial_ids` is already authoritative, because `authoritative_trial` (`trial_policy.py`)
+leaves out each grade a complete regrade replaced when the board picks its trials. A grading
+replacement that rewrote its original trial row in place is the slot's only record, so
+`graded_trial_of` stays empty for it and `regrades` does not count it.
 
 Other rules that hide or relabel results in these statistics (all lanes):
 
 - A round is one run group's repeat ordinal, so exported run groups of one configuration
   are separate rounds; an attempt with no recorded ordinal takes its order among the task's
-  attempts, where a regrade or a replaced attempt takes no place (its slot belongs to the row
-  that replaced it) and a left-out system failure, grading failure or ungraded attempt keeps its place. Each round is one observation, so an interval needs two rounds and is empty below that
-  (the dashboard says "needs 2+ rounds"). Intervals are not clamped to [0, 1].
+  attempts by start time, where a replaced attempt takes no place, a run and its regrades take
+  one place together, and a left-out system failure, grading failure or ungraded attempt keeps
+  its place. A regrade listed without its original is placed by its own, later start, so it can
+  land in a later round than its run did. Each round is one observation, so an interval needs
+  two rounds and is empty below that (the dashboard says "needs 2+ rounds"). Intervals are not
+  clamped to [0, 1].
 - Per-round pass rates and mean rewards, and so the intervals and comparisons, use only the
   tasks counted in every round; a task missing from one round (a system or grading
   failure or an ungraded attempt) is left out of them, and stays in the task rows and pass@k.

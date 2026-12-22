@@ -4,7 +4,7 @@ import { configurationLabels } from "./observability-labels";
 import { REQUESTED_FIELDS } from "./requested-target";
 
 /** Bumped whenever a column is renamed, removed or changes meaning; adding a column does not change it. */
-export const EXPORT_COLUMN_VERSION = 2;
+export const EXPORT_COLUMN_VERSION = 3;
 
 type Cell = string | number | boolean | null | undefined;
 /** One output column: its header and how to read it from a row context. A new metric is one more entry. */
@@ -295,8 +295,9 @@ export function buildExport(reports: readonly MetricsReport[], options: ExportOp
     filters: { run_filter: options.filter, include_criterion_text: options.includeCriterionText },
     statistics: {
       pass_line: options.passLine,
-      method: "Attempts with failure_class=system or grader, failed attempts with no failure_class (counted in ungraded), ungraded attempts, regrades and attempts a retry replaced are left out of rates; "
+      method: "Attempts with failure_class=system or grader, failed attempts with no failure_class (counted in ungraded), ungraded attempts and attempts a retry replaced are left out of rates; "
         + "failure_class=agent counts as reward 0. "
+        + "A regraded run counts by the grade its board kept, and regrades counts every listed regrade, each of which is also in runs or in the column for why it was left out. "
         + "Intervals are 95% Student's t over rounds (each run group's repeat ordinal, else attempt order per task); comparisons are Welch's t on the tasks both configurations ran. "
         + "pass@k (Chen et al. 2021) and pass^k (Yao et al. 2025) use one k per configuration: its fewest counted runs on any task. "
         + "Rows with grading_purpose=additional are other judges' grades of a run, read only by the judge files. "

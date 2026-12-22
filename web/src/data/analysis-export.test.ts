@@ -115,8 +115,25 @@ it("leaves a grading failure out of the summary files and counts it in its own c
   expect([executions[1].status, executions[1].failure_class]).toEqual(["failed", "grader"]);
   expect(tasks.map((t) => [t.task_id, t.runs, t.mean_reward, t.agent_failures, t.system_failures, t.grading_failures])).toEqual([[FAILED_TASK, "0", "", "0", "1", "0"], [TASK, "0", "", "0", "0", "1"]]);
   expect(configurations[0]).toMatchObject({ runs: "0", pass_rate_mean: "", reward_mean: "", agent_failures: "0", system_failures: "1", grading_failures: "1" });
-  // `failure_class` no longer means the billing class, so a reader can tell the files apart.
-  expect(manifest.column_version).toBe(2);
+  // `failure_class` no longer means the billing class and a regrade counts, so a reader can tell the files apart.
+  expect(manifest.column_version).toBe(3);
+});
+
+it("counts a run by its listed regrade in the task, configuration and comparison files", async () => {
+  const { report } = await exported();
+  const original = report.executions.find((e) => e.trial_id === TRIAL)!;
+  /** A listed trial, as a board's trial set projects it: no lineage, and the trial's own id. */
+  const row = (id: string, reward: number, detail: object = {}, model = original.model) => ({ ...original, execution_id: id, trial_id: id, reward, rewards: { reward }, model,
+    requested: { ...original.requested, model }, lineage: undefined, detail: { ...original.detail!, ...detail } });
+  // The board lists the regrade and not the original it replaced, beside another configuration's run.
+  const executions = [row("regrade", 1, { graded_trial_of: TRIAL, grading_purpose: "replace" }), row("other", 0.5, {}, "gpt-5.4")];
+  const files = buildExport([{ ...report, executions }], { exportedAt: "2026-10-14T12:00:00.000Z", runIds: [GROUP], filter: "", includeCriterionText: false, passLine: 1 });
+  /** The named CSV file's rows, keyed by its header. */
+  const table = (name: string) => { const [head, ...rows] = parse(files.find((f) => f.name === name)!.content); return rows.map((r) => Object.fromEntries(head.map((h, i) => [h, r[i]]))); };
+  expect(table("executions.csv").map((r) => [r.trial_id, r.grading_kind, r.reward])).toEqual([["regrade", "regrade", "1"], ["other", "original", "0.5"]]);
+  expect(table("summary_tasks.csv").map((r) => [r.runs, r.mean_reward, r.regrades])).toEqual([["1", "1", "1"], ["1", "0.5", "0"]]);
+  expect(table("summary_configurations.csv").map((r) => [r.runs, r.reward_mean, r.regrades])).toEqual([["1", "1", "1"], ["1", "0.5", "0"]]);
+  expect(table("comparisons.csv").map((r) => [r.shared_tasks, r.reward_delta])).toEqual([["1", "-0.5"]]);
 });
 
 it("executions.csv has one row per execution, a failed launch slot included, with configuration cells from the requested target", async () => {

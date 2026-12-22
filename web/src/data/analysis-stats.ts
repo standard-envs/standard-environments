@@ -128,11 +128,12 @@ export function passHatK(n: number, c: number, k: number): number {
 }
 
 /** An attempt's role in the statistics: counted with its reward, or left out with a reason. */
-type Role = { kind: "counted"; reward: number; solved: boolean | null } | { kind: "system" | "grader" | "ungraded" | "regrade" | "retried" };
+type Role = { kind: "counted"; reward: number; solved: boolean | null } | { kind: "system" | "grader" | "ungraded" | "retried" };
 function roleOf(e: ExecutionMetrics): Role {
-  if (e.detail?.graded_trial_of) return { kind: "regrade" };
   // A slot a later retry replaced counts once, by its current attempt.
   if (e.lineage?.is_current === false) return { kind: "retried" };
+  // A regrade counts by its own outcome: the board's list (`authoritative_trial` in trial_policy.py) already
+  // leaves out each grade a complete regrade replaced, so nothing here picks between two grades of a run.
   if (e.outcome === "failed") {
     const failure = e.detail?.failure_class;
     // A void trial records no failed attempt, and the boards count it in no rate.
@@ -148,16 +149,17 @@ function roleOf(e: ExecutionMetrics): Role {
 /** Each counted attempt with its round: one per run group and repeat ordinal, so several run groups of one
  *  configuration are successive rounds; with no recorded ordinal, the attempt's order among its task's attempts. */
 function rounds(executions: readonly ExecutionMetrics[]): { e: ExecutionMetrics; reward: number; solved: boolean | null; round: string }[] {
-  const seen = new Map<string, number>();
+  const places = new Map<string, Map<string, number>>();
   return [...executions]
     .sort((x, y) => (x.started_at ?? "").localeCompare(y.started_at ?? ""))
     .flatMap((e) => {
-      // A regrade or a replaced attempt shares its slot with another row, so it takes no place of its own;
-      // any other attempt keeps its place, so leaving it out cannot shift the next.
+      // A replaced attempt takes no place, and a run takes one however many of its grades are listed;
+      // an attempt left out of the rates keeps its place, so it cannot shift the next.
       const role = roleOf(e);
-      if (role.kind === "regrade" || role.kind === "retried") return [];
-      const order = seen.get(e.task_id) ?? 0;
-      seen.set(e.task_id, order + 1);
+      if (role.kind === "retried") return [];
+      const runs = places.get(e.task_id) ?? places.set(e.task_id, new Map()).get(e.task_id)!;
+      const run = e.detail?.graded_trial_of ?? e.trial_id ?? e.execution_id;
+      const order = runs.get(run) ?? runs.set(run, runs.size).get(run)!;
       if (role.kind !== "counted") return [];
       const ordinal = e.lineage?.sample_ordinal;
       return [{ e, reward: role.reward, solved: role.solved, round: ordinal != null ? `${e.lineage!.run_group_id}:${ordinal}` : `:${order}` }];
@@ -195,7 +197,7 @@ function perRound(executions: readonly ExecutionMetrics[], passLine: number, tas
 }
 
 /** Per-task, per-configuration and pairwise statistics for the given executions. `labels` names each
- *  configuration key; system and grading failures, ungraded attempts and regrades are counted but left out of rates. */
+ *  configuration key; system and grading failures and ungraded attempts are counted but left out of rates. */
 export function summarize(executions: readonly ExecutionMetrics[], passLine = DEFAULT_PASS_LINE, labels: ReadonlyMap<string, string> = new Map(),
   gradings: readonly ExecutionMetrics[] = []) {
   const name = (key: string) => labels.get(key) ?? key;
@@ -215,7 +217,7 @@ export function summarize(executions: readonly ExecutionMetrics[], passLine = DE
         meanReward: mean(rs.map((r) => r.reward)), sdReward: sd(rs.map((r) => r.reward)), k: common,
         passAtK: rs.length && common ? passAtK(rs.length, passes, common) : null, passHatK: rs.length && common ? passHatK(rs.length, passes, common) : null,
         systemFailures: count(rows, "system"), gradingFailures: count(rows, "grader"), agentFailures: rows.filter((e) => e.outcome === "failed" && roleOf(e).kind === "counted").length,
-        ungraded: count(rows, "ungraded"), regrades: count(rows, "regrade"), retried: count(rows, "retried"),
+        ungraded: count(rows, "ungraded"), regrades: rows.filter((e) => e.detail?.graded_trial_of).length, retried: count(rows, "retried"),
         rewardMeans: Object.fromEntries(keys.map((d) => [d, mean(rows.filter((e) => roleOf(e).kind === "counted").flatMap((e) => (e.rewards?.[d] != null ? [e.rewards[d]!] : [])))])),
       };
     });
