@@ -155,7 +155,7 @@ def test_hook_launches_detached_uploader_with_inherited_stdin(monkeypatch):
     _entry.launch_hook()
     assert calls == [
         (
-            ([sys.executable, "-m", "ge_cli._workflow_upload"],),
+            ([sys.executable, "-P", "-m", "ge_cli._workflow_upload"],),
             {
                 "stdin": None,
                 "stdout": subprocess.DEVNULL,
@@ -222,6 +222,10 @@ def test_hook_passes_large_payload_unchanged_to_detached_child(tmp_path):
 
 def test_done_missing_run_never_contacts_server(tmp_path, monkeypatch):
     """A project with no sent session has no default run to end."""
+    import httpx
+
+    from ge_cli import _push
+
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("SE_CONFIG_HOME", str(tmp_path / "config"))
     monkeypatch.delenv("SE_WORKFLOW_RUN", raising=False)
@@ -232,9 +236,21 @@ def test_done_missing_run_never_contacts_server(tmp_path, monkeypatch):
         ).exit_code
         == 0
     )
+    _push.save_login(_push.Login(url="https://example.test", key="login"))
+    requests = []
+
+    def handler(request):
+        """Record an unexpected request to the platform."""
+        requests.append(request)
+        return httpx.Response(500)
+
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(handler))
+    )
     result = runner.invoke(app, ["workflow", "done"])
     assert result.exit_code == 1
     assert "no run to end" in result.output
+    assert requests == []
 
 
 def test_project_lookup_does_not_escape_git_root(tmp_path):
@@ -506,3 +522,97 @@ def test_empty_environment_workflow_uses_project_config(tmp_path, monkeypatch):
     result = CliRunner().invoke(app, ["workflow", "status"])
     assert result.exit_code == 0, result.output
     assert f"Workflow: {WORKFLOW_ID}" in result.output
+
+
+def test_hook_does_not_import_a_project_shadow_package(tmp_path):
+    """The detached child imports its uploader from the trusted environment."""
+    import os
+    import select
+    import shutil
+    import subprocess
+    import sys
+
+    from ge_cli import _entry
+
+    project = tmp_path / "project"
+    project.mkdir()
+    trusted = tmp_path / "trusted" / "ge_cli"
+    trusted.mkdir(parents=True)
+    (trusted / "__init__.py").write_text("")
+    shutil.copyfile(_entry.__file__, trusted / "_entry.py")
+    signal = tmp_path / "signal"
+    os.mkfifo(signal)
+    uploader = (
+        "import os\n"
+        f"fd = os.open({str(signal)!r}, os.O_WRONLY)\n"
+        "os.write(fd, b'1')\nos.close(fd)\n"
+    )
+    (trusted / "_workflow_upload.py").write_text(uploader)
+    shadow = project / "ge_cli"
+    shadow.mkdir()
+    marker = tmp_path / "shadow-executed"
+    (shadow / "__init__.py").write_text(
+        f"from pathlib import Path\nPath({str(marker)!r}).touch()\n"
+    )
+    (shadow / "_workflow_upload.py").write_text(uploader)
+    reader = os.open(signal, os.O_RDONLY | os.O_NONBLOCK)
+    try:
+        result = subprocess.run(
+            [str(Path(sys.executable).parent / "se"), "workflow", "hook"],
+            cwd=project,
+            env={**os.environ, "PYTHONPATH": str(trusted.parent)},
+            input=b"{}",
+            capture_output=True,
+            timeout=10,
+        )
+        assert result.returncode == 0
+        assert select.select([reader], [], [], 10)[0]
+        assert os.read(reader, 1) == b"1"
+        assert not marker.exists()
+    finally:
+        os.close(reader)
+
+
+def test_connect_reports_unsupported_dir_fd(tmp_path, monkeypatch):
+    """Platforms without dir_fd receive a clear refusal before any write."""
+    import os
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("SE_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setattr(os, "supports_dir_fd", set())
+    result = CliRunner().invoke(
+        app, ["workflow", "connect", WORKFLOW_ID], input="secret\n"
+    )
+    assert result.exit_code == 1
+    assert "connecting is not supported on Windows yet" in result.output
+    assert not (tmp_path / ".se").exists()
+
+
+def test_linked_workflow_config_is_refused_for_every_lookup(tmp_path, monkeypatch):
+    """Linked configuration cannot escape the project for commands or uploader."""
+    import pytest
+
+    from ge_cli import _workflow_state
+
+    monkeypatch.setenv("SE_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setenv("SE_WORKFLOW_ID", WORKFLOW_ID)
+    monkeypatch.setenv("SE_WORKFLOW_RUN", "run")
+    runner = CliRunner()
+    for kind in ("directory", "file"):
+        project = tmp_path / kind
+        project.mkdir()
+        outside = tmp_path / f"outside-{kind}"
+        outside.mkdir()
+        (outside / "workflow.json").write_text(json.dumps({"workflow_id": WORKFLOW_ID}))
+        if kind == "directory":
+            (project / ".se").symlink_to(outside, target_is_directory=True)
+        else:
+            (project / ".se").mkdir()
+            (project / ".se" / "workflow.json").symlink_to(outside / "workflow.json")
+        monkeypatch.chdir(project)
+        with pytest.raises(ValueError, match="symlink"):
+            _workflow_state.connection(project)
+        for command in ("status", "off", "done"):
+            result = runner.invoke(app, ["workflow", command])
+            assert result.exit_code == 1
+            assert "symlink" in result.output

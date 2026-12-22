@@ -73,7 +73,9 @@ and saves that key in the user's `se` config folder with owner-only permissions;
 `--key-stdin` reads it from standard input. A nonempty `SE_WORKFLOW_ID` overrides
 the project file and must be a UUID.
 The project's file contains no key or server URL. Lookup walks from the current
-directory to the Git root, or checks only the current directory outside Git.
+directory to the Git root, or checks only the current directory outside Git;
+linked `.se` directories and workflow files are refused on reads and writes.
+Connecting is refused where the platform cannot open relative to a directory fd.
 `se workflow off` marks the project off in the user's config without changing
 the project file; connecting clears that marker. `status` shows sending off if
 the user's workflow key is absent, and reads the connected
@@ -83,7 +85,9 @@ It sends `SE_WORKFLOW_LANE` when set, or the selected session's lane when
 ending that session's run. It sends the workflow key to the URL from `se auth`;
 a 404 means nothing to end.
 The fast `se workflow hook` entry starts `ge_cli._workflow_upload` detached with
-its original stdin and inherited environment; that uploader owns session state.
+its original stdin and inherited environment, with `-P` preventing the project
+directory from being prepended to the module search path; that uploader owns
+session state.
 
 ## Routes and access
 

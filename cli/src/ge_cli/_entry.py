@@ -11,7 +11,7 @@ def launch_hook() -> None:
     """Detach the uploader with the original hook input and no output streams."""
     with suppress(Exception):
         subprocess.Popen(
-            [sys.executable, "-m", "ge_cli._workflow_upload"],
+            [sys.executable, "-P", "-m", "ge_cli._workflow_upload"],
             stdin=None,
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,

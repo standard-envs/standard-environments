@@ -24,6 +24,8 @@ def _connection() -> tuple[Path, str]:
     """Read the project workflow ID and its project directory."""
     try:
         return state.connection(Path.cwd())
+    except state.WorkflowConfigLink as exc:
+        raise _push.PushRefused(str(exc)) from exc
     except (OSError, ValueError, KeyError, TypeError) as exc:
         raise _push.PushRefused("no workflow connected in this project") from exc
 
@@ -50,6 +52,13 @@ def connect(
         workflow_id = str(UUID(workflow_id))
     except ValueError as exc:
         raise typer.BadParameter("give a workflow UUID") from exc
+    if os.open not in os.supports_dir_fd:
+        typer.secho(
+            "error: connecting is not supported on Windows yet",
+            fg=typer.colors.RED,
+            err=True,
+        )
+        raise typer.Exit(1)
     key = (
         typer.get_text_stream("stdin").read().strip()
         if key_stdin

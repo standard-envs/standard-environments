@@ -11,6 +11,12 @@ from typing import Any
 from uuid import UUID
 
 from ge_cli import _push
+from ge_cli_core.harbor.safe_read import read_confined_text
+from ge_cli_core.team import linked_path
+
+
+class WorkflowConfigLink(ValueError):
+    """A project workflow configuration path contains a symlink."""
 
 
 def home() -> Path:
@@ -30,6 +36,9 @@ def project_config(cwd: Path) -> Path:
     root = project_root(cwd)
     for directory in (cwd, *cwd.parents):
         candidate = directory / ".se" / "workflow.json"
+        for relative in (".se", ".se/workflow.json"):
+            if linked_path(directory, relative):
+                raise WorkflowConfigLink(f"{directory / relative} is a symlink")
         if candidate.is_file():
             return candidate
         if directory == root:
@@ -46,7 +55,8 @@ def connection(cwd: Path) -> tuple[Path, str]:
     """Resolve a project and workflow, preferring the environment override."""
     path = project_config(cwd)
     value = (
-        os.environ.get("SE_WORKFLOW_ID") or json.loads(path.read_text())["workflow_id"]
+        os.environ.get("SE_WORKFLOW_ID")
+        or json.loads(read_confined_text(path, root=path.parent.parent))["workflow_id"]
     )
     if not isinstance(value, str):
         raise ValueError("workflow ID must be a string")
