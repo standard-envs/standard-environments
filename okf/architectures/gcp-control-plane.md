@@ -308,10 +308,11 @@ objects without granting reads of their contents. Project-level grants still app
 ## Refinement service (2026-12-22)
 
 `infra/refinement` declares the private refinement service
-([ADR-0086](../adrs/adr-0086-refinement-service.md)): one Cloud Run service, `ge-refinement`,
-and the accounts, database, bucket, image repository and job events it uses. A private
-repository builds and releases the image, so Terraform ignores the service's template and
-traffic. The [root's README](../../infra/refinement/README.md) lists who may do what.
+([ADR-0086](../adrs/adr-0086-refinement-service.md)): one Cloud Run service, `ge-refinement`, one
+Cloud Run job, `ge-refinement-updates`, that updates the database's tables in a release, and the
+accounts, database, bucket, image repository and job events they use. A private repository builds
+and releases the image, so Terraform ignores both templates and the service's traffic. The
+[root's README](../../infra/refinement/README.md) lists who may do what.
 
 Only the API's account, the worker's account and the job-event push account are granted calls to
 the service; the deployer can call it too, through its release role. A project editor can still get round the lists on the service, its images and its

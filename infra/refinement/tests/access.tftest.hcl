@@ -94,6 +94,19 @@ run "the_service_has_exactly_three_callers" {
   }
 }
 
+run "the_updates_job_signs_in_as_the_service" {
+  command = plan
+
+  assert {
+    condition = (
+      google_cloud_run_v2_job.updates.name == "ge-refinement-updates"
+      && google_cloud_run_v2_job.updates.location == "us-east1"
+      && google_cloud_run_v2_job.updates.template[0].template[0].service_account == "ge-refinement@test.iam.gserviceaccount.com"
+    )
+    error_message = "Only the service's account can sign in to the database, so the job runs as it and never as the project's default one."
+  }
+}
+
 run "the_bucket_is_open_to_the_service_alone" {
   command = plan
 
@@ -232,6 +245,26 @@ run "the_deployer_is_one_workflow_of_one_repository" {
     )
     error_message = "The deployer updates this service and acts as its account, not as the job's."
   }
+
+  assert {
+    condition = (
+      google_cloud_run_v2_job_iam_member.deployer_runs_updates.name == "ge-refinement-updates"
+      && google_cloud_run_v2_job_iam_member.deployer_runs_updates.location == "us-east1"
+      && google_cloud_run_v2_job_iam_member.deployer_runs_updates.role == "roles/run.developer"
+      && google_cloud_run_v2_job_iam_member.deployer_runs_updates.member == "serviceAccount:ge-refinement-deployer@test.iam.gserviceaccount.com"
+    )
+    error_message = "A release changes and runs the updates job, and no other job of the project."
+  }
+
+  assert {
+    condition = (
+      google_artifact_registry_repository_iam_member.deployer_reads_app_images.repository == "ge"
+      && google_artifact_registry_repository_iam_member.deployer_reads_app_images.location == "us-east1"
+      && google_artifact_registry_repository_iam_member.deployer_reads_app_images.role == "roles/artifactregistry.reader"
+      && google_artifact_registry_repository_iam_member.deployer_reads_app_images.member == "serviceAccount:ge-refinement-deployer@test.iam.gserviceaccount.com"
+    )
+    error_message = "The deployer reads the app's images and never writes them."
+  }
 }
 
 # Deploy's log is public and apply prints each resource's id, which holds an IAM grant's member.
@@ -246,6 +279,14 @@ run "no_grant_or_output_names_the_private_repository" {
   assert {
     condition     = !can(regex("424242|private-service", jsonencode(output.deploy)))
     error_message = "Outputs are printed."
+  }
+
+  assert {
+    condition = (
+      output.deploy.updates_job == "ge-refinement-updates"
+      && output.deploy.database_instance == "general-envs-poc-20260824:us-east1:ge-dev-pg"
+    )
+    error_message = "The release finds the updates job, and the database's proxy the instance, by these names."
   }
 }
 

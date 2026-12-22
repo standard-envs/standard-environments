@@ -8,7 +8,7 @@ private repository. This root holds names only, and Deploy's log is public.
 |---|---|
 | `ge-refinement`, the service | start Batch jobs as the job account, use the bucket, sign in to the database |
 | `ge-refinement-job`, a job's VM | read the images, report to Batch, write logs |
-| `ge-refinement-deployer`, the private repository's `deploy.yml` on `main` | write images, update the service and call it, act as the service's account |
+| `ge-refinement-deployer`, the private repository's `deploy.yml` on `main` | write images, read the app's images, update the service and call it, change and run the updates job, act as the service's account |
 | `ge-refinement-push`, Pub/Sub | call the service with job events |
 
 Every job runs as the same account and works on files an agent wrote, so that account reaches no
@@ -21,8 +21,11 @@ worker pulls its own copy of the job events.
 
 Deploy applies this root with each release, last (`infra/terraform-roots.toml`). It needs two
 secrets, `TF_VAR_REFINEMENT_REPOSITORY` and `TF_VAR_REFINEMENT_REPOSITORY_ID`; without them the
-plan fails. Terraform makes the service with a placeholder image and then ignores its template
-and traffic, which belong to the private repository's deploy.
+plan fails. Terraform makes the service and the updates job with placeholder images. It then ignores
+their templates and the service's traffic, which belong to the private repository's deploy.
+
+`ge-refinement-updates` is a Cloud Run job that updates the database's tables. It runs as the
+service's account, and only when a release starts it.
 
 ## Close the database, once
 

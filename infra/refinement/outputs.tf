@@ -10,6 +10,9 @@ output "deploy" {
     job_topic       = google_pubsub_topic.job_events.id
     bucket          = google_storage_bucket.files.name
     database        = google_sql_database.refinement.name
+    # The connection name, for the proxy beside the service and the updates job.
+    database_instance = "${var.project_id}:${var.region}:${var.cloud_sql_instance}"
+    updates_job       = google_cloud_run_v2_job.updates.name
   }
 }
 

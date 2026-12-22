@@ -63,6 +63,27 @@ resource "google_cloud_run_v2_service" "refinement" {
   }
 }
 
+# Each release updates the database's tables with this job before it moves traffic. It runs as the
+# service, the one account with a login there. The release sets its image and command.
+resource "google_cloud_run_v2_job" "updates" {
+  name                = "${local.name}-updates"
+  location            = var.region
+  deletion_protection = true
+
+  template {
+    template {
+      service_account = google_service_account.this["service"].email
+      containers {
+        image = "us-docker.pkg.dev/cloudrun/container/job@sha256:294def81003bcc370b203d203d9d436210b9618c974b87a54003b9b3c61c41e0"
+      }
+    }
+  }
+
+  lifecycle {
+    ignore_changes = [template, client, client_version, launch_stage]
+  }
+}
+
 # The full list for this role: one added by hand is removed on the next release. The deployer can
 # call the service too, since run.developer includes run.routes.invoke.
 resource "google_cloud_run_v2_service_iam_binding" "callers" {
