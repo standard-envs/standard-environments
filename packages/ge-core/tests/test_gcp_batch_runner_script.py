@@ -8,7 +8,9 @@ import subprocess
 import sys
 import textwrap
 from collections.abc import Callable, Iterable
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import cast
 from uuid import UUID, uuid4
 
 import pytest
@@ -32,12 +34,13 @@ from ge_core.gcp_batch.manifest import (
 )
 from ge_core.gcp_batch.objects import LocalNamedObjectStore
 from ge_core.gcp_batch.runner import (
+    _DOCKER_INFO_FORMAT,
     PhaseSetupError,
     _load_secret_from_env,
     resolve_job_config,
     run_phase,
 )
-from ge_core.gcp_batch.usage import PhaseUsage
+from ge_core.gcp_batch.usage import PhaseUsage, UsageSampler
 from ge_core.harbor.evidence import LOCAL_JOBS_SUBDIR
 from ge_core.layer_manifest import put_run_tree
 from ge_core.models.credential import CredentialMaterial
@@ -804,7 +807,8 @@ def test_stage_images_pulls_then_tags_under_the_local_name(tmp_path: Path) -> No
     remote = "us-east1-docker.pkg.dev/p/ge/ge-minimal@sha256:" + "a" * 64
     stage_images({"ge-minimal:0.1.0": remote}, docker=str(fake))
     assert log.read_text().splitlines() == [
-        f"pull --quiet {remote}",
+        f"info --format {_DOCKER_INFO_FORMAT}",
+        f"pull {remote}",
         f"tag {remote} ge-minimal:0.1.0",
     ]
 
@@ -821,7 +825,203 @@ def test_stage_images_never_tags_onto_a_digest_reference(tmp_path: Path) -> None
     digest = "sha256:" + "b" * 64
     remote = f"us-east1-docker.pkg.dev/p/ge/mcp-atlas-env@{digest}"
     stage_images({f"mcp-atlas-env:0.2.0@{digest}": remote}, docker=str(fake))
-    assert log.read_text().splitlines() == [f"pull --quiet {remote}"]
+    assert log.read_text().splitlines() == [
+        f"info --format {_DOCKER_INFO_FORMAT}",
+        f"pull {remote}",
+    ]
+
+
+_CONTAINERD_INFO = '[["driver-type","io.containerd.snapshotter.v1"]]\tlinux/x86_64'
+_LAYER_A, _LAYER_B, _LAYER_C = "1a2b3c4d5e6f", "2b3c4d5e6f70", "3c4d5e6f7081"
+_PULL_DIGEST = "sha256:" + "d" * 64
+
+
+def _fake_docker(
+    tmp_path: Path, *, info: str | None, pull: list[str], pull_exit: int = 0
+) -> tuple[Path, Path]:
+    """A `docker` whose `info` prints *info* (exit 1 when None) and whose `pull` prints
+    *pull* on stdout, an error line on stderr when it fails, then exits *pull_exit*."""
+    log = tmp_path / "docker.log"
+    fake = tmp_path / "docker"
+    (tmp_path / "info.txt").write_text(info or "")
+    (tmp_path / "pull.txt").write_text("".join(f"{line}\n" for line in pull))
+    fake.write_text(
+        textwrap.dedent(f"""\
+            #!/bin/sh
+            echo "$@" >> {log}
+            case "$1" in
+              info) [ -s {tmp_path}/info.txt ] || exit 1; cat {tmp_path}/info.txt;;
+              pull) cat {tmp_path}/pull.txt; [ {pull_exit} = 0 ] || echo boom >&2
+                    exit {pull_exit};;
+            esac
+            """)
+    )
+    fake.chmod(0o755)
+    return fake, log
+
+
+def _qa_pull(remote: str) -> list[str]:
+    """Non-TTY `docker pull` lines shaped like QA-STA-988-STORE's containerd output."""
+    return [
+        f"{_PULL_DIGEST}: Pulling from p/ge/sidecar",
+        f"{_LAYER_A}: Already exists",
+        f"{_LAYER_B}: Pulling fs layer",
+        f"{_LAYER_C}: Pulling fs layer",
+        f"{_LAYER_B}: Download complete",
+        f"{_LAYER_C}: Download complete",
+        f"{_LAYER_B}: Pull complete",
+        f"{_LAYER_C}: Pull complete",
+        f"Digest: {_PULL_DIGEST}",
+        f"Status: Downloaded newer image for {remote}",
+        remote,
+    ]
+
+
+_REMOTE = f"us-east1-docker.pkg.dev/p/ge/sidecar@{_PULL_DIGEST}"
+
+
+def test_stage_images_returns_fetched_and_cached_layers_on_the_containerd_store(
+    tmp_path: Path,
+) -> None:
+    """QA-STA-988-STORE: on the containerd store `Download complete` is a fetched layer
+    and `Already exists` a cached one; the pull runs without `--quiet`."""
+    from ge_core.gcp_batch.registry import PullEvidence
+    from ge_core.gcp_batch.runner import stage_images
+
+    fake, log = _fake_docker(tmp_path, info=_CONTAINERD_INFO, pull=_qa_pull(_REMOTE))
+    pulls = stage_images({"sidecar:1": _REMOTE}, docker=str(fake))
+    assert pulls == [
+        PullEvidence(
+            reference=_REMOTE,
+            platform="linux/amd64",
+            manifest_digest=_PULL_DIGEST,
+            layers=frozenset({_LAYER_B, _LAYER_C}),
+        )
+    ]
+    assert f"pull {_REMOTE}" in log.read_text().splitlines()
+
+
+def test_stage_images_reads_an_up_to_date_pull_as_a_verified_zero(
+    tmp_path: Path,
+) -> None:
+    """A repeat pull prints no layer and `Image is up to date`: cached, zero layers."""
+    from ge_core.gcp_batch.runner import stage_images
+
+    lines = [
+        f"{_PULL_DIGEST}: Pulling from p/ge/sidecar",
+        f"Digest: {_PULL_DIGEST}",
+        f"Status: Image is up to date for {_REMOTE}",
+        _REMOTE,
+    ]
+    fake, _ = _fake_docker(tmp_path, info=_CONTAINERD_INFO, pull=lines)
+    pulls = stage_images({"sidecar:1": _REMOTE}, docker=str(fake))
+    assert pulls is not None
+    [pull] = pulls
+    assert pull is not None and pull.layers == frozenset()
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        # One line the pinned CLI's statuses do not name.
+        [*_qa_pull(_REMOTE)[:-1], "What's next: try something", _REMOTE],
+        [f"{_LAYER_B}: Unpacking", *_qa_pull(_REMOTE)],
+        # `Pull complete` alone can describe a cached layer on containerd.
+        [f"{_LAYER_B}: Pull complete", f"Digest: {_PULL_DIGEST}", _REMOTE],
+        # A layer both fetched and cached, and a pull naming no layer or up-to-date.
+        [f"{_LAYER_A}: Already exists", f"{_LAYER_A}: Download complete", _REMOTE],
+        [f"Digest: {_PULL_DIGEST}", f"Status: Downloaded newer image for {_REMOTE}"],
+        [f"Digest: {_PULL_DIGEST}", f"Digest: sha256:{'e' * 64}", _REMOTE],
+    ],
+    ids=["unknown-line", "unknown-status", "pull-complete-only", "both", "no-layer",
+         "two-digests"],
+)  # fmt: skip
+def test_stage_images_withholds_an_ambiguous_pull(
+    tmp_path: Path, lines: list[str]
+) -> None:
+    """Any line or layer outcome the parser cannot place withholds that pull (None),
+    never a fetched or cached claim, while the image is still staged."""
+    from ge_core.gcp_batch.runner import stage_images
+
+    fake, log = _fake_docker(tmp_path, info=_CONTAINERD_INFO, pull=lines)
+    assert stage_images({"sidecar:1": _REMOTE}, docker=str(fake)) == [None]
+    assert "tag" in log.read_text()
+
+
+@pytest.mark.parametrize(
+    "info",
+    [
+        None,  # `docker info` exits nonzero
+        "not json\tlinux/amd64",
+        '[["Backing Filesystem","extfs"]]\tlinux/amd64',  # classic overlay2 store
+        '[["driver-type","io.containerd.snapshotter.v1"]]\tlinux/',
+    ],
+    ids=["nonzero", "malformed", "overlay2", "blank-arch"],
+)
+def test_stage_images_has_no_evidence_off_the_verified_store(
+    tmp_path: Path, info: str | None
+) -> None:
+    """Only the containerd store's statuses were verified on Batch; any other store or
+    an unreadable `docker info` yields no evidence and still stages every image."""
+    from ge_core.gcp_batch.runner import stage_images
+
+    fake, log = _fake_docker(tmp_path, info=info, pull=_qa_pull(_REMOTE))
+    assert stage_images({"sidecar:1": _REMOTE}, docker=str(fake)) is None
+    assert f"tag {_REMOTE} sidecar:1" in log.read_text().splitlines()
+
+
+def test_stage_images_has_no_evidence_when_docker_info_times_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A hung `docker info` is no evidence, never a failed phase."""
+    from ge_core.gcp_batch import runner
+
+    real_run = subprocess.run
+
+    def hung_info(args, **kwargs):
+        """Time out only the `docker info` call."""
+        if args[1] == "info":
+            raise subprocess.TimeoutExpired(args, kwargs["timeout"])
+        return real_run(args, **kwargs)
+
+    monkeypatch.setattr(runner.subprocess, "run", hung_info)
+    fake, _ = _fake_docker(tmp_path, info=_CONTAINERD_INFO, pull=_qa_pull(_REMOTE))
+    assert runner.stage_images({"sidecar:1": _REMOTE}, docker=str(fake)) is None
+
+
+def test_stage_images_fails_a_pull_after_a_completed_layer_as_before(
+    tmp_path: Path, capfd: pytest.CaptureFixture[str]
+) -> None:
+    """A pull that fetched one layer and then failed still raises `CalledProcessError`,
+    and its stderr still reaches the VM log rather than the parser."""
+    from ge_core.gcp_batch.runner import stage_images
+
+    lines = [f"{_LAYER_B}: Pulling fs layer", f"{_LAYER_B}: Download complete"]
+    fake, log = _fake_docker(tmp_path, info=_CONTAINERD_INFO, pull=lines, pull_exit=1)
+    with pytest.raises(subprocess.CalledProcessError) as raised:
+        stage_images({"sidecar:1": _REMOTE}, docker=str(fake))
+    assert raised.value.returncode == 1
+    assert "boom" in capfd.readouterr().err
+    assert "tag" not in log.read_text()
+
+
+def test_stage_images_kills_a_pull_past_its_deadline(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The pull keeps its one-shot deadline: past it the pull is killed and
+    `TimeoutExpired` raised, as `subprocess.run(timeout=...)` did."""
+    from ge_core.gcp_batch import runner
+
+    monkeypatch.setattr(runner, "_PULL_TIMEOUT_SECONDS", 0.2)
+    fake = tmp_path / "docker"
+    fake.write_text(
+        "#!/bin/sh\n"
+        f"[ \"$1\" = info ] && {{ printf '%s\\n' '{_CONTAINERD_INFO}'; exit 0; }}\n"
+        "exec sleep 30\n"
+    )
+    fake.chmod(0o755)
+    with pytest.raises(subprocess.TimeoutExpired):
+        runner.stage_images({"sidecar:1": _REMOTE}, docker=str(fake))
 
 
 async def test_batch_passes_digest_aliases_to_harbor_pinning(tmp_path, monkeypatch):
@@ -2907,3 +3107,351 @@ def test_task_direct_ar_targets_follows_executed_build_roles(
         encoding="utf-8",
     )
     assert _task_direct_ar_targets(sym_root) == {(env_ref, None)}
+
+
+def _observed(by_region: dict[str, int], withheld: Iterable[str] = ()):
+    """`observed_layer_bytes`'s result for one store."""
+    from ge_core.gcp_batch.registry import ObservedLayerBytes
+
+    return ObservedLayerBytes(by_region=by_region, withheld=frozenset(withheld))
+
+
+def _builder(pulls, *, incomplete: bool = False):
+    """One BuildKit store's reconciled evidence."""
+    from ge_core.gcp_batch.runner import SourceBuildStoreEvidence
+
+    return SourceBuildStoreEvidence(builder="b", pulls=pulls, incomplete=incomplete)
+
+
+def _staged_pull(layers: Iterable[str] = (_LAYER_B,)):
+    """A staging pull's evidence for `_REMOTE`."""
+    from ge_core.gcp_batch.registry import PullEvidence
+
+    return PullEvidence(
+        reference=_REMOTE,
+        platform="linux/amd64",
+        manifest_digest=_PULL_DIGEST,
+        layers=frozenset(layers),
+    )
+
+
+async def test_registry_bytes_sum_each_store_called_once() -> None:
+    """One `observed_layer_bytes` call per store: the Docker staging pulls and each
+    builder, with regions summed across them."""
+    from ge_core.gcp_batch.runner import _registry_pull_bytes
+
+    builder_pulls = (_staged_pull((_LAYER_C,)),)
+    answers = {
+        (_staged_pull(),): _observed({"us-east1": 100}),
+        builder_pulls: _observed({"us-east1": 20, "europe-west4": 5}),
+    }
+    calls = []
+
+    async def observe(evidence):
+        """Answer by the store's evidence."""
+        calls.append(tuple(evidence))
+        return answers[tuple(evidence)]
+
+    got = await _registry_pull_bytes(
+        observe, [_staged_pull()], [_builder(builder_pulls)], unobserved=False
+    )
+    assert got == {"us-east1": 120, "europe-west4": 5}
+    assert calls == [(_staged_pull(),), builder_pulls]
+
+
+@pytest.mark.parametrize(
+    ("docker_pulls", "builders", "unobserved", "answer", "expected"),
+    [
+        # A verified zero stays zero.
+        ([_staged_pull(())], [], False, _observed({}), {}),
+        ([], [], False, _observed({}), {}),
+        # Unknown with nothing confirmed is None, never zero.
+        (None, [], False, _observed({}), None),
+        ([None], [], False, _observed({}), None),
+        ([_staged_pull(())], [], True, _observed({}), None),
+        ([_staged_pull()], [], False, _observed({}, {_LAYER_B}), None),
+        ([_staged_pull()], [], False, None, None),
+        ([], [_builder(None, incomplete=True)], False, _observed({}), None),
+        # A partial total is not written: any unknown part makes the phase's None.
+        ([_staged_pull(), None], [], False, _observed({"us-east1": 7}), None),
+        ([_staged_pull()], [], True, _observed({"us-east1": 7}), None),
+        ([_staged_pull()], [], False, _observed({"us-east1": 7}, {_LAYER_C}), None),
+    ],
+    ids=["cached", "nothing-staged", "no-store", "withheld-pull", "unobserved-harbor",
+         "withheld-layer", "no-evidence", "incomplete-builder", "partial-pull",
+         "partial-unobserved", "partial-withheld"],
+)  # fmt: skip
+async def test_registry_bytes_keep_unknown_apart_from_zero(
+    docker_pulls, builders, unobserved, answer, expected
+) -> None:
+    """A verified zero is zero, and any withheld, unobserved or unreadable part makes
+    the phase's registry total None, confirmed bytes or not (STA-988 ruling (a))."""
+    from ge_core.gcp_batch.runner import _registry_pull_bytes
+
+    async def observe(_evidence):
+        """The same answer for every store."""
+        return answer
+
+    got = await _registry_pull_bytes(
+        observe, docker_pulls, builders, unobserved=unobserved
+    )
+    assert got == expected
+
+
+def test_cas_read_bytes_counts_each_adapter_once() -> None:
+    """The task and tree CAS may be one adapter; an adapter with no count is None."""
+    from types import SimpleNamespace
+
+    from ge_core.gcp_batch.runner import _cas_read_bytes
+
+    one, two = SimpleNamespace(bytes_read=3), SimpleNamespace(bytes_read=4)
+    assert _cas_read_bytes([one, one]) == 3
+    assert _cas_read_bytes([one, two]) == 7
+    assert _cas_read_bytes([one, SimpleNamespace()]) is None
+
+
+async def _run_transfer_phase(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *, observe, net, lock_ref=None
+):
+    """One agent phase staging `_REMOTE`, sampled, with *observe* and *net* readings;
+    returns its usage.json, done.json and the two CAS adapters."""
+    from ge_core.gcp_batch.manifest import usage_object
+
+    harbor = _fake_harbor(tmp_path)
+    named, trees, task_cas, manifest = await _stage(tmp_path, phase=BatchPhase.AGENT)
+    manifest = manifest.model_copy(update={"images": {"sidecar:1": _REMOTE}})
+    await named.write(
+        manifest_object(manifest.job_id, BatchPhase.AGENT),
+        manifest.model_dump_json().encode(),
+    )
+    if lock_ref is not None:
+        monkeypatch.setattr(
+            "ge_core.gcp_batch.runner._lock_ar_refs", lambda *_a, **_k: {lock_ref}
+        )
+    readings = iter(net)
+    done = await run_phase(
+        job_id=manifest.job_id,
+        phase=BatchPhase.AGENT,
+        named=named,
+        task_cas_for=_stores(task_cas, trees),
+        work=tmp_path / "work",
+        secret=None,
+        harbor_bin=str(harbor),
+        poll_seconds=0.05,
+        stage=lambda _images: [_staged_pull()],
+        observe_registry=observe,
+        net_dev=lambda: next(readings),
+        collect_image_digests=lambda _dir, _refs, **_kw: {},
+        usage=cast(UsageSampler, _Sampled()),
+    )
+    usage = PhaseUsage.model_validate_json(
+        await named.read(usage_object(manifest.job_id, BatchPhase.AGENT))
+    )
+    return usage, done, task_cas, trees
+
+
+async def test_a_phase_records_its_transfer_observations_in_usage_json(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """CAS payload reads, the NIC delta across the phase and the confirmed registry
+    bytes reach usage.json, the worker's `compute_usage_measurements` source."""
+    seen = []
+
+    async def observe(evidence):
+        """One staged pull confirmed at 100 bytes in us-east1."""
+        seen.append(list(evidence))
+        return _observed({"us-east1": 100})
+
+    net = [{"ens4": (1_000, 50)}, {"ens4": (61_000, 450)}]
+    usage, done, task_cas, trees = await _run_transfer_phase(
+        tmp_path, monkeypatch, observe=observe, net=net
+    )
+    assert done.status is RunStatus.SUCCEEDED
+    assert seen == [[_staged_pull()]]
+    assert usage.cas_read_bytes == task_cas.bytes_read + trees.bytes_read > 0
+    assert (usage.net_rx_bytes, usage.net_tx_bytes) == (60_000, 400)
+    assert usage.registry_pull_bytes == 100
+    assert usage.registry_pull_bytes_by_region == {"us-east1": 100}
+
+
+async def test_a_cached_pull_beside_unrelated_traffic_stays_zero_bytes_pulled(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """STA-998: NIC traffic is telemetry only; a cached pull is zero registry bytes."""
+
+    async def observe(_evidence):
+        """The store confirmed the image cached."""
+        return _observed({})
+
+    net = [{"ens4": (0, 0)}, {"ens4": (52_438_016, 9)}]
+    usage, _, _, _ = await _run_transfer_phase(
+        tmp_path, monkeypatch, observe=observe, net=net
+    )
+    assert usage.net_rx_bytes == 52_438_016
+    assert usage.registry_pull_bytes == 0
+    assert usage.registry_pull_bytes_by_region == {}
+
+
+async def test_an_unstaged_harbor_ar_pull_leaves_registry_bytes_unknown(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An AR image Harbor pulled itself was never observed, so a zero from staging
+    alone is not written as the phase's total."""
+
+    async def observe(_evidence):
+        """Staging saw only cached layers."""
+        return _observed({})
+
+    other = "us-east1-docker.pkg.dev/p/ge/env@sha256:" + "f" * 64
+    usage, _, _, _ = await _run_transfer_phase(
+        tmp_path, monkeypatch, observe=observe, net=[None, None], lock_ref=other
+    )
+    assert usage.registry_pull_bytes is None
+    assert usage.registry_pull_bytes_by_region is None
+    assert usage.net_rx_bytes is None and usage.net_tx_bytes is None
+
+
+async def test_a_failing_registry_collection_still_finishes_the_phase(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Collection is a measurement: its failure leaves the registry fields unknown and
+    the phase's result, CAS and NIC observations stand."""
+
+    async def observe(_evidence):
+        """The registry read fails."""
+        raise RuntimeError("registry unreachable")
+
+    usage, done, _, _ = await _run_transfer_phase(
+        tmp_path, monkeypatch, observe=observe, net=[{"ens4": (0, 0)}] * 2
+    )
+    assert done.status is RunStatus.SUCCEEDED
+    assert usage.registry_pull_bytes is None
+    assert usage.cas_read_bytes is not None and usage.net_rx_bytes == 0
+
+
+def test_main_observes_registry_pulls_as_the_vm_service_account(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`main` gives `run_phase` an observer whose resolver reads AR with the VM's
+    default credentials, as the worker's `factory.py` resolver does."""
+    import google.auth
+
+    from ge_core.gcp_batch import objects, registry, runner
+
+    captured: dict = {}
+
+    async def fake_run_phase(**kwargs):
+        """Keep the wiring; finish as a phase would."""
+        captured.update(kwargs)
+        return PhaseDone(
+            job_id=kwargs["job_id"],
+            phase=kwargs["phase"],
+            status=RunStatus.SUCCEEDED,
+            output_digest="sha256:" + "0" * 64,
+            started_at=datetime(2026, 12, 21, tzinfo=UTC),
+            finished_at=datetime(2026, 12, 21, 0, 0, 1, tzinfo=UTC),
+        )
+
+    credentials = object()
+    used: list = []
+
+    async def observed(self, evidence):
+        """Record which credentials this resolver holds."""
+        used.append((self._token is not None, evidence))
+        return registry.ObservedLayerBytes(
+            by_region={"us-east1": 1}, withheld=frozenset()
+        )
+
+    monkeypatch.setattr(runner, "run_phase", fake_run_phase)
+    monkeypatch.setattr(objects, "GcsNamedObjectStore", lambda *_a, **_k: object())
+    monkeypatch.setattr(google.auth, "default", lambda: (credentials, "p"))
+
+    def credentials_token(given):
+        """Record the credentials the resolver was built with."""
+        used.append(given)
+        return lambda: None
+
+    monkeypatch.setattr(
+        registry.RegistryImageResolver,
+        "_credentials_token",
+        staticmethod(credentials_token),
+    )
+    monkeypatch.setattr(
+        registry.RegistryImageResolver, "observed_layer_bytes", observed
+    )
+    job = uuid4()
+    argv = ["--phase", "agent", "--job-id", str(job), "--bucket", "b", "--project", "p"]
+    assert runner.main(argv) == 0
+    got = asyncio.run(captured["observe_registry"]([]))
+    assert got.by_region == {"us-east1": 1}
+    assert used == [credentials, (True, [])]
+
+
+def test_stage_images_keeps_a_pull_that_finished_as_its_deadline_fired(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A deadline that fires after the pull exited 0, before it is cancelled, kills
+    nothing and is no timeout, as `subprocess.run(timeout=...)` returned success."""
+    import threading
+
+    from ge_core.gcp_batch import runner
+
+    class LateTimer:
+        """Fires its function when cancelled: the deadline lost the race."""
+
+        def __init__(self, _seconds, function) -> None:
+            """Hold *function* until `cancel`."""
+            self.function = function
+
+        def start(self) -> None:
+            """Arm nothing."""
+
+        def cancel(self) -> None:
+            """Fire now, after the pull's output ended."""
+            self.function()
+
+    monkeypatch.setattr(threading, "Timer", LateTimer)
+    fake, _ = _fake_docker(tmp_path, info=_CONTAINERD_INFO, pull=_qa_pull(_REMOTE))
+    pulls = runner.stage_images({"sidecar:1": _REMOTE}, docker=str(fake))
+    assert pulls == [_staged_pull((_LAYER_B, _LAYER_C))]
+
+
+async def test_a_lock_naming_the_staged_local_image_is_observed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Harbor's lock may name an image by its `manifest.images` key, which staging
+    pulled and tagged, so a cached staging pull stays a verified zero."""
+
+    async def observe(_evidence):
+        """Staging saw only cached layers."""
+        return _observed({})
+
+    local = "us-east1-docker.pkg.dev/p/ge/sidecar:1"
+    monkeypatch.setattr(
+        "ge_core.gcp_batch.runner._lock_ar_refs", lambda *_a, **_k: {local}
+    )
+    harbor = _fake_harbor(tmp_path)
+    named, trees, task_cas, manifest = await _stage(tmp_path, phase=BatchPhase.AGENT)
+    manifest = manifest.model_copy(update={"images": {local: _REMOTE}})
+    await named.write(
+        manifest_object(manifest.job_id, BatchPhase.AGENT),
+        manifest.model_dump_json().encode(),
+    )
+    await run_phase(
+        job_id=manifest.job_id,
+        phase=BatchPhase.AGENT,
+        named=named,
+        task_cas_for=_stores(task_cas, trees),
+        work=tmp_path / "work",
+        secret=None,
+        harbor_bin=str(harbor),
+        poll_seconds=0.05,
+        stage=lambda _images: [_staged_pull(())],
+        observe_registry=observe,
+        collect_image_digests=lambda _dir, _refs, **_kw: {},
+        usage=cast(UsageSampler, _Sampled()),
+    )
+    usage = PhaseUsage.model_validate_json(
+        await named.read(usage_object(manifest.job_id, BatchPhase.AGENT))
+    )
+    assert usage.registry_pull_bytes == 0

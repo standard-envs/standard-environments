@@ -1,0 +1,60 @@
+- note: "okf/architectures/live-events.md"
+  by: "claude/sta-988-batch-phase-transfer-observations"
+  at: "2026-12-21T21:27:41.330420Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body for stage_images, docker pull, docker info, usage.json, cas_read, net_rx, registry_pull, bytes_read, observed_layer, PullEvidence and read_net_dev; no match, so nothing it says about runner.py changed. The rest of the note was not read."
+- note: "okf/architectures/source-image-approval.md"
+  by: "claude/sta-988-batch-phase-transfer-observations"
+  at: "2026-12-21T21:27:43.865190Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body for the same terms; its one hit (line 97, a tag beside a digest is ignored as docker pull ignores it) is unchanged by dropping --quiet. The rest of the note was not read."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-988-batch-phase-transfer-observations"
+  at: "2026-12-21T21:27:46.376965Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body for the same terms plus image staging; lines 1200-1202 (the entry point logs the Docker CLI in to AR before each stage_images pull) still hold: login still runs before each pull, and the new docker info call is not a pull. The rest of the note was not read."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/sta-988-batch-phase-transfer-observations"
+  at: "2026-12-21T21:28:22.985305Z"
+  kind: reread
+  status: pass
+  method: "Read only the changed passages (the STA-987 sentence and the new run_phase paragraph after the discovery helpers) against runner.py _docker_store_platform, _pull_evidence, _pull, stage_images, _cas_read_bytes, _registry_pull_bytes, the run_phase measurement block and main's observe_registry at c5b826dfb. The rest of the note was not re-read."
+  details: "The STA-988 paragraph says how run_phase fills cas_read_bytes, net_rx/tx_bytes and the registry fields, what docker pull lines count, and when the total stays None."
+- note: "okf/adrs/adr-0048-per-user-transfer-metering.md"
+  by: "claude/sta-988-batch-phase-transfer-observations"
+  at: "2026-12-21T21:28:25.508235Z"
+  kind: reread
+  status: pass
+  method: "Read item 8's second and new third paragraphs against the same runner.py functions; the rest of the ADR was not re-read."
+  details: "Item 8 now says what the runner collects per phase and when the registry total is None."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sta-988-batch-phase-transfer-observations"
+  at: "2026-12-21T21:28:27.996759Z"
+  kind: reread
+  status: pass
+  method: "Read the changed STA-987 paragraph against run_phase's measurement block and worker metering.py _record_measurement (lines 506-536); the rest of the note was not re-read."
+  details: "The STA-987 paragraph's last sentence now says the runner fills the counters."
+- note: "okf/architectures/content-addressed-storage.md"
+  by: "claude/sta-988-batch-phase-transfer-observations"
+  at: "2026-12-21T21:28:30.514545Z"
+  kind: reread
+  status: pass
+  method: "Read the bytes_read paragraph against runner.py _cas_read_bytes and its call in run_phase; the rest of the note was not re-read."
+  details: "The bytes_read paragraph now says the runner sums it into cas_read_bytes."
+- note: "okf/adrs/adr-0048-per-user-transfer-metering.md"
+  by: "claude/sta-988-batch-phase-transfer-observations"
+  at: "2026-12-21T21:36:23.357395Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentence against runner.py _registry_pull_bytes (return None if unknown else by_region) and the unobserved check at the run_phase call; the rest of the ADR was not re-read."
+  details: "Item 8's STA-988 paragraph now says any unknown part leaves the phase's registry total None, even beside confirmed bytes (ruling (a))."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/sta-988-batch-phase-transfer-observations"
+  at: "2026-12-21T21:36:25.835693Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentences against runner.py _registry_pull_bytes and the run_phase unobserved check ({*staged_images, *staged_images.values()}); the rest of the note was not re-read."
+  details: "The STA-988 paragraph now says staged manifest.images names and refs both count as observed and any unknown part leaves both registry fields None (ruling (a))."
