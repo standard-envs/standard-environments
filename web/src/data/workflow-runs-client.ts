@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import type { AtifStep } from "@/contracts/atif";
+import { requestErrorDetail } from "@/data/client";
 import { DatasetRequestError } from "@/data/dataset-client";
 import { stepSchema } from "@/data/trial-stream";
 import { API_BASE_URL } from "@/lib/api-base";
@@ -221,7 +222,7 @@ async function sendRepository(workflowId: string, init: RequestInit): Promise<vo
   );
   if (!response.ok) {
     const payload: unknown = await response.json().catch(() => null);
-    throw new DatasetRequestError(errorDetail(payload, response.status), response.status);
+    throw new DatasetRequestError(requestErrorDetail(payload, response.status, "Repository"), response.status);
   }
 }
 

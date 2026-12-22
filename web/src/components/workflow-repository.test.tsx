@@ -114,7 +114,10 @@ it("offers the folder, not the file, when folders are nested too deeply for a tr
   });
   const workflow = within(await row());
   await user.click(await workflow.findByRole("button", { name: "Change" }));
-  await user.click(await workflow.findByTitle(folder));
+  const next = await workflow.findByRole("button", { name: "Next folders" });
+  while (!next.hasAttribute("disabled")) await user.click(next);
+  expect(workflow.queryByTitle(/\.py$/)).toBeNull();
+  await user.click(workflow.getByTitle(folder));
   await waitFor(() => expect(writes).toEqual([["PUT", `/workflows/${WORKFLOW}/repository`, { source_id: EVALS, folder }]]));
 });
 
@@ -127,6 +130,28 @@ it("offers the folders above a deeply nested one too", async () => {
   await workflow.findByText(/Showing full paths/);
   await user.click(workflow.getByTitle("evals"));
   await waitFor(() => expect(writes).toEqual([["PUT", `/workflows/${WORKFLOW}/repository`, { source_id: EVALS, folder: "evals" }]]));
+});
+
+it("pages the folders above deeply nested files, and starts again when the search changes", async () => {
+  const user = userEvent.setup();
+  const paths = Array.from({ length: 500 }, (_, n) => `r${n}/a/b/c/task.toml`);
+  const { writes, row } = renderWorkflow({ refinement: { repository: LINK }, tree: [200, { ...TREE, paths, sizes: {} }] });
+  const workflow = within(await row());
+  await user.click(await workflow.findByRole("button", { name: "Change" }));
+  expect(await workflow.findByText("1–500 of 2000 folders")).toBeInTheDocument();
+  expect(workflow.getAllByTitle(/^r\d/)).toHaveLength(500);
+  expect(workflow.queryByTitle("r125")).toBeNull();
+  const next = workflow.getByRole("button", { name: "Next folders" });
+  await user.click(next);
+  await user.click(next);
+  await user.click(next);
+  expect(workflow.getByTitle("r499/a/b/c")).toBeInTheDocument();
+  expect(next).toBeDisabled();
+  await user.type(workflow.getByLabelText("Search source paths"), "k");
+  expect(workflow.getByText("1–500 of 2000 folders")).toBeInTheDocument();
+  await user.click(workflow.getByRole("button", { name: "Next folders" }));
+  await user.click(workflow.getByTitle("r125"));
+  await waitFor(() => expect(writes).toEqual([["PUT", `/workflows/${WORKFLOW}/repository`, { source_id: EVALS, folder: "r125" }]]));
 });
 
 it("keeps the folder list as it is while a link is being saved, and sends it once", async () => {
@@ -151,6 +176,14 @@ it("drops a failed save's message when the picker is closed", async () => {
   expect(await workflow.findByRole("alert")).toHaveTextContent("repository not found");
   await user.click(workflow.getByRole("button", { name: "Cancel" }));
   expect(workflow.queryByRole("alert")).toBeNull();
+});
+
+it("says the repository request failed when a failed save gives no reason", async () => {
+  const user = userEvent.setup();
+  const { row } = renderWorkflow({ refinement: { repository: LINK }, answer: async () => new Response("<html>", { status: 502 }) });
+  const workflow = within(await row());
+  await user.click(await workflow.findByRole("button", { name: "Unlink" }));
+  expect(await workflow.findByRole("alert")).toHaveTextContent("Repository request failed with HTTP 502");
 });
 
 it("shows why GitHub cannot be read", async () => {

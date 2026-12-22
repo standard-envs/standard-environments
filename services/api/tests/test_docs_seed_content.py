@@ -927,6 +927,8 @@ def test_tasks_guide_quotes_the_repository_link_as_the_page_and_api_say_it():
         ("Previous files", browser),
         ("Next files", browser),
         ("Showing full paths because this page has deeply nested folders.", browser),
+        ("Previous folders", browser),
+        ("Next folders", browser),
         ("must be a folder inside the repository, such as evals/web", link),
         ("the owner no longer has access to", sources),
         ("no repository source", sources),
