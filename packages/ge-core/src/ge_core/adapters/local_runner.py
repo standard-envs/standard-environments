@@ -47,7 +47,7 @@ from datetime import UTC, datetime
 from functools import partial
 from itertools import islice
 from pathlib import Path
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 from urllib.parse import urlparse
 from uuid import UUID, uuid4
 
@@ -133,6 +133,7 @@ from ge_core.harbor.team_environment import (
 from ge_core.harbor_checks import CHECKS_CONFIG_KEY
 from ge_core.harbor_runtime import (
     LAUNCH_INTENT_TIMEOUT_SECONDS,
+    _launch_lock,
     abandon_launch_intent,
     abandon_owned_launch_intent,
     pid_is_zombie,
@@ -150,6 +151,9 @@ from ge_core.ports.gateway_route import (
     gateway_protocol_definition,
 )
 from ge_core.ports.runner import JobSpec, RunHandle, RunStatus, RuntimeState
+
+if TYPE_CHECKING:
+    from ge_core.gcp_batch.operator_exec import OperatorLaunch
 
 logger = logging.getLogger(__name__)
 
@@ -432,6 +436,7 @@ class LocalHarborRunner:
         work_dir: Path,
         *,
         harbor_bin: str = "harbor",
+        operator: OperatorLaunch | None = None,
         environment: str = "docker",
         n_concurrent_trials: int | None = None,
         launch_intent_timeout_seconds: float = LAUNCH_INTENT_TIMEOUT_SECONDS,
@@ -458,7 +463,10 @@ class LocalHarborRunner:
         # the first submission, then freeze both its real path and the
         # platform-owned bootstrap PATH for every later job. The lock makes
         # "once" true even when a worker submits concurrently on two threads.
-        self._configured_harbor_bin = harbor_bin
+        self._operator = operator
+        self._configured_harbor_bin = (
+            str(operator.executable) if operator else harbor_bin
+        )
         self._harbor_bin: str | None = None
         #: Platform-owned hosts skip Harbor's Docker Hub nftables probe (shim).
         self._assume_egress_kernel_support = assume_egress_kernel_support
@@ -670,6 +678,8 @@ class LocalHarborRunner:
             load_custom_agent_class,
         )
 
+        if self._operator is not None:
+            return self._operator.config(spec)
         config = deepcopy(spec.harbor_job_config)
         if spec.model_route is not None:
             expected_agents = [
@@ -1041,6 +1051,10 @@ class LocalHarborRunner:
                 f"entries: {names}; only per-job selectors are injected at "
                 "runtime; register credentials in the vault"
             )
+        if self._operator is not None:
+            # The attached client needs Docker transport alone. Role files stay
+            # on the VM's protected mount, including credentials declared by tasks.
+            return env
         env.update(spec.extra_env)
         # Harbor resolves `[environment.env]` from this env before any override. No
         # per-task grant, by design: a declaring section gets the submitter's own token,
@@ -1680,12 +1694,16 @@ class LocalHarborRunner:
         # Freeze the executable and bootstrap environment before reading any
         # contributor-controlled job fields. Neither resolution input comes
         # from `spec`, and later ambient PATH changes cannot alter this runner.
+        if self._operator is None and (
+            spec.team_execution is not None or spec.team_roles is not None
+        ):
+            raise UnsafeModelRoute("hosted team execution requires an operator")
         harbor_bin, _ = self._runtime()
         self._stage_frozen_images(spec)
         job_dir = self.job_dir(spec.job_id)
         runtime_state_path = self._prepare_runtime_for_submit(spec.job_id)
         build_state = self._work_dir / ".image-builds" / str(spec.job_id)
-        if build_state.exists():
+        if self._operator is None and build_state.exists():
             asyncio.run(cleanup_image_builds(build_state))
         self._discard_orphaned_secrets_before_submit(spec.job_id)
         prior_cleanup = self._discard_inert_evidence(spec.job_id)
@@ -1730,7 +1748,13 @@ class LocalHarborRunner:
         (job_dir / _EXIT_CODE_FILE).unlink(missing_ok=True)
         (job_dir / _CANCEL_REQUESTED_FILE).unlink(missing_ok=True)
         try:
-            agent_env, verifier_env = self._credential_channels(spec, job_dir)
+            if self._operator is None:
+                agent_env, verifier_env = self._credential_channels(spec, job_dir)
+            else:
+                agent_env, verifier_env = (
+                    RoleCredentialChannel(),
+                    RoleCredentialChannel(),
+                )
             secrets_dir = job_dir / _SECRETS_SUBDIR
             agent_channel = self._write_channel(
                 secrets_dir / _AGENT_CHANNEL_FILE, agent_env
@@ -2166,6 +2190,17 @@ class LocalHarborRunner:
         runtime_state, next_look_at = self._watch_surviving_runtime(
             handle.job_id, supervisor_exited=supervisor_exited, nonce=exit_nonce
         )
+        if (
+            self._operator is not None
+            and supervisor_exited
+            and runtime_state is RuntimeState.ACTIVE
+        ):
+            # Without the supervisor, the attached client can outlive the trial.
+            # Keep the launch nonce stable while signal_runtime checks PID identity.
+            path = self.job_dir(handle.job_id) / _RUNTIME_STATE_FILE
+            with contextlib.suppress(OSError, ValueError), _launch_lock(path):
+                if read_runtime_record(path).run_id == exit_nonce:
+                    signal_runtime(path, signal.SIGKILL)
         if runtime_state in (RuntimeState.ACTIVE, RuntimeState.UNKNOWN):
             return persisted.model_copy(
                 update={

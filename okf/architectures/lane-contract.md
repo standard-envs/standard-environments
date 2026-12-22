@@ -4,12 +4,13 @@ title: "Lane Contract: What an Execution Lane Must Do"
 description: "The rule every execution lane follows (the control plane launches and watches, a machine the lane starts runs Harbor and ships its files to GCS), where GCP Batch implements each part, and why the EC2 lane failed it."
 resource: "packages/ge-core/src/ge_core/lanes.py"
 tags: [lanes, execution, architecture]
-timestamp: "2026-10-05T20:28:01Z"
+timestamp: "2026-12-22"
 status: stable
 sources:
   - resource: "packages/ge-core/src/ge_core/lanes.py"
   - resource: "packages/ge-core/tests/test_lanes.py"
   - resource: "packages/ge-core/src/ge_core/ports/runner_state.py"
+  - resource: "packages/ge-core/src/ge_core/gcp_batch/operator_exec.py"
 verified:
   by: "claude/control-plane-host-state"
   at: "2026-10-05T20:28:01Z"
@@ -144,6 +145,15 @@ registration in `build_services` (`packages/ge-core/src/ge_core/adapters/factory
 ## Compute usage metering (2026-10-18)
 
 `LaneSpec.meters_compute` marks every shared VM lane as metered. `test_every_metered_lane_runner_reports_its_launches` fails when a metered lane's runner lacks `RunnerLaunchMetering`; the worker refuses nothing at launch, binding a meter only to a runner that has the port (`compute-usage-metering.md`).
+
+## Hosted team execution
+
+The [hosted team operator](two-vm-gcp-batch.md#hosted-team-operator)
+uses the Batch VM's existing supervisor and phase receipts. A trusted
+runtime must supply a separate operator binding for `team-harness`.
+The Batch CLI leaves it unset. The default local Docker runner refuses a
+typed hosted team descriptor or seat grants. Neither path changes how
+Bespoke teams or sequential roles run.
 
 ## Multi-sandbox team runs (2026-12-07, STA-571)
 
