@@ -513,10 +513,13 @@ selections take precedence over the browser preference; navigation and storage e
 refresh mounted pickers. Canonical group definitions key the private inventory, so cross-tab
 group edits refresh choices without persisting execution evidence. Group saves refresh
 catalog and inventory before publishing their active choice; staging waits for in-flight
-reads and leaves retained evidence recoverable when catalog loading fails. A changed active
+reads. A catalog error shows Retry even when a saved filter or Analyze handoff
+is waiting for its preview. A changed active
 group stages evidence in Task QA after the picker opens; unavailable groups remain pending
 until usable, and implicit-to-explicit default normalization preserves the draft. Opening preserves retained
-drafts, including All and narrower choices. A changed group missing from the cached
+drafts, including All and narrower choices. Without a saved filter the Analyze group
+defines the saved scope, so growth of that group alone raises no new selection warning.
+A changed group missing from the cached
 catalog triggers an inventory read before staging. If current group membership differs
 from the exact draft, the picker labels it retained evidence and offers Update from group;
 Apply retains those displayed sources, including older contexts without an explicit job map.

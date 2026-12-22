@@ -59,7 +59,8 @@ export function GroupPicker({
     queryFn: ({ signal }) => qaEvidenceGroups(benchmarkId, signal, qaRequest),
     refetchOnWindowFocus: false,
   });
-  const [filter, setFilter] = useState<QaEvidenceFilter>(() => draft.evidence_filter ?? { ...emptyFilter, comparison_id: draft.analyze_selection?.group_id ?? "" });
+  const savedFilter = { ...emptyFilter, comparison_id: draft.analyze_selection?.group_id ?? "", ...draft.evidence_filter };
+  const [filter, setFilter] = useState<QaEvidenceFilter>(savedFilter);
   const staging = useRef(false);
   const [digest, setDigest] = useState<string | null>(null);
   /** Keep controls mounted while narrowing one group, without showing another group's facets. */
@@ -90,8 +91,8 @@ export function GroupPicker({
   });
   const query = capacity ? facets : full;
   const preview = query.data?.pages[0];
-  const loading = catalog.isPending || (!catalog.error && groups.isPending) || (Boolean(filter.comparison_id) && !groups.error && query.isPending);
   const error = catalog.error ?? groups.error ?? query.error;
+  const loading = catalog.isPending || groups.isPending || (filter.comparison_id && query.isPending);
   const people = usePersonNames((preview?.data.tasks ?? []).flatMap((row) => (row.task_org ? [row.task_org] : [])));
   const defaultGroup = catalog.data?.groups[0]?.group_id;
   // A benchmark with saved model groups opens on them when the page's grouping is Model groups.
@@ -189,9 +190,6 @@ export function GroupPicker({
       Clear run evidence
     </button>
   );
-  if (loading) return (
-    <>{clear}<p role="status">Loading groups…</p></>
-  );
   if (error) return (
     <>
       {clear}
@@ -201,12 +199,15 @@ export function GroupPicker({
       </p>
     </>
   );
+  if (loading) return (
+    <>{clear}<p role="status">Loading groups…</p></>
+  );
   const data = groups.data!;
   const selection = preview?.data;
   const hasFrozenEvidence = draft.group_ids.length > 0 || draft.job_ids.length > 0 || (draft.trial_ids?.length ?? 0) > 0;
   const retained = Boolean(!query.isPlaceholderData && filter.comparison_id && hasFrozenEvidence && selection && (digest === null || digest !== selection.selection_digest));
   const activeGroup = data.groups.find((group) => group.id === sharedGroup && !group.unavailable);
-  const filterChanged = JSON.stringify({ ...emptyFilter, ...filter }) !== JSON.stringify({ ...emptyFilter, ...draft.evidence_filter });
+  const filterChanged = JSON.stringify(filter) !== JSON.stringify(savedFilter);
   const oversized = Boolean(selection?.oversized && (!retained || filterChanged));
   const group = data.groups.find((group) => group.id === filter.comparison_id);
   const parts = selection?.parts ?? null;

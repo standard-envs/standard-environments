@@ -115,6 +115,38 @@ it("retains frozen evidence until an oversized choice is narrowed", async () => 
   }));
 });
 
+const retainedRun = { ...context, group_ids: ["saved"], selected_jobs: { saved: ["saved-job"] }, trial_ids: ["saved-trial"] };
+const savedScopes = [
+  { name: "saved filter", initial: { ...retainedRun, evidence_filter: { comparison_id: "group", model: "", harness: "", version: "", run_id: "" } } },
+  { name: "Analyze handoff", initial: { ...retainedRun, analyze_selection: { group_id: "group", partition_id: null, revision: "r", candidate_ids: ["row:a"], evidence_digest: "d", analysis_ids: [] } } },
+];
+
+/** A disabled preview must not hide the failed catalog or strand an existing chat. */
+it.each(savedScopes)("retries a failed catalog without clearing the $name", async ({ initial }) => {
+  catalog = vi.fn().mockRejectedValueOnce(new Error("catalog offline")).mockResolvedValue(catalogData);
+  inventory = vi.fn(async () => data);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><Harness initial={initial} /></QueryClientProvider>);
+  await waitFor(() => expect(screen.queryByText("Loading groups…")).not.toBeInTheDocument(), { timeout: 600 });
+  expect(screen.getByRole("alert")).toHaveTextContent("catalog offline");
+  expect(inventory).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+  expect(await screen.findByLabelText("Evidence group")).toHaveValue("group");
+  expect(screen.getByLabelText("Evidence model model-a")).toBeInTheDocument();
+  expect(JSON.parse(screen.getByTestId("selection").textContent!)).toEqual(initial);
+});
+
+/** Growth of the saved group is distinct from choosing a new oversized scope. */
+it.each(savedScopes)("warns only after changing an oversized $name", async ({ initial }) => {
+  inventory = async () => ({ ...data, max_selected_runs: 1 });
+  render(<QueryClientProvider client={new QueryClient()}><Harness initial={initial} /></QueryClientProvider>);
+  await screen.findByRole("option", { name: "Code review (retained evidence)" });
+  expect(screen.queryByText(/Select at most/)).not.toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("Evidence group"), { target: { value: "second" } });
+  expect(await screen.findByRole("alert")).toHaveTextContent("Select at most 1 runs");
+  expect(JSON.parse(screen.getByTestId("selection").textContent!)).toEqual(initial);
+});
+
 /** Retained identity comparison matches the server digest and preserves direct-job drafts. */
 it("compares frozen selection identities using the server digest", async () => {
   const frozen = { ...context, group_ids: ["00000000-0000-4000-8000-000000000002"],
