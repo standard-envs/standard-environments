@@ -124,11 +124,15 @@ def test_the_npm_rows_install_the_release_the_platform_pins():
     pins = tomllib.loads((REPO / "packages/ge-core/src/ge_core/pinned_clis.toml").read_text())
     registry = _review_tool().load_registry()
     packages = {"opencode": "opencode-ai", "pi": "@earendil-works/pi-coding-agent"}
-    versions = {row["name"]: row["version"] for row in pins["cli"] if row.get("run", {}).get("external_only")}
+    rows = {row["name"]: row for row in pins["cli"] if row.get("run", {}).get("external_only")}
 
-    assert set(versions) == set(packages)
-    for name, version in versions.items():
-        assert registry[f"{name}-ci"].install == f"npm install -g {packages[name]}@{version}"
+    assert set(rows) == set(packages)
+    for name, row in rows.items():
+        assert registry[f"{name}-ci"].install == f"npm install -g {packages[name]}@{row['version']}"
+        # Nothing runs the runner row's own arguments, so only this keeps them the pinned ones.
+        argv, at = row["run"]["argv"], row["run"]["argv"].index("{effort_args}")
+        pinned = [name, *argv[:at], *row["run"]["effort"], *argv[at + 1 :]]
+        assert list(registry[f"{name}-ci"].argv) == pinned
 
 
 def test_opencode_sessions_share_no_database_and_print_their_trace():

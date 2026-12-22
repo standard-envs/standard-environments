@@ -293,8 +293,10 @@ api_key_env = "OPENAI_API_KEY"
 traces = [".pi/agent/sessions/**/*.jsonl"]
 harbor_agent = "pi"
 
-# Pi lists no xhigh or max for a custom model unless the map names them, and its own answer
-# limit of 16,384 tokens counts reasoning; 32,000 is what OpenCode sends.
+# Pi offers xhigh and max only when the map names them. `maxTokens` raises Pi's own limit of
+# 16,384, which counts reasoning, to the 32,000 OpenCode sends.
+# Review (2026-12-22), shown invalid: Pi does expand `$OPENAI_API_KEY`; all 135 requests it
+# sent a stub model carried the variable's value as the bearer token.
 [cli.run.gateway_files]
 ".pi/agent/models.json" = '''
 {"providers": {"ge-gateway": {
