@@ -1033,7 +1033,7 @@ it("passes a harness or MCP server archive of any declared size on every bridge"
     await new Response(init?.body).arrayBuffer();
     return new Response("{}", { status: 201 });
   });
-  for (const path of [["harnesses", "versions"], ["mcp-catalog", "servers"]]) {
+  for (const path of [["harnesses", "versions"], ["mcp-catalog", "servers"], ["sandbox-setups"], ["sandbox-setups", "s1", "revisions"]]) {
     // Only the declared length is checked up front, so no body of that size is built here.
     /** Build an upload that declares *bytes* bytes. */
     const make = (bytes: number) => new Request(`https://ge.test/api/ge/${path.join("/")}`, {
@@ -1049,4 +1049,29 @@ it("passes a harness or MCP server archive of any declared size on every bridge"
     ];
     for (const lane of lanes) expect((await lane(4 * 1024 ** 3)).status).toBe(201);
   }
+});
+
+it("forwards sandbox setup uploads past 1 MiB and keeps sibling API-key routes capped", /** Check upload exemptions and non-upload caps on sandbox-setups paths. */ async () => {
+  const fetcher = vi.fn<typeof fetch>().mockImplementation(/** Consume the forwarded request body. */ async (_url, init) => {
+    await new Response(init?.body).arrayBuffer();
+    return new Response("{}", { status: 201 });
+  });
+  /** Send a 2 MiB POST with an API key, with or without a declared length. */
+  const send = (path: string[], length = true) => forwardApiKeyRequest(
+    new Request(`https://ge.test/api/ge/${path.join("/")}`, {
+      method: "POST",
+      headers: {
+        authorization: "Bearer ge-sk-0123456789ab.secret",
+        ...(length ? { "content-length": String(2 * 1024 * 1024) } : {}),
+      },
+      body: new Uint8Array(2 * 1024 * 1024),
+    }),
+    path, configuration, "ge-sk-0123456789ab.secret", fetcher,
+  );
+  for (const path of [["sandbox-setups"], ["sandbox-setups", "s1", "revisions"]]) {
+    expect((await send(path, true)).status).toBe(201);
+    expect((await send(path, false)).status).toBe(201);
+  }
+  expect((await send(["sandbox-setups", "s1"])).status).toBe(413);
+  expect((await send(["sandbox-setups", "s1", "revisions", "1"])).status).toBe(413);
 });

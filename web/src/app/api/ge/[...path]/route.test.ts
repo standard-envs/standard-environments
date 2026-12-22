@@ -186,7 +186,7 @@ it("never forwards a key on the dev bridge", async () => {
   expect(forwardDevHeaderRequest).toHaveBeenCalled();
 });
 
-it.each(["bundles", "skill-overlays", "rounds/r1/analyses", "docs/images"])(
+it.each(["bundles", "skill-overlays", "rounds/r1/analyses", "docs/images", "sandbox-setups", "sandbox-setups/s1/revisions"])(
   "reads the session of an upload the proxy skips from its cookie, not the proxy's headers: %s",
   async (path) => {
     vi.stubEnv("GE_IDENTITY__BACKEND", "oidc");

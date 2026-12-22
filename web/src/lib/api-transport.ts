@@ -402,8 +402,8 @@ export function presentedApiKey(request: Request): string | null {
 }
 
 /** POST uploads streamed through the bridge: bundles, overlays, analyses, live workflow
- *  batches, harness and MCP server archives, and documentation images and videos. */
-const UPLOAD_ROUTES = [/^harnesses\/versions$/, /^mcp-catalog\/servers$/, /^bundles$/, /^docs\/images$/, /^docs\/videos$/, /^skill-overlays$/, /^rounds\/[^/]+\/analyses$/, /^analyses$/, /^workflows\/[^/]+\/batches$/];
+ *  batches, harness, MCP server and sandbox setup archives, and documentation images and videos. */
+const UPLOAD_ROUTES = [/^harnesses\/versions$/, /^mcp-catalog\/servers$/, /^bundles$/, /^docs\/images$/, /^docs\/videos$/, /^skill-overlays$/, /^rounds\/[^/]+\/analyses$/, /^analyses$/, /^workflows\/[^/]+\/batches$/, /^sandbox-setups$/, /^sandbox-setups\/[^/]+\/revisions$/];
 // No replacement upload cap: the old 2-per-identity and 6-total counts had no dated
 // incident (STA-499, 2026-12-12). Harness and MCP pushes have no API slot either (STA-489).
 
@@ -440,7 +440,7 @@ const MAX_LIVE_BATCH_BYTES = 64 * 1024 * 1024;
 function uploadBodyLimit(request: Request, path: string[]): number | undefined {
   const route = path.join("/");
   // The API parses a source archive as it arrives and limits no single archive's compressed size.
-  if (request.method === "POST" && (route === "harnesses/versions" || route === "mcp-catalog/servers")) return Number.POSITIVE_INFINITY;
+  if (request.method === "POST" && (route === "harnesses/versions" || route === "mcp-catalog/servers" || route === "sandbox-setups" || /^sandbox-setups\/[^/]+\/revisions$/.test(route))) return Number.POSITIVE_INFINITY;
   if (request.method === "POST" && route === "docs/images") return MAX_DOC_IMAGE_REQUEST_BYTES;
   if (request.method === "POST" && /^workflows\/[^/]+\/batches$/.test(route)) return MAX_LIVE_BATCH_BYTES;
   // Videos have no size cap (owner's call); the API refuses a body unlike its declared `size`.
