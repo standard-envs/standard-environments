@@ -165,9 +165,6 @@ and trace-to-skill without slowing the single-process API.
      `trace_folder:<workflow_id>` for run start/end on the runs list). Because step ids
      never restart within a workflow session, the stream ignores `LiveRelayReader`'s
      `restarted` flag (including after an empty batch 1).
-   - If load testing (LOAD-1139: 50 sessions at 1 batch/second) measurably degrades
-     `/tasks` or run-page p95 latency, batch uploads move to signed GCS URLs with bucket
-     notifications.
 
 ## Alternatives considered
 
@@ -198,3 +195,6 @@ and trace-to-skill without slowing the single-process API.
 - Subsequent tickets in STA-1104 must keep `plans/contract.md` and this ADR synchronized
   as each piece lands.
 - A compromised workflow key has ordinary SE key privileges until revoked in Settings.
+- The write routes share the API's one event loop. At 50 batches a second they slow page
+  reads, so LOAD-1139's target is not met; the measurements are under "Load" in
+  [trace data](../architectures/trace-data.md).

@@ -54,10 +54,10 @@
   status: pass
   method: "Read the whole note. Checked decisions 1 to 6 and 8 against deps.require_session, deps.upload_slot and _hold_slot, ApiKeyCreate, create_api_key, issue_own_key and key_opens_workflow. Decision 7 (gateway use), the profile-completion paragraph, the web page and the alternatives were read but not checked against code."
   details: "Decision 6 now says live workflow batches take no upload slot; decision 8 says the live write routes accept only a key mapped to their workflow."
-- note: "okf/adrs/adr-0078-live-agent-tracing.md"
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
   by: "claude/sta-1139-live-ingest"
-  at: "2026-12-22T02:06:49.659652Z"
+  at: "2026-12-22T02:59:02.339668Z"
   kind: reread
   status: pass
-  method: "Read the whole note. Checked decision 3, the write-route, placement, metering and reopen statements in decisions 5 and 6 against db/tables/traces.py, services/trace_ingest.py, routers/workflows.py and ge_core/live_relay.py at 9b3864d5e. Decisions 1, 2, 4 and 7, the alternatives and the parts decided for later tickets were read but not checked against code."
-  details: "STA-1139 marked the run and session tables, both write routes, live/ batch storage and metering as implemented, and added its two source files."
+  method: "Read the whole note as ADR-0078, then every line that differs in the renumbered ADR-0079. Checked decision 3 and the write-route, placement, metering and reopen statements in decisions 5 and 6 against db/tables/traces.py, services/trace_ingest.py, routers/workflows.py and ge_core/live_relay.py. Decisions 1, 2, 4 and 7, the alternatives and the parts decided for later tickets were read but not checked against code."
+  details: "STA-1139 marked the run and session tables, both write routes, live/ batch storage and metering as implemented, added its source files, dropped the signed-URL fallback and added the measured load limit."
