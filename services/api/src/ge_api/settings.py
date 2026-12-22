@@ -218,6 +218,10 @@ class ApiSettings(BaseSettings):
         validation_alias="GE_API_GITHUB_APP_WEBHOOK_SECRET",
         exclude=True,
     )
+    #: The Google accounts the refinement service and its jobs call from (ADR-0086);
+    #: with either or `web_origin` empty, `/internal/refinement` answers 404.
+    refinement_service_account: str = ""
+    refinement_job_account: str = ""
     #: The review runners' own GitHub App (`GE_API_REVIEW_RUNNERS_*`); with any of
     #: these five unset, `/github/review-runners` answers 404.
     review_runners_app_id: int | None = None
