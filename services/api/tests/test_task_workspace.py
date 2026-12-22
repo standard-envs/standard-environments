@@ -6,6 +6,10 @@ from pathlib import Path
 
 import pytest
 
+# Load the judge projector's first RewardKit import during collection so the
+# nested workspace test measures projection separately from package startup.
+import rewardkit.agents as _rewardkit_agents  # noqa: F401
+
 from ge_api.services import task_workspace as task_workspace_service
 from ge_api.testing import write_bundle
 
