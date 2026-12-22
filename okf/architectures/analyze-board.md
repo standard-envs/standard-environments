@@ -3636,9 +3636,9 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   card names it with the same count. The ranked groups are the board's complete ones left, whatever
   the lineup. Their shared tasks are those where every one of them has a reward and the measure.
   When the shared tasks are at least half of the tasks the board holds any measure on (one with only
-  failures counts), each ranked group's reward, interval and cost (mean) or time (median) come from
-  them, and the dashed step joins the groups none beats there. Otherwise no group is ranked: each
-  dot comes from the group's own tasks with both figures, and a note under the chart says "No
+  agent failures counts), each ranked group's reward, interval and cost (mean) or time (median) come
+  from them, and the dashed step joins the groups none beats there. Otherwise no group is ranked:
+  each dot comes from the group's own tasks with both figures, and a note under the chart says "No
   frontier: the run groups share a cost on under half of the tasks." ("a waiting time" on the other
   card). Cost per 0.1 reward divides the cost card's own two figures. A dot's hover, and a Cost per
   0.1 reward bar's, give "Shared tasks" or "Own tasks" as "348 of 362". A row's own `reward`, `cost`

@@ -68,3 +68,10 @@
   status: pass
   method: "Read the compared-set bullet's sentence on the frontier cards and the first 14 lines of the frontier bullet against _frontier_points and _on_frontier in analyze_stats.py and the two cards' (i) texts in board-model.ts. The rest of the note was not read."
   details: "STA-1223: both sentences tie the shared tasks to the ranking, since a hollow dot, or any dot when too few tasks are shared, uses its own."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1223-shared-task-frontier"
+  at: "2026-12-22T07:52:54.526051Z"
+  kind: reread
+  status: pass
+  method: "Read the frontier bullet's sentence on the board's tasks against the counted trials in analyze_queries.RAW and board_tasks in analyze_stats.frontier_rows. The rest of the note was not read."
+  details: "STA-1223: a task counts towards the board with agent failures only, since grading and platform failures (STA-1222) leave it no cell."
