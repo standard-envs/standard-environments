@@ -7,7 +7,7 @@ import {
 } from "./board-charts";
 import type { Built, Fit, View } from "./chart-primitives";
 import { CoverBars, PassBars, ReferenceJudgeBars, TaskBars } from "./board-bars";
-import { bad, coversHalf, failedBy, fewN, fmt, INFO, isFullRounds, meta, pIs, say, setName, type Model } from "./board-model";
+import { bad, coversHalf, failedBy, fewN, fmt, INFO, isFullRounds, isMatched, meta, pIs, say, setName, type Model } from "./board-model";
 import { JudgesCompared, TaskTable, ToolTable, WeakTasks } from "./board-tables";
 import { TD, TH } from "./board-ui";
 import { cellCovers } from "./board-sector-charts";
@@ -162,7 +162,7 @@ export const CARDS: Card[] = [
   { sector: "outcome", id: "q-irt", scope: true, info: "ability", title: "Rasch ability",
     build: (v, c) => ranked(v, scopeIds(v, c.scope).flatMap((id) => {
       const a = v.m.d.stats.irt_ability[id];
-      return a && a.ability !== null && a.se !== null ? [{ config: id, value: a.ability, low: a.ability - 1.96 * a.se, high: a.ability + 1.96 * a.se, note: fewN(a.tasks).trim() || undefined }] : [];
+      return a && a.ability !== null ? [{ config: id, value: a.ability, low: a.se === null ? null : a.ability - 1.96 * a.se, high: a.se === null ? null : a.ability + 1.96 * a.se, note: fewN(a.tasks).trim() || undefined }] : [];
     }), "ability", { ci: true, unit: "plain", dir: "higher", label: "Ability θ" }) },
 
   { sector: "outcome", id: "q-agent-metrics", scope: true, showSingleMetric: true, info: "agent_quality_metrics", title: "Agent precision, recall and F1",
@@ -192,7 +192,7 @@ export const CARDS: Card[] = [
   { sector: "significance", id: "s-omnibus", wide: true, info: "omnibus", title: "Is any run group different?",
     detail: (v) => overSet(v) || undefined, table: (v) => <Omnibus v={v} /> },
   { sector: "significance", id: "s-gap", wide: true, scope: true, widens: true, info: "gap", title: "Gap on shared tasks",
-    detail: (v) => (one(v) ? `${v.m.label[v.lineup[0]]} minus each run group. Whisker: 95% paired t interval. Grey band: smallest detectable gap at 80% power. Filled dot: Holm p < 0.05.`
+    detail: (v) => (one(v) ? `${v.m.label[v.lineup[0]]} minus each run group. ${isMatched(v.m) ? "Whisker: paired t interval. Grey band: smallest detectable gap at 80% power." : "Whisker: 95% paired t interval. Grey band: smallest detectable gap at 80% power."} Filled dot: Holm p < 0.05.`
       : "Row minus column on shared tasks, with Holm-adjusted p (* marks a raw p for a pair outside the compared set)."),
     build: (v) => headToHead(v) },
   { sector: "significance", id: "s-ranks", wide: true, info: "ranks", title: "Rank intervals and tiers",

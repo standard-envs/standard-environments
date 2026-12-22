@@ -107,6 +107,8 @@ export const boardSchema = z.object({
   compared: z.object({ configs: z.array(z.string()), tasks: z.number() }).optional(),
   // Present on boards built under complete-rounds-only Analyze eligibility (STA-867).
   full_rounds: z.boolean().optional(),
+  // Present on boards whose gap intervals match the Holm p and whose Rasch errors are against the group average (STA-1231).
+  matched_intervals: z.boolean().optional(),
   configs: z.array(z.object({ config: z.string(), key: z.string(), value: num, mean: num, sd: num, ci_low: num, ci_high: num, attempts: num, ...spread })),
   pairs: z.array(z.object({ key: z.string(), a: z.string(), b: z.string(), delta: num, a_wins: z.number(), b_wins: z.number(), ties: z.number() })),
   outcomes: z.array(z.object({ config: z.string(), outcome_class: z.string(), no_answer: z.boolean(), refusal: z.boolean().optional().default(false), fclass: z.string().nullable(), trials: z.number() })),

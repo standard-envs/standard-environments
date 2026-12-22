@@ -1162,6 +1162,56 @@ it("marks a Rasch ability placed on under five tasks with its count on its row",
   expect(irtOpt).not.toContain("(n = 254)");
 });
 
+/** The x values a card's whisker series draws for each row, null where it draws nothing. */
+function whiskerRows(opt: Option, at: number) {
+  const series = (opt.series as { data: unknown[][]; renderItem: (p: unknown, api: unknown) => unknown }[])[at];
+  return series.data.map((d, dataIndex) => (series.renderItem({ dataIndex }, {
+    // ECharts reads a missing value as NaN and places it on the axis all the same.
+    value: (i: number) => d[i] ?? NaN, coord: ([x, y]: number[]) => [x, y], size: () => [1, 1] }) ? d.slice(0, 2) : null));
+}
+
+it("draws a one-group board's Rasch ability with no bar, since it has no average to differ from", () => {
+  const card = CARDS.find((c) => c.id === "q-irt")!, choice = { scope: "all" as const, metric: "", tau: "0.5" };
+  const one = card.build!(patched({ matched_intervals: true, stats: { ...stored.stats, irt_ability: { c0: { ability: 0.43, se: null, tasks: 11 } } } }), choice, null);
+  expect((one.opt.series as { data: { value: number[] }[] }[])[1].data.map((d) => d.value[0])).toEqual([0.43]);
+  expect(whiskerRows(one.opt, 0)).toEqual([null]);
+  const two = card.build!(patched({ stats: { ...stored.stats, irt_ability: { c0: { ability: 1, se: 0.5, tasks: 11 } } } }), choice, null);
+  expect(whiskerRows(two.opt, 0)).toEqual([[1 - 0.98, 1 + 0.98]]);
+});
+
+it("calls only a Holm family pair's interval adjusted, and draws none for equal differences", () => {
+  const [first] = stored.stats.pairs;
+  const pair = { ...first, a: "c0", b: "c1", n: 5, delta: 0.3, ci_low: 0.1, ci_high: 0.5, p_t: 0.01, p_holm: 0.03 };
+  /** The forest's whisker and tooltip for one pair of c0 over c1. */
+  const forest = (p: object, matched = true) => {
+    const { opt } = headToHead({ ...patched({ matched_intervals: matched, stats: { ...stored.stats, pairs: [{ ...pair, ...p }] } }), lineup: ["c0"] });
+    return [whiskerRows(opt, 1)[0], (opt.tooltip as { formatter: (p: unknown) => string }).formatter({ dataIndex: 0 })] as const;
+  };
+  const [drawn, family] = forest({});
+  expect(drawn).toEqual([0.1, 0.5]);
+  expect(family).toContain("Adjusted paired t interval");
+  expect(forest({ p_holm: undefined })[1]).toContain("95% paired t interval");
+  expect(forest({}, false)[1]).toContain("95% paired t interval");
+  const [none, equal] = forest({ ci_low: null, ci_high: null, mde: null, p_t: null, p_holm: 0.0625 });
+  expect(none).toBeNull();
+  // The sign test judged it, so no t interval is named as its own, adjusted or not.
+  expect(equal).toMatch(/>Paired t interval<.*none/);
+  expect(equal).not.toMatch(/Adjusted paired t|95% paired t/);
+});
+
+it("says how the two intervals are drawn, and keeps the old wording until a board is rebuilt", () => {
+  const old = patched({}), rebuilt = patched({ matched_intervals: true });
+  const detail = CARDS.find((c) => c.id === "s-gap")!.detail!;
+  expect(whatWhy(rebuilt.m, "ability").what).toMatch(/distance from the average/);
+  expect(whatWhy(rebuilt.m, "gap").what).toMatch(/exact sign test when every difference is equal.*widened for the number of comparisons/);
+  expect(detail({ ...rebuilt, lineup: ["c0"] }, "", "0.5")).not.toMatch(/95%/);
+  // The caption names the marks; how they are widened is the (i)'s to say.
+  expect(detail({ ...rebuilt, lineup: ["c0"] }, "", "0.5")).not.toMatch(/widened/);
+  expect(whatWhy(old.m, "ability").what).not.toMatch(/average of all/);
+  expect(whatWhy(old.m, "gap").what).toMatch(/95% paired t interval/);
+  expect(detail({ ...old, lineup: ["c0"] }, "", "0.5")).toMatch(/95% paired t interval/);
+});
+
 it("splits a trial's wall time into setup and agent work and puts grading after it as its own span", () => {
   const timed = ["setup_seconds", "agent_setup_seconds", "agent_execution_seconds", "verifier_seconds", "wall_seconds"].flatMap((key) =>
     // RandomBench's shape (2026-11-03): about ten minutes of agent work, then 75 s of grading.

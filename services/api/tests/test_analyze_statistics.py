@@ -15,6 +15,7 @@ from ge_api.services.analyze_statistics import (
     group_statistics,
     holm,
     judge_agreement,
+    pair,
     rasch,
 )
 from ge_api.services.analyze_stats import _judge_values
@@ -73,13 +74,23 @@ def test_saturated_task_is_flagged_and_fit_is_deterministic():
     assert set(first["irt_ability"]) == set(REWARDS)
 
 
-def test_rasch_standard_errors_count_the_coupling_between_ability_and_difficulty():
+def test_rasch_difficulty_errors_count_the_coupling_between_ability_and_difficulty():
     """One 0.5 cell at ridge 0.05: the inverse penalised Hessian gives 3.30, where the
-    diagonal alone would give 1.83."""
+    diagonal alone would give 1.83; one group has no average to differ from."""
     ability, difficulty = rasch({("c0", "t0"): 0.5}, ["c0"], ["t0"])
     expected = math.sqrt(0.3 / (0.3**2 - 0.25**2))
-    assert ability["c0"]["se"] == pytest.approx(expected, rel=1e-6)
     assert difficulty["t0"]["se"] == pytest.approx(expected, rel=1e-6)
+    assert ability["c0"]["ability"] == pytest.approx(0, abs=1e-6)
+    assert ability["c0"]["se"] is None
+
+
+def test_a_rasch_error_is_a_groups_error_against_the_group_average():
+    """Two groups scoring 0.5 on one task: the task's own error moves both alike, so
+    each group's distance from their average has variance 1 / (2 * (0.05 + 0.25))."""
+    cells = {("c0", "t0"): 0.5, ("c1", "t0"): 0.5}
+    ability, _ = rasch(cells, ["c0", "c1"], ["t0"])
+    for group in ("c0", "c1"):
+        assert ability[group]["se"] == pytest.approx(math.sqrt(1 / 0.6), rel=1e-6)
 
 
 def test_repeated_attempts_add_pass_at_k_and_the_bootstrap():
@@ -359,19 +370,65 @@ def test_only_paired_values_reach_the_judge_statistics():
     assert {v.config for v in values} == {"m-a|codex|high"}
 
 
-def test_paired_gap_uses_student_t_for_its_interval_and_detectable_gap():
-    """The gap's interval and smallest detectable gap use t at n - 1 degrees of
-    freedom; no detectable yes/no or percentile bootstrap interval is stored."""
-    stats = group_statistics(_values(), list(REWARDS), list(REWARDS))
-    pair = next(p for p in stats["pairs"] if (p["a"], p["b"]) == ("c0", "c1"))
-    d = [a - b for a, b in zip(REWARDS["c0"], REWARDS["c1"], strict=True)]
+#: Eight tasks whose Holm family of six has one significant pair (c0 over c3), two
+#: capped at p = 1, and c2 over c3, held back only by an earlier pair's adjusted p.
+STEPPED = {
+    "c0": [0.45, 0.54, 0.52, 0.66, 0.58, 0.53, 0.68, 0.55],
+    "c1": [0.35, 0.70, 0.61, 0.48, 0.59, 0.69, 0.32, 0.50],
+    "c2": [0.66, 0.35, 0.42, 0.33, 0.63, 0.43, 0.54, 0.48],
+    "c3": [0.32, 0.24, 0.39, 0.16, 0.34, 0.41, 0.33, 0.45],
+}
+
+
+def _stepped():
+    """The statistics of `STEPPED`, its pairs by group names, and its task means."""
+    tasks = [f"t{i}" for i in range(8)]
+    means = {c: dict(zip(tasks, v, strict=True)) for c, v in STEPPED.items()}
+    values = [
+        TrialValue(c, t, "reward", v, f"{c}-{t}")
+        for c, by_task in means.items()
+        for t, v in by_task.items()
+    ]
+    out = group_statistics(values, list(STEPPED), list(STEPPED))
+    return out, {(p["a"], p["b"]): p for p in out["pairs"]}, means
+
+
+def test_a_gap_interval_and_its_detectable_gap_agree_with_the_holm_verdict():
+    """An interval excludes zero exactly when Holm p < 0.05, and no gap past its
+    detectable gap is called not significant; the p values and tiers do not move."""
+    out, rows, means = _stepped()
+    assert len(rows) == 12
+    for row in rows.values():
+        holds = row["p_holm"] < 0.05
+        assert (row["ci_low"] > 0 or row["ci_high"] < 0) == holds
+        assert holds or abs(row["delta"]) <= row["mde"]
+    plain = pair("c0", "c3", means)
+    held = pair("c2", "c3", means)
+    # Both plain intervals exclude zero, and c2 over c3 would pass at its own rank.
+    assert plain["ci_low"] > 0 and held["ci_low"] > 0
+    adjusted = [rows[k]["p_holm"] for k in (("c0", "c3"), ("c1", "c3"), ("c2", "c3"))]
+    assert adjusted == pytest.approx([0.0140, 0.0525, 0.0525], abs=5e-5)
+    assert held["p_t"] * 4 < 0.05 < rows["c2", "c3"]["p_holm"]
+    assert rows["c0", "c1"]["p_holm"] == rows["c1", "c2"]["p_holm"] == 1.0
+    assert out["tiers"] == {"c0": 1, "c1": 1, "c2": 1, "c3": 2}
+
+
+def test_paired_gap_uses_student_t_at_the_level_holm_leaves_it():
+    """The interval and the detectable gap take t at n - 1 degrees of freedom and at
+    5% over the multiplier that made the pair's p its Holm p."""
+    _, rows, means = _stepped()
+    row, plain = rows["c0", "c3"], pair("c0", "c3", means)
+    d = [a - b for a, b in zip(STEPPED["c0"], STEPPED["c3"], strict=True)]
     n, se = len(d), statistics.stdev(d) / math.sqrt(len(d))
-    half = scipy_stats.t.ppf(0.975, n - 1) * se
-    assert pair["ci_low"] == pytest.approx(statistics.mean(d) - half)
-    assert pair["ci_high"] == pytest.approx(statistics.mean(d) + half)
-    mde = (scipy_stats.t.ppf(0.975, n - 1) + scipy_stats.t.ppf(0.8, n - 1)) * se
-    assert pair["mde"] == pytest.approx(mde)
-    assert not {"detectable", "boot_low", "boot_high"} & set(pair)
+    t = scipy_stats.t.ppf(1 - 0.025 / 6, n - 1)
+    assert row["ci_low"] == pytest.approx(statistics.mean(d) - t * se)
+    assert row["ci_high"] == pytest.approx(statistics.mean(d) + t * se)
+    assert row["mde"] == pytest.approx((t + scipy_stats.t.ppf(0.8, n - 1)) * se)
+    assert not {"detectable", "boot_low", "boot_high"} & set(row)
+    # A pair tested alone, as the run comparison verdicts test it, keeps its 95%.
+    t = scipy_stats.t.ppf(0.975, n - 1)
+    assert plain["ci_low"] == pytest.approx(statistics.mean(d) - t * se)
+    assert plain["mde"] == pytest.approx((t + scipy_stats.t.ppf(0.8, n - 1)) * se)
 
 
 def test_a_task_every_configuration_scored_alike_stores_no_discrimination_quietly():
@@ -403,6 +460,10 @@ def test_a_compared_pair_is_tested_on_the_tasks_the_whole_compared_set_shares():
     assert stats["omnibus"]["tasks"] == 4
     assert rows[("c0", "c1")]["n"] == 4 and "p_holm" in rows[("c0", "c1")]
     assert rows[("c0", "c3")]["n"] == 5 and "p_holm" not in rows[("c0", "c3")]
+    # Outside the family no p is adjusted, so the pair keeps its plain 95% interval.
+    d = [a - b for a, b in zip(REWARDS["c0"], REWARDS["c3"], strict=True)]
+    half = scipy_stats.t.ppf(0.975, 4) * statistics.stdev(d) / math.sqrt(5)
+    assert rows[("c0", "c3")]["ci_low"] == pytest.approx(statistics.mean(d) - half)
 
 
 #: Production writes `TrialValue(config key, "org/name", key, value, trial uuid)`
@@ -456,6 +517,8 @@ def test_a_pair_of_equal_differences_stores_no_t_p_and_joins_holm_by_its_sign_te
     flat = next(p for p in out["pairs"] if (p["a"], p["b"]) == (GROUPS[0], GROUPS[1]))
     assert flat["p_t"] is None and flat["n"] == 6
     assert flat["p_sign"] == pytest.approx(2 / 2**6) and flat["p_holm"] is not None
+    # Its zero-width t interval would exclude zero whatever the sign test says.
+    assert flat["ci_low"] is flat["ci_high"] is flat["mde"] is None
     assert out["omnibus"]["holm_family"] == 3
     same = group_statistics(
         [
@@ -467,6 +530,26 @@ def test_a_pair_of_equal_differences_stores_no_t_p_and_joins_holm_by_its_sign_te
         GROUPS[:3],
     )
     assert next(p for p in same["pairs"])["p_t"] == 1.0
+
+
+def test_equal_differences_outside_the_compared_set_store_no_interval_either():
+    """c4 skipped a task, so its pairs have no Holm p. It trails c0 by the same 0.2 on
+    every task they share: no interval. Its other pairs keep their 95% interval."""
+    tasks = [f"t{i}" for i in range(8)]
+    scores = {**STEPPED, "c4": [v - 0.2 for v in STEPPED["c0"][:7]]}
+    means = {c: dict(zip(tasks, v, strict=False)) for c, v in scores.items()}
+    values = [
+        TrialValue(c, t, "reward", v, f"{c}-{t}")
+        for c, by_task in means.items()
+        for t, v in by_task.items()
+    ]
+    out = group_statistics(values, list(scores), list(STEPPED))
+    rows = {(p["a"], p["b"]): p for p in out["pairs"]}
+    for flat in (rows["c0", "c4"], rows["c4", "c0"]):
+        assert flat["p_t"] is None and "p_holm" not in flat
+        assert flat["ci_low"] is flat["ci_high"] is flat["mde"] is None
+    for other in ("c1", "c2", "c3"):
+        assert rows[other, "c4"] == pair(other, "c4", means)
 
 
 def test_a_group_behind_the_leader_by_a_constant_gap_is_its_own_tier():
