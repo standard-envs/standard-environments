@@ -307,6 +307,11 @@ Setup checks the pnpm version in the parser package, the same directory its inst
 forms; a clean result is not proof that a file has no polling.
 
 
+## Hosted pair handoff
+
+After the public verification gate passes, `.githooks/pre-push` checks whether `$repo_root/.hosted/.git` and `scripts/test_hosted_pair.py` exist; when `.hosted/` is absent, standalone public pushes behave as before. When `.hosted/` is present, the hook runs `scripts/test_hosted_pair.py --side public --paths-file "$test_paths_file"` with `SE_CORE_DIR` and `SE_HOSTED_DIR`: if any changed public path matches `HOSTED_COUPLED_PREFIXES`, the runner executes the private checkout's full `ruff check .`, `mypy` (with core `MYPYPATH`) and `pytest` against the public checkout; otherwise it prints one skip line and exits 0. The private repository's pre-push hook invokes the same script with `--side private` (the default), snapshotting non-HEAD or dirty pushes before running the same checks, matching CLAUDE.md Git rule 17.
+
+
 ## Codex review and verification
 
 The main session uses Astra, does the work itself and starts no agents unless the

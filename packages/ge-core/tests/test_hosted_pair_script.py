@@ -282,3 +282,13 @@ def test_public_pre_push_hook_hands_off_to_pair_runner_when_hosted_exists() -> N
     assert "test_hosted_pair.py" in hook_text
     assert ".hosted" in hook_text
     assert "--side public" in hook_text
+
+
+def test_claude_md_git_rule_17_describes_public_hook_handoff_without_ticket_name() -> (
+    None
+):
+    """CLAUDE.md Git rule 17 names scripts/test_hosted_pair.py with no ticket label."""
+    claude_md = (REPO_ROOT / "CLAUDE.md").read_text(encoding="utf-8")
+    rule_line = next(line for line in claude_md.splitlines() if line.startswith("17. "))
+    assert "scripts/test_hosted_pair.py" in rule_line
+    assert "RS-07" not in rule_line

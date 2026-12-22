@@ -1,0 +1,56 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "agent9/separation/07-combined-candidate"
+  at: "2026-12-22T17:59:09.590008Z"
+  kind: reread
+  status: pass
+  method: "Read updated lines 120-126 against scripts/build_hosted_image.py and images/control-plane/Dockerfile; 9 paired tests in test_build_hosted_image_paired.py and real U+H staging check pass; rest of runbook not re-read."
+  details: "Documented paired --hosted-dir/--hosted-sha/--hosted-profile builds, thin hosted __main__ launchers, GE_HOSTED_PROFILE + .pth + import check, alembic_head provenance, and runtime/plugin-run public-only isolation."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "agent9/separation/07-combined-candidate"
+  at: "2026-12-22T17:59:12.335905Z"
+  kind: reread
+  status: pass
+  method: "Read updated lines 309-315 against .githooks/pre-push, scripts/test_hosted_pair.py and CLAUDE.md Git rule 17; 4 tests in test_hosted_pair_script.py pass; rest of runbook not re-read."
+  details: "Documented the .githooks/pre-push handoff to scripts/test_hosted_pair.py when .hosted/.git is present and a hosted-coupled path changed."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "agent9/separation/07-combined-candidate"
+  at: "2026-12-22T17:59:15.069162Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched lines 13-27 for .githooks/pre-push; Pants pilot conclusions are unaffected by the optional .hosted handoff."
+  details: "Attestation only: Pants pilot findings unchanged."
+- note: "okf/adrs/adr-0033-hand-written-llms-txt.md"
+  by: "agent9/separation/07-combined-candidate"
+  at: "2026-12-22T17:59:17.775520Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched lines 12-51 for CLAUDE.md; only In-app docs rule 1 is referenced, unchanged by Git rule 17 wording update."
+  details: "Attestation only: CLAUDE.md In-app docs rule 1 unchanged."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "agent9/separation/07-combined-candidate"
+  at: "2026-12-22T17:59:20.440902Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched lines 12-70 for CLAUDE.md references; covers review/storage/production/dependency rules, unchanged by Git rule 17 wording update."
+  details: "Attestation only: CLAUDE.md Git rule 17 wording update does not change agent-and-review guidance."
+- note: "okf/adrs/adr-0012-user-model-lists-on-main-vm.md"
+  by: "agent9/separation/07-combined-candidate"
+  at: "2026-12-22T17:59:23.186063Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched lines 22-30 for build_hosted_image and control-plane Dockerfile; baked CLI layer and per-call homes are unchanged by optional GE_HOSTED_PROFILE layer after COPY app."
+  details: "Attestation only: baked CLI layer and model listing behavior unchanged."
+- note: "okf/architectures/harbor-fork-chain.md"
+  by: "agent9/separation/07-combined-candidate"
+  at: "2026-12-22T17:59:25.941116Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched lines 18-205 for build_hosted_image, control-plane and runtime; Harbor pin, _stage_runtime and runner-contract.json staging are unchanged and runtime stays public-only."
+  details: "Attestation only: Harbor pin and runtime image staging unchanged."
+- note: "okf/runbooks/nightly-database-dumps.md"
+  by: "agent9/separation/07-combined-candidate"
+  at: "2026-12-22T17:59:28.670781Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched lines 30-150 for build_hosted_image; nightly dump workflow and restore steps do not touch paired candidate image flags."
+  details: "Attestation only: nightly database dump procedures unchanged."
