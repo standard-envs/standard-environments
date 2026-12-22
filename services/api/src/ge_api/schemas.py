@@ -3594,6 +3594,38 @@ class TrialLatestVersionRerunRead(BaseModel):
     version: int
 
 
+class TrialTeamMemberRead(ORMModel):
+    """One team seat's lifecycle, assignment evidence, usage, and trace ref."""
+
+    seat_name: str
+    role: str | None = None
+    planned_cli: str | None = None
+    planned_model: str | None = None
+    planned_reasoning: str | None = None
+    observed_cli: str | None = None
+    observed_model: str | None = None
+    observed_version: str | None = None
+    lifecycle_status: Literal[
+        "completed",
+        "unassigned",
+        "startup_failed",
+        "errored",
+        "timed_out",
+        "unknown",
+    ]
+    assigned: bool | None = None
+    assignment_count: int | None = None
+    startup_error: str | None = None
+    trajectory_path: str | None = None
+    n_steps: int | None = None
+    n_input_tokens: int | None = None
+    n_cache_tokens: int | None = None
+    n_output_tokens: int | None = None
+    cost_usd: float | None = None
+    unpriced_requests: int | None = None
+    trace_digest: str | None = None
+
+
 class TrialDetail(TrialRead):
     """A trial with its rewards and, for the submitter, the Harbor document.
 
@@ -3620,6 +3652,14 @@ class TrialDetail(TrialRead):
     #: The one newer task a no-agent-output trial's page may rerun, when offered.
     latest_version_rerun: TrialLatestVersionRerunRead | None = None
     criterion_results: list[TrialCriterionResultRead] = Field(default_factory=list)
+    #: Grader rubric task digest when recorded at grading ingest.
+    grader_task_digest: str | None = None
+    #: Explicit rubric revision identifier captured at grading ingest.
+    rubric_revision: str | None = None
+    #: Verifier completeness at ingest (complete, incomplete, withheld, errored).
+    grade_status: Literal["complete", "incomplete", "withheld", "errored"] | None = None
+    #: Per-seat lifecycle, assignment evidence, usage, and trace refs for team trials.
+    team_members: list[TrialTeamMemberRead] = Field(default_factory=list)
     harbor_payload: dict = Field(default_factory=dict)
     #: Standalone trial detail only. Null means the viewer cannot open the task.
     navigation_task_id: UUID | None | MISSING = MISSING  # type: ignore[valid-type]

@@ -108,7 +108,7 @@ def outcome_class(
     return sa.case(
         (failed_attempt(trial), "failed"),
         (void_trial(trial, errored=errored), "void"),
-        (scored, "scored"),
+        (sa.and_(scored, trial.grade_status.is_distinct_from("withheld")), "scored"),
         else_="unscored",
     )
 
@@ -177,7 +177,8 @@ def timeout_grade_evidence(authority: object) -> bool:
 
 
 def complete_grade(trial: type[Trial] = Trial) -> sa.ColumnElement[bool]:
-    """A trial whose primary `reward` scored and none of whose dimensions errored."""
+    """A trial whose primary `reward` scored, no dimension errored, and grade is not
+    withheld or incomplete."""
     primary_score = (
         sa.exists()
         .where(
@@ -195,7 +196,12 @@ def complete_grade(trial: type[Trial] = Trial) -> sa.ColumnElement[bool]:
         )
         .correlate(trial)
     )
-    return sa.and_(primary_score, ~errored_grade)
+    not_withheld_or_incomplete = sa.and_(
+        trial.grade_status.is_distinct_from("withheld"),
+        trial.grade_status.is_distinct_from("incomplete"),
+        trial.grade_status.is_distinct_from("errored"),
+    )
+    return sa.and_(primary_score, ~errored_grade, not_withheld_or_incomplete)
 
 
 #: Output a trial's or step's agent reported; one unmeasured step leaves the total NULL.

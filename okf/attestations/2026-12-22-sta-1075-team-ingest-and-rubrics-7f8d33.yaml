@@ -1,0 +1,91 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "antigravity/sta-1075-team-ingest-and-rubrics"
+  at: "2026-12-22T05:45:56.322208Z"
+  kind: reread
+  status: pass
+  method: "Read added Hosted team-harness section (lines 2930-2995) against team_evidence.py, results.py, retained_agent_metadata.py, retained_job_metrics.py, trial_policy.py, score_projection.py, evaluation_config.py, trial_projection.py, and schemas.py; earlier sections of run-outcome-classification.md were not re-read."
+  details: "Documented hosted team-harness per-seat evidence ingest, withheld grades (reward_valid=False), rubric_revision/grader_task_digest, TrialDetail projection, and 12-key team evaluation_config."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "antigravity/sta-1075-team-ingest-and-rubrics"
+  at: "2026-12-22T05:45:59.163252Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 10 notes with rg for TrialTeamMember, grade_status, rubric_revision, grader_task_digest, reward_valid, team_members, and TrialDetail; none of these notes were read in full."
+  details: "Dependency-only: schemas.py added optional TrialDetail fields (team_members, rubric_revision, grader_task_digest, grade_status) and score_projection.py propagated Trial.grade_status for withheld/incomplete grades; these notes were not modified."
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "antigravity/sta-1075-team-ingest-and-rubrics"
+  at: "2026-12-22T05:45:59.163252Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 10 notes with rg for TrialTeamMember, grade_status, rubric_revision, grader_task_digest, reward_valid, team_members, and TrialDetail; none of these notes were read in full."
+  details: "Dependency-only: schemas.py added optional TrialDetail fields (team_members, rubric_revision, grader_task_digest, grade_status) and score_projection.py propagated Trial.grade_status for withheld/incomplete grades; these notes were not modified."
+- note: "okf/architectures/run-submission.md"
+  by: "antigravity/sta-1075-team-ingest-and-rubrics"
+  at: "2026-12-22T05:45:59.163252Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 10 notes with rg for TrialTeamMember, grade_status, rubric_revision, grader_task_digest, reward_valid, team_members, and TrialDetail; none of these notes were read in full."
+  details: "Dependency-only: schemas.py added optional TrialDetail fields (team_members, rubric_revision, grader_task_digest, grade_status) and score_projection.py propagated Trial.grade_status for withheld/incomplete grades; these notes were not modified."
+- note: "okf/architectures/task-qa.md"
+  by: "antigravity/sta-1075-team-ingest-and-rubrics"
+  at: "2026-12-22T05:45:59.163252Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 10 notes with rg for TrialTeamMember, grade_status, rubric_revision, grader_task_digest, reward_valid, team_members, and TrialDetail; none of these notes were read in full."
+  details: "Dependency-only: schemas.py added optional TrialDetail fields (team_members, rubric_revision, grader_task_digest, grade_status) and score_projection.py propagated Trial.grade_status for withheld/incomplete grades; these notes were not modified."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "antigravity/sta-1075-team-ingest-and-rubrics"
+  at: "2026-12-22T05:45:59.163252Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 10 notes with rg for TrialTeamMember, grade_status, rubric_revision, grader_task_digest, reward_valid, team_members, and TrialDetail; none of these notes were read in full."
+  details: "Dependency-only: schemas.py added optional TrialDetail fields (team_members, rubric_revision, grader_task_digest, grade_status) and score_projection.py propagated Trial.grade_status for withheld/incomplete grades; these notes were not modified."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "antigravity/sta-1075-team-ingest-and-rubrics"
+  at: "2026-12-22T05:45:59.163252Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 10 notes with rg for TrialTeamMember, grade_status, rubric_revision, grader_task_digest, reward_valid, team_members, and TrialDetail; none of these notes were read in full."
+  details: "Dependency-only: schemas.py added optional TrialDetail fields (team_members, rubric_revision, grader_task_digest, grade_status) and score_projection.py propagated Trial.grade_status for withheld/incomplete grades; these notes were not modified."
+- note: "okf/adrs/adr-0034-analytics-label-sources.md"
+  by: "antigravity/sta-1075-team-ingest-and-rubrics"
+  at: "2026-12-22T05:45:59.163252Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 10 notes with rg for TrialTeamMember, grade_status, rubric_revision, grader_task_digest, reward_valid, team_members, and TrialDetail; none of these notes were read in full."
+  details: "Dependency-only: schemas.py added optional TrialDetail fields (team_members, rubric_revision, grader_task_digest, grade_status) and score_projection.py propagated Trial.grade_status for withheld/incomplete grades; these notes were not modified."
+- note: "okf/adrs/adr-0035-gateway-ttft-read-time-attribution.md"
+  by: "antigravity/sta-1075-team-ingest-and-rubrics"
+  at: "2026-12-22T05:45:59.163252Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 10 notes with rg for TrialTeamMember, grade_status, rubric_revision, grader_task_digest, reward_valid, team_members, and TrialDetail; none of these notes were read in full."
+  details: "Dependency-only: schemas.py added optional TrialDetail fields (team_members, rubric_revision, grader_task_digest, grade_status) and score_projection.py propagated Trial.grade_status for withheld/incomplete grades; these notes were not modified."
+- note: "okf/adrs/adr-0053-stored-dataset-rounds-withdrawal.md"
+  by: "antigravity/sta-1075-team-ingest-and-rubrics"
+  at: "2026-12-22T05:45:59.163252Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 10 notes with rg for TrialTeamMember, grade_status, rubric_revision, grader_task_digest, reward_valid, team_members, and TrialDetail; none of these notes were read in full."
+  details: "Dependency-only: schemas.py added optional TrialDetail fields (team_members, rubric_revision, grader_task_digest, grade_status) and score_projection.py propagated Trial.grade_status for withheld/incomplete grades; these notes were not modified."
+- note: "okf/architectures/analyze-board.md"
+  by: "antigravity/sta-1075-team-ingest-and-rubrics"
+  at: "2026-12-22T05:45:59.163252Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 10 notes with rg for TrialTeamMember, grade_status, rubric_revision, grader_task_digest, reward_valid, team_members, and TrialDetail; none of these notes were read in full."
+  details: "Dependency-only: schemas.py added optional TrialDetail fields (team_members, rubric_revision, grader_task_digest, grade_status) and score_projection.py propagated Trial.grade_status for withheld/incomplete grades; these notes were not modified."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "antigravity/sta-1075-team-ingest-and-rubrics"
+  at: "2026-12-22T05:53:04.948863Z"
+  kind: reread
+  status: pass
+  method: "Read Hosted team-harness section (lines 2930-2995) against evaluation_config.py, team_evidence.py, results.py, retained_agent_metadata.py, retained_job_metrics.py, trial_policy.py, score_projection.py, trial_projection.py, and schemas.py; earlier sections were not re-read."
+  details: "Updated team evaluation_config paragraph to reflect shared _safe_options/_safe_environment and _normalize_team_seats."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "antigravity/sta-1075-team-ingest-and-rubrics"
+  at: "2026-12-22T05:58:38.568566Z"
+  kind: reread
+  status: pass
+  method: "Read Hosted team-harness section (lines 2930-2975) against team_evidence.py, results.py, retained_agent_metadata.py, retained_job_metrics.py, trial_policy.py, score_projection.py, evaluation_config.py, trial_projection.py, and schemas.py; earlier sections were not re-read."
+  details: "Tightened Hosted team-harness prose while keeping every predicate intact."

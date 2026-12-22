@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Awaitable, Callable, Sequence
+from typing import Literal, cast
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -45,6 +46,7 @@ from ge_api.db.tables import (
     TrialMetricProjection,
     TrialOutcome,
     TrialReward,
+    TrialTeamMember,
 )
 from ge_api.schemas import (
     AttemptFailureRead,
@@ -57,6 +59,7 @@ from ge_api.schemas import (
     TrialLatestVersionRerunRead,
     TrialRead,
     TrialRewardRead,
+    TrialTeamMemberRead,
     UnrecordedReasonRead,
 )
 from ge_api.services.effective_effort import effective_effort, logged_levels
@@ -321,6 +324,25 @@ async def load_trial_detail(
     detail.criterion_results = [
         TrialCriterionResultRead.model_validate(row) for row in criterion_results
     ]
+    detail.grader_task_digest = trial.grader_task_digest
+    detail.rubric_revision = trial.rubric_revision
+    if trial.grade_status in ("complete", "incomplete", "withheld", "errored"):
+        detail.grade_status = cast(
+            Literal["complete", "incomplete", "withheld", "errored"],
+            trial.grade_status,
+        )
+    if trial.agent_name == TEAM_HARNESS:
+        team_rows = await session.scalars(
+            sa.select(TrialTeamMember)
+            .where(TrialTeamMember.trial_id == trial_id)
+            .order_by(TrialTeamMember.seat_name)
+        )
+        members = [TrialTeamMemberRead.model_validate(row) for row in team_rows]
+        if detail.redacted:
+            members = [
+                member.model_copy(update={"startup_error": None}) for member in members
+            ]
+        detail.team_members = members
     # Detail and list summaries use the same reward selection policy.
     rule = row_of(await reward_rows(session, [trial.task_id]), trial.task_id)
     values = [(reward.dimension, reward.value) for reward in detail.rewards]
@@ -338,6 +360,8 @@ async def load_trial_detail(
                 TrialOutcome.trial_id == trial.trial_id
             )
         )
+    if trial.grade_status == "withheld":
+        detail.reward_dimension, detail.reward, detail.solved = None, None, None
     detail.human_preference = (
         preferences.get(trial.trial_id)
         if preferences is not None

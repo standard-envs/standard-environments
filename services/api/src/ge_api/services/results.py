@@ -72,11 +72,13 @@ from ge_api.db.tables import (
     JobGatewayRoute,
     JobModelRoute,
     JobSubmission,
+    JobTeamSeat,
     Model,
     Task,
     Trial,
     TrialCriterionResult,
     TrialReward,
+    TrialTeamMember,
 )
 from ge_api.services.bundles import harbor_content_digest_from_entries
 from ge_api.services.effective_effort import record_default_efforts
@@ -211,6 +213,7 @@ from ge_api.services.retained_metrics import (
     combine_trial_summaries,
     estimate_retained_cost,
 )
+from ge_api.services.reward_policy import PREFERRED_REWARD_DIMENSION
 from ge_api.services.trial_policy import agent_step_count, timeout_grade_evidence
 from ge_cli_core.harbor.pin import running_harbor_commit
 from ge_cli_core.harbor.reward_errors import (
@@ -299,6 +302,13 @@ from ge_core.harbor.reward_details import (
 from ge_core.harbor.reward_dimensions import (
     collect_reward_dimensions,
     is_fatal_egress_trial,
+)
+from ge_core.harbor.team_evidence import (
+    PlannedSeatSpec,
+    TeamMemberEvidence,
+    TeamUsageSummary,
+    merge_team_member_evidence,
+    parse_team_evidence,
 )
 from ge_core.harbor.trajectory_metrics import (
     RETAINED_METRICS_KEY,
@@ -484,6 +494,14 @@ class _TrialEvidence:
     collection_lost: bool = False
     #: Team repo checkout failed before grading (`sandbox-ledger.jsonl`).
     team_checkout_failure: str | None = None
+    #: Structured per-seat lifecycle, assignment, usage, and trace records.
+    team_members: tuple[TeamMemberEvidence, ...] = ()
+    #: Trial-wide usage parsed from `agent/hub/usage.json` under Harbor semantics.
+    team_usage: TeamUsageSummary | None = None
+    #: Grader rubric task digest read from the grading `lock.json`.
+    grader_task_digest: str | None = None
+    #: Explicit rubric revision string read from `lock.json`, if declared.
+    rubric_revision: str | None = None
 
     @property
     def allow_budget_zero(self) -> bool:
@@ -707,7 +725,9 @@ def _read_trial_results(
     session_budget = _RetainedSessionBudget.create()
     for result_path, payload, trial_id in parsed:
         evidence = evidence_by_trial_id[trial_id]
-        digest = _read_lock_digest(result_path.parent / "lock.json", root=root)
+        digest, lock_rubric_revision = _read_lock_metadata(
+            result_path.parent / "lock.json", root=root
+        )
         if digest:
             payload["_lock_task_digest"] = digest
         reward_errors = None
@@ -721,6 +741,8 @@ def _read_trial_results(
         agent_model_calls = None
         agent_model_calls_digest = None
         verifier_stdout = None
+        team_members: tuple[TeamMemberEvidence, ...] = ()
+        team_usage: TeamUsageSummary | None = None
         agent_record = agent_phase_result(result_path.parent) if batch_tree else None
         agent_trial = agent_phase_trial_dir(result_path.parent) if batch_tree else None
         verifier_files = _reads_verifier_files(evidence, payload)
@@ -768,6 +790,17 @@ def _read_trial_results(
             resolved_model_name = _resolved_model_name(trajectory_agent)
             # A batch grader trial's trajectory is not the agent CLI's own.
             reported_agent = _reported_agent(trajectory_agent)
+        payload_agent = payload.get("agent_info")
+        if (
+            isinstance(payload_agent, Mapping)
+            and payload_agent.get("name") == TEAM_HARNESS
+        ):
+            parsed_team = parse_team_evidence(
+                agent_trial or result_path.parent,
+                agent_record if agent_record is not None else payload,
+            )
+            team_members = parsed_team.members
+            team_usage = parsed_team.usage
         # A Batch regrade's agent phase made the copy, so read its record and folder;
         # a grader whose agent phase is unresolved holds no copy of its own to judge.
         copy_source: tuple[TaskPath, Mapping[str, Any]] | None
@@ -835,6 +868,10 @@ def _read_trial_results(
                     harbor_commit=harbor_commit,
                     collection_lost=lost,
                     team_checkout_failure=team_checkout_failure,
+                    team_members=team_members,
+                    team_usage=team_usage,
+                    grader_task_digest=digest,
+                    rubric_revision=lock_rubric_revision,
                     replay_payload_hmac=(
                         evidence.protected_payload_hmac
                         if evidence.replay_protected
@@ -1021,11 +1058,10 @@ def _credential_free(value: str | None, scrub: Callable[[str], str]) -> str | No
     return value
 
 
-def _read_lock_digest(
+def _read_lock_metadata(
     lock_path: TaskPath, *, root: TaskPath | None = None
-) -> str | None:
-    """`task.digest` from `lock.json`, or None when missing, malformed, or refused;
-    storage read outages propagate so ingestion retries."""
+) -> tuple[str | None, str | None]:
+    """Read `(task.digest, rubric_revision)` from `lock.json`; storage outages raise."""
     try:
         lock = json.loads(read_confined_text(lock_path, root=root or lock_path.parent))
     except (
@@ -1035,9 +1071,27 @@ def _read_lock_digest(
         ValueError,
         RecursionError,
     ):
-        return None
-    task = lock.get("task") if isinstance(lock, dict) else None
-    return _digest(task.get("digest")) if isinstance(task, dict) else None
+        return None, None
+    if not isinstance(lock, dict):
+        return None, None
+    raw_task, raw_ver = lock.get("task"), lock.get("verifier")
+    task = raw_task if isinstance(raw_task, Mapping) else {}
+    ver = raw_ver if isinstance(raw_ver, Mapping) else {}
+    raw = (
+        lock.get("rubric_revision")
+        or ver.get("rubric_revision")
+        or task.get("rubric_revision")
+    )
+    rev = raw.strip() if isinstance(raw, str) and raw.strip() else None
+    return _digest(task.get("digest")), rev
+
+
+def _read_lock_digest(
+    lock_path: TaskPath, *, root: TaskPath | None = None
+) -> str | None:
+    """`task.digest` from `lock.json`, or None when missing, malformed, or refused;
+    storage read outages propagate so ingestion retries."""
+    return _read_lock_metadata(lock_path, root=root)[0]
 
 
 def _quality_run_query(job_id: UUID) -> Any:
@@ -2455,6 +2509,13 @@ async def ingest_trial_result(
         cost,
         evidence.atif_final_metrics,
     )
+    if agent_info.get("name") == TEAM_HARNESS and (u := evidence.team_usage):
+        # Fill only missing totals from hub usage.json; never sum on top of Harbor/ATIF.
+        n_input = u.n_input_tokens if n_input is None else n_input
+        n_cache = u.n_cache_tokens if n_cache is None else n_cache
+        n_output = u.n_output_tokens if n_output is None else n_output
+        if cost is None and u.cost_usd is not None:
+            cost, cost_source = u.cost_usd, CostMeasurementSource.HARBOR_CONTEXT
     _, placeholder_zero = _harbor_cost_evidence(usage_record, evidence.retained_metrics)
     if cost_source is CostMeasurementSource.HARBOR_CONTEXT and placeholder_zero:
         cost, cost_source = None, None
@@ -2882,6 +2943,31 @@ async def ingest_trial_result(
         else effective_source,
         source_agent_source,
     )
+    team_seat_rows: Sequence[JobTeamSeat] = ()
+    team_seats_config: dict[str, dict[str, Any]] | None = None
+    if harness == TEAM_HARNESS and (tid := source_agent_job_id or job_id) is not None:
+        team_seat_rows = list(
+            await session.scalars(
+                sa.select(JobTeamSeat)
+                .where(JobTeamSeat.job_id == tid)
+                .order_by(JobTeamSeat.seat_name)
+            )
+        )
+        if team_seat_rows:
+            team_seats_config = {
+                r.seat_name: {
+                    k: getattr(r, k)
+                    for k in (
+                        "cli",
+                        "model",
+                        "reasoning",
+                        "harness_version",
+                        "is_scripted",
+                        "options",
+                    )
+                }
+                for r in team_seat_rows
+            }
     evaluated = (
         evaluate_configuration(
             scrubbed_trial,
@@ -2903,6 +2989,7 @@ async def ingest_trial_result(
             judge_isolation_unproven=judge_isolation_unproven,
             judge_model_exposed=judge_model_exposed,
             agent_uses_gateway_route=agent_routed,
+            team_seats=team_seats_config,
         )
         if source_quantization_proven
         else UnrecordedReason.REGRADE_SOURCE_UNPROVEN
@@ -3057,6 +3144,29 @@ async def ingest_trial_result(
         JobSubmission.job_id.in_([job_id, source_agent_job_id]),
         ~job_evidence_allowed(None),
     )
+    reward_withheld = _reward_withheld(trial_result)
+    reward_source = (
+        zero_reward_view(trial_result)
+        if error_zero and attempt_failure is None and not reward_withheld
+        else trial_result
+    )
+    grader_task_digest, rubric_revision = _resolve_rubric_metadata(
+        scrubbed_trial,
+        evidence,
+        task_digest,
+        harness=harness,
+        grading_only=grading_only,
+        scrub=scrub,
+    )
+    grade_status = _compute_grade_status(
+        authority=evidence.authority,
+        reward_withheld=reward_withheld,
+        attempt_failure=attempt_failure,
+        exception_type=effective_exception_type,
+        finished=_timestamp(scrubbed_trial.get("finished_at")) is not None,
+        trial_result=reward_source,
+        reward_errors=reward_errors if _sidecars_allowed(evidence) else None,
+    )
     values: dict[str, Any] = {
         "owner_only": private_execution,
         "trial_id": trial_id,
@@ -3067,6 +3177,9 @@ async def ingest_trial_result(
         "task_name": scrubbed_trial.get("task_name") or "unknown",
         "task_checksum": task_checksum,
         "task_digest": task_digest,
+        "grader_task_digest": grader_task_digest,
+        "rubric_revision": rubric_revision,
+        "grade_status": grade_status,
         "dataset_source": scrubbed_trial.get("source"),
         "agent_id": agent_id,
         "agent_name": agent_name,
@@ -3137,6 +3250,7 @@ async def ingest_trial_result(
                 judge_isolation_unproven=judge_isolation_unproven,
                 judge_model_exposed=judge_model_exposed,
                 agent_uses_gateway_route=agent_routed,
+                team_seats=team_seats_config,
             )
             if source_quantization_proven
             else UnrecordedReason.REGRADE_SOURCE_UNPROVEN
@@ -3156,6 +3270,18 @@ async def ingest_trial_result(
         context.labelled.add(evaluated[1])
     if _context is None:
         await notify_leaderboard_pages(session, configs=context.labelled)
+
+    if harness == TEAM_HARNESS or evidence.team_members:
+        planned_specs = {
+            r.seat_name: PlannedSeatSpec(r.role, r.cli, r.model, r.reasoning)
+            for r in team_seat_rows
+        }
+        merged_members = merge_team_member_evidence(
+            evidence.team_members,
+            planned_seats=planned_specs or None,
+            result_payload=scrubbed_trial if not evidence.team_members else None,
+        )
+        await _ingest_team_members(session, trial_id, merged_members, scrub=scrub)
 
     # Reward dimensions need their raw identity until collision detection has
     # compared it with the scrubbed key. Passing the already-walked document
@@ -3193,16 +3319,17 @@ async def ingest_trial_result(
         n_rewards = await _ingest_rewards(
             session,
             trial_id,
-            zero_reward_view(trial_result)
-            if error_zero and attempt_failure is None
-            else trial_result,
+            reward_source,
             reward_errors=reward_errors if sidecars_allowed else None,
             scrub=scrub,
             attempt_failure=attempt_failure,
+            reward_withheld=reward_withheld,
         )
-        # A failed attempt (166) is not a scored result: suppress its criterion
-        # sidecar too, so /trials never renders pass/fail rows for it.
-        details_allowed = sidecars_allowed and attempt_failure is None
+        # A failed attempt (166) or withheld grade is not a scored result: suppress
+        # its criterion sidecar so /trials never renders scored rows for it.
+        details_allowed = (
+            sidecars_allowed and attempt_failure is None and not reward_withheld
+        )
         await _ingest_criterion_results(
             session,
             trial_id,
@@ -3211,7 +3338,7 @@ async def ingest_trial_result(
             reward_details=reward_details if details_allowed else None,
             has_sidecar=evidence.reward_details_present and details_allowed,
             exception_type=effective_exception_type,
-            attempt_failed=attempt_failure is not None,
+            attempt_failed=attempt_failure is not None or reward_withheld,
             scrub=scrub,
         )
 
@@ -3391,6 +3518,134 @@ async def _ingest_criterion_results(
 REWARD_ROWS_PER_INSERT = 4000
 
 
+def _sidecars_allowed(evidence: _TrialEvidence) -> bool:
+    """Return True when ingest trusts this trial's verifier sidecar files."""
+    return evidence.authority in (
+        "host_attested",
+        "batch_attested",
+        "legacy_unverified",
+    ) or (
+        evidence.reason in UNPROVEN_EVIDENCE_REASONS and evidence.reward_details_present
+    )
+
+
+def _reward_withheld(trial_result: Mapping[str, Any]) -> bool:
+    """Return True when Harbor marked rewards invalid (`reward_valid=False`)."""
+    v = trial_result.get("verifier_result")
+    return trial_result.get("reward_valid") is False or (
+        isinstance(v, Mapping) and v.get("reward_valid") is False
+    )
+
+
+def _resolve_rubric_metadata(
+    trial_result: Mapping[str, Any],
+    evidence: _TrialEvidence,
+    task_digest: str | None,
+    *,
+    harness: str,
+    grading_only: bool,
+    scrub: Callable[[str], str],
+) -> tuple[str | None, str | None]:
+    """Resolve `(grader_task_digest, rubric_revision)` from verifier/lock metadata."""
+    v = trial_result.get("verifier_result")
+    v_map = v if isinstance(v, Mapping) else {}
+    raw_meta = v_map.get("metadata")
+    m_map = raw_meta if isinstance(raw_meta, Mapping) else {}
+    digest = (
+        _digest(m_map.get("grader_task_digest") or v_map.get("grader_task_digest"))
+        or evidence.grader_task_digest
+        or (task_digest if harness == TEAM_HARNESS or grading_only else None)
+    )
+    if digest is not None and scrub(digest) != digest:
+        digest = None
+    raw_rev = (
+        m_map.get("rubric_revision")
+        or v_map.get("rubric_revision")
+        or trial_result.get("rubric_revision")
+        or evidence.rubric_revision
+    )
+    rev = (
+        scrub(raw_rev.strip()) if isinstance(raw_rev, str) and raw_rev.strip() else None
+    )
+    if rev is None and harness == TEAM_HARNESS and digest is not None:
+        rev = digest
+    return digest, rev
+
+
+def _compute_grade_status(
+    *,
+    authority: str,
+    reward_withheld: bool,
+    attempt_failure: AttemptFailure | None,
+    exception_type: object,
+    finished: bool,
+    trial_result: Mapping[str, Any],
+    reward_errors: Mapping[str, Any] | None,
+) -> str | None:
+    """Classify verifier completeness at ingest without conflating withheld and zero."""
+    if authority == "absent":
+        return None
+    if reward_withheld:
+        return "withheld"
+    if attempt_failure is not None:
+        return "errored"
+    try:
+        numeric, _ = collect_reward_dimensions(trial_result)
+    except ValueError:
+        return "errored"
+    if isinstance(reward_errors, Mapping) and any(
+        not isinstance(o, Mapping)
+        or not (
+            normalize_reward_error_kind(o.get("kind")) == "aggregate" and d in numeric
+        )
+        for d, o in reward_errors.items()
+    ):
+        return "errored"
+    if exception_type is not None and not numeric:
+        return "errored"
+    if PREFERRED_REWARD_DIMENSION in numeric:
+        return "complete"
+    return "incomplete" if numeric or finished else None
+
+
+_SCRUBBED_MEMBER_FIELDS = (
+    "role",
+    "planned_cli",
+    "planned_model",
+    "planned_reasoning",
+    "observed_cli",
+    "observed_model",
+    "observed_version",
+    "startup_error",
+)
+
+
+async def _ingest_team_members(
+    session: AsyncSession,
+    trial_id: UUID,
+    members: Sequence[TeamMemberEvidence],
+    *,
+    scrub: Callable[[str], str],
+) -> None:
+    """Replace per-seat `TrialTeamMember` rows idempotently for *trial_id*."""
+    await session.execute(
+        sa.delete(TrialTeamMember).where(TrialTeamMember.trial_id == trial_id)
+    )
+    rows: list[dict[str, Any]] = []
+    for member in members:
+        seat_name = scrub(member.seat_name).strip()
+        if not seat_name:
+            continue
+        row = {"trial_id": trial_id, **asdict(member), "seat_name": seat_name}
+        for key in _SCRUBBED_MEMBER_FIELDS:
+            if row[key]:
+                row[key] = scrub(row[key])
+        row["trace_digest"] = _digest(member.trace_digest)
+        rows.append(row)
+    if rows:
+        await session.execute(sa.insert(TrialTeamMember).values(rows))
+
+
 async def _ingest_rewards(
     session: AsyncSession,
     trial_id: UUID,
@@ -3399,9 +3654,10 @@ async def _ingest_rewards(
     reward_errors: Mapping[str, Any] | None,
     scrub: Callable[[str], str] = shape_scrub,
     attempt_failure: AttemptFailure | None = None,
+    reward_withheld: bool = False,
 ) -> int:
     """Persist root and step rewards, replacing authoritative prior grades.
-    A failed attempt rewrites scored dimensions into agent_failed errors."""
+    A failed attempt rewrites scored dimensions; `reward_withheld` withholds scores."""
     rewards: dict[str, dict[str, Any]] = {}
     raw_dimensions: dict[str, str] = {}
 
@@ -3432,10 +3688,15 @@ async def _ingest_rewards(
         raw_dimensions[safe_dimension] = raw_dimension
         rewards[safe_dimension] = row
 
-    # A proven failed attempt rewrites duplicate scores to the same errored row.
-    numeric_dimensions, authoritative = collect_reward_dimensions(
-        trial_result, failed_attempt_rewrite=attempt_failure is not None
-    )
+    if reward_withheld:
+        # Withheld grade (`reward_valid=False`) clears prior scores and admits none.
+        numeric_dimensions: dict[str, float] = {}
+        authoritative = True
+    else:
+        # A proven failed attempt rewrites duplicate scores to the same errored row.
+        numeric_dimensions, authoritative = collect_reward_dimensions(
+            trial_result, failed_attempt_rewrite=attempt_failure is not None
+        )
     for dimension, value in numeric_dimensions.items():
         add(
             dimension,

@@ -14,6 +14,7 @@ from ge_api.db.tables import Job, Trial
 from ge_api.services.payload_patch import patched
 from ge_api.services.retained_agent_metadata import atif_count, atif_number
 from ge_api.services.retained_metrics import combine_trial_summaries
+from ge_cli_core.team import TEAM_HARNESS
 from ge_core.harbor.step_agents import steps_with_agent
 from ge_core.harbor.trajectory_metrics import (
     RETAINED_METRICS_KEY,
@@ -75,7 +76,27 @@ def harbor_inventory_matches(
 ) -> bool:
     """A Harbor aggregate covers retained inventory only when context counts agree."""
     steps = record.get("step_results")
-    contexts = len(steps_with_agent(steps)) if isinstance(steps, list) and steps else 1
+    if isinstance(steps, list) and steps:
+        contexts = len(steps_with_agent(steps))
+    else:
+        contexts = 1
+        agent_info = record.get("agent_info")
+        if isinstance(agent_info, Mapping) and agent_info.get("name") == TEAM_HARNESS:
+            agent_result = record.get("agent_result")
+            metadata = (
+                agent_result.get("metadata")
+                if isinstance(agent_result, Mapping)
+                else None
+            )
+            team = metadata.get("team") if isinstance(metadata, Mapping) else None
+            seats = team.get("seats") if isinstance(team, Mapping) else None
+            if isinstance(seats, Mapping) and seats:
+                with_trace = sum(
+                    1
+                    for entry in seats.values()
+                    if isinstance(entry, Mapping) and entry.get("trajectory")
+                )
+                contexts = with_trace if with_trace > 0 else len(seats)
     return contexts == retained.get("total_trajectories") and not retained.get(
         "missing_trajectory_inventory", False
     )

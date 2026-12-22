@@ -545,6 +545,7 @@ def _detail_session(
     counted: bool = False,
     rewards: tuple[TrialReward, ...] = (),
     criteria: tuple[TrialCriterionResult, ...] = (),
+    team_members: tuple[Any, ...] = (),
     solved: bool | None = None,
     judge_env: tuple[tuple[UUID | None, str, str], ...] = (),
     reasoning: Any = None,
@@ -557,9 +558,16 @@ def _detail_session(
         if trial.job_id is not None
         else ()
     )
+    scalars_seq: list[list[Any]] = [
+        list(rewards),
+        [trial.trial_id] if counted else [],
+        list(criteria),
+    ]
+    if trial.agent_name == "team-harness":
+        scalars_seq.append(list(team_members))
     return _session(
         scalar=(trial, solved),
-        scalars=(list(rewards), [trial.trial_id] if counted else [], list(criteria)),
+        scalars=tuple(scalars_seq),
         execute=execute,
         get=(job,) if trial.job_id is not None else (),
     )
