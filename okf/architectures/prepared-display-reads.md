@@ -23,6 +23,7 @@ sources:
   - "services/api/migrations/versions/20261130_keep_display_transcripts.py"
   - "services/api/src/ge_api/db/tables/display_projections.py"
   - "services/api/src/ge_api/services/sync_reads.py"
+  - "web/src/components/read-intent-prefetch.tsx"
   - "web/src/data/prepared-display.ts"
   - "web/src/data/prepared-display-hooks.tsx"
   - "web/src/lib/zero-reads.tsx"
@@ -41,6 +42,12 @@ Task workspace reads reuse verified instruction, configuration and criteria from
 Postgres when the task digest, archive digest and projector version match. The API
 still evaluates current caller permissions and mutable workspace gates on every read.
 A cold workspace read can prepare and store content from the original bundle.
+
+On same-origin task and trial links with a UUID, moving the pointer over a link,
+focusing it or touching it warms the viewer’s reads. Scrolling rows past a still
+pointer does not. Touch movement alone starts no read. A task warms the workspace,
+a trial warms detail and root trajectory metadata, and both preload their display
+when Zero is available (STA-1294).
 
 Standalone trial detail adds a task navigation target only when the viewer can read
 the trial's exact task version (STA-885), and adds `readable_job_id` in the same

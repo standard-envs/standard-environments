@@ -21,9 +21,18 @@ export function ReadIntentPrefetch() {
   useEffect(() => () => { client.removeQueries({ queryKey: ["prepared-display", identity.userId] }); }, [client, identity.userId]);
   useEffect(() => {
     const cleanups = new Map<string, () => void>();
+    let hovered: Element | null = null;
+    /** Let a pointer returning from outside the document warm the link again. */
+    const leave = (event: PointerEvent) => {
+      if (!event.relatedTarget) hovered = null;
+    };
     /** Limit intent prefetch to real same-origin resource links and metadata. */
     const prefetch = (event: Event) => {
       const anchor = event.target instanceof Element ? event.target.closest("a[href]") : null;
+      if (event.type === "pointermove") {
+        if (anchor === hovered || ("pointerType" in event && event.pointerType === "touch")) return;
+        hovered = anchor;
+      }
       if (!(anchor instanceof HTMLAnchorElement) || anchor.origin !== location.origin) return;
       const match = TARGET.exec(anchor.pathname);
       if (!match) return;
@@ -46,9 +55,13 @@ export function ReadIntentPrefetch() {
         }
       }
     };
-    for (const type of ["pointerover", "focusin", "touchstart"]) document.addEventListener(type, prefetch, { passive: true });
+    // Scrolling can fire pointerover as rows pass beneath a stationary cursor.
+    const events = ["pointermove", "focusin", "touchstart"];
+    document.addEventListener("pointerout", leave);
+    for (const type of events) document.addEventListener(type, prefetch, { passive: true });
     return () => {
-      for (const type of ["pointerover", "focusin", "touchstart"]) document.removeEventListener(type, prefetch);
+      document.removeEventListener("pointerout", leave);
+      for (const type of events) document.removeEventListener(type, prefetch);
       for (const cleanup of cleanups.values()) cleanup();
 
     };

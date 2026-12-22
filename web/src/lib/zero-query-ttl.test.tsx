@@ -11,6 +11,7 @@ import * as pluginSettingsApi from "@/data/plugin-settings-client";
 import * as runGroupsApi from "@/data/run-groups-client";
 import { runGroupsQuery, useRunGroups } from "@/data/run-groups-hooks";
 import { ReadIntentPrefetch } from "@/components/read-intent-prefetch";
+import { RowLink } from "@/components/ui/row-link";
 import { installFakeEventSource, liveWrapper } from "./live-events.test-support";
 import { useHumanReviewEvents } from "./use-human-review-events";
 import { useZeroLeaderboardPage } from "./zero-leaderboard-page";
@@ -398,6 +399,59 @@ it("never flashes 0 credentials or withdraws Vault reads on rapid Credentials ->
   }
 });
 
+it("warms a link once on movement and still handles keyboard and touch without movement", () => {
+  const { Wrapper, client } = liveWrapper();
+  const reads = vi.spyOn(client, "prefetchQuery").mockResolvedValue(undefined);
+  const view = render(
+    <>
+      <ReadIntentPrefetch />
+      <a href={`/tasks/${UUID}`}><span>Task title</span><span>Task icon</span></a>
+      <a href={`/trials/${UUID}/steps`}>Trial</a>
+      <a href={`https://elsewhere.test/tasks/${UUID}`}>External</a>
+      <RowLink href="/tasks/new">Create</RowLink>
+    </>,
+    { wrapper: Wrapper },
+  );
+  const title = screen.getByText("Task title");
+  const trial = screen.getByText("Trial");
+  try {
+    fireEvent.pointerOver(title);
+    fireEvent.pointerOver(trial);
+    fireEvent.pointerMove(screen.getByText("External"));
+    fireEvent.pointerMove(screen.getByText("Create"));
+    fireEvent(title, new PointerEvent("pointermove", { bubbles: true, pointerType: "touch" }));
+    expect(reads).not.toHaveBeenCalled();
+
+    fireEvent.pointerMove(title);
+    fireEvent.pointerMove(title);
+    fireEvent.pointerMove(screen.getByText("Task icon"));
+    fireEvent.pointerMove(trial);
+    fireEvent.pointerMove(trial);
+    expect(reads.mock.calls.map(([options]) => options.queryKey)).toEqual([
+      ["task-preview-workspace", UUID, "alice"],
+      ["trial", UUID, "alice", "detail"],
+      ["prepared-display", "alice", UUID, "agent/trajectory.json", "metadata"],
+    ]);
+
+    fireEvent.pointerMove(document.body);
+    fireEvent.pointerMove(trial);
+    expect(reads).toHaveBeenCalledTimes(5);
+    fireEvent.focusIn(title);
+    expect(reads).toHaveBeenCalledTimes(6);
+    fireEvent.touchStart(trial);
+    expect(reads).toHaveBeenCalledTimes(8);
+    fireEvent.pointerOut(trial, { relatedTarget: null });
+    fireEvent.pointerMove(trial);
+    expect(reads).toHaveBeenCalledTimes(10);
+    view.rerender(<a href={`/tasks/${UUID}`}>After unmount</a>);
+    fireEvent.pointerMove(screen.getByText("After unmount"));
+    expect(reads).toHaveBeenCalledTimes(10);
+  } finally {
+    view.unmount();
+    client.clear();
+  }
+});
+
 it("passes a 1-minute TTL (never numeric 60 ms) from every Zero read hook and prefetch site", async () => {
   stubZeroToken();
   const { Wrapper, client } = liveWrapper();
@@ -497,6 +551,9 @@ it("passes a 1-minute TTL (never numeric 60 ms) from every Zero read hook and pr
     await waitFor(() => expect(harness.calls.some((c) => c.name === "people.names")).toBe(true));
     fireEvent.pointerOver(screen.getByTestId("task-link"));
     fireEvent.pointerOver(screen.getByTestId("trial-link"));
+    expect(harness.calls.filter((c) => c.kind === "preload")).toHaveLength(0);
+    fireEvent.pointerMove(screen.getByTestId("task-link"));
+    fireEvent.pointerMove(screen.getByTestId("trial-link"));
     await waitFor(() => expect(harness.calls.filter((c) => c.kind === "preload")).toHaveLength(2));
 
     const zeroTtlNames = new Set([
