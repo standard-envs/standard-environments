@@ -35,10 +35,11 @@ supersedes:
 Accepted. Supersedes decision 6 of [ADR-0011](adr-0011-main-vm-hosting.md)
 ("every merge builds, migrates and releases"); ADR-0011's other decisions stand.
 Decision 8 (2026-12-11, STA-582) adds a four-hourly tick to the same scheme, and on 2026-12-14 the owner made it hourly.
+Decision 9 (2026-12-22, REPO-SEPARATION PR 10) lets a private-repository merge wake Build.
 
 ## Date
 
-2026-12-10; decision 8 added 2026-12-11.
+2026-12-10; decision 8 added 2026-12-11; decision 9 added 2026-12-22.
 
 ## Context
 
@@ -134,6 +135,20 @@ hour: four hours had been chosen only to deploy less often, and an hour is the w
    Release now, for the principal and the orchestrators during an outage, is
    `gh workflow run migrate-database.yml`; a published release still ships one chosen
    commit at once, as decisions 2 and 3 say.
+9. **A private merge wakes Build and nothing else** (REPO-SEPARATION PR 10, 2026-12-22).
+   `build-images.yml` also runs on a `workflow_dispatch` with no inputs, admitted for the
+   owner and for the release-trigger App, whose actor id is the repository variable
+   `RELEASE_TRIGGER_ACTOR_ID`; unset admits no App. The dispatch builds `main`'s tip as a CI
+   push does, under the run title `Build images <sha>` that Migrate's preflight and the
+   release healer match on, and ships with the next tick, release or Release now like any
+   merge (decision 1). Migrate and Deploy still admit the owner's actor alone and no trust
+   policy changes, so a dispatch by the App migrates and deploys nothing. Build's
+   supersession lists only `workflow_run` runs (`deploy_decide.py`), so a dispatched run is
+   not cancelled by a newer one, and one whose tip has moved fails its own admission like a
+   stale CI-started run. Releases coalesce: GitHub keeps one waiting run per queue and
+   replaces it when a newer one arrives, and no change is lost because each Migrate and
+   Deploy run decides on everything since the last applied run. A waiting rollback is
+   replaceable, as before.
 
 ## Alternatives considered
 
@@ -150,6 +165,13 @@ hour: four hours had been chosen only to deploy less often, and an hour is the w
   no-new-gates rule, then overruled by the owner: by the time Deploy's `build` fails,
   Migrate may have applied the migration and beast may have run the commit's build
   script, so decision 4 refuses it before either.
+- **Run Build, Migrate and Deploy as one outer run of reusable workflows** (REPO-SEPARATION
+  PR 10, dropped 2026-12-22). Rejected: the migrator's and deployer's trust policies require
+  `workflow_ref` to be `migrate-database.yml` or `deploy.yml` on `main`
+  (`github_migrations.tf`, `deployer.tf`), so a caller puts those bindings in question, a
+  change nobody asked for, and one shared lock would undo the owner's separate Migrate and
+  Deploy queues (#532). Revisit only if a real release shows the separate queues break a
+  release pair.
 
 ## Consequences
 

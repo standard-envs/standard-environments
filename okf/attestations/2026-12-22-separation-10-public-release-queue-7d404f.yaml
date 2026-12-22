@@ -1,0 +1,14 @@
+- note: "okf/adrs/adr-0028-deploys-ship-on-a-release.md"
+  by: "claude/separation-10-public-release-queue"
+  at: "2026-12-22T14:12:52.896676Z"
+  kind: reread
+  status: pass
+  method: "Read the diff of both notes against origin/main (ADR-0028 decision 9, the rejected alternative, the Status and Date lines; main-vm.md's Build images table cell and the new wake-up paragraph) against build-images.yml 1-120, deploy_decide.py 200-300 and 355-385, release_healer.py 120-150 and 262-284, migrate-database.yml 28-34 and 75-77, deploy.yml 32-37 and 149-150, github_migrations.tf 29-33 and deployer.tf 121-123. Not re-read for this PR: the rest of ADR-0028 and main-vm.md (main-vm.md 781-840 and 945-965 were read earlier in the session, the other lines were not)."
+  details: "Build images also runs on a no-input dispatch (decision 9), the outer-run alternative is recorded as rejected, and the runbook's Build row and wake-up paragraph say so."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/separation-10-public-release-queue"
+  at: "2026-12-22T14:12:52.896676Z"
+  kind: reread
+  status: pass
+  method: "Read the diff of both notes against origin/main (ADR-0028 decision 9, the rejected alternative, the Status and Date lines; main-vm.md's Build images table cell and the new wake-up paragraph) against build-images.yml 1-120, deploy_decide.py 200-300 and 355-385, release_healer.py 120-150 and 262-284, migrate-database.yml 28-34 and 75-77, deploy.yml 32-37 and 149-150, github_migrations.tf 29-33 and deployer.tf 121-123. Not re-read for this PR: the rest of ADR-0028 and main-vm.md (main-vm.md 781-840 and 945-965 were read earlier in the session, the other lines were not)."
+  details: "Build images also runs on a no-input dispatch (decision 9), the outer-run alternative is recorded as rejected, and the runbook's Build row and wake-up paragraph say so."
