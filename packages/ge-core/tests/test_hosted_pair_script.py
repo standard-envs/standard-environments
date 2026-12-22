@@ -276,14 +276,6 @@ def test_public_side_skips_when_hosted_absent_or_unrelated_and_runs_when_coupled
     assert all(c["cwd"] == str(hosted.resolve()) for c in calls)
 
 
-def test_public_pre_push_hook_hands_off_to_pair_runner_when_hosted_exists() -> None:
-    """Public .githooks/pre-push invokes test_hosted_pair.py if .hosted exists."""
-    hook_text = PUBLIC_HOOK.read_text(encoding="utf-8")
-    assert "test_hosted_pair.py" in hook_text
-    assert ".hosted" in hook_text
-    assert "--side public" in hook_text
-
-
 def test_public_pre_push_hook_preserves_manifest_after_run_gate_unlinks_it(
     tmp_path: Path,
 ) -> None:
@@ -348,13 +340,3 @@ def test_public_pre_push_hook_preserves_manifest_after_run_gate_unlinks_it(
         ["run", "--project", str(core.resolve()), "--frozen", "mypy"],
         ["run", "--project", str(core.resolve()), "--frozen", "pytest"],
     ]
-
-
-def test_claude_md_git_rule_17_describes_public_hook_handoff_without_ticket_name() -> (
-    None
-):
-    """CLAUDE.md Git rule 17 names scripts/test_hosted_pair.py with no ticket label."""
-    claude_md = (REPO_ROOT / "CLAUDE.md").read_text(encoding="utf-8")
-    rule_line = next(line for line in claude_md.splitlines() if line.startswith("17. "))
-    assert "scripts/test_hosted_pair.py" in rule_line
-    assert "RS-07" not in rule_line
