@@ -5,3 +5,66 @@
   status: pass
   method: "Re-read the score_samples passage (custom-benchmarks.md lines 2503-2509) against leaderboard_scoring.score_samples lines 132-205 in this working tree: scoring select as subquery leaderboard_scored, outer count and row_number windows partitioned by (config_key, judge), row_number ordered by (sample_rank, match_order), one session.execute, judges from judge_position == 1. The rest of the note was not re-read."
   details: "STA-1290: score_samples counts judges per configuration in its one statement through outer windows over the scoring select; the separate GROUP BY judge read is removed."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "claude/sta-1290-one-score-statement"
+  at: "2026-12-22T11:28:57.795204Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because okf/datasets/custom-benchmarks.md changed. Searched the whole note (rg -i) for score_samples, leaderboard_scoring, judge counts, group by judge, second read, two reads, mean_score; one hit, line 201, which is about a list's request_id and member order, not scoring. The note's 321 lines were not otherwise read."
+  details: "STA-1290 changes only how score_samples counts judges; this note says nothing about that."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "claude/sta-1290-one-score-statement"
+  at: "2026-12-22T11:29:00.385488Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because okf/datasets/custom-benchmarks.md changed. Searched the whole note (rg -i) for score_samples, leaderboard_scoring, judge counts, group by judge, second read, two reads, mean_score: no hits. Scanned its judge/score/leaderboard/mean lines (4-57): task picks and per-task mean reward from the live database, not the leaderboard scorer. Its source JSON files were not read."
+  details: "STA-1290 changes only how score_samples counts judges; this research record states nothing about that read."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1290-one-score-statement"
+  at: "2026-12-22T11:33:23.774374Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: on 124f30d5b, named because okf/datasets/custom-benchmarks.md changed. Searched the whole note (rg -i) for score_samples, leaderboard_scoring, judge counts, group by judge, leaderboard_judged, second read, two reads, mean_score. Read the hits in context: 1183-1188 (kept_samples, unchanged), 1697-1704 (Analyze grade reads, unrelated), 2424-2430 (merged configurations from score_samples kept rows, still true); 748, 1658-1661, 1732, 2757, 2793, 3253 are other subjects. The rest of the note's 3704 lines was not read."
+  details: "STA-1290 moves judge counting into score_samples' one statement; no statement in this note describes that read."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-1290-one-score-statement"
+  at: "2026-12-22T12:24:57.809928Z"
+  kind: reread
+  status: pass
+  method: "On d643e4f7d: re-read the score_samples passage (custom-benchmarks.md lines 2511-2517) against leaderboard_scoring.score_samples lines 132-205 in this working tree: scoring select as subquery leaderboard_scored, outer count and row_number windows partitioned by (config_key, judge), row_number ordered by (sample_rank, match_order), one session.execute, judges from judge_position == 1. The rest of the note was not re-read."
+  details: "STA-1290: score_samples counts judges per configuration in its one statement through outer windows over the scoring select; the separate GROUP BY judge read is removed."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1290-one-score-statement"
+  at: "2026-12-22T12:25:00.528712Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: On d643e4f7d, named because okf/datasets/custom-benchmarks.md changed. Searched the whole note (rg -i) for score_samples, leaderboard_scoring, judge counts, group by judge, leaderboard_judged, second read, two reads, mean_score, and judge.*count. Read the hits in context: 1183-1188 (kept_samples, unchanged), 1697-1704 (Analyze grade reads, unrelated), 2424-2430 (merged configurations from score_samples kept rows, still true); 748, 1658-1661, 1732, 2757, 2793, 3259 are other subjects. The rest of the note's 3729 lines was not read."
+  details: "STA-1290 moves judge counting into score_samples' one statement; no statement in this note describes that read."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-1290-one-score-statement"
+  at: "2026-12-22T13:08:57.403125Z"
+  kind: reread
+  status: pass
+  method: "On 40e14d451 (rebased onto 92f841c11, after #4322 added 2 lines above it): re-read the score_samples passage (custom-benchmarks.md lines 2513-2519) against leaderboard_scoring.score_samples in this working tree: scoring select as subquery leaderboard_scored, outer count and row_number windows partitioned by (config_key, judge), row_number ordered by (sample_rank, match_order), one session.execute, judges from judge_position == 1. Succeeds the 10:42:42 and 12:24:57 rereads, kept as history. The rest of the note was not re-read."
+  details: "STA-1290: score_samples counts judges per configuration in its one statement through outer windows over the scoring select; the separate GROUP BY judge read is removed."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1290-one-score-statement"
+  at: "2026-12-22T13:09:14.930911Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: On 40e14d451 (rebased onto 92f841c11, after #4322 added its Standard Metrics paragraph at 1950-1961 and later edits), named because okf/datasets/custom-benchmarks.md changed. Searched the whole note (rg -i) for score_samples, leaderboard_scoring, judge counts, group by judge, leaderboard_judged, second read, two reads, mean_score, judge.*count and count.*judge. Read the hits in context: 1183-1188 (kept_samples, unchanged), 1697-1704 (Analyze grade reads, unrelated), 2437-2443 (merged configurations from score_samples kept rows, still true); 748, 1658-1661, 1732, 2770, 2806, 3276 are other subjects; the #4322 paragraph has no hit. Succeeds the 11:33:23 and 12:25:00 records, kept as history; the 11:33:23 one did not name the judge.*count search. The rest of the note's 3746 lines was not read."
+  details: "STA-1290 moves judge counting into score_samples' one statement; no statement in this note describes that read."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-1290-one-score-statement"
+  at: "2026-12-22T13:24:53.991036Z"
+  kind: reread
+  status: pass
+  method: "On 74056a4a0 (rebased onto 2eb911794, after #4349 added its public-history text above it): re-read the score_samples passage (custom-benchmarks.md lines 2517-2523) against leaderboard_scoring.score_samples in this working tree: scoring select as subquery leaderboard_scored, outer count and row_number windows partitioned by (config_key, judge), row_number ordered by (sample_rank, match_order), one session.execute, judges from judge_position == 1. Succeeds the 10:42:42, 12:24:57 and 13:08:57 rereads, kept as history. The rest of the note was not re-read."
+  details: "STA-1290: score_samples counts judges per configuration in its one statement through outer windows over the scoring select; the separate GROUP BY judge read is removed."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1290-one-score-statement"
+  at: "2026-12-22T13:25:03.828408Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: On 74056a4a0 (rebased onto 2eb911794, after #4349's public-history edits at 458-459, 1838-1842, 1870-1872 and 3529), named because okf/datasets/custom-benchmarks.md changed. Searched the whole note (rg -i) for score_samples, leaderboard_scoring, judge counts, group by judge, leaderboard_judged, second read, two reads, mean_score, judge.*count and count.*judge. Read the hits in context: 1183-1188 (kept_samples, unchanged), 1697-1704 (Analyze grade reads, unrelated), 2442-2448 (merged configurations from score_samples kept rows, still true); 748, 1658-1661, 1732, 2775, 2811, 3281 are other subjects; #4349's edits have no hit. Succeeds the 11:33:23, 12:25:00 and 13:09:14 records, kept as history; the 11:33:23 one did not name the judge.*count search. The rest of the note's 3751 lines was not read."
+  details: "STA-1290 moves judge counting into score_samples' one statement; no statement in this note describes that read."
