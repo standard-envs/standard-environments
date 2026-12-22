@@ -5635,11 +5635,14 @@ reserve through `sized_for`. Each task reports the machine and the peak for the
 lesser of its trials and concurrency; an unsized family or invalid kernel
 declaration reports no shape. The preview prices explicit LiteLLM seat selections
 and a selected judge when their authorized route and stored catalog rate are known.
-An owner route needs owner
-spend authority; a saved key must belong to the caller, be runnable, use API-key
-authentication, and the deployment must enable own-key routing. Unknown,
-authored-only, scripted and OAuth seats count as unpriced. Rates are per million
-tokens, not total spend. The route releases the database session after reading
+Owner routes require owner spend authority. A saved key must belong to the
+caller, be a runnable API key and match the route's provider. The deployment
+must enable own-key routing. The preview resolves seats and judges to the
+provider and catalog model ID. For saved keys it checks the stored OpenRouter
+snapshot, using the exact OpenRouter ID or a unique match in the provider's
+registered public namespace. A missing match leaves the rate unavailable.
+Unknown, authored-only, scripted and OAuth seats count as unpriced. Rates are
+per million tokens. The route releases the database session after reading
 credential metadata and again after catalog snapshots, before routing seats and
 assembling their prices.
 The endpoint accepts named seat choices and an optional judge for the selection. Each exported experiment

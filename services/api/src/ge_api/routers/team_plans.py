@@ -2,7 +2,6 @@
 
 import asyncio
 from collections.abc import Callable, Coroutine
-from contextlib import suppress
 from datetime import datetime
 from decimal import Decimal
 from itertools import batched
@@ -18,7 +17,7 @@ from ge_api.deps import CoreServices, CurrentUser, DbSession, ModelCatalogs, Sto
 from ge_api.schemas import TASK_ID_PAGE_SIZE
 from ge_api.services.authoring import MAX_FILE_BYTES
 from ge_api.services.credentials import credential_health, list_credentials
-from ge_api.services.jobs import _byok_launch_row
+from ge_api.services.jobs import _byok_launch_row, _judge_key_through_gateway
 from ge_api.services.owner_key_spend import may_spend_owner_keys
 from ge_api.services.platform_catalogs import admission_snapshot, stored_gateway_models
 from ge_api.services.task_tree import (
@@ -30,6 +29,7 @@ from ge_api.services.task_tree import (
 )
 from ge_cli_core.models.job_env import judge_provider_for_selector
 from ge_cli_core.models.model_providers import (
+    MODEL_PROVIDERS,
     AccessMode,
     ModelProvider,
     own_key_judge_model,
@@ -57,7 +57,11 @@ from ge_core.gcp_batch.shape import (
     sized_for,
     team_vm_resources,
 )
-from ge_core.models.credential import RUNNABLE_HEALTH, CredentialKind
+from ge_core.models.credential import (
+    RUNNABLE_HEALTH,
+    CredentialKind,
+    CredentialProvider,
+)
 from ge_core.ports.model_gateway import (
     CatalogModel,
     ModelCatalog,
@@ -246,6 +250,63 @@ def plan_version(
     )
 
 
+type _PriceRoute = tuple[ModelProvider, str]
+
+
+def _price_route(
+    selection: TeamJudge | SeatTarget, seat_key: CredentialProvider | None = None
+) -> _PriceRoute | None:
+    """Resolve a selection to its provider and exact catalog model ID."""
+    if isinstance(selection, TeamJudge):
+        selector = selection.env["REWARDKIT_JUDGE"]
+        if selection.credential_id is not None:
+            env = _judge_key_through_gateway(
+                selection.env,
+                judge_credential_id=selection.credential_id,
+                gateway_on=True,
+            )
+            assert env is not None
+            selector = env["REWARDKIT_JUDGE"]
+            row = own_key_judge_row(selector)
+            return (row, own_key_judge_model(selector)) if row else None
+
+        row = judge_provider_for_selector(selector)
+        if (
+            row is None
+            or row.access_mode is not AccessMode.API_KEY
+            or own_key_judge_row(selector) is not None
+        ):
+            return None
+        slug = selector.removeprefix(f"{row.judge_route_prefix}/")
+        model = row.harbor_model_name(slug)
+    else:
+        if selection.gateway != "litellm" or not selection.provider_model_id:
+            return None
+        if selection.credential_id is not None:
+            if seat_key is None:
+                return None
+            try:
+                target = ModelTarget(selection.harness, selection.provider_model_id)
+            except ValueError:
+                return None
+            row = _byok_launch_row([target], seat_key, via_gateway=True)
+            if row is None or row.credential_provider is not seat_key:
+                return None
+            canonical = own_key_model(row, target.provider_model_id)
+            if canonical is None:
+                return None
+            return row, canonical.removeprefix(f"{row.harbor_model_prefix}/")
+        try:
+            model = normalize_platform_gateway_model(selection.provider_model_id)
+        except ValueError:
+            return None
+    try:
+        gateway = gateway_provider_for_model(model)
+    except ValueError:
+        return None
+    return MODEL_PROVIDERS[gateway.id], gateway_selection_id(model)
+
+
 async def price_plans(
     output: dict[UUID, PlannedTask | None],
     body: TeamPlanRequest,
@@ -255,86 +316,56 @@ async def price_plans(
     catalogs: ModelCatalogs,
 ) -> None:
     """Attach rates from stored catalogs without resolving credential material."""
-    judge_row = None
-    judge_model = None
-    if body.judge:
-        selector = body.judge.env.get("REWARDKIT_JUDGE")
-        judge_row = own_key_judge_row(selector or "")
-        provider = judge_provider_for_selector(selector)
-        if provider is None or provider.access_mode is AccessMode.USER_ENDPOINT:
-            judge_model = None
-        elif judge_row and selector:
-            judge_model = own_key_judge_model(selector)
-        elif (
-            provider.judge_via_platform_gateway
-            and provider.judge_route_wrapper
-            and selector
-        ):
-            judge_model = selector.removeprefix(f"{provider.judge_route_wrapper}/")
-        else:
-            judge_model = selector
-
+    judge_route = _price_route(body.judge) if body.judge else None
     key_ids: set[UUID] = set()
     platform_ids: set[str] = set()
     proxy = services.litellm_proxy
 
-    def gather(
-        model: str | None, credential_id: UUID | None, *, key: bool, platform: bool
-    ) -> None:
-        """Collect possible stored sources before opening a database session."""
-        if not model or proxy is None:
+    def gather(selection: TeamJudge | SeatTarget) -> None:
+        """Collect stored sources without running the seat harness lookup."""
+        if proxy is None:
             return
-        if credential_id is not None:
-            if key:
-                key_ids.add(credential_id)
-        elif platform and may_spend_owner_keys(principal, services.settings):
-            with suppress(ValueError):
-                platform_ids.add(
-                    gateway_provider_for_model(
-                        normalize_platform_gateway_model(model)
-                    ).id
-                )
+        if selection.credential_id is not None:
+            if isinstance(selection, SeatTarget):
+                if not selection.provider_model_id:
+                    return
+                try:
+                    ModelTarget(selection.harness, selection.provider_model_id)
+                except ValueError:
+                    return
+            elif judge_route is None:
+                return
+            key_ids.add(selection.credential_id)
+            return
+        route = (
+            judge_route if isinstance(selection, TeamJudge) else _price_route(selection)
+        )
+        if route and may_spend_owner_keys(principal, services.settings):
+            platform_ids.add(route[0].id)
 
     if body.judge and any(plan is not None for plan in output.values()):
-        gather(
-            judge_model,
-            body.judge.credential_id,
-            key=judge_row is not None,
-            platform=judge_row is None,
-        )
+        gather(body.judge)
     for task_id, plan in output.items():
         if plan is None:
             continue
         for selection in body.tasks[task_id].seats.values():
-            if not isinstance(selection, SeatTarget) or selection.gateway != "litellm":
-                continue
-            valid_key = False
-            if selection.credential_id is not None and selection.provider_model_id:
-                with suppress(ValueError):
-                    ModelTarget(selection.harness, selection.provider_model_id)
-                    valid_key = True
-            gather(
-                selection.provider_model_id,
-                selection.credential_id,
-                key=valid_key,
-                platform=True,
-            )
+            if isinstance(selection, SeatTarget) and selection.gateway == "litellm":
+                gather(selection)
 
-    credentials = {}
+    keys = {}
     if key_ids:
         rows = await list_credentials(session, user_id=principal.user_id)
         await session.close()
-        credentials = {
-            item.credential_id: item for item in rows if item.credential_id in key_ids
+        keys = {
+            item.credential_id: item.provider
+            for item in rows
+            if item.credential_id in key_ids
+            and item.kind is CredentialKind.API_KEY
+            and credential_health(item) in RUNNABLE_HEALTH
+            and services.settings.cheaperinference_byok_enabled
+            and services.gateway_route_lifecycle is not None
         }
-    needs_byok = any(
-        credential.kind is CredentialKind.API_KEY
-        and credential_health(credential) in RUNNABLE_HEALTH
-        and services.settings.cheaperinference_byok_enabled
-        and services.gateway_route_lifecycle is not None
-        for credential in credentials.values()
-    )
-    needs_public = "openrouter" in platform_ids or needs_byok
+    needs_public = "openrouter" in platform_ids or bool(keys)
     gateway_ids = platform_ids - {"openrouter"}
     public: ModelCatalog | None = None
     gateway_lists: dict[str, tuple[CatalogModel, ...] | None] = {}
@@ -348,87 +379,40 @@ async def price_plans(
                 )
         await session.close()
 
-    async def quote(
-        name: str,
-        model: str | None,
-        credential_id: UUID | None,
-        *,
-        harness: str | None = None,
-        judge_row: ModelProvider | None = None,
-    ) -> PricePreview:
-        """Quote a proven gateway route or leave the participant unpriced."""
-        price: ModelPrice | None = None
-        if model and proxy is not None:
+    def rate(
+        route: _PriceRoute | None, credential_id: UUID | None
+    ) -> ModelPrice | None:
+        """Look up the authorized route in this request's stored snapshots."""
+        if route is None:
+            return None
+        provider, model_id = route
+        if credential_id is not None:
             if (
-                credential_id is None
-                and judge_row is None
-                and may_spend_owner_keys(principal, services.settings)
+                keys.get(credential_id) is not provider.credential_provider
+                or public is None
             ):
-                try:
-                    qualified = normalize_platform_gateway_model(model)
-                    provider = gateway_provider_for_model(qualified)
-                except ValueError:
-                    provider = None
-                if provider is not None:
-                    if provider.id == "openrouter":
-                        models = public.models if public is not None else ()
-                    else:
-                        models = gateway_lists.get(provider.id) or ()
-                    price = next(
-                        (
-                            item.price
-                            for item in models
-                            if item.provider_model_id == gateway_selection_id(qualified)
-                            and item.available
-                            and item.price is not None
-                        ),
-                        None,
-                    )
-            elif (
-                credential_id is not None
-                and (credential := credentials.get(credential_id)) is not None
-            ):
-                if (
-                    credential.kind is CredentialKind.API_KEY
-                    and credential_health(credential) in RUNNABLE_HEALTH
-                    and services.settings.cheaperinference_byok_enabled
-                    and services.gateway_route_lifecycle is not None
-                ):
-                    row = judge_row
-                    if row is None and harness:
-                        try:
-                            target = ModelTarget(harness, model)
-                        except ValueError:
-                            target = None
-                        if target is not None:
-                            row = await asyncio.to_thread(
-                                _byok_launch_row,
-                                [target],
-                                credential.provider,
-                                via_gateway=True,
-                            )
-                    if (
-                        row
-                        and row.credential_provider is credential.provider
-                        and (canonical := own_key_model(row, model))
-                    ):
-                        model_id = canonical.removeprefix(f"{row.harbor_model_prefix}/")
-                        if public is not None:
-                            if row.id == "openrouter":
-                                price = next(
-                                    (
-                                        item.price
-                                        for item in public.models
-                                        if item.provider_model_id == model_id
-                                        and item.available
-                                        and item.price is not None
-                                    ),
-                                    None,
-                                )
-                            else:
-                                price = catalogs.openrouter_price_for(
-                                    row.id, model_id, public
-                                )
+                return None
+            if provider.id != "openrouter":
+                return catalogs.openrouter_price_for(provider.id, model_id, public)
+        elif provider.id not in platform_ids:
+            return None
+        if provider.id == "openrouter":
+            models = public.models if public is not None else ()
+        else:
+            models = gateway_lists.get(provider.id) or ()
+        return next(
+            (
+                item.price
+                for item in models
+                if item.provider_model_id == model_id
+                and item.available
+                and item.price is not None
+            ),
+            None,
+        )
+
+    def quote(name: str, model: str | None, price: ModelPrice | None) -> PricePreview:
+        """Keep the selected display name separate from the catalog ID."""
         return PricePreview(
             name=name,
             model=model,
@@ -443,9 +427,17 @@ async def price_plans(
 
     judge = None
     if body.judge:
-        judge = await quote(
-            "Judge", judge_model, body.judge.credential_id, judge_row=judge_row
-        )
+        selector = body.judge.env["REWARDKIT_JUDGE"]
+        provider = judge_provider_for_selector(selector)
+        judge_model = None
+        if provider and provider.access_mode is not AccessMode.USER_ENDPOINT:
+            if own_key_judge_row(selector):
+                judge_model = own_key_judge_model(selector)
+            elif provider.judge_route_wrapper and judge_route:
+                judge_model = judge_route[1]
+            else:
+                judge_model = selector
+        judge = quote("Judge", judge_model, rate(judge_route, body.judge.credential_id))
     for task_id, plan in output.items():
         if plan is None:
             continue
@@ -454,11 +446,15 @@ async def price_plans(
         for member in plan.members:
             choice = choices.get(member.name)
             if isinstance(choice, SeatTarget) and choice.gateway == "litellm":
-                seat = await quote(
+                route = None
+                if choice.credential_id is None:
+                    route = _price_route(choice)
+                elif (key := keys.get(choice.credential_id)) is not None:
+                    route = await asyncio.to_thread(_price_route, choice, key)
+                seat = quote(
                     member.name,
                     choice.provider_model_id,
-                    choice.credential_id,
-                    harness=choice.harness,
+                    rate(route, choice.credential_id),
                 )
             else:
                 seat = PricePreview(name=member.name, model=member.model)

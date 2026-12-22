@@ -9,6 +9,7 @@ from fastapi import HTTPException
 
 from ge_api.routers import team_plans
 from ge_api.services.task_tree import TaskTreeNotFound
+from ge_cli_core.models.model_providers import MODEL_PROVIDERS
 from ge_core.layer_manifest import LayerEntry, encode_layer_manifest
 
 
@@ -834,11 +835,49 @@ async def test_self_hosted_judge_does_not_borrow_public_model_rate(monkeypatch):
     assert plan.pricing.judge.input_usd_per_million is None
 
 
-async def test_own_key_judge_keeps_its_selected_public_rate(monkeypatch):
-    """Normalizing platform judges keeps the separate own-key route intact."""
+@pytest.mark.parametrize(
+    ("selector", "key_provider", "public_id", "priced"),
+    [
+        ("openai/byok/openrouter/openai/gpt-4.1", "openrouter", "openai/gpt-4.1", True),
+        ("openai/byok/openai/gpt-4.1", "openai", "openai/gpt-4.1", True),
+        (
+            "openai/byok/anthropic/claude-opus-5-5",
+            "anthropic",
+            "anthropic/claude-opus-5.5",
+            True,
+        ),
+        (
+            "openai/byok/deepseek/deepseek-flash",
+            "deepseek",
+            "deepseek/deepseek-flash",
+            True,
+        ),
+        ("openrouter/openai/gpt-4.1", "openrouter", "openai/gpt-4.1", True),
+        ("openai/byok/openai/gpt-4.1", "anthropic", "openai/gpt-4.1", False),
+        ("openai/byok/openai/gpt-4.1", "openai", "other/gpt-4.1", False),
+        ("openai/byok/openai/gpt-4.1", None, "openai/gpt-4.1", False),
+        (
+            "openai/byok/cheaperinference/glm-5.3-flash",
+            "cheaperinference",
+            "cheaperinference/glm-5.3-flash",
+            False,
+        ),
+        (
+            "openai/byok/gradiated/Qwen/Qwen3.8-27B",
+            "gradiated",
+            "qwen/qwen3.8-27b",
+            False,
+        ),
+    ],
+)
+async def test_own_key_judge_keeps_its_selected_public_rate(
+    monkeypatch, selector, key_provider, public_id, priced
+):
+    """A matching key and provider namespace are both required to quote a judge."""
     from datetime import UTC, datetime
     from decimal import Decimal
 
+    from ge_core.adapters.model_catalogs import ModelCatalogService
     from ge_core.models.credential import CredentialKind, CredentialProvider
     from ge_core.ports.model_gateway import (
         CatalogFreshness,
@@ -851,8 +890,8 @@ async def test_own_key_judge_keeps_its_selected_public_rate(monkeypatch):
     raw = b'[[metadata.team.members]]\nname="lead"\ncli="agent"\n'
     choices = team_plans.SeatChoices()
     judge = team_plans.TeamJudge(
-        env={"REWARDKIT_JUDGE": "openai/byok/openrouter/openai/gpt-4.1"},
-        credential_id=key,
+        env={"REWARDKIT_JUDGE": selector},
+        credential_id=key if key_provider else None,
     )
     body = team_plans.TeamPlanRequest(tasks={task: choices}, judge=judge)
     plan = team_plans.plan_version(
@@ -860,7 +899,7 @@ async def test_own_key_judge_keeps_its_selected_public_rate(monkeypatch):
     )
     credential = SimpleNamespace(
         credential_id=key,
-        provider=CredentialProvider.OPENROUTER,
+        provider=CredentialProvider(key_provider or "openai"),
         kind=CredentialKind.API_KEY,
         expires_at=None,
         revoked_at=None,
@@ -870,9 +909,9 @@ async def test_own_key_judge_keeps_its_selected_public_rate(monkeypatch):
     )
     observed = datetime(2026, 12, 1, tzinfo=UTC)
     row = CatalogModel(
-        provider_model_id="openai/gpt-4.1",
-        harbor_model_name="openrouter/openai/gpt-4.1",
-        display_name="GPT",
+        provider_model_id=public_id,
+        harbor_model_name=f"openrouter/{public_id}",
+        display_name=public_id,
         price=ModelPrice(Decimal("0.000002"), Decimal("0.000008"), observed),
     )
     snapshot = ModelCatalog(
@@ -897,13 +936,70 @@ async def test_own_key_judge_keeps_its_selected_public_rate(monkeypatch):
     await team_plans.price_plans(
         {task: plan},
         body,
-        SimpleNamespace(user_id="owner"),
+        SimpleNamespace(user_id="owner", is_owner=True),
         AsyncMock(),
         services,
-        object(),
+        ModelCatalogService({"openrouter": object()}),
     )
+    if not priced:
+        assert plan.pricing.judge.input_usd_per_million is None
+        assert plan.pricing.judge.output_usd_per_million is None
+        assert plan.pricing.judge.observed_at is None
+        return
     assert plan.pricing.judge.input_usd_per_million == "2.000000"
     assert plan.pricing.judge.output_usd_per_million == "8.000000"
+
+
+@pytest.mark.parametrize("provider_id", MODEL_PROVIDERS)
+def test_price_routes_follow_the_provider_registry(monkeypatch, provider_id):
+    """Keyed seats and judges keep the same provider ID, including slashed IDs."""
+    from ge_api.services import jobs
+
+    monkeypatch.setattr(jobs, "native_agent_definitions", lambda: ())
+    provider = MODEL_PROVIDERS[provider_id]
+    model = {
+        "openrouter": "openai/gpt-4.1",
+        "cheaperinference": "glm-5.3-flash",
+        "deepseek": "deepseek-flash",
+        "gradiated": "Qwen/Qwen3.8-27B",
+        "openai": "gpt-4.1",
+        "anthropic": "claude-opus-5-5",
+    }.get(provider_id)
+    key = uuid4()
+    if model is None:
+        if provider_id in {"agy", "codex", "claude-code", "self-hosted"}:
+            selector = (
+                "openai/sh-deadbeef-model"
+                if provider_id == "self-hosted"
+                else provider_id
+            )
+            judge = team_plans.TeamJudge(env={"REWARDKIT_JUDGE": selector})
+            assert team_plans._price_route(judge) is None
+        else:
+            seat = team_plans.SeatTarget(
+                harness="agent",
+                provider_model_id=f"{provider.harbor_model_prefix}/model",
+                credential_id=key,
+                gateway="litellm",
+            )
+            assert team_plans._price_route(seat, provider.credential_provider) is None
+        return
+
+    seat = team_plans.SeatTarget(
+        harness="agent",
+        provider_model_id=f"{provider_id}/{model}",
+        credential_id=key,
+        gateway="litellm",
+    )
+    judge = team_plans.TeamJudge(
+        env={"REWARDKIT_JUDGE": f"openai/byok/{provider_id}/{model}"},
+        credential_id=key,
+    )
+    assert team_plans._price_route(seat, provider.credential_provider) == (
+        provider,
+        model,
+    )
+    assert team_plans._price_route(judge) == (provider, model)
 
 
 async def test_pricing_releases_session_before_routing_seats(monkeypatch):
@@ -911,7 +1007,6 @@ async def test_pricing_releases_session_before_routing_seats(monkeypatch):
     from datetime import UTC, datetime
     from decimal import Decimal
 
-    from ge_cli_core.models.model_providers import MODEL_PROVIDERS
     from ge_core.models.credential import CredentialKind, CredentialProvider
     from ge_core.ports.model_gateway import (
         CatalogFreshness,
