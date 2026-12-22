@@ -23,11 +23,12 @@ interface ChartProps {
   labelOf: (key: string) => string; onPick: (key: string) => void; highlight?: number | null; tip?: number | null; label: string;
 }
 
-/** *built* as a chart, or why there is none as page text, which wraps in a narrow card; two components, so a chart restarts. */
+/** *built* as a chart, or as page text saying why there is none, which wraps in a narrow card. The chart is its own
+    component, so it unmounts while there is nothing to draw and starts fresh after. */
 export function EChart(props: ChartProps) {
   const { built, label } = props;
   if (!built.empty) return <Drawn {...props} />;
-  // At least the chart's height, and taller when the words need it; 520 px is a line's width, not a limit on them.
+  // At least the chart's height, taller when the text needs it; 520 px is how long a line runs, not a limit on the text.
   return <div role="img" aria-label={`${label}. ${built.empty}`} style={{ minHeight: built.h }} className="flex items-center justify-center">
     <p className="min-w-0 max-w-[520px] break-words text-[13px] leading-snug text-muted">{built.empty}</p></div>;
 }

@@ -3239,9 +3239,9 @@ wide as its longest line plus 12 px, wraps its names in a 100 px column, and scr
 than it. Below 640 px a card's (i) box spans the card's header. Upright bars, rings and scatters with a value on both
 axes (reward against cost or time, difficulty against discrimination) are drawn as before.
 
-A chart with nothing to draw is not drawn: `EChart` prints `Built.empty` as page text, at least the chart's height, in
-lines of at most 520 px that wrap in a narrower card at any width. Until 2026-12-22 (STA-1291) it was canvas text in a
-box 520 px wide, which a phone's card cut at both ends.
+A chart with nothing to draw is not drawn. `EChart` prints the reason (`Built.empty`) as page text, in a space at least
+as tall as the chart, with lines of at most 520 px that wrap to a narrower card. Until 2026-12-22 (STA-1291) it was
+canvas text in a box 520 px wide, which a phone's card cut at both ends.
 
 ## Rules that hide or relabel results
 
@@ -3403,7 +3403,7 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   the ranked cards do. A run group with no cell for the term has no bar, and a lineup member
   without one is named under the chart. An empty chart in place of the bars (an empty Lineup) flexes beside the ring
   and, since 2026-11-14, takes the row's width when stacked, as the ring's column does; its wrapper had been 0 px wide
-  on a phone, so the notice never drew. Beside the ring its words wrap to the width left (STA-1291). `rowFit`'s `notice`
+  on a phone, so the notice never drew. Beside the ring its words wrap within the remaining width (STA-1291). `rowFit`'s `notice`
   option keeps the ring at 28% of the row beside that notice; with
   nothing built (no term has a score) the row stacks and the ring stands alone at up to 472 px, as on the public page.
   A bar prints its value alone, even over fewer of the
