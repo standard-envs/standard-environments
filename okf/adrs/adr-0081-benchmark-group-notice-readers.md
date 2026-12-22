@@ -10,6 +10,7 @@ sources:
   - "services/api/src/ge_api/services/live_changes.py"
   - "services/api/src/ge_api/routers/live.py"
   - "services/api/src/ge_api/services/benchmark_access.py"
+  - "services/api/src/ge_api/services/leaderboard_groups.py"
   - "web/src/components/leaderboard-group-bar.tsx"
   - "web/src/components/leaderboard-model-groups.tsx"
 related:
