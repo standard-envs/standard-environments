@@ -26,6 +26,7 @@ from ge_api.db.background import retry_beside
 from ge_api.db.base import in_arrays, text_array, uuid_array
 from ge_api.db.read_each import reading
 from ge_api.db.tables import (
+    AnalyzeBoardCell,
     AnalyzeBoardConfig,
     AnalyzeBoardKey,
     AnalyzeBoardPart,
@@ -687,7 +688,7 @@ def _server_spellings(names: Iterable[str]) -> dict[str, str]:
 
 def tool_names(rows: Iterable[Any]) -> list[dict[str, Any]]:
     """Each configuration's tool names and MCP servers with mean calls per read trace,
-    and a tool's class under its harness, the busier one's where two use a name."""
+    averaged by task as its bars are, and a tool's class under its busiest harness."""
     rows = list(rows)
     spelling = _server_spellings(row.name for row in rows if row.kind == "server")
     by: dict[tuple[str, str, str], dict[str, Any]] = {}
@@ -701,20 +702,24 @@ def tool_names(rows: Iterable[Any]) -> list[dict[str, Any]]:
                 "name": name,
                 "calls": 0.0,
                 "trials": 0,
-                "lead": -1.0,
+                "per_trial": 0.0,
+                "harnesses": defaultdict(float),
             },
         )
         calls = float(row.calls)
-        if row.kind == "tool" and calls > entry["lead"]:
-            entry |= {"lead": calls, "class": tool_class(row.harness, row.name)}
         entry["calls"] += calls
         entry["trials"] += row.trials
         entry["traced"] = row.traced
-    return [
-        {k: v for k, v in e.items() if k != "lead"}
-        | {"per_trial": e["calls"] / e["traced"]}
-        for e in by.values()
-    ]
+        entry["per_trial"] += calls / row.read / row.tasks
+        entry["harnesses"][row.harness] += calls
+    shown = []
+    for entry in by.values():
+        harnesses = entry.pop("harnesses")
+        if entry["kind"] == "tool":
+            busiest = max(harnesses, key=harnesses.__getitem__)
+            entry["class"] = tool_class(busiest, entry["name"])
+        shown.append(entry)
+    return shown
 
 
 def usage_totals(
@@ -1012,6 +1017,7 @@ async def _document(
         "tested_leaders": True,
         "shuffled_marks": True,
         "written_calls": True,
+        TOOLS_BY_TASK: True,
     }
     runs = chosen["runs"] if source.runs else []
     changes = (SCORED.get() or {}).get(board) if board is not None else None
@@ -2669,6 +2675,9 @@ BOARD_SECTIONS = (
     "shuffled_marks",
     "written_calls",
 )
+#: Marks a board whose Tools called averages by task (STA-1307). Not one of
+#: `BOARD_SECTIONS`: a board without it is wrong only where repeats are uneven.
+TOOLS_BY_TASK = "tools_by_task"
 #: The fields the current build writes into every usage round, held to the same rule: a
 #: round without `retried` summed its retried attempts into its total.
 USAGE_ROUND_FIELDS = ("retried", "retried_tasks")
@@ -2684,8 +2693,8 @@ SAVED_ORDER = "saved_order"
 
 
 async def backfill_board_sections(sessions: async_sessionmaker[AsyncSession]) -> int:
-    """Mark each built board (a model setup's too) missing a section, round, frontier or
-    configuration field, `MEDIAN_KEYS` median, or page `task_keys` or `SAVED_ORDER`."""
+    """Mark each built board (a model setup's too) missing a section, field, median or
+    page key the build writes, or `TOOLS_BY_TASK` where repeats are uneven."""
     # Group, dataset and model setup boards get these sections; a judge board's never.
     # Review finding (PR 1371, batch or cap these rebuilds) does not hold: on production
     # (read-only, 2026-11-01) the pass finds 15 boards of 9 owners, once, and this repo
@@ -2710,6 +2719,16 @@ async def backfill_board_sections(sessions: async_sessionmaker[AsyncSession]) ->
     # Read-only on production (2026-12-22): 14 boards, each once.
     unnamed = " || ".join(f"!(exists(@.{field}))" for field in CONFIGURATION_FIELDS)
     unlisted = sa.cast(f"$.configurations[*] ? ({unnamed})", JSONPATH)
+    # Read-only on production (2026-12-22): 3 of 32 boards, in 0.1 s (2.0 s uncached).
+    uneven = (
+        sa.select(AnalyzeBoardCell.config_key)
+        .where(
+            AnalyzeBoardCell.board_id == AnalyzeBoardPart.board_id,
+            AnalyzeBoardCell.key == "tool_calls",
+        )
+        .group_by(AnalyzeBoardCell.config_key)
+        .having(sa.func.min(AnalyzeBoardCell.n) != sa.func.max(AnalyzeBoardCell.n))
+    )
     old = (
         AnalyzeBoardPart.part == BOARD_PART,
         sa.or_(
@@ -2718,6 +2737,7 @@ async def backfill_board_sections(sessions: async_sessionmaker[AsyncSession]) ->
             sa.func.jsonb_path_exists(AnalyzeBoardPart.content, unflagged),
             sa.not_(AnalyzeBoardPart.content["metrics"].contains(medians)),
             sa.func.jsonb_path_exists(AnalyzeBoardPart.content, unlisted),
+            sa.and_(~AnalyzeBoardPart.content.has_key(TOOLS_BY_TASK), uneven.exists()),
             # A board built before its configurations, trials and cells were stored.
             # One naming none stores no rows (4 on production, 2026-11-04): skipped.
             sa.and_(

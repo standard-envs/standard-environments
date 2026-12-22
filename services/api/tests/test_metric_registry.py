@@ -699,6 +699,9 @@ def test_mcp_calls_and_tools_called_average_over_the_same_attempts():
                 name="mail",
                 calls=sum(trace["mcp_servers"].get("mail", 0) for trace in read),
                 trials=1,
+                task="org/a",
+                read=len(read),
+                tasks=1,
                 traced=len(read),
             )
         ]

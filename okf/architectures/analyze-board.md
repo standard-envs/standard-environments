@@ -1018,7 +1018,10 @@ rebuilt once), and asks its owner's rebuild, in one commit
 (`backfill_board_sections`). Since 2026-12-15 (STA-867), `BOARD_SECTIONS` includes
 `full_rounds`, written into `BOARD_PART` so pre-STA-867 group, dataset, and model setup
 boards rebuild once; since 2026-12-22 (STA-1232) it includes `written_calls`, which marks a board
-built after Tool calls and MCP calls took the counts Tools called lists. Since 2026-12-22 (STA-1224)
+built after Tool calls and MCP calls took the counts Tools called lists. A board without the
+`tools_by_task` key (`TOOLS_BY_TASK`, STA-1307) is marked only when a run group's tasks have uneven
+repeats, read from its Tool calls cells: with even repeats both averages are equal (3 of 32 stored
+boards, read-only on production, 2026-12-22). Since 2026-12-22 (STA-1224)
 the same query also marks a board whose stored
 `metrics` rows do not call every `MEDIAN_KEYS` measure a median: it holds that measure's mean
 as `value`, and no `value` on its sector cells. A rebuilt board names them all, so it is marked once.
@@ -1567,8 +1570,11 @@ The board build adds three sections to the document, and the status read adds on
   trial's stored trace projection whose `trace_status` is `available`. It sums the per-name
   counts of `inner_tools` (a code-mode script's calls unpacked), else `tools`, and the
   `mcp_servers` map, per configuration. Each row gives calls, trials that made one, `traced`
-  (the configuration's read traces), `per_trial` (calls over `traced`) and, for a tool, its
-  class from `trace_tool_metrics.tool_class` under the trial's harness. Antigravity calls
+  (the configuration's read traces), `per_trial` and, for a tool, its class from
+  `trace_tool_metrics.tool_class` under the harness that called it most. Since 2026-12-22
+  (STA-1307) `per_trial` averages by task, as Tool calls does: `tool_names` divides a task's
+  calls by its read traces, then averages over the tasks that have one, a task without the
+  call counting as 0. Until then it was calls over `traced`. Antigravity calls
   MCP tools through `call_mcp_tool`, so its servers come only from `mcp_servers`; Codex names
   `mcp__<server>__<tool>` in `inner_tools`. A call written in a script counts once, however
   often a loop runs it. The web's "Tools called" card shows the table. Since 2026-12-22
@@ -3803,7 +3809,8 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   gave the figure on one card and called it unknown on another. A server or tool named only in a
   branch the script did not take still counts. This holds in every lane.
 - **A read trace that shows no MCP call counts as 0 in MCP calls and MCP servers used (STA-1306).**
-  Tools called divides by every read trace, so the two cards average the same attempts. An attempt
+  Tools called divides by every read trace, so the two cards average the same attempts, and both
+  average each task first, then the tasks (STA-1307), so a task run more often weighs the same. An attempt
   whose trace was not read counts in neither. Codex names a server only in a script `exec` runs, so a
   trace without one counts as 0 when it called no tool, or only tools `TOOL_CLASSES` has a Codex row
   for. One that called any other name reports neither measure, because an older Codex called MCP tools

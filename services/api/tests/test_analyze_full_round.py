@@ -1879,6 +1879,22 @@ async def test_document_full_rounds_marker_held_updates_parts_and_backfill_predi
         rows = params[found[2]]
         assert {row["config_aggregate"] for row in rows} == {"median"}
         assert {"wall_seconds", "agent_execution_seconds"} <= {r["key"] for r in rows}
+    # Only a board missing the marker whose run group ran its tasks unevenly holds a
+    # wrong Tools called figure: every kind of board asks for both, joined by AND.
+    assert built_doc["tools_by_task"] is True
+    assert "tools_by_task" not in BOARD_SECTIONS
+    uneven = (
+        r"NOT \(\(analyze_board_parts\.value \? %\((\w+)\)s\)\) AND \(EXISTS \(SELECT"
+        r" analyze_board_cells\.config_key FROM analyze_board_cells"
+        r" WHERE analyze_board_cells\.board_id = analyze_board_parts\.board_id"
+        r" AND analyze_board_cells\.key = %\((\w+)\)s"
+        r" GROUP BY analyze_board_cells\.config_key"
+        r" HAVING min\(analyze_board_cells\.n\) != max\(analyze_board_cells\.n\)\)\)"
+    )
+    for sql, params in captured_sql:
+        asked = re.search(uneven, " ".join(sql.split()))
+        assert asked is not None
+        assert [params[asked[i]] for i in (1, 2)] == ["tools_by_task", "tool_calls"]
     unnamed = "$.configurations[*] ? (!(exists(@.replaced)))"
     assert unnamed in group_ds_params.values()
     assert "analyze_model_stats" in captured_sql[1][0]
