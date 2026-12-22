@@ -124,3 +124,31 @@
   status: pass
   method: "On 13045867a, read the two opens_group_id sentences against read_dataset_groups_to_open in dataset_groups.py and _live_opening_group and dataset_opening_group in stored_leaderboard.py. The rest of the paragraph and note were not read."
   details: "STA-1240 review round 1: with one group listed the answer is null and no board is read."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/STA-1240"
+  at: "2026-12-22T13:09:22.883483Z"
+  kind: reread
+  status: pass
+  method: "On b35c20707, read the split-page paragraph's sentence on an unranked first group and the opening-group paragraph's sentences on openOnResults against the opening state, the delete, the opening block and split in leaderboard-group-bar.tsx. The API sentences of that paragraph and the rest of the note were not re-read."
+  details: "STA-1240 after the rebase onto STA-1229: an unranked first group waits for the group list, and a ranked one drawn early is the visit's group."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/STA-1240"
+  at: "2026-12-22T13:09:26.108175Z"
+  kind: reread
+  status: pass
+  method: "On b35c20707, read the passage on no chosen group and the sentence on what the preview request omits against opened in benchmark-analyze.tsx and selectionBody, openedGroup, effectiveGroupId and the confirming effect in task-qa-analyze.ts. Other sections were not re-read."
+  details: "STA-1240 review round 2: every group Analyze opened by itself is marked, the first included, pending rows too."
+- note: "okf/adrs/adr-0049-leaderboard-first-read.md"
+  by: "claude/STA-1240"
+  at: "2026-12-22T13:09:29.124447Z"
+  kind: reread
+  status: pass
+  method: "On b35c20707, read the split-page section's paragraph on no selected group and the section on the group Analyze opens against split, drawnId, rowOwner and the evidence read's enabled conditions in leaderboard-group-bar.tsx. The rejected designs, the one-second waits and the other sections were not re-read."
+  details: "STA-1240 after the rebase onto STA-1229: an unranked first group waits for the summary; the evidence read, not the page, waits for the first group's id."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/STA-1240"
+  at: "2026-12-22T13:09:31.717706Z"
+  kind: reread
+  status: pass
+  method: "On b35c20707, read the analyze-metrics-opening-group sentence against that block in analyze.json. Other sentences were not re-read."
+  details: "STA-1240: the paragraph also says when Metrics waits to know the group."
