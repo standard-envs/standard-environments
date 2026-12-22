@@ -5,7 +5,6 @@ from collections import Counter
 from collections.abc import Mapping
 from typing import Any
 
-from ge_api.services._shell_scan import command_words
 from ge_cli_core.claude_code_projection import MISSING_RESULT_KEY
 
 MAX_TOOL_KEY_BYTES = 256
@@ -358,12 +357,68 @@ _HIDDEN_COMMAND = re.compile(r"(?<![&>|])&(?![&>])|\$\(|`|<\(")
 _SED_PRINTS = re.compile(r"[0-9$,]*\s*[plq=]")
 
 
+def command_words(line: str) -> list[list[str]] | None:
+    """Each command's words as written, or None when a quote never closes.
+
+    A backslash escapes inside double quotes and outside quotes, and is literal
+    inside single quotes. A separator inside quotes stays part of its word.
+    """
+    words: list[list[str]] = [[]]
+    buf = ""
+    opened = ""
+    i = 0
+    while i < len(line):
+        char = line[i]
+        if opened:
+            if opened == '"' and char == "\\" and i + 1 < len(line):
+                buf += line[i + 1]
+                i += 2
+                continue
+            if char == opened:
+                opened = ""
+            else:
+                buf += char
+        elif char == "\\" and i + 1 < len(line):
+            buf += line[i + 1]
+            i += 2
+            continue
+        elif char in "\"'":
+            opened = char
+        elif char in "|;\n" or line.startswith(("&&", "||"), i):
+            if buf:
+                words[-1].append(buf)
+                buf = ""
+            words.append([])
+            i += 2 if line.startswith(("&&", "||"), i) else 1
+            continue
+        elif char.isspace():
+            if buf:
+                words[-1].append(buf)
+                buf = ""
+        else:
+            buf += char
+        i += 1
+    if opened:
+        return None
+    if buf:
+        words[-1].append(buf)
+    return [group for group in words if group]
+
+
 def _sed_prints_only(words: list[str]) -> bool:
     """`sed -n` whose script only prints, so it reads; one that can write does not."""
-    scripts, i = [], 1
+    start = next((n for n, word in enumerate(words) if word == "sed"), None)
+    if start is None:
+        return False
+    scripts, quiet, i = [], False, start + 1
     while i < len(words):
         word = words[i]
+        if word == "--":
+            scripts.extend(words[i + 1 : i + 2])
+            i += 2
+            continue
         if word in ("-n", "--quiet", "--silent"):
+            quiet = True
             i += 1
         elif word in ("-e", "--expression") and i + 1 < len(words):
             scripts.append(words[i + 1])
@@ -371,12 +426,15 @@ def _sed_prints_only(words: list[str]) -> bool:
         elif word.startswith("--expression="):
             scripts.append(word.split("=", 1)[1])
             i += 1
-        elif word.startswith("-") or word in ("--posix", "--sandbox"):
+        elif word.startswith("-"):
             return False
         else:
             scripts.append(word)
+            i += 1
             break
-    return bool(scripts) and all(_SED_PRINTS.fullmatch(s) for s in scripts)
+    if not quiet or not scripts or not all(_SED_PRINTS.fullmatch(s) for s in scripts):
+        return False
+    return all(not word.startswith("-") or word == "-" for word in words[i:])
 
 
 def shell_class(line: str) -> str | None:
@@ -407,7 +465,7 @@ def shell_class(line: str) -> str | None:
         }
         if all(word in keywords for word in words):
             continue
-        program = shell_program(" ".join(words))
+        program = shell_program(" ".join(words)) or ""
         flags = _WRITING_FLAGS.get(program, frozenset())
         if any(word.split("=")[0] in flags for word in words):
             return None

@@ -683,6 +683,44 @@ def test_a_wrapper_or_assignment_before_a_read_still_reads(wrapped, expected):
     assert values[f"share_{expected}"] == (1.0, True)
 
 
+@pytest.mark.parametrize(
+    "late_edit",
+    [
+        "sed -n '1,20p' file -i",
+        "sed -n '1,20p' -i file",
+        "sed '1,20p' file",
+    ],
+)
+def test_a_sed_without_quiet_or_with_a_later_edit_flag_stays_a_run(late_edit):
+    """A print script without `-n`, or `-i` after the file, edits, so it stays a run."""
+    trace = _trace("claude-code", ("Bash", {"command": late_edit}))
+    values = _values(agent_name="claude-code", trace=trace)
+    assert values["share_run"] == (1.0, True)
+
+
+def test_a_wrapped_print_only_sed_is_a_read():
+    """`timeout` before `sed -n` does not hide the print, so the call is a read."""
+    command = "timeout 5 sed -n '1,20p' file"
+    trace = _trace("claude-code", ("Bash", {"command": command}))
+    values = _values(agent_name="claude-code", trace=trace)
+    assert values["share_read"] == (1.0, True)
+
+
+@pytest.mark.parametrize(
+    "hidden",
+    [
+        "rg 'a\\' ; rm x ; echo \"",
+        'cat \\" ; rm x ; cat "',
+    ],
+)
+def test_a_backslash_that_hides_a_command_stays_a_run(hidden):
+    """A backslash at the end of single quotes, or one before a quote, can hide
+    `rm`, so the call stays a run."""
+    trace = _trace("claude-code", ("Bash", {"command": hidden}))
+    values = _values(agent_name="claude-code", trace=trace)
+    assert values["share_run"] == (1.0, True)
+
+
 def _steps_trace(agent: str, *steps: dict[str, Any]) -> dict[str, Any]:
     """The projection of agent steps shaped as the prod survey of 2026-10-21 found."""
     return compact_trajectory(
