@@ -80,7 +80,7 @@ The CLI and `POST /run-groups` accept profile experiments. The hosted preview
 accepts one configuration per seat and skips template comparisons.
 A run group stores each distinct lineup as one target and each task, lineup and
 round as one job (STA-1076, 2026-12-22). Its tasks must share the same lineups and
-seats. A saved key is named per runtime and stays outside the lineup digest.
+seats. A comparison ignores whose key a seat uses and whether it compacts.
 [Run submission](../architectures/run-submission.md#team-lineup-run-groups-2026-12-22-sta-1076)
 lists the refusals. No lane accepts a team launch until STA-1072 and STA-1073 turn one on.
 The CLI previews one task's lineups. It groups identical runtimes on each axis

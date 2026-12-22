@@ -300,6 +300,39 @@ def test_a_seat_selection_keeps_its_route_and_key() -> None:
     assert (worker.cli, worker.credential_id) == ("codex", None)
 
 
+@pytest.mark.parametrize(
+    "seat, same_cohort",
+    [
+        ({"credential_id": str(WORKER_KEY)}, True),
+        ({"compaction": True}, True),
+        ({"provider_model_id": "openai/other"}, False),
+        ({"options": {"reasoning_effort": "low"}}, False),
+    ],
+    ids=["key", "compaction", "model", "option"],
+)
+async def test_a_cohort_ignores_whose_key_and_compaction(
+    seat: dict[str, Any], same_cohort: bool
+) -> None:
+    """One team on another key of the same provider, or compacting, is one cohort
+    (ADR-0070); another model or effort is not. The lineup digest changes for each."""
+    base = {
+        "harness": "codex",
+        "provider_model_id": "openai/sol",
+        "credential_id": str(LEAD_KEY),
+    }
+    first, second = [
+        (await _launch(session, _body({"seats": {"lead": choice}})))[0]
+        for session, choice in ((Recorder(), base), (Recorder(), {**base, **seat}))
+    ]
+    digests = [group.comparison_fingerprint_digest for group in (first, second)]
+    assert (digests[0] == digests[1]) is same_cohort
+    [one], [other] = (
+        _plan({"seats": {"lead": base}}),
+        _plan({"seats": {"lead": {**base, **seat}}}),
+    )
+    assert one.lineup_digest != other.lineup_digest
+
+
 async def test_a_key_follows_the_runtime_a_seat_takes(grid: Any) -> None:
     """The luna profile's key reaches both workers only in the lineups that run luna,
     and no key moves a lineup's digest."""

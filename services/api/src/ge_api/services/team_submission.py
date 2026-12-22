@@ -63,6 +63,7 @@ from ge_cli_core.team import (
     TEAM_HARNESS,
     Experiment,
     LineupPlan,
+    SeatCredential,
     SeatTarget,
     command_inputs,
     workflow,
@@ -104,6 +105,8 @@ class TeamTarget:
     """One distinct lineup every task of the group runs."""
 
     lineup_digest: str
+    #: The lineup without keys or compaction choices, which split no cohort (ADR-0070).
+    cohort_digest: str
     seats: tuple[TeamTargetSeat, ...]
 
 
@@ -141,6 +144,18 @@ def _runtime_keys(plan: LineupPlan, named: Mapping[str, UUID]) -> dict[str, UUID
                 "different credential; give both one credential"
             )
     return keys
+
+
+def _cohort_digests(plan: LineupPlan) -> list[str]:
+    """Each target's digest without whose key a seat uses or whether it compacts; only
+    a catalog or key choice, which makes one lineup, puts either in the digest."""
+    if plan.bindings:
+        seats: dict[str, SeatCredential | SeatTarget] = {
+            name: target.model_copy(update={"credential_id": None, "compaction": None})
+            for name, target in plan.overrides.items()
+        }
+        plan = LineupPlan(plan.team, Experiment(seats=seats))
+    return [digest for digest, _ in plan.targets()]
 
 
 def plan_lineups(
@@ -184,11 +199,11 @@ def plan_lineups(
         )
 
     targets, teams = [], []
-    for assigned, (digest, team) in zip(
-        plan.assignments(), plan.targets(), strict=True
+    for assigned, (digest, team), cohort in zip(
+        plan.assignments(), plan.targets(), _cohort_digests(plan), strict=True
     ):
         seats = tuple(seat(m, assigned.get(m["name"])) for m in team["members"])
-        targets.append(TeamTarget(digest, seats))
+        targets.append(TeamTarget(digest, cohort, seats))
         teams.append(team)
     return tuple(targets), teams
 

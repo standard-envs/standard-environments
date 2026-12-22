@@ -5669,14 +5669,15 @@ A launch is also refused when:
 
 `profile_credentials` maps a seat or profile name to a saved key. The key follows that runtime to each seat it
 runs, stays outside the lineup digest, and two names for one runtime must agree on it. A `seats` choice names
-its own `credential_id` instead. A key must be the caller's and runnable; when Harbor knows the CLI and no
+its own `credential_id` instead, which is in the digest. A key must be the caller's and runnable; when Harbor knows the CLI and no
 gateway is used, its provider and kind must fit too. A gateway seat with no key spends the owner's keys unless its
 model is self-hosted, so only the owner may launch or retry it.
 
 `run_group_targets.lineup_digest` and `run_group_team_target_seats` hold the group's lineups;
 `job_team_lineups`, `job_team_seats` and `job_seat_credentials` hold each job's. Rows hold credential IDs, never
 secrets. A run group read returns each target's `lineup_digest` and `seat_summary`, without commands, prompts or
-credentials. The digests and seat providers join a team group's comparison fingerprint; other groups' are unchanged.
+credentials. A team group's comparison fingerprint adds each lineup's digest without its keys and compaction choices
+(ADR-0070), and each seat key's provider; other groups' fingerprints are unchanged.
 
 A retry that runs the agents again copies the source job's lineup and seats, and reads each seat's key from the
 target's seat row, which outlives a deleted key. A missing or dead key refuses the retry and names the seat. Run

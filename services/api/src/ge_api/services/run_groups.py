@@ -351,7 +351,7 @@ class ExecutionSnapshot:
     model_build: tuple[tuple[str, str | int | tuple[str, ...]], ...] = ()
     #: The injected skill overlay's manifest digest; None runs the image's skills.
     skill_overlay: str | None = None
-    #: A team group's lineup digest per target, and each lineup's seat key providers;
+    #: A team group's cohort digest per target, and each lineup's seat key providers;
     #: empty for every other group, so those fingerprints are unchanged.
     lineups: tuple[str, ...] = ()
     seat_providers: tuple[tuple[tuple[str, str], ...], ...] = ()
@@ -1256,7 +1256,7 @@ async def _team_snapshot(
                 }
             )
         ),
-        lineups=tuple(target.lineup_digest for target in targets),
+        lineups=tuple(target.cohort_digest for target in targets),
         seat_providers=tuple(
             tuple(
                 (
