@@ -86,9 +86,9 @@
   by: "agent9/separation-08-migration-execution"
   at: "2026-12-22T16:29:53.741776Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Read require-migration-head.sh:1-108, migrate-database.yml:115-230, schema_revision.py:55-82, cloud_sql_clone_drill_check.py:180-195, approved-database-migrations.md:125-152 and 195-215, cloud-sql-clone-drill.md:122-136, and run-submission.md:443-460 with full output shown after Round 1 fixes."
-  details: "Honest reread attestations after displaying all changed code and runbook ranges."
+  details: "Honest reread attestations after displaying all changed code and runbook ranges.\nRetraction: Retracted: lines 195-215 had not been re-displayed after the Round 1 edit (mistake 34)."
 - note: "okf/runbooks/cloud-sql-clone-drill.md"
   by: "agent9/separation-08-migration-execution"
   at: "2026-12-22T16:29:53.741776Z"
@@ -103,3 +103,10 @@
   status: pass
   method: "Read require-migration-head.sh:1-108, migrate-database.yml:115-230, schema_revision.py:55-82, cloud_sql_clone_drill_check.py:180-195, approved-database-migrations.md:125-152 and 195-215, cloud-sql-clone-drill.md:122-136, and run-submission.md:443-460 with full output shown after Round 1 fixes."
   details: "Honest reread attestations after displaying all changed code and runbook ranges."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "agent9/separation-08-migration-execution"
+  at: "2026-12-22T16:45:54.941886Z"
+  kind: reread
+  status: pass
+  method: "Displayed approved-database-migrations.md:195-215 in this command after the Round 1 edit (and displayed 125-152, require-migration-head.sh:1-108, and migrate-database.yml:115-230 earlier after Round 1 edits); both release-sequence and heads-target paragraphs match the code."
+  details: "Honest reread of approved-database-migrations.md:195-215 after Round 1 edit."
