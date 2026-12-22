@@ -45,3 +45,10 @@
   status: pass
   method: "Reread the Where the order changes bullet (3594-3602) against SectorRanks in board-sectors.tsx and _axis and _leaders in analyze_sectors.py; the rest of the note was not reread"
   details: "The line above the table names every run group tied for the overall lead (STA-1235)"
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1235-cards-say-something"
+  at: "2026-12-22T10:44:22.778091Z"
+  kind: reread
+  status: pass
+  method: "Reread the measure-with-one-value bullet (3598-3611) against barUnit, printed, alike and the Failure signals card in board-cards.tsx; the rest of the note was not reread"
+  details: "The printed-alike rule reads a Failure signals fraction as the percent its bar draws (STA-1235)"

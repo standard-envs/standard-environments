@@ -3608,8 +3608,9 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   leave the measure selectable, as does a single cell on By task. The same rule applies to a single
   model group across tasks. Since 2026-12-22 (STA-1235) Ranked, Time to first token by configuration and Failure signals
   also leave out a measure two or more run groups have when every bar would print the same text (`alike`, on the text
-  `uprightLabels` puts over a bar), as RandomBench's models used, 1.000 to 1.039, prints 1.0 sixteen times. By task still offers
-  such a measure, since single tasks can differ. The card lists each omitted measure and its value under
+  `uprightLabels` puts over a bar, in the unit the bar draws: a percent for a Failure signals fraction), as RandomBench's
+  models used, 1.000 to 1.039, prints 1.0 sixteen times. By task still offers such a measure, since single tasks can differ.
+  The card lists each omitted measure and its value under
   "the same rounded value for every run group". If all measures are omitted, the card keeps its
   title and that list. Failure signals says how many of all run groups
   record its measure. This applies to every lane alike.

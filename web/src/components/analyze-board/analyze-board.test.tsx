@@ -923,7 +923,7 @@ it("keeps a card whose every measure holds one value, naming them instead of dro
   // A long list (110 grader dimensions on Writing Output Bench) opens from its count.
   const count = within(section).getByText("1 measure not offered: the same rounded value for every run group");
   expect(count.tagName).toBe("SUMMARY");
-  expect(count.closest("details")!.textContent).toContain("Agent failure rate (0.00)");
+  expect(count.closest("details")!.textContent).toContain("Agent failure rate (0%)");
 });
 
 it("spans the row with a wide card whose every measure holds one value, as when it draws a chart", async () => {

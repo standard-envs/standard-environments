@@ -109,10 +109,12 @@ function bestCount(v: View, count: (id: string) => number | undefined): string {
 /** The measures of a list no run group covers half of its scored tasks with, each with its best count. */
 const thinOf = (v: View, keys: (v: View) => string[]) =>
   keys(v).filter((k) => v.m.has(k) && !covered(v, k)).map((k): [string, string] => [k, bestCount(v, (id) => v.m.stored(k, id)?.n)]);
+/** The unit a ranking's bars print a measure in: its own, but a percent for a failure signal's fraction. */
+const barUnit = (v: View, k: string) => (meta(v.m, k).unit === "fraction" && FAIL(v).includes(k) ? "percent" : meta(v.m, k).unit);
 /** The value each run group's bar of a measure prints, one per run group a ranking draws. */
-const printed = (v: View, k: string) => v.m.ids.flatMap((id) => { const x = v.m.row(k, id)?.value; return bad(x) ? [] : [uprightLabels(meta(v.m, k).unit, x)[0]]; });
+const printed = (v: View, k: string) => v.m.ids.flatMap((id) => { const x = v.m.row(k, id)?.value; return bad(x) ? [] : [uprightLabels(barUnit(v, k), x)[0]]; });
 /** The one value a measure left out as flat has, as its bars would print it. */
-export const flatValue = (v: View, k: string) => printed(v, k)[0] ?? fmt(meta(v.m, k).unit, v.m.peak(k));
+export const flatValue = (v: View, k: string) => printed(v, k)[0] ?? fmt(barUnit(v, k), v.m.peak(k));
 /** Whether two or more run groups' bars would all print one value, as RandomBench's 16 at 1.000 to 1.039 models used print 1.0 (2026-12-22). */
 const alike = (v: View, k: string) => { const all = printed(v, k); return all.length > 1 && new Set(all).size === 1; };
 /** A ranking card's measures: those it offers, those left out because every run group has or prints one value (`flat`) and those left
@@ -193,7 +195,7 @@ export const CARDS: Card[] = [
     detail: (v, k) => `Recorded for ${v.m.ids.filter((id) => v.m.stored(k, id)).length} of ${v.m.ids.length} run groups.`,
     upright: (v, c, fit) => {
       const rows = metricRows(v, c.metric, c.scope).map((r) => (c.metric === "agent_failure" ? withAttemptRate(v, r) : r));
-      return ranked(v, rows, c.metric, { upright: fit, unit: meta(v.m, c.metric).unit === "fraction" ? "percent" : undefined });
+      return ranked(v, rows, c.metric, { upright: fit, unit: barUnit(v, c.metric) });
     } },
 
   { sector: "significance", id: "s-omnibus", wide: true, info: "omnibus", title: "Is any run group different?",
