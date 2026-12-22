@@ -723,6 +723,20 @@ def test_a_batch_number_past_its_column_is_invalid() -> None:
         _batch(last + 1)
 
 
+def test_every_whole_number_a_batch_carries_has_a_maximum() -> None:
+    """A new count with none would pass here and fail its column after the store."""
+    fields = SessionBatch.model_json_schema()["properties"]
+    whole = {
+        name: kind.get("maximum")
+        for name, field in fields.items()
+        for kind in field.get("anyOf", [field])
+        if kind.get("type") == "integer"
+    }
+
+    assert {"batch", "total_tokens"} <= whole.keys()
+    assert [name for name, maximum in whole.items() if maximum is None] == []
+
+
 def test_a_step_id_past_its_column_is_invalid() -> None:
     """Stored first, it would fail the row and leave every retry on that object."""
     last = 2**31 - 1
