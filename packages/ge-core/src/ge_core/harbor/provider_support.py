@@ -64,6 +64,7 @@ __all__ = [
     "TeamModelChoice",
     "resolve_team_judge",
     "resolve_team_seat",
+    "team_cli_route",
     "harness_accepts_provider",
     "credentialless_harnesses",
     "direct_route_records_no_provider",
@@ -288,6 +289,26 @@ def _team_route(
     ):
         raise ValueError("missing or incompatible team protocol")
     return capability, route
+
+
+def team_cli_route(
+    cli: str, provider: CredentialProvider, kind: CredentialKind
+) -> tuple[str, TeamCliRoute]:
+    """The reviewed version of *cli* and the one route a key of this kind takes."""
+    capability = next(
+        (c for c in TEAM_CLI_CAPABILITIES if cli in (c.harness, *c.aliases)), None
+    )
+    if capability is None:
+        raise ValueError(f"{cli} is not a reviewed team executable")
+    routes = [
+        r
+        for r in capability.routes
+        if r.kind is kind
+        and MODEL_PROVIDERS[r.provider_id].credential_provider is provider
+    ]
+    if len(routes) != 1:
+        raise ValueError(f"{cli} has no reviewed team route for {provider} {kind}")
+    return capability.version, routes[0]
 
 
 def _team_catalog_model(

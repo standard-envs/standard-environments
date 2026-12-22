@@ -21,12 +21,14 @@ from ge_api.db.tables import (
     JobTeamLineup,
     JobTeamSeat,
     Task,
+    UserCredential,
 )
 from ge_api.schemas import (
     RUN_GROUP_TARGET_LIMIT,
     JobSubmitRequest,
     RunGroupLaunchRequest,
 )
+from ge_api.services.api_proxy import proxy_protocol
 from ge_api.services.continuation import plan_continuation
 from ge_api.services.credentials import (
     CREDENTIAL_RUN_SECONDS_CONFIG_KEY,
@@ -64,7 +66,11 @@ from ge_api.services.jobs import (
     task_job_config,
 )
 from ge_api.services.launch_admission import admit_launch
-from ge_api.services.model_catalogs import credential_ref
+from ge_api.services.model_catalogs import (
+    credential_models_catalog,
+    credential_ref,
+    user_listed_catalog,
+)
 from ge_api.services.owner_key_spend import (
     OWNER_KEYS_SPEND_REFUSAL,
     may_spend_owner_keys,
@@ -74,6 +80,12 @@ from ge_api.services.run_groups import PreparedRunGroup, RunGroupRefused, Select
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
 from ge_api.services.task_storage import task_storage_reachable
 from ge_api.settings import ApiSettings
+from ge_cli_core.models.job_env import judge_provider_for_selector
+from ge_cli_core.models.model_providers import (
+    TEAM_CLI_CAPABILITIES,
+    CatalogSource,
+    TeamCliRoute,
+)
 from ge_cli_core.models.model_shapes import is_self_hosted_alias
 from ge_cli_core.team import (
     TEAM_HARNESS,
@@ -84,13 +96,21 @@ from ge_cli_core.team import (
     command_inputs,
     workflow,
 )
+from ge_cli_core.team import TeamJudge as JudgeSelection
 from ge_core.adapters.factory import Services
 from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.bundle import LegacyTarballBundle, read_bundle_files
 from ge_core.harbor.continuation import TaskContinuation
 from ge_core.harbor.harness_registry import HarnessRegistryView
+from ge_core.harbor.provider_support import (
+    TeamCredential,
+    resolve_team_judge,
+    resolve_team_seat,
+    team_cli_route,
+)
 from ge_core.harbor.team_contract import authored_workflow
 from ge_core.models.credential import CredentialRole
+from ge_core.ports.gateway_route import GatewayProtocol
 from ge_core.ports.identity import Principal
 from ge_core.ports.meter import enforce_ceiling
 from ge_core.ports.runner import RunStatus
@@ -115,11 +135,24 @@ class TeamTargetSeat:
     credential_id: UUID | None = None
     gateway: str | None = None
     options: dict[str, Any] = field(default_factory=dict)
+    #: What the seat was admitted to run on its key; stored beside that key, because
+    #: `job_team_seats.options` feeds the public evaluation digest.
+    binding: dict[str, Any] | None = None
 
     @property
     def key(self) -> tuple[Any, ...]:
         """What admission checks: a seat that differs only by lineup is checked once."""
-        return self.seat_name, self.cli, self.model, self.credential_id
+        return (
+            self.seat_name,
+            self.cli,
+            self.model,
+            self.reasoning,
+            self.credential_id,
+        )
+
+
+#: A seat's saved key and the binding it was admitted with.
+SeatGrant = tuple[UUID, dict[str, Any] | None]
 
 
 @dataclass(frozen=True, slots=True)
@@ -294,6 +327,119 @@ async def plan_group(
     return TeamPlan(shared, teams)
 
 
+def _seat_versions(launch: RunGroupLaunchRequest | JobSubmitRequest) -> dict[str, str]:
+    """The release each catalog seat runs: the launch's pick, else the reviewed one."""
+    reviewed = {row.harness: row.version for row in TEAM_CLI_CAPABILITIES}
+    return reviewed | dict(launch.harness_versions)
+
+
+async def _team_credential(
+    session: AsyncSession,
+    catalogs: ModelCatalogService | None,
+    key: UserCredential,
+    role: CredentialRole,
+    route: TeamCliRoute | None,
+    version: str | None,
+) -> TeamCredential:
+    """*key* with its own model list. A judge the gateway serves has no CLI *route*."""
+    row = route.catalog_provider if route else None
+    if row is not None and row.catalog_source is CatalogSource.USER_LISTED:
+        catalog = await user_listed_catalog(session, row, key, version=version)
+    elif catalogs is None:
+        raise JobSubmissionRefused("its credential's models cannot be read")
+    else:
+        catalog = await credential_models_catalog(session, catalogs, key)
+    # A saved proxy records only its family, so Responses support stays unproven here.
+    anthropic = proxy_protocol(key.provider) is GatewayProtocol.ANTHROPIC_COMPATIBLE
+    spoken = (
+        route is not None
+        and route.mode == "proxy"
+        and (route.protocol == "messages") is anthropic
+    )
+    return TeamCredential(
+        credential_id=key.credential_id,
+        role=role,
+        provider=key.provider,
+        kind=key.kind,
+        route=route.mode if route else "byok",
+        catalog=catalog,
+        protocol=route.protocol if route and spoken else None,
+    )
+
+
+async def _seat_binding(
+    session: AsyncSession,
+    catalogs: ModelCatalogService | None,
+    seat: TeamTargetSeat | JobTeamSeat,
+    key: UserCredential | None,
+    *,
+    version: str | None,
+    selection: SeatCredential | SeatTarget | None = None,
+) -> dict[str, Any] | None:
+    """What *seat* runs on *key*, at *version* or the reviewed one; none for a script.
+    The binding holds no credential material."""
+    member = {"cli": seat.cli, "model": seat.model, "reasoning": seat.reasoning}
+    credential = None
+    try:
+        if not seat.is_scripted:
+            if key is None:
+                raise JobSubmissionRefused("a model seat needs a saved credential")
+            reviewed, route = team_cli_route(seat.cli, key.provider, key.kind)
+            version = version or reviewed
+            credential = await _team_credential(
+                session, catalogs, key, CredentialRole.AGENT, route, version
+            )
+            selection = selection or SeatCredential(credential_id=key.credential_id)
+        choice = resolve_team_seat(
+            member, selection, version=version, credential=credential
+        )
+    except ValueError as exc:
+        raise JobSubmissionRefused(str(exc)) from exc
+    if choice is None:
+        return None
+    return {
+        "provider": choice.provider.value,
+        "kind": choice.kind.value,
+        "route": choice.route,
+        "protocol": choice.protocol,
+        "harness": choice.harness,
+        "version": choice.version,
+        "model": choice.model,
+        "effort": choice.effort,
+    }
+
+
+async def require_team_judge(
+    session: AsyncSession,
+    catalogs: ModelCatalogService | None,
+    env: Mapping[str, str] | None,
+    key: UserCredential | None,
+) -> None:
+    """Refuse a team's judge unless its own key serves the model its selectors name.
+    A run that names neither keeps the task's own grading."""
+    selector = (env or {}).get("REWARDKIT_JUDGE")
+    if not selector and key is None:
+        return
+    if not selector or key is None:
+        raise JobSubmissionRefused(
+            "a team's judge needs both REWARDKIT_JUDGE and a judge credential"
+        )
+    version = route = None
+    row = judge_provider_for_selector(selector)
+    try:
+        if row is not None and row.harness:
+            version, route = team_cli_route(row.harness, key.provider, key.kind)
+        resolve_team_judge(
+            JudgeSelection(env=dict(env or {}), credential_id=key.credential_id),
+            version=version,
+            credential=await _team_credential(
+                session, catalogs, key, CredentialRole.JUDGE, route, version
+            ),
+        )
+    except ValueError as exc:
+        raise JobSubmissionRefused(f"judge: {exc}") from exc
+
+
 @dataclass(frozen=True, slots=True)
 class TeamLaunch:
     """What every check and job of one team launch reads."""
@@ -437,26 +583,34 @@ class TeamLaunch:
         launch: RunGroupLaunchRequest | JobSubmitRequest,
         targets: Sequence[TeamTarget],
     ) -> tuple[TeamTarget, ...]:
-        """*targets* once each distinct seat passed, with its options as admitted."""
+        """*targets* once each distinct seat passed, with its options and binding."""
         choices = launch.team_lineup.seats if launch.team_lineup else {}
         admitted: dict[tuple[Any, ...], dict[str, Any]] = {}
         distinct = {seat.key: seat for target in targets for seat in target.seats}
         for key, seat in distinct.items():
-            options = admitted[key] = {}
             choice = choices.get(seat.seat_name)
             try:
                 selected = await self._own_key(seat)
-                if isinstance(choice, SeatTarget):
-                    options |= await self._catalog_options(seat, selected)
-                    # `job_team_seats` has no column of its own for this choice.
-                    if choice.compaction is not None:
-                        options["compaction"] = choice.compaction
+                options = (
+                    await self._catalog_options(seat, selected)
+                    if isinstance(choice, SeatTarget)
+                    else {}
+                )
+                binding = await _seat_binding(
+                    self.session,
+                    self.catalogs,
+                    seat,
+                    selected.get(CredentialRole.AGENT),
+                    version=launch.harness_versions.get(seat.cli),
+                    selection=choice,
+                )
             except (JobSubmissionRefused, CredentialUnusable) as exc:
                 raise RunGroupRefused(f"seat {seat.seat_name!r}: {exc}") from exc
+            admitted[key] = {"options": options, "binding": binding}
         return tuple(
             replace(
                 target,
-                seats=tuple(replace(s, options=admitted[s.key]) for s in target.seats),
+                seats=tuple(replace(s, **admitted[s.key]) for s in target.seats),
             )
             for target in targets
         )
@@ -480,7 +634,7 @@ async def add_team_rows(
     session: AsyncSession,
     lineups: Sequence[JobTeamLineup],
     seats: Sequence[JobTeamSeat],
-    keys: Mapping[tuple[UUID, str], UUID],
+    grants: Mapping[tuple[UUID, str], SeatGrant],
 ) -> None:
     """Write lineups, then seats, then keys: each table refers to the one before."""
     session.add_all(lineups)
@@ -488,8 +642,10 @@ async def add_team_rows(
     session.add_all(seats)
     await session.flush()
     session.add_all(
-        JobSeatCredential(job_id=job_id, seat_name=name, credential_id=key)
-        for (job_id, name), key in keys.items()
+        JobSeatCredential(
+            job_id=job_id, seat_name=name, credential_id=key, binding=binding
+        )
+        for (job_id, name), (key, binding) in grants.items()
     )
     await session.flush()
 
@@ -523,17 +679,17 @@ async def _write_team_jobs(
             for seat in target.seats
         ],
         {
-            (job.job_id, name): key
+            (job.job_id, name): grant
             for job, _, target, _ in slots
-            for name, key in _seat_keys(target).items()
+            for name, grant in _seat_grants(target).items()
         },
     )
 
 
-def _seat_keys(target: TeamTarget) -> dict[str, UUID]:
-    """Seat name -> the saved key it runs on, for the seats that name one."""
+def _seat_grants(target: TeamTarget) -> dict[str, SeatGrant]:
+    """Seat name -> its saved key and binding, for the seats that name a key."""
     return {
-        seat.seat_name: seat.credential_id
+        seat.seat_name: (seat.credential_id, seat.binding)
         for seat in target.seats
         if seat.credential_id is not None
     }
@@ -594,6 +750,9 @@ async def _team_judge(
     )
     for task in tasks:
         require_judge_key(task, user_id, judge, keys.get(CredentialRole.JUDGE))
+    await require_team_judge(
+        context.session, context.catalogs, env, keys.get(CredentialRole.JUDGE)
+    )
     return TeamJudge(env, keys)
 
 
@@ -648,14 +807,13 @@ async def submit_team_jobs(
     context: TeamLaunch,
     launch: RunGroupLaunchRequest,
     prepared: PreparedRunGroup,
-    harness_versions: Mapping[str, str],
     sandboxes: Sequence[ChildSandbox],
     continuations: Mapping[str | None, TaskContinuation],
     organization_id: UUID | None,
 ) -> tuple[list[JobSubmission], tuple[TeamTarget, ...]]:
     """Check one launch's lineups, keys and judge, then write a job per slot."""
     plan = await plan_group(
-        context.services.storage, prepared, launch, harness_versions
+        context.services.storage, prepared, launch, _seat_versions(launch)
     )
     plan = replace(plan, targets=await context.admit(launch, plan.targets))
     judge = await _team_judge(context, launch, [s.ran for s in prepared.tasks])
@@ -684,7 +842,7 @@ async def submit_team_jobs(
 def _lineup_identity(
     digest: str,
     seats: Iterable[TeamTargetSeat | JobTeamSeat],
-    keys: Mapping[str, UUID],
+    grants: Mapping[str, SeatGrant],
     picked: Mapping[str, str],
 ) -> tuple[Any, ...]:
     """What makes two launches one lineup. A release counts only where this launch
@@ -697,7 +855,13 @@ def _lineup_identity(
         }
         for seat in seats
     }
-    return digest, rows, dict(keys)
+    keys = {
+        name: (key, binding)
+        if binding is None or binding["harness"] in picked
+        else (key, {**binding, "version": None})
+        for name, (key, binding) in grants.items()
+    }
+    return digest, rows, keys
 
 
 async def _active_lineup(
@@ -709,7 +873,7 @@ async def _active_lineup(
     return _lineup_identity(
         lineup.lineup_digest,
         await _job_seats(session, job_id),
-        await _job_seat_keys(session, job_id),
+        await _job_seat_grants(session, job_id),
         picked,
     )
 
@@ -718,7 +882,6 @@ async def submit_team_job(
     context: TeamLaunch,
     launch: JobSubmitRequest,
     task: Task,
-    harness_versions: Mapping[str, str],
     sandbox: ChildSandbox,
     continuation: TaskContinuation | None,
     credential_preflight: CredentialPreflight,
@@ -731,15 +894,15 @@ async def submit_team_job(
         f"{task.org}/{task.name}",
         task.archive_digest,
         launch,
-        harness_versions,
+        _seat_versions(launch),
     )
     [target] = await context.admit(launch, targets)
     judge = await _team_judge(context, launch, [task])
     job = _team_job(context, task, target, sandbox, continuation, judge)
-    keys = _seat_keys(target)
+    grants = _seat_grants(target)
     bindings = {role: key.credential_id for role, key in judge.keys.items()}
     await credential_preflight(
-        [*keys.values(), *bindings.values()],
+        [*(key for key, _ in grants.values()), *bindings.values()],
         run_seconds=_declared_run_seconds(continuation),
     )
     # Review finding (look for the active job before checking its keys) shown invalid:
@@ -762,7 +925,7 @@ async def submit_team_job(
             environment_kwargs=sandbox.environment_kwargs,
             active_team_lineup=await _active_lineup(session, active.job_id, picked),
             team_lineup=_lineup_identity(
-                target.lineup_digest, target.seats, keys, picked
+                target.lineup_digest, target.seats, grants, picked
             ),
         )
         if incompatible:
@@ -789,14 +952,14 @@ async def _job_seats(session: AsyncSession, job_id: UUID) -> list[JobTeamSeat]:
     )
 
 
-async def _job_seat_keys(session: AsyncSession, job_id: UUID) -> dict[str, UUID]:
-    """Seat name -> the saved key a stored job runs it on, in seat order."""
+async def _job_seat_grants(session: AsyncSession, job_id: UUID) -> dict[str, SeatGrant]:
+    """Seat name -> the saved key and binding a stored job runs it on, in seat order."""
     rows = await session.scalars(
         sa.select(JobSeatCredential)
         .where(JobSeatCredential.job_id == job_id)
         .order_by(JobSeatCredential.seat_name)
     )
-    return {row.seat_name: row.credential_id for row in rows}
+    return {row.seat_name: (row.credential_id, row.binding) for row in rows}
 
 
 async def require_seat_keys(
@@ -824,12 +987,48 @@ async def require_seat_keys(
             raise refusal(f"seat {name!r}: {exc}") from exc
 
 
-async def retry_seat_keys(
-    session: AsyncSession, source_id: UUID, *, user_id: str, may_spend_owner_keys: bool
-) -> dict[str, UUID]:
-    """The keys an ungrouped team job launched its seats with, all still runnable. A
-    deleted key is only revoked, so its row still names the seat it refuses."""
-    keys = await _job_seat_keys(session, source_id)
+async def require_seat_bindings(
+    session: AsyncSession,
+    source_id: UUID,
+    keys: Mapping[str, UUID],
+    *,
+    catalogs: ModelCatalogService | None,
+    refusal: type[Exception],
+) -> None:
+    """Refuse a retry by the first seat whose runnable key no longer gives exactly the
+    binding *source_id* froze, so it never changes model, route or who pays."""
+    grants = await _job_seat_grants(session, source_id)
+    for seat in await _job_seats(session, source_id):
+        name = seat.seat_name
+        key_id, frozen = grants.get(name, (None, None))
+        try:
+            if key_id != keys.get(name):
+                raise JobSubmissionRefused("its original credential is gone")
+            key = await session.get(UserCredential, key_id) if key_id else None
+            binding = await _seat_binding(
+                session, catalogs, seat, key, version=(frozen or {}).get("version")
+            )
+        except JobSubmissionRefused as exc:
+            raise refusal(f"seat {name!r}: {exc}") from exc
+        if binding != frozen:
+            raise refusal(
+                f"seat {name!r}: its credential no longer gives the model and route "
+                "this run froze; launch a new run"
+            )
+
+
+async def require_retry_seats(
+    session: AsyncSession,
+    source_id: UUID,
+    *,
+    user_id: str,
+    may_spend_owner_keys: bool,
+    catalogs: ModelCatalogService | None,
+) -> None:
+    """Refuse an ungrouped team job's retry unless every seat still runs as launched.
+    A deleted key is only revoked, so its row still names the seat it refuses."""
+    grants = await _job_seat_grants(session, source_id)
+    keys = {name: key for name, (key, _) in grants.items()}
     # A team job has no route: a gateway seat with no key of its own is on the owner's.
     if not may_spend_owner_keys and any(
         seat.gateway
@@ -841,18 +1040,19 @@ async def retry_seat_keys(
     await require_seat_keys(
         session, keys, user_id=user_id, refusal=JobSubmissionRefused
     )
-    return keys
+    await require_seat_bindings(
+        session, source_id, keys, catalogs=catalogs, refusal=JobSubmissionRefused
+    )
 
 
 async def clone_team(
     session: AsyncSession,
     source_id: UUID,
     job_id: UUID,
-    keys: Mapping[str, UUID],
     *,
     refusal: type[Exception],
 ) -> None:
-    """Give a replacement its source's exact lineup and seats, on the given *keys*."""
+    """Give a replacement its source's exact lineup, seats, seat keys and bindings."""
     lineup = await session.get(JobTeamLineup, source_id)
     if lineup is None:
         raise refusal("retry source has no frozen team lineup")
@@ -874,5 +1074,8 @@ async def clone_team(
             )
             for seat in await _job_seats(session, source_id)
         ],
-        {(job_id, name): key for name, key in keys.items()},
+        {
+            (job_id, name): grant
+            for name, grant in (await _job_seat_grants(session, source_id)).items()
+        },
     )

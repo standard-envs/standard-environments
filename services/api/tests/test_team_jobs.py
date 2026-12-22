@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import sys
+from collections.abc import Callable
 from dataclasses import replace
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
@@ -14,14 +17,20 @@ from pydantic import ValidationError
 from test_team_run_groups import (
     ALICE,
     GRID,
+    JUDGE_ENV,
     JUDGE_KEY,
     LEAD_KEY,
+    SAVED,
+    SPARE_KEY,
     TASK_ID,
     TEAM,
     WORKER_KEY,
     Recorder,
     RetrySession,
     _columns,
+    listing,
+    saved,
+    stored_lists,
 )
 
 from ge_api.db.tables import (
@@ -33,28 +42,50 @@ from ge_api.db.tables import (
 )
 from ge_api.routers import jobs as router
 from ge_api.schemas import JobSubmitRequest
+from ge_api.services import credentials, run_group_lanes, team_submission
 from ge_api.services import jobs as jobs_service
-from ge_api.services import run_group_lanes, team_submission
-from ge_api.services.credentials import CredentialNotFound, CredentialUnusable
-from ge_core.models.credential import CredentialRole
+from ge_api.services.credentials import (
+    RAW_JUDGE_CREDENTIAL_REFUSAL,
+    CredentialNotFound,
+    CredentialUnusable,
+)
+from ge_api.services.evaluation_config import _normalize_team_seats
+from ge_cli_core.models.model_providers import TEAM_CLI_CAPABILITIES
+from ge_core.harbor import provider_support
+from ge_core.models.credential import CredentialKind, CredentialRole
+from ge_core.models.review import ReviewState
+from ge_core.models.task import TaskVisibility
+from ge_core.ports.identity import Principal, Role
 from ge_core.ports.meter import SpendRefused
 from ge_core.ports.runner import RunStatus
 
 ORGANIZATION = UUID(int=31)
-JUDGE = "openrouter/anthropic/claude-sonnet-4.5"
-KEYS = {"lead": str(LEAD_KEY), "worker-1": str(WORKER_KEY)}
+#: The lead's Claude login, and one Codex login both workers share.
+KEYS = {
+    "lead": str(LEAD_KEY),
+    "worker-1": str(WORKER_KEY),
+    "worker-2": str(WORKER_KEY),
+}
+WORKERS = {
+    name: {"credential_id": str(WORKER_KEY)} for name in ("worker-1", "worker-2")
+}
 SELF_HOSTED = "sh-0a1b2c3d-qwen2.5-7b-instruct"
 
 
 def _body(lineup: dict[str, Any] | None = None, **fields: Any) -> JobSubmitRequest:
-    """One team launch of one task, with the authored lineup unless told otherwise."""
+    """One team launch of one task, by default the authored lineup on `KEYS`."""
     return JobSubmitRequest.model_validate(
         {
             "task_id": str(TASK_ID),
             "team_lineup": lineup or {"authored": True},
             "sandbox": {"provider": "gcpbatch"},
-            "env": {"REWARDKIT_JUDGE": JUDGE},
+            "env": JUDGE_ENV,
             "judge_credential_id": str(JUDGE_KEY),
+            **(
+                {}
+                if lineup or "team_lineup" in fields
+                else {"profile_credentials": KEYS}
+            ),
             **fields,
         }
     )
@@ -73,9 +104,7 @@ class Launch:
         self.session.scalar = AsyncMock(return_value=self.task)
         self.admission: Any = AsyncMock(return_value={})
         self.admission.select = AsyncMock(
-            return_value={
-                CredentialRole.JUDGE: SimpleNamespace(credential_id=JUDGE_KEY)
-            }
+            return_value={CredentialRole.JUDGE: SAVED[JUDGE_KEY]}
         )
         self.preflight = AsyncMock()
         self.services: Any = SimpleNamespace(
@@ -116,7 +145,9 @@ class Launch:
         for name, value in {
             "read_bundle_files": AsyncMock(return_value={"task.toml": TEAM}),
             "require_judge_key": MagicMock(),
-            "assert_usable_for_run": AsyncMock(),
+            "assert_usable_for_run": AsyncMock(
+                side_effect=lambda *_, credential_id, **__: SAVED[credential_id]
+            ),
             # Neither authored CLI has a key kind here; loading the roster is slow.
             "credential_requirements_for_agents": lambda agents: [None for _ in agents],
             "enforce_ceiling": self.ceiling,
@@ -145,7 +176,13 @@ class Launch:
 
 
 @pytest.fixture
-def launch(monkeypatch: pytest.MonkeyPatch) -> Launch:
+def listed(monkeypatch: pytest.MonkeyPatch) -> dict[str, dict[str, tuple[str, ...]]]:
+    """The stored lists every admission here reads."""
+    return stored_lists(monkeypatch)
+
+
+@pytest.fixture
+def launch(monkeypatch: pytest.MonkeyPatch, listed: Any) -> Launch:
     """A launch on a lane that runs teams."""
     return Launch(monkeypatch)
 
@@ -178,7 +215,11 @@ async def test_a_job_freezes_its_one_lineup(launch: Launch) -> None:
     assert {
         (k.job_id, k.seat_name, k.credential_id)
         for k in launch.session.of(JobSeatCredential)
-    } == {(job.job_id, "lead", LEAD_KEY), (job.job_id, "worker-1", WORKER_KEY)}
+    } == {
+        (job.job_id, "lead", LEAD_KEY),
+        (job.job_id, "worker-1", WORKER_KEY),
+        (job.job_id, "worker-2", WORKER_KEY),
+    }
 
 
 @pytest.mark.parametrize("lane", ["docker", "gcpbatch", None], ids=str)
@@ -259,10 +300,11 @@ async def test_a_seat_key_that_cannot_run_refuses_by_seat(
 ) -> None:
     """A revoked key stops the launch and names the seat that asked for it."""
 
-    async def usable(_session: Any, *, credential_id: UUID, user_id: str) -> None:
+    async def usable(_session: Any, *, credential_id: UUID, user_id: str) -> Any:
         """Only the worker's key is dead."""
         if credential_id == WORKER_KEY:
             raise CredentialUnusable("agent credential is revoked")
+        return SAVED[credential_id]
 
     monkeypatch.setattr(team_submission, "assert_usable_for_run", usable)
     with pytest.raises(HTTPException, match="seat 'worker-1': .* revoked") as refused:
@@ -338,41 +380,54 @@ def _replay(launch: Launch, job: JobSubmission) -> None:
 SEAT = {
     "harness": "codex",
     "provider_model_id": "openai/sol",
-    "credential_id": str(LEAD_KEY),
+    "credential_id": str(SPARE_KEY),
 }
+#: One catalog seat; both workers keep the task's own runtime on their own key.
+SEATS = {"seats": {"lead": SEAT, **WORKERS}}
 GATEWAY_SEAT = {"harness": "codex", "provider_model_id": "m", "gateway": "litellm"}
+REVIEWED = "0.178.0"
 
 
 @pytest.fixture
-def catalog(monkeypatch: pytest.MonkeyPatch, launch: Launch) -> dict[str, str]:
-    """Catalog seats pass admission; the returned map is the newest release of each."""
-    newest = {"codex": "1.0.0"}
+def review(monkeypatch: pytest.MonkeyPatch, launch: Launch) -> Callable[[str], None]:
+    """Catalog seats pass the options check; the returned call moves codex's one
+    reviewed release, which every launch checks a seat against."""
     monkeypatch.setattr(
         team_submission.TeamLaunch, "_catalog_options", AsyncMock(return_value={})
     )
 
     async def freeze(*_: Any, requested: Any, **__: Any) -> dict[str, str]:
-        """Each pick, else the newest release."""
-        return {**newest, **requested}
+        """Each pick, else a newest release no team CLI was reviewed at."""
+        return {"codex": "9.9.9", **requested}
 
     monkeypatch.setattr(router, "freeze_launch_versions", freeze)
     monkeypatch.setattr(router, "refresh_missing_picks", AsyncMock())
-    return newest
+
+    def move(version: str) -> None:
+        """Review codex at *version* only."""
+        rows = tuple(
+            replace(row, version=version) if row.harness == "codex" else row
+            for row in TEAM_CLI_CAPABILITIES
+        )
+        for module in (team_submission, provider_support):
+            monkeypatch.setattr(module, "TEAM_CLI_CAPABILITIES", rows)
+
+    return move
 
 
 async def test_the_same_launch_answers_with_its_active_job(
-    launch: Launch, catalog: dict[str, str]
+    launch: Launch, review: Callable[[str], None]
 ) -> None:
     """A repeated launch returns the running job, spends nothing again, and keeps the
-    release that job froze even after a newer one came out."""
-    body = _body({"seats": {"lead": SEAT}})
+    release that job froze even after a newer one was reviewed."""
+    body = _body(SEATS)
     job = await launch.submit(body)
     assert [s.harness_version for s in launch.session.of(JobTeamSeat)] == [
-        "1.0.0",
+        REVIEWED,
         None,
         None,
     ]
-    catalog["codex"] = "2.0.0"
+    review("0.179.0")
     _replay(launch, job)
     launch.ceiling.reset_mock()
     assert await launch.submit(body) is job
@@ -383,27 +438,35 @@ async def test_the_same_launch_answers_with_its_active_job(
 @pytest.mark.parametrize(
     "other, field",
     [
-        ({"team_lineup": {"authored": True}}, "team lineup"),
+        (
+            {"team_lineup": {"authored": True}, "profile_credentials": KEYS},
+            "team lineup",
+        ),
         (
             {
                 "team_lineup": {
-                    "seats": {"lead": {**SEAT, "credential_id": str(WORKER_KEY)}}
+                    "seats": {
+                        "lead": {**SEAT, "credential_id": str(WORKER_KEY)},
+                        **WORKERS,
+                    }
                 }
             },
             "team lineup",
         ),
-        ({"harness_versions": {"codex": "2.0.0"}}, "team lineup"),
-        ({"env": {"REWARDKIT_JUDGE": JUDGE + "-other"}}, "env"),
+        ({"harness_versions": {"codex": "0.179.0"}}, "team lineup"),
+        ({"env": {**JUDGE_ENV, "CODEX_MODEL_EFFORT": "high"}}, "env"),
     ],
     ids=["lineup", "seat key", "picked release", "judge"],
 )
 async def test_another_launch_does_not_answer_with_the_active_job(
-    launch: Launch, catalog: dict[str, str], other: dict[str, Any], field: str
+    launch: Launch, review: Callable[[str], None], other: dict[str, Any], field: str
 ) -> None:
     """While one lineup runs, a different one is refused by what differs."""
-    first = {"team_lineup": {"seats": {"lead": SEAT}}}
+    first = {"team_lineup": SEATS}
     job = await launch.submit(_body(**first))
     _replay(launch, job)
+    if picked := other.get("harness_versions"):
+        review(picked["codex"])
     with pytest.raises(HTTPException) as refused:
         await launch.submit(_body(**{**first, **other}))
     assert refused.value.detail == f"active job has incompatible intent: {field}"
@@ -415,7 +478,9 @@ async def test_a_profile_key_is_part_of_the_launch(launch: Launch) -> None:
     job = await launch.submit(_body(profile_credentials=KEYS))
     _replay(launch, job)
     with pytest.raises(HTTPException, match="incompatible intent: team lineup$"):
-        await launch.submit(_body(profile_credentials={"lead": str(LEAD_KEY)}))
+        await launch.submit(
+            _body(profile_credentials={**KEYS, "worker-2": str(SPARE_KEY)})
+        )
 
 
 def _retried(
@@ -426,10 +491,9 @@ def _retried(
     source.failure_retryable, source.attempts = True, 3
     source.external_ref, source.last_error = "vm-1", "agent died"
     session = RetrySession(launch.session, [False, source, None, launch.task])
-    judge = SimpleNamespace(credential_id=JUDGE_KEY)
     for name, value in {
         "select_credentials_for_job": AsyncMock(
-            return_value={CredentialRole.JUDGE: judge}
+            return_value={CredentialRole.JUDGE: SAVED[JUDGE_KEY]}
         ),
         "raw_judge_credential_refusal": lambda *_, **__: None,
         "_subject_admits_raw_judge": lambda *_: True,
@@ -458,6 +522,289 @@ async def _retry(launch: Launch, session: RetrySession, source: JobSubmission) -
     )
 
 
+def _bindings(session: Recorder) -> dict[str, Any]:
+    """Seat name -> the binding stored beside its key."""
+    return {row.seat_name: row.binding for row in session.of(JobSeatCredential)}
+
+
+async def test_a_launch_freezes_each_seats_binding(launch: Launch) -> None:
+    """Every seat stores what it was admitted to run; two seats may share one login. No
+    row holds a secret, and the seat rows stay fit for the public evaluation digest."""
+    await launch.submit(_body())
+    codex = {
+        "provider": "openai",
+        "kind": "oauth_subscription",
+        "route": "login",
+        "protocol": "responses",
+        "harness": "codex",
+        "version": REVIEWED,
+        "model": "sol",
+        "effort": None,
+    }
+    claude = {
+        **codex,
+        "provider": "anthropic",
+        "protocol": "messages",
+        "harness": "claude-code",
+        "version": "2.1.348",
+        "model": "opus",
+    }
+    assert _bindings(launch.session) == {
+        "lead": claude,
+        "worker-1": codex,
+        "worker-2": codex,
+    }
+    stored = [
+        _columns(row)
+        for kind in (JobSubmission, JobTeamLineup, JobTeamSeat, JobSeatCredential)
+        for row in launch.session.of(kind)
+    ]
+    assert "vault/" not in repr(stored)
+    seats = {row.seat_name: _columns(row) for row in launch.session.of(JobTeamSeat)}
+    assert _normalize_team_seats(seats) is not None
+
+
+def _lead(**seat: Any) -> dict[str, Any]:
+    """A launch whose lead is `SEAT` with these changes."""
+    return {"lineup": {"seats": {"lead": {**SEAT, **seat}, **WORKERS}}}
+
+
+@pytest.mark.parametrize(
+    "fields, message",
+    [
+        (
+            {"profile_credentials": {**KEYS, "worker-2": str(LEAD_KEY)}},
+            "seat 'worker-2': codex has no reviewed team route for anthropic",
+        ),
+        (
+            {"profile_credentials": {k: KEYS[k] for k in ("lead", "worker-1")}},
+            "seat 'worker-2': a model seat needs a saved credential",
+        ),
+        (_lead(provider_model_id="openai/other"), "seat 'lead': .*exact team model"),
+        (_lead(compaction=True), "seat 'lead': unsupported team seat option"),
+        (_lead(harness="opencode"), "seat 'lead': opencode is not a reviewed team"),
+        (_lead(gateway="litellm"), "seat 'lead': seat gateway and credential route"),
+        (
+            {**_lead(), "harness_versions": {"codex": "0.177.0"}},
+            "seat 'lead': unsupported team executable or version",
+        ),
+    ],
+    ids=["provider", "no key", "model", "compaction", "cli", "gateway", "version"],
+)
+async def test_an_incompatible_seat_is_refused_by_name(
+    launch: Launch, review: Any, fields: dict[str, Any], message: str
+) -> None:
+    """Nothing is written or charged for a seat its own key cannot run."""
+    with pytest.raises(HTTPException, match=message) as refused:
+        await launch.submit(_body(**fields))
+    assert refused.value.status_code == 409
+    assert launch.session.rows == []
+    launch.ceiling.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "fields, status, message",
+    [
+        ({"user_id": "bob"}, 403, "belongs to the user who registered it"),
+        ({"revoked_at": datetime(2026, 12, 1, tzinfo=UTC)}, 409, "'worker-1': .*revo"),
+    ],
+    ids=["another user's", "revoked"],
+)
+async def test_a_seat_runs_only_on_its_launchers_live_key(
+    monkeypatch: pytest.MonkeyPatch,
+    launch: Launch,
+    fields: dict[str, Any],
+    status: int,
+    message: str,
+) -> None:
+    """Ownership and health come from the stored credential, by the real check."""
+    keys = {**SAVED, WORKER_KEY: saved(WORKER_KEY, "openai", **fields)}
+    launch.session.get = AsyncMock(side_effect=lambda _kind, key: keys.get(key))
+    monkeypatch.setattr(
+        team_submission, "assert_usable_for_run", credentials.assert_usable_for_run
+    )
+    with pytest.raises(HTTPException, match=message) as refused:
+        await launch.submit(_body())
+    assert refused.value.status_code == status
+    assert launch.session.rows == []
+
+
+async def test_a_seat_that_waits_for_a_message_is_checked_like_any_other(
+    monkeypatch: pytest.MonkeyPatch, launch: Launch, listed: Any
+) -> None:
+    """A deferred seat spends its key later, so its model is still checked now."""
+    head, worker = TEAM.rsplit(b'model = "sol"', 1)
+    waiting = head + b'model = "luna"\nstart = "on_message"' + worker
+    monkeypatch.setattr(
+        team_submission,
+        "read_bundle_files",
+        AsyncMock(return_value={"task.toml": waiting}),
+    )
+    await launch.submit(_body())
+    assert _bindings(launch.session)["worker-2"]["model"] == "luna"
+    del listed["openai"]["luna"]
+    launch.session.rows.clear()
+    with pytest.raises(HTTPException, match="seat 'worker-2': .*exact team model"):
+        await launch.submit(_body())
+    assert launch.session.rows == []
+
+
+async def test_lineups_that_differ_only_in_effort_freeze_their_own_binding(
+    monkeypatch: pytest.MonkeyPatch, launch: Launch, listed: Any
+) -> None:
+    """The effort is part of what a seat runs, so one check cannot stand for two."""
+    listed["openai"]["sol"] = ("medium", "high")
+    seat = team_submission.TeamTargetSeat(
+        "worker-1",
+        None,
+        "codex",
+        "sol",
+        "medium",
+        False,
+        False,
+        False,
+        False,
+        credential_id=WORKER_KEY,
+    )
+    targets = [
+        team_submission.TeamTarget(level, level, (replace(seat, reasoning=level),))
+        for level in ("medium", "high")
+    ]
+    context = team_submission.TeamLaunch(
+        launch.session,
+        ALICE,
+        launch.services,
+        MagicMock(),
+        MagicMock(),
+        MagicMock(),
+        launch.admission,
+    )
+    admitted = await context.admit(_body(), targets)
+    assert [(target.seats[0].binding or {})["effort"] for target in admitted] == [
+        "medium",
+        "high",
+    ]
+
+
+DEEPSEEK = "deepseek-flash"
+
+
+@pytest.mark.parametrize(
+    "cli, provider, kind, model, expected",
+    [
+        (
+            "pi",
+            "deepseek",
+            CredentialKind.API_KEY,
+            DEEPSEEK,
+            ("byok", "chat_completions"),
+        ),
+        (
+            "pi",
+            "deepseek",
+            CredentialKind.API_PROXY,
+            DEEPSEEK,
+            ("proxy", "chat_completions"),
+        ),
+        (
+            "claude",
+            "anthropic",
+            CredentialKind.API_PROXY,
+            "opus",
+            ("proxy", "messages"),
+        ),
+    ],
+)
+async def test_a_key_kind_picks_its_own_route(
+    monkeypatch: pytest.MonkeyPatch,
+    cli: str,
+    provider: str,
+    kind: CredentialKind,
+    model: str,
+    expected: tuple[str, str],
+) -> None:
+    """An API key and a proxy read the credential's own list, and a proxy's protocol
+    comes from its recorded family."""
+    key = saved(SPARE_KEY, provider, kind)
+    read = AsyncMock(return_value=listing(key, {model: ()}))
+    monkeypatch.setattr(team_submission, "credential_models_catalog", read)
+    seat: Any = SimpleNamespace(cli=cli, model=model, reasoning=None, is_scripted=False)
+    catalogs: Any = object()
+    binding = await team_submission._seat_binding(
+        AsyncMock(), catalogs, seat, key, version=None
+    )
+    assert binding is not None
+    assert (binding["route"], binding["protocol"]) == expected
+    assert read.await_args.args[1:] == (catalogs, key)
+
+
+@pytest.mark.parametrize(
+    "env, key, message",
+    [
+        (JUDGE_ENV, saved(JUDGE_KEY, "anthropic"), "judge: codex has no reviewed"),
+        ({**JUDGE_ENV, "REWARDKIT_MODEL": "gone"}, SAVED[JUDGE_KEY], "judge: .*exact"),
+        (JUDGE_ENV, None, "needs both"),
+        ({}, SAVED[JUDGE_KEY], "needs both"),
+    ],
+    ids=["provider", "model", "no key", "no selector"],
+)
+async def test_a_judge_its_own_key_cannot_run_is_refused(
+    launch: Launch, env: dict[str, str], key: Any, message: str
+) -> None:
+    """The judge is checked on its own key, never on a seat's."""
+    launch.admission.select.return_value = {CredentialRole.JUDGE: key} if key else {}
+    with pytest.raises(HTTPException, match=message) as refused:
+        await launch.submit(
+            _body(env=env, judge_credential_id=str(JUDGE_KEY) if key else None)
+        )
+    assert refused.value.status_code == 409
+    assert launch.session.rows == []
+
+
+async def test_a_team_that_names_no_judge_keeps_the_tasks_own_grading(
+    launch: Launch,
+) -> None:
+    """Neither a selector nor a judge key is no choice to check."""
+    launch.admission.select.return_value = {}
+    job = await launch.submit(_body(env={}, judge_credential_id=None))
+    assert job.credentials == []
+
+
+async def test_a_raw_judge_key_on_anothers_unreviewed_task_is_refused_for_an_admin(
+    monkeypatch: pytest.MonkeyPatch, launch: Launch
+) -> None:
+    """ADR-0066: the task's verifier could read the key, and no role lifts that."""
+    launch.task.contributor_id = "bob"
+    launch.task.state, launch.task.visibility = (
+        ReviewState.DRAFT,
+        TaskVisibility.PRIVATE,
+    )
+    monkeypatch.setattr(
+        team_submission, "require_judge_key", jobs_service.require_judge_key
+    )
+    monkeypatch.setattr(
+        sys.modules[__name__], "ALICE", Principal(user_id="alice", role=Role.ADMIN)
+    )
+    with pytest.raises(HTTPException) as refused:
+        await launch.submit(_body())
+    assert refused.value.detail == RAW_JUDGE_CREDENTIAL_REFUSAL
+    assert launch.session.rows == []
+
+
+async def test_a_replay_compares_what_each_seat_froze(launch: Launch) -> None:
+    """A request that now resolves to another way of paying is not the running job,
+    and is refused before anything is charged."""
+    job = await launch.submit(_body())
+    [row] = [r for r in launch.session.of(JobSeatCredential) if r.seat_name == "lead"]
+    row.binding = {**row.binding, "route": "native", "kind": "api_key"}
+    _replay(launch, job)
+    launch.ceiling.reset_mock()
+    with pytest.raises(HTTPException, match="incompatible intent: team lineup$"):
+        await launch.submit(_body())
+    launch.ceiling.assert_not_awaited()
+    assert launch.session.rows == []
+
+
 async def test_a_retry_runs_the_exact_team_with_fresh_state(
     monkeypatch: pytest.MonkeyPatch, launch: Launch
 ) -> None:
@@ -474,17 +821,18 @@ async def test_a_retry_runs_the_exact_team_with_fresh_state(
     assert new.harbor_job_config == source.harbor_job_config
     env = {row.name: row.value for row in new.env}
     assert env == {row.name: row.value for row in source.env}
-    assert env["REWARDKIT_JUDGE"] == JUDGE
+    assert env == JUDGE_ENV
     assert [(c.role, c.credential_id) for c in new.credentials] == [
         (CredentialRole.JUDGE, JUDGE_KEY)
     ]
-    for kind, count in ((JobTeamLineup, 1), (JobTeamSeat, 3), (JobSeatCredential, 2)):
+    for kind, count in ((JobTeamLineup, 1), (JobTeamSeat, 3), (JobSeatCredential, 3)):
         before, after = launch.session.of(kind), session.of(kind)
         assert {row.job_id for row in after} == {new.job_id}
         assert len(after) == count
         assert [_columns(row, "job_id") for row in after] == [
             _columns(row, "job_id") for row in before
         ]
+    assert all(row.binding for row in session.of(JobSeatCredential))
 
 
 @pytest.mark.parametrize(
@@ -516,34 +864,169 @@ async def test_a_retry_names_the_seat_whose_key_is_gone(
 
 
 @pytest.mark.parametrize(
-    "seat, refused",
+    "stored, refusal",
     [
-        (GATEWAY_SEAT, True),
-        ({**GATEWAY_SEAT, "credential_id": str(LEAD_KEY)}, False),
-        ({**GATEWAY_SEAT, "provider_model_id": SELF_HOSTED}, False),
-        (SEAT, False),
+        ({"gateway": "litellm", "model": "m"}, "the owner's own"),
+        ({"gateway": "litellm", "model": SELF_HOSTED}, "needs a saved credential"),
+        ({}, "needs a saved credential"),
+        (None, None),
     ],
-    ids=["owner's keys", "own key", "self-hosted", "no gateway"],
+    ids=["owner's keys", "self-hosted", "no gateway", "own key"],
 )
-async def test_only_the_owner_retries_a_seat_on_the_owners_keys(
+async def test_a_retry_never_runs_a_seat_that_has_no_key_of_its_own(
     monkeypatch: pytest.MonkeyPatch,
     launch: Launch,
-    catalog: dict[str, str],
-    seat: dict[str, Any],
-    refused: bool,
+    review: Callable[[str], None],
+    stored: dict[str, Any] | None,
+    refusal: str | None,
 ) -> None:
-    """A gateway seat with no key of its own would spend the owner's again; one on the
-    caller's key or a self-hosted model would not."""
-    source = await launch.submit(_body({"seats": {"lead": seat}}))
+    """A stored gateway seat with no key would spend the owner's again, and any other
+    keyless seat would need a host login; only one on its own key runs again."""
+    source = await launch.submit(_body(SEATS))
+    if stored is not None:
+        rows = launch.session.rows
+        [lead] = [s for s in launch.session.of(JobTeamSeat) if s.seat_name == "lead"]
+        for name, value in stored.items():
+            setattr(lead, name, value)
+        rows[:] = [
+            row
+            for row in rows
+            if not (type(row) is JobSeatCredential and row.seat_name == "lead")
+        ]
     launch.services.model_gateway = None
     session = _retried(monkeypatch, launch, source)
-    if not refused:
+    if refusal is None:
         assert (await _retry(launch, session, source)).retry_of_job_id == source.job_id
         return
-    with pytest.raises(HTTPException, match="the owner's own") as answer:
+    with pytest.raises(HTTPException, match=refusal) as answer:
         await _retry(launch, session, source)
     assert answer.value.status_code == 409
     assert session.rows == []
+
+
+@pytest.mark.parametrize("change", ["model gone", "level added", "release"])
+async def test_a_retry_refuses_a_seat_that_no_longer_resolves_as_it_froze(
+    monkeypatch: pytest.MonkeyPatch,
+    launch: Launch,
+    listed: Any,
+    review: Callable[[str], None],
+    change: str,
+) -> None:
+    """The key still runs, but not what the job froze on it: the retry stops instead of
+    running another model, effort or CLI release."""
+    source = await launch.submit(_body())
+    launch.services.model_gateway = None
+    session = _retried(monkeypatch, launch, source)
+    if change == "model gone":
+        del listed["openai"]["sol"]
+    elif change == "level added":
+        listed["openai"]["sol"] = ("medium",)
+    else:
+        review("0.179.0")
+    with pytest.raises(HTTPException, match="seat 'worker-1': ") as refused:
+        await _retry(launch, session, source)
+    assert refused.value.status_code == 409
+    assert session.rows == []
+
+
+async def test_a_retry_refuses_a_key_that_now_pays_another_way(
+    monkeypatch: pytest.MonkeyPatch, launch: Launch
+) -> None:
+    """A login's seat never continues on an API key, even one that lists its model."""
+    source = await launch.submit(_body())
+    launch.services.model_gateway = None
+    session = _retried(monkeypatch, launch, source)
+    monkeypatch.setitem(
+        SAVED, WORKER_KEY, saved(WORKER_KEY, "openai", CredentialKind.API_KEY)
+    )
+    with pytest.raises(HTTPException, match="seat 'worker-1': .*this run froze"):
+        await _retry(launch, session, source)
+    assert session.rows == []
+
+
+async def test_a_retry_checks_its_judge_again(
+    monkeypatch: pytest.MonkeyPatch, launch: Launch, listed: Any
+) -> None:
+    """A judge model its key no longer lists refuses the retry before it spends."""
+    source = await launch.submit(_body())
+    launch.services.model_gateway = None
+    session = _retried(monkeypatch, launch, source)
+    del listed["openai"]["sol-judge"]
+    with pytest.raises(HTTPException, match="judge: ") as refused:
+        await _retry(launch, session, source)
+    assert refused.value.status_code == 409
+    assert session.rows == []
+
+
+async def test_a_trial_regrade_carries_only_the_judges_key(
+    monkeypatch: pytest.MonkeyPatch, launch: Launch
+) -> None:
+    """Grading a team's kept output again reads no seat key, so a dead one cannot block
+    it, and the new job holds only the judge's."""
+    source = await launch.submit(_body())
+    trial = SimpleNamespace(
+        trial_id=UUID(int=40),
+        job_id=source.job_id,
+        task_id=TASK_ID,
+        submitted_by="alice",
+        harbor_payload={},
+        trial_name="trial",
+    )
+    session = Recorder()
+
+    async def select(statement: Any) -> list[Any]:
+        """The locked source job; any seat table read fails the test."""
+        assert statement.column_descriptions[0]["entity"] is JobSubmission
+        return [source]
+
+    session.scalars = AsyncMock(side_effect=select)
+    found: Any = AsyncMock(side_effect=[trial, source, source])
+    session.get = found  # type: ignore[attr-defined]
+    session.scalar = AsyncMock(side_effect=[trial, None])  # type: ignore[attr-defined]
+    chosen = AsyncMock(return_value={CredentialRole.JUDGE: SAVED[JUDGE_KEY]})
+    root = SimpleNamespace(
+        cyclic=False, trial=trial, source_failure=None, trial_count=1
+    )
+    choice = SimpleNamespace(task=launch.task, refusal=None)
+    for name, value in {
+        "may_grade": AsyncMock(return_value=True),
+        "regrade_root_trial": AsyncMock(return_value=trial),
+        "resolve_regrade_roots": AsyncMock(return_value={trial.trial_id: root}),
+        "campaign_regrade_refusal": AsyncMock(return_value=None),
+        "agent_outputs_recorded": lambda *_: True,
+        "source_agent_refusal": lambda *_: None,
+        "source_agent_requests": lambda *_: [],
+        "regrade_task_choices": AsyncMock(return_value=[choice]),
+        "latest_regrade_choice": AsyncMock(return_value=choice),
+        "grading_evidence_refusal": lambda *_: None,
+        "launch_lane_refusal": lambda *_: None,
+        "regrade_lane_refusal": lambda *_: None,
+        "replacement_images": AsyncMock(return_value=([], {})),
+        "source_output_tree": lambda *_: ("sha256:" + "c" * 64, "agent"),
+        "select_credentials_for_job": chosen,
+        "raw_judge_credential_refusal": lambda *_, **__: None,
+        "_lock_retry_scope_and_refuse_active": AsyncMock(),
+        "grading_estimate_usd": lambda *_, **__: 1.0,
+        "enforce_ceiling": AsyncMock(),
+        "retry_organization": AsyncMock(return_value=None),
+        "admit_launch": AsyncMock(return_value=ORGANIZATION),
+        "source_agent_provenance": AsyncMock(return_value=None),
+    }.items():
+        monkeypatch.setattr(jobs_service, name, value)
+    new = await jobs_service.retry_grading_job(
+        session,  # type: ignore[arg-type]
+        trial.trial_id,
+        meter=MagicMock(),
+        principal=ALICE,
+        storage=MagicMock(),
+        may_spend_owner_keys=False,
+    )
+    assert chosen.await_args.kwargs["agents"] == ()
+    assert "agent_credential_id" not in chosen.await_args.kwargs
+    assert [(row.role, row.credential_id) for row in new.credentials] == [
+        (CredentialRole.JUDGE, JUDGE_KEY)
+    ]
+    assert session.rows == [new]
 
 
 def _single_agent(launch: Launch, monkeypatch: pytest.MonkeyPatch) -> None:

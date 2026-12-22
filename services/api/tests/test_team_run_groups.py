@@ -24,6 +24,7 @@ from ge_api.db.tables import (
     JobSubmission,
     JobTeamLineup,
     JobTeamSeat,
+    UserCredential,
 )
 from ge_api.db.tables.run_groups import (
     RunGroup,
@@ -51,8 +52,9 @@ from ge_api.services.run_groups import (
     finalize_run_group,
     request_intent_digest,
 )
-from ge_core.models.credential import CredentialRole
+from ge_core.models.credential import CredentialKind, CredentialProvider, CredentialRole
 from ge_core.ports.identity import Principal, Role
+from ge_core.ports.model_gateway import CatalogFreshness, CatalogModel, ModelCatalog
 from ge_core.ports.runner import RunStatus
 from ge_worker.run_group_concurrency import run_group_concurrency_for_tick
 
@@ -156,15 +158,117 @@ def _prepared() -> PreparedRunGroup:
 
 
 LEAD_KEY, WORKER_KEY, JUDGE_KEY = UUID(int=21), UUID(int=22), UUID(int=23)
-KEYS = {"lead": str(LEAD_KEY), "sonnet": str(LEAD_KEY), "luna": str(WORKER_KEY)}
+SPARE_KEY = UUID(int=24)
+#: A key for every runtime of `GRID`: only the luna profile names the worker's.
+KEYS = {
+    "lead": str(LEAD_KEY),
+    "sonnet": str(LEAD_KEY),
+    "luna": str(WORKER_KEY),
+    "worker-1": str(SPARE_KEY),
+    "terra": str(SPARE_KEY),
+}
+JUDGE_ENV = {
+    "REWARDKIT_JUDGE": "codex",
+    "REWARDKIT_MODEL": "sol-judge",
+    "CODEX_MODEL_EFFORT": "medium",
+}
+LOGIN = CredentialKind.OAUTH_SUBSCRIPTION
+
+
+def saved(
+    credential_id: UUID, provider: str, kind: CredentialKind = LOGIN, **fields: Any
+) -> UserCredential:
+    """One of Alice's saved credentials, live unless *fields* say otherwise."""
+    return UserCredential(
+        **{
+            "credential_id": credential_id,
+            "user_id": "alice",
+            "provider": CredentialProvider(provider),
+            "kind": kind,
+            "label": provider,
+            "secret_ref": f"vault/{credential_id}",
+            **fields,
+        }
+    )
+
+
+SAVED = {
+    LEAD_KEY: saved(LEAD_KEY, "anthropic"),
+    WORKER_KEY: saved(WORKER_KEY, "openai"),
+    SPARE_KEY: saved(SPARE_KEY, "openai"),
+    JUDGE_KEY: saved(JUDGE_KEY, "openai"),
+}
+#: The models each provider's sign-ins list, with the levels each takes.
+LISTED: dict[str, dict[str, tuple[str, ...]]] = {
+    "anthropic": {"opus": (), "sonnet": ()},
+    "openai": {"sol": (), "luna": (), "terra": (), "sol-judge": ("medium", "high")},
+}
+
+
+def listing(
+    credential: UserCredential,
+    models: dict[str, tuple[str, ...]],
+    release: str | None = None,
+) -> ModelCatalog:
+    """The fresh list *credential*'s group stored, as `user_listed_catalog` reads it."""
+    provider = credential.provider.value
+    return ModelCatalog(
+        provider=credential.provider,
+        credential_id=credential.credential_id,
+        endpoint="stored",
+        freshness=CatalogFreshness.FRESH,
+        models=tuple(
+            CatalogModel(
+                name,
+                f"{provider}/{name}",
+                name,
+                provider=None if release else provider,
+                efforts=efforts,
+            )
+            for name, efforts in models.items()
+        ),
+        observed_at=datetime.now(UTC),
+        fresh_until=None,
+        stale_until=None,
+        listed_release=release,
+    )
+
+
+def stored_lists(
+    monkeypatch: pytest.MonkeyPatch,
+) -> dict[str, dict[str, tuple[str, ...]]]:
+    """Each provider's stored list, which a test may change between two launches."""
+    models = {provider: dict(rows) for provider, rows in LISTED.items()}
+
+    async def read(
+        _session: Any, _row: Any, credential: UserCredential, *, version: str | None
+    ) -> ModelCatalog:
+        """Only codex lists per release here, as in production."""
+        provider = credential.provider.value
+        release = version if provider == "openai" else None
+        return listing(credential, models[provider], release)
+
+    monkeypatch.setattr(team_submission, "user_listed_catalog", read)
+    return models
+
+
+@pytest.fixture
+def listed(monkeypatch: pytest.MonkeyPatch) -> dict[str, dict[str, tuple[str, ...]]]:
+    """The stored lists every admission here reads."""
+    return stored_lists(monkeypatch)
 
 
 async def _launch(
-    session: Recorder, body: RunGroupSubmitRequest
+    session: Recorder,
+    body: RunGroupSubmitRequest,
+    context: team_submission.TeamLaunch | None = None,
 ) -> tuple[RunGroup, list[JobSubmission]]:
-    """Plan `TEAM`, write its jobs and freeze the group, as a launch does."""
+    """Plan `TEAM`, admit it when given a *context*, write its jobs and freeze the
+    group, as a launch does."""
     prepared = _prepared()
     targets, teams = team_submission.plan_lineups(TEAM, body.run, {})
+    if context is not None:
+        targets = await context.admit(body.run, targets)
     jobs = await team_submission.add_team_jobs(
         session,
         prepared,
@@ -180,7 +284,7 @@ async def _launch(
             harbor_job_config=team_submission.team_job_config(selected.ran),
             estimated_usd=0.5,
             max_attempts=3,
-            env=[JobEnv(name="REWARDKIT_JUDGE", value="anthropic/judge")],
+            env=[JobEnv(name=name, value=value) for name, value in JUDGE_ENV.items()],
             credentials=[
                 JobCredential(role=CredentialRole.JUDGE, credential_id=JUDGE_KEY)
             ],
@@ -188,7 +292,7 @@ async def _launch(
     )
     session.execute.return_value.tuples.return_value.all.return_value = [
         (key, SimpleNamespace(value="anthropic"))
-        for key in (LEAD_KEY, WORKER_KEY, JUDGE_KEY)
+        for key in (LEAD_KEY, WORKER_KEY, SPARE_KEY, JUDGE_KEY)
     ]
     group = await finalize_run_group(
         session, ALICE, body, prepared, jobs, team_targets=targets
@@ -197,11 +301,13 @@ async def _launch(
 
 
 @pytest.fixture
-async def grid() -> tuple[Recorder, RunGroup, list[JobSubmission]]:
+async def grid(
+    monkeypatch: pytest.MonkeyPatch, listed: Any
+) -> tuple[Recorder, RunGroup, list[JobSubmission]]:
     """The 2 by 3 linked grid at three rounds, capped at three running trials."""
     session = Recorder()
     body = _body(GRID, n_attempts=3, max_concurrency=3, profile_credentials=KEYS)
-    group, jobs = await _launch(session, body)
+    group, jobs = await _launch(session, body, _keyed(monkeypatch))
     return session, group, jobs
 
 
@@ -356,14 +462,13 @@ async def test_a_key_follows_the_runtime_a_seat_takes(grid: Any) -> None:
     seats = session.of(RunGroupTeamTargetSeat)
     assert len(seats) == 18
     for seat in seats:
-        named = {"opus": LEAD_KEY, "sonnet": LEAD_KEY, "luna": WORKER_KEY}
-        assert seat.credential_id == named.get(seat.model)
+        named = {
+            **{"opus": LEAD_KEY, "sonnet": LEAD_KEY, "luna": WORKER_KEY},
+            **{"sol": SPARE_KEY, "terra": SPARE_KEY},
+        }
+        assert seat.credential_id == named[seat.model]
     stored = {(k.job_id, k.seat_name) for k in session.of(JobSeatCredential)}
-    expected = {
-        (seat.job_id, seat.seat_name)
-        for seat in session.of(JobTeamSeat)
-        if seat.model in ("opus", "sonnet", "luna")
-    }
+    expected = {(seat.job_id, seat.seat_name) for seat in session.of(JobTeamSeat)}
     assert stored == expected
     bare = {target.lineup_digest for target in _plan(GRID)}
     assert {row.lineup_digest for row in session.of(RunGroupTarget)} == bare
@@ -648,7 +753,9 @@ class RetrySession(Recorder):
         self.scalars = AsyncMock(side_effect=self._select)
 
     async def get(self, kind: type, key: Any) -> Any:
-        """The launch's row of *kind* under *key*, or none."""
+        """The launch's row of *kind* under *key*, a saved credential, or none."""
+        if kind is UserCredential:
+            return SAVED.get(key)
         name = {RunGroupAttemptSlot: "slot_id", JobTeamLineup: "job_id"}.get(kind)
         rows = self.launch.of(kind) if name else []
         return next((row for row in rows if getattr(row, name or "") == key), None)
@@ -761,9 +868,7 @@ async def test_a_retry_runs_its_slots_exact_team_with_fresh_state(
     assert new.status is RunStatus.PENDING
     assert (new.external_ref, new.terminal_status, new.last_error) == (None,) * 3
     assert new.harbor_job_config["agents"] == [{"name": "team-harness"}]
-    assert [(e.name, e.value) for e in new.env] == [
-        ("REWARDKIT_JUDGE", "anthropic/judge")
-    ]
+    assert {e.name: e.value for e in new.env} == JUDGE_ENV
     assert [(c.role, c.credential_id) for c in new.credentials] == [
         (CredentialRole.JUDGE, JUDGE_KEY)
     ]
@@ -808,6 +913,48 @@ async def test_a_retry_names_the_seat_whose_key_is_gone(
         )
 
 
+async def test_a_retry_refuses_a_seat_whose_model_its_key_dropped(
+    monkeypatch: pytest.MonkeyPatch, grid: Any, listed: Any
+) -> None:
+    """The key is still live, but no longer gives what this slot's job froze."""
+    launch, _, _ = grid
+    slot = launch.of(RunGroupAttemptSlot)[0]
+    del listed["openai"]["sol"]
+    with pytest.raises(retries.RunGroupCredentialRefused, match="seat 'worker-1': "):
+        await _retry(monkeypatch, grid, slot, operator=False)
+
+
+async def test_a_group_regrade_needs_only_the_judges_key(
+    monkeypatch: pytest.MonkeyPatch, grid: Any
+) -> None:
+    """Every seat's key is dead; the regrade still runs, on the judge's alone."""
+    launch, _, jobs = grid
+    slot = launch.of(RunGroupAttemptSlot)[0]
+    for job in jobs:
+        job.retained_output_ref = "cas:sha256:" + "c" * 64
+
+    async def reresolve(*_: Any, bindings: Any, **__: Any) -> Any:
+        """Only the judge's key is live."""
+        if any(role is not CredentialRole.JUDGE for role, _ in bindings):
+            raise CredentialUnusable("agent credential is revoked")
+        return list(bindings)
+
+    session = await _retry(
+        monkeypatch,
+        grid,
+        slot,
+        operator=False,
+        reresolve_for_retry=reresolve,
+        _is_grader_regrade=lambda *_: True,
+        _checked_source_provenance=AsyncMock(return_value=None),
+    )
+    [new] = session.of(JobSubmission)
+    assert [(c.role, c.credential_id) for c in new.credentials] == [
+        (CredentialRole.JUDGE, JUDGE_KEY)
+    ]
+    assert session.of(JobSeatCredential) == session.of(JobTeamSeat) == []
+
+
 async def test_only_the_submitter_runs_a_team_with_seat_keys_again(grid: Any) -> None:
     """Run again reuses the named seat keys, so another reader is refused."""
     _, group, _ = grid
@@ -817,7 +964,7 @@ async def test_only_the_submitter_runs_a_team_with_seat_keys_again(grid: Any) ->
         retries.stored_launch_runs(group, [group], bob)
     [run] = retries.stored_launch_runs(group, [group], ALICE)
     assert run.team_lineup == _body(GRID).run.team_lineup
-    assert set(run.seat_credential_ids) == {LEAD_KEY, WORKER_KEY}
+    assert set(run.seat_credential_ids) == {LEAD_KEY, WORKER_KEY, SPARE_KEY}
 
 
 async def test_a_void_rerun_finds_a_team_slot_of_any_target(
@@ -908,31 +1055,54 @@ def _context(**services: Any) -> team_submission.TeamLaunch:
     )
 
 
+def _keyed(monkeypatch: pytest.MonkeyPatch, **services: Any) -> Any:
+    """`_context` whose saved keys are all Alice's and live."""
+
+    async def usable(_session: Any, *, credential_id: UUID, user_id: str) -> Any:
+        """The saved credential of that id."""
+        return SAVED[credential_id]
+
+    monkeypatch.setattr(team_submission, "assert_usable_for_run", usable)
+    # Neither authored CLI has a key kind here; loading the roster is slow.
+    monkeypatch.setattr(
+        team_submission,
+        "credential_requirements_for_agents",
+        lambda agents: [None for _ in agents],
+    )
+    return _context(**services)
+
+
 async def test_a_kept_command_takes_only_a_key_its_cli_can_use(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, listed: Any
 ) -> None:
     """Harbor knows codex, so its key must fit it; it does not know claude, so that
     key must only be Alice's and live. A refusal names the seat."""
     context = _context()
-    usable = AsyncMock()
+    usable = AsyncMock(return_value=SAVED[LEAD_KEY])
     monkeypatch.setattr(team_submission, "assert_usable_for_run", usable)
+    context.admission.select.return_value = {  # type: ignore[attr-defined]
+        CredentialRole.AGENT: SAVED[WORKER_KEY]
+    }
     # What Harbor's roster answers for these two names; loading it takes seconds.
     monkeypatch.setattr(
         team_submission,
         "credential_requirements_for_agents",
         lambda agents: [None if name == "claude" else MagicMock() for name in agents],
     )
-    keys = {"lead": str(LEAD_KEY), "worker-1": str(WORKER_KEY)}
+    keys = {seat: str(WORKER_KEY) for seat in ("worker-1", "worker-2")}
+    keys["lead"] = str(LEAD_KEY)
     run = _body({"authored": True}, profile_credentials=keys).run
     targets, _ = team_submission.plan_lineups(TEAM, run, {})
     await context.admit(run, targets)
     assert usable.await_args.kwargs == {"credential_id": LEAD_KEY, "user_id": "alice"}
-    [checked] = context.admission.select.await_args_list  # type: ignore[attr-defined]
-    assert checked.kwargs == {
-        "user_id": "alice",
-        "agents": ["codex"],
-        "agent_credential_id": WORKER_KEY,
-    }
+    checked = context.admission.select.await_args_list  # type: ignore[attr-defined]
+    assert [call.kwargs for call in checked] == 2 * [
+        {
+            "user_id": "alice",
+            "agents": ["codex"],
+            "agent_credential_id": WORKER_KEY,
+        }
+    ]
     context.admission.select.side_effect = CredentialUnusable("cannot run codex")  # type: ignore[attr-defined]
     with pytest.raises(RunGroupRefused, match="seat 'worker-1': cannot run codex"):
         await context.admit(run, targets)
@@ -962,25 +1132,28 @@ async def test_a_gateway_seat_never_spends_the_owners_keys(
 
 
 async def test_a_launch_writes_each_slots_priced_pending_job(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, listed: Any
 ) -> None:
     """The whole path from the stored task.toml: every job is one trial of three
     model-backed seats, held as its lane asks, with the judge it was launched with."""
-    context = _context()
+    context = _keyed(monkeypatch)
     scripted = TEAM + b'\n[[metadata.team.members]]\nname = "bot"\ncli = "script"\n'
     prepared = _tasks(monkeypatch, scripted)
     ran: Any = prepared.tasks[0].ran
     ran.digest, ran.task_id = "sha256:" + "b" * 64, UUID(int=0)
     monkeypatch.setattr(team_submission, "require_judge_key", MagicMock())
-    context.admission.select.return_value = {  # type: ignore[attr-defined]
-        CredentialRole.JUDGE: SimpleNamespace(credential_id=JUDGE_KEY)
-    }
-    launch = _body(GRID, n_attempts=2, judge_credential_id=str(JUDGE_KEY)).run
+    context.admission.select.return_value = {CredentialRole.JUDGE: SAVED[JUDGE_KEY]}
+    launch = _body(
+        GRID,
+        n_attempts=2,
+        env=JUDGE_ENV,
+        judge_credential_id=str(JUDGE_KEY),
+        profile_credentials=KEYS,
+    ).run
     jobs, targets = await team_submission.submit_team_jobs(
         context,
         launch,
         prepared,
-        {},
         [team_submission.ChildSandbox("gcpbatch", {}, preflight_pending=True)],
         {ran.archive_digest: None},  # type: ignore[dict-item]
         None,
@@ -993,10 +1166,14 @@ async def test_a_launch_writes_each_slots_priced_pending_job(
     session: Any = context.session
     assert {row.n_seats for row in session.of(JobTeamLineup)} == {4}
     assert len(session.of(JobTeamSeat)) == 48
+    # The script seat runs in all 12 jobs and is granted nothing.
+    granted = session.of(JobSeatCredential)
+    assert len(granted) == 36 and "bot" not in {row.seat_name for row in granted}
+    assert all(row.binding["harness"] for row in granted)
 
 
 async def test_a_judge_on_the_platform_gateway_is_refused(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, listed: Any
 ) -> None:
     """Such a judge rides its run's agent route, which a team job does not have."""
     selector = "openai/cheaperinference/m"
@@ -1005,13 +1182,13 @@ async def test_a_judge_on_the_platform_gateway_is_refused(
         "launch_judge_env",
         lambda *_, **__: {"REWARDKIT_JUDGE": selector},
     )
-    context = _context()
+    context = _keyed(monkeypatch)
+    keys = {"lead": KEYS["lead"], "worker-1": KEYS["luna"], "worker-2": KEYS["luna"]}
     with pytest.raises(jobs_service.JobSubmissionRefused, match="gateway"):
         await team_submission.submit_team_jobs(
             context,
-            _body({"authored": True}).run,
+            _body({"authored": True}, profile_credentials=keys).run,
             _tasks(monkeypatch, TEAM),
-            {},
             [team_submission.ChildSandbox("gcpbatch", {})],
             {},
             None,

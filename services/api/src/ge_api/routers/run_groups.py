@@ -486,7 +486,6 @@ async def _fan_out_group(
             ),
             launch,
             prepared,
-            frozen_versions,
             [_child_sandbox(resolved) for resolved in resolved_sandboxes],
             continuations,
             organization_id,

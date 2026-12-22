@@ -246,6 +246,10 @@ class JobSeatCredential(Base):
             ondelete="CASCADE",
         ),
         sa.CheckConstraint("length(btrim(seat_name)) > 0", name="seat_name_nonempty"),
+        sa.CheckConstraint(
+            "binding IS NULL OR jsonb_typeof(binding) = 'object'",
+            name="binding_is_object",
+        ),
     )
 
     job_id: Mapped[UUID] = mapped_column(
@@ -254,6 +258,8 @@ class JobSeatCredential(Base):
         primary_key=True,
     )
     seat_name: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    #: What the seat was admitted to run on this key (STA-1073); never a secret.
+    binding: Mapped[dict[str, Any] | None] = mapped_column(JSONB(none_as_null=True))
     credential_id: Mapped[UUID] = mapped_column(
         sa.Uuid,
         sa.ForeignKey("user_credentials.credential_id", ondelete="CASCADE"),
