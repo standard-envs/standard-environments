@@ -1,5 +1,5 @@
 # CodeRabbit reviews a public repository with fewer than 10 stars only when asked, so this asks
-# once for each pull request. At 10 stars it reviews by itself and this file can go.
+# when a pull request opens or leaves draft. At 10 stars it reviews by itself and this file can go.
 name: Ask CodeRabbit
 
 on:

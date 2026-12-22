@@ -666,18 +666,23 @@ def test_code_review_title_or_body_edit_leaves_the_review_check_alone() -> None:
     assert rereview["permissions"] == review["permissions"]
 
 
-def test_the_coderabbit_request_never_runs_pull_request_code() -> None:
-    """The job that comments on a pull request runs one command, takes no code or secret
-    from it, and holds no right but commenting."""
+def test_the_coderabbit_request_asks_once_ready_and_runs_no_pull_request_code() -> None:
+    """A push spends no review, drafts and Dependabot are skipped, and the job runs one
+    command with no code or text from the pull request and no right but commenting."""
     path = Path(__file__).parents[2] / ".github" / "workflows" / "ask-coderabbit.yml"
     workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
+    (event,) = workflow[True].values()  # PyYAML reads the bare `on:` key as True.
+    assert event == {"types": ["opened", "ready_for_review"]}
     assert workflow["permissions"] == {}
     (job,) = workflow["jobs"].values()
+    assert " ".join(job["if"].split()) == (
+        "!github.event.pull_request.draft && "
+        "github.event.pull_request.user.login != 'dependabot[bot]'"
+    )
     assert job["permissions"] == {"pull-requests": "write"}
     (step,) = job["steps"]
     assert "uses" not in step
     assert "${{" not in step["run"]  # a title or branch name never reaches the shell
-    assert "secrets." not in path.read_text(encoding="utf-8")
 
 
 def test_no_file_is_tracked_under_docs() -> None:

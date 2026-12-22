@@ -100,7 +100,7 @@ Nine skills in `src/plugin/skills/` make up the team:
 
 ## Asking CodeRabbit
 
-CodeRabbit, a GitHub App outside this repository, reviews a public repository with fewer than 10 stars only when someone asks. `.github/workflows/ask-coderabbit.yml` asks by commenting `@coderabbitai review` once, when a pull request opens or leaves draft. A later push does not ask again, because CodeRabbit's free open-source allowance is a few reviews an hour. Drafts and Dependabot are skipped. The job checks out nothing and holds only the right to comment. CodeRabbit's review never blocks a merge.
+CodeRabbit, a GitHub App outside this repository, reviews a public repository with fewer than 10 stars only when someone asks. `.github/workflows/ask-coderabbit.yml` asks by commenting `@coderabbitai review` when a pull request opens and each time it leaves draft. A push does not ask again, because CodeRabbit's plans page gives open-source repositories 1 to 10 reviews an hour, depending on their star count. Drafts and Dependabot are skipped. The job checks out nothing and holds only the right to comment.
 
 ## The evals
 
