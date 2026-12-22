@@ -88,6 +88,33 @@ const data: EvidenceChoices = {
   ],
 };
 
+/** Unavailable group previews use the same empty response shape as the API. */
+it("returns an empty unavailable preview even when fixture choices contain executions", () => {
+  const unavailable = { ...data, groups: [{ ...data.groups[0], unavailable: true }] };
+  const filter = { comparison_id: "group", model: "", harness: "", version: "", run_id: "", model_keys: null, task_ids: null };
+  expect(evidencePreview(unavailable, { filter })).toEqual({
+    max_selected_runs: 100, unavailable: true, models: [], parts: null, tasks: [], harnesses: [], versions: [], runs: [],
+    selected_run: null, runs_total: 0, runs_next_offset: null, run_count: 0, task_count: 0, job_count: 0,
+    trial_count: 0, oversized: false, selection_digest: null, selection: null,
+  });
+});
+
+/** A refused oversized choice must keep the current frozen run and direct-job draft. */
+it("retains frozen evidence until an oversized choice is narrowed", async () => {
+  const initial = { ...context, group_ids: ["retained-run"], job_ids: ["retained-job"], task_ids: ["retained-task"],
+    trial_ids: ["retained-trial"], selected_jobs: { "retained-run": ["retained-run-job"] } };
+  inventory = async () => ({ ...data, max_selected_runs: 1 });
+  render(<QueryClientProvider client={new QueryClient()}><Harness initial={initial} /></QueryClientProvider>);
+  fireEvent.change(await screen.findByLabelText("Evidence group"), { target: { value: "group" } });
+  expect(await screen.findByText(/Select at most 1 runs/)).toBeInTheDocument();
+  expect(JSON.parse(screen.getByTestId("selection").textContent!)).toEqual(initial);
+  fireEvent.click(screen.getByText("Harness and run"));
+  fireEvent.change(screen.getByLabelText("Evidence run"), { target: { value: "run-a" } });
+  await waitFor(() => expect(JSON.parse(screen.getByTestId("selection").textContent!)).toMatchObject({
+    group_ids: ["run-a"], job_ids: [], selected_jobs: { "run-a": ["shared"] }, trial_ids: ["trial-a", "trial-b"],
+  }));
+});
+
 /** Retained identity comparison matches the server digest and preserves direct-job drafts. */
 it("compares frozen selection identities using the server digest", async () => {
   const frozen = { ...context, group_ids: ["00000000-0000-4000-8000-000000000002"],

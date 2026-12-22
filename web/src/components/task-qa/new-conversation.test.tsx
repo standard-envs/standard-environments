@@ -319,6 +319,44 @@ it.each(["pick", "closed"] as const)("skips benchmark evidence while %s blocks s
   expect(await screen.findByLabelText("Message action")).toBeInTheDocument();
 });
 
+/** A bounded precreate can proceed when benchmark members become unavailable. */
+it.each([["pending", false], ["failed", false], ["pending", true], ["failed", true]] as const)("creates from narrowed evidence while benchmark tasks are %s (initially unavailable: %s)", async (state, initiallyUnavailable) => {
+  /** Build one completed run for the scoped preview. */
+  const execution = (id: string) => ({ run_id: id, job_id: `${id}-job`, task_id: `${id}-task`, task_name: id,
+    trial_id: `${id}-trial`, model: "gpt-6-luna", harness: "codex", version: "1", status: "completed", created_at: "2026-10-30" });
+  const overBudget = { max_selected_runs: 1, groups: [{ id: "comparison", name: "Active group", unavailable: false, choices: [0, 1] }],
+    executions: [execution("run-a"), execution("run-b")] };
+  serveBenchmark(async () => { throw new Error("no handoff"); });
+  const served = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  vi.mocked(qa.qaRequest).mockImplementation(async (path, method, body, ...args) => {
+    if (path.endsWith("/evidence-groups")) return evidenceGroups(overBudget);
+    if (path.endsWith("/evidence-selection")) return evidencePreview(overBudget, body);
+    return served(path, method, body, ...args);
+  });
+  localStorage.removeItem("ge.task-qa:admin:benchmark");
+  const user = userEvent.setup();
+  const view = initiallyUnavailable
+    ? mount("benchmark", [], { availableTasksPending: state === "pending", availableTasksError: state === "failed" ? "Members unavailable" : undefined })
+    : mount("benchmark");
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
+  const start = await screen.findByRole("button", { name: "Start conversation" });
+  await waitFor(() => expect(start).toBeEnabled());
+  await user.click(start);
+  const region = await screen.findByRole("region", { name: "Choose conversation evidence" });
+  await user.selectOptions(await within(region).findByLabelText("Evidence run"), "run-a");
+  const createButton = within(region).getByRole("button", { name: "Create conversation" });
+  await waitFor(() => expect(createButton).toBeEnabled());
+  if (!initiallyUnavailable) view.rerender(<QueryClientProvider client={queryClient}><TaskQa benchmarkId="benchmark" availableTasks={[]}
+    availableTasksPending={state === "pending"} availableTasksError={state === "failed" ? "Members unavailable" : undefined} /></QueryClientProvider>);
+  const startQuery = () => queryClient.getQueryCache().findAll({ predicate: (query) => query.queryKey[0] === "task-qa-start-evidence" })[0];
+  await waitFor(() => expect(startQuery()?.state.status).toBe("success"));
+  await waitFor(() => expect(createButton).toBeEnabled());
+  await user.click(createButton);
+  await waitFor(() => expect(created()).toHaveLength(1));
+  expect(created()[0]).toMatchObject({ task_ids: ["run-a-task"], group_ids: ["run-a"],
+    selected_jobs: { "run-a": ["run-a-job"] }, trial_ids: ["run-a-trial"] });
+});
+
 it("keeps an open precreate evidence read alive when blocked and the evidence key changes", async () => {
   const settingsId = "b0b48ef2-67f2-4d72-9d93-193a74ea8660";
   const opening = JSON.stringify(["custom", settingsId]);

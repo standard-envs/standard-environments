@@ -122,14 +122,14 @@ export function GroupPicker({
     previewRef.current?.(catalog.error || catalog.isFetching || groups.error || groups.isFetching || full.isFetching || query.error || query.isFetching || query.isPlaceholderData ? null : preview?.data ?? null);
   }, [preview, catalog.error, catalog.isFetching, groups.error, groups.isFetching, full.isFetching, query.error, query.isFetching, query.isPlaceholderData]);
   useEffect(() => {
-    if (!staging.current || !preview || catalog.isFetching || catalog.error || groups.isFetching || groups.error || !groups.isSuccess || full.isFetching || query.isFetching || query.isPlaceholderData || query.error || preview.capacity || preview.data.unavailable) return;
+    if (!staging.current || !preview || catalog.isFetching || catalog.error || groups.isFetching || groups.error || !groups.isSuccess || full.isFetching || query.isFetching || query.isPlaceholderData || query.error || preview.capacity || preview.data.unavailable || preview.data.oversized) return;
     onChangeRef.current(selectionContext(draftRef.current, preview.data.selection, filter));
     staging.current = false;
     pendingRef.current?.(false);
     blockedRef.current?.(false);
   }, [preview, catalog.isFetching, catalog.error, groups.isFetching, groups.error, groups.isSuccess, full.isFetching, query.isFetching, query.isPlaceholderData, query.error, filter]);
   useEffect(() => {
-    if (staging.current && !catalog.isFetching && !groups.isFetching && !full.isFetching && !query.isFetching && (catalog.error || groups.error || query.error || preview?.capacity || preview?.data.unavailable)) pendingRef.current?.(false);
+    if (staging.current && !catalog.isFetching && !groups.isFetching && !full.isFetching && !query.isFetching && (catalog.error || groups.error || query.error || preview?.capacity || preview?.data.unavailable || preview?.data.oversized)) pendingRef.current?.(false);
   }, [filter, catalog.error, catalog.isFetching, groups.error, groups.isFetching, full.isFetching, query.error, query.isFetching, preview]);
   // Opening retained evidence preserves its draft; later shared-group choices stage new evidence.
   useEffect(() => {
@@ -206,7 +206,8 @@ export function GroupPicker({
   const hasFrozenEvidence = draft.group_ids.length > 0 || draft.job_ids.length > 0 || (draft.trial_ids?.length ?? 0) > 0;
   const retained = Boolean(!query.isPlaceholderData && filter.comparison_id && hasFrozenEvidence && selection && (digest === null || digest !== selection.selection_digest));
   const activeGroup = data.groups.find((group) => group.id === sharedGroup && !group.unavailable);
-  const oversized = !retained && Boolean(selection?.oversized);
+  const filterChanged = JSON.stringify({ ...emptyFilter, ...filter }) !== JSON.stringify({ ...emptyFilter, ...draft.evidence_filter });
+  const oversized = Boolean(selection?.oversized && (!retained || filterChanged));
   const group = data.groups.find((group) => group.id === filter.comparison_id);
   const parts = selection?.parts ?? null;
   const models = (selection?.models ?? []).map((row) => {
@@ -272,7 +273,7 @@ export function GroupPicker({
       {oversized && (
         <p role="alert">
           Select at most {data.max_selected_runs ?? MAX_SELECTED_RUNS} runs.
-          Narrow by model, harness or individual run before applying.
+          Narrow by model, harness or individual run to update group evidence.
         </p>
       )}
       {group && (

@@ -301,6 +301,10 @@ it.each(["empty", "runs"])("preserves tasks and permissions after rejecting %s s
     fireEvent.click(screen.getByText("Evidence"));
     fireEvent.change(await screen.findByLabelText("Evidence group"), { target: { value: "rejected" } });
     expect(screen.getByRole("button", { name: "Apply selection" })).toBeDisabled();
+    if (kind === "runs") {
+      expect(await screen.findByText(/Select at most 1 runs/)).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Apply selection" })).toBeDisabled();
+    }
     fireEvent.click(screen.getByRole("button", { name: "Clear run evidence" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "Apply selection" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Apply selection" }));

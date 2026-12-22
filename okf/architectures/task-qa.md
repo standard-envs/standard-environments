@@ -540,7 +540,9 @@ available and retained sources stay unchanged until a matching preview is staged
 and facets have distinct cache keys under the saved-group invalidation prefix. While a staged
 group read is pending, task, report and prompt edits and Update from Analyze are disabled;
 Clear cancels the choice. A failure restores those controls but leaves Apply disabled until
-the choice is retried, narrowed or cleared. A new chat
+the choice is retried, narrowed or cleared. An oversized preview also keeps the draft until
+narrowed or cleared; a bounded precreate uses the selected runs' tasks even if benchmark
+members are still loading or failed. A new chat
 with no Analyze handoff starts from the same grouping: under Model groups, the saved
 model groups' executions. The Start conversation and New buttons wait until that grouping is known. Saving a model group reads the choices again, as a Standard save does.
 Apply is required to change a retained chat.

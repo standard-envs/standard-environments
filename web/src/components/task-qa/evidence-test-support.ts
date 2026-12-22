@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { QaEvidenceFilter } from "@/data/task-qa-client";
-import { emptyFilter, filterExecutions, type EvidenceChoices } from "./evidence-selection";
+import { MAX_SELECTED_RUNS, emptyFilter, filterExecutions, type EvidenceChoices } from "./evidence-selection";
 
 /** Convert a fixture inventory to the metadata returned by the catalog endpoint. */
 export function evidenceGroups(inventory: EvidenceChoices) {
@@ -14,6 +14,11 @@ export function evidenceGroups(inventory: EvidenceChoices) {
 export function evidencePreview(inventory: EvidenceChoices, body: unknown) {
   const { filter, include_selection = true, run_offset = 0 } = body as { filter: QaEvidenceFilter; include_selection?: boolean; run_offset?: number };
   const group = inventory.groups.find((item) => item.id === filter.comparison_id);
+  if (!group || group.unavailable) return {
+    max_selected_runs: MAX_SELECTED_RUNS, unavailable: true, models: [], parts: null, tasks: [], harnesses: [], versions: [], runs: [],
+    selected_run: null, runs_total: 0, runs_next_offset: null, run_count: 0, task_count: 0, job_count: 0,
+    trial_count: 0, oversized: false, selection_digest: null, selection: null,
+  };
   const base = filterExecutions(inventory, { ...emptyFilter, comparison_id: filter.comparison_id });
   const subset = filterExecutions(inventory, { ...filter, harness: "", version: "", run_id: "" });
   const versions = subset.filter((row) => !filter.harness || row.harness === filter.harness);

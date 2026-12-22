@@ -135,7 +135,9 @@ export function TaskQaWorkspace({
   const analyzeUnavailable = analyze.selected && (analyze.isPending || Boolean(analyze.error));
   // Bounded run evidence supplies its own task IDs; oversized narrowing retains the benchmark task scope.
   // A blocked normal start does not wait on the skipped read; an open precreate keeps this guard.
-  const tasksUnavailable = membersUnavailable && startEvidenceActive && (!benchmarkEvidence.data?.context.group_ids.length || Boolean(benchmarkEvidence.data.preview));
+  const tasksUnavailable = membersUnavailable && startEvidenceActive && (precreate
+    ? !precreate.context.group_ids.length
+    : !benchmarkEvidence.data?.context.group_ids.length && !benchmarkEvidence.data?.preview);
   const selectedRuns = precreate?.summary?.run_count ?? 0;
   const selectedIdentities = (precreate?.summary?.job_count ?? 0) + (precreate?.summary?.trial_count ?? 0);
   const runLimit = precreate?.summary?.max_selected_runs ?? MAX_SELECTED_RUNS;
@@ -229,7 +231,7 @@ export function TaskQaWorkspace({
         const result = await benchmarkEvidence.refetch();
         if (result.error) throw result.error;
         const selected = result.data!;
-        if (membersUnavailable && (!selected.context.group_ids.length || selected.preview)) {
+        if (membersUnavailable && !selected.context.group_ids.length && !selected.preview) {
           return setError("Benchmark tasks are unavailable and the active group has no completed runs to start from.");
         }
         if (selected.preview) {
@@ -366,7 +368,7 @@ export function TaskQaWorkspace({
             <p role="status">{selectedRuns} runs · {selectedIdentities} jobs and trials selected. Limit: {runLimit} runs.</p>
             <fieldset disabled={creating}>
               <GroupPicker benchmarkId={benchmarkId} draft={precreate.context} onPendingChange={(pending) => setPrecreate((current) => current ? { ...current, pending } : current)} onBlockedChange={(blocked) => setPrecreate((current) => current ? { ...current, blocked } : current)} onPreviewChange={(preview) => setPrecreate((current) => current ? { ...current, preview, summary: preview ?? current.summary } : current)} onChange={(context) => setPrecreate((current) => current ? {
-                ...current, summary: context.evidence_filter ? current.summary : null, context: { ...context, task_ids: context.evidence_filter?.task_ids ?? current.initialTaskIds, editable_paths: current.context.editable_paths },
+                ...current, summary: context.evidence_filter ? current.summary : null, context: { ...context, task_ids: context.evidence_filter ? context.task_ids : current.initialTaskIds },
               } : current)} />
             </fieldset>
             <div className="flex gap-2">
