@@ -290,6 +290,7 @@ async def test_all_five_clis_and_subagent_write_valid_atif_and_run_json_last(
         ],
         cli="claude-code",
         seat="builder",
+        estimated_cost_usd=0.01,
     )
     await world.session(
         "c-sub",
@@ -742,6 +743,39 @@ async def test_unlisted_cli_unsafe_session_id_and_session_level_metrics(
     summary = await world.summary()
     assert summary["seats"][0]["seat"] == "custom-cli"
     assert summary["seats"][0]["sessions"][0]["atif"] == rel
+
+
+async def test_saved_totals_name_the_sessions_own_token_total(world: World) -> None:
+    """A reply sent with no usage leaves the steps' sum short of the page's total."""
+    counted = _step(1, prompt_tokens=10, completion_tokens=5)
+    await world.session("s1", [counted, _step(2)], total_tokens=99)
+
+    await world.save()
+
+    raw = await world.store.read(f"{PREFIX}atif/claude-code/s1.json")
+    totals = Trajectory.model_validate_json(raw).final_metrics
+    assert totals is not None
+    assert (totals.total_prompt_tokens, totals.total_completion_tokens) == (10, 5)
+    assert totals.extra == {"total_tokens": 99}
+
+
+@pytest.mark.parametrize("shown", [None, 0.3])
+async def test_saved_cost_is_the_sessions_figure_not_the_steps_sum(
+    world: World, shown: float | None
+) -> None:
+    """The server prices steps by model, and one it cannot price blanks the page's
+    cost. The file says the same, and each step keeps the cost it came with."""
+    costs = [0.5, 0.25]
+    steps = [_step(n, prompt_tokens=10, cost_usd=c) for n, c in enumerate(costs, 1)]
+    await world.session("s1", steps, estimated_cost_usd=shown)
+
+    await world.save()
+
+    raw = await world.store.read(f"{PREFIX}atif/claude-code/s1.json")
+    saved = Trajectory.model_validate_json(raw)
+    assert saved.final_metrics is not None
+    assert saved.final_metrics.total_cost_usd == shown
+    assert [step.metrics and step.metrics.cost_usd for step in saved.steps] == costs
 
 
 async def test_long_names_are_saved_under_their_hash_one_file_each(

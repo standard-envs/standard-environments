@@ -724,7 +724,9 @@ row queued). Ending one session in a shared run, repeating an end, or reopening 
 The control worker (`run_save.settle_run_save`) streams each session's stored `live/` batches
 one batch at a time into `atif/<cli>/<session>.json` (validating each step against
 `harbor.models.trajectories.step.Step`, sequential `step_id`, and `tool_calls` references, plus
-the `Trajectory` envelope and `FinalMetrics`; subfolder and file names are percent-encoded from
+the `Trajectory` envelope and `FinalMetrics`, whose `extra.total_tokens` and `total_cost_usd` are
+the session's own figures as the run page shows them, while the prompt, completion and cached
+sums come from the steps; subfolder and file names are percent-encoded from
 `cli` and `cli_session_id` with no hardcoded CLI names; one over 200 bytes, `.json` included, is
 the value's SHA-256 plus `.sha256` instead, and `run.json` keeps the real id and names the path).
 On re-saves after late batches or a

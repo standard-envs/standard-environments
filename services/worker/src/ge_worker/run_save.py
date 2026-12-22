@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
-import math
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import IO, Any
@@ -71,11 +70,9 @@ class _MetricsTotals:
     prompt_tokens: int = 0
     completion_tokens: int = 0
     cached_tokens: int = 0
-    cost_usd: float = 0.0
     has_prompt: bool = False
     has_completion: bool = False
     has_cached: bool = False
-    has_cost: bool = False
 
     def add(self, step: Step) -> None:
         """Fold one validated step's metrics into the running totals."""
@@ -92,21 +89,12 @@ class _MetricsTotals:
         if metrics.cached_tokens is not None:
             self.cached_tokens += metrics.cached_tokens
             self.has_cached = True
-        if metrics.cost_usd is not None and math.isfinite(metrics.cost_usd):
-            self.cost_usd += metrics.cost_usd
-            self.has_cost = True
 
     def finalize(self, session: Any) -> FinalMetrics:
-        """Build a validated `FinalMetrics` from streamed steps and session totals."""
-        cost = self.cost_usd if self.has_cost else session.estimated_cost_usd
-        if cost is not None and not math.isfinite(cost):
-            cost = None
+        """Sum the steps' token kinds; the token total and cost are the session's own,
+        as the page shows them, so an unpriced step leaves the cost blank here too."""
         extra: dict[str, Any] | None = None
-        if (
-            not self.has_prompt
-            and not self.has_completion
-            and session.total_tokens is not None
-        ):
+        if session.total_tokens is not None:
             extra = {"total_tokens": int(session.total_tokens)}
         return FinalMetrics(
             total_steps=self.steps,
@@ -115,7 +103,7 @@ class _MetricsTotals:
                 self.completion_tokens if self.has_completion else None
             ),
             total_cached_tokens=self.cached_tokens if self.has_cached else None,
-            total_cost_usd=cost,
+            total_cost_usd=session.estimated_cost_usd,
             extra=extra,
         )
 
