@@ -1204,12 +1204,16 @@ frame settles coverage or omission, and failure, hiding or the one-second
 deadline also releases the page. During a covering handover the wait ends after
 the old end and the buffered invalidations. Ordinary ready, change and recovery
 invalidations still run, so a page already reading catches up. The cold Standard
-and Model group summaries wait the same way on the viewer's definition subject,
-and Analyze's model rows on the leaderboard subject. The stored row's first
+and Model group summaries wait on the benchmark groups subject for custom
+benchmarks and the definition subject for datasets. Analyze's model rows
+wait on the leaderboard subject. The stored row's first
 delivery asks for no second Standard summary; a rebuild committed before that
-delivery waits for the next change. Analyze subscribes both with
-the summary, so one ready releases both. A Standard tab with no group named
-subscribes its page after the summary answers and waits for a second ready. See
+delivery waits for the next change. Analyze subscribes to the Model rows
+with the summary, so one ready can release both. On the Leaderboard tab,
+an unnamed Standard page subscribes after the summary answers. In custom
+Standard Analyze, a missing row can start the leaderboard subscription
+before the summary names a group. The stream keeps that subject through
+a group switch while Zero checks the next page. See
 [ADR-0049](../adrs/adr-0049-leaderboard-first-read.md).
 
 Run scores uses the same wait for `scores` and `user_runs:<viewer>` together. A task's

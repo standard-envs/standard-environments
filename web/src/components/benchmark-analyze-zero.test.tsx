@@ -3,7 +3,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it, onTestFinished, vi } from "vitest";
-import { emitChange, installFakeEventSource, markReady, streamSubjects } from "@/lib/live-events.test-support";
+import { emitChange, FakeSource, installFakeEventSource, markReady, streamSubjects } from "@/lib/live-events.test-support";
 import { fetchAnalyses, fetchAnalysis, fetchAnalysisFile } from "@/data/analyses-client";
 import { CustomBenchmarkRequestError, fetchCustomBenchmarkJson } from "@/data/custom-benchmarks-client";
 import { fetchTrialSetObservability } from "@/data/run-observability";
@@ -1011,6 +1011,121 @@ it("keeps an open SE Analyze report through an unchanged-evidence live publicati
 
 /** How many times the groups summary was read over REST. */
 const summaryReads = () => vi.mocked(fetchCustomBenchmarkJson).mock.calls.filter(([path]) => String(path).endsWith("/leaderboard/groups/summary")).length;
+
+/** Run one delivery and the query notifications it schedules. */
+async function deliver(answer?: () => void) {
+  await act(async () => { answer?.(); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(5); });
+}
+
+/** Hold the opening choice and first populated page independently of stream readiness. */
+function standardVisit(link: string | null, zero = true) {
+  vi.useFakeTimers();
+  installFakeEventSource();
+  onTestFinished(/** Restore the browser clock and stream. */ () => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", zero ? "https://sync.test" : "");
+  if (zero) synced.zero = pageReplica(() => undefined);
+  window.history.replaceState(null, "", `/?view=analyze${link ? `&leaderboard_group=${link}` : ""}`);
+  const [empty, second] = groupsSummary.groups;
+  const opening = Promise.withResolvers<unknown>();
+  const page = Promise.withResolvers<unknown>();
+  const repeat = Promise.withResolvers<unknown>();
+  const populated = {...groupPage, benchmark_id: FIRST, group_id: second.group_id};
+  let asked = false;
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path) => {
+    if (path.endsWith("/model-groups/default")) return opening.promise;
+    const response = groupsResponse(path);
+    if (response === groupsSummary) return {...groupsSummary, opens_group_id: second.group_id};
+    if (response !== groupPage) return response;
+    if (path.includes(`group_id=${empty.group_id}`)) return {...groupPage, benchmark_id: FIRST, group_id: empty.group_id,
+      partition_id: "", partitions: [], items: [], incomplete: [], total: 0};
+    if (asked) return repeat.promise;
+    asked = true;
+    return page.promise;
+  });
+  mount("custom", createQueryClient(), undefined, true);
+  return {
+    /** Let the saved setup choose Standard. */
+    open: () => deliver(() => opening.resolve({audience: null, settings_ids: {}})),
+    /** Resolve the first page before status and body. */
+    answer: () => deliver(() => page.resolve(populated)),
+    /** Resolve a catch-up after the first board has drawn. */
+    finish: () => deliver(() => repeat.resolve(populated)),
+  };
+}
+
+it.each(["switch", "automatic opening", "linked reload"] as const)("keeps Standard coverage through %s without repeating the populated group's reads", async mode => {
+  const switching = mode === "switch", linked = mode === "linked reload";
+  const [empty, second] = groupsSummary.groups;
+  if (linked) localStorage.setItem(`ge.leaderboard-group:${getSnapshot().userId}:${FIRST}`, JSON.stringify([empty.group_id, null]));
+  if (switching) vi.mocked(fetchAnalyzeBoard).mockResolvedValueOnce({...BOARD_READ, board: {...BOARD_READ.board, configurations: []}} as never);
+  const visit = standardVisit(switching ? empty.group_id : linked ? second.group_id : null, !linked);
+  if (linked) {
+    await deliver();
+    await deliver(markReady);
+    expect([pageReads().length, summaryReads()]).toEqual([0, 0]);
+    expect(vi.mocked(fetchCustomBenchmarkJson).mock.calls.some(([path]) => path.includes("/model-groups/summary"))).toBe(false);
+    expect(fetchAnalyzeBoardStatus).not.toHaveBeenCalled();
+    expect(fetchAnalyzeBoard).not.toHaveBeenCalled();
+  }
+  await visit.open();
+  await deliver(markReady);
+  if (switching) {
+    await deliver();
+    const selector = screen.getByLabelText("Leaderboard group");
+    expect(selector).toHaveValue(empty.group_id);
+    expect(fetchAnalyzeBoard).toHaveBeenCalledTimes(1);
+    vi.clearAllMocks();
+    await deliver(() => { fireEvent.change(selector, {target: {value: second.group_id}}); });
+  }
+  await deliver(markReady);
+  const status = Promise.withResolvers<typeof BOARD_STATUS>();
+  const body = Promise.withResolvers<typeof BOARD_READ>();
+  vi.mocked(fetchAnalyzeBoardStatus).mockImplementationOnce(async () => await status.promise as never);
+  vi.mocked(fetchAnalyzeBoard).mockImplementationOnce(async () => await body.promise as never);
+  await visit.answer();
+  await deliver(() => status.resolve(BOARD_STATUS));
+  await deliver(() => body.resolve(BOARD_READ));
+  expect(screen.getByLabelText("Leaderboard group")).toHaveValue(second.group_id);
+  expect(screen.getByRole("heading", {name: "Outcome and quality"})).toBeInTheDocument();
+  expect(screen.getByRole("button", {name: "Export CSV (2)"})).toBeEnabled();
+  await visit.finish();
+  await deliver();
+  expect(pageReads()[0][0]).toContain(`group_id=${second.group_id}`);
+  expect([pageReads().length, summaryReads(), vi.mocked(fetchAnalyzeBoardStatus).mock.calls.length,
+    vi.mocked(fetchAnalyzeBoard).mock.calls.length]).toEqual([1, 1, 1, 1]);
+});
+
+it.each(["change", "late ready"])("keeps Standard coverage for a %s during the first populated page", async event => {
+  const visit = standardVisit(groupsSummary.groups[1].group_id, event === "change");
+  await visit.open();
+  if (event === "change") await deliver(markReady);
+  expect(pageReads()).toHaveLength(1);
+  await deliver(event === "change" ? () => emitChange([`leaderboard:${FIRST}`]) : markReady);
+  expect(pageReads()).toHaveLength(1);
+  await visit.answer();
+  expect(pageReads()).toHaveLength(2);
+  await visit.finish();
+});
+
+it("keeps Standard coverage off a warm Zero page that supplies its own updates", async () => {
+  installFakeEventSource();
+  onTestFinished(/** Restore the browser stream. */ () => { vi.unstubAllGlobals(); });
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
+  synced.zero = pageReplica();
+  mount("custom", createQueryClient(), undefined, true);
+  await waitFor(() => expect(streamSubjects()).toEqual(expect.arrayContaining([
+    `benchmark_analyses:${FIRST}`, `comparison_definition:${FIRST}:dev-contributor`,
+  ])));
+  await act(async () => markReady());
+  await screen.findByRole("region", {name: "Lineup"});
+  await screen.findByLabelText("Leaderboard group");
+  for (const stream of FakeSource.instances) expect(new URL(stream.url, location.href).searchParams.getAll("s")).not.toContain(`leaderboard:${FIRST}`);
+  expect(pageReads()).toHaveLength(0);
+  expect(summaryReads()).toBe(1);
+  expect(fetchAnalyzeBoardStatus).toHaveBeenCalledTimes(1);
+  expect(fetchAnalyzeBoard).toHaveBeenCalledTimes(1);
+});
 
 /** A viewer who never gets the stored page learns of a refresh only from the REST page answering again. */
 it("reloads the board and the groups summary when a new REST page arrives for a viewer with no stored page", async () => {

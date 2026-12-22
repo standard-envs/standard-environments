@@ -661,9 +661,12 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   // Completion can arrive before the definition read's Building response.
   // Review finding shown invalid: AnalyzeBoard refetches status when its delivered
   // parts change or its built board first arrives while status still says Building.
+  // Without Zero, either grouping needs this subject. Listen during setup so a linked Standard
+  // page can start immediately under coverage if the stream is ready first.
+  const awaitingSetup = custom && grouping.waiting && !process.env.NEXT_PUBLIC_GE_ZERO_URL;
   useLiveSubjects([
     modelSubjects && modelDefinitionSubject(ownerKind, source.id, identity.userId ?? "", grouping.audience),
-    modelSubjects && liveSubject.leaderboard(source.id),
+    (modelSubjects || awaitingSetup) && liveSubject.leaderboard(source.id),
   ], modelPageKey);
   // Review (PR 1446, groups past the first page): this reads the first 50-row page; production's
   // only setup held 5 groups on 2026-11-03, so every saved group is on it.
