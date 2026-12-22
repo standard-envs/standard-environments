@@ -32,6 +32,7 @@ from ge_cli_core.harbor.safe_read import (
     resolve_chosen_root,
 )
 from ge_cli_core.trace_layout import _raw_codex_parent
+from ge_cli_core.pi_session import project_pi_session
 
 if TYPE_CHECKING:
     from ge_cli._workflow_batches import Destination, Session
@@ -625,6 +626,186 @@ ANTIGRAVITY = WorkflowCli(
     reset_saved=reset_antigravity_saved,
 )
 
+PI_COMMAND = "se workflow hook pi"
+_PI_EXTENSION_MARKER = "// Managed by se workflow connect --cli pi."
+_PI_EXTENSION = (
+    _PI_EXTENSION_MARKER
+    + """
+import { spawn } from "node:child_process";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+
+type SessionContext = {
+  sessionManager: {
+    getSessionFile(): string | undefined;
+    getSessionId(): string;
+  };
+};
+
+function send(event: string, reason: string | undefined, ctx: SessionContext): void {
+  const file = ctx.sessionManager.getSessionFile();
+  if (!file) return;
+  const payload: {
+    event: string;
+    session_id: string;
+    session_file: string;
+    reason?: string;
+  } = {
+    event,
+    session_id: ctx.sessionManager.getSessionId(),
+    session_file: file,
+  };
+  if (typeof reason === "string") payload.reason = reason;
+  try {
+    const child = spawn("se", ["workflow", "hook", "pi"], {
+      detached: true,
+      stdio: ["pipe", "ignore", "ignore"],
+    });
+    child.on("error", () => {});
+    if (child.stdin) {
+      child.stdin.on("error", () => {});
+      child.stdin.end(JSON.stringify(payload));
+    }
+    child.unref();
+  } catch {
+    // A missing se command must never break the session.
+  }
+}
+
+export default function seWorkflow(pi: ExtensionAPI): void {
+  pi.on("session_start", (event, ctx) => send("session_start", event.reason, ctx));
+  pi.on("turn_end", (_event, ctx) => send("turn_end", undefined, ctx));
+  pi.on("session_shutdown", (event, ctx) =>
+    send("session_shutdown", event.reason, ctx),
+  );
+}
+"""
+)
+
+
+def _pi_agent_home() -> Path:
+    """The Pi agent folder as the user spells it."""
+    return Path(
+        os.environ.get("PI_CODING_AGENT_DIR") or Path.home() / ".pi" / "agent"
+    ).absolute()
+
+
+def _pi_session_root() -> Path:
+    """The configured Pi session folder, resolved once as the read root."""
+    configured = os.environ.get("PI_CODING_AGENT_SESSION_DIR")
+    chosen = (
+        Path(configured).absolute() if configured else _pi_agent_home() / "sessions"
+    )
+    return resolve_chosen_root(chosen)
+
+
+def _pi_accept_hook(event: dict[str, Any]) -> AcceptedHook | None:
+    """Validate a Pi extension envelope and confine its named session file."""
+    kind, name, raw_path = (
+        event.get("event"),
+        event.get("session_id"),
+        event.get("session_file"),
+    )
+    reason = event.get("reason")
+    if not (
+        isinstance(kind, str)
+        and kind in ("session_start", "turn_end", "session_shutdown")
+        and isinstance(name, str)
+        and name
+        and isinstance(raw_path, str)
+    ):
+        return None
+    if reason is not None and not isinstance(reason, str):
+        return None
+    if any(char in name for char in ("/", "\\", "\x00")):
+        return None
+    chosen = (
+        Path(os.environ["PI_CODING_AGENT_SESSION_DIR"]).absolute()
+        if os.environ.get("PI_CODING_AGENT_SESSION_DIR")
+        else _pi_agent_home() / "sessions"
+    )
+    root = resolve_chosen_root(chosen)
+    path = Path(raw_path)
+    try:
+        relative = path.relative_to(chosen)
+    except ValueError:
+        try:
+            relative = path.relative_to(root)
+        except ValueError:
+            return None
+    if ".." in relative.parts or len(relative.parts) not in (1, 2):
+        return None
+    if len(relative.parts) == 2:
+        folder, filename = relative.parts
+        if not (folder.startswith("--") and folder.endswith("--") and len(folder) > 4):
+            return None
+        if (root / folder).is_symlink():
+            return None
+    else:
+        [filename] = relative.parts
+    prefix = f"_{name}.jsonl"
+    if not filename.endswith(prefix) or not filename.removesuffix(prefix):
+        return None
+    resolved = root / relative
+    if resolved.is_symlink():
+        return None
+    if kind == "session_start":
+        wake_kind = "SessionStart"
+        resume = reason in ("resume", "reload") or (
+            reason == "startup" and resolved.is_file()
+        )
+    elif kind == "turn_end":
+        wake_kind, resume = "Stop", False
+    else:
+        wake_kind, resume = "SessionEnd", False
+    return AcceptedHook(
+        root=root,
+        file=resolved,
+        session_id=name,
+        wake={"kind": wake_kind, "resume": resume, "agent": None},
+    )
+
+
+def _pi_read_group(
+    lead: Session, target: Destination, load_session: SessionLoader
+) -> list[tuple[Session, bytes]]:
+    """Read only the lead's own named Pi session file, never a sibling."""
+    del target, load_session
+    try:
+        data = lead.read()
+    except (
+        FileNotFoundError,
+        ConfinedReadRefusedError,
+        NotADirectoryError,
+        IsADirectoryError,
+    ):
+        return []
+    return [(lead, data)]
+
+
+def _pi_add_hooks() -> tuple[Path, str]:
+    """Install our one Pi extension file and leave every other file alone."""
+    path = _pi_agent_home() / "extensions" / "se-workflow.ts"
+    if path.exists():
+        existing = path.read_text()
+        if _PI_EXTENSION_MARKER not in existing:
+            raise ValueError(
+                f"{path} already exists and is not an se workflow extension"
+            )
+    return path, _PI_EXTENSION
+
+
+PI = WorkflowCli(
+    name="pi",
+    accept_hook=_pi_accept_hook,
+    read_group=_pi_read_group,
+    project_session=project_pi_session,
+    add_hooks=_pi_add_hooks,
+    approval=(
+        "Start Pi again, or run /reload in an open session, to load the extension. "
+        "There is no separate approval prompt."
+    ),
+)
+
 WORKFLOW_CLIS: dict[str, WorkflowCli] = {
-    row.name: row for row in (CLAUDE_CODE, CODEX, ANTIGRAVITY)
+    row.name: row for row in (CLAUDE_CODE, CODEX, ANTIGRAVITY, PI)
 }

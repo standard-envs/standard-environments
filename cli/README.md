@@ -398,3 +398,26 @@ project file and its own run. `se workflow status` still reads `SE_WORKFLOW_ID`;
 or ending a run that ignored them. The installed hooks keep the Python, the `se`
 package and the user package folder that ran connect. Run connect again after moving
 installations. Anyone who can write to a project can change a package installed inside it.
+
+#### Pi
+
+Run `se workflow connect <workflow-id> --cli pi` to connect the project and write
+one extension to `~/.pi/agent/extensions/se-workflow.ts` (or
+`$PI_CODING_AGENT_DIR/extensions/se-workflow.ts`). Without `--cli`, `connect`
+leaves Pi alone, and other extensions and Pi's settings stay as they are. Pi
+loads the extension when it starts: start Pi again or run `/reload` in an open
+session to load it. There is no separate approval prompt. The extension starts
+`se workflow hook pi` detached at session start, after each model or tool turn,
+and at shutdown, so finished replies reach the run page about a second later. A
+long command shows once it finishes. Quitting or `/new` sends the last steps and
+ends the run; resuming or `--continue` reopens it. A fork or clone does not
+resend records copied from the parent before its new session header. The four
+`SE_WORKFLOW_` variables are seen by the extension's hooks, so named runs, lane
+and seat work as they do for Claude Code; the project comes from
+`.se/workflow.json`. The worker reads only the session file the extension names
+under `$PI_CODING_AGENT_SESSION_DIR` or the agent folder's `sessions`, never
+through a link. `--no-session` has no session file and sends nothing. Tracing has
+these Pi limits: a `--session-dir` passed only on the command line is not traced
+(set `PI_CODING_AGENT_SESSION_DIR` instead), a killed session stays open until
+you end it on the run page, `!` shell commands are not shown, and tokens spent on
+compaction are not counted.

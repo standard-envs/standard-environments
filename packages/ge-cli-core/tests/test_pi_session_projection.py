@@ -1,0 +1,611 @@
+"""Session pieces from made-up Pi 1.10.0 session files."""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime
+from typing import Any
+
+from ge_cli_core.claude_code_projection import SessionPiece, TracingPeriods
+from ge_cli_core.pi_session import project_pi_session
+
+USAGE = {
+    "input": 10,
+    "output": 5,
+    "cacheRead": 2,
+    "cacheWrite": 1,
+    "reasoning": 3,
+    "totalTokens": 18,
+}
+ZERO_USAGE = {
+    "input": 0,
+    "output": 0,
+    "cacheRead": 0,
+    "cacheWrite": 0,
+    "reasoning": 0,
+    "totalTokens": 0,
+}
+METRICS = {
+    "prompt_tokens": 13,
+    "completion_tokens": 5,
+    "cached_tokens": 2,
+    "extra": {"cache_creation_input_tokens": 1},
+}
+EPOCH = datetime(2026, 12, 22, tzinfo=UTC).timestamp()
+
+
+def _line(event: dict[str, Any]) -> bytes:
+    """Encode one Pi session record."""
+    return json.dumps(event).encode() + b"\n"
+
+
+class Log:
+    """Write Pi session records with increasing ids and timestamps."""
+
+    def __init__(self) -> None:
+        """Start an empty log."""
+        self.data = b""
+        self.count = 0
+
+    def _ts(self, second: int) -> str:
+        """A made-up UTC timestamp in the observed ISO form."""
+        return f"2026-12-22T00:00:{second:02d}.000Z"
+
+    def header(
+        self,
+        session: str = "made-up-session",
+        *,
+        second: int = 0,
+        parent: str | None = None,
+    ) -> Log:
+        """Open the file with its session header."""
+        record: dict[str, Any] = {
+            "type": "session",
+            "version": 3,
+            "id": session,
+            "timestamp": self._ts(second),
+            "cwd": "/example/project",
+        }
+        if parent is not None:
+            record["parentSession"] = parent
+        self.data += _line(record)
+        return self
+
+    def add(self, kind: str, *, second: int = 0, **fields: Any) -> Log:
+        """Append one record, numbering its entry id."""
+        self.count += 1
+        record = {
+            "type": kind,
+            "id": f"e{self.count}",
+            "parentId": None if self.count == 1 else f"e{self.count - 1}",
+            "timestamp": self._ts(second),
+            **fields,
+        }
+        self.data += _line(record)
+        return self
+
+    def model_change(self, model: str = "made-up-model", *, second: int = 0) -> Log:
+        """Append a model change record."""
+        return self.add("model_change", second=second, provider="madeup", modelId=model)
+
+    def user(self, text: str, *, second: int = 0) -> Log:
+        """Append one user text message."""
+        return self.add(
+            "message",
+            second=second,
+            message={"role": "user", "content": [{"type": "text", "text": text}]},
+        )
+
+    def assistant(
+        self,
+        text: str = "",
+        *,
+        second: int = 0,
+        thinking: str | None = None,
+        calls: list[tuple[str, str, dict[str, Any]]] | None = None,
+        usage: dict[str, Any] | None = USAGE,
+        model: str | None = "made-up-model",
+        stop_reason: str | None = None,
+    ) -> Log:
+        """Append one assistant message."""
+        blocks: list[dict[str, Any]] = []
+        if thinking is not None:
+            blocks.append({"type": "thinking", "thinking": thinking})
+        if text:
+            blocks.append({"type": "text", "text": text})
+        for call_id, name, arguments in calls or []:
+            blocks.append(
+                {
+                    "type": "toolCall",
+                    "id": call_id,
+                    "name": name,
+                    "arguments": arguments,
+                }
+            )
+        message: dict[str, Any] = {
+            "role": "assistant",
+            "content": blocks,
+            "stopReason": stop_reason or ("toolUse" if calls else "stop"),
+        }
+        if model is not None:
+            message["model"] = model
+        if usage is not None:
+            message["usage"] = dict(usage)
+        return self.add("message", second=second, message=message)
+
+    def result(
+        self,
+        call_id: str,
+        text: str,
+        *,
+        second: int = 0,
+        error: bool = False,
+    ) -> Log:
+        """Append one tool result message."""
+        content = [{"type": "text", "text": text}] if text else []
+        return self.add(
+            "message",
+            second=second,
+            message={
+                "role": "toolResult",
+                "toolCallId": call_id,
+                "toolName": "bash",
+                "content": content,
+                "isError": error,
+            },
+        )
+
+
+def _messages(piece: SessionPiece) -> list[str]:
+    """The messages of *piece* in order."""
+    return [step["message"] for step in piece.steps]
+
+
+def _whole(data: bytes) -> SessionPiece:
+    """Read a file whole as at session end."""
+    return project_pi_session(data, force=True)
+
+
+def _in_pieces(data: bytes, ends: list[int]) -> list[dict[str, Any]]:
+    """Grow the file to each of *ends*, re-reading from the consumed byte."""
+    steps: list[dict[str, Any]] = []
+    offset, next_step_id = 0, 1
+    for end in ends:
+        if end <= offset:
+            continue
+        piece = project_pi_session(data[offset:end], next_step_id=next_step_id)
+        steps += piece.steps
+        offset += piece.consumed
+        next_step_id = piece.next_step_id
+    last = project_pi_session(data[offset:], next_step_id=next_step_id, force=True)
+    return steps + last.steps
+
+
+def test_user_and_assistant_messages_project_to_ordered_steps() -> None:
+    """A user prompt and assistant reply become ordered steps with usage."""
+    log = Log().header()
+    log.model_change(second=0)
+    log.user("made-up ask", second=1)
+    log.assistant("made-up answer", second=2, thinking="made-up thought")
+
+    piece = project_pi_session(log.data)
+
+    assert [step["source"] for step in piece.steps] == ["user", "agent"]
+    assert [step["step_id"] for step in piece.steps] == [1, 2]
+    assert _messages(piece) == ["made-up ask", "made-up answer"]
+    assert piece.steps[0]["timestamp"] == "2026-12-22T00:00:01.000Z"
+    assistant = piece.steps[1]
+    assert assistant["timestamp"] == "2026-12-22T00:00:02.000Z"
+    assert assistant["reasoning_content"] == "made-up thought"
+    assert assistant["model_name"] == "made-up-model"
+    assert assistant["llm_call_count"] == 1
+    assert assistant["metrics"] == METRICS
+    assert piece.consumed == len(log.data)
+    assert piece.next_step_id == 3
+    assert piece.total_tokens == 18
+    assert piece.model_name == "made-up-model"
+    assert piece.agent_version is None
+
+    log.user("more", second=3)
+    later = project_pi_session(
+        log.data[piece.consumed :], next_step_id=piece.next_step_id
+    )
+    assert [(step["step_id"], step["message"]) for step in later.steps] == [(3, "more")]
+
+
+def test_tool_calls_wait_for_results_and_include_errors() -> None:
+    """Calls and out-of-order results make one agent step with errors marked."""
+    log = Log().header()
+    log.model_change()
+    log.user("go", second=1)
+    log.assistant(
+        "looking",
+        second=2,
+        thinking="plan",
+        calls=[
+            ("c1", "bash", {"command": "ls"}),
+            ("c2", "read", {"path": "x"}),
+        ],
+    )
+    log.result("c2", "file", second=3)
+    log.result("c1", "out", second=4, error=True)
+
+    piece = project_pi_session(log.data)
+
+    assert _messages(piece) == ["go", "looking"]
+    agent = piece.steps[1]
+    assert agent["reasoning_content"] == "plan"
+    assert agent["tool_calls"] == [
+        {"tool_call_id": "c1", "function_name": "bash", "arguments": {"command": "ls"}},
+        {"tool_call_id": "c2", "function_name": "read", "arguments": {"path": "x"}},
+    ]
+    assert agent["observation"]["results"] == [
+        {
+            "source_call_id": "c1",
+            "content": "out\n\n[error] tool reported failure",
+            "extra": {"tool_result_is_error": True},
+        },
+        {"source_call_id": "c2", "content": "file"},
+    ]
+    assert agent["metrics"] == METRICS
+    assert piece.total_tokens == 18
+    assert piece.consumed == len(log.data)
+
+
+def test_orphan_result_creates_no_step() -> None:
+    """A result with no pending call is consumed without showing a step."""
+    log = Log().header()
+    log.user("go", second=1)
+    log.result("ghost", "ignored", second=2)
+    log.assistant("done", second=3)
+
+    piece = project_pi_session(log.data)
+
+    assert _messages(piece) == ["go", "done"]
+    assert [step["step_id"] for step in piece.steps] == [1, 2]
+    assert piece.consumed == len(log.data)
+
+
+def test_unfinished_tool_call_stays_pending_until_result() -> None:
+    """A held call's bytes stay unread until its result arrives."""
+    log = Log().header()
+    log.user("go", second=1)
+    before = len(log.data)
+    log.assistant("calling", second=2, calls=[("c1", "bash", {})])
+
+    waiting = project_pi_session(log.data)
+    assert _messages(waiting) == ["go"]
+    assert waiting.consumed == before
+    assert waiting.total_tokens is None
+
+    log.result("c1", "made-up output", second=3)
+    rest = project_pi_session(
+        log.data[waiting.consumed :], next_step_id=waiting.next_step_id
+    )
+    [agent] = rest.steps
+    assert (agent["step_id"], agent["message"]) == (2, "calling")
+    assert agent["observation"]["results"] == [
+        {"source_call_id": "c1", "content": "made-up output"}
+    ]
+    assert rest.total_tokens == 18
+    assert rest.consumed == len(log.data) - waiting.consumed
+
+
+def test_only_later_user_or_assistant_message_closes_unanswered_tool_call() -> None:
+    """Ignored records written while a tool runs do not finalize its step."""
+    log = Log().header()
+    log.user("go", second=1)
+    log.assistant("looking", second=2, calls=[("c1", "bash", {})])
+    log.model_change("other-model", second=3)
+    log.add("thinking_level_change", second=4, thinkingLevel="high")
+    log.add("label", second=5, targetId="e3", label="made-up")
+    log.add("custom", second=6, customType="made-up", data={"x": 1})
+    log.add(
+        "compaction",
+        second=7,
+        summary="made-up summary",
+        tokensBefore=18,
+        usage=USAGE,
+    )
+    log.result("c1", "real output", second=8)
+
+    piece = project_pi_session(log.data)
+
+    assert _messages(piece) == ["go", "looking"]
+    agent = piece.steps[1]
+    assert agent["observation"]["results"] == [
+        {"source_call_id": "c1", "content": "real output"}
+    ]
+    assert piece.model_name == "made-up-model"
+    assert piece.consumed == len(log.data)
+
+    closing = Log().header()
+    closing.user("go", second=1)
+    closing.assistant("looking", second=2, calls=[("c1", "bash", {})])
+    closing.user("next", second=3)
+    closed = project_pi_session(closing.data)
+    assert _messages(closed) == ["go", "looking", "next"]
+    assert closed.steps[1]["observation"]["results"] == [
+        {"source_call_id": "c1", "content": "[no output recorded]"}
+    ]
+
+
+def test_force_takes_a_trailing_call_and_a_whole_unterminated_line() -> None:
+    """Session end finalizes a pending step and an unterminated valid line."""
+    log = Log().header()
+    log.user("go", second=1)
+    log.assistant("trying", second=2, calls=[("c1", "bash", {})])
+    data = log.data.rstrip(b"\n")
+
+    held = project_pi_session(data, final=True)
+    assert _messages(held) == ["go"]
+    assert held.consumed < len(data)
+
+    forced = project_pi_session(data, final=True, force=True)
+    assert _messages(forced) == ["go", "trying"]
+    assert forced.steps[1]["observation"]["results"] == [
+        {"source_call_id": "c1", "content": "[no output recorded]"}
+    ]
+    assert forced.consumed == len(data)
+
+    plain = Log().header()
+    plain.user("go", second=1)
+    plain.assistant("done", second=2)
+    unterminated = plain.data.rstrip(b"\n")
+    assert _messages(project_pi_session(unterminated)) == ["go"]
+    complete = project_pi_session(unterminated, force=True)
+    assert _messages(complete) == ["go", "done"]
+    assert complete.consumed == len(unterminated)
+    torn = project_pi_session(unterminated[:-12], force=True)
+    assert _messages(torn) == ["go"]
+    assert torn.consumed < len(unterminated) - 12
+
+
+def test_splitting_the_file_at_every_cut_gives_the_same_steps() -> None:
+    """A cut at any line boundary or inside a line changes no step."""
+    log = Log().header()
+    log.model_change()
+    log.user("first", second=1)
+    log.assistant("answer", second=2, thinking="why")
+    log.user("second", second=3)
+    log.assistant("calling", second=4, calls=[("c1", "bash", {})])
+    log.result("c1", "output", second=5)
+    data = log.data
+    expected = _whole(data).steps
+    boundaries = [i + 1 for i, byte in enumerate(data) if byte == ord("\n")]
+    mid_line = [end - 7 for end in boundaries]
+    for end in boundaries + mid_line:
+        assert _in_pieces(data, [end]) == expected, end
+    every_line = sorted(boundaries + mid_line)
+    assert _in_pieces(data, every_line) == expected
+
+
+def test_malformed_record_does_not_stop_the_reader() -> None:
+    """One unreadable line is passed over and the rest is sent."""
+    log = Log().header()
+    log.data += b"{not json\n[1]\n"
+    log.user("still here", second=1)
+
+    piece = project_pi_session(log.data)
+
+    assert _messages(piece) == ["still here"]
+    assert piece.consumed == len(log.data)
+
+
+def test_off_periods_drop_a_turn_touching_a_switch() -> None:
+    """A result in an off interval drops the whole call, while visible turns stay."""
+    log = Log().header(second=0)
+    log.user("open", second=1)
+    log.assistant("private call", second=2, calls=[("c1", "bash", {})])
+    log.result("c1", "private result", second=4)
+    log.user("while off", second=4)
+    log.user("open again", second=6)
+    log.assistant("answer", second=7)
+    periods = TracingPeriods((EPOCH + 3, EPOCH + 5))
+
+    piece = project_pi_session(log.data, periods=periods)
+
+    assert _messages(piece) == ["open", "open again", "answer"]
+    assert piece.total_tokens == 18
+    assert piece.consumed == len(log.data)
+
+
+def test_no_dated_record_waits_when_switches_exist() -> None:
+    """With switch history, an undated record is left unread until a date arrives."""
+    undated = _line({"type": "message", "message": {"role": "user", "content": "x"}})
+    periods = TracingPeriods((EPOCH + 3, EPOCH + 5))
+    waiting = project_pi_session(undated, periods=periods)
+    assert (waiting.steps, waiting.consumed) == ([], 0)
+
+    dated = _line(
+        {
+            "type": "message",
+            "timestamp": "2026-12-22T00:00:06.000Z",
+            "message": {"role": "user", "content": "dated"},
+        }
+    )
+    piece = project_pi_session(undated + dated, periods=periods)
+    assert _messages(piece) == ["x", "dated"]
+    assert piece.consumed == len(undated + dated)
+
+
+def test_appended_tree_branch_records_are_sent_once() -> None:
+    """Reads after a branch append send only the new appended records."""
+    log = Log().header()
+    log.user("old branch", second=1)
+    log.assistant("old answer", second=2)
+    first = project_pi_session(log.data)
+    old = len(log.data)
+    assert _messages(first) == ["old branch", "old answer"]
+
+    log.add(
+        "message",
+        second=3,
+        parentId="e1",
+        message={"role": "user", "content": [{"type": "text", "text": "new branch"}]},
+    )
+    log.assistant("new answer", second=4)
+    rest = project_pi_session(log.data[old:], next_step_id=first.next_step_id)
+    assert _messages(rest) == ["new branch", "new answer"]
+    assert [step["step_id"] for step in rest.steps] == [3, 4]
+    assert rest.consumed == len(log.data) - old
+
+
+def test_compaction_entry_adds_no_step_or_tokens() -> None:
+    """Compaction is ignored and messages after it continue once."""
+    log = Log().header()
+    log.user("before", second=1)
+    log.assistant("answer", second=2)
+    first = project_pi_session(log.data)
+    old = len(log.data)
+
+    log.add(
+        "compaction",
+        second=3,
+        summary="made-up summary",
+        tokensBefore=18,
+        usage=USAGE,
+    )
+    log.user("after", second=4)
+    log.assistant("after answer", second=5)
+    rest = project_pi_session(log.data[old:], next_step_id=first.next_step_id)
+    assert _messages(rest) == ["after", "after answer"]
+    assert rest.total_tokens == 18
+    assert [step["step_id"] for step in rest.steps] == [3, 4]
+    assert rest.consumed == len(log.data) - old
+
+
+def test_clone_drops_copied_history_and_counts_new_tokens_once() -> None:
+    """A header with parentSession drops records dated before the fork time."""
+    parent = "/example/parent.jsonl"
+    old = Log().header(second=1)
+    old.user("copied ask", second=2)
+    old.assistant("copied answer", second=3)
+    copied = old.data.split(b"\n", 1)[1]
+    new = Log()
+    new.data += _line(
+        {
+            "type": "session",
+            "version": 3,
+            "id": "child-session",
+            "timestamp": new._ts(10),
+            "cwd": "/example/project",
+            "parentSession": parent,
+        }
+    )
+    new.data += copied
+    new.user("own ask", second=11)
+    new.assistant("own answer", second=12)
+
+    piece = project_pi_session(new.data)
+
+    assert _messages(piece) == ["own ask", "own answer"]
+    assert piece.total_tokens == 18
+    assert [step["step_id"] for step in piece.steps] == [1, 2]
+    assert piece.consumed == len(new.data)
+
+    only_copy = Log()
+    only_copy.data += _line(
+        {
+            "type": "session",
+            "version": 3,
+            "id": "child-session",
+            "timestamp": only_copy._ts(10),
+            "cwd": "/example/project",
+            "parentSession": parent,
+        }
+    )
+    only_copy.data += copied
+    assert (
+        _messages(project_pi_session(only_copy.data)),
+        project_pi_session(only_copy.data).total_tokens,
+    ) == ([], None)
+
+
+def test_missing_model_usage_and_format_version() -> None:
+    """Model changes are ignored; a reply's own model is used, else none."""
+    log = Log().header()
+    log.model_change("changed-model", second=1)
+    only_change = project_pi_session(log.data)
+    assert (only_change.model_name, only_change.steps, only_change.agent_version) == (
+        None,
+        [],
+        None,
+    )
+    log.user("hello", second=2)
+    log.assistant("plain", second=3, usage=None, model="second-model")
+    log.assistant("anonymous", second=4, usage=None, model=None)
+    log.add(
+        "custom_message",
+        second=5,
+        content="ignored",
+        customType="made-up",
+        display=True,
+    )
+    log.add("branch_summary", second=6, summary="ignored")
+    piece = project_pi_session(log.data)
+    assert _messages(piece) == ["hello", "plain", "anonymous"]
+    assert [step["step_id"] for step in piece.steps] == [1, 2, 3]
+    assert "metrics" not in piece.steps[1]
+    assert "metrics" not in piece.steps[2]
+    assert "model_name" not in piece.steps[2]
+    assert piece.steps[1]["model_name"] == "second-model"
+    assert piece.total_tokens is None
+    assert piece.model_name is None
+    assert piece.agent_version is None
+    assert piece.consumed == len(log.data)
+
+
+def test_empty_error_or_aborted_reply_kept_only_with_tokens() -> None:
+    """An empty failed retry with no tokens adds no step; a billed one is kept."""
+    log = Log().header()
+    log.user("try", second=1)
+    log.assistant(
+        "",
+        second=2,
+        usage=ZERO_USAGE,
+        stop_reason="error",
+    )
+    log.assistant("done", second=3)
+    no_tokens = project_pi_session(log.data)
+    assert _messages(no_tokens) == ["try", "done"]
+    assert [step["step_id"] for step in no_tokens.steps] == [1, 2]
+    assert no_tokens.total_tokens == 18
+
+    billed = Log().header()
+    billed.assistant("", second=1, usage=USAGE, stop_reason="aborted")
+    [step] = project_pi_session(billed.data).steps
+    assert (step["message"], step["metrics"], step["model_name"]) == (
+        "",
+        METRICS,
+        "made-up-model",
+    )
+    assert project_pi_session(billed.data).total_tokens == 18
+
+
+def test_one_hour_cache_write_is_a_subset_of_cache_write() -> None:
+    """cacheWrite1h is sent as the one-hour split without being added twice."""
+    log = Log().header()
+    log.model_change()
+    log.user("go", second=1)
+    usage = {
+        "input": 5,
+        "output": 3,
+        "cacheRead": 2,
+        "cacheWrite": 10,
+        "cacheWrite1h": 4,
+        "reasoning": 1,
+        "totalTokens": 20,
+    }
+    log.assistant("done", second=2, usage=usage)
+    piece = project_pi_session(log.data)
+    assert piece.steps[1]["metrics"] == {
+        "prompt_tokens": 17,
+        "completion_tokens": 3,
+        "cached_tokens": 2,
+        "extra": {
+            "cache_creation_input_tokens": 10,
+            "cache_creation": {"ephemeral_1h_input_tokens": 4},
+        },
+    }
+    assert piece.total_tokens == 20

@@ -1,0 +1,21 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent/sta-1145-pi-live"
+  at: "2026-12-22T11:14:09.392706Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because docs_seed/cli.json gained one paragraph, cli-workflow-pi. Searched the note for cli-workflow, se workflow, PI_CODING_AGENT, pi-coding-agent and Pi: the only hit is line 289, a harness-options table naming a different pinned harness called pi, which this does not touch. The note was not read in full."
+  details: "No change: one guide paragraph."
+- note: "okf/architectures/trace-data.md"
+  by: "agent/sta-1145-pi-live"
+  at: "2026-12-22T11:15:44.274400Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:80-180 against _workflow_cli.py _pi_accept_hook, _pi_read_group, _pi_add_hooks and PI, pi_session.py, _workflow.py connect and hook, _workflow_upload.py and _workflow_batches.py. The rest of the note was not read again."
+  details: "Pi extension install, named session file read, fork history skip, usage metric names and lifecycle."
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "agent/sta-1145-pi-live"
+  at: "2026-12-22T11:15:47.089182Z"
+  kind: reread
+  status: pass
+  method: "Read adr-0079:100-140 against _workflow_cli.py, pi_session.py, _workflow.py connect and hook, _workflow_upload.py and _workflow_batches.py. The rest of the note was not read again."
+  details: "Pi joins Codex in STA-1145 with one extension under Pi's own extensions folder and no separate approval prompt."

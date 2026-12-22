@@ -119,7 +119,10 @@ and trace-to-skill without slowing the single-process API.
    own small public marketplace repository (`standard-envs/live-traces`). Codex follows in
    STA-1145: `se workflow connect --cli codex` adds the hooks to the user's Codex
    settings after their own, and the user approves them in Codex. Antigravity uses
-   its own named hooks and transcript reader; Grok and Pi are separate work.
+   its own named hooks and transcript reader. Pi also connects through
+   `se workflow connect --cli pi`, which writes one extension under Pi's own
+   extensions folder and Pi loads it without a separate approval prompt. Grok is
+   separate work.
    The client keeps per-project off periods in private user state. It excludes
    lead and subagent messages written while off, including their tool results.
    Claude Code and Codex skip a turn that crosses either switch, including its
