@@ -17,6 +17,7 @@ from ge_api.services.owner_key_spend import OWNER_KEYS_SPEND_REFUSAL
 from ge_api.services.plugin_runs import NO_OWN_CREDENTIAL, plugin_launch
 from ge_api.services.run_group_lanes import EXECUTION_LANES
 from ge_api.services.run_visibility import AUDIENCES
+from ge_cli._entry import main as se_entry
 from ge_cli.main import app as se_app
 from ge_core.config import RunnerEnvironment
 from ge_core.credentials.oauth_refresh import SUBSCRIPTION_REFRESH
@@ -722,7 +723,7 @@ def test_cli_guide_pins_both_install_commands_and_keeps_checkout_setup():
         # Review finding shown invalid: the scripts hold a plain module:attribute
         # target, so no other entry-point form needs parsing.
         module, _, attribute = scripts[name].partition(":")
-        assert getattr(importlib.import_module(module), attribute) is se_app, name
+        assert getattr(importlib.import_module(module), attribute) is se_entry, name
     assert "doctor" in {command.name for command in se_app.registered_commands}
     setup = _inline(_block("cli", "cli-set-up-code")["content"])
     assert "uv sync" in setup and "uv run se doctor" in setup

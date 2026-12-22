@@ -1,0 +1,18 @@
+- note: "okf/runbooks/cli-pypi-release.md"
+  by: "codex/sta-1140-workflow-cli"
+  at: "2026-12-22T01:11:03.995868Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these three dependency-only notes for workflow hook, _entry:main and SE_WORKFLOW; no matches. Did not read them in full."
+- note: "okf/adrs/adr-0031-cli-task-fork-roundtrip.md"
+  by: "codex/sta-1140-workflow-cli"
+  at: "2026-12-22T01:11:03.995868Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these three dependency-only notes for workflow hook, _entry:main and SE_WORKFLOW; no matches. Did not read them in full."
+- note: "okf/adrs/adr-0064-cli-benchmark-destination.md"
+  by: "codex/sta-1140-workflow-cli"
+  at: "2026-12-22T01:11:03.995868Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these three dependency-only notes for workflow hook, _entry:main and SE_WORKFLOW; no matches. Did not read them in full."

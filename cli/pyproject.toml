@@ -25,8 +25,8 @@ dependencies = [
 ]
 
 [project.scripts]
-se = "ge_cli.main:app"
-ge = "ge_cli.main:app"
+se = "ge_cli._entry:main"
+ge = "ge_cli._entry:main"
 
 [project.urls]
 Homepage = "https://standardenvs.com/"

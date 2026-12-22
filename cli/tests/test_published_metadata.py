@@ -40,7 +40,7 @@ def test_cli_pins_its_core_version() -> None:
     cli, core = (_project(directory)["project"] for directory in PACKAGES)
     assert cli["name"] == "standardenvs"
     assert core["name"] == "standardenvs-core"
-    assert cli["scripts"]["se"] == cli["scripts"]["ge"] == "ge_cli.main:app"
+    assert cli["scripts"]["se"] == cli["scripts"]["ge"] == "ge_cli._entry:main"
     assert f"standardenvs-core=={core['version']}" in cli["dependencies"]
 
 

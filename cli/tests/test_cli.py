@@ -26,7 +26,7 @@ def test_every_command_name_runs_the_same_cli():
     """`cli/pyproject.toml` installs `se` and the older `ge`, both running this app."""
     pyproject = Path(__file__).parents[1] / "pyproject.toml"
     scripts = tomllib.loads(pyproject.read_text())["project"]["scripts"]
-    assert scripts == {name: "ge_cli.main:app" for name in COMMAND_NAMES}
+    assert scripts == {name: "ge_cli._entry:main" for name in COMMAND_NAMES}
     assert COMMAND == COMMAND_NAMES[0] == "se"
     assert app.info.name == COMMAND
 

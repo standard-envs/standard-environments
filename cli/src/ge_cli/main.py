@@ -23,6 +23,7 @@ from ge_cli._gate import LocalGate, RungResult
 from ge_cli._harness import app as harness_app
 from ge_cli._mcp import app as mcp_app
 from ge_cli._profile import Finding
+from ge_cli._workflow import app as workflow_app
 from ge_cli_core.harbor.pin import (
     HARBOR_PINNED_VERSION,
     PinNotDeclared,
@@ -87,6 +88,7 @@ trace_app = typer.Typer(
     no_args_is_help=True,
 )
 app.add_typer(trace_app, name="trace")
+app.add_typer(workflow_app, name="workflow")
 
 criteria_app = typer.Typer(
     help="Inspect the criteria available to a rubric.", no_args_is_help=True

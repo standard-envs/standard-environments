@@ -259,3 +259,22 @@ version, so without the checkout's pin its commit cannot be verified.
 `se grade` requires `ge-rewardkit` on PATH — the case inside the verifier image
 — and does not fall back to plain Rewardkit, whose judge failure boundary is
 unsafe.
+
+### Workflow tracing
+
+Run `se auth` first, then `se workflow connect <workflow-id>` from the project and
+enter its workflow key at the prompt, or use `--key-stdin` to read it from
+standard input. The project stores the workflow ID in
+`.se/workflow.json`; the key stays in your user configuration. Workflow tracing
+is not supported on Windows yet. `se workflow status` shows the connection, last sent
+batch and last uploader error; a project without
+a saved workflow key is off. Set `SE_WORKFLOW_ID` to a nonempty UUID to use a
+workflow ID without the project file; it overrides the file. `se workflow off`
+stops tracing for this project for your user, and connecting again turns it on.
+
+An agent's `se workflow hook` passes its event to a detached uploader. Set
+`SE_WORKFLOW_RUN` to group sessions under one run and optionally set
+`SE_WORKFLOW_SEAT` to name a seat and `SE_WORKFLOW_LANE` to select a lane. Run
+`se workflow done` to end the named run;
+without that variable, it ends this project's most recently sent run. Reusing a
+run name joins the existing run, so choose a new name for each run.
