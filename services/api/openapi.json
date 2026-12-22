@@ -66926,6 +66926,7 @@
                     "title": "Agent Version"
                   },
                   "batch": {
+                    "maximum": 2147483647,
                     "minimum": 1,
                     "title": "Batch",
                     "type": "integer"
@@ -67062,6 +67063,9 @@
           },
           "422": {
             "description": "The body is not a batch"
+          },
+          "503": {
+            "description": "The batch cannot be stored now; send it again"
           }
         },
         "summary": "Send one numbered batch of a live session's steps",

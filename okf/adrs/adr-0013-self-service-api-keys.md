@@ -131,7 +131,7 @@ available for CLI identity lookup. This applies to existing keys as well as new 
    mapped to that workflow (`key_opens_workflow`), and `POST /workflows/{workflow_id}/end`
    also accepts the owner's browser session.
    `GET /settings/api-keys` returns rows selected by
-   `_live_key_at` (`services/api/src/ge_api/services/api_keys.py:93-98, 253-268`):
+   `_live_key_at` (`services/api/src/ge_api/services/api_keys.py:93-98, 253-270`):
    `revoked_at IS NULL` and (`expires_at IS NULL` or `expires_at > now`). Zero's
    `apiKeys.own` query (`services/zero/src/queries.ts:809-812`, `schema.ts:90-95`)
    includes owner rows with `workflow_id`, including revoked and expired rows, so workflow

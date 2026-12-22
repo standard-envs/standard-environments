@@ -508,7 +508,8 @@ async def test_api_process_starts_with_configured_gcs_storage(
     lifespan_stubs: LifespanStubs, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """The API builds primary, artifact and live batch storage from the configured GCS
-    backend, and closes each once."""
+    backend, and closes each once. The stand-in answers no call, so start-up asks
+    the live batch bucket nothing."""
     constructed = configure_gcs_environment(monkeypatch)
     app = create_app(ApiSettings())
     async with lifespan(app):
@@ -522,7 +523,7 @@ async def test_api_process_starts_with_configured_gcs_storage(
 
     assert constructed == [(GCS_BUCKET, GCS_KWARGS)] * 2
     assert (batches.bucket, batches.kwargs["project"]) == (
-        GCS_BUCKET,
+        "ticket-119-project-workflow-traces",
         GCS_KWARGS["project"],
     )
     assert primary.close_calls == artifacts.close_calls == batches.close_calls == 1

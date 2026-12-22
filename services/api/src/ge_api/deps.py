@@ -158,17 +158,17 @@ def get_live_relay_store(request: Request) -> LiveRelayStore:
 
 
 def build_workflow_trace_store(settings: Settings) -> CreateOnlyObjectStore:
-    """The store of live workflow batches: the CAS bucket's named objects, or a data
-    folder where the app keeps its files locally."""
+    """The store of live workflow batches: their own private bucket, or a data folder
+    where the app keeps its files locally."""
     storage = settings.storage
     match storage.backend:
         case StorageBackend.LOCAL:
             return LocalNamedObjectStore(settings.data_dir / "workflow-traces")
         case StorageBackend.GCS:
-            assert storage.bucket is not None
+            assert storage.workflow_traces_bucket is not None
             assert storage.project is not None
             return GcsNamedObjectStore(
-                storage.bucket,
+                storage.workflow_traces_bucket,
                 project=storage.project,
                 http_pool_size=storage.http_pool_size,
             )

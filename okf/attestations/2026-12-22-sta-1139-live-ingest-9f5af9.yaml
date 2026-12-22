@@ -61,3 +61,24 @@
   status: pass
   method: "Read the whole note again. Checked decision 6's live batch sentence and decision 8 against deps.upload_slot, routers/workflows.py (_require_workflow_key, end_workflow_run), key_opens_workflow and create's workflow lock in services/api_keys.py. The other decisions, the web page and the alternatives were read but not checked against code this time."
   details: "Decision 6 says live workflow batches take no upload slot; decision 8 says the batch route takes only a key mapped to its workflow and the end route also takes the owner's browser session."
+- note: "okf/adrs/adr-0032-gateway-call-record-deletion-status.md"
+  by: "claude/sta-1139-live-ingest"
+  at: "2026-12-22T04:11:33.061160Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body, frontmatter left out, for workflow_id, workflowId, api-keys-hooks, api-keys-client, zero-api-key, apiKeyFromZero, ZeroApiKey, api_keys and apiKeys, and read every matching line. No line matched. The rest of the note was not read."
+  details: "The replica key row's workflowId is typed as always present instead of optional, its test rows carry it, and createApiKey sends an empty workflow id for the API to refuse instead of dropping it."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-1139-live-ingest"
+  at: "2026-12-22T04:11:35.576194Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body, frontmatter left out, for workflow_id, workflowId, api-keys-hooks, api-keys-client, zero-api-key, apiKeyFromZero, ZeroApiKey, api_keys and apiKeys, and read every matching line. Three lines matched: apiKeys.own includes a nullable workflow_id, which still holds; the other two describe apiKeys.runs and hidden refused scopes, which this does not touch. The rest of the note was not read."
+  details: "The replica key row's workflowId is typed as always present instead of optional, its test rows carry it, and createApiKey sends an empty workflow id for the API to refuse instead of dropping it."
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "claude/sta-1139-live-ingest"
+  at: "2026-12-22T04:11:38.107987Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note after its round two edits. Checked the storage, 503 and 403 statements of decision 6 against StorageSettings.workflow_traces_bucket, deps.build_workflow_trace_store, add_batch and send_batch; decision 1's folder rule against _read_access in services/traces.py; the CAS alternative against runner_cas_reader in infra/gcpbatch/main.tf and the TM-27 row; and the cited lines of services/api_keys.py. The bucket and its permissions are in another pull request and were not checked. Decisions 2, 4, 5 and 7 were read, not checked against code this time."
+  details: "Batches go to a private bucket instead of the CAS, a failed store answers 503, the STA-1206 grant is gone, and the folder rule is the one STA-1136 put on main."

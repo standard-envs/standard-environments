@@ -7,13 +7,14 @@ from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 from uuid import UUID
 
 import httpx
 import pytest
 from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
+from google.api_core.exceptions import Forbidden, NotFound
 from pydantic import ValidationError
 from sqlalchemy.dialects import postgresql
 from sqlalchemy.exc import IntegrityError
@@ -34,7 +35,7 @@ from ge_api.services.trace_ingest import (
     run_folder,
 )
 from ge_core.config import Settings, StorageBackend
-from ge_core.gcp_batch.objects import LocalNamedObjectStore
+from ge_core.gcp_batch.objects import GcsNamedObjectStore, LocalNamedObjectStore
 from ge_core.live_relay import LiveRelayReader, workflow_run_prefix
 from ge_core.live_trajectory import LiveStepBatch
 from ge_core.ports.identity import Principal, Role
@@ -656,7 +657,8 @@ async def test_a_batch_masking_makes_too_large_to_read_is_refused(
 async def test_the_storage_backend_alone_picks_where_batches_go(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, backend: StorageBackend
 ) -> None:
-    """A local app with a bucket configured still writes no batch to that bucket."""
+    """A local app with a bucket configured still writes no batch to the cloud, and a
+    cloud app writes none to the CAS bucket, which the Batch runner account reads."""
     settings = Settings(
         data_dir=tmp_path,
         storage={
@@ -678,8 +680,47 @@ async def test_the_storage_backend_alone_picks_where_batches_go(
     await deps.build_workflow_trace_store(settings).write_new("a", b"1")
 
     in_cloud = backend is StorageBackend.GCS
-    assert opened == (["cas"] if in_cloud else [])
+    assert opened == (["p-workflow-traces"] if in_cloud else [])
     assert (tmp_path / "workflow-traces" / "a").exists() is not in_cloud
+
+
+@pytest.mark.parametrize("outage", [NotFound("no bucket"), Forbidden("no access")])
+async def test_a_batch_waits_out_a_missing_or_refused_bucket(
+    client: httpx.AsyncClient,
+    database: Database,
+    store: LocalNamedObjectStore,
+    outage: Exception,
+) -> None:
+    """The sender gets a 503 it retries, the batch goes nowhere else, and the same batch
+    is stored once the bucket answers."""
+    cloud = MagicMock()
+    upload = cloud.bucket.return_value.blob.return_value.upload_from_string
+    upload.side_effect = outage
+    refused = GcsNamedObjectStore("p-workflow-traces", project="p", client=cloud)
+    overrides = client._transport.app.dependency_overrides  # type: ignore[attr-defined]
+    url, headers = f"/workflows/{WORKFLOW}/batches", {"Authorization": f"Bearer {KEY}"}
+
+    overrides[deps.get_workflow_trace_store] = lambda: refused
+    down = await client.post(url, json=_batch(1, 1).model_dump(), headers=headers)
+    assert database.session is not None
+    held = (database.session.last_batch, await _names(store))
+    overrides[deps.get_workflow_trace_store] = lambda: store
+    again = await client.post(url, json=_batch(1, 1).model_dump(), headers=headers)
+
+    assert (down.status_code, held) == (503, (0, []))
+    assert "bucket" not in down.text and "access" not in down.text
+    cloud.bucket.assert_called_once_with("p-workflow-traces")
+    assert (again.status_code, again.json()["stored"]) == (200, True)
+
+
+def test_a_batch_number_past_its_column_is_invalid() -> None:
+    """A session at the column's last number would store the next one, then fail its
+    row for good."""
+    last = 2**31 - 1
+
+    assert _batch(last).batch == last
+    with pytest.raises(ValidationError):
+        _batch(last + 1)
 
 
 def test_a_step_id_past_its_column_is_invalid() -> None:

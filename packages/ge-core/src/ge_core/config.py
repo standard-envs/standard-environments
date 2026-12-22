@@ -158,6 +158,14 @@ class StorageSettings(BaseModel):
             raise ValueError("GCS storage requires signing_service_account")
         return self
 
+    @property
+    def workflow_traces_bucket(self) -> str | None:
+        """The private GCS bucket of live workflow batches, None for local files; the
+        Batch runner account can list and read the CAS bucket."""
+        if self.backend is not StorageBackend.GCS:
+            return None
+        return f"{self.project}-workflow-traces"
+
 
 class IdentitySettings(BaseModel):
     backend: IdentityBackend = IdentityBackend.DEV_HEADER

@@ -6,13 +6,16 @@ from __future__ import annotations
 
 import asyncio
 import re
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Annotated, Any
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
+from google.api_core.exceptions import GoogleAPIError
+from google.auth.exceptions import GoogleAuthError
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
@@ -53,6 +56,10 @@ class RunNotFound(Exception):
 
 class BatchTooLarge(Exception):
     """A batch whose masked form is larger than a live reader takes."""
+
+
+class StoreUnavailable(Exception):
+    """The batch store is missing, refuses the API or cannot be reached."""
 
 
 class BatchRefused(Exception):
@@ -120,7 +127,7 @@ class SessionBatch(BaseModel):
     session: Name
     seat: Name | None = None
     parent_session: Name | None = None
-    batch: int = Field(ge=1)
+    batch: int = Field(ge=1, le=_INTEGER_MAX)
     #: Clears the end of the session and its run: the CLI resumed the session.
     reopen: bool = False
     steps: list[dict[str, Any]]
@@ -234,6 +241,15 @@ async def start_run(
     return row
 
 
+@contextmanager
+def _batch_store() -> Iterator[None]:
+    """Turn any failed call to the batch store into `StoreUnavailable`."""
+    try:
+        yield
+    except (GoogleAPIError, GoogleAuthError, OSError) as exc:
+        raise StoreUnavailable from exc
+
+
 async def add_batch(
     sessions: async_sessionmaker[AsyncSession],
     store: CreateOnlyObjectStore,
@@ -281,22 +297,25 @@ async def add_batch(
         place.session_id,
         batch.batch,
     )
-    wrote = await store.write_new(name, body)
+    with _batch_store():
+        wrote = await store.write_new(name, body)
     if not wrote:
         # An earlier try stored this number and never reached the row. Its object is
         # what readers see, so the row takes its steps, but this request's own size. It
         # is whole, since both stores write all or nothing; only a deletion removes it.
-        try:
-            body = await store.read_prefix(name, MAX_LIVE_STREAM_BYTES)
-        except NamedObjectMissing as exc:
-            raise WorkflowGone from exc
+        with _batch_store():
+            try:
+                body = await store.read_prefix(name, MAX_LIVE_STREAM_BYTES)
+            except NamedObjectMissing as exc:
+                raise WorkflowGone from exc
         record = await asyncio.to_thread(LiveStepBatch.model_validate_json, body)
     try:
         return await _record(
             sessions, workflow_id, place, batch, record, n_bytes=n_bytes, wrote=wrote
         )
     except WorkflowGone:
-        await store.delete_prefix(name)
+        with _batch_store():
+            await store.delete_prefix(name)
         raise
 
 

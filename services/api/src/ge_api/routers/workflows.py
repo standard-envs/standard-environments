@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from typing import Any
 from uuid import UUID
 
@@ -33,6 +34,7 @@ from ge_api.services.trace_ingest import (
 from ge_core.live_trajectory import MAX_LIVE_STREAM_BYTES
 
 router = APIRouter(prefix="/workflows", tags=["workflows"])
+logger = logging.getLogger(__name__)
 
 _NOT_THIS_WORKFLOW = "this key does not belong to this workflow"
 
@@ -100,6 +102,7 @@ async def _batch_body(request: Request) -> bytes:
         409: {"model": BatchRefusalRead, "description": "The batch leaves a gap"},
         413: {"description": "The batch is too large, as sent or once masked"},
         422: {"description": "The body is not a batch"},
+        503: {"description": "The batch cannot be stored now; send it again"},
     },
     openapi_extra={
         "requestBody": {
@@ -157,6 +160,12 @@ async def send_batch(
         raise HTTPException(status.HTTP_409_CONFLICT, refusal.model_dump()) from exc
     except trace_ingest.WorkflowGone as exc:
         raise HTTPException(status.HTTP_403_FORBIDDEN, _NOT_THIS_WORKFLOW) from exc
+    except trace_ingest.StoreUnavailable as exc:
+        logger.warning("live batch store failed: %r", exc.__cause__)
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            "the batch cannot be stored now; send it again",
+        ) from exc
 
 
 @router.post(

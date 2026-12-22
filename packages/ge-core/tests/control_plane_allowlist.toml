@@ -70,7 +70,7 @@ module = "services/api/src/ge_api/deps.py"
 function = "build_workflow_trace_store"
 names = ["data_dir"]
 host = "EH"
-reason = "live workflow batches on the local storage backend; with GCS they go to the CAS bucket"
+reason = "live workflow batches on the local storage backend; with GCS they go to their own bucket"
 
 [[allow]]
 module = "packages/ge-core/src/ge_core/adapters/factory.py"
