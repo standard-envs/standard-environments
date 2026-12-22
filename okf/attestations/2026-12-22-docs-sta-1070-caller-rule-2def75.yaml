@@ -22,3 +22,15 @@
   kind: reread
   status: pass
   method: "Checked Implementation Protocol in agent-and-review and the verification and review scope in pre-push-reviews against Code 15 and 16, Tests 10 and Git 15. Compared the regrade example with _token_cost_totals. Did not revisit deployment or lock mechanics."
+- note: "okf/runbooks/agent-and-review.md"
+  by: "codex/sta-1070-caller-rule"
+  at: "2026-12-22T00:22:12.419514Z"
+  kind: reread
+  status: pass
+  method: "Compared the implementation protocol and pre-push instructions with CLAUDE.md Code 15\u201316, Tests 1 and 10, and Git 11 and 15. Restored explicit pre-push verification and traced caller outputs to storage, API or display. No runtime changes."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "codex/sta-1070-caller-rule"
+  at: "2026-12-22T00:22:12.419514Z"
+  kind: reread
+  status: pass
+  method: "Compared the implementation protocol and pre-push instructions with CLAUDE.md Code 15\u201316, Tests 1 and 10, and Git 11 and 15. Restored explicit pre-push verification and traced caller outputs to storage, API or display. No runtime changes."

@@ -330,9 +330,11 @@ Check the transcript for the plugin reads before claiming a toolkit review.
 
 Before editing a function, look up its references and follow aliases, wrappers
 and registered callbacks to the callers. Check how each caller uses the result,
-handles exceptions and depends on side effects. After the edit, verify each
-distinct use, including callers that should behave as before. Repeat this
-when a review fix changes another function (Code rules 15 and 16).
+handles exceptions and depends on side effects. Follow the result to its
+destination, such as a stored row, an API response or a displayed score.
+After the edit, verify each distinct use, including callers that should behave
+as before. Repeat this when a review fix changes another function
+(Code rules 15 and 16).
 
 For example, if a regrade should omit the original agent’s cost, check where
 the cost reader gets its inputs. A test that only inspects the top-level field
