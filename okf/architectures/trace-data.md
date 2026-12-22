@@ -181,6 +181,7 @@ Codex runs every terminal's hooks in one background process with the variables o
 terminal that started it. The `codex` row therefore sets `terminal_settings` false: its
 uploads ignore `SE_WORKFLOW_ID`, `SE_WORKFLOW_RUN`, `SE_WORKFLOW_LANE` and
 `SE_WORKFLOW_SEAT` and use the project file, with one run per lead session.
+`se workflow status` and `done` run in the user's own terminal and still read them.
 
 The worker resolves the configured Claude home once and accepts paths under
 either spelling. It refuses links below that root. When an enabled hook

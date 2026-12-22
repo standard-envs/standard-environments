@@ -466,6 +466,28 @@ def test_connect_changes_nothing_when_the_hooks_file_is_unreadable(
     assert json.loads(project.read_text()) == {"workflow_id": OTHER}
 
 
+def test_connect_that_cannot_write_the_hooks_leaves_the_project_as_it_was(
+    codex: Codex, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A refusal must not leave the project sending without the hooks asked for."""
+    project = Path(".se/workflow.json")
+    project.write_text(json.dumps({"workflow_id": OTHER}))
+    with state.tracing_switch(Path.cwd(), off=True):
+        pass
+
+    def refuse(source: Path, target: Path) -> None:
+        """Fail as a folder the user cannot write to does."""
+        raise PermissionError(13, "Permission denied", str(target))
+
+    with monkeypatch.context() as locked:
+        locked.setattr("ge_cli._workflow.os.replace", refuse)
+        result = _connect("--cli", "codex")
+    assert result.exit_code == 1
+    assert json.loads(project.read_text()) == {"workflow_id": OTHER}
+    assert state.off_periods(Path.cwd()).off
+    assert not list(codex.home.iterdir())
+
+
 def test_connect_refuses_a_cli_it_cannot_set_up(codex: Codex) -> None:
     """An unknown name, or one with nothing to install, says so."""
     for name in ("unknown", "claude-code"):

@@ -179,6 +179,9 @@ def connect(
             raise _push.PushRefused(f"{key_path} is a symlink")
         workflow_name = _verify_workflow(url, address, workflow_id, key)
         with state.tracing_switch(project, off=False):
+            # Hooks go first: without a connected project they send nothing.
+            for settings, content in changes:
+                _replace_settings(settings, content)
             path.parent.mkdir(parents=True, exist_ok=True)
             dir_fd = _open_dir_nofollow(path.parent, path=path, label=str(path.parent))
             try:
@@ -192,8 +195,6 @@ def connect(
                 handle.truncate()
                 json.dump({"workflow_id": workflow_id}, handle)
                 handle.write("\n")
-            for settings, content in changes:
-                _replace_settings(settings, content)
     except (_push.PushRefused, OSError, ValueError) as exc:
         message = str(exc)
         if isinstance(exc, OSError) and exc.errno == errno.ELOOP:

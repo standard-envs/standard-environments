@@ -33,3 +33,10 @@
   status: pass
   method: "Read trace-data.md:138-155 against _workflow_cli.py:286-318 (_codex_read_group), Session.read in _workflow_batches.py and _take_wakes in _workflow_upload.py. The rest was not read again."
   details: "A rewound Codex session's files are read in order as one log."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1145-codex-live"
+  at: "2026-12-22T10:30:16.100565Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:148-156 against status, done and _connection in _workflow.py, which use the environment's workflow, run and lane. The rest was not read again."
+  details: "Says status and done still read the terminal's settings."
