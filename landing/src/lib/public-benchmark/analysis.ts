@@ -151,7 +151,7 @@ export function analysisLayout(width: number, rows: number, { notice = false, lo
   const leftOf = (slot: number) => Math.max(BAR_SIDE, Math.ceil(reach - slot / 2));
   /** The bars block's width in *slot* px slots, the first name's lean included. */
   const blockOf = (slot: number) => rows * slot + BAR_SIDE + leftOf(slot);
-  // Beside the ring the bars also leave its names room, though never into scrolling.
+  // Beside the ring the bars, or a notice, also leave its names room; bars never into scrolling.
   const aim = narrow ? room : Math.min(room, Math.max(blockOf(SLOT.min), room - RING_NAMES));
   // The widest slot whose block fits, never under 38px. A slot 1px wider adds *rows* px and saves at most 1px of
   // lean, so the block never narrows as slots widen, and the first fit, searching down, is the widest.
@@ -159,7 +159,7 @@ export function analysisLayout(width: number, rows: number, { notice = false, lo
   while (rows && slot > SLOT.min && blockOf(slot) > aim) slot--;
   const left = leftOf(slot);
   const barsWidth = blockOf(slot);
-  const frameWidth = rows ? Math.min(barsWidth, room) : notice ? room : 0;
+  const frameWidth = rows ? Math.min(barsWidth, room) : notice ? room - (narrow ? 0 : RING_NAMES) : 0;
   const stacked = narrow || !frameWidth;
   const ring = stacked ? Math.min(width, RING.max) : sized;
   const least = BAR_TOP + PLOT_MIN + names;

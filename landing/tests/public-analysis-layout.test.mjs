@@ -76,10 +76,11 @@ test("the bars take the widest slot whose bars and first name's lean fit their r
 
 test("the row's sizing with no bars: a notice takes the room the bars would have had, and with no notice the ring stands alone", /** Fails if a notice does not take the bars' room beside the ring, or the ring does not stand alone when there is no notice. */ () => {
   /** The parts of a layout the empty states change. */
-  const seen = (width, notice) => { const { stacked, ring, frameWidth } = analysisLayout(width, 0, { notice }); return { stacked, ring, frameWidth }; };
-  assert.deepEqual(seen(ROW[1440], true), { stacked: false, ring: 351, frameWidth: 863 });
-  assert.deepEqual(seen(ROW[1440], false), { stacked: true, ring: 460, frameWidth: 0 });
-  assert.deepEqual(seen(ROW[390], true), { stacked: true, ring: 316, frameWidth: 316 });
+  const seen = (width, notice) => { const { stacked, ring, box, frameWidth } = analysisLayout(width, 0, { notice }); return { stacked, ring, box, frameWidth }; };
+  // Beside a notice the ring's box keeps 120px past its height for its names, as beside bars, so picking a thin term shrinks no ring.
+  assert.deepEqual(seen(ROW[1440], true), { stacked: false, ring: 351, box: 471, frameWidth: 743 });
+  assert.deepEqual(seen(ROW[1440], false), { stacked: true, ring: 460, box: 1254, frameWidth: 0 });
+  assert.deepEqual(seen(ROW[390], true), { stacked: true, ring: 316, box: 316, frameWidth: 316 });
 });
 
 test("the row's heights: the bars column is the ring's height, its plot never under 240px, and a shorter ring centred against it", /** Fails if the bars column is not the ring's height, its plot drops under 240px, or a shorter ring is not centred against it. */ () => {
