@@ -166,7 +166,7 @@ def sent(monkeypatch):
 def test_stop_during_batch_waits_for_final_line(transcript, sent, monkeypatch, kind):
     """A stop at 950 ms must catch the last line at 1040 ms without another hook."""
     import fcntl
-    from concurrent.futures import ThreadPoolExecutor
+    from concurrent.futures import Future, ThreadPoolExecutor
     from threading import Event
 
     from ge_cli._workflow_upload import upload
@@ -204,7 +204,7 @@ def test_stop_during_batch_waits_for_final_line(transcript, sent, monkeypatch, k
 
     monkeypatch.setattr(fcntl, "flock", lock)
     monkeypatch.setattr(time, "sleep", advance)
-    pending = []
+    pending: list[Future[None]] = []
     with ThreadPoolExecutor(max_workers=1) as worker:
         upload(_event(transcript, "PostToolUse"))
         for waiter in pending:
