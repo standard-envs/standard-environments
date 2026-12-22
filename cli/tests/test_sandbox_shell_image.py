@@ -43,10 +43,7 @@ BASE_PACKAGES = (
     "docker-compose-plugin",
 )
 DROPPED_PACKAGES = ("default-jdk-headless", "clipboard-bridge", "golang-go")
-REGISTRY_IMAGE = (
-    "us-east1-docker.pkg.dev/general-envs-poc-20260824"
-    "/se-sandbox-public/se-sandbox-shell"
-)
+REGISTRY_IMAGE = "ghcr.io/standard-envs/se-sandbox-shell"
 
 
 def _workflow() -> dict:
@@ -136,12 +133,22 @@ def test_build_sandbox_shell_workflow_is_manual_readonly_and_verifies_pull() -> 
     assert "github.ref == 'refs/heads/main'" in job["if"]
     assert "github.actor_id == '130847618'" in job["if"]
     assert job["runs-on"] == ["self-hosted", "beast"]
+    assert job["permissions"] == {"contents": "read", "packages": "write"}
 
     steps = job["steps"]
     for step in steps:
         uses = step.get("uses")
         if uses:
             assert re.fullmatch(r"[^@]+@[0-9a-f]{40}", uses), uses
+
+    build_step = next(step for step in steps if step.get("id") == "build")
+    assert build_step["env"]["GHCR_TOKEN"] == "${{ github.token }}"
+    build_run = build_step["run"]
+    assert "docker login ghcr.io" in build_run
+    assert "--password-stdin" in build_run
+    assert 'auth_config="$RUNNER_TEMP/' in build_run
+    assert "trap 'rm -rf -- \"$auth_config\"' EXIT" in build_run
+    assert "org.opencontainers.image.source=" in build_run
 
     script = "\n".join(step.get("run", "") for step in steps)
     assert REGISTRY_IMAGE in script
@@ -155,10 +162,16 @@ def test_build_sandbox_shell_workflow_is_manual_readonly_and_verifies_pull() -> 
     assert "gh pr create" not in script
     assert "git push" not in script
 
-    upload = next(
-        step
-        for step in steps
+    upload_idx, upload = next(
+        (idx, step)
+        for idx, step in enumerate(steps)
         if step.get("uses", "").startswith("actions/upload-artifact@")
     )
+    pull_idx = next(
+        idx
+        for idx, step in enumerate(steps)
+        if "docker pull --platform linux/amd64" in step.get("run", "")
+    )
+    assert upload_idx < pull_idx
     assert upload["with"]["name"] == "sandbox-shell-digest"
     assert upload["with"]["path"].endswith("shell.digest")
