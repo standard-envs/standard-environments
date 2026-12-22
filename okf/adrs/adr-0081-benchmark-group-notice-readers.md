@@ -37,6 +37,8 @@ read the benchmark, the rule the group list's own route applies.
 
 Whether a private benchmark changed is itself private. The stream asks the rule again
 before it delivers this subject, on the path that rechecks operator and owner subjects.
+Until the rule answers, the notice waits together with the viewer's own notice for the
+same benchmark, so one save is one re-read. The tab's other changes do not wait.
 A withdrawn share, an unpublish, a lost organization or operator role and a closed
 account each end delivery, and no writer has to announce them. A refused subject
 leaves the stream silently. An account that gets access back hears the subject from

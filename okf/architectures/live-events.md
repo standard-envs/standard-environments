@@ -236,7 +236,9 @@ one LISTEN connection per replica, and the SSE response shape of the Task QA str
   the other failed queries.
 - A stream carries only subject names ("this changed"), never data. Resource access is
   checked when the tab subscribes, with the read rules Zero and REST use (`sync_reads`).
-  `benchmark_groups` is checked again before each delivery
+  `benchmark_groups` (kind `guarded`) is checked again before each delivery. Until the
+  check answers, it waits with the viewer's own notice for the same benchmark, and the
+  tab's other changes go out
   ([ADR-0081](../adrs/adr-0081-benchmark-group-notice-readers.md)).
   Operator subjects also revalidate before ready, changed batches and reconnect resyncs;
   demotion removes them from the open stream. An operator-bearing stream whose identity
@@ -634,7 +636,7 @@ writes send neither subject.
 | `community` | none | any signed-in viewer: a published custom benchmark changed or was unpublished; the Community list uses this for search or REST fallback, while Zero keeps the unfiltered list current |
 | `platform_models` | none | any signed-in viewer: a stored platform listing a roster or judge read had already answered with changed; sent by `refresh_platform_catalogs` (no table trigger) when a stored public list or a gateway `/model/info` listing changed, and by `scripts/dev_db.py` when an isolated stack's seed stores a first gateway list, queued with `notify_platform_model_pages` in the same commit as the `platform_catalogs` or `gateway_platform_catalogs` write (an unchanged write sends nothing), also sent in a harness release sync transaction when its live version list changes; picked cards hear it through `usePickerRoster`, including with Zero, while `useAgentRoster` handles the REST fallback; also heard by `useJudgeCatalog` and the vault's roster read |
 | `leaderboard` | benchmark or dataset id | any signed-in viewer (`open_id`: the key must be a row id): a stored leaderboard page of that owner was written, a dataset's rounds header was built or deleted, or a held score mark was written on that header (a public job scored in a run still going); `notify_leaderboard_pages` also sends a dataset's subject when a name, analysis link, effort level or round id its leaderboard reads changed |
-| `benchmark_groups` | benchmark id | viewers `benchmark_access` lets read the custom benchmark (`rest` kind), asked again before each delivery: a Standard or Model group was saved or deleted, or a member added, dropped, moved or repointed |
+| `benchmark_groups` | benchmark id | viewers `benchmark_access` lets read the custom benchmark (`guarded` kind: a `rest` read asked again before each delivery): a Standard or Model group was saved or deleted, or a member added, dropped, moved or repointed |
 | `comparison_definition` | owner UUID, optionally followed by recipient account | the public dataset form uses `open_id`. The recipient form uses the same exact account check as `user:<id>`. |
 | `activity` | none | the owner alone (`owner` kind): Settings > Activity |
 
@@ -932,8 +934,9 @@ subjects it kept, then one `data:` frame per batch of changed subjects. Operator
 come from that registry, and `refresh_privileged_subjects` reauthenticates the copied request
 headers before ready and each changed batch or resync. The same call checks a
 `benchmark_groups` subject (`guarded_subjects`) in a changed batch only, since the subscribe
-just checked it. That batch waits whole for the answer, so an owner sent both notices of one
-save re-reads once. One credential check runs at a time;
+just checked it. The viewer's own notice for the same benchmark waits with it
+(`held_with_guarded`), so an owner sent both notices of one save re-reads once, and the
+batch's other public subjects go out at once. One credential check runs at a time;
 additional private wakes coalesce and are checked again before delivery.
 The returned account must match the original viewer, and subjects can only be removed from
 the initially admitted set. Revoked or expired credentials silently lose all subscriptions;
@@ -961,7 +964,8 @@ Revoked subjects and queued changes leave `LiveWakes` together. Each stream snap
 changed subjects, resync and shared-timer heartbeat intent separately. A private notice
 queued during account lookup may leave a stale wake after revocation, but only explicit
 heartbeat intent emits a heartbeat; pending public changes, resync and timer intent survive.
-Ordinary public-only streams and heartbeats perform no principal lookup after admission.
+Ordinary public-only streams and heartbeats perform no principal lookup after admission;
+a `guarded` change does one lookup for its own delivery.
 A route regression disables authentication after admission and verifies public ready,
 change and resync frames still arrive. A stream that loses
 all subjects stays open for opaque heartbeats. A public resync held back while the account

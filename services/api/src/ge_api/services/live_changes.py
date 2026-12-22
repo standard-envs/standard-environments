@@ -58,12 +58,20 @@ async def notify_stream_retirement(
     await session.execute(sa.select(sa.func.pg_notify(LIVE_CHANNEL, payload)))
 
 
-#: `sync` and `rest` follow read rules; `comparison` admits a public owner UUID or
-#: that UUID addressed to this account, and the other rules name their audiences.
+#: `sync`, `rest` and `guarded` (`rest`, asked again at delivery) follow read rules;
+#: `comparison` admits an owner UUID, public or addressed to this account.
 LIVE_KINDS: dict[
     str,
     Literal[
-        "sync", "rest", "self", "open", "open_id", "operator", "owner", "comparison"
+        "sync",
+        "rest",
+        "guarded",
+        "self",
+        "open",
+        "open_id",
+        "operator",
+        "owner",
+        "comparison",
     ],
 ] = {
     "job": "sync",
@@ -74,7 +82,7 @@ LIVE_KINDS: dict[
     "run_group_verdicts": "sync",
     "analysis": "rest",
     "benchmark_analyses": "rest",
-    "benchmark_groups": "rest",
+    "benchmark_groups": "guarded",
     "harbor_checks": "rest",
     # Review note: as for every `rest` and `sync` kind, access is checked at subscribe
     # (`okf/architectures/live-events.md`): an unshared reader's open stream still hears
@@ -464,12 +472,12 @@ async def readable_subjects(
             or (rule == "owner" and not key and principal.is_owner)
         ):
             allowed.add(subject)
-        elif rule in ("sync", "rest"):
+        elif rule in ("sync", "rest", "guarded"):
             try:
                 resource_id = UUID(key)
             except ValueError:
                 continue
-            if rule == "rest":
+            if rule != "sync":
                 rest[kind].add(resource_id)
             elif _is_resource_kind(decided := SAME_RULE.get(kind, kind)):
                 asked.append(SyncResource(kind=decided, id=resource_id))
@@ -496,7 +504,21 @@ def privileged_subjects(subjects: Iterable[str]) -> frozenset[str]:
 def guarded_subjects(subjects: Iterable[str]) -> frozenset[str]:
     """Select subjects whose access is asked again before each delivery: that a private
     benchmark's groups changed is itself private, so an ended grant must not hear it."""
-    return frozenset(s for s in subjects if s.partition(":")[0] == "benchmark_groups")
+    return frozenset(
+        s for s in subjects if LIVE_KINDS.get(s.partition(":")[0]) == "guarded"
+    )
+
+
+def held_with_guarded(changed: Iterable[str]) -> frozenset[str]:
+    """The guarded changes, and the viewer's own notice of the same owner id, which wait
+    for one check together so that one save reaches a page as one re-read."""
+    ids = {subject.split(":")[1] for subject in guarded_subjects(changed)}
+    return frozenset(
+        subject
+        for subject in changed
+        if LIVE_KINDS.get(subject.partition(":")[0]) in {"guarded", "comparison"}
+        and subject.split(":")[1] in ids
+    )
 
 
 async def refresh_privileged_subjects(

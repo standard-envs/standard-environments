@@ -17,7 +17,7 @@ from ge_api.db.session import get_sessionmaker
 from ge_api.deps import CurrentUser, get_services
 from ge_api.services.live_changes import (
     BATCH_SECONDS,
-    guarded_subjects,
+    held_with_guarded,
     live_wakes,
     notify_stream_retirement,
     privileged_subjects,
@@ -175,9 +175,7 @@ async def stream_changes(
                         changed, resync, heartbeat = live.take()
                     wake = None
                     private = privileged_subjects(live.subjects)
-                    # A guarded change holds its whole frame for the re-check, so the
-                    # owner's two notices of one save reach the page as one re-read.
-                    held = set(changed) if guarded_subjects(changed) else private
+                    held = private | held_with_guarded(changed)
                     public = set(changed) - held
                     pending.update(set(changed) & held)
                     if check_account or batch is not None:

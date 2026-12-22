@@ -57,3 +57,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: searched the four notes for comparison_definition, comparisonDefinition, benchmark_groups, group list, groups/summary, Refresh now, BenchmarkFreshness, definition notice, useRefreshComparisonMetadata, readable_subjects and refresh_privileged: no hits. They were not read."
+- note: "okf/architectures/live-events.md"
+  by: "claude/sta-970-group-notices"
+  at: "2026-12-22T05:06:05.334934Z"
+  kind: reread
+  status: pass
+  method: "Read the stream access bullet, the benchmark_groups table row, the paragraph on the per-change check and the sentence on public-only streams against LIVE_KINDS, guarded_subjects, held_with_guarded and refresh_privileged_subjects in live_changes.py and the frame loop in routers/live.py. The rest of the note was not read."
+  details: "Only the group notice and the viewer's own notice for the same benchmark wait for the check; benchmark_groups is the guarded kind."

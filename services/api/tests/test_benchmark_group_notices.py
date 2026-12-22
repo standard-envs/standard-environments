@@ -16,7 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.routers import live as router
 from ge_api.services import live_changes
 from ge_api.services.live_changes import LiveWakes, notify_comparison_definition
-from ge_core.ports.identity import Principal, Role
+from ge_core.ports.identity import IdentityUnavailable, Principal, Role
 
 BENCHMARK = uuid4()
 GROUPS = f"benchmark_groups:{BENCHMARK}"
@@ -187,7 +187,7 @@ async def test_a_reader_whose_access_ended_hears_nothing(
     await frames.aclose()
 
 
-async def test_other_news_in_a_refused_frame_still_arrives(
+async def test_other_news_beside_a_refused_change_still_arrives(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Losing one benchmark leaves the page's other subjects alone."""
@@ -197,7 +197,45 @@ async def test_other_news_in_a_refused_frame_still_arrives(
     withdraw(stream)
     for subject in (GROUPS, OWN, "docs"):
         stream.wakes.notify(subject)
-    assert await frame(frames) == f'data: ["{OWN}", "docs"]\n\n'
+    assert await frame(frames) == 'data: ["docs"]\n\n'
+    assert await frame(frames) == f'data: ["{OWN}"]\n\n'
+    await frames.aclose()
+
+
+async def test_an_identity_outage_holds_only_the_group_change(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A score, or another benchmark's own notice, does not wait for the check that a
+    group change in the same wake needs; that change arrives once identity answers."""
+    stream = Stream(monkeypatch)
+    monkeypatch.setattr(router, "_AUTH_RETRY_SECONDS", 0.05)
+    elsewhere = f"comparison_definition:{uuid4()}:reader"
+    frames = await stream.open(GROUPS, OWN, elsewhere, "scores")
+    await frame(frames)
+    stream.authenticate.side_effect = [IdentityUnavailable("down"), READER]
+    for subject in (GROUPS, OWN, elsewhere, "scores"):
+        stream.wakes.notify(subject)
+    assert await frame(frames) == f'data: ["{elsewhere}", "scores"]\n\n'
+    assert stream.authenticate.await_count < 2
+    assert await frame(frames) == f'data: ["{GROUPS}", "{OWN}"]\n\n'
+    await frames.aclose()
+
+
+async def test_an_operators_page_gets_scores_during_the_check(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An operator-only subject beside the group change waits too; a score does not."""
+    stream = Stream(monkeypatch)
+    monkeypatch.setattr(router, "_AUTH_RETRY_SECONDS", 0.05)
+    stream.account = operator = Principal(user_id="reader", role=Role.ADMIN)
+    stream.readers = set()
+    frames = await stream.open(GROUPS, "docs_drafts", "scores")
+    assert "event: ready" in await frame(frames)
+    stream.authenticate.side_effect = [IdentityUnavailable("down"), operator]
+    for subject in (GROUPS, "docs_drafts", "scores"):
+        stream.wakes.notify(subject)
+    assert await frame(frames) == 'data: ["scores"]\n\n'
+    assert await frame(frames) == f'data: ["{GROUPS}", "docs_drafts"]\n\n'
     await frames.aclose()
 
 

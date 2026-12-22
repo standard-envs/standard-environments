@@ -8,6 +8,6 @@ export function BenchmarkFreshness({ query, count, alsoRefresh }: { query: Pick<
     {query.dataUpdatedAt > 0 && <span>Updated {new Date(query.dataUpdatedAt).toLocaleTimeString()}</span>}
     {query.isFetching && <span role="status">Refreshing…</span>}
     {query.error && <span role="alert">{query.error.message} Showing saved results.</span>}
-    <button className="text-accent" disabled={query.isFetching} onClick={() => { void query.refetch(); alsoRefresh?.(); }}>Refresh now</button>
+    <button className="text-accent" disabled={query.isFetching} onClick={/** Read the results again, and what they are drawn beside. */ () => { void query.refetch(); alsoRefresh?.(); }}>Refresh now</button>
   </ResultLine>;
 }
