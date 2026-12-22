@@ -272,6 +272,19 @@ def test_the_workflow_records_its_attempt_under_the_stable_artifact_name(tmp_pat
     }
 
 
+def test_only_a_paired_build_requires_its_record_upload():
+    """A lost paired record would let Migrate skip the private migrations silently."""
+    import yaml
+
+    workflow = SCRIPT.parent.parent / ".github/workflows/build-images.yml"
+    steps = yaml.safe_load(workflow.read_text())["jobs"]["build"]["steps"]
+    (upload,) = [
+        s for s in steps if s.get("with", {}).get("name") == "hosted-image-build"
+    ]
+    assert upload["continue-on-error"] == "${{ needs.pending.outputs.pair == '' }}"
+    assert upload["with"]["if-no-files-found"] == "error"
+
+
 def _checked_pair():
     """Describe the last successful Build independently of the incoming tips."""
     return {
