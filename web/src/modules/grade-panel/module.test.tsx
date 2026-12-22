@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import type { CriteriaSet, GradeReport } from "@/contracts";
@@ -74,8 +74,13 @@ it("keeps reported scores and wording when a repeated id has no unique match", (
     data={{ grade, criteria }} actions={{ "grade.setGroundTruth": vi.fn() }}
     capabilities={{ ...CAPS, canReview: true }} />);
   expect(screen.getByText("reward 0.25")).toBeVisible();
-  expect(screen.getByText("Recorded wording")).toBeVisible();
-  expect(screen.getByText("gamma")).toBeVisible();
-  expect(screen.getByText("0.5")).toBeVisible();
+  const expected = [["Recorded wording", "0.0"], ["gamma", "1.0"], ["shared", "0.5"]];
+  const rows = screen.getAllByRole("button");
+  expect(rows).toHaveLength(expected.length);
+  for (const [index, [label, score]] of expected.entries()) {
+    const row = within(rows[index]);
+    expect(row.getByText(label)).toBeVisible();
+    expect(row.getByText(score)).toBeVisible();
+  }
   expect(screen.queryByText(/alpha|beta|different bundle|ground truth/)).toBeNull();
 });

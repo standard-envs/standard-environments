@@ -57,11 +57,11 @@ def nested_judges(tmp_path: Path) -> Path:
     """Build two distinct judge inputs with a shared local id in one step."""
     (tmp_path / "task.toml").write_text('[task]\nname="local/nested"\n')
     (tmp_path / "instruction.md").write_text("Review the result.")
-    for name in ("alpha", "beta"):
+    for name, weight in (("alpha", 2), ("beta", 3)):
         folder = tmp_path / "steps/review/tests/rubric" / name
         folder.mkdir(parents=True)
         (folder / "judge.toml").write_text(
-            f'[judge]\n[[criterion]]\nid="shared"\ndescription="{name}"\n'
+            f'[judge]\n[[criterion]]\nid="shared"\ndescription="{name}"\nweight={weight}\n'
         )
     return tmp_path
 
@@ -93,10 +93,28 @@ def test_nested_judges_match_the_draft_and_still_require_the_digest(
     )
     assert instruction == "Review the result."
     assert projected == draft
-    assert [(c.statement, c.editable) for c in draft.criteria] == [
-        ("alpha", False),
-        ("beta", False),
-    ]
+    for projection in (projected, draft):
+        assert [
+            (c.id, c.path, c.dimension, c.statement, c.weight, c.editable)
+            for c in projection.criteria
+        ] == [
+            (
+                "shared",
+                "steps/review/tests/rubric/alpha/judge.toml",
+                "review/alpha",
+                "alpha",
+                2,
+                False,
+            ),
+            (
+                "shared",
+                "steps/review/tests/rubric/beta/judge.toml",
+                "review/beta",
+                "beta",
+                3,
+                False,
+            ),
+        ]
     with pytest.raises(AuthoringValidationError, match="Harbor digest"):
         task_workspace_service._project_workspace(root, "sha256:" + "0" * 64)
 

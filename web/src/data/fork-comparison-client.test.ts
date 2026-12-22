@@ -844,7 +844,7 @@ it.each(["added", "removed", "changed", "unchanged"])(
       expect(diff.criteria.changes).toEqual([]);
     } else {
       expect(diff.criteria.changes).toEqual([{
-        id: expect.stringContaining(a.path), status,
+        id: "steps/review/tests/rubric/a/judge.toml · shared", status,
         fields: status === "changed" ? [{ field: "statement", parent: "Alpha", fork: "Updated" }] : [],
       }]);
     }

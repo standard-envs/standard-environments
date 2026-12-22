@@ -24,6 +24,8 @@ export function repeatedKeys<T>(rows: readonly T[], key: (row: T) => string): Se
 
 /** Qualify both sides of a comparison if either side repeats a step-local id. */
 export function criterionRowKey(...sides: (readonly Source[])[]) {
+  // Count repeats within each side so moving a unique step-local id between files
+  // shows up as a change to its path.
   const repeated = new Set(sides.flatMap((rows) => [...repeatedKeys(rows, criterionKey)]));
   return (criterion: Source) => {
     const label = criterionKey(criterion);
