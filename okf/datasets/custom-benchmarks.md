@@ -1899,8 +1899,9 @@ their focus refresh.
 A ranked configuration's Details shows its task grades by round with the header and
 first four rows visible and scrolls the rest (`FourRowScroll`, 2026-10-19). The shared
 `Evidence` component mounts the task-grade status and table only while Details is open,
-across Standard ranked and incomplete rows, Model groups, dataset Model mode and the
-model-group editor Preview; closing Details removes them again (STA-1303, 2026-12-22).
+across a custom benchmark's Standard ranked and incomplete rows, Model groups on custom
+benchmarks and datasets, and the model-group editor Preview (Library Standard uses its
+separate snapshot table); closing Details removes them again (STA-1303, 2026-12-22).
 Browser Find therefore does not match closed task grades, and the page keeps no hidden
 search index of them; opening Details puts the rows and links in the page for Find to
 match. An unavailable task-grade read is announced as an alert; loading remains a status.
