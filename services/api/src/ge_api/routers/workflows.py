@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import io
 import json
 import logging
-from collections.abc import AsyncIterator
-from typing import Annotated, Any
+from collections.abc import AsyncIterator, Iterator
+from pathlib import PurePosixPath
+from typing import IO, Annotated, Any, cast
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -15,6 +17,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
+from starlette.concurrency import iterate_in_threadpool
 
 from ge_api.db.session import get_sessionmaker
 from ge_api.db.tables import TraceFolder
@@ -54,7 +57,8 @@ from ge_api.services.workflow_repositories import (
     link_workflow_repository,
     unlink_workflow_repository,
 )
-from ge_core.live_relay import LiveRelayReader
+from ge_core.gcp_batch.objects import NamedObjectMissing, WorkflowSaveStore
+from ge_core.live_relay import LiveRelayReader, workflow_run_prefix
 from ge_core.live_trajectory import MAX_LIVE_STREAM_BYTES
 from ge_core.ports.identity import Principal
 
@@ -357,6 +361,96 @@ async def get_workflow_run(
         )
     except TraceNotFound as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Run not found") from exc
+
+
+def _saved_atif_names(manifest: object) -> set[str]:
+    """Return the ATIF paths explicitly named by a saved run manifest."""
+    if not isinstance(manifest, dict) or not isinstance(manifest.get("seats"), list):
+        return set()
+    return {
+        entry["atif"]
+        for seat in manifest["seats"]
+        if isinstance(seat, dict) and isinstance(seat.get("sessions"), list)
+        for entry in seat["sessions"]
+        if isinstance(entry, dict) and isinstance(entry.get("atif"), str)
+    }
+
+
+def _saved_file_path(path: str) -> bool:
+    """Accept the manifest or one canonical ATIF path within this run."""
+    if path == "run.json":
+        return True
+    parts = PurePosixPath(path).parts
+    return (
+        len(parts) == 3
+        and parts[0] == "atif"
+        and str(PurePosixPath(path)) == path
+        and all(part not in {".", ".."} for part in parts)
+        and "\\" not in path
+        and "\x00" not in path
+    )
+
+
+@router.get(
+    "/{workflow_id}/runs/{run_id}/files/{path:path}",
+    response_class=StreamingResponse,
+    summary="Download a file from an ended workflow run",
+)
+async def download_workflow_run_file(
+    workflow_id: UUID,
+    run_id: UUID,
+    path: str,
+    principal: CurrentUser,
+    session: DbSession,
+    store: WorkflowTraceStore,
+) -> StreamingResponse:
+    """Stream the manifest or an ATIF file it names to an authorized reader."""
+    try:
+        run = await trace_reads.resolve_saved_run(
+            session, principal, workflow_id, run_id
+        )
+    except TraceNotFound as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Run not found") from exc
+    if run.ended_at is None:
+        raise HTTPException(status.HTTP_409_CONFLICT, "run has not ended")
+    if not _saved_file_path(path):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "no such file")
+    prefix = workflow_run_prefix(run.owner_id, workflow_id, run.lane, run.folder)
+    await session.commit()
+    await session.close()
+    try:
+        raw = await store.read(prefix + "run.json")
+    except NamedObjectMissing as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, "run not saved") from exc
+    try:
+        manifest = json.loads(raw)
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE, "saved run is invalid"
+        ) from exc
+    if path != "run.json" and path not in _saved_atif_names(manifest):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "no such file")
+    try:
+        handle: IO[bytes]
+        if path == "run.json":
+            handle = io.BytesIO(raw)
+        else:
+            handle = await asyncio.to_thread(
+                cast(WorkflowSaveStore, store).open_read, prefix + path
+            )
+    except NamedObjectMissing as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "no such file") from exc
+
+    def chunks() -> Iterator[bytes]:
+        """Read and close the file without blocking the event loop."""
+        with handle:
+            yield from iter(lambda: handle.read(1024 * 1024), b"")
+
+    return StreamingResponse(
+        iterate_in_threadpool(chunks()),
+        media_type="application/octet-stream",
+        headers={"Cache-Control": "private, no-store", "Vary": "X-Dev-User"},
+    )
 
 
 @router.get(

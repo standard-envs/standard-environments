@@ -290,6 +290,12 @@ file or supply the ID without one. If a project's file names a workflow you
 have a saved key for, the project sends sessions there unless you run
 `se workflow off` for that project.
 
+In a connected project, run `se workflow pull <run-id> --root <directory>` to save an
+ended run under `<directory>/<lane>/<folder>`; `--root` defaults to the current directory,
+and an existing destination must be moved away first. Another program can read the saved
+`run.json` and its named `atif/` files there; the command checks their hashes, retries one
+changed save, and reports when a run has not ended, is not saved or is being saved again.
+
 `se workflow off` stops tracing for this project for your user. Work done
 while it is off is never sent.
 Connect again to resume. Once tracing is off at any point of a Claude Code or

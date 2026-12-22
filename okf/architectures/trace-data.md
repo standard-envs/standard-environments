@@ -850,6 +850,14 @@ too, so it queues a fresh ask, and that save checks each file against its record
 writes again any that differs. A drop during the close itself can still leave an ATIF file that
 differs from `run.json` until then.
 
+**Pulling a saved run (STA-1279).** `GET /workflows/{workflow_id}/runs/{run_id}/files/{path}`
+uses the live workflow reader rule and serves `run.json` or a valid ATIF path named in that
+manifest; an open run or missing manifest gives 409, and an unreadable run or unnamed file
+gives 404. `se workflow pull <run-id> --root <directory>` stages the named files, checks each
+SHA-256, and publishes `run.json` last under `<directory>/<lane>/<folder>`; on a missing or
+changed named file it rereads the manifest and restarts once, reporting a save in progress
+if the next download also fails that check.
+
 **Deletion (STA-1207).** Deleting a trace folder directly or through a hard delete of
 its owner's `users` row cascades the runs and sessions. A user delete blocked by
 a reference such as `organizations.created_by` leaves the workflows intact.
