@@ -412,6 +412,35 @@ def test_split_batch_counts_usage_that_has_no_step(
     assert [body["total_tokens"] for _, body in sent] == [44, 59]
 
 
+@pytest.mark.parametrize("dropped", [False, True])
+def test_a_reply_cut_short_counts_zero_in_a_later_read(
+    codex: Codex, sent: list[Any], monkeypatch: pytest.MonkeyPatch, dropped: bool
+) -> None:
+    """Codex's total and the turn's model outlive the read that saw them, also when a
+    reset drops the batch they came with."""
+    path = codex.file(LEAD)
+    codex.open(path, LEAD)
+    usage = {"input_tokens": 10, "output_tokens": 5}
+    info = {"total_token_usage": {"total_tokens": 15}, "last_token_usage": usage}
+    counted = ("event_msg", {"type": "token_count", "info": info})
+    codex.write(path, ("turn_context", {"model": "made-up-model"}))
+    codex.write(path, _said("user", "ask"), _said("assistant", "whole"), counted)
+    with monkeypatch.context() as broken:
+        if dropped:
+            down = httpx.MockTransport(lambda request: httpx.Response(503))
+            broken.setattr(_push, "client", lambda: httpx.Client(transport=down))
+        codex.hook("Stop", path)
+    if dropped:
+        periods = TracingPeriods((-sys.float_info.max, 1.0))
+        monkeypatch.setattr(state, "off_periods", lambda project: periods)
+    codex.write(path, _said("assistant", "cut"), counted)
+    codex.hook("UserPromptSubmit", path)
+    step = sent[-1][1]["steps"][-1]
+    assert (step["message"], step["model_name"]) == ("cut", "made-up-model")
+    assert step["metrics"]["prompt_tokens"] == step["metrics"]["completion_tokens"] == 0
+    assert sent[-1][1]["total_tokens"] == (0 if dropped else 15)
+
+
 def test_reset_keeps_the_tokens_of_a_stored_compaction(
     codex: Codex, sent: list[Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:

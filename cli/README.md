@@ -314,7 +314,8 @@ be a symlink. The worker refuses links below it. Before sending completed
 steps, it masks known credential shapes, your login and workflow keys,
 provider keys set in your environment, and the values of environment
 variables whose names end in KEY, SECRET, TOKEN or PASSWORD. Exact masking
-skips values too short or repetitive to replace safely.
+skips values too short or repetitive to replace safely, and cannot find a
+value that a tool has re-encoded, for example as base64.
 
 If the API is unavailable, the next hook retries the outstanding batch.
 Check `se workflow status` for the last error. A hook that finds no saved
@@ -349,11 +350,12 @@ installed inside it.
 
 The hooks run at session start, at each prompt, after each tool result and model reply,
 at each stop or interrupt, when a sub-agent starts or stops, and at session end.
-Finished replies reach the run page about a second later. Sub-agents show under the
-agent that started them while they work. A long command shows once it finishes. Going
-back to an earlier message ends the run until your next prompt, keeps the steps already
-sent and adds the new ones after them. The end can arrive about a minute after you quit.
-If a run stays open after `/clear`, end it on the run page.
+Finished replies reach the run page about a second later. A reply you stop part-way
+counts as zero tokens, as in Codex's own total. Sub-agents show under the agent that
+started them while they work. A long command shows once it finishes. Going back to an
+earlier message ends the run until your next prompt, keeps the steps already sent and
+adds the new ones after them. The end can arrive about a minute after you quit. If a run
+stays open after `/clear`, end it on the run page.
 
 `SE_WORKFLOW_ID`, `SE_WORKFLOW_RUN`, `SE_WORKFLOW_LANE` and `SE_WORKFLOW_SEAT` have no
 effect on Codex sessions, because Codex runs every terminal's hooks in one background
@@ -364,5 +366,6 @@ before you check or end a Codex run. For the same reason, exact masking covers o
 that process has: its provider keys, and the values of environment variables whose names
 end in KEY, SECRET, TOKEN or PASSWORD. Known credential shapes and your login and
 workflow keys are masked too. Exact masking skips values too short or repetitive to
-replace safely. The worker reads only the session files Codex names, under `sessions` in
-that Codex folder.
+replace safely, and cannot find a value that a tool has re-encoded, for example as
+base64. The worker reads only the session files Codex names, under `sessions` in that
+Codex folder.

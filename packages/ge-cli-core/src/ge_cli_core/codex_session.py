@@ -12,6 +12,13 @@ from ge_cli_core.codex_projection import IncrementalCodexProjector
 
 #: Event records Codex writes once a reply and its tool results are all in the log.
 _REPLY_ENDS = frozenset({"token_count", "task_complete", "turn_aborted"})
+#: ATIF's name for each count, and Codex's own.
+_COUNTS = {
+    "prompt_tokens": "input_tokens",
+    "completion_tokens": "output_tokens",
+    "cached_tokens": "cached_input_tokens",
+    "cache_write_input_tokens": "cache_write_input_tokens",
+}
 
 
 @dataclass(slots=True)
@@ -40,6 +47,11 @@ class _Record:
             self.event.get("type") == "event_msg"
             and self.payload.get("type") in _REPLY_ENDS
         )
+
+    @property
+    def tells_of_stop(self) -> bool:
+        """Whether this is the message Codex adds once the user stops a turn."""
+        return self.is_input and "<turn_aborted>" in self.raw
 
 
 def _records(
@@ -91,36 +103,58 @@ def _metrics(usage: Any) -> dict[str, int] | None:
     """One reply's usage in ATIF's names, or None when the log does not give it."""
     if not isinstance(usage, dict):
         return None
-    counts = [
-        usage.get("input_tokens"),
-        usage.get("output_tokens"),
-        usage.get("cached_input_tokens", 0),
-    ]
-    if any(type(count) is not int or count < 0 for count in counts):
+    usage = {"input_tokens": None, "output_tokens": None, **usage}
+    usage.setdefault("cached_input_tokens", 0)
+    counts = {name: usage[key] for name, key in _COUNTS.items() if key in usage}
+    if any(type(count) is not int or count < 0 for count in counts.values()):
         return None
-    return dict(
-        zip(
-            ("prompt_tokens", "completion_tokens", "cached_tokens"), counts, strict=True
-        )
-    )
+    return counts
 
 
-def _usage(group: list[_Record], replied: bool) -> dict[str, int] | None:
-    """Add up a group's usage records; older logs have it on the closing record only."""
+def _added(closing: _Record, before: int | None, cut: bool) -> dict[str, int] | None:
+    """What Codex's own total shows a reply with no usage record added, or None when
+    that can't be told. Codex counts nothing for a reply that is *cut*."""
+    if closing.payload.get("type") != "token_count":
+        return None
+    nothing = dict.fromkeys(("prompt_tokens", "completion_tokens", "cached_tokens"), 0)
+    info = closing.payload.get("info")
+    if not isinstance(info, dict):  # Codex has counted no reply yet
+        return nothing if cut else None
+    total = _total(closing)
+    if total is None or before is None:
+        return None
+    if total == before:
+        return nothing
+    last = _metrics(info.get("last_token_usage"))
+    if last and last["prompt_tokens"] + last["completion_tokens"] == total - before:
+        return last
+    return None
+
+
+def _total(closing: _Record) -> int | None:
+    """The tokens Codex has counted in the session up to a `token_count` record."""
+    info = closing.payload.get("info")
+    if info is None:
+        return 0
+    usage = info.get("total_token_usage") if isinstance(info, dict) else None
+    total = usage.get("total_tokens") if isinstance(usage, dict) else None
+    return total if type(total) is int else None
+
+
+def _usage(
+    group: list[_Record], replied: bool, before: int | None, cut: bool
+) -> dict[str, int] | None:
+    """Add up a reply's usage records; without one, ask Codex's own running total."""
+    kept = [r for r in group if r.event.get("type") == "token_usage_record"]
+    if not kept:
+        return _added(group[-1], before, cut) if replied else None
     found = [
         metrics
-        for record in group
-        if record.event.get("type") == "token_usage_record"
-        and (metrics := _metrics(record.payload.get("usage"))) is not None
+        for record in kept
+        if (metrics := _metrics(record.payload.get("usage"))) is not None
     ]
-    if not found and replied:
-        info = group[-1].payload.get("info")
-        last = info.get("last_token_usage") if isinstance(info, dict) else None
-        if (metrics := _metrics(last)) is not None:
-            found = [metrics]
-    if not found:
-        return None
-    return {name: sum(metrics[name] for metrics in found) for name in found[0]}
+    names = [name for name in _COUNTS if any(name in metrics for metrics in found)]
+    return {n: sum(metrics.get(n, 0) for metrics in found) for n in names} or None
 
 
 def project_codex_session(
@@ -133,6 +167,7 @@ def project_codex_session(
     force: bool = False,
     periods: TracingPeriods | None = None,
     previous: int | None = None,
+    carried: dict[str, Any] | None = None,
 ) -> SessionPiece:
     """Project a Codex log from the last piece's end. `final` also takes a finished
     newest reply; `force` takes it, and a last line with no newline, as they are."""
@@ -142,13 +177,28 @@ def project_codex_session(
     steps: list[dict[str, Any]] = []
     tokens: int | None = None
     consumed, interval = 0, previous
+    # The model of the turn and Codex's own token total, as far as `consumed`.
+    known = dict(carried or {})
     group: list[_Record] = []
 
-    def close() -> None:
+    def close(cut: bool = False) -> None:
         """Send the held group whole, or drop it whole if it touches an off period."""
         nonlocal consumed, interval, tokens
         if not group:
             return
+        before, model = known.get("tokens"), None
+        for record in group:
+            kind = record.event.get("type")
+            named = record.payload.get("model")
+            if kind == "session_meta":
+                before = known["tokens"] = 0
+            elif record.payload.get("type") == "token_count":
+                known["tokens"] = _total(record)
+            elif kind == "turn_context" and isinstance(named, str):
+                known["model"] = named
+            elif kind == "token_usage_record" and isinstance(named, str):
+                model = named
+        model = model or known.get("model")
         kinds = {record.interval for record in group}
         if not periods.boundaries or (
             len(kinds) == 1
@@ -160,13 +210,17 @@ def project_codex_session(
                 made += projector.feed_line(record.raw)
                 replied = replied or projector.has_pending
             made += projector.feed([], finalize=True).steps
-            usage = _usage(group, replied)
+            step = made[-1] if made and made[-1]["source"] == "agent" else None
+            if step and model:
+                step["model_name"] = model
+            usage = _usage(group, replied, before, cut)
             if usage is not None:
                 tokens = (tokens or 0) + usage["prompt_tokens"]
                 tokens += usage["completion_tokens"]
-                if made and made[-1]["source"] == "agent":
-                    # The server prices a step only when `extra` is there too.
-                    made[-1]["metrics"] = {**usage, "extra": {}}
+                if step:
+                    written = usage.keys() & {"cache_write_input_tokens"}
+                    extra = {name: usage.pop(name) for name in written}
+                    step["metrics"] = {**usage, **({"extra": extra} if extra else {})}
             steps.extend(made)
         consumed, interval = group[-1].stop, group[-1].interval
         group.clear()
@@ -176,12 +230,13 @@ def project_codex_session(
     if records is None or (periods.boundaries and not dated):
         # Wait for the child's first own record, or a date that says on or off.
         records = []
-    for record in records:
+    for index, record in enumerate(records):
         if record.is_input:
             close()
         group.append(record)
         if record.is_input or record.ends_reply:
-            close()
+            after = records[index + 1 : index + 2]
+            close(cut=bool(after) and after[0].tells_of_stop)
 
     probe = IncrementalCodexProjector()
     for record in group:
@@ -202,4 +257,5 @@ def project_codex_session(
         model_name=projector.model_name,
         agent_version=None if version == "unknown" else version,
         interval=interval,
+        carried=known,
     )

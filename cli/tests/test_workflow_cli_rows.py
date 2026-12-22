@@ -120,9 +120,10 @@ def _synthetic_row(root: Path) -> Any:
         force: bool = False,
         periods: TracingPeriods | None = None,
         previous: int | None = None,
+        carried: dict[str, Any] | None = None,
     ) -> SessionPiece:
         """Project newline-delimited `msg:<text>` lines into ATIF steps."""
-        del subagent, final, final_before, force, periods, previous
+        del subagent, final, final_before, force, periods, previous, carried
         steps: list[dict[str, Any]] = []
         consumed = 0
         step_id = next_step_id

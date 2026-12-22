@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any
 import httpx
 
 from ge_cli import _workflow_state as state
-from ge_cli_core.claude_code_projection import TracingPeriods
+from ge_cli_core.claude_code_projection import SessionPiece, TracingPeriods
 from ge_cli_core.harbor.safe_read import open_confined_bytes
 from ge_cli_core.scrubber import Scrubber, scrub_structure
 
@@ -161,6 +161,7 @@ class Session:
         if not stored and batch >= body["batch"]:
             row["base_tokens"] = pending.get("total_tokens", row["base_tokens"])
         row.update(last_batch=batch, last_step_id=step, offset=row["offset"] + consumed)
+        row["carried"] = pending.get("carried")
         return data[consumed:]
 
     def send(
@@ -197,6 +198,7 @@ class Session:
                 force=pending["force"] if pending else force,
                 periods=periods,
                 previous=row.get("interval"),
+                carried=row.get("carried"),
             )
             skip = row["last_step_id"] - row["base_step"]
             steps = piece.steps[skip:]
@@ -216,7 +218,7 @@ class Session:
                 and not pending
             ):
                 if skip == len(piece.steps) and piece.consumed:
-                    self._advance(piece.consumed, piece.total_tokens, piece.interval)
+                    self._advance(piece)
                 return
 
             # Save the byte boundary and flags without copying transcript text.
@@ -253,7 +255,7 @@ class Session:
                 if tokens is not None or row["base_tokens"]:
                     body["total_tokens"] = row["base_tokens"] + (tokens or 0)
                     request["total_tokens"] = body["total_tokens"]
-            request["consumed"] = piece.consumed
+            request.update(consumed=piece.consumed, carried=piece.carried)
             self.save(pending=request)
             response = target.post("batches", body)
             status = response.status_code
@@ -271,7 +273,7 @@ class Session:
                 data = self.read()
                 continue
             if step == piece.next_step_id - 1:
-                self._advance(piece.consumed, piece.total_tokens, piece.interval)
+                self._advance(piece)
                 data = data[piece.consumed :]
                 if not pending and not row.get("reopen") and batch:
                     return
@@ -321,11 +323,12 @@ class Session:
 
         return batch, step, stored
 
-    def _advance(self, consumed: int, tokens: int | None, interval: int | None) -> None:
+    def _advance(self, piece: SessionPiece) -> None:
         """Advance the byte cursor only when every step in its piece was accepted."""
         self.save(
-            offset=self.row["offset"] + consumed,
-            interval=interval,
+            offset=self.row["offset"] + piece.consumed,
+            interval=piece.interval,
+            carried=piece.carried,
             base_step=self.row["last_step_id"],
-            base_tokens=self.row["base_tokens"] + (tokens or 0),
+            base_tokens=self.row["base_tokens"] + (piece.total_tokens or 0),
         )

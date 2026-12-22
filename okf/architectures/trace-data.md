@@ -186,7 +186,16 @@ history ends; the copy is skipped. A rewind gives the session a new file holding
 later records. The uploader reads a session's files in the order hooks named them, as
 one log, so turns the first still held go out before the new ones. If an earlier file is
 deleted, or Codex compresses it (off by default in 0.179.0), that session sends nothing
-more. A reply is sent whole, with the usage Codex recorded for it.
+more. A reply is sent whole, with the model and usage Codex recorded for it, cache
+writes included, which is what the server needs to price it. Codex writes that usage
+record since 0.153.0 and names the model in it since 0.174.0. Without a record the
+model is the turn's, and the usage is what Codex's running total shows the reply added:
+its last usage if the total grew by exactly that, and zero if the total did not grow, as
+for a reply the user stopped part-way. The first reply of a session has no total yet, so
+there the message Codex adds for the stop shows it, if the read has it. Anything else
+stays without usage, and the session then has no cost. The uploader keeps the turn's
+model and the total with the byte position (`SessionPiece.carried`), so a read from the
+middle of a log gives the same steps as one read of it all.
 Usage that belongs to no step, such as a compaction's, counts in the session's total. With
 no step left to send, it goes in a batch with no steps.
 Usage without an input or output count is left out rather than read as zero.
@@ -208,7 +217,8 @@ provider environment values, other environment secrets and nested tokens as
 `se traces push` (`credential_materials`), plus the workflow key. Other secrets are
 the values of variables whose names end in KEY, SECRET, TOKEN or PASSWORD, in any case.
 It skips exact matches shorter than eight characters or with fewer than five distinct
-characters. Manual push still refuses such a login or provider key, and skips the rest.
+characters, and does not find a value that a tool re-encoded, for example as base64.
+Manual push still refuses such a login or provider key, and skips the rest.
 The uploader saves each session's byte position, token count, batch and
 step numbers under the user's workflow config. It retries interrupted
 requests on the next hook, using the saved byte boundary. A 200 or 409

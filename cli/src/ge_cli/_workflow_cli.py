@@ -53,6 +53,7 @@ class SessionProjector(Protocol):
         force: bool = False,
         periods: TracingPeriods | None = None,
         previous: int | None = None,
+        carried: dict[str, Any] | None = None,
     ) -> SessionPiece:
         """Return steps and the consumed byte boundary for one incremental read."""
 
@@ -91,13 +92,14 @@ _RUN = ["-PE", "-m", "ge_cli", "workflow", "hook"]
 
 
 def hook_command(cli: str) -> str:
-    """The command a CLI runs at each event: this Python, package and user folder.
-    Python still reads PYTHONUSERBASE under `-E` (review #4352, 5020178328)."""
+    """The command a CLI runs at each event: this Python, package and user folder."""
     # Review #4352 (5017042063, 5018185236, 5019687672): an installation the project can
     # change, or LD_PRELOAD, can still run its code. The README names the first, and the
     # loader acts before the shell reads this command. Refusing either is a new check,
     # which Code rule 14 reserves for the principal.
     base = shlex.quote(str(Path(site.getuserbase()).absolute()))
+    # Python still reads PYTHONUSERBASE under `-E`, so this setting does count
+    # (review #4352, 5020178328 and 5020703555).
     return f"PYTHONUSERBASE={base} {shlex.join([sys.executable, *_RUN, cli])}"
 
 

@@ -47,15 +47,16 @@ class Log:
         content = [{"type": "output_text", "text": text}]
         return self.add("response_item", type="message", role=role, content=content)
 
-    def usage(self, prompt: int, answer: int) -> Log:
+    def usage(self, prompt: int, answer: int, model: str = "made-up-model") -> Log:
         """Append one reply's own usage, written before its tool results."""
         usage = {
             "input_tokens": prompt,
             "cached_input_tokens": 10,
+            "cache_write_input_tokens": 3,
             "output_tokens": answer,
             "total_tokens": prompt + answer,
         }
-        return self.add("token_usage_record", usage=usage)
+        return self.add("token_usage_record", model=model, usage=usage)
 
     def call(self, name: str) -> Log:
         """Append a tool call."""
@@ -76,6 +77,14 @@ class Log:
     def close(self) -> Log:
         """End one reply; Codex writes this after the reply's tool results."""
         return self.add("event_msg", type="token_count", info=None)
+
+    def counted(self, total: int, last: dict[str, int]) -> Log:
+        """End one reply with Codex's running total and the last usage it added."""
+        info = {
+            "total_token_usage": {"total_tokens": total},
+            "last_token_usage": last,
+        }
+        return self.add("event_msg", type="token_count", info=info)
 
 
 def _texts(steps: list[dict[str, Any]]) -> list[str]:
@@ -107,7 +116,7 @@ def test_reply_waits_for_its_tool_result() -> None:
         "prompt_tokens": 100,
         "completion_tokens": 5,
         "cached_tokens": 10,
-        "extra": {},
+        "extra": {"cache_write_input_tokens": 3},
     }
     assert rest.total_tokens == 105
     assert rest.consumed == len(log.data) - waiting.consumed
@@ -121,6 +130,80 @@ def test_names_the_model_and_version() -> None:
     more = Log().message("assistant", "two").usage(1, 1).close()
     later = project_codex_session(more.data, next_step_id=2)
     assert (later.model_name, later.agent_version) == (None, None)
+
+
+def test_each_reply_names_its_own_model() -> None:
+    """A read can start after the turn's own record, and a turn can change model."""
+    log = Log().message("assistant", "one").usage(1, 1, "model-a").close()
+    log.prompt("next").message("assistant", "two").usage(1, 1, "model-b").close()
+    steps = project_codex_session(log.data).steps
+    assert [step.get("model_name") for step in steps] == ["model-a", None, "model-b"]
+
+
+def _session(*, records: bool) -> Log:
+    """Whole replies, one cut short and one after a new model; older logs have no
+    usage *records*, only Codex's running total."""
+    log, total = Log().meta(), 0
+    replies = [("a", "one", 100), ("a", "two", 104), ("a", "cut", 0), ("b", "end", 106)]
+    for model, text, prompt in replies:
+        log.add("turn_context", model=f"model-{model}").message("user", "ask")
+        log.message("assistant", text)
+        if prompt:
+            log.call(text)
+            total += prompt + 5
+            if records:
+                log.usage(prompt, 5, f"model-{model}")
+            log.result(text, "done")
+            last = {"input_tokens": prompt, "output_tokens": 5}
+        # A reply cut short leaves both counts as the reply before it set them.
+        log.counted(total, last)
+        if not prompt:
+            log.message("user", "<turn_aborted>").add("event_msg", type="turn_aborted")
+    return log
+
+
+@pytest.mark.parametrize("records", [True, False])
+def test_reads_that_start_anywhere_give_what_one_read_gives(records: bool) -> None:
+    """Each cut falls between two records, so also right before the reply cut short."""
+    data = _session(records=records).data
+    whole = project_codex_session(data)
+    replies = [step for step in whole.steps if step["source"] == "agent"]
+    assert [
+        (step["model_name"], step["metrics"]["prompt_tokens"]) for step in replies
+    ] == [("model-a", 100), ("model-a", 104), ("model-a", 0), ("model-b", 106)]
+    assert whole.total_tokens == 109 + 105 + 111
+    ends = [at + 1 for at, byte in enumerate(data) if byte == ord("\n")]
+    for end in ends[:-1]:
+        first = project_codex_session(data[:end])
+        rest = project_codex_session(
+            data[first.consumed :],
+            next_step_id=first.next_step_id,
+            carried=first.carried,
+        )
+        assert first.steps + rest.steps == whole.steps
+        assert (first.total_tokens or 0) + (rest.total_tokens or 0) == 325
+
+
+def test_a_first_reply_cut_short_counts_nothing() -> None:
+    """Codex has no total yet, so only the message that the turn stopped tells it."""
+    log = Log().meta().prompt("one").message("assistant", "cut").close()
+    unknown = project_codex_session(log.data)
+    assert "metrics" not in unknown.steps[-1]
+    log.message("user", "<turn_aborted>").add("event_msg", type="turn_aborted")
+    cut = project_codex_session(log.data).steps[1]
+    assert (cut["message"], cut["metrics"]["prompt_tokens"]) == ("cut", 0)
+
+
+@pytest.mark.parametrize("total", [None, 300])
+def test_usage_that_no_total_confirms_stays_unknown(total: int | None) -> None:
+    """The last usage may be of an earlier reply, or one Codex counted twice."""
+    log = Log().message("assistant", "one")
+    log.counted(300, {"input_tokens": 10, "output_tokens": 5})
+    carried = {"tokens": 200} if total else None
+    piece = project_codex_session(log.data, carried=carried)
+    assert "metrics" not in piece.steps[0]
+    assert piece.total_tokens is None
+    assert piece.carried == {"tokens": 300}
 
 
 def test_partial_last_line_is_read_again() -> None:
@@ -203,12 +286,11 @@ def test_usage_without_a_main_count_is_unknown_not_zero(missing: str) -> None:
     assert piece.total_tokens is None
 
 
-def test_older_logs_take_usage_from_the_closing_record() -> None:
-    """Before usage records existed only the closing record had a reply's usage."""
-    usage = {"input_tokens": 30, "cached_input_tokens": 4, "output_tokens": 6}
+def test_a_repeated_closing_record_adds_nothing() -> None:
+    """With no reply before it, it reports the usage already taken once more."""
+    last = {"input_tokens": 30, "cached_input_tokens": 4, "output_tokens": 6}
     log = Log().meta().prompt("one").message("assistant", "two")
-    for _ in range(2):  # a repeat with no reply before it reports the same usage
-        log.add("event_msg", type="token_count", info={"last_token_usage": usage})
+    log.counted(36, last).counted(36, last)
     piece = project_codex_session(log.data)
     assert piece.steps[1]["metrics"]["prompt_tokens"] == 30
     assert piece.total_tokens == 36
