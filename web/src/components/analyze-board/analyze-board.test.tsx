@@ -106,7 +106,7 @@ it("names a run group left out of the cost card under it as not drawn, with the 
   serve({ board: { ...stored, cells: stored.cells.filter((c, i) => c.config !== "c1" || c.key !== "cost_usd" || i === stored.cells.findIndex((x) => x.config === "c1" && x.key === "cost_usd")),
     frontier: stored.frontier.map((r) => (r.config === "c1" ? { ...r, cost_per_tenth: null, points: { ...r.points, cost: null } } : r)) } });
   mount([row(A), row(B)]);
-  const card = (await screen.findByRole("img", { name: "Reward against cost" })).closest("article")!;
+  const card = (await screen.findByRole("heading", { name: /^Reward against cost/ })).closest("article")!;
   expect(within(card).getByText(/tasks\)/).textContent).toBe(`Not drawn: ${labelFor(B)} (1 of 3 tasks).`);
 });
 
@@ -921,7 +921,7 @@ it("keeps a card whose every measure holds one value, naming them instead of dro
   const section = await screen.findByRole("region", { name: "Consistency and reruns" });
   expect(within(section).getByText("Failure signals")).toBeTruthy();
   // A long list (110 grader dimensions on Writing Output Bench) opens from its count.
-  const count = within(section).getByText("1 measure not offered: the same rounded value for every run group");
+  const count = within(section).getByText("1 measure not offered: the same rounded value for every run group with a value");
   expect(count.tagName).toBe("SUMMARY");
   expect(count.closest("details")!.textContent).toContain("Agent failure rate (0%)");
 });

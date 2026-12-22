@@ -180,9 +180,10 @@ export function SectorRanks({ v }: { v: View }) {
   const moved = ranks.some((r) => r.leaders && r.reversal), tested = ranks.every((r) => r.leaders);
   // Review finding (an empty overall order prints "undefined leads", or a place of 0) does not hold: `_axis` in analyze_sectors.py
   // sorts `overall_order` and each `order` from the same compared groups, and writes a rank only for two or more of them.
-  // Every group at the top overall mean leads, within the build's own tolerance for a tie (`_leaders`); `micro` is the mean the order sorts by.
+  // Every group at the top overall mean leads, within the build's own tolerance for a tie: `_leaders` calls `math.isclose`, whose
+  // default is a billionth of the larger value. `micro` is the mean the order sorts by.
   const best = Math.max(...axis.balanced.map((b) => b.micro ?? -Infinity));
-  const tops = axis.overall_order.filter((id) => axis.balanced.some((b) => b.config === id && !bad(b.micro) && best - b.micro <= 1e-12));
+  const tops = axis.overall_order.filter((id) => axis.balanced.some((b) => b.config === id && !bad(b.micro) && best - b.micro <= Math.max(1e-12, 1e-9 * best)));
   /** The groups a sector's tested change of leader moved, each with its place overall and there; every leader is first where it leads. */
   const places = (r: (typeof ranks)[number]) => (r.leaders && r.reversal ? [...r.leaders, ...tops].map((id) =>
     `${name(id)} ${tops.includes(id) ? 1 : axis.overall_order.indexOf(id) + 1} to ${r.leaders!.includes(id) ? 1 : r.order.indexOf(id) + 1}`).join(", ") : "");

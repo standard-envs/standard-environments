@@ -695,6 +695,18 @@ test("By task opens on the typical task, and draws each group's mean on the one 
   assert.ok(tile(root, BY_TASK).querySelector("table[aria-label='Input tokens per trial by model']"));
 });
 
+test("By task's typical task weighs each group's distance against its own size", /** Fails if one group's large values outvote the rest, or a median and mean of 0 break the order. */ async () => {
+  /** A task where the last group has *large* and every other group *small*. */
+  const task = (name, small, large) => ({ org: "acme", name, mean: /** One large group. */ index => (index === 9 ? large : small) });
+  // Medians 10 and 1000: "near" misses only the large group, by 190; "far" is three times the others' median and 20 away for each.
+  // Then the small groups' medians and means are all 0, so the large group's distance decides.
+  for (const tasks of [[task("far", 30, 1000), task("near", 10, 1190), task("low", 2, 100)], [task("far", 0, 3000), task("near", 0, 1000), task("low", 0, 100)]]) {
+    const { root, view } = await opened();
+    view.setByTask("input_tokens", byTaskPart(tasks));
+    assert.equal(pickedTask(picker(root).select), "acme/near");
+  }
+});
+
 test("By task's switch asks for the next measure's part, shows no empty notice before it arrives, and keeps the picked task", /** Fails if a switch reads the last measure's part, says no model has the figure while it loads, or drops the pick. */ async () => {
   const { root, view, charts, more, window } = await opened();
   view.setByTask("input_tokens", byTaskPart(TASKS));

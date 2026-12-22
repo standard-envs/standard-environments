@@ -378,12 +378,12 @@ it("draws no dot and no Cost per 0.1 reward for a run group left out of the cost
   const cells = [...stored.cells.filter((c) => c.config !== "c1" || c.key !== "cost_usd"), costed, { ...costed, task: "dev-contributor/t-unscored" }];
   const v = patched({ cells, frontier: stored.frontier.map((r) => (r.config === "c1" ? { ...r, cost_per_tenth: null, points: { ...r.points, cost: null } } : r)) });
   const cost = frontierOf(v, "c-frontier");
-  expect((cost.opt.series as { type: string; id?: string }[]).filter((s) => s.type === "scatter").map((s) => s.id)).toEqual(["c0"]);
+  expect([cost.figure!.config, cost.opt.series]).toEqual(["c0", undefined]);
   expect(cost.skipped).toEqual([{ config: "c1", value: 0.25, why: "1 of 3 tasks" }]);
   const tenth = CARDS.find((c) => c.id === "c-tenth")!.upright!(v, { scope: "all", metric: "", tau: "0.5" }, wide);
   expect(tenth.missing).toEqual(["c1"]);
   expect(tenth.thin).toEqual({ c1: "1 of 3 tasks" });
-  expect(tooltipHtml(tenth.opt)).toMatch(/Shared tasks<\/span><span[^>]*>3 of 3</);
+  expect(tenth.figure!.lines).toContainEqual(["Shared tasks", "3 of 3"]);
   // Its times are complete, so the other card still draws it.
   expect(frontierOf(v, "t-frontier").skipped).toEqual([]);
 });
@@ -424,11 +424,10 @@ it("says the run groups share too few tasks when none is ranked for that, and dr
 it("draws a board stored before its points on each run group's own means, until its rebuild", () => {
   const before = stored.frontier.map((r) => ({ ...r, points: undefined, ...(r.config === "c1" ? { cost: null } : {}) }));
   const v = patched({ frontier: before, configs: stored.configs.map((c) => (c.key === "reward" ? { ...c, n: 5 } : c)) }), built = frontierOf(v, "c-frontier");
-  const series = built.opt.series as { type: string; id?: string; data: unknown[] }[];
-  expect(series.find((s) => s.id === "c0")!.data).toEqual([expect.objectContaining({ value: [0.25, 0.6] })]);
-  expect(series.find((s) => s.type === "custom")!.data).toEqual([[0.25, 0, 1]]);
+  expect([built.figure!.config, ...built.figure!.values.map(([, x]) => x)]).toEqual(["c0", "0.60", "$0.25"]);
   expect(built.skipped).toEqual([{ config: "c1", value: null, why: "no value" }]);
-  expect(hoverOf(built, "c0")).not.toMatch(/(Shared|Own) tasks/);
+  // Its interval stops at 0 and 1, and no line counts shared or own tasks.
+  expect(built.figure!.lines).toEqual([["95% interval", "0.00 to 1.00"], ["On the frontier", "yes"]]);
 });
 
 it("explains the frontier in (i) without a shared-task caveat, since it ranks the means it draws", () => {
@@ -1864,10 +1863,19 @@ it("draws a figure for the one group with a value, naming a lineup group without
 });
 
 it("shows a scatter's one dot as its reward beside its cost, still naming the group its log axis cannot hold", () => {
-  const frontier = [{ ...stored.frontier[0], config: "c0", reward: 0.73, cost: 0.24, cost_frontier: true }, { ...stored.frontier[0], config: "c1", reward: 0.5, cost: 0, cost_frontier: false }];
-  const built = frontierScatter(patched({ frontier }), "cost", "cost_frontier", { scope: "all", unit: "usd", xName: "Mean cost per trial (log)" });
+  const [a, b] = stored.frontier;
+  const built = frontierScatter(patched({ frontier: [moved(a, { cost: 0.24 }, { reward: 0.73 }), moved(b, { cost: 0, cost_frontier: false })] }), "cost", "cost_frontier",
+    { scope: "all", unit: "usd", xName: "Mean cost per trial (log)" });
   expect(built.figure!.values).toEqual([["Mean reward", "0.73"], ["Mean cost per trial", "$0.24"]]);
   expect([built.opt.series, built.skipped!.map((r) => r.config), built.key]).toEqual([undefined, ["c1"], undefined]);
+});
+
+it.each([["c-frontier", "$0.31"], ["t-frontier", "45 s"]])("shows %s's one dot at the shared tasks' figures the dot had, not the group's own means", (id, shown) => {
+  // Its own means are a reward of 0.60, $0.25 and 60 s.
+  const value = id === "c-frontier" ? 0.31 : 45;
+  const v = patched({ frontier: [moved(stored.frontier[0], {}, { value, reward: 0.66, tasks: 3 })] }), { figure } = frontierOf(v, id);
+  expect(figure!.values.map(([, x]) => x)).toEqual(["0.66", shown]);
+  expect(figure!.lines).toEqual([["95% interval", "too few tasks"], ["Shared tasks", "3 of 3"], ["On the frontier", "yes"]]);
 });
 
 it("says a one-group board needs a second group for Gap on shared tasks, not that it shares too few tasks", () => {
@@ -1889,6 +1897,19 @@ it("opens By task on the task closest to each group's own median, among the task
   expect(typicalTask(v, "turns", ["c0", "c1"])).toBe(t1);
   expect(typicalTask(v, "turns", ["c0"])).toBe(t2);
   expect(typicalTask(v, "turns", [])).toBeUndefined();
+});
+
+it("weighs each group's distance against its own size, so one group's large values do not pick the typical task", () => {
+  const [t0, t1] = modelTasks();
+  /** The task picked when c0's median is *mid*, c1's is 1000, and the two tasks hold these values of theirs. */
+  const pick = (mid: number, first: [number, number], second: [number, number]) => typicalTask(patched({
+    configs: [...stored.configs, { ...configRow("turns", "c0", mid), median: mid }, { ...configRow("turns", "c1", 1000), median: 1000 }],
+    cells: [...stored.cells, ...[first, second].flatMap(([a, b], i) => [taskCell("turns", "c0", [t0, t1][i], a), taskCell("turns", "c1", [t0, t1][i], b)])],
+  }), "turns", ["c0", "c1"]);
+  // The first task is three times c0's median and only 20 away; the second is c0's median, and a tenth above c1's.
+  expect(pick(10, [30, 1000], [10, 1100])).toBe(t1);
+  // A median of 0 met exactly is no distance, so c1 decides; missed by a little, it is the most there is.
+  expect([pick(0, [0, 1100], [0, 1000]), pick(0, [0.1, 1000], [0, 1100])]).toEqual([t1, t1]);
 });
 
 it("leaves a ranked measure out when every group's bar would print one value, and still offers it by task", () => {

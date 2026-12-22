@@ -266,6 +266,8 @@ export function retriedTotals(v: View, key: string, scope: string, fit: Fit): Bu
   const rows = scopeIds(v, scope).filter((id) => !none.includes(id)).flatMap((id): Row[] => {
     const r = v.m.round(key, id);
     if (!r) return thinRound(v, key, id);
+    // Review finding (PR 4345, a round with no `retried_tasks` reads as no retries) does not hold: the board's schema drops every
+    // usage total when a round lacks `retried`, and a build writes both or neither (`data/analyze-board.ts`).
     const lost = r.retried ?? 0, n = r.retried_tasks ?? 0;
     return [{ config: id, value: lost,
       extra: [["Tasks with a retry", `${n} of ${r.tasks}`], ["Per round, without them", fmt(unit, r.total)],
@@ -302,14 +304,17 @@ export function taskGaps(v: View, key: string, ids: readonly string[]) {
   }) };
 }
 
+/** How far *x* is from its group's own median *mid*, as a share of their sizes: 0 when equal, 1 when one of them is 0. */
+const apart = (x: number, mid: number) => (x === mid ? 0 : Math.abs(x - mid) / (Math.abs(x) + Math.abs(mid)));
+
 /** The task By task opens on: of the tasks the most of run groups *ids* have a value of *key* on, the one where those values lie
-    closest to each group's own median across tasks; none when no task has a value. */
-// On RandomBench this opened between the 41st and 57th percentile of tasks for five measures and 16, 3 and 1 groups; the task of
-// median gap opened anywhere from the 10th to the 98th (2026-12-22).
+    closest to each group's own median across tasks, relative to size (`apart`); none when no task has a value. */
+// By plain differences, RandomBench's costliest group alone picked the cost task on 7 of 26 public terms, and on 4 this way: the
+// groups' own median costs run from $0.005 to $0.72 (2026-12-22).
 export function typicalTask(v: View, key: string, ids: readonly string[]): string | undefined {
   const middle = ids.map((id) => v.m.stored(key, id)?.median);
   const near = taskGaps(v, key, ids).gaps.map(({ task, values }) => ({ task, got: values.filter((x) => !bad(x)).length,
-    off: values.reduce<number>((sum, x, i) => { const mid = middle[i]; return bad(x) || bad(mid) ? sum : sum + Math.abs(x - mid); }, 0) }));
+    off: values.reduce<number>((sum, x, i) => { const mid = middle[i]; return bad(x) || bad(mid) ? sum : sum + apart(x, mid); }, 0) }));
   return near.sort((a, b) => b.got - a.got || a.off - b.off)[0]?.task;
 }
 
@@ -476,6 +481,8 @@ export function frontierScatter(v: View, field: "cost" | "wall", flag: "cost_fro
     : all.length ? "No run group here has a value above zero, which a log axis needs"
     : o.scope === "lineup" ? "Add a run group to compare it" : "No values recorded for these run groups"), skipped, missing, note: offAxis };
   /** Row *r*'s hover lines, its two plotted values first. */
+  // Review finding (PR 4345, count coverage out of the board's tasks) does not hold: the board lists only tasks with a trial, so a
+  // task no group ran would leave the total, while `task_count` is the benchmark's size, as the lineup row prints it.
   const linesOf = ({ config, on, p }: (typeof rows)[number]): [string, string][] => {
     const { complete, tasks, task_count } = v.m.cfg[config];
     return [["Mean reward", fmt("fraction", p.reward)], [o.xName, fmt(o.unit, p.value)],

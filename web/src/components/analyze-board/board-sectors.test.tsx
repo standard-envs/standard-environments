@@ -131,6 +131,14 @@ it("names every group tied for the overall lead, each first overall, with the pl
   expect(screen.getByText(`${A} and ${C} lead overall. No sector has a leader ahead of them by more than chance.`)).toBeTruthy();
 });
 
+it.each([[3e-10, 2], [1e-8, 1]])("ties overall means %d apart exactly when the build does", (gap, leading) => {
+  // `_leaders` calls means equal within a billionth of their size.
+  const v = withAxes((x) => ({ balanced: x.overall_order.map((config, i) => ({ config, micro: 0.5 - i * gap, macro: 0.5, sectors: 2 })) }));
+  render(<SectorRanks v={v} />);
+  const names = v.m.order.map((id) => v.m.label[id]);
+  expect(screen.getByText(leading === 2 ? `${names[0]} and ${names[1]} lead overall.` : `${names[0]} leads overall.`)).toBeTruthy();
+});
+
 it("names the first stored group and claims no test for a board stored before leads were tested", () => {
   const v = withAxes((x) => ({ ranks: x.ranks.map((r) => ({ ...r, leaders: undefined })) })), [a, b] = v.m.order.map((id) => v.m.label[id]);
   render(<SectorRanks v={v} />);

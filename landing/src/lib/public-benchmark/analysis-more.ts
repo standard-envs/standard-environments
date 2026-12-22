@@ -223,15 +223,18 @@ const SCORE: Measure[] = [{
 
 // Review finding (groups with no measures row still count here) does not hold: `public_benchmarks.py` writes a `bytask` part's groups
 // from the same list as the `measures` rows, and a public page has no lineup to narrow them.
+/** How far *mean* is from its group's own median *own*, as a share of their sizes: 0 when equal, 1 when one of them is 0. */
+const apart = (mean: number, own: number) => (mean === own ? 0 : Math.abs(mean - own) / (Math.abs(mean) + Math.abs(own)));
+
 /** The key of the task By task opens on, as the app's: of *tasks* the most groups have a mean on, the one where those means lie
- *  closest to each group's own median over *tasks*. */
+ *  closest to each group's own median over *tasks*, relative to size (`apart`). */
 function typicalTask(tasks: PublicByTaskPart["tasks"]): string | undefined {
   /** Group *index*'s mean on *task*, null with no trial there. */
   const at = (task: PublicByTaskPart["tasks"][number], index: number) => (task.n[index] > 0 ? task.means[index] : null);
   const middles = (tasks[0]?.means ?? []).map(/** Group *index*'s median. */ (_, index) =>
     middle(tasks.map(/** Its mean on *task*. */ task => at(task, index)).filter(/** Whether it has one. */ (mean): mean is number => mean !== null)));
   const near = tasks.map(/** *task* with its groups and their distance from their medians. */ task => {
-    const gaps = middles.flatMap(/** Group *index*'s distance, or none with no mean. */ (own, index) => { const mean = at(task, index); return mean === null ? [] : [Math.abs(mean - own)]; });
+    const gaps = middles.flatMap(/** Group *index*'s distance, or none with no mean. */ (own, index) => { const mean = at(task, index); return mean === null ? [] : [apart(mean, own)]; });
     return { key: taskKey(task), groups: gaps.length, off: gaps.reduce(/** Add *gap*. */ (sum, gap) => sum + gap, 0) };
   });
   return near.sort(/** Most groups first, then the nearest, then the part's order. */ (a, b) => b.groups - a.groups || a.off - b.off)[0]?.key;

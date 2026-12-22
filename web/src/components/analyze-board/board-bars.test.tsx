@@ -32,13 +32,15 @@ const options = () => [...taskSelect().options].map((o) => o.value);
 const [t0, t1, t2] = stored.tasks.map((t) => t.task);
 
 it("opens By task's chart on the typical task, lists the widest gap first, and redraws the task picked", () => {
-  render(<TaskBars v={patched()} metric="reward" draw={draw} />);
-  // Rewards 1.0 and 0.4 differ by 0.6 on the first task, 0.2 on the others, which keep the board's task order.
-  expect(options()).toEqual([t0, t1, t2]);
+  // The board's first two tasks trade rewards, so its widest gap is on its second task.
+  const swap = (c: (typeof stored.cells)[number]) => (c.key !== "reward" ? c : { ...c, task: ({ [t0]: t1, [t1]: t0 })[c.task] ?? c.task });
+  render(<TaskBars v={patched({ cells: stored.cells.map(swap) })} metric="reward" draw={draw} />);
+  // Rewards 1.0 and 0.4 differ by 0.6 there and by 0.2 on the others, which keep the board's task order.
+  expect(options()).toEqual([t1, t0, t2]);
   // The groups' medians are 0.6 and 0.4, which the third task holds exactly.
   expect(taskSelect().value).toBe(t2);
   expect(bars()).toEqual(means(t2));
-  fireEvent.change(taskSelect(), { target: { value: t0 } });
+  fireEvent.change(taskSelect(), { target: { value: t1 } });
   expect(bars()).toEqual(means(t0));
 });
 

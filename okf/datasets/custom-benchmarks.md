@@ -765,7 +765,7 @@ need no release order: a page holding any `bytask:` row (an old Zero's `page` qu
 or none once complete; a complete page with no `bytask:` row but a `measures` part asks the `bytask` query; a partial
 page, or one with no `measures` part (an old API), decides nothing, and each page result asks again for the measure wanted. Its `taskPicker` lists the tasks with a mean on some group (n above 0),
 widest spread between groups first, opening on the typical one as the app's does (`typicalTask`, STA-1235, 2026-12-22: of the listed
-term's tasks the most groups have a mean on, the one whose means lie closest to each group's own median over those tasks) or on a search's first match, named by `taskLabel` (org shown only for a name two orgs share), filtered by the
+term's tasks the most groups have a mean on, the one whose means lie closest to each group's own median over those tasks, relative to size) or, when a search hides the task shown, on its first match, named by `taskLabel` (org shown only for a name two orgs share), filtered by the
 search box, keeping the pick while it is listed; each bar is the group's mean on that task, joined to its `measures` row
 by the part's `groups` key, never by position, and a group with n 0 has no bar. A 0 draws a zero-height bar printing "0";
 a null or a missing figure (a leaderboard part stored before #1925, a group with no reasoning round, a measure no task

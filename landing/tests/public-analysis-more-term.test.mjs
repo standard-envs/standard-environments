@@ -354,8 +354,8 @@ test("a picked thin term says why in each See more tile and asks for no part, wh
     assert.deepEqual([node.hidden, node.querySelector(".noPairs")?.textContent, node.querySelector(".barFrame").hidden, node.querySelectorAll("tbody tr").length], [false, few, true, 0], title);
   }
   assert.deepEqual(more.asks.slice(asked), []);
-  // Rows 0, 1 and 3 ran a and c; a lies 1,000 to 4,000 from each one's median and c 2,000 to 6,000, so it opens on a.
-  close(drawn(root, charts, BY_TASK), [1000, 2000, 4000], BY_TASK);
+  // Rows 0, 1 and 3 ran a and c. Both are a factor of 2 from rows 0 and 1's medians; from row 3's, a is 2.5 and c 1.6, so it opens on c.
+  close(drawn(root, charts, BY_TASK), [4000, 8000, 16000], BY_TASK);
   chip(root, "All").click();
   assert.equal(tile(root, "Per round").querySelector(".noPairs"), null);
 });

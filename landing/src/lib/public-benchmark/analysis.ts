@@ -696,6 +696,8 @@ export function mountAnalysis(doc: Document, loadCharts: ChartLoader, loadMore: 
       return chip;
     }));
     const empty = shown && !scored ? shown.few ?? "No model has a score yet." : null;
+    // Review finding (PR 4345, count a figure's coverage out of the group's own scored tasks) does not hold: that prints "4 of 4",
+    // where "4 of 5 tasks scored" is the group's scored tasks out of the term's, as the bars' hover and the scores table say.
     const lone = shown?.rows.length === 1 && !failed ? shown.rows[0] : null;
     noPairs.replaceChildren(...(empty ? [el(doc, "p", "noPairs", empty)] : []),
       ...(lone ? [oneFigure(doc, tokens(section), lone, lone.mean.toFixed(2), `Mean score · ${lone.scored} of ${tasksText(shown!.tasks)} scored`)] : []));

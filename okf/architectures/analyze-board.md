@@ -3184,7 +3184,8 @@ search box over a task select and one upright bar per measured group in scope, i
 board stores them, the field's median and range on the task. The select lists the tasks some group in scope
 has a value for, in the table's "Where they differ most" order (`taskGaps`). The chart opens on the typical task
 (`typicalTask`, 2026-12-22, STA-1235): of the tasks the most groups in scope have a value on, the one where those values lie
-closest to each group's own stored median. A search opens on its first match, and a pick stays while the search lists it.
+closest to each group's own stored median, relative to size (`apart`), so a costly group does not outvote cheap ones. A search
+opens on its first match, unless the task the reader picked is still listed.
 The task of largest gap, where it opened before, is an outlier by construction: on RandomBench its longest wall time bar was 172
 times the middle one, against 3.5 times on the typical task. The table still opens on that order, which its pressed button names. Coverage (`CoverBars`) is a Line τ select of every
 stored line, opening at 0.50, over each lineup run group's share of tasks reaching it (`coverBars`).
@@ -3590,14 +3591,14 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
 - **One value is a figure, not a chart (2026-12-22, STA-1235).** Where a card would draw one bar or one dot (a board or lineup
   of one run group, one run group with a value, one candidate judge), it shows that value in large type with the run group's
   swatch and name and the hover card's other lines, the 95% interval and task counts among them (`Built.figure`,
-  `board-ui.Figure`). The two frontier cards show reward beside cost or time. The name is a button that adds the run group to the
-  lineup or takes it out. Notes on run groups left out stay. Stacked bars, tables and rings are drawn as before, since they
+  `board-ui.Figure`). The two frontier cards show reward beside cost or time. A run group's name is a button that adds it to the
+  lineup or takes it out; a candidate judge's is plain text. Notes on run groups left out stay. Stacked bars, tables and rings are drawn as before, since they
   show several values. The public page does the same in its Analysis tile and See more (`oneFigure`), hidden from a screen
   reader, which reads the hidden table. This holds on every lane and board kind.
 - **Where the order changes names only a tested change of leader (2026-12-22, STA-1235).** Each row gives the sector, its
-  shared tasks, who leads it and Kendall tau. Place changes lists the places of the run groups in a `reversal`, and the column
-  is left out when no sector of the axis has one, as on RandomBench. The line above the table names the overall leader, or every
-  run group tied for that lead (`balanced[].micro` within 1e-12, as `_leaders` counts a tie), each placed first overall, and says
+  shared tasks, who leads it and Kendall tau. Place changes lists the places of the run groups in a `reversal`
+  (every run group leading the sector ahead of every one leading overall), and the column is left out when no sector of the axis has one, as on RandomBench. The line above the table names the overall leader, or every
+  run group tied for that lead (`balanced[].micro` within a billionth of the best, as `_leaders` counts a tie), each placed first overall, and says
   no sector's leader is ahead by more than chance when every row was tested and none is. The build tests no other place, so
   none is named: 10 to 16 of RandomBench's 16 model groups change place in each of its 26 ranked sectors. A board of one compared run group
   says it needs two, as Gap on shared tasks does. This holds on every lane.
@@ -3611,7 +3612,7 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   `uprightLabels` puts over a bar, in the unit the bar draws: a percent for a Failure signals fraction), as RandomBench's
   models used, 1.000 to 1.039, prints 1.0 sixteen times. By task still offers such a measure, since single tasks can differ.
   The card lists each omitted measure and its value under
-  "the same rounded value for every run group". If all measures are omitted, the card keeps its
+  "the same rounded value for every run group with a value". If all measures are omitted, the card keeps its
   title and that list. Failure signals says how many of all run groups
   record its measure. This applies to every lane alike.
 - **A recorded zero cannot sit on a log axis**, so the log frontier scatters (`cost_frontier`,

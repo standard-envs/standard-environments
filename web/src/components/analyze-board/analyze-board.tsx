@@ -126,8 +126,8 @@ function CardBody({ card, v: board, judge, hub, toggle, tau, setTau, alone = fal
   const showMetrics = list.length > 1 || (card.showSingleMetric && list.length === 1);
   const state = useMemo(() => ({ scope, metric, tau }), [scope, metric, tau]);
   const detail = card.detail?.(v, metric, tau);
-  /** The note naming measures left out because every run group has or rounds to one value, with that value. */
-  const flatNote = flat.length ? <Listed summary={say(v.m, `${flat.length} measure${flat.length === 1 ? "" : "s"} not offered: the same rounded value for every run group`)}
+  /** The note naming measures left out because every run group with a value has or rounds to one, with that value. */
+  const flatNote = flat.length ? <Listed summary={say(v.m, `${flat.length} measure${flat.length === 1 ? "" : "s"} not offered: the same rounded value for every run group with a value`)}
     items={flat.map((k) => `${whatWhy(v.m, k).label} (${flatValue(v, k)})`)} /> : null;
   /** The note naming measures no run group covers half of its scored tasks with, each with its best count. */
   const thinNote = thin.length ? <Listed summary={`${thin.length} measure${thin.length === 1 ? "" : "s"} not offered: recorded on under half of the tasks`}
