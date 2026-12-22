@@ -29,7 +29,7 @@ export function EChart(props: ChartProps) {
   if (!built.empty) return <Drawn {...props} />;
   // At least the chart's height, and taller when the words need it; 520 px is a line's width, not a limit on them.
   return <div role="img" aria-label={`${label}. ${built.empty}`} style={{ minHeight: built.h }} className="flex items-center justify-center">
-    <p className="min-w-0 max-w-[520px] break-words text-center text-[13px] leading-snug text-muted">{built.empty}</p></div>;
+    <p className="min-w-0 max-w-[520px] break-words text-[13px] leading-none text-muted max-sm:leading-snug">{built.empty}</p></div>;
 }
 
 /** One lazily mounted chart, redrawn when *built* or its narrow layout changes: a click on a run group calls *onPick*, a hover
