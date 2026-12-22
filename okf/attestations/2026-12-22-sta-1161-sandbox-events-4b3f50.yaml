@@ -1,0 +1,28 @@
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/sta-1161-sandbox-events"
+  at: "2026-12-22T23:16:06.999075Z"
+  kind: reread
+  status: pass
+  method: "Re-read 'Job events on Pub/Sub' (lines 352-388), its new paragraph against infra/sandboxes/events.tf, variables.tf and accounts.tf's launcher, and searched this repo for se-sandbox-events and sandbox_events: only infra/sandboxes and two notes name it. The older sentences on the three job topics, and the rest of the note, were not checked against the code again."
+  details: "STA-1161: adds se-sandbox-events, declared in infra/sandboxes/events.tf and not yet applied or read."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-1161-sandbox-events"
+  at: "2026-12-22T23:16:08.628211Z"
+  kind: reread
+  status: pass
+  method: "Re-read row TB14's new sentence against the two grants in infra/sandboxes/events.tf, and searched the note for topic, sink and Pub/Sub: TB14 is the one row that names them. TB14's older sentences and the rest of the note were not checked against the code again."
+  details: "STA-1161: TB14 names se-sandbox-events, who publishes to it and who subscribes."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/sta-1161-sandbox-events"
+  at: "2026-12-22T23:16:10.168633Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for topic, Pub/Sub, sink, ge-batch-events and ge-run-events, with no match. Neither note was read through."
+  details: "STA-1161 adds one paragraph on a new topic to gcp-control-plane.md, which both list as a source."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sta-1161-sandbox-events"
+  at: "2026-12-22T23:16:10.168633Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for topic, Pub/Sub, sink, ge-batch-events and ge-run-events, with no match. Neither note was read through."
+  details: "STA-1161 adds one paragraph on a new topic to gcp-control-plane.md, which both list as a source."

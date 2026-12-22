@@ -8,7 +8,7 @@ locals {
   # Review (pre-push), shown invalid: Monitoring needs no row, because Google switches it on in
   # a project made with gcloud or the console.
   apis = merge(
-    { for service in ["compute", "iam", "iamcredentials", "logging"] :
+    { for service in ["compute", "iam", "iamcredentials", "logging", "pubsub"] :
     "${var.sandbox_project_id}/${service}" => { project = var.sandbox_project_id, service = "${service}.googleapis.com" } },
     { for service in ["artifactregistry", "cloudkms", "iamcredentials", "storage"] :
     "${var.project_id}/${service}" => { project = var.project_id, service = "${service}.googleapis.com" } },

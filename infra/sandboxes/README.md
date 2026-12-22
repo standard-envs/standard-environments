@@ -1,14 +1,14 @@
 # infra/sandboxes: what sandboxes run on
 
-Declares the network, firewall, accounts, signing key, output bucket and image repository
-that sandboxes use. It starts no machine. A customer has root on a sandbox VM, so what
-holds it in is this network and the fact that no VM carries a Google identity.
+Declares the network, firewall, accounts, signing key, output bucket, image repository and
+event topic that sandboxes use. It starts no machine. A customer has root on a sandbox VM,
+so what holds it in is this network and the fact that no VM carries a Google identity.
 
 ## Two projects
 
 | Variable | Holds |
 | --- | --- |
-| `sandbox_project_id` | The network, the firewall and both service accounts; later the VMs, disks and images |
+| `sandbox_project_id` | The network, the firewall, both service accounts and the event topic; later the VMs, disks and images |
 | `project_id` | The app's project. The signing key, the output bucket and the gateway's image repository stay here, so they outlive a suspended sandbox project. This root's state is here too, in `<project_id>-tfstate` under `sandboxes` |
 
 Both may name one project.
@@ -47,10 +47,10 @@ too, so never store a secret in the metadata of `sandbox_project_id`.
 | `se-sandbox-launcher` | The API, when it manages sandboxes |
 | `se-sandbox-gateway` | The gateway machine |
 
-Their rights are the grants in [`accounts.tf`](accounts.tf), [`buckets.tf`](buckets.tf) and
-[`registry.tf`](registry.tf); the grant to sign with `ssh-ca` is in [`kms.tf`](kms.tf). This root
-makes no key file for either account: `api_service_account` and `launcher_token_creators` mint the
-launcher's short-lived tokens.
+Their rights are the grants in [`accounts.tf`](accounts.tf), [`buckets.tf`](buckets.tf),
+[`events.tf`](events.tf) and [`registry.tf`](registry.tf); the grant to sign with `ssh-ca` is in
+[`kms.tf`](kms.tf). This root makes no key file for either account: `api_service_account` and
+`launcher_token_creators` mint the launcher's short-lived tokens.
 
 ## Outputs
 
@@ -62,3 +62,4 @@ launcher's short-lived tokens.
 | `gateway_repository` | Where the gateway's image is pushed |
 | `ssh_ca_key_version` | The key version that signs SSH certificates |
 | `outputs_bucket` | The bucket for saved files |
+| `sandbox_events_subscriptions` | Each deployment's subscription to what happens to sandbox VMs ([`events.tf`](events.tf)) |

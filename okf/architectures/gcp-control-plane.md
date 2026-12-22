@@ -22,6 +22,7 @@ sources:
   - resource: "infra/control-plane/dev/cas_bucket.tf"
   - resource: "infra/control-plane/dev/workflow_traces.tf"
   - resource: "infra/refinement/main.tf"
+  - resource: "infra/sandboxes/events.tf"
   - resource: ".github/workflows/migrate-database.yml"
   - resource: "infra/control-plane/scripts/migrate_ge_database.sh"
   - resource: "okf/runbooks/cloud-sql-database-cutover.md"
@@ -408,6 +409,11 @@ at <time>`, counted only where `ge-plugin-batch-events` is read, so the metric's
 missed Batch transitions log as one line. A worker more than that far behind on a wake it was sent logs the same line. The alert
 policy "GE missed job events" fires on any such line in a 5-minute window, which also covers a
 consumer that stopped.
+
+A topic for sandbox machines, `se-sandbox-events`, is declared in
+[`infra/sandboxes/events.tf`](../../infra/sandboxes/events.tf) (STA-1161, 2026-12-22) and exists once a
+release applies it. It is in the sandbox project, and the sandbox launcher account reads its
+per-deployment subscriptions. No worker reads them yet, so the metric and alert above do not cover it.
 
 ## Plugin trigger subscriptions (2026-11-07)
 
