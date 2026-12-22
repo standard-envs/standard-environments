@@ -37,3 +37,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named because analyze-board.md or db/tables/score_projection.py changed (a wider failure_class CHECK). Searched each note for failure class, agent failure, grading failure, payer, trial_outcomes and outcome_class; no passage states the failure class. The notes were not re-read."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1222-grader-failure-class"
+  at: "2026-12-22T02:30:36.465729Z"
+  kind: reread
+  status: pass
+  method: "Read the Trial outcomes and stacked legend sentences against outcomes, belowLegend and stacked in board-charts.ts. The rest of the note was not re-read."
+  details: "Stacked cards start their bars under every wrapped legend row."

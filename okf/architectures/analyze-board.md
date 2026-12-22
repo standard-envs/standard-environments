@@ -3082,7 +3082,8 @@ records no row filter, since the board applies none. A Ranked card over a measur
 tool calls) still sorts largest first, and its subtitle says the
 order is by size alone. The Trial outcomes stack has a Scored, refusal segment beside Scored, no answer, a Failed (grading)
 segment between Failed (agent) and Failed (system), and an Unscored
-segment for an attempt the projector classes `unscored`. A pair of graders too small for either agreement level
+segment for an attempt the projector classes `unscored`. A stacked card starts its bars under every row its
+legend wraps to (`belowLegend`), so a phone's legend never covers the first run group. A pair of graders too small for either agreement level
 (fewer than three run groups and five cases) gets a row naming its counts, and a pair with
 only one level gets a row naming what the other needs. No card draws a line series but the
 frontiers' dashed step and the grader cases' y = x diagonal (`judgeCases`); Head to head also keeps its zero
