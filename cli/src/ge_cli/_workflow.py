@@ -78,20 +78,20 @@ def connect(
         key_path = state.key_path(workflow_id)
         if key_path.is_symlink():
             raise _push.PushRefused(f"{key_path} is a symlink")
-        path.parent.mkdir(parents=True, exist_ok=True)
-        dir_fd = _open_dir_nofollow(path.parent, path=path, label=str(path.parent))
-        try:
-            flags = os.O_WRONLY | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
-            fd = os.open(path.name, flags, 0o666, dir_fd=dir_fd)
-        finally:
-            os.close(dir_fd)
-        with os.fdopen(fd, "w") as handle:
-            _private_write(key_path, key)
-            handle.seek(0)
-            handle.truncate()
-            json.dump({"workflow_id": workflow_id}, handle)
-            handle.write("\n")
-        state.marker(project).unlink(missing_ok=True)
+        with state.tracing_switch(project, off=False):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            dir_fd = _open_dir_nofollow(path.parent, path=path, label=str(path.parent))
+            try:
+                flags = os.O_WRONLY | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0)
+                fd = os.open(path.name, flags, 0o666, dir_fd=dir_fd)
+            finally:
+                os.close(dir_fd)
+            with os.fdopen(fd, "w") as handle:
+                _private_write(key_path, key)
+                handle.seek(0)
+                handle.truncate()
+                json.dump({"workflow_id": workflow_id}, handle)
+                handle.write("\n")
     except (_push.PushRefused, OSError) as exc:
         message = str(exc)
         if isinstance(exc, OSError) and exc.errno == errno.ELOOP:
@@ -107,10 +107,11 @@ def connect(
 
 @app.command()
 def off() -> None:
-    """Stop sending from this project for this user."""
+    """Stop sending from this project. Work done while it is off is never sent."""
     try:
         project, _ = _connection()
-        _private_write(state.marker(project), "off\n")
+        with state.tracing_switch(project, off=True):
+            pass
     except (_push.PushRefused, OSError) as exc:
         typer.secho(f"error: {exc}", fg=typer.colors.RED, err=True)
         raise typer.Exit(1) from exc
@@ -130,10 +131,13 @@ def status() -> None:
         key = state.key_path(workflow_id).read_text().strip()
     except OSError:
         key = ""
-    sending = "off" if state.marker(project).exists() else "on"
+    periods = state.off_periods(project)
+    sending = "off" if periods.off else "on"
     if not key:
         sending = "off (no key)"
     typer.echo(f"Sending: {sending}")
+    if periods.damaged:
+        typer.echo(state.HISTORY_REPAIR)
     rows = state.sessions(project, workflow_id)
     sent = max(
         rows, key=lambda row: str(row[1].get("last_sent_at") or ""), default=None
@@ -163,11 +167,11 @@ def done() -> None:
         rows = state.sessions(project, workflow_id)
         sent = [row for row in rows if row[1].get("last_sent_at") and row[1].get("run")]
         latest = max(sent, key=lambda row: str(row[1]["last_sent_at"]), default=None)
-        named_run = os.environ.get("SE_WORKFLOW_RUN")
+        named_run = state.run_name()
         run = named_run or (latest[1]["run"] if latest else None)
         if not run:
             raise _push.PushRefused("no run to end")
-        lane = os.environ.get("SE_WORKFLOW_LANE") or (
+        lane = state.lane_name() or (
             latest[1].get("lane") if latest and not named_run else None
         )
         body = {"run": run}

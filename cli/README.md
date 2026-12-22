@@ -265,16 +265,50 @@ unsafe.
 Run `se auth` first, then `se workflow connect <workflow-id>` from the project and
 enter its workflow key at the prompt, or use `--key-stdin` to read it from
 standard input. The project stores the workflow ID in
-`.se/workflow.json`; the key stays in your user configuration. Workflow tracing
-is not supported on Windows yet. `se workflow status` shows the connection, last sent
-batch and last uploader error; a project without
-a saved workflow key is off. Set `SE_WORKFLOW_ID` to a nonempty UUID to use a
-workflow ID without the project file; it overrides the file. `se workflow off`
-stops tracing for this project for your user, and connecting again turns it on.
+`.se/workflow.json`. The key stays in your user configuration. Workflow tracing
+is not supported on Windows yet. `se workflow status` shows the connection,
+last sent batch and last uploader error. A project without a saved workflow
+key is off. Set `SE_WORKFLOW_ID` to a nonempty UUID to override the project
+file or supply the ID without one. If a project's file names a workflow you
+have a saved key for, the project sends sessions there unless you run
+`se workflow off` for that project.
 
-An agent's `se workflow hook` passes its event to a detached uploader. Set
+`se workflow off` stops tracing for this project for your user. Work done
+while it is off is never sent.
+Connect again to resume. The uploader skips a turn that spans either switch,
+including its tool results. If an uploaded lead session ends while tracing
+is off, its next hook after reconnect sends the end unless the session resumes.
+Without another hook, end the run on the run page. A wholly private session
+sends nothing.
+
+If status reports invalid tracing history, run `se workflow off` and connect
+again. This discards unsent history. If you reconnect while the clock is
+behind the last switch, the uploader skips work dated before that switch
+and sends work dated at or after it. A reset also discards any pending batch
+whose receipt was lost.
+
+Claude Code hooks pass events to `se workflow hook` on stdin. A detached worker
+waits one second per group of events. A later hook can finish a stopped
+turn when its tool result arrives late. If the worker cannot identify a
+subagent's parent, the child waits for that link, its own stop
+or the lead's session end. The worker reads the lead and subagent files under
+`~/.claude/projects` (or `$CLAUDE_CONFIG_DIR/projects`). The Claude home may
+be a symlink. The worker refuses links below it. Before sending completed
+steps, it masks known credential shapes, your login and workflow keys,
+and provider keys set in your environment. Exact masking skips values
+too short or repetitive to replace safely.
+
+If the API is unavailable, the next hook retries the outstanding batch.
+Check `se workflow status` for the last error. A missing login appears
+there after a hook detects it. Run `se auth` to sign in. A batch refused for size
+splits between steps. If one step is too large, status gives its ID and size.
+A malformed batch or oversized step pauses that session.
+Other sessions can still upload and the run can end.
+
+By default the lead session and its subagents share a run. Ending the lead
+flushes their remaining turns and ends that run. Resuming reopens it. Set
 `SE_WORKFLOW_RUN` to group sessions under one run and optionally set
-`SE_WORKFLOW_SEAT` to name a seat and `SE_WORKFLOW_LANE` to select a lane. Run
-`se workflow done` to end the named run;
-without that variable, it ends this project's most recently sent run. Reusing a
-run name joins the existing run, so choose a new name for each run.
+`SE_WORKFLOW_SEAT` to name a seat and `SE_WORKFLOW_LANE` to select a lane.
+Blank run and lane values count as unset. Run `se workflow done` to end the
+named run. Without a run name, it ends this project's most recently sent run.
+Reusing a run name joins the existing run, so choose a new name for each run.

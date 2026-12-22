@@ -10,7 +10,6 @@ from contextlib import suppress
 def launch_hook() -> None:
     """Detach the uploader with the original hook input and no output streams."""
     with suppress(Exception):
-        # STA-1208 supplies the uploader and removes this note.
         subprocess.Popen(
             [sys.executable, "-P", "-m", "ge_cli._workflow_upload"],
             stdin=None,

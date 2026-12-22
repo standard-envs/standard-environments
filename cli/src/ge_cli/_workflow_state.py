@@ -4,13 +4,20 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
+import sys
 import tempfile
+import time
+from collections.abc import Iterator
+from contextlib import contextmanager
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 from uuid import UUID
 
 from ge_cli import _push
+from ge_cli_core.claude_code_projection import TracingPeriods
 from ge_cli_core.harbor.safe_read import read_confined_text
 from ge_cli_core.team import linked_path
 
@@ -82,6 +89,78 @@ def marker(project: Path) -> Path:
     return home() / "off" / digest
 
 
+def run_name() -> str:
+    """Treat an empty run override like an unset one on both routes."""
+    return os.environ.get("SE_WORKFLOW_RUN", "").strip()
+
+
+def lane_name() -> str:
+    """Strip lane overrides before selecting the default lane."""
+    return os.environ.get("SE_WORKFLOW_LANE", "").strip()
+
+
+# A finite JSON boundary earlier than any representable transcript timestamp.
+_ALL_PAST = -sys.float_info.max
+HISTORY_REPAIR = (
+    "Invalid tracing history. Run se workflow off, then se workflow connect."
+)
+
+
+def off_periods(project: Path) -> TracingPeriods:
+    """Read ordered switch times or disable tracing until the history is repaired."""
+    path = marker(project)
+    try:
+        with path.open() as stream:
+            raw = stream.read().strip()
+            if raw == "off":
+                return TracingPeriods((os.fstat(stream.fileno()).st_mtime,))
+        values = json.loads(raw)["boundaries"]
+        if (
+            isinstance(values, list)
+            and values
+            and all(type(v) in (int, float) and math.isfinite(v) for v in values)
+            and all(a <= b for a, b in pairwise(values))
+        ):
+            return TracingPeriods(tuple(values))
+    except FileNotFoundError:
+        return TracingPeriods()
+    except (OSError, ValueError, KeyError, TypeError, OverflowError, RecursionError):
+        pass
+    return TracingPeriods((_ALL_PAST,), damaged=True)
+
+
+@contextmanager
+def tracing_switch(project: Path, *, off: bool) -> Iterator[None]:
+    """Validate before changing the connection, then switch after a successful write."""
+    import fcntl
+
+    path = marker(project)
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    with path.with_suffix(".lock").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        periods = off_periods(project)
+        if periods.damaged and not off:
+            raise _push.PushRefused(HISTORY_REPAIR)
+        yield
+        times = periods.boundaries
+        now = time.time()
+        if periods.damaged or (times and now < times[-1]):
+            # Keep the latest known time through a second switch on the slower clock.
+            until = max(now, times[-1])
+            times = (_ALL_PAST, until, until) if off else (_ALL_PAST, until)
+        elif periods.off != off:
+            times = (*times, now)
+        else:
+            return
+        write_state(path, {"boundaries": times})
+
+
+def reset_time(periods: TracingPeriods) -> float | None:
+    """Return the end of a discarded history, if there was one."""
+    times = periods.boundaries
+    return times[1] if len(times) > 1 and times[0] == _ALL_PAST else None
+
+
 def key_path(workflow_id: str) -> Path:
     """Return the private key file for a normalized workflow UUID."""
     return home() / "keys" / workflow_id
@@ -105,7 +184,7 @@ def sessions(project: Path, workflow_id: str) -> list[tuple[Path, dict[str, Any]
 
 
 def write_state(path: Path, state: dict[str, Any]) -> None:
-    """Atomically replace session state; only its locked uploader writes it."""
+    """Atomically replace private state while the caller holds its lock."""
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     fd, temporary = tempfile.mkstemp(dir=path.parent, prefix=".state-")
     try:
