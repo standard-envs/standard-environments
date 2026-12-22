@@ -33,7 +33,12 @@ def _init_repo(repo: Path, files: dict[str, str]) -> str:
 
 
 def _write_recording_uv(
-    bin_dir: Path, log: Path, *, read_path: str | None = None, fail_on: str = ""
+    bin_dir: Path,
+    log: Path,
+    *,
+    read_path: str | None = None,
+    read_core_path: str | None = None,
+    fail_on: str = "",
 ) -> None:
     """Install a stub uv binary recording argv, cwd, and core/git env vars."""
     bin_dir.mkdir(parents=True, exist_ok=True)
@@ -41,6 +46,13 @@ def _write_recording_uv(
     read_expr = (
         f"Path({read_path!r}).read_text() if Path({read_path!r}).exists() else None"
         if read_path
+        else "None"
+    )
+    read_core_expr = (
+        f"(Path(os.environ['SE_CORE_DIR']) / {read_core_path!r}).read_text() "
+        f"if os.environ.get('SE_CORE_DIR') and "
+        f"(Path(os.environ['SE_CORE_DIR']) / {read_core_path!r}).exists() else None"
+        if read_core_path
         else "None"
     )
     uv_path.write_text(
@@ -53,8 +65,10 @@ def _write_recording_uv(
         "        'cwd': os.getcwd(),\n"
         "        'mypypath': os.environ.get('MYPYPATH'),\n"
         "        'se_core_dir': os.environ.get('SE_CORE_DIR'),\n"
+        "        'uv_project_env': os.environ.get('UV_PROJECT_ENVIRONMENT'),\n"
         "        'git_dir': os.environ.get('GIT_DIR'),\n"
         f"        'content': {read_expr},\n"
+        f"        'core_content': {read_core_expr},\n"
         "    }) + '\\n')\n"
         f"if {fail_on!r} and {fail_on!r} in sys.argv[1:]:\n"
         "    raise SystemExit(1)\n",
@@ -175,7 +189,13 @@ def test_public_side_skips_when_hosted_absent_or_unrelated_and_runs_when_coupled
     """Public side skips cleanly when .hosted is absent or only unrelated paths
     changed, and runs the full private suite when a hosted-coupled path changed."""
     core = tmp_path / "core"
-    _init_repo(core, {"packages/ge-core/pyproject.toml": "[project]\nname='ge-core'\n"})
+    core_sha = _init_repo(
+        core,
+        {
+            ".gitignore": ".hosted/\n",
+            "packages/ge-core/pyproject.toml": "[project]\nname='ge-core'\n",
+        },
+    )
     hosted = core / ".hosted"
     paths_coupled = tmp_path / "coupled.json"
     paths_coupled.write_text(
@@ -183,7 +203,7 @@ def test_public_side_skips_when_hosted_absent_or_unrelated_and_runs_when_coupled
             {
                 "version": 2,
                 "groups": [
-                    {"sha": "a" * 40, "paths": ["services/api/src/ge_api/serve.py"]}
+                    {"sha": core_sha, "paths": ["services/api/src/ge_api/serve.py"]}
                 ],
             }
         ),
@@ -194,7 +214,7 @@ def test_public_side_skips_when_hosted_absent_or_unrelated_and_runs_when_coupled
         json.dumps(
             {
                 "version": 2,
-                "groups": [{"sha": "a" * 40, "paths": ["okf/README.md", "cli/x.py"]}],
+                "groups": [{"sha": core_sha, "paths": ["okf/README.md", "cli/x.py"]}],
             }
         ),
         encoding="utf-8",
@@ -302,21 +322,35 @@ def test_public_pre_push_hook_preserves_manifest_after_run_gate_unlinks_it(
         encoding="utf-8",
     )
     (scripts_dir / "run_touched_tests.py").write_text(
-        "import json, sys\n"
+        "import contextlib, json, os, sys\n"
         "from pathlib import Path\n"
-        "args = sys.argv[1:]\n"
-        "if args[0] == '--collect':\n"
-        "    Path(args[3]).write_text(json.dumps({'version': 2, 'groups': [\n"
-        f"        {{'sha': {core_sha!r}, 'paths': ['services/api/src/ge_api/main.py']}}"
-        "\n"
-        "    ]}), encoding='utf-8')\n"
-        "    raise SystemExit(0)\n"
-        "if args[0] == '--has-paths':\n"
-        "    raise SystemExit(0)\n"
-        "if args[0] == '--run-gate':\n"
-        "    Path(args[1]).unlink(missing_ok=True)\n"
-        "    raise SystemExit(0)\n"
-        "raise SystemExit(2)\n",
+        "@contextlib.contextmanager\n"
+        "def _working_directory(path):\n"
+        "    prev = Path.cwd()\n"
+        "    os.chdir(path)\n"
+        "    try:\n"
+        "        yield\n"
+        "    finally:\n"
+        "        os.chdir(prev)\n"
+        "@contextlib.contextmanager\n"
+        "def _pushed_tree(_sha):\n"
+        "    yield Path.cwd()\n"
+        "def bound_environment(tree):\n"
+        "    return {'UV_PROJECT_ENVIRONMENT': str(tree.resolve() / '.venv')}\n"
+        "if __name__ == '__main__':\n"
+        "    args = sys.argv[1:]\n"
+        "    if args[0] == '--collect':\n"
+        "        Path(args[3]).write_text(json.dumps({'version': 2, 'groups': [\n"
+        f"            {{'sha': {core_sha!r},\n"
+        "             'paths': ['services/api/src/ge_api/main.py']}]\n"
+        "        }), encoding='utf-8')\n"
+        "        raise SystemExit(0)\n"
+        "    if args[0] == '--has-paths':\n"
+        "        raise SystemExit(0)\n"
+        "    if args[0] == '--run-gate':\n"
+        "        Path(args[1]).unlink(missing_ok=True)\n"
+        "        raise SystemExit(0)\n"
+        "    raise SystemExit(2)\n",
         encoding="utf-8",
     )
 
@@ -347,7 +381,9 @@ def test_public_side_treats_hosted_image_plugins_as_hosted_coupled(
 ) -> None:
     """Changing scripts/hosted_image_plugins.py alone triggers the private suite."""
     core = tmp_path / "core"
-    _init_repo(core, {"scripts/hosted_image_plugins.py": "x = 1\n"})
+    core_sha = _init_repo(
+        core, {".gitignore": ".hosted/\n", "scripts/hosted_image_plugins.py": "x = 1\n"}
+    )
     hosted = core / ".hosted"
     _init_repo(hosted, {"pyproject.toml": "[project]\nname='hosted'\n"})
 
@@ -357,7 +393,7 @@ def test_public_side_treats_hosted_image_plugins_as_hosted_coupled(
             {
                 "version": 2,
                 "groups": [
-                    {"sha": "a" * 40, "paths": ["scripts/hosted_image_plugins.py"]}
+                    {"sha": core_sha, "paths": ["scripts/hosted_image_plugins.py"]}
                 ],
             }
         ),
@@ -392,3 +428,72 @@ def test_public_side_treats_hosted_image_plugins_as_hosted_coupled(
         ["run", "--project", str(core.resolve()), "--frozen", "mypy"],
         ["run", "--project", str(core.resolve()), "--frozen", "pytest"],
     ]
+
+
+def test_public_side_checks_pushed_commit_snapshot_not_dirty_working_tree(
+    tmp_path: Path,
+) -> None:
+    """Public side tests each manifest group's pushed commit, not a dirty/moved tree."""
+    core = tmp_path / "core"
+    pushed_sha = _init_repo(
+        core,
+        {
+            ".gitignore": ".hosted/\n",
+            "services/api/src/ge_api/main.py": "VERSION = 'pushed-v1'\n",
+        },
+    )
+    # Advance HEAD and leave dirty edits so working tree differs from pushed_sha.
+    (core / "services/api/src/ge_api/main.py").write_text(
+        "VERSION = 'newer-commit-v2'\n", encoding="utf-8"
+    )
+    _git(core, "add", "services/api/src/ge_api/main.py")
+    _git(core, "commit", "-m", "newer")
+    (core / "services/api/src/ge_api/main.py").write_text(
+        "VERSION = 'uncommitted-v3'\n", encoding="utf-8"
+    )
+
+    hosted = core / ".hosted"
+    _init_repo(hosted, {"pyproject.toml": "[project]\nname='hosted'\n"})
+
+    paths_file = tmp_path / "paths.json"
+    paths_file.write_text(
+        json.dumps(
+            {
+                "version": 2,
+                "groups": [
+                    {"sha": pushed_sha, "paths": ["services/api/src/ge_api/main.py"]}
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    bin_dir = tmp_path / "bin"
+    log = tmp_path / "uv.jsonl"
+    _write_recording_uv(bin_dir, log, read_core_path="services/api/src/ge_api/main.py")
+
+    res = subprocess.run(
+        [
+            sys.executable,
+            str(RUNNER),
+            "--side",
+            "public",
+            "--paths-file",
+            str(paths_file),
+        ],
+        cwd=core,
+        text=True,
+        capture_output=True,
+        env=_runner_env(
+            bin_dir, {"SE_CORE_DIR": str(core), "SE_HOSTED_DIR": str(hosted)}
+        ),
+        check=False,
+    )
+    assert res.returncode == 0, res.stderr
+    calls = [json.loads(line) for line in log.read_text().splitlines()]
+    assert len(calls) == 3
+    assert all(c["se_core_dir"] != str(core.resolve()) for c in calls)
+    assert all(c["core_content"] == "VERSION = 'pushed-v1'\n" for c in calls)
+    assert calls[0]["uv_project_env"] is None
+    assert calls[1]["uv_project_env"] == str(Path(calls[1]["se_core_dir"]) / ".venv")
+    assert calls[2]["uv_project_env"] == str(Path(calls[2]["se_core_dir"]) / ".venv")
+    assert not Path(calls[0]["se_core_dir"]).exists()

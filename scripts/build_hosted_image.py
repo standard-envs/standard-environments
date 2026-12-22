@@ -1399,6 +1399,7 @@ def main(argv: list[str] | None = None) -> int:
         else source_commit[:12]
     )
     commit_tag = f"{repository}:{args.image_version or default_version}"
+    public_commit_tag = f"{repository}:{args.image_version or source_commit[:12]}"
     uses_commit_tag = bool(
         args.image_version or image.apt_packages or image.base or paired is not None
     )
@@ -1463,7 +1464,7 @@ def main(argv: list[str] | None = None) -> int:
             )
             return 0
         if (image.apt_packages or image.base) and push:
-            if base_release := base_tag(image, commit_tag):
+            if base_release := base_tag(image, public_commit_tag):
                 if base_ref is not None:
                     expected_base = f"{base_release.rsplit(':', 1)[0]}@sha256:"
                     if not base_ref.startswith(expected_base) or not re.fullmatch(
@@ -1490,6 +1491,8 @@ def main(argv: list[str] | None = None) -> int:
                 )
             if version:
                 tag = f"{repository}:{version}"
+        elif not push and base_ref is None and paired is not None and image.base:
+            base_ref = base_tag(image, public_commit_tag)
         if paired is not None and image.repository == "control-plane":
             if not staged:
                 _stage_image(image, context, source_commit, paired)

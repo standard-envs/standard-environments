@@ -415,8 +415,9 @@ def _stub_control_plane_build(
         if actual and actual[0].endswith("retry_network.sh"):
             actual = actual[2:]
         built_commands.append(actual)
-        meta = Path(actual[actual.index("--metadata-file") + 1])
-        meta.write_text(json.dumps({"containerimage.digest": digest}))
+        if "--metadata-file" in actual:
+            meta = Path(actual[actual.index("--metadata-file") + 1])
+            meta.write_text(json.dumps({"containerimage.digest": digest}))
         return 0
 
     monkeypatch.setattr(mod.subprocess, "call", fake_call)
@@ -915,3 +916,68 @@ def test_staged_alembic_head_leaves_staged_tree_unchanged(tmp_path: Path) -> Non
     assert head == "aaaa1111aaaa,bbbb2222bbbb"
     assert after_paths == before_paths
     assert after_digest == before_digest
+
+
+def test_paired_control_plane_default_runtime_tag_uses_public_sha_only(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Paired control-plane without --image-version/--base-ref uses runtime:<pub>."""
+    mod = _load()
+    hosted_dir = tmp_path / ".hosted"
+    priv_sha = _init_hosted_repo(hosted_dir, hosted_marker="v1")
+    pub_sha = _git(mod.REPO_ROOT, "rev-parse", "HEAD").strip()
+    expected_runtime_tag = f"r.example/p/ge/runtime:{pub_sha[:12]}"
+    runtime_digest = f"r.example/p/ge/runtime@sha256:{'a' * 64}"
+
+    seen_refs: list[str] = []
+
+    def fake_pushed_reference(tag: str) -> str | None:
+        seen_refs.append(tag)
+        if tag == expected_runtime_tag:
+            return runtime_digest
+        return None
+
+    push_cmds: list[list[str]] = []
+    _stub_control_plane_build(monkeypatch, mod, built_commands=push_cmds)
+    monkeypatch.setattr(mod, "pushed_reference", fake_pushed_reference)
+
+    rc = mod.main(
+        [
+            "control-plane",
+            "--registry",
+            "r.example/p/ge",
+            "--hosted-dir",
+            str(hosted_dir),
+            "--hosted-sha",
+            priv_sha,
+            "--json",
+        ]
+    )
+    assert rc == 0
+    assert seen_refs == [expected_runtime_tag]
+    assert f"BASE={runtime_digest}" in push_cmds[0]
+    row = json.loads(capsys.readouterr().out.splitlines()[-1])
+    assert row["private_commit"] == priv_sha
+
+    # --no-push without --image-version/--base-ref also uses runtime:<pub12>.
+    nopush_cmds: list[list[str]] = []
+    _stub_control_plane_build(monkeypatch, mod, built_commands=nopush_cmds)
+    rc_np = mod.main(
+        [
+            "control-plane",
+            "--registry",
+            "r.example/p/ge",
+            "--no-push",
+            "--hosted-dir",
+            str(hosted_dir),
+            "--hosted-sha",
+            priv_sha,
+        ]
+    )
+    assert rc_np == 0
+    assert f"BASE={expected_runtime_tag}" in nopush_cmds[0]
+    assert (
+        f"r.example/p/ge/control-plane:{pub_sha[:12]}-{priv_sha[:12]}" in nopush_cmds[0]
+    )

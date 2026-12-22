@@ -58,36 +58,49 @@ def is_hosted_coupled(path: str) -> bool:
     )
 
 
-def _read_paths_file(paths_file: Path) -> list[str]:
-    """Read changed public paths from run_touched_tests JSON v2 or plain lines."""
+def _read_path_groups(paths_file: Path) -> list[tuple[str | None, list[str]]]:
+    """Read (sha, paths) groups from run_touched_tests JSON v2 or plain lines."""
     raw = paths_file.read_text(encoding="utf-8").strip()
     if not raw:
         return []
     try:
         payload = json.loads(raw)
     except ValueError:
-        return [line.strip() for line in raw.splitlines() if line.strip()]
+        lines = [line.strip() for line in raw.splitlines() if line.strip()]
+        return [(None, lines)] if lines else []
     if isinstance(payload, dict) and isinstance(payload.get("groups"), list):
-        paths: list[str] = []
+        groups: list[tuple[str | None, list[str]]] = []
         for group in payload["groups"]:
-            if isinstance(group, dict) and isinstance(group.get("paths"), list):
-                paths.extend(p for p in group["paths"] if isinstance(p, str))
-        return paths
+            if not isinstance(group, dict) or not isinstance(group.get("paths"), list):
+                continue
+            sha = group.get("sha") if isinstance(group.get("sha"), str) else None
+            paths = [p for p in group["paths"] if isinstance(p, str)]
+            if paths:
+                groups.append((sha, paths))
+        return groups
     return []
 
 
-def _run_private_suite(check_dir: Path, hosted_dir: Path, core_dir: Path) -> int:
+def _run_private_suite(
+    check_dir: Path,
+    hosted_dir: Path,
+    core_dir: Path,
+    *,
+    core_uv_env: dict[str, str] | None = None,
+) -> int:
     """Run ruff, mypy, and pytest for the private checkout against *core_dir*."""
     env = _clean_git_env()
     env["SE_CORE_DIR"] = str(core_dir)
+    ruff_env = {k: v for k, v in env.items() if k != "UV_PROJECT_ENVIRONMENT"}
+    core_env = {**env, **(core_uv_env or {})}
     mypy_env = {
-        **env,
+        **core_env,
         "MYPYPATH": ":".join(str(core_dir / rel) for rel in _CORE_MYPY_ROOTS),
     }
     commands: tuple[tuple[list[str], dict[str, str]], ...] = (
-        (["uv", "run", "--project", str(hosted_dir), "ruff", "check", "."], env),
+        (["uv", "run", "--project", str(hosted_dir), "ruff", "check", "."], ruff_env),
         (["uv", "run", "--project", str(core_dir), "--frozen", "mypy"], mypy_env),
-        (["uv", "run", "--project", str(core_dir), "--frozen", "pytest"], env),
+        (["uv", "run", "--project", str(core_dir), "--frozen", "pytest"], core_env),
     )
     for cmd, cmd_env in commands:
         result = subprocess.run(cmd, cwd=check_dir, env=cmd_env, check=False)
@@ -150,18 +163,45 @@ def _run_private_side(hosted_dir: Path, core_dir: Path) -> int:
 
 
 def _run_public_side(hosted_dir: Path, core_dir: Path, paths_file: Path | None) -> int:
-    """Run the full private suite if .hosted exists and a coupled path changed."""
+    """Run the private suite for each pushed public group touching coupled paths."""
     if not (hosted_dir / ".git").exists():
         print("test_hosted_pair: .hosted/ not present; skipping hosted pair checks")
         return 0
-    paths = _read_paths_file(paths_file) if paths_file is not None else []
-    if not any(is_hosted_coupled(path) for path in paths):
+    groups = _read_path_groups(paths_file) if paths_file is not None else []
+    coupled = [
+        (sha, paths)
+        for sha, paths in groups
+        if any(is_hosted_coupled(path) for path in paths)
+    ]
+    if not coupled:
         print(
             "test_hosted_pair: no hosted-coupled public path changed; "
             "skipping hosted pair checks"
         )
         return 0
-    return _run_private_suite(hosted_dir, hosted_dir, core_dir)
+    scripts_dir = str(Path(__file__).resolve().parent)
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    for sha, _paths in coupled:
+        if sha is None:
+            status = _run_private_suite(hosted_dir, hosted_dir, core_dir)
+        else:
+            from run_touched_tests import (
+                _pushed_tree,
+                _working_directory,
+                bound_environment,
+            )
+
+            with _working_directory(core_dir), _pushed_tree(sha) as tree:
+                status = _run_private_suite(
+                    hosted_dir,
+                    hosted_dir,
+                    tree,
+                    core_uv_env=bound_environment(tree),
+                )
+        if status != 0:
+            return status
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:

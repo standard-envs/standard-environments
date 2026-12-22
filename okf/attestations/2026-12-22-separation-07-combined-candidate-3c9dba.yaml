@@ -89,3 +89,10 @@
   status: pass
   method: "Re-read updated lines 308-317 after agent1 review fix against .githooks/pre-push, scripts/test_hosted_pair.py and CLAUDE.md Git rule 17; 4 tests in test_hosted_pair_script.py pass; rest of runbook not re-read."
   details: "Added note that the .hosted handoff runs only from a checkout with .hosted/ so worktrees without .hosted/ skip the private suite."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "agent9/separation/07-combined-candidate"
+  at: "2026-12-22T21:01:28.276893Z"
+  kind: reread
+  status: pass
+  method: "Re-read updated lines 308-317 after Round 1 fix against .githooks/pre-push, scripts/test_hosted_pair.py and CLAUDE.md Git rule 17; 5 tests in test_hosted_pair_script.py pass; rest of runbook not re-read."
+  details: "Updated public handoff description to reflect running against each pushed commit group's snapshot via _pushed_tree(sha)."
