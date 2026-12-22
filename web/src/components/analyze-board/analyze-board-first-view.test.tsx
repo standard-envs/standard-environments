@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-import { assembleBoard } from "@/data/analyze-board";
+import { assembleBoard, boardFromParts } from "@/data/analyze-board";
 import { laterDigest, type BoardPart } from "@/data/board-parts";
 import { ZERO_WAIT_DEADLINE_MS } from "@/lib/zero-connection";
 import { ZeroReadProvider } from "@/lib/zero-reads";
@@ -286,7 +286,7 @@ it("draws new values that arrive before their board only once that board is in",
 });
 
 it("takes each measure's range from the first view as it counts it from the cells", () => {
-  const first = buildModel(assembleBoard(VIEW)), counted = buildModel(assembleBoard(WHOLE));
+  const [first, counted] = [VIEW, WHOLE].map((parts) => buildModel(boardFromParts(STATUS, parts, null)!.board));
   /** What the cards read of every measure's range. */
   const ranges = (m: typeof first) => Object.keys(first.d.first_view!.cell_range).map((key) => [key, m.floor(key), m.peak(key), m.flat(key)]);
   expect(ranges(first)).toEqual(ranges(counted));
