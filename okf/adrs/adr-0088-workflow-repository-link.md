@@ -1,6 +1,6 @@
 ---
 type: adr
-title: "ADR-0087: A workflow is linked to one repository and folder"
+title: "ADR-0088: A workflow is linked to one repository and folder"
 description: "A workflow names the connected repository and folder its refinement rounds work on; the link stores no commit, and each round reads the default branch's newest one once, when it starts."
 resource: "services/api/src/ge_api/services/workflow_repositories.py"
 tags:
@@ -24,7 +24,7 @@ links:
   - "https://linear.app/standard-environments/issue/STA-1241/implement-production-version"
 ---
 
-# ADR-0087: A workflow is linked to one repository and folder
+# ADR-0088: A workflow is linked to one repository and folder
 
 ## Status
 

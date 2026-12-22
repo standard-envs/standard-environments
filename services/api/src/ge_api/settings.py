@@ -227,7 +227,7 @@ class ApiSettings(BaseSettings):
     #: How often the deletion reconcile runs; People calls the sync stale after three.
     identity_sync_interval_seconds: int = Field(default=300, gt=0)
     #: The refinement service's address (ADR-0086); empty, a workflow shows no
-    #: refinement and the routes that link one to a repository answer 404 (ADR-0087).
+    #: refinement and the routes that link one to a repository answer 404 (ADR-0088).
     refinement_service_url: str = ""
     #: The billing export table (`project.dataset.table`) a month close totals the
     #: invoice from; empty refuses closes saying so.

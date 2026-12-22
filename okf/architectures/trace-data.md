@@ -255,7 +255,7 @@ Only the owner can rename or delete a folder, grant or revoke a share, upload
 a group or delete one.
 
 `GET /trace-folders/{id}` also carries `refinement` (STA-1419,
-[ADR-0087](../adrs/adr-0087-workflow-repository-link.md)). It is null while
+[ADR-0088](../adrs/adr-0088-workflow-repository-link.md)). It is null while
 `GE_API_REFINEMENT_SERVICE_URL` is empty. Otherwise its `repository` is null or the
 linked repository's name, the folder (empty for the whole repository), when it was
 linked and, for the owner only, `source_id`. The owner sets the link with

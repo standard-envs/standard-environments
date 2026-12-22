@@ -67,7 +67,7 @@ class TraceFolderShare(Base):
 
 
 class WorkflowRepository(Base):
-    """The connected repository and folder a workflow is linked to (ADR-0087)."""
+    """The connected repository and folder a workflow is linked to (ADR-0088)."""
 
     __tablename__ = "workflow_repositories"
     __table_args__ = (

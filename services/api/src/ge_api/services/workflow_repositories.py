@@ -1,4 +1,4 @@
-"""The repository and folder a workflow's refinement rounds work on (ADR-0087)."""
+"""The repository and folder a workflow's refinement rounds work on (ADR-0088)."""
 
 from __future__ import annotations
 

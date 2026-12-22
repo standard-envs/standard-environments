@@ -346,7 +346,7 @@ async def read_source_tree(
 ) -> RepoSourceTreeRead:
     """Its owner only; 409 when the App or its owner can no longer read it, or it has
     no commit."""
-    # Review, shown intended: no refinement setting here (ADR-0087, 5). It reads only
+    # Review, shown intended: no refinement setting here (ADR-0088, 5). It reads only
     # the caller's own connection, as the manifest read does.
     try:
         source = await load_own_repo_source(session, principal, source_id)
