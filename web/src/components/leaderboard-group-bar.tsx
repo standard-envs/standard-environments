@@ -251,6 +251,8 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   /** Whether the list still holds this group. */
   const isListed = (id: string | null | undefined) => !!listing?.groups.some((g) => g.group_id === id);
   // An earlier visit's list may name none only because it is old, so while it is re-read it does not decide.
+  // Review finding (the group a stale list names should wait too) shown invalid: until the re-read answers, the
+  // page would show the first group and then move, on every revisit where nothing changed.
   const listStands = readSummary && !summaryRead.isFetching;
   const held = opening?.owner === ownerScope && isListed(opening.id) ? opening : undefined;
   if (listing && !(held && (held.named || held.id === listedFirst))) {
@@ -264,12 +266,15 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   const effectiveGroupId = groupId ?? (listedFirst !== undefined ? listedFirst : first?.owner === ownerScope ? first.id : null);
   const groupSettings = groupsQuery.data;
   const selectedGroup = groupSettings?.groups.find(/** Find the selected saved group. */ (g) => g.group_id === groupId) ?? (groupId ? undefined : groupSettings?.groups[0]);
-  // The checked first-position row can name the board before the catalog names the evidence GET.
+  const drawnId = opening?.owner === ownerScope ? opening.id : undefined;
+  // The checked first-position row can name the board before the catalog names the evidence GET. One that ranks
+  // nothing waits for the catalog, which may open another group.
   const split = enabled && ownerKind === "custom" && needsFullPage && navigationRestored && navigation.hydrated
     && live.row?.pageId && "benchmarkId" in live.row && live.page?.group_id && live.page.group_id === live.row.groupId
     && (live.page.partition_id ?? "") === live.row.partitionId && live.page.revision && !live.page.building && !live.page.source_unavailable
     && !groupsQuery.isError && !selectedGroup?.unavailable && (groupSettings ? selectedGroup?.group_id === live.row.groupId
-      : effectiveGroupId === null || effectiveGroupId === live.row.groupId) ? live.page : undefined;
+      : effectiveGroupId === null ? live.page.items.length > 0 || drawnId === live.row.groupId : effectiveGroupId === live.row.groupId) ? live.page : undefined;
+  if (split?.group_id && effectiveGroupId === null && drawnId !== split.group_id) setOpening({ owner: ownerScope, id: split.group_id, named: false });
   const pageScope = groupScopes.page(ownerKey, effectiveGroupId ?? split?.group_id ?? null, partitionId);
   const pageRefused = useQueryScopeAccessRefused(pageScope);
   /** A page's key under the owner's prefix, which a save invalidates; a custom one is `leaderboardPageKey`'s. */
@@ -393,7 +398,7 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
     }} />}
     </>}
   </div>;
-  return { settings, query, metricsPage, groupsQuery, openedGroupId, retry: summaryRefused ? retryList : query.refetch, refreshList, summaryRefused, pageRefused, live, changedAt, selectedGroup, groupId, partitionId, effectiveGroupId, chooseComparison, revision, setRevision, offset, setOffset, navigationRestored };
+  return { settings, query, metricsPage, groupsQuery, groupNamed: navigation.groupId !== null, retry: summaryRefused ? retryList : query.refetch, refreshList, summaryRefused, pageRefused, live, changedAt, selectedGroup, groupId, partitionId, effectiveGroupId, chooseComparison, revision, setRevision, offset, setOffset, navigationRestored };
 }
 
 /** Partition choice, coverage and exclusion counts for the selected comparison. */

@@ -1970,6 +1970,8 @@ followed by the incomplete rows to the board, which keeps the first 20 it
 holds. Task QA gets the first ranked row or, if none is ranked, the first
 incomplete row. An explicit choice, including Clear, overrides both defaults.
 A saved run selects its row in Metrics and stays in the URL for SE Analyze.
+With no group in the address and none remembered, a first group whose page ranks nothing waits
+for the group list, which may open another (STA-1240).
 The board supplies the export. SE Analyze and
 [Task QA](task-qa.md) still need the attempts behind the selected rows.
 Opening from the split page lets the cold status read wait for the live
@@ -3087,10 +3089,11 @@ opens the first group. The board read's own check also covers the owner's judge 
 added to every group's check. This answer leaves it out: a pairing the viewer may not read refuses every
 group's board alike, and null for that reason would tell them a hidden group has results. In the page,
 `openOnResults` opens the group the visit's first answer names, or the first one when it names none, and keeps that group's
-id until the group leaves the list; then the list decides again. So the reader stays when another
+id until the group leaves the list; then the list decides again. A ranked first group that Metrics drew
+before the list answered is that group already. So the reader stays when another
 group gets results or is listed before theirs. A choice only covers the opened group: Back shows it
-again. An earlier visit's cached list that names none does not decide while it is
-re-read. A reader who deletes the group on screen goes to the first one left. The opened group is never
+again. An earlier visit's cached list opens the group it names at once; one that names none does not
+decide while it is re-read. A reader who deletes the group on screen goes to the first one left. The opened group is never
 written to the address, the history or the remembered choice. When it is the first group the page
 makes the reads it made before; otherwise it reads that group's page and board instead. The Leaderboard tab
 and Task QA's own start keep the first group: the leaderboard also lists rows with no complete round.

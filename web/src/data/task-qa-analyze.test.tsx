@@ -2,8 +2,9 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import * as leaderboard from "./custom-benchmark-leaderboard";
-import { rememberQaAnalyzeSelection, useQaAnalyzeSelection } from "./task-qa-analyze";
+import { deferQaAnalyzeSelection, rememberQaAnalyzeSelection, useQaAnalyzeSelection } from "./task-qa-analyze";
 import * as qa from "./task-qa-client";
+import { GROUPING_ROWS } from "@/lib/leaderboard-grouping";
 
 const SELECTION = { grouping: "standard" as const, group_id: "second", partition_id: "partition", revision: "r", candidate_ids: ["row:a"], analysis_ids: [] };
 const RESOLVE = "Open Analyze to resolve the selected rows for the active leaderboard group.";
@@ -62,4 +63,16 @@ it("refuses an opened group's rows once the viewer chose another group", async (
   const handoff = open();
   await waitFor(() => expect(handoff.current.error?.message).toBe(RESOLVE));
   expect(qa.qaRequest).not.toHaveBeenCalled();
+});
+
+it("keeps the mark of an opened group when it confirms rows Metrics left pending", async () => {
+  serve("first", "second");
+  const evidence = [{ trial_id: "trial" }];
+  vi.mocked(leaderboard.fetchBenchmarkLeaderboard).mockResolvedValue({ group_id: "second", partition_id: "partition", revision: "r", offset: 0,
+    items: [{ configuration_id: "a", evidence, evidence_count: 1 }], incomplete: [] } as never);
+  deferQaAnalyzeSelection("viewer", "benchmark", { ...SELECTION, candidate_ids: [GROUPING_ROWS.standard.rowId("a")], opened: true }, "standard");
+  const handoff = open();
+  await waitFor(() => expect(handoff.current.data).toBeDefined());
+  expect(handoff.current.error).toBeNull();
+  expect(vi.mocked(qa.qaRequest).mock.calls[0][2]).not.toHaveProperty("opened");
 });

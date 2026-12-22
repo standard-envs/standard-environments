@@ -567,11 +567,11 @@ with each handoff the grouping the viewer chose; it stays in the browser and is 
 private benchmark's chosen grouping moves and the handoff's rows no longer fit it, the handoff is
 refused ("Open Analyze to resolve…"). A Standard handoff Analyze saved as its fallback while Model
 groups had no usable group stands under Model groups.
-With no group chosen, a Standard handoff must be for the first saved group, except that Analyze may
-have opened another by itself (`opens_group_id`, 2026-12-22, STA-1240; which group that is, is in
-[Analyze board](analyze-board.md)). It then marks the handoff `opened`, in the browser only, and Task QA
-accepts that group while it is still saved and no group is chosen. A handoff from a group the viewer
-chose, then cleared, is refused unless that is the first saved group, as before.
+With no group chosen, Analyze opens one by itself (2026-12-22, STA-1240; which one is in
+[Analyze board](analyze-board.md)). It marks that Standard handoff `opened`, in the browser only, rows still
+waiting for evidence included. Task QA accepts the group while it is still saved and no group is chosen,
+wherever the list holds it. A handoff from a group the viewer chose, then cleared, is refused unless that is
+the first saved group, as before.
 Existing chats keep their frozen sources until Update from Analyze is chosen, and
 permission-only changes preserve server provenance and the original source revision,
 even if that group changes or disappears. Context updates resolve new canonical
@@ -600,7 +600,7 @@ the browser checks that another selection or a discard has not superseded it.
 A hidden Task QA panel waits until it is shown to start these reads. If the URL
 still names a run picked before Metrics switched to whole rows, the browser
 compares that original pick and sends the row. The preview request omits the
-grouping preference, URL pick, offset, page version and draft UUID.
+grouping preference, opening mark, URL pick, offset, page version and draft UUID.
 
 A used handoff leaves its rows in the URL (`compare`, or `model_lineup` under Models) for Analyze, so the browser records them
 with that field. The other grouping's rows the URL keeps are no request either, and New starts a plain conversation until

@@ -1,11 +1,13 @@
 import { DATASET_GROUPS, FIRST, groupsResponse, mount, synced } from "./benchmark-analyze.test-support";
-import { QueryClient } from "@tanstack/react-query";
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
 import { fetchAnalyzeBoardStatus } from "@/data/analyze-board";
 import { fetchCustomBenchmarkJson } from "@/data/custom-benchmarks-client";
-import { getSnapshot } from "@/lib/identity-store";
+import { useQaAnalyzeSelection } from "@/data/task-qa-analyze";
+import * as qa from "@/data/task-qa-client";
+import { getSnapshot, PRESETS, setIdentity } from "@/lib/identity-store";
 import { pageReplica, pageRow } from "@/lib/zero-leaderboard-page.test-support";
 import groupPage from "@/data/__fixtures__/code-review-leaderboard-group-page.json";
 
@@ -143,6 +145,20 @@ it("lets a list still fresh from the last visit decide, so a later one moves no 
   await act(async () => { await client.invalidateQueries(); });
   expect(listReads().length).toBeGreaterThan(1);
   expect(await selector()).toHaveValue(EMPTY.group_id);
+});
+
+it.each([["it", OWN], ["the first group", EMPTY]] as const)("opens a new visit on the group a stale list names, whether the re-read names %s", async (_case, next) => {
+  serve(OWN.group_id);
+  visit();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 0 } } });
+  const last = mount("custom", client);
+  await waitFor(() => expect(boardGroups()).toEqual([OWN.group_id]));
+  last.unmount();
+  serve(next.group_id);
+  mount("custom", client);
+  await waitFor(() => expect(listReads()).toHaveLength(2));
+  await waitFor(async () => expect(await selector()).toHaveValue(OWN.group_id));
+  expect(new Set([...openedGroups(), ...boardGroups()])).toEqual(new Set([OWN.group_id]));
 });
 
 it("opens the next group named once the opened one is gone from the list", async () => {
@@ -285,20 +301,88 @@ it.each(KINDS)("asks Zero for nothing new when a %s benchmark's first group has 
 /** The rows Analyze last saved for Task QA. */
 const saved = () => JSON.parse(localStorage.getItem(`ge.task-qa-analyze:${getSnapshot().userId}:${FIRST}`) ?? "null");
 
-it("leaves the handoff of a first group with results as it was", async () => {
-  serve(EMPTY.group_id);
+it.each([["first", EMPTY], ["second", OWN]] as const)("marks the Task QA handoff of the %s group when no one chose it, and no other", async (_case, group) => {
+  serve(group.group_id);
   visit();
   mount("custom");
-  await waitFor(() => expect(saved()).toMatchObject({ group_id: EMPTY.group_id }));
-  expect(saved()).not.toHaveProperty("opened");
-});
-
-it("marks the Task QA handoff of a group no one chose, and no other", async () => {
-  serve(OWN.group_id);
-  visit();
-  mount("custom");
-  await waitFor(() => expect(saved()).toMatchObject({ group_id: OWN.group_id, partition_id: groupPage.partition_id, opened: true }));
+  await waitFor(() => expect(saved()).toMatchObject({ group_id: group.group_id, partition_id: groupPage.partition_id, opened: true }));
   await userEvent.setup().selectOptions(await selector(), THIRD.group_id);
   await waitFor(() => expect(saved()).toMatchObject({ group_id: THIRD.group_id }));
   expect(saved()).not.toHaveProperty("opened");
+});
+
+it.each([["first", EMPTY], ["second", OWN]] as const)("hands Task QA the rows of the %s group it opened after another is listed before it", async (_case, group) => {
+  vi.spyOn(qa, "qaRequest").mockResolvedValue({ group_ids: ["run"] } as never);
+  serve(group.group_id);
+  visit();
+  const analyze = mount("custom");
+  await waitFor(() => expect(saved()).toMatchObject({ group_id: group.group_id }));
+  analyze.unmount();
+  serve(group.group_id, [THIRD, EMPTY, OWN]);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const { result } = renderHook(() => useQaAnalyzeSelection(getSnapshot().userId!, FIRST), {
+    wrapper: ({ children }) => <QueryClientProvider client={client}>{children}</QueryClientProvider> });
+  await waitFor(() => expect(result.current.isPending).toBe(false));
+  expect(result.current.error).toBeNull();
+  expect(result.current.data).toEqual({ group_ids: ["run"] });
+});
+
+/** Zero's rows with their grades stored apart, as a large page's are; the *empty* groups rank none. */
+const apartRows = (...empty: string[]) => (args: Parameters<typeof pageRow>[0]) => {
+  const group_id = args.groupId ?? EMPTY.group_id;
+  const row = pageRow({ ...args, groupId: group_id }, { calculation: 1 + empty.length });
+  /** Replace a row's grades with their count. */
+  const apart = ({ evidence, ...item }: { evidence: unknown[] }) => ({ ...item, evidence_count: evidence.length, evidence_part: "part" });
+  return { ...row, page: { ...row.page, group_id, evidence_board_id: FIRST, items: empty.includes(group_id) ? [] : row.page.items.map(apart), incomplete: row.page.incomplete.map(apart) } };
+};
+
+/** Hold the list and every graded page while Zero shows its rows; the *empty* groups rank none. */
+function serveEarly(...empty: string[]) {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
+  const list = Promise.withResolvers<unknown>();
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path) =>
+    /\/leaderboard\/groups\/summary$/.test(path) ? list.promise : /\/leaderboard\?/.test(path) ? new Promise(() => {}) : groupsResponse(path));
+  const replica = pageReplica(apartRows(...empty));
+  synced.zero = replica;
+  visit();
+  /** Answer the list with these groups, naming the one to open. */
+  return { replica, answer: (opens: string | null, groups = GROUPS) => act(async () => list.resolve({ ...DATASET_GROUPS, groups, opens_group_id: opens })) };
+}
+
+/** The rows Metrics holds for Task QA until their grades arrive. */
+const held = () => JSON.parse(localStorage.getItem(`ge.task-qa-analyze:${getSnapshot().userId}:${FIRST}:pending`) ?? "null");
+
+it.each([["another", OWN.group_id, OWN], ["none", null, EMPTY]] as const)("draws no empty first group until the list answers, here naming %s", async (_case, opens, group) => {
+  const { replica, answer } = serveEarly(EMPTY.group_id);
+  mount("custom");
+  await waitFor(() => expect(listReads()).toHaveLength(1));
+  expect(replica.requests).toEqual([{ benchmarkId: FIRST, groupId: null, partitionId: null }]);
+  expect(boardGroups()).toEqual([]);
+  expect(held()).toBeNull();
+  await answer(opens);
+  await waitFor(() => expect(boardGroups()).toEqual([group.group_id]));
+  expect(held()).toMatchObject({ group_id: group.group_id, opened: true });
+});
+
+it("stays on the first group it drew before the list, though the list has another before it", async () => {
+  const { answer } = serveEarly();
+  mount("custom");
+  await waitFor(() => expect(boardGroups()).toEqual([EMPTY.group_id]));
+  await answer(THIRD.group_id, [THIRD, EMPTY, OWN]);
+  expect(await selector()).toHaveValue(EMPTY.group_id);
+  expect(new Set(boardGroups())).toEqual(new Set([EMPTY.group_id]));
+});
+
+it("keeps the group it drew early when its page empties, but draws none for the next viewer", async () => {
+  const { replica, answer } = serveEarly();
+  mount("custom");
+  await waitFor(() => expect(held()).toMatchObject({ group_id: EMPTY.group_id }));
+  await act(async () => replica.publish(apartRows(EMPTY.group_id)));
+  await waitFor(() => expect(boardGroups()).toHaveLength(2));
+  await act(async () => setIdentity(PRESETS.admin));
+  await waitFor(() => expect(replica.requests).toHaveLength(2));
+  await act(async () => {});
+  expect(held()).toBeNull();
+  await answer(OWN.group_id);
+  await waitFor(() => expect(boardGroups().at(-1)).toBe(OWN.group_id));
 });

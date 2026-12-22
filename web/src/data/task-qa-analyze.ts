@@ -198,8 +198,8 @@ export function useQaAnalyzeSelection(userId: string, benchmarkId?: string, open
   const unavailable = changed || mismatch || regrouped || (draft && !resolvingDefault && !trials);
   useEffect(/** Finish the reserved handoff if Analyze unmounted before its checked page arrived. */ () => {
     if (!enabled || !benchmarkId || !selection || !saved || !trials || unavailable || resolutionError) return;
-    const {grouping, group_id, partition_id, revision, candidate_ids, analysis_ids, urlRows, metricsPage, metricsOffset} = selection;
-    void rememberQaAnalyzeSelection(userId, benchmarkId, {grouping, group_id, partition_id, revision, candidate_ids, analysis_ids, urlRows, metricsPage, metricsOffset, metricsRead},
+    const {grouping, group_id, partition_id, revision, candidate_ids, analysis_ids, urlRows, opened, metricsPage, metricsOffset} = selection;
+    void rememberQaAnalyzeSelection(userId, benchmarkId, {grouping, group_id, partition_id, revision, candidate_ids, analysis_ids, urlRows, opened, metricsPage, metricsOffset, metricsRead},
       trials, selection.preference, saved);
   }, [enabled, benchmarkId, selection, saved, trials, unavailable, resolutionError, userId, metricsRead]);
   const query = useQuery({
