@@ -6,7 +6,7 @@ import asyncio
 import contextlib
 import hashlib
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import IO, Any, cast
@@ -229,6 +229,7 @@ async def _stream_session_atif(
     run: Any,
     session: Any,
     folder: str,
+    held: Callable[[], Awaitable[None]],
 ) -> _SavedSession | str:
     """Stream one session's live batches into `atif/`; return saved info or error."""
     if session.last_batch < 1:
@@ -274,6 +275,9 @@ async def _stream_session_atif(
             + "}"
         )
         await asyncio.to_thread(_emit, writer, digest, footer)
+        # Losing the lock here drops this file and keeps a newer save's. It can still
+        # go while the close below uploads; the retry then repairs the file.
+        await held()
         await asyncio.to_thread(_close_writer, writer, False)
         writer = None
     except (NamedObjectMissing, ValidationError, ValueError) as exc:
@@ -482,9 +486,11 @@ async def _requeue(db: AsyncSession, subject: str) -> None:
 
 
 @contextlib.asynccontextmanager
-async def _run_lock(db: AsyncSession, subject: str) -> AsyncIterator[None]:
-    """Hold this run's save lock on an autocommit connection of its own, so workers
-    that overlap save it in turn; `RunBusy` when another one holds it."""
+async def _run_lock(
+    db: AsyncSession, subject: str
+) -> AsyncIterator[Callable[[], Awaitable[None]]]:
+    """Hold this run's save lock on an autocommit connection of its own and yield its
+    check, so workers save a run in turn; `RunBusy` when another one holds it."""
     key = {"k": f"ge:workflow-run-save:{UUID(json.loads(subject)[2])}"}
     engine = cast(AsyncEngine, db.bind).execution_options(isolation_level="AUTOCOMMIT")
     async with engine.connect() as connection:
@@ -492,8 +498,13 @@ async def _run_lock(db: AsyncSession, subject: str) -> AsyncIterator[None]:
             sa.text("SELECT pg_try_advisory_lock(hashtextextended(:k, 0))"), key
         ):
             raise RunBusy("another worker is saving this workflow run")
+
+        async def held() -> None:
+            """Raise once the connection is gone, as Postgres frees its lock with it."""
+            await connection.execute(sa.text("SELECT 1"))
+
         try:
-            yield
+            yield held
         finally:
             try:
                 await connection.execute(
@@ -511,11 +522,16 @@ async def settle_run_save(
     db: AsyncSession, subject: str, store: WorkflowSaveStore
 ) -> None:
     """Save an ended run, or sweep a deleted one, while no other worker does."""
-    async with _run_lock(db, subject):
-        await _save_run(db, subject, store)
+    async with _run_lock(db, subject) as held:
+        await _save_run(db, subject, store, held)
 
 
-async def _save_run(db: AsyncSession, subject: str, store: WorkflowSaveStore) -> None:
+async def _save_run(
+    db: AsyncSession,
+    subject: str,
+    store: WorkflowSaveStore,
+    held: Callable[[], Awaitable[None]],
+) -> None:
     """Stream an ended run's live batches into `atif/` and write `run.json` last."""
     owner, workflow, run = json.loads(subject)
     workflow_id, run_id = UUID(workflow), UUID(run)
@@ -555,7 +571,7 @@ async def _save_run(db: AsyncSession, subject: str, store: WorkflowSaveStore) ->
             )
             continue
         outcome = await _stream_session_atif(
-            store, owner, workflow_id, seen.run, one, folder
+            store, owner, workflow_id, seen.run, one, folder, held
         )
         if isinstance(outcome, _SavedSession):
             saved.append(outcome)
@@ -577,6 +593,7 @@ async def _save_run(db: AsyncSession, subject: str, store: WorkflowSaveStore) ->
 
     summary = _summary(seen, workflow_id, saved, reasons)
     if summary is not None:
+        await held()
         wrote = await store.write_versioned(done, summary, version)
         if not wrote:
             await _requeue(db, subject)

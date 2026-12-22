@@ -756,10 +756,12 @@ before its first read until it ends, on errors and in that sweep too. The lock s
 autocommit connection, so no transaction stays open. A worker that finds it taken raises
 `RunBusy` without waiting: the ask stays for the usual backoff, and the drain goes on to its
 other asks, deletions included. If the lock's connection drops mid-save, Postgres frees the lock
-and another worker can save the run and delete the shared ask while the first still writes. The
-first worker's unlock then fails, so it queues a fresh ask before raising, and that save checks
-each file against its recorded `sha256` and writes again any that differs. Until then a file can
-differ from `run.json`.
+and another worker can save the run and delete the shared ask while the first still streams. So
+the first asks that connection for an answer before it closes a finished ATIF file and before it
+writes `run.json`; with none it raises, and its unfinished file is dropped. Its unlock fails
+too, so it queues a fresh ask, and that save checks each file against its recorded `sha256` and
+writes again any that differs. A drop during the close itself can still leave an ATIF file that
+differs from `run.json` until then.
 
 **Deletion (STA-1207).** Deleting a trace folder directly or through a hard delete of
 its owner's `users` row cascades the runs and sessions. A user delete blocked by

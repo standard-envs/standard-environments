@@ -103,3 +103,10 @@
   status: pass
   method: "Read run-submission.md:3455-3466 and 3674-3685 and docs-authoring.md:212-222 against _summary and _save_run in run_save.py and the guide paragraph tasks-agent-traces-runs-p in tasks.json. The rest of each note was not read."
   details: "A run with no recorded steps gets no ATIF file and no run.json."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1144-save-run-atif"
+  at: "2026-12-22T21:18:23.804743Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:751-769 against _stream_session_atif, _run_lock, settle_run_save and _save_run in run_save.py. The rest was not read again."
+  details: "A save checks its lock's connection before it closes an ATIF file and before run.json."

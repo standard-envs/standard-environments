@@ -110,12 +110,17 @@ class LockEngine:
         self.log.append("lock" if self.free else "busy")
         return self.free
 
-    async def execute(self, statement: Any, params: dict[str, str]) -> None:
-        """Release the lock, or fail as a dropped connection does."""
-        assert "pg_advisory_unlock(hashtextextended(:k, 0))" in str(statement)
-        self.keys.append(params["k"])
+    async def execute(
+        self, statement: Any, params: dict[str, str] | None = None
+    ) -> None:
+        """Answer or release the lock, or fail as a dropped connection does."""
         if self.lost is not None:
             raise self.lost
+        if params is None:
+            assert str(statement) == "SELECT 1"
+            return
+        assert "pg_advisory_unlock(hashtextextended(:k, 0))" in str(statement)
+        self.keys.append(params["k"])
         self.log.append("unlock")
 
 
@@ -935,3 +940,48 @@ async def test_a_save_that_lost_its_lock_asks_for_another(
 
     asked = [(one.kind, json.loads(one.subject)) for one in world.db.work]
     assert asked == [("workflow", [OWNER, str(WORKFLOW), str(RUN)])]
+
+
+async def test_a_save_that_lost_its_lock_leaves_the_newer_files_alone(
+    world: World, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The lock goes after the last batch is read and another worker saves a late
+    batch. The first one drops its own older file instead of replacing the new one."""
+    row = await world.session("s1", [_step(1, source="user")])
+    other = World(tmp_path)
+    other.db.sessions = world.db.sessions
+    names = [f"{PREFIX}atif/claude-code/s1.json", f"{PREFIX}run.json"]
+    newer: list[bytes] = []
+    real_read = LocalNamedObjectStore.read_prefix
+
+    async def read_then_lose(self: Any, name: str, max_bytes: int) -> bytes:
+        """Let the other worker save once the first has read its last batch."""
+        raw = await real_read(self, name, max_bytes)
+        if world.db.bind.lost is None:
+            world.db.bind.lost = ConnectionResetError()
+            await world.batch(row, [_step(2, "call-2")])
+            await other.save()
+            newer.extend([await world.store.read(one) for one in names])
+        return raw
+
+    monkeypatch.setattr(LocalNamedObjectStore, "read_prefix", read_then_lose)
+    with pytest.raises(ConnectionResetError):
+        await world.save()
+
+    assert (await world.summary())["session_batches"] == {str(row.session_id): 2}
+    assert [await world.store.read(one) for one in names] == newer
+    assert sorted(await world.names(f"{PREFIX}atif/")) == names[:1]
+    assert len(world.db.work) == 1
+
+
+async def test_a_save_that_lost_its_lock_writes_no_run_json(world: World) -> None:
+    """The lock goes once the ATIF files are written, before `run.json` names them."""
+    await world.session("s1", [_step(1, source="user")])
+    lost = ConnectionResetError()
+    world.db.on_read[2] = lambda: setattr(world.db.bind, "lost", lost)
+
+    with pytest.raises(ConnectionResetError):
+        await world.save()
+
+    assert not await world.store.exists(f"{PREFIX}run.json")
+    assert len(world.db.work) == 1
