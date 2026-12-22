@@ -238,6 +238,11 @@ async def test_the_start_pass_queues_each_misclassed_family_once():
 
 def _scripted(*scripts: str) -> dict[str, Any]:
     """The stored trace of a Codex run whose steps each ran one of *scripts*."""
+    return _called(*(("exec", {"input": script}) for script in scripts))
+
+
+def _called(*calls: tuple[str, dict[str, Any]]) -> dict[str, Any]:
+    """The stored trace of a Codex run whose steps each made one of *calls*."""
     return compact_trajectory(
         {
             "schema_version": "ATIF-v1.6",
@@ -249,15 +254,21 @@ def _scripted(*scripts: str) -> dict[str, Any]:
                     "tool_calls": [
                         {
                             "tool_call_id": f"c{i}",
-                            "function_name": "exec",
-                            "arguments": {"input": script},
+                            "function_name": name,
+                            "arguments": arguments,
                         }
                     ],
                 }
-                for i, script in enumerate(scripts, 1)
+                for i, (name, arguments) in enumerate(calls, 1)
             ],
         }
     )
+
+
+def _row(n: int, trace: dict[str, Any], averaged: bool = True) -> tuple[Any, ...]:
+    """Trial *n* of job *n* as the correction reads it, *averaged* when an outcome of
+    its run is scored."""
+    return UUID(int=n), "codex", trace, UUID(int=n), averaged
 
 
 class _CountSession:
@@ -284,8 +295,8 @@ class _CountSession:
         self.log.append(("traces", None))
         bound = [
             value
-            for value in statement.compile().params.values()
-            if isinstance(value, list)
+            for name, value in statement.compile().params.items()
+            if isinstance(value, list) and not name.startswith("agent_name")
         ]
         asked = {*zip(*bound, strict=True)} if bound else self.stored.keys()
 
@@ -307,9 +318,10 @@ async def _corrected(
     def noted(step: str):
         """A stand-in noting the families *step* was given."""
 
-        async def call(_session: Any, given: Any) -> None:
-            """Note them."""
-            session.log.append((step, sorted(given)))
+        async def call(_session: Any, given: Any, jobs: Any = None) -> None:
+            """Note them, and the jobs whose boards alone are to be marked."""
+            noted = sorted(given)
+            session.log.append((step, noted if jobs is None else (noted, {*jobs})))
 
         return call
 
@@ -334,23 +346,25 @@ async def test_the_start_pass_counts_stored_script_calls_and_marks_their_boards(
     monkeypatch: pytest.MonkeyPatch,
 ):
     """The calls each stored script writes are counted again, one naming no tool as its
-    own call, and the boards are marked in the commit that stores the counts."""
+    own call, and the boards averaging them are marked in the commit storing them."""
     mail = "await tools.mcp__mail__send({to:1});"
     both = _scripted(mail + mail, 'await tools.exec_command({cmd:"ls"});')
     stored = {
-        ("org", "a"): [(UUID(int=1), "codex", both)],
-        ("org", "b"): [(UUID(int=2), "codex", _scripted("text(1 + 1);"))],
+        ("org", "a"): [_row(1, both)],
+        ("org", "b"): [_row(2, _scripted("text(1 + 1);"))],
     }
     written, log = await _corrected(monkeypatch, stored)
     [rows] = [value for step, value in log if step == "write"]
     assert {(r["trial_id"].int, r["metric_key"]): r["value"] for r in rows} == {
         (1, "tool_calls"): 3.0,
         (1, "mcp_calls"): 2.0,
+        (1, "mcp_servers_used"): 1.0,
         (2, "tool_calls"): 1.0,
         (2, "mcp_calls"): 0.0,
+        (2, "mcp_servers_used"): 0.0,
     }
     assert all(r["complete"] for r in rows)
-    assert written == 4
+    assert written == 6
     # Read under the lock a projection takes, and marked before the commit.
     assert [step for step, _ in log] == [
         "families",
@@ -360,7 +374,65 @@ async def test_the_start_pass_counts_stored_script_calls_and_marks_their_boards(
         "mark",
         "commit",
     ]
-    assert dict(log)["lock"] == dict(log)["mark"] == [*stored]
+    assert dict(log)["lock"] == [*stored]
+    assert dict(log)["mark"] == ([*stored], {UUID(int=1), UUID(int=2)})
+
+
+async def test_a_read_trace_showing_no_mcp_call_is_stored_as_zero(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """A trace of no call, or of the harness's own tools, gets both MCP measures as 0;
+    one calling a tool no row names stays unknown and is not written or marked."""
+    stored = {
+        ("org", "a"): [
+            _row(1, _called()),
+            _row(2, _called(("exec_command", {"cmd": "ls"}))),
+            _row(3, _called(("clock__curr_time", {}))),
+        ]
+    }
+    written, log = await _corrected(monkeypatch, stored)
+    [rows] = [value for step, value in log if step == "write"]
+    assert {(r["trial_id"].int, r["metric_key"]): r["value"] for r in rows} == {
+        (1, "tool_calls"): 0.0,
+        (1, "mcp_calls"): 0.0,
+        (1, "mcp_servers_used"): 0.0,
+        (2, "tool_calls"): 1.0,
+        (2, "mcp_calls"): 0.0,
+        (2, "mcp_servers_used"): 0.0,
+    }
+    assert written == 6
+    assert dict(log)["mark"] == ([*stored], {UUID(int=1), UUID(int=2)})
+
+
+async def test_only_boards_averaging_a_corrected_trial_are_marked(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """A run with no scored outcome has its counts stored and marks no board, as the
+    cards average scored attempts alone; beside a scored one, only that job marks."""
+    idle = _called()
+    stored = {("org", "a"): [_row(1, idle, averaged=False)]}
+    written, log = await _corrected(monkeypatch, stored)
+    assert written == 3
+    assert [step for step, _ in log] == [
+        "families",
+        "lock",
+        "traces",
+        "write",
+        "commit",
+    ]
+    stored[("org", "b")] = [_row(2, idle)]
+    _, log = await _corrected(monkeypatch, stored)
+    assert dict(log)["mark"] == ([*stored], {UUID(int=2)})
+
+
+async def test_a_start_finding_only_unknown_traces_writes_and_marks_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """A trace that stays unknown is found at each start, which must rebuild nothing."""
+    unknown = _called(("clock__curr_time", {}))
+    written, log = await _corrected(monkeypatch, {("org", "a"): [_row(1, unknown)]})
+    assert written == 0
+    assert not {"write", "mark"} & {step for step, _ in log}
 
 
 async def test_a_start_with_every_call_counted_locks_and_marks_nothing(
@@ -382,18 +454,18 @@ async def test_the_correction_frees_each_batch_of_families_before_the_next(
     script = _scripted('await tools.exec_command({cmd:"ls"});')
     written, log = await _corrected(
         monkeypatch,
-        {f: [(UUID(int=i), "codex", script)] for i, f in enumerate(families, 1)},
+        {f: [_row(i, script)] for i, f in enumerate(families, 1)},
     )
-    assert written == 6
+    assert written == 9
     assert [
         {row["trial_id"].int for row in rows} for step, rows in log if step == "write"
     ] == [{1, 2}, {3}]
     assert [entry for entry in log if entry[0] in ("lock", "mark", "commit")] == [
         ("lock", families[:2]),
-        ("mark", families[:2]),
+        ("mark", (families[:2], {UUID(int=1), UUID(int=2)})),
         ("commit", None),
         ("lock", families[2:]),
-        ("mark", families[2:]),
+        ("mark", (families[2:], {UUID(int=3)})),
         ("commit", None),
     ]
 
@@ -402,7 +474,7 @@ async def test_a_trace_another_writer_replaced_writes_and_marks_nothing(
     monkeypatch: pytest.MonkeyPatch,
 ):
     """A trace no longer fully read has no count to store; its refresh projects it."""
-    gone = (UUID(int=1), "codex", {"trace_status": "unavailable"})
+    gone = _row(1, {"trace_status": "unavailable"})
     written, log = await _corrected(monkeypatch, {("org", "a"): [gone]})
     assert written == 0
     assert [step for step, _ in log] == ["families", "lock", "traces", "commit"]

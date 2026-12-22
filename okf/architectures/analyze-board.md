@@ -2284,15 +2284,19 @@ window is recorded, and whether the agent started), never the payload, since eve
 A corrected family no longer matches. One an older worker projects after the pass waits for
 the family's next change or a worker restart.
 
-The backfill's last step corrects stored call counts (`_backfill_call_counts`, STA-1232). A
-trial stored with `mcp_servers_used` and no `mcp_calls` was counted before 2026-12-22, when a
-script was one tool call and its MCP calls were unknown (5,022 trials in 962 families on
-production, all Codex; Tool calls was short on 2,274 of them). Fifty families a commit
-(`FAMILIES_PER_COMMIT`), it takes their score locks, reads their stored traces, writes both measures
-as the registry now counts them and, unlike the steps before it, marks every board counting one of
-those families. No trajectory file is read again and no family is re-projected. A corrected trial no
-longer matches, so a later start writes nothing; one an older worker projects after the pass is
-corrected, and its boards marked, at the next start.
+The backfill's last step corrects stored call counts (`_backfill_call_counts`, STA-1232). It finds
+each trial of a `CODE_MODE_MCP` harness stored with `tool_calls`, which every read trace has, and no
+`mcp_calls`. Before STA-1232 a script was one tool call and its MCP calls were unknown (5,022 trials
+in 962 families on production, corrected 2026-12-22; Tool calls was short on 2,274 of them). Before
+STA-1306 a read trace that ran no script had neither MCP measure (124 trials in 108 families, 52 of
+them scored, 2026-12-22). Fifty families a commit (`FAMILIES_PER_COMMIT`), it takes their score
+locks, reads their stored traces and writes `tool_calls`, `mcp_calls` and `mcp_servers_used` as the
+registry now counts them. Unlike the steps before it, it marks boards: those that may count a job of
+a corrected run with a scored, eligible outcome, a regrade's included, since the cards average only
+those. A run without one has its counts stored and marks nothing. No trajectory file is read again
+and no family is re-projected. A corrected trial no longer matches, so a later start writes nothing.
+A trace whose MCP calls stay unknown is read at each start, and nothing is written or marked for it.
+One an older worker projects after the pass is corrected, and its boards marked, at the next start.
 
 A scored trial changes no board in its own transaction: the drain marks, and the owner's
 rebuild pass builds. While the trial's run still has a job going, the mark is a `score`
@@ -3796,9 +3800,16 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   tool hold a loop (production, 2026-12-22). MCP calls stayed unknown for Codex until STA-1232;
   it is shown now because Tools called already listed the same count per server, so the board
   gave the figure on one card and called it unknown on another. A server or tool named only in a
-  branch the script did not take still counts. A Codex trace that never ran `exec` names no
-  server (`CODE_MODE_MCP` in `trace_tool_metrics.py`) and reports neither MCP measure. This holds
-  in every lane.
+  branch the script did not take still counts. This holds in every lane.
+- **A read trace that shows no MCP call counts as 0 in MCP calls and MCP servers used (STA-1306).**
+  Tools called divides by every read trace, so the two cards average the same attempts. An attempt
+  whose trace was not read counts in neither. Codex names a server only in a script `exec` runs, so a
+  trace without one counts as 0 when it called no tool, or only tools `TOOL_CLASSES` has a Codex row
+  for. One that called any other name reports neither measure, because an older Codex called MCP tools
+  under bare names (none of 5,146 read Codex traces on production, 2026-12-22). A harness whose trace
+  does not show MCP calls, such as OpenCode, reports neither as well. Tools called still divides by
+  those two kinds of trace, so a run group holding one would show a lower average there than in MCP
+  calls; no stored board counted one on 2026-12-22. This holds in every lane.
 - **A board that mixes harnesses does not rank its groups by reads (STA-1232).** Where the board's
   run groups run more than one harness, or one of them merges several and is labelled `Mixed (…)`
   (`mixesHarnesses` in `board-model.ts`), Ranked and By task leave out Read share, Search share,

@@ -33,6 +33,7 @@ from ge_api.services.metric_registry import (
     TrialMetricInput,
     extract_metrics,
 )
+from ge_api.services.trace_tool_metrics import CODE_MODE_MCP
 from ge_core.harbor.attempt_outcome import (
     ATTEMPT_FAILURE_KEY,
     ENVIRONMENT_IMAGE_UNAVAILABLE,
@@ -348,28 +349,37 @@ async def _backfill_retried(sessions: async_sessionmaker[AsyncSession]) -> int:
 
 
 async def _backfill_call_counts(sessions: async_sessionmaker[AsyncSession]) -> int:
-    """Count again the calls of each trial stored with its MCP servers and no MCP calls,
-    as a script's were before 2026-12-22, and mark the boards counting one."""
+    """Count again the calls of each read code-mode trace stored without MCP calls, as
+    all were before 2026-12-22, and mark the boards averaging one."""
     # Deferred: both modules import this one as they load.
     from ge_api.services.analyze_stats import mark_family_boards
     from ge_api.services.score_projection import _write_projection
 
-    servers, calls = (sa.orm.aliased(TrialMetricValue) for _ in range(2))
+    tools, calls = (sa.orm.aliased(TrialMetricValue) for _ in range(2))
     # Review findings (misses trials, trusts an outdated trace, never empties) do not
-    # hold: a trace that ran a script stores how many servers it named, 0 included, and
-    # the projector drops that with an outdated trace. Read-only on production
-    # (2026-12-22): all 5,022 found have a current trace; none outside was miscounted.
+    # hold: every read trace stores its tool calls, 0 included, which the projector
+    # drops with an outdated trace. A trace whose MCP calls stay unknown is found at
+    # each start and written at none (none on production, read-only, 2026-12-22).
     uncounted = sa.and_(
-        servers.metric_key == "mcp_servers_used",
+        Trial.agent_name.in_(CODE_MODE_MCP),
+        tools.metric_key == "tool_calls",
         ~sa.exists().where(
-            calls.trial_id == servers.trial_id, calls.metric_key == "mcp_calls"
+            calls.trial_id == tools.trial_id, calls.metric_key == "mcp_calls"
         ),
+    )
+    # Boards average scored attempts alone, and a regrade's calls are its run's.
+    scored = sa.orm.aliased(TrialOutcome)
+    averaged = sa.exists().where(
+        scored.root_trial_id == TrialOutcome.root_trial_id,
+        scored.outcome_class == "scored",
+        scored.eligible,
     )
     async with sessions() as session:
         found = await session.execute(
             sa.select(TrialOutcome.task_org, TrialOutcome.task_name)
             .distinct()
-            .join(servers, servers.trial_id == TrialOutcome.trial_id)
+            .join(Trial, Trial.trial_id == TrialOutcome.trial_id)
+            .join(tools, tools.trial_id == TrialOutcome.trial_id)
             .where(uncounted)
         )
         families = [(org, name) for org, name in found]
@@ -382,10 +392,14 @@ async def _backfill_call_counts(sessions: async_sessionmaker[AsyncSession]) -> i
             # these for every trial, and `projection_differences` compares every one.
             traces = await session.stream(
                 sa.select(
-                    Trial.trial_id, Trial.agent_name, TrialMetricProjection.document
+                    Trial.trial_id,
+                    Trial.agent_name,
+                    TrialMetricProjection.document,
+                    TrialOutcome.job_id,
+                    averaged,
                 )
                 .join(TrialOutcome, TrialOutcome.trial_id == Trial.trial_id)
-                .join(servers, servers.trial_id == Trial.trial_id)
+                .join(tools, tools.trial_id == Trial.trial_id)
                 .join(
                     TrialMetricProjection,
                     TrialMetricProjection.trial_id == Trial.trial_id,
@@ -401,11 +415,16 @@ async def _backfill_call_counts(sessions: async_sessionmaker[AsyncSession]) -> i
                 .execution_options(yield_per=100)
             )
             rows: dict[tuple[UUID, str], dict[str, Any]] = {}
-            async for trial_id, harness, document in traces:
+            jobs: set[UUID] = set()
+            async for trial_id, harness, document, job_id, is_averaged in traces:
                 counted = extract_metrics(
                     TrialMetricInput(agent_name=harness, trace=document)
                 )
-                for key in counted.keys() & {"tool_calls", "mcp_calls"}:
+                if "mcp_calls" not in counted:
+                    continue
+                if is_averaged:
+                    jobs.add(job_id)
+                for key in ("tool_calls", "mcp_calls", "mcp_servers_used"):
                     rows[(trial_id, key)] = {
                         "trial_id": trial_id,
                         "metric_key": key,
@@ -414,7 +433,8 @@ async def _backfill_call_counts(sessions: async_sessionmaker[AsyncSession]) -> i
                     }
             if rows:
                 await _write_projection(session, TrialMetricValue, rows)
-                # The start pass asks for every marked board's rebuild when it ends.
-                await mark_family_boards(session, batch)
                 written += len(rows)
+            if jobs:
+                # The start pass asks for every marked board's rebuild when it ends.
+                await mark_family_boards(session, batch, jobs=jobs)
     return written

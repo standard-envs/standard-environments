@@ -83,7 +83,13 @@ _TOOL_CLASS_ROWS: dict[str, dict[str, tuple[str, ...]]] = {
     "codex": {
         "edit": ("apply_patch",),
         "run": ("exec_command", "shell", "local_shell", "exec"),
-        "other": ("update_plan", "view_image", "write_stdin", "web__run"),
+        "other": (
+            "update_plan",
+            "update_goal",
+            "view_image",
+            "write_stdin",
+            "web__run",
+        ),
     },
     "gemini-cli": {
         "read": ("read_file", "read_many_files"),
@@ -387,8 +393,8 @@ MCP_TOOL_NAMES: dict[str, re.Pattern[str]] = {
     "cline-cli": re.compile(r"(.+?)__"),
     "hermes": re.compile(r"mcp__(.+?)(?:__|$)"),
 }
-#: Per harness, the code-mode tool whose scripts alone name its MCP servers: a trace
-#: that never ran it names none, and its counts are call sites, not runs.
+#: Per harness, the code-mode tool whose scripts alone name its MCP servers: an MCP
+#: tool called outside one has a bare name, and a script's counts are call sites.
 CODE_MODE_MCP = {"codex": "exec"}
 #: A skill loaded by reading its file through the shell, as Codex does.
 SKILL_FILE = re.compile(r"(?<![\w.-])skills/(?:\.system/)?([\w.:@-]+)/SKILL\.md")
@@ -444,10 +450,10 @@ def reads_skill_file(line: str) -> bool:
 
 
 def reports_mcp_servers(harness: str | None, tools: Mapping[str, Any]) -> bool:
-    """Whether a trace that called these top-level *tools* tells this harness's MCP
-    calls apart from its own; for a code-mode harness, only a trace that ran it does."""
+    """Whether a trace calling these top-level *tools* tells this harness's MCP calls
+    from its own; a code-mode one that ran no script, when a row names every tool."""
     if (mode := CODE_MODE_MCP.get(harness or "")) is not None:
-        return mode in tools
+        return mode in tools or all((harness or "", t) in TOOL_CLASSES for t in tools)
     return (harness or "") in MCP_TOOL_NAMES or any(
         h == harness and kind == "mcp_servers"
         for (h, _), (kind, _) in IDENTITY_ARGUMENTS.items()

@@ -4,10 +4,12 @@
 import json
 import re
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
+from ge_api.services.analyze_stats import tool_names
 from ge_api.services.metric_registry import (
     STORED_METRICS,
     RewardInput,
@@ -671,10 +673,37 @@ def test_mcp_servers_come_from_each_harnesss_tool_names_and_dispatcher():
     assert "a@example.com" not in str(agy)
     goose = _steps_trace("goose", _call("sheets_server__sheets", {}))
     assert goose["mcp_servers"] == {"sheets_server": 1}
-    # Codex names an MCP server only in its `exec` scripts, so a trace that never ran
-    # `exec` leaves its MCP measures unknown.
+    # Codex's own tools reach no MCP server, so a trace of them alone shows no call.
     codex = _steps_trace("codex", _call("exec_command", {"cmd": "ls"}))
-    assert "mcp_servers_used" not in _values(agent_name="codex", trace=codex)
+    values = _values(agent_name="codex", trace=codex)
+    assert values["mcp_calls"] == values["mcp_servers_used"] == (0.0, True)
+
+
+def test_mcp_calls_and_tools_called_average_over_the_same_attempts():
+    """An attempt whose read trace shows no MCP call counts as 0 on both cards, script
+    or none; one whose trace was not read counts on neither."""
+    send = "await tools.mcp__mail__send({to:1});"
+    read = [
+        _steps_trace("codex", _call("exec", {"input": send + send})),
+        _steps_trace("codex", _call("update_goal", {}), _call("write_stdin", {})),
+        _steps_trace("codex"),
+    ]
+    measured = [_values(agent_name="codex", trace=trace) for trace in [*read, None]]
+    calls = [v["mcp_calls"][0] for v in measured if "mcp_calls" in v]
+    [mail] = tool_names(
+        [
+            SimpleNamespace(
+                config="c0",
+                harness="codex",
+                kind="server",
+                name="mail",
+                calls=sum(trace["mcp_servers"].get("mail", 0) for trace in read),
+                trials=1,
+                traced=len(read),
+            )
+        ]
+    )
+    assert sum(calls) / len(calls) == mail["per_trial"] == 2 / 3
 
 
 def test_codex_mcp_calls_inside_code_mode_name_their_servers():
