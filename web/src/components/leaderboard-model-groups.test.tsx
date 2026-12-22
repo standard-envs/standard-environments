@@ -187,10 +187,11 @@ it("shows complete, incomplete and zero-attempt groups exactly once with the sam
   const table = await screen.findByRole("table", { name: "Ranked configurations" });
   expect(within(table).getAllByText("No attempts")).toHaveLength(1);
   expect(within(within(table).getByText("No attempts").closest("tr")!).getAllByRole("cell")[0]).toHaveTextContent("—"); expect(within(table).getByText("0/2")).toBeInTheDocument();
-  expect(within(table).getByText("Reliable model")).toBeInTheDocument(); expect(within(table).getAllByText("0.4200")).toHaveLength(2);
+  expect(within(table).getByText("Reliable model")).toBeInTheDocument(); expect(within(table).getAllByText("0.4200")).toHaveLength(1);
   expect(within(table).getByText("60.00%")).toBeInTheDocument();
   fireEvent.click(within(table).getAllByText("Details", { selector: "summary" })[0]);
-  expect(within(table).getByRole("link", { name: "Trial" })).toHaveAttribute("href", `/trials/${ID}`);
+  expect(await within(table).findByRole("link", { name: "Trial" })).toHaveAttribute("href", `/trials/${ID}`);
+  expect(within(table).getAllByText("0.4200")).toHaveLength(2);
   expect(within(table).getAllByText("Configuration: sha256:projected")).toHaveLength(2);
 });
 
@@ -701,7 +702,7 @@ it("uses the public dataset model-group trial and omits its pooled run link", /*
   await waitFor(/** Wait for the public audience request. */ () => expect(fetch.mock.calls.some(/** Identify the public audience request. */ ([url]) => url.includes("kind=public"))).toBe(true));
   await screen.findByText("Public model");
   fireEvent.click(screen.getByText("Details", { selector: "summary" }));
-  expect(screen.getByRole("link", { name: "Trial" })).toHaveAttribute("href", `/trials/${SECOND}`);
+  expect(await screen.findByRole("link", { name: "Trial" })).toHaveAttribute("href", `/trials/${SECOND}`);
   expect(screen.queryByRole("link", { name: "Run" })).not.toBeInTheDocument();
   expect(await findManaged("Create model group")).toBeDisabled();
 });
@@ -871,7 +872,7 @@ it.each(["settings", "page"] as const)("hides cached scores and previews when %s
   fireEvent.click(screen.getByRole("button", { name: "Preview" }));
   await screen.findByRole("heading", { name: "Preview" });
   screen.getAllByText("Details", { selector: "summary" }).forEach(/** Open original trial links in the aggregate and preview. */ (summary) => fireEvent.click(summary));
-  expect(screen.getAllByRole("link", { name: "Trial" })).toHaveLength(2);
+  await waitFor(/** Wait for both Details panels to open. */ () => expect(screen.getAllByRole("link", { name: "Trial" })).toHaveLength(2));
   unavailable = true;
   let refresh!: Promise<void>;
   await act(/** Start both owner reads without resolving the delayed response. */ async () => { refresh = client.invalidateQueries({ queryKey: ownerKey }); });
@@ -906,7 +907,7 @@ it.each(["settings", "page"] as const)("hides cached scores and previews when %s
   fireEvent.click(screen.getByRole("button", { name: "Save model groups" }));
   await screen.findByRole("table", { name: "Ranked configurations" });
   fireEvent.click(screen.getByText("Details", { selector: "summary" }));
-  expect(screen.getByRole("link", { name: "Trial" })).toHaveAttribute("href", `/trials/${SECOND}`);
+  expect(await screen.findByRole("link", { name: "Trial" })).toHaveAttribute("href", `/trials/${SECOND}`);
   expect(screen.getAllByText("0.8100")).toHaveLength(2);
   expect(screen.queryAllByText("0.4200")).toHaveLength(0);
   expect(client.getQueryData(standardKey)).toEqual(standard);

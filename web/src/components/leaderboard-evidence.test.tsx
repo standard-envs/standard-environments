@@ -80,3 +80,50 @@ it("keeps restored inline grades when a row also names its part", () => {
   expect(screen.getByText(sample.task_name)).toBeInTheDocument();
   expect(screen.queryByText("Task grades are unavailable.")).toBeNull();
 });
+
+it("mounts inline grades only while Details is open and follows row updates", () => {
+  const sample = fixture.items[0].evidence[0];
+  const benchmarkId = "00000000-0000-4000-8000-000000000001";
+  const rawRow = {...fixture.items[0], evidence: [sample], evidence_count: 1};
+  const row = rowSchema.parse(rawRow);
+  const {container, rerender} = render(<Evidence row={row} benchmarkId={benchmarkId} />);
+  const details = container.querySelector("details")!;
+  const summary = screen.getByText("Details", {selector: "summary"});
+  summary.focus();
+  expect(summary).toHaveFocus();
+  expect(summary.tagName).toBe("SUMMARY");
+  expect(container.querySelector("details table")).toBeNull();
+  expect(screen.queryByRole("region", {name: /Task grades by round/})).toBeNull();
+  expect(document.body.textContent).not.toContain(sample.task_name);
+  details.open = true;
+  fireEvent(details, new Event("toggle"));
+  expect(screen.getByRole("region", {name: `Task grades by round for ${row.configuration_id.slice(7, 19)}`})).toBeInTheDocument();
+  expect(screen.getByRole("link", {name: sample.task_name})).toHaveAttribute("href", `/tasks/${sample.task_id}`);
+  expect(screen.getByRole("link", {name: "Trial"})).toHaveAttribute("href", `/trials/${sample.trial_id}`);
+  expect(screen.getByRole("link", {name: "Run"})).toHaveAttribute("href", `/benchmarks/custom/${benchmarkId}?view=runs&group=${sample.group_id}`);
+  expect(screen.getByText("0.2750")).toBeInTheDocument();
+  rerender(<Evidence row={rowSchema.parse({...rawRow, evidence: [{...sample, score: 0.9}]})} benchmarkId={benchmarkId} />);
+  expect(screen.getByText("0.9000")).toBeInTheDocument();
+  details.open = false;
+  fireEvent(details, new Event("toggle"));
+  expect(container.querySelector("details table")).toBeNull();
+  expect(document.body.textContent).not.toContain(sample.task_name);
+  rerender(<Evidence row={rowSchema.parse({...rawRow, evidence: [{...sample, score: 0.8}]})} benchmarkId={benchmarkId} />);
+  expect(screen.queryByText("0.8000")).toBeNull();
+  details.open = true;
+  fireEvent(details, new Event("toggle"));
+  expect(screen.getByText("0.8000")).toBeInTheDocument();
+});
+
+it("keeps closed part rows free of grade markup and status text", () => {
+  const row = rowSchema.parse({...fixture.items[0], evidence: [], evidence_count: 1, evidence_part: "part"});
+  const {container} = render(<Evidence row={row} benchmarkId="00000000-0000-4000-8000-000000000001" />);
+  expect(container.querySelector("details table")).toBeNull();
+  expect(screen.queryByText("Task grades are unavailable.")).toBeNull();
+  expect(screen.queryByText("Loading task grades…")).toBeNull();
+  const details = container.querySelector("details")!;
+  details.open = true;
+  fireEvent(details, new Event("toggle"));
+  expect(screen.getByText("Task grades are unavailable.")).toHaveClass("text-warn");
+  expect(container.querySelector("details table")).not.toBeNull();
+});
