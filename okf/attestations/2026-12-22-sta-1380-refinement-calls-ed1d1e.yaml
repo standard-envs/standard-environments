@@ -1,0 +1,7 @@
+- note: "okf/adrs/adr-0086-refinement-service.md"
+  by: "claude/sta-1380-refinement-calls"
+  at: "2026-12-22T20:55:20.333717Z"
+  kind: reread
+  status: pass
+  method: "Read the note in full after its last edit, beside refinement_claim.py, refinement_service.py, routers/refinement.py and readable_workflow_owners in services/traces.py. Decision 3 matches the fields sign() writes and the two headers a call carries, and decision 8 matches require_refinement on all three routes. Decisions 1, 2 and 4 to 7 describe the service, its jobs and later work with no code here, so they were not checked against any."
+  details: "The claim names several workflows of one owner, and the app now signs it and calls the service for reads."

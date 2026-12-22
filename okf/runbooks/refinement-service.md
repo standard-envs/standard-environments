@@ -1,0 +1,108 @@
+---
+type: runbook
+title: "Connect the app to the refinement service"
+description: "The app's three settings for the refinement service, how to make, install and replace the key it signs with, and what to read when a page says refinement is unavailable."
+tags: [runbook, workflows, secrets, authorization]
+timestamp: "2026-12-22"
+status: draft
+sources:
+  - resource: "services/api/src/ge_api/services/refinement_claim.py"
+  - resource: "services/api/src/ge_api/services/refinement_service.py"
+  - resource: "services/api/src/ge_api/routers/refinement.py"
+  - resource: "services/api/src/ge_api/settings.py"
+  - resource: "services/api/src/ge_api/main.py"
+  - resource: "services/api/src/ge_api/deps.py"
+  - resource: "infra/main-vm/compose.yaml"
+  - resource: "infra/main-vm/env.example"
+  - resource: ".env.local.example"
+related:
+  - "okf/adrs/adr-0086-refinement-service.md"
+  - "okf/architectures/trace-data.md"
+  - "okf/runbooks/main-vm.md"
+depends_on: []
+---
+
+# Connect the app to the refinement service
+
+The app calls one private service ([ADR-0086](../adrs/adr-0086-refinement-service.md)).
+Each call carries a claim the app signs: who is looking, at whose workflows, and whether
+they may act. The service holds only the public half of the app's key.
+
+These steps have not been run against a deployed service yet. The commands that make the
+key were run on 2026-12-22.
+
+## The settings
+
+| Setting | What it holds | While it is empty |
+| -- | -- | -- |
+| `GE_API_REFINEMENT_SERVICE_URL` | the service's address | the app shows no refinement, and its routes answer 404 |
+| `GE_API_REFINEMENT_CLAIM_PRIVATE_KEY` | the app's Ed25519 key, a PEM on one line with `\n` escapes | with an address set, every call answers 503 |
+| `GE_API_REFINEMENT_SERVICE_AUDIENCE` | the audience Google's token is made for, which is the service's own address on Cloud Run | no Google token is sent. That is right for a local service only; the app logs a warning when it starts with an `https` address |
+
+In production they are rows of `ge-main-control-plane-env`
+([main VM, step 2](main-vm.md#2-fill-the-secrets)). The workers read the same file, so
+`compose.yaml` sets the private key to nothing for them: only the API signs.
+
+## Connect it for the first time
+
+The address goes in last, because it is what turns the pages on.
+
+1. Check that the VM's runtime account may call the service (`roles/run.invoker`).
+2. Make the key pair in shell variables, so the private key never becomes a file. This
+   needs OpenSSL 3; macOS's own `/usr/bin/openssl` can't make this kind of key.
+
+   ```bash
+   key="$(openssl genpkey -algorithm ed25519)"
+   printf '%s\n' "$key" | openssl pkey -pubout -outform DER | tail -c 32 | base64
+   ```
+
+3. The line it prints is the public key. Give it to the service, which must be running
+   with it before the app signs with the other half.
+4. Add the private key to the app's secret (bash; `P=general-envs-poc-20260824`). It
+   prints the names that changed, never a value. If the current settings can't be read, or
+   are empty, it stores nothing and keeps `key`, so the step can be run again.
+
+   ```bash
+   name=GE_API_REFINEMENT_CLAIM_PRIVATE_KEY
+   if old="$(gcloud secrets versions access latest --secret=ge-main-control-plane-env --project=$P)" && [ -n "$old" ]; then
+     new="$(printf '%s\n' "$old" | grep -v "^$name="
+            printf '%s=%s\n' "$name" "$(printf '%s\n' "$key" | awk '{printf "%s\\n", $0}')")"
+     diff <(printf '%s\n' "$old" | cut -d= -f1 | sort) <(printf '%s\n' "$new" | cut -d= -f1 | sort)
+     printf '%s\n' "$new" | gcloud secrets versions add ge-main-control-plane-env --project=$P --data-file=- &&
+       unset key old new
+   else
+     echo "The current settings could not be read, or are empty. Nothing was stored."
+   fi
+   ```
+
+5. Add the audience and the address the same way, then
+   [rerun the boot script](main-vm.md#3-rerun-the-boot-script).
+
+## Replace the key
+
+The service accepts two public keys at a time, and works out which one signed a claim from
+the key itself. No call is refused if the steps run in this order:
+
+1. Make a new pair (step 2 above) and give the service the new public key beside the old one.
+2. Put the new private key in the app's secret (step 4 above) and rerun the boot script.
+3. Wait 6 minutes. A claim is good for 5, and the service allows 1 more for a fast clock.
+4. Take the old public key away from the service.
+
+If the private key may have been read by someone, take the old public key away first. Every
+call then answers 503 until step 2 is done.
+
+## When a page says "Refinement is unavailable"
+
+The API logs one line for each call that failed, with the owner's id and the reason. It
+never logs the address, a claim or the service's own text.
+
+| The line ends with | What to look at |
+| -- | -- |
+| `GE_API_REFINEMENT_CLAIM_PRIVATE_KEY is not set`, or `is not an Ed25519 PEM key` | the row in the secret: one line, `\n` escapes, the right kind of key |
+| `Google's token: ...` | the audience, and whether the machine has a Google account to ask with |
+| `status 401 claim_refused` | the service doesn't have this key's public half |
+| `status 401 claim_expired` | the VM's clock or the service's |
+| `status 401` or `status 403` alone | Google refused the call: the invoker role or the audience |
+| `status 404` | the service and the app disagree on a path or the record format |
+| `the call: TimeoutError` | the service took over 10 seconds |
+| `the call: ...`, or any other status | the service is down or can't be reached |

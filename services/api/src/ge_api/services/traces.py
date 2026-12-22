@@ -102,6 +102,19 @@ async def readable_trace_runs(
     return {run for run, workflow in workflows.items() if workflow in readable}
 
 
+async def readable_workflow_owners(
+    session: AsyncSession, principal: Principal, workflow_id: UUID | None = None
+) -> list[tuple[str, UUID]]:
+    """The owner and id of each workflow the caller may read, or of the one named."""
+    query = sa.select(TraceFolder.owner_id, TraceFolder.folder_id).where(
+        _read_access(principal)
+    )
+    if workflow_id is not None:
+        query = query.where(TraceFolder.folder_id == workflow_id)
+    rows = await session.execute(query)
+    return [(owner_id, folder_id) for owner_id, folder_id in rows]
+
+
 async def read_trace_folder(
     session: AsyncSession, principal: Principal, folder_id: UUID
 ) -> tuple[TraceFolder, list[TraceGroup]]:

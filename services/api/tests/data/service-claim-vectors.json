@@ -1,0 +1,68 @@
+{
+  "about": "What the refinement service accepts as a claim (ADR-0086): two public keys with their ids, and the claims the app can make. Copied on 2026-12-22 from service-claim-vectors.json, which the service's own repository keeps beside its description of the claim, with a signed token for each of these and for every claim it must refuse. The tokens are left out here because this repository is public. Made up: no user, workflow or key is real.",
+  "public_keys": [
+    {
+      "id": "e694f3a605353b56",
+      "key": "RJjkgE3mFpwMtdHHKKm/LA/w34EStgOx34B5zypxxvs="
+    },
+    {
+      "id": "4ad277f442dae686",
+      "key": "gTpHpekMMBoKPr+e+ijACYTCOZQiu+gESZ5jg9894cc="
+    }
+  ],
+  "claims": [
+    {
+      "name": "the owner",
+      "claims": {
+        "iss": "ge-api",
+        "aud": "ge-refinement",
+        "version": 1,
+        "sub": "example-owner",
+        "owner": "example-owner",
+        "workflows": [
+          "00000000-0000-4000-8000-000000000001"
+        ],
+        "may_act": true,
+        "iat": 1799999990,
+        "exp": 1800000290,
+        "jti": "example-1"
+      }
+    },
+    {
+      "name": "someone the workflow is shared with",
+      "claims": {
+        "iss": "ge-api",
+        "aud": "ge-refinement",
+        "version": 1,
+        "sub": "example-viewer",
+        "owner": "example-owner",
+        "workflows": [
+          "00000000-0000-4000-8000-000000000001"
+        ],
+        "may_act": false,
+        "iat": 1799999990,
+        "exp": 1800000290,
+        "jti": "example-1"
+      }
+    },
+    {
+      "name": "three workflows of one owner",
+      "claims": {
+        "iss": "ge-api",
+        "aud": "ge-refinement",
+        "version": 1,
+        "sub": "example-owner",
+        "owner": "example-owner",
+        "workflows": [
+          "00000000-0000-4000-8000-000000000001",
+          "00000000-0000-4000-8000-000000000002",
+          "00000000-0000-4000-8000-000000000003"
+        ],
+        "may_act": true,
+        "iat": 1799999990,
+        "exp": 1800000290,
+        "jti": "example-1"
+      }
+    }
+  ]
+}

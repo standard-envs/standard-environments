@@ -1894,7 +1894,11 @@ Dataset pages and Zero page keys keep their existing task checks. `boards_viewer
 the trial and run rules of several boards at once (STA-1240). `viewer_may_read_stored_page` asks all
 of it together, for the REST reader and the groups summary: the
 viewer must see every run in `named_run_group_ids` and no run of the benchmark the owner
-does not (`viewer_sees_no_extra_run`). It does not compare task versions: the stored page
+does not (`viewer_sees_no_extra_run`). `stored_groups_summary` validates every saved group's
+stored default row and coverage first, then calls `viewer_may_read_stored_page` once over the
+combined `StoredCoverage` union (`_union_coverage`, using each row's `trial_ids` when its
+`page_trial_ids` is null, with `include_history=True`), returning `None` if any group is
+missing or refused (STA-1229). It does not compare task versions: the stored page
 is the owner's build, so a regrade on a task version the owner cannot read does not count
 on it, on any lane, even for a reader who may read that version.
 
