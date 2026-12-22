@@ -258,9 +258,9 @@ transferring new idle wakes. A whole-second timestamp that overlaps a switch is
 private; a fractional timestamp is treated as an instant.
 
 For Pi, `connect --cli pi` writes one extension file under Pi's own `extensions`
-folder, leaving other extensions and its settings alone. The extension starts the
-`se` that ran connect, by full path, with `workflow hook pi` detached with only the
-event, session id and session file;
+folder, leaving other extensions and its settings alone. The extension runs the
+hook command connect wrote, keeping the Python, `se` package and user package
+folder used by connect, detached with only the event, session id and session file;
 `turn_end` reads the completed turn. The worker reads only the named session file
 under `$PI_CODING_AGENT_SESSION_DIR` or the agent folder's `sessions`, never
 through a link. A clone or fork header names its parent file, and records dated
