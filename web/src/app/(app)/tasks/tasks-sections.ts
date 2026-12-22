@@ -127,7 +127,7 @@ export function tasksTabFrom(requested: string | undefined): TasksTab {
   );
 }
 
-/** Return *tab* when it is a valid non-default sub-tab for *section*, or undefined otherwise. */
+/** Return *tab* when valid for *section*, preserving raw tabs on deployment sections. */
 function nonDefaultTab(section: TasksSection, tab: string | undefined): string | undefined {
   if (!tab) return undefined;
   if (section === "benchmarks") {
@@ -142,7 +142,9 @@ function nonDefaultTab(section: TasksSection, tab: string | undefined): string |
       ? tab
       : undefined;
   }
-  return undefined;
+  return CORE_TASKS_SECTIONS.some(/** Drop tabs on core sections without sub-tabs. */ (item) => item.id === section)
+    ? undefined
+    : tab;
 }
 
 /** Build a canonical `/tasks` route URL for *section* and optional *tab*, omitting defaults. */

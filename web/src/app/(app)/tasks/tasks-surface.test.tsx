@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import * as analysesApi from "@/data/analyses-client";
@@ -465,6 +466,15 @@ describe("TasksSurface sidebar and category views", () => {
   });
 
   it("renders a mocked extension link, body, and raw tab value", async () => {
+    /** Stateful extension panel verifying isolated hook mounting and tab forwarding. */
+    function ProbeBody({ tab }: { tab?: string }) {
+      const [label] = useState("hooked");
+      return (
+        <div data-testid="probe-body">
+          probe:{label}:{tab ?? "none"}
+        </div>
+      );
+    }
     vi.resetModules();
     vi.doMock("./tasks-extensions", () => ({
       EXTRA_TASKS_SECTIONS: [{ id: "probe", label: "Probe" }],
@@ -472,7 +482,7 @@ describe("TasksSurface sidebar and category views", () => {
     vi.doMock("./tasks-surface-extensions", () => ({
       EXTRA_TASKS_SECTION_BODY: {
         probe: /** Render the mocked extension panel with its tab. */ (tab?: string) => (
-          <div data-testid="probe-body">probe:{tab ?? "none"}</div>
+          <ProbeBody tab={tab} />
         ),
       },
     }));
@@ -486,7 +496,7 @@ describe("TasksSurface sidebar and category views", () => {
         defaultOptions: { queries: { retry: false, gcTime: 0 }, mutations: { retry: false } },
       });
 
-      render(
+      const view = render(
         <QueryClientProvider client={client}>
           <MockedTasksSurface section={mockedSections.tasksSectionFrom("probe")} tab="sub-x" />
         </QueryClientProvider>,
@@ -496,7 +506,14 @@ describe("TasksSurface sidebar and category views", () => {
       const probeLink = within(nav).getByRole("link", { name: "Probe" });
       expect(probeLink).toHaveAttribute("href", "/tasks?section=probe");
       expect(probeLink).toHaveAttribute("aria-current", "page");
-      expect(screen.getByTestId("probe-body")).toHaveTextContent("probe:sub-x");
+      expect(screen.getByTestId("probe-body")).toHaveTextContent("probe:hooked:sub-x");
+
+      view.rerender(
+        <QueryClientProvider client={client}>
+          <MockedTasksSurface section="evals" />
+        </QueryClientProvider>,
+      );
+      expect(screen.getByRole("region", { name: "Evals" })).toBeEmptyDOMElement();
     } finally {
       vi.doUnmock("./tasks-extensions");
       vi.doUnmock("./tasks-surface-extensions");

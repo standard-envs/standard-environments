@@ -96,7 +96,10 @@ describe("tasks sections", () => {
     ] as const;
     const composed = composeTasksSections(extra);
     expect(composed).toEqual([...CORE_TASKS_SECTIONS, ...extra]);
-    expect(tasksSectionHref("probe" as never, "tab-1")).toBe("/tasks?section=probe");
+    expect(tasksSectionHref("probe" as never, "tab-1")).toBe("/tasks?section=probe&tab=tab-1");
+    expect(tasksTabHref("/tasks", "docs=tasks&section=probe", "probe" as never, "sub-x")).toBe(
+      "/tasks?docs=tasks&section=probe&tab=sub-x",
+    );
 
     const coreCollision: readonly TasksSectionMeta[] = [{ id: "tasks", label: "Shadow tasks" }];
     expect(() => composeTasksSections(coreCollision)).toThrow("Duplicate tasks section id: tasks");

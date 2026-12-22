@@ -70,6 +70,17 @@ function isCoreTasksSection(section: string): section is CoreTasksSection {
   return Object.hasOwn(SECTION_FOLLOW_TARGETS, section);
 }
 
+/** Mount an extension section renderer in its own component fiber so hooks stay isolated. */
+function ExtensionSectionBody({
+  renderBody,
+  tab,
+}: {
+  renderBody: (tab: string | undefined) => React.ReactNode;
+  tab: string | undefined;
+}) {
+  return <>{renderBody(tab)}</>;
+}
+
 /** The forks beside the header's count, which covers only the caller's own tasks. */
 function forkCount(total: number | undefined): string {
   return total ? ` · ${total} fork${total === 1 ? "" : "s"}` : "";
@@ -368,7 +379,8 @@ function IdentityTasksSurface({
             </p>
           );
         }
-        return (EXTRA_TASKS_SECTION_BODY as TasksSectionBodies<string>)[section]?.(tab) ?? null;
+        const body = (EXTRA_TASKS_SECTION_BODY as TasksSectionBodies<string>)[section];
+        return body ? <ExtensionSectionBody key={section} renderBody={body} tab={tab} /> : null;
       }
     }
   }
