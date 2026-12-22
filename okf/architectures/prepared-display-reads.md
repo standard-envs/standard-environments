@@ -124,9 +124,7 @@ failure (the comparison consumer that shared this supervision was removed on 202
 Publication, terminal ingestion and source changes enqueue work. Preparation publishes
 one complete revision atomically. It releases its database connection before it lists
 the trial's artifacts or extracts any step in a projection slot, so no transaction or
-lock is held while it waits for a slot (2026-10-28). The metric extractor's own
-version (`EXTRACTOR_VERSION` in `trace_metrics.py`, 10 since 2026-12-22) is separate
-from this display projection and does not change what a prepared read returns. Queue generations preserve an update that arrives
+lock is held while it waits for a slot (2026-10-28). Queue generations preserve an update that arrives
 during a lease; expired leases can be retried. Five failed attempts leave a visible
 failure state until re-enqueued, without deleting an already `ready` projection.
 Uploaded lane playback shares the transcript projection slots. Its read and
