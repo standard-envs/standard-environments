@@ -218,3 +218,34 @@ def test_resolve_repository_keeps_remote_addresses(remote: str) -> None:
     module = _load()
 
     assert module._resolve_repository(remote) == remote
+
+
+def test_resolve_repository_expands_a_home_relative_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An expanded ~/... path is returned expanded, never as a literal tilde."""
+    module = _load()
+    monkeypatch.setenv("HOME", str(tmp_path))
+
+    assert module._resolve_repository("~/cloud.git") == str(tmp_path / "cloud.git")
+
+
+def test_cli_rejects_a_symlinked_hosted_directory(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """A .hosted symlink to another ignored directory cannot bypass the guard."""
+    module = _load()
+    public = _public_repo(tmp_path / "public")
+    target = _private_repo(public / "ignored-target")
+    (public / ".gitignore").write_text("/.hosted/\n/ignored-target/\n")
+    (public / ".hosted").symlink_to(target, target_is_directory=True)
+    monkeypatch.setattr(module, "_repo_root", lambda: public)
+
+    assert module.main(["verify"]) == 1
+    assert "symlink" in capsys.readouterr().err
+    assert module.main(["--hosted-dir", str(public / ".hosted"), "verify"]) == 1
+    assert "symlink" in capsys.readouterr().err
+    assert module.main(["checkout", "--repository", str(tmp_path / "unused")]) == 1
+    assert "symlink" in capsys.readouterr().err

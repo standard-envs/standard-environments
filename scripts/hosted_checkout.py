@@ -37,7 +37,15 @@ def _repo_root() -> Path:
 def default_hosted_dir(repo_root: Path | None = None) -> Path:
     """Return the default `.hosted/` directory inside the public checkout."""
     root = repo_root if repo_root is not None else _repo_root()
-    return (root / DEFAULT_DIRECTORY).resolve()
+    return root.expanduser().resolve() / DEFAULT_DIRECTORY
+
+
+def _unresolved_absolute(path: Path) -> Path:
+    """Return an absolute path without following a final symlink."""
+    expanded = path.expanduser()
+    if not expanded.is_absolute():
+        expanded = Path.cwd() / expanded
+    return Path(os.path.normpath(str(expanded)))
 
 
 @functools.cache
@@ -134,7 +142,9 @@ def verify_hosted_checkout(
 ) -> HostedRoots:
     """Verify the hosted directory is ignored, untracked and its own Git root."""
     outer = _public_root(repo_root, runner=runner)
-    if hosted_dir.is_symlink() or not hosted_dir.is_dir():
+    if hosted_dir.is_symlink():
+        raise HostedCheckoutError(f"hosted checkout cannot be a symlink: {hosted_dir}")
+    if not hosted_dir.is_dir():
         raise HostedCheckoutError(
             f"hosted checkout is missing or not a directory: {hosted_dir}"
         )
@@ -190,8 +200,10 @@ def checkout_hosted(
 def _resolve_repository(repository: str) -> str:
     """Resolve a relative local repository path against the caller's directory."""
     candidate = Path(repository).expanduser()
-    if candidate.is_absolute() or "://" in repository:
+    if "://" in repository:
         return repository
+    if candidate.is_absolute():
+        return str(candidate)
     host, separator, _path = repository.partition(":")
     if separator and "/" not in host:
         return repository
@@ -228,7 +240,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
     repo_root = _repo_root()
     hosted_dir = (
-        args.hosted_dir.expanduser().resolve()
+        _unresolved_absolute(args.hosted_dir)
         if args.hosted_dir is not None
         else default_hosted_dir(repo_root)
     )

@@ -136,8 +136,8 @@ running product or its data.
    on the control queue only (STA-1057). `usage_delivery_consumers` and
    `usage_delivery_recovery` on that registration replace the built-in usage
    delivery drain and its reconcile wake on the control queue; leaving either
-   unset keeps it (STA-1053). STA-1044 owns the private repository and pin,
-   and STA-1046 owns web and Zero composition.
+   unset keeps it (STA-1053). STA-1044 owns the private repository and its
+   release-pair record, and STA-1046 owns web and Zero composition.
 
    Pass the same `launch_admission=`, `compute_accounting=` and
    `transfer_accounting=` bindings to
@@ -205,11 +205,11 @@ running product or its data.
 
    | Area | Destination | Ticket |
    | --- | --- | --- |
-   | Private repository and its `core.lock` pin | private | STA-1044 |
+   | Private repository and its release-pair commit record (replaces `core.lock`) | private | STA-1044 |
    | Registration of API routes, worker activities and settings | public interface, private registrations | STA-1045 |
    | Registration of web routes, settings sections and Zero queries | public interface, private registrations | STA-1046 |
    | Hosted candidate builds from both revisions | private | STA-1047 |
-   | Production migration chain | private lineage, one assembled head | STA-1048 |
+   | Production migration chains | one tip per repository, effective heads compared to the database | STA-1048 |
    | Compute pricing and bill reconciliation | private; usage recording stays public | STA-1049 |
    | Transfer pricing | private; byte measurement stays public | STA-1050 |
    | Ledger, grants and prepaid admission policy | private; a public launch admission hook is added | STA-1051 |
