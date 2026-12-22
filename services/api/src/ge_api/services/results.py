@@ -494,13 +494,10 @@ class _TrialEvidence:
     collection_lost: bool = False
     #: Team repo checkout failed before grading (`sandbox-ledger.jsonl`).
     team_checkout_failure: str | None = None
-    #: Structured per-seat lifecycle, assignment, usage, and trace records.
+    #: Per-seat lifecycle/usage records, hub usage, and lock rubric metadata.
     team_members: tuple[TeamMemberEvidence, ...] = ()
-    #: Trial-wide usage parsed from `agent/hub/usage.json` under Harbor semantics.
     team_usage: TeamUsageSummary | None = None
-    #: Grader rubric task digest read from the grading `lock.json`.
     grader_task_digest: str | None = None
-    #: Explicit rubric revision string read from `lock.json`, if declared.
     rubric_revision: str | None = None
 
     @property
@@ -1077,12 +1074,12 @@ def _read_lock_metadata(
     raw_task, raw_ver = lock.get("task"), lock.get("verifier")
     task = raw_task if isinstance(raw_task, Mapping) else {}
     ver = raw_ver if isinstance(raw_ver, Mapping) else {}
-    raw = (
-        lock.get("rubric_revision")
-        or ver.get("rubric_revision")
-        or task.get("rubric_revision")
+    revs = (
+        lock.get("rubric_revision"),
+        ver.get("rubric_revision"),
+        task.get("rubric_revision"),
     )
-    rev = raw.strip() if isinstance(raw, str) and raw.strip() else None
+    rev = next((v.strip() for v in revs if isinstance(v, str) and v.strip()), None)
     return _digest(task.get("digest")), rev
 
 
@@ -2510,10 +2507,13 @@ async def ingest_trial_result(
         evidence.atif_final_metrics,
     )
     if agent_info.get("name") == TEAM_HARNESS and (u := evidence.team_usage):
-        # Fill only missing totals from hub usage.json; never sum on top of Harbor/ATIF.
-        n_input = u.n_input_tokens if n_input is None else n_input
-        n_cache = u.n_cache_tokens if n_cache is None else n_cache
-        n_output = u.n_output_tokens if n_output is None else n_output
+        # Fill missing totals as one coherent set from hub usage.json; never mix.
+        if n_input is None and n_cache is None and n_output is None:
+            n_input, n_cache, n_output = (
+                u.n_input_tokens,
+                u.n_cache_tokens,
+                u.n_output_tokens,
+            )
         if cost is None and u.cost_usd is not None:
             cost, cost_source = u.cost_usd, CostMeasurementSource.HARBOR_CONTEXT
     _, placeholder_zero = _harbor_cost_evidence(usage_record, evidence.retained_metrics)
@@ -3145,27 +3145,23 @@ async def ingest_trial_result(
         ~job_evidence_allowed(None),
     )
     reward_withheld = _reward_withheld(trial_result)
+    sidecars_ok = _sidecars_allowed(evidence)
     reward_source = (
         zero_reward_view(trial_result)
         if error_zero and attempt_failure is None and not reward_withheld
         else trial_result
     )
     grader_task_digest, rubric_revision = _resolve_rubric_metadata(
-        scrubbed_trial,
-        evidence,
-        task_digest,
-        harness=harness,
-        grading_only=grading_only,
-        scrub=scrub,
+        scrubbed_trial, evidence, task_digest, harness, grading_only, scrub
     )
     grade_status = _compute_grade_status(
-        authority=evidence.authority,
-        reward_withheld=reward_withheld,
-        attempt_failure=attempt_failure,
-        exception_type=effective_exception_type,
-        finished=_timestamp(scrubbed_trial.get("finished_at")) is not None,
-        trial_result=reward_source,
-        reward_errors=reward_errors if _sidecars_allowed(evidence) else None,
+        evidence.authority,
+        reward_withheld,
+        attempt_failure,
+        effective_exception_type,
+        _timestamp(scrubbed_trial.get("finished_at")) is not None,
+        reward_source,
+        reward_errors if sidecars_ok else None,
     )
     values: dict[str, Any] = {
         "owner_only": private_execution,
@@ -3271,17 +3267,24 @@ async def ingest_trial_result(
     if _context is None:
         await notify_leaderboard_pages(session, configs=context.labelled)
 
-    if harness == TEAM_HARNESS or evidence.team_members:
-        planned_specs = {
+    ar = scrubbed_trial.get("agent_result")
+    meta = ar.get("metadata") if isinstance(ar, Mapping) else None
+    team = meta.get("team") if isinstance(meta, Mapping) else None
+    has_seats = isinstance(team, Mapping) and bool(
+        team.get("seats") if isinstance(team.get("seats"), Mapping) else None
+    )
+    if evidence.team_members or (harness == TEAM_HARNESS and has_seats):
+        specs = {
             r.seat_name: PlannedSeatSpec(r.role, r.cli, r.model, r.reasoning)
             for r in team_seat_rows
         }
-        merged_members = merge_team_member_evidence(
+        payload_src = scrubbed_trial if not evidence.team_members else None
+        merged = merge_team_member_evidence(
             evidence.team_members,
-            planned_seats=planned_specs or None,
-            result_payload=scrubbed_trial if not evidence.team_members else None,
+            planned_seats=specs or None,
+            result_payload=payload_src,
         )
-        await _ingest_team_members(session, trial_id, merged_members, scrub=scrub)
+        await _ingest_team_members(session, trial_id, merged, scrub=scrub)
 
     # Reward dimensions need their raw identity until collision detection has
     # compared it with the scrubbed key. Passing the already-walked document
@@ -3296,13 +3299,6 @@ async def ingest_trial_result(
     # accidentally carry sidecars across the authority boundary.
     # An unproven trial (the Docker lane, or a regrade whose agent ran in its source
     # job) carries them only when its reader read them.
-    sidecars_allowed = evidence.authority in (
-        "host_attested",
-        "batch_attested",
-        "legacy_unverified",
-    ) or (
-        evidence.reason in UNPROVEN_EVIDENCE_REASONS and evidence.reward_details_present
-    )
     if evidence.authority == "absent":
         # Cancellation owns the scope even if Harbor or a partial writer left a
         # numeric aggregate, error document, or criterion document behind.
@@ -3320,7 +3316,7 @@ async def ingest_trial_result(
             session,
             trial_id,
             reward_source,
-            reward_errors=reward_errors if sidecars_allowed else None,
+            reward_errors=reward_errors if sidecars_ok else None,
             scrub=scrub,
             attempt_failure=attempt_failure,
             reward_withheld=reward_withheld,
@@ -3328,7 +3324,7 @@ async def ingest_trial_result(
         # A failed attempt (166) or withheld grade is not a scored result: suppress
         # its criterion sidecar so /trials never renders scored rows for it.
         details_allowed = (
-            sidecars_allowed and attempt_failure is None and not reward_withheld
+            sidecars_ok and attempt_failure is None and not reward_withheld
         )
         await _ingest_criterion_results(
             session,
@@ -3541,31 +3537,33 @@ def _resolve_rubric_metadata(
     trial_result: Mapping[str, Any],
     evidence: _TrialEvidence,
     task_digest: str | None,
-    *,
     harness: str,
     grading_only: bool,
     scrub: Callable[[str], str],
 ) -> tuple[str | None, str | None]:
-    """Resolve `(grader_task_digest, rubric_revision)` from verifier/lock metadata."""
+    """Resolve `(grader_task_digest, rubric_revision)` from lock then verifier."""
     v = trial_result.get("verifier_result")
     v_map = v if isinstance(v, Mapping) else {}
     raw_meta = v_map.get("metadata")
     m_map = raw_meta if isinstance(raw_meta, Mapping) else {}
+    ok = _sidecars_allowed(evidence)
+    pay_dg = _digest(m_map.get("grader_task_digest") or v_map.get("grader_task_digest"))
     digest = (
-        _digest(m_map.get("grader_task_digest") or v_map.get("grader_task_digest"))
-        or evidence.grader_task_digest
+        evidence.grader_task_digest
+        or (pay_dg if ok else None)
         or (task_digest if harness == TEAM_HARNESS or grading_only else None)
     )
     if digest is not None and scrub(digest) != digest:
         digest = None
-    raw_rev = (
-        m_map.get("rubric_revision")
-        or v_map.get("rubric_revision")
-        or trial_result.get("rubric_revision")
-        or evidence.rubric_revision
-    )
-    rev = (
-        scrub(raw_rev.strip()) if isinstance(raw_rev, str) and raw_rev.strip() else None
+    cands: tuple[object, ...] = (evidence.rubric_revision,)
+    if ok:
+        cands += (
+            m_map.get("rubric_revision"),
+            v_map.get("rubric_revision"),
+            trial_result.get("rubric_revision"),
+        )
+    rev = next(
+        (scrub(c.strip()) for c in cands if isinstance(c, str) and c.strip()), None
     )
     if rev is None and harness == TEAM_HARNESS and digest is not None:
         rev = digest
@@ -3573,7 +3571,6 @@ def _resolve_rubric_metadata(
 
 
 def _compute_grade_status(
-    *,
     authority: str,
     reward_withheld: bool,
     attempt_failure: AttemptFailure | None,
@@ -3608,18 +3605,6 @@ def _compute_grade_status(
     return "incomplete" if numeric or finished else None
 
 
-_SCRUBBED_MEMBER_FIELDS = (
-    "role",
-    "planned_cli",
-    "planned_model",
-    "planned_reasoning",
-    "observed_cli",
-    "observed_model",
-    "observed_version",
-    "startup_error",
-)
-
-
 async def _ingest_team_members(
     session: AsyncSession,
     trial_id: UUID,
@@ -3628,20 +3613,28 @@ async def _ingest_team_members(
     scrub: Callable[[str], str],
 ) -> None:
     """Replace per-seat `TrialTeamMember` rows idempotently for *trial_id*."""
-    await session.execute(
-        sa.delete(TrialTeamMember).where(TrialTeamMember.trial_id == trial_id)
-    )
     rows: list[dict[str, Any]] = []
+    seen: dict[str, str] = {}
     for member in members:
         seat_name = scrub(member.seat_name).strip()
         if not seat_name:
             continue
+        if (prev := seen.get(seat_name)) is not None and prev != member.seat_name:
+            raise ValueError("team seat names collide after credential redaction")
+        seen[seat_name] = member.seat_name
         row = {"trial_id": trial_id, **asdict(member), "seat_name": seat_name}
-        for key in _SCRUBBED_MEMBER_FIELDS:
-            if row[key]:
-                row[key] = scrub(row[key])
+        for key, value in row.items():
+            if isinstance(value, str) and key not in {
+                "seat_name",
+                "lifecycle_status",
+                "trace_digest",
+            }:
+                row[key] = scrub(value)
         row["trace_digest"] = _digest(member.trace_digest)
         rows.append(row)
+    await session.execute(
+        sa.delete(TrialTeamMember).where(TrialTeamMember.trial_id == trial_id)
+    )
     if rows:
         await session.execute(sa.insert(TrialTeamMember).values(rows))
 

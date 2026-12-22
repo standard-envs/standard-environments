@@ -89,3 +89,10 @@
   status: pass
   method: "Read Hosted team-harness section (lines 2930-2975) against team_evidence.py, results.py, retained_agent_metadata.py, retained_job_metrics.py, trial_policy.py, score_projection.py, evaluation_config.py, trial_projection.py, and schemas.py; earlier sections were not re-read."
   details: "Tightened Hosted team-harness prose while keeping every predicate intact."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "antigravity/sta-1075-team-ingest-and-rubrics"
+  at: "2026-12-22T06:13:41.265087Z"
+  kind: reread
+  status: pass
+  method: "Read Hosted team-harness section (lines 2930-2975) against updated team_evidence.py, results.py, and score_projection.py; earlier sections were not re-read."
+  details: "Updated Hosted team-harness section after local review fixes (evidence-absent member preservation, lock-first rubric precedence, withheld-only empty-reward TrialGrade)."

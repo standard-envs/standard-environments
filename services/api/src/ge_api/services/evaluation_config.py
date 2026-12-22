@@ -665,19 +665,14 @@ def _safe_environment(
         return None
     import_path = environment.get("import_path")
     if allow_team and import_path == _TEAM_ENVIRONMENT_IMPORT:
-        env_defaults = {
-            n: d
-            for n, d in _ENVIRONMENT_CONTROL_DEFAULTS.items()
-            if n not in {"type", "import_path", "kwargs"}
+        skip = {"type", "import_path", "kwargs"}
+        env_def = {
+            n: d for n, d in _ENVIRONMENT_CONTROL_DEFAULTS.items() if n not in skip
         }
-        env_controls = {
-            n: item
-            for n, item in environment.items()
-            if n not in {"type", "import_path", "kwargs"}
-        }
+        env_ctl = {n: v for n, v in environment.items() if n not in skip}
         if (
             environment.get("type") not in (None, "docker", "team")
-            or not _uses_only_defaults(env_controls, env_defaults)
+            or not _uses_only_defaults(env_ctl, env_def)
             or type(environment.get("kwargs", {})) is not dict
             or bool(environment.get("kwargs"))
         ):
@@ -1376,6 +1371,14 @@ def _safe_team_text(value: object, *, max_len: int = 256) -> str | None:
     return cleaned
 
 
+def _opt_team_text(raw: object, *, max_len: int = 256) -> tuple[bool, str | None]:
+    """Return `(valid, value)` for an optional public-safe team text field."""
+    if raw is None:
+        return True, None
+    val = _safe_team_text(raw, max_len=max_len)
+    return (val is not None), val
+
+
 def _normalize_team_seats(raw: object) -> dict[str, dict[str, object]] | None:
     """Normalize a trusted team seat map into deterministic public-safe records."""
     if not isinstance(raw, Mapping) or not raw:
@@ -1390,12 +1393,8 @@ def _normalize_team_seats(raw: object) -> dict[str, dict[str, object]] | None:
         if cli is None:
             return None
         scripted = entry.get("is_scripted") is True or cli == "script"
-        model = (
-            _safe_team_text(entry["model"]) if entry.get("model") is not None else None
-        )
-        if (entry.get("model") is not None and model is None) or (
-            not scripted and model is None
-        ):
+        ok_m, model = _opt_team_text(entry.get("model"))
+        if not ok_m or (not scripted and model is None):
             return None
         raw_r = next(
             (
@@ -1405,12 +1404,9 @@ def _normalize_team_seats(raw: object) -> dict[str, dict[str, object]] | None:
             ),
             None,
         )
-        reasoning = _safe_team_text(raw_r, max_len=128) if raw_r is not None else None
-        if raw_r is not None and reasoning is None:
-            return None
-        raw_ver = entry.get("harness_version")
-        ver = _safe_team_text(raw_ver, max_len=64) if raw_ver is not None else None
-        if raw_ver is not None and ver is None:
+        ok_r, reasoning = _opt_team_text(raw_r, max_len=128)
+        ok_v, ver = _opt_team_text(entry.get("harness_version"), max_len=64)
+        if not ok_r or not ok_v:
             return None
         opts: dict[str, object] = {}
         if (raw_opts := entry.get("options")) is not None:
@@ -1419,7 +1415,7 @@ def _normalize_team_seats(raw: object) -> dict[str, dict[str, object]] | None:
             for k, v in sorted(raw_opts.items()):
                 if not isinstance(k, str) or not k.strip() or len(k) > 128:
                     return None
-                val = (
+                val: object | None = (
                     _safe_team_text(v)
                     if isinstance(v, str)
                     else v
@@ -1430,13 +1426,12 @@ def _normalize_team_seats(raw: object) -> dict[str, dict[str, object]] | None:
                     return None
                 opts[k] = val
         doc: dict[str, object] = {"cli": cli}
-        for key, item in (
-            ("model", model),
-            ("reasoning", reasoning),
-            ("harness_version", ver),
-        ):
-            if item is not None:
-                doc[key] = item
+        if model is not None:
+            doc["model"] = model
+        if reasoning is not None:
+            doc["reasoning"] = reasoning
+        if ver is not None:
+            doc["harness_version"] = ver
         if scripted:
             doc["is_scripted"] = True
         if opts:

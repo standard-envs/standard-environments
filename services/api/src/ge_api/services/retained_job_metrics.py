@@ -80,23 +80,17 @@ def harbor_inventory_matches(
         contexts = len(steps_with_agent(steps))
     else:
         contexts = 1
-        agent_info = record.get("agent_info")
-        if isinstance(agent_info, Mapping) and agent_info.get("name") == TEAM_HARNESS:
-            agent_result = record.get("agent_result")
-            metadata = (
-                agent_result.get("metadata")
-                if isinstance(agent_result, Mapping)
-                else None
-            )
-            team = metadata.get("team") if isinstance(metadata, Mapping) else None
+        info, ar = record.get("agent_info"), record.get("agent_result")
+        if isinstance(info, Mapping) and info.get("name") == TEAM_HARNESS:
+            meta = ar.get("metadata") if isinstance(ar, Mapping) else None
+            team = meta.get("team") if isinstance(meta, Mapping) else None
             seats = team.get("seats") if isinstance(team, Mapping) else None
             if isinstance(seats, Mapping) and seats:
-                with_trace = sum(
-                    1
-                    for entry in seats.values()
-                    if isinstance(entry, Mapping) and entry.get("trajectory")
+                traced = sum(
+                    isinstance(e, Mapping) and bool(e.get("trajectory"))
+                    for e in seats.values()
                 )
-                contexts = with_trace if with_trace > 0 else len(seats)
+                contexts = traced or len(seats)
     return contexts == retained.get("total_trajectories") and not retained.get(
         "missing_trajectory_inventory", False
     )

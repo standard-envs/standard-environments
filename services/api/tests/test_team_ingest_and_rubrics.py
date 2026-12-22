@@ -950,3 +950,184 @@ async def test_trial_detail_projects_team_members_rubric_and_redacts_startup_err
     )
     assert plain_detail.team_members == []
     assert plain_session.scalars.await_count == 3
+
+
+# ---------------------------------------------------------------------------
+# 6. Regression guards for local review findings
+# ---------------------------------------------------------------------------
+
+
+async def test_local_review_regression_guards(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify member preservation, lock-first rubric precedence, and grade scoping."""
+    # Finding 1: re-ingest without hub/payload seats skips deleting TrialTeamMember.
+    deletes: list[str] = []
+
+    class _TrackingSession(_MockIngestSession):
+        """Record deleted tables in addition to inserted rows."""
+
+        async def execute(
+            self, statement: Any, params: list[dict[str, Any]] | None = None
+        ) -> Any:
+            """Track DELETE targets before delegating."""
+            if isinstance(statement, sa.Delete):
+                deletes.append(statement.table.name)
+            return await super().execute(statement, params)
+
+    job_id = uuid4()
+    bare_payload = _team_payload(trial_id=A, rewards={"reward": 0.5})
+    bare_payload["agent_result"] = {"n_input_tokens": 100, "n_output_tokens": 20}
+    session = _TrackingSession(
+        planned_seats=[
+            JobTeamSeat(
+                job_id=job_id,
+                seat_name="orchestrator",
+                cli="claude",
+                model="claude-opus-5-5",
+                options={},
+            )
+        ]
+    )
+    monkeypatch.setattr(results, "_intern_agent", AsyncMock(return_value=None))
+    monkeypatch.setattr(results, "_intern_model", AsyncMock(return_value=None))
+    monkeypatch.setattr(
+        results, "record_default_efforts", AsyncMock(return_value=False)
+    )
+    monkeypatch.setattr(results, "notify_leaderboard_pages", AsyncMock())
+    await results.ingest_trial_result(
+        cast(AsyncSession, session),
+        bare_payload,
+        job_id=job_id,
+        credential_source=CredentialSource.OWNER_KEYS,
+        resolve_task_by_digest=False,
+        _evidence=results._TrialEvidence(authority="batch_attested"),
+        _quality_run=None,
+        _judge_env={},
+        _gateway_quantizations=(None, None),
+        _uses_gateway_route=False,
+        _agent_route=(None, False),
+        _agent_credential_provider=None,
+        _judge_credential_source=None,
+        _judge_credential_provider=None,
+        _judge_credential_exposed=False,
+        _judge_isolation_unproven=False,
+        _judge_model_exposed=False,
+    )
+    assert "trial_team_members" not in deletes
+    assert session.team_members == []
+
+    # Finding 2 & 6: lock.json wins over payload verifier metadata; skip non-strings.
+    lock_path = tmp_path / "lock.json"
+    lock_path.write_text(
+        json.dumps(
+            {
+                "task": {"digest": DIGEST_V1},
+                "rubric_revision": 3,
+                "verifier": {"rubric_revision": "lock-rev-7"},
+            }
+        )
+    )
+    assert results._read_lock_metadata(lock_path, root=tmp_path) == (
+        DIGEST_V1,
+        "lock-rev-7",
+    )
+    forged_payload = _team_payload(
+        trial_id=B,
+        rewards={"reward": 1.0},
+        rubric_revision="forged-rev",
+        grader_task_digest=DIGEST_V2,
+    )
+    lock_session = await _run_ingest(
+        monkeypatch,
+        forged_payload,
+        evidence=results._TrialEvidence(
+            authority="batch_attested",
+            grader_task_digest=DIGEST_V1,
+            rubric_revision="lock-rev-7",
+        ),
+    )
+    assert lock_session.trial_params["grader_task_digest"] == DIGEST_V1
+    assert lock_session.trial_params["rubric_revision"] == "lock-rev-7"
+
+    # Finding 3: non-team incomplete/errored trial without rewards emits no TrialGrade.
+    plain_err = family_row(
+        trial_id=A,
+        job_id=C,
+        task_id=D,
+        task_version=1,
+        task_digest=DIGEST_V1,
+        grade_status="errored",
+        agent_name="codex",
+        outcome_class="void",
+        authoritative=True,
+        counted=False,
+        finished_at=NOON,
+        from_ungraded=True,
+        root_trial_id=A,
+        job_eligible=False,
+    )
+    monkeypatch.setattr(
+        score_projection,
+        "_load_family",
+        AsyncMock(return_value=({}, {A: plain_err}, [plain_err], [])),
+    )
+    monkeypatch.setattr(
+        score_projection, "reward_rows", AsyncMock(return_value={D: DEFAULT_ROW})
+    )
+    monkeypatch.setattr(score_projection, "usage_by_root", AsyncMock(return_value={}))
+    monkeypatch.setattr(score_projection, "_metric_values", AsyncMock(return_value={}))
+    monkeypatch.setattr(score_projection, "input_rows", lambda *_a: {})
+    proj = await score_projection.compute_family(
+        cast(
+            AsyncSession,
+            SimpleNamespace(execute=AsyncMock(return_value=Rows([]))),
+        ),
+        "acme",
+        "plain",
+    )
+    assert A not in proj.grades
+
+    # Finding 5: colliding scrubbed seat names raise ValueError before insert.
+    with pytest.raises(ValueError, match="collide"):
+        await results._ingest_team_members(
+            cast(AsyncSession, _MockIngestSession()),
+            A,
+            (
+                TeamMemberEvidence(
+                    seat_name="secret-a",
+                    trajectory_path="agent/secret-a/trajectory.json",
+                ),
+                TeamMemberEvidence(
+                    seat_name="secret-b",
+                    trajectory_path="agent/secret-b/trajectory.json",
+                ),
+            ),
+            scrub=lambda text: "[redacted]" if "secret-" in text else text,
+        )
+
+    # Finding 7: partial token totals from Harbor/ATIF do not mix with hub usage.
+    partial_payload = _team_payload(
+        trial_id=B,
+        agent_result_extra={
+            "n_input_tokens": 500,
+            "n_cache_tokens": None,
+            "n_output_tokens": None,
+            "cost_usd": None,
+        },
+    )
+    s_no_mix = await _run_ingest(
+        monkeypatch,
+        partial_payload,
+        evidence=results._TrialEvidence(
+            authority="batch_attested",
+            team_usage=TeamUsageSummary(
+                n_input_tokens=9999,
+                n_cache_tokens=4000,
+                n_output_tokens=777,
+                cost_usd=0.33,
+            ),
+        ),
+    )
+    assert s_no_mix.trial_params["n_input_tokens"] == 500
+    assert s_no_mix.trial_params["n_output_tokens"] is None

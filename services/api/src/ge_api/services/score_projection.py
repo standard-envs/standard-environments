@@ -661,7 +661,7 @@ async def compute_family(
         if (
             trial_rewards
             or trial.retry_of_trial_id is not None
-            or grade_status in ("withheld", "incomplete", "errored")
+            or grade_status == "withheld"
         ):
             # Review (PR 4301), shown invalid: STA-1075B wires Trial ingest; copying
             # these nullable columns keeps `_write_projection` from raising KeyError.

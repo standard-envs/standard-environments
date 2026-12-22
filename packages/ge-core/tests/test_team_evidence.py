@@ -454,3 +454,41 @@ def test_parse_team_evidence_ignores_symlinked_hub_and_trajectory_files(
     )
     assert parsed.members == ()
     assert parsed.usage is None
+
+
+def test_parse_team_evidence_without_hub_uses_unknown_and_keeps_explicit_completed(
+    tmp_path: Path,
+) -> None:
+    """Missing hub evidence yields unknown (not unassigned); explicit completed wins."""
+    no_hub = parse_team_evidence(
+        None,
+        {
+            "agent_info": {"name": "team-harness", "version": "0.1.0"},
+            "agent_result": {
+                "metadata": {
+                    "team": {
+                        "seats": {
+                            "agent1": {"cli": "codex", "effort": "high"},
+                            "reviewer": {"cli": "claude", "status": "completed"},
+                        }
+                    }
+                }
+            },
+        },
+        planned_seats={"agent2": PlannedSeatSpec(cli="pi", model="deepseek-flash")},
+    )
+    by_seat = {m.seat_name: m for m in no_hub.members}
+    assert by_seat["agent1"].lifecycle_status == "unknown"
+    assert by_seat["agent1"].assigned is None
+    assert by_seat["agent1"].planned_reasoning is None
+    assert by_seat["agent2"].lifecycle_status == "unknown"
+    assert by_seat["agent2"].assigned is None
+    assert by_seat["reviewer"].lifecycle_status == "completed"
+
+    trial_dir = tmp_path / "trial__explicit"
+    _write_json(
+        trial_dir / "agent" / "hub" / "lifecycle.json",
+        {"seats": {"reviewer": {"cli": "claude", "status": "completed"}}},
+    )
+    explicit = parse_team_evidence(trial_dir, None)
+    assert explicit.members[0].lifecycle_status == "completed"
