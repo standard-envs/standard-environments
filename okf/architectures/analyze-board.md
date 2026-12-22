@@ -1910,8 +1910,11 @@ tasks are unavailable, no stored board or one the viewer may not read shows Stan
 a note saying why; Refresh under Model groups, on Metrics or SE Analyze, reads the summary,
 the model rows and the setup's board again, so a group saved or a board built since replaces the note. On a dataset, the summary
 is read only after the saved opening view answers; until then Metrics shows "Loading stored
-statistics…" and draws no board. Under Model groups the hidden Standard group's loading,
-empty ("No graded attempts in this group yet.") and error lines are not shown.
+statistics…" and draws no board. While Model groups is deciding or on screen, Analyze
+starts no Standard summary, definition subscription or page (`standardComparisonEnabled`).
+A Standard selection or a real fallback starts them. Under Model groups the hidden
+Standard group's loading, empty ("No graded attempts in this group yet.") and error
+lines are not shown.
 
 On a dataset, Metrics also shows Standard when it falls back from Model groups.
 If the selected group is listed but its page read fails with no usable data,

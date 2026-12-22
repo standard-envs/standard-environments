@@ -49,6 +49,11 @@ import { useAnalyzeRunOwnership } from "@/data/analyze-run-ownership";
 import { ANALYZE_NAME, SITE_SHORT_NAME } from "@/lib/site";
 import { effortLabel, PROVIDER_DEFAULT } from "@/lib/effort-label";
 
+/** Standard comparison reads run when grouping applies and Model groups is neither deciding nor shown. */
+export function standardComparisonEnabled(followsGrouping: boolean, modelDeciding: boolean, modelRows: boolean) {
+  return followsGrouping && !modelDeciding && !modelRows;
+}
+
 // Metrics is the stored Analyze board on both kinds, which compares up to this many run groups.
 const BOARD_LINEUP = 20;
 // Page size for benchmark-wide analysis history; +1 lookahead stays within list_analyses's 50-row batch.
@@ -596,8 +601,6 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   const modelView = followsGrouping && grouping.models === true;
   // A signed-in dataset reader can edit personal groups. Public groups still require admin access.
   const canEditGroups = !custom || canEdit;
-  const group = useLeaderboardComparison({ benchmarkId: source.id, ownerKind, isAdmin: capabilities.isAdmin, devUserId: identity.userId,
-    canEdit: canEditGroups, showEditing: !modelView, enabled: followsGrouping, completeEvidence: custom, keepComparisonFocus });
   const modelMetrics = workspace === "metrics" && modelView;
   const modelSubjects = modelView && !grouping.waiting;
   const modelSummary = useModelGroupSummary(ownerKind, source.id, identity.userId ?? "", grouping.audience, modelSubjects, keepComparisonFocus);
@@ -608,6 +611,9 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   const modelFallback = !modelView || modelSummary.isPending ? null : modelFallbackReason(modelSummary, modelMetrics ? modelStatus.error : null, custom ? "benchmark" : "dataset");
   const modelDeciding = followsGrouping && (grouping.waiting || (modelView && modelSummary.isPending));
   const modelRows = modelView && !!settingsId && !modelFallback && !modelDeciding;
+  // Standard reads start once Model groups is neither deciding nor on screen.
+  const group = useLeaderboardComparison({ benchmarkId: source.id, ownerKind, isAdmin: capabilities.isAdmin, devUserId: identity.userId,
+    canEdit: canEditGroups, showEditing: !modelView, enabled: standardComparisonEnabled(followsGrouping, modelDeciding, modelRows), completeEvidence: custom, keepComparisonFocus });
   const modelBoardShown = modelMetrics && modelRows;
   // The saved model groups' rows, read once from the page every other Model groups surface reads.
   const modelPageKey = [...modelGroupKey(ownerKind, identity.userId ?? "", source.id, grouping.audience), "analyze-rows"];

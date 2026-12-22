@@ -85,28 +85,25 @@ it("opens Metrics on the setup's board once the benchmark has a saved model grou
   expect(await screen.findByText(/when this setup's scores last changed/)).toBeInTheDocument();
 });
 
-/** Opens Model groups with its summary read held back after the Standard rows it may replace arrived; returns what lets the summary answer. */
+/** Opens Model groups with its summary read held back, before any Standard read; returns what lets the summary answer. */
 async function holdSummary() {
   remember("custom", "models");
   withSetup();
   const answered = vi.mocked(fetchCustomBenchmarkJson).getMockImplementation()!;
-  let settle!: () => void, rowsAnswered = false;
+  let settle!: () => void;
   vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path, init) => {
     if (path.includes("/model-groups/summary")) return new Promise((resolve) => { settle = () => resolve(settings()); });
-    const result = await answered(path, init);
-    if (path.includes("/leaderboard?")) rowsAnswered = true;
-    return result;
+    return answered(path, init);
   });
   mount("custom");
-  await waitFor(() => expect(rowsAnswered).toBe(true));
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+  await waitFor(() => expect(screen.getByRole("button", { name: "Model groups" })).toHaveAttribute("aria-pressed", "true"));
   await waitFor(() => expect(settle).toBeTypeOf("function"));
   return settle;
 }
 
 /** How each row of the shared mark table puts the Model groups choice in its state. */
 const MARK_STATES: Record<string, () => Promise<void>> = {
-  "Model groups choice not settled, Standard rows read": async () => { await holdSummary(); },
+  "Model groups choice not settled, Standard rows not read": async () => { await holdSummary(); },
   "Model groups choice settled": async () => {
     const settle = await holdSummary();
     settle();
@@ -323,8 +320,8 @@ it("shows no Standard group notice above a model board", async () => {
     : path.includes("/model-groups/summary") ? settings() : path.endsWith("/groups/summary") ? groupsResponse(path) : { ...groupsResponse(path) as object, items: [], incomplete: [], total: 0 });
   mount("custom");
   expect(await screen.findByRole("button", { name: "+ Add run group" })).toBeInTheDocument();
-  await waitFor(() => expect(vi.mocked(fetchCustomBenchmarkJson).mock.calls.some(([path]) => String(path).includes("/leaderboard?"))).toBe(true));
-  await new Promise((resolve) => setTimeout(resolve, 50));
+  await waitFor(() => expect(vi.mocked(fetchCustomBenchmarkJson).mock.calls.some(([path]) => /\/leaderboard\/model-groups\?/.test(String(path)))).toBe(true));
+  expect(vi.mocked(fetchCustomBenchmarkJson).mock.calls.some(([path]) => String(path).includes("/leaderboard?"))).toBe(false);
   expect(screen.getByText(/when this setup's scores last changed/)).toBeInTheDocument();
   expect(screen.queryByText("No graded attempts in this group yet.")).not.toBeInTheDocument();
 });
@@ -518,7 +515,146 @@ async function openLiveModelRows(kind: "custom" | "dataset", subject: string) {
   return client;
 }
 
-it("reads a cold Analyze load's summaries and model page once each, after the stream that names them is ready", async () => {
+/** Standard comparison reads on either surface: the summary, the dataset group list, a custom page, or a dataset group page. */
+function standardReads() {
+  return vi.mocked(fetchCustomBenchmarkJson).mock.calls.map(([path]) => String(path)).filter((path) => path.endsWith("/leaderboard/groups/summary") || path.endsWith("/leaderboard/groups") || /\/leaderboard\?/.test(path) || /\/leaderboard\/groups\/[^/]+\/leaderboard/.test(path));
+}
+
+/** Model groups is on screen, so neither the Standard summary nor its page is read. */
+it("reads no Standard summary or page on a cold Model groups load", async () => {
+  withSetup();
+  window.history.replaceState(null, "", "/?view=analyze");
+  mount("custom");
+  await waitFor(() => expect(screen.getByRole("button", { name: "Model groups" })).toHaveAttribute("aria-pressed", "true"));
+  await screen.findByText(/when this setup's scores last changed/);
+  expect(standardReads()).toEqual([]);
+});
+
+/** Closing and opening Analyze again stays on the model board without a Standard read. */
+it("reads no Standard summary or page when Analyze reopens on Model groups", async () => {
+  withSetup();
+  window.history.replaceState(null, "", "/?view=analyze");
+  const view = mount("custom");
+  await screen.findByText(/when this setup's scores last changed/);
+  view.unmount();
+  mount("custom");
+  await screen.findByText(/when this setup's scores last changed/);
+  expect(standardReads()).toEqual([]);
+});
+
+/** The opening answer has not arrived, so the page has not chosen a grouping yet. */
+it("reads no Standard summary or page while the opening choice is delayed", async () => {
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation((path) => path.endsWith("/model-groups/default") ? new Promise(() => {}) : Promise.resolve(groupsResponse(path)));
+  window.history.replaceState(null, "", "/?view=analyze");
+  mount("custom");
+  expect(await screen.findByText("Loading stored statistics…")).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Model groups" })).toHaveAttribute("aria-pressed", "false");
+  expect(standardReads()).toEqual([]);
+});
+
+/** Model groups is chosen and its summary has not answered, so the Standard page stays unread. */
+it("reads no Standard page while the model summary is delayed", async () => {
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path) => path.endsWith("/model-groups/default") ? { audience: "custom", settings_ids: { custom: SETUP } }
+    : path.includes("/model-groups/summary") ? new Promise(() => {}) : groupsResponse(path));
+  window.history.replaceState(null, "", "/?view=analyze");
+  mount("custom");
+  await waitFor(() => expect(screen.getByRole("button", { name: "Model groups" })).toHaveAttribute("aria-pressed", "true"));
+  expect(screen.getByText("Loading stored statistics…")).toBeInTheDocument();
+  expect(standardReads()).toEqual([]);
+});
+
+/** A fallback has no model board, so the Standard summary and page start then. */
+it("reads the Standard summary and page when the setup has no stored board", async () => {
+  window.history.replaceState(null, "", "/?view=analyze");
+  withSetup();
+  vi.mocked(fetchAnalyzeBoardStatus).mockImplementation(async (source) => {
+    if ("settingsId" in source) throw new CustomBenchmarkRequestError("no statistics stored for this setup yet", 404);
+    return BOARD_STATUS as never;
+  });
+  onTestFinished(() => { vi.mocked(fetchAnalyzeBoardStatus).mockImplementation(async () => BOARD_STATUS as never); });
+  mount("custom");
+  expect(await screen.findByText(/showing Standard groups/)).toBeInTheDocument();
+  await waitFor(() => expect(standardReads().some((path) => path.endsWith("/leaderboard/groups/summary"))).toBe(true));
+  await waitFor(() => expect(standardReads().some((path) => /\/leaderboard\?/.test(path))).toBe(true));
+});
+
+/** A click on Standard leaves the model board and starts the Standard reads. */
+it("reads the Standard summary and page after switching from Model groups", async () => {
+  window.history.replaceState(null, "", "/?view=analyze");
+  withSetup();
+  const user = userEvent.setup();
+  mount("custom");
+  await screen.findByText(/when this setup's scores last changed/);
+  expect(standardReads()).toEqual([]);
+  await user.click(screen.getByRole("button", { name: "Standard" }));
+  expect(await screen.findByLabelText("Leaderboard group")).toBeInTheDocument();
+  await waitFor(() => expect(standardReads().some((path) => /\/leaderboard\?/.test(path))).toBe(true));
+});
+
+/** A Standard choice made under this setup opens on its saved group. */
+it("opens a saved Standard group from the address on a Standard choice", async () => {
+  rememberScoped("custom", "standard", "custom");
+  const saved = groupsSummary.groups[0].group_id;
+  window.history.replaceState(null, "", `/?view=analyze&leaderboard_group=${saved}`);
+  withSetup();
+  mount("custom");
+  expect(await screen.findByLabelText("Leaderboard group")).toHaveValue(saved);
+  await waitFor(() => expect(standardReads().some((path) => path.includes(`group_id=${saved}`))).toBe(true));
+});
+
+/** The dataset group list ends at `/leaderboard/groups`, so a counter that skips that exact path misses it. */
+it("counts the dataset group list and its page after a Standard switch, and neither under Model groups", async () => {
+  window.history.replaceState(null, "", "/?view=analyze&leaderboard_models_audience=public");
+  withSetup({ audience: "public" });
+  const user = userEvent.setup();
+  mount("dataset");
+  await screen.findByText(/when this setup's scores last changed/);
+  expect(standardReads()).toEqual([]);
+  await user.click(screen.getByRole("button", { name: "Standard" }));
+  await waitFor(() => expect(standardReads().some((path) => path.endsWith("/leaderboard/groups"))).toBe(true));
+  await waitFor(() => expect(standardReads().some((path) => /\/leaderboard\/groups\/[^/]+\/leaderboard/.test(path))).toBe(true));
+});
+
+/** A shown model board that is then refused starts the Standard reads, and a recovered board stops them. */
+it("reads Standard after a shown model board is refused, and stops after it recovers", async () => {
+  window.history.replaceState(null, "", "/?view=analyze");
+  withSetup();
+  let refuse = false;
+  vi.mocked(fetchAnalyzeBoardStatus).mockImplementation(async (source) => {
+    if ("settingsId" in source && refuse) throw new CustomBenchmarkRequestError("Trials unavailable", 404);
+    return BOARD_STATUS as never;
+  });
+  onTestFinished(() => { vi.mocked(fetchAnalyzeBoardStatus).mockImplementation(async () => BOARD_STATUS as never); });
+  const user = userEvent.setup();
+  mount("custom");
+  await screen.findByText(/when this setup's scores last changed/);
+  expect(standardReads()).toEqual([]);
+  refuse = true;
+  await user.click(screen.getByRole("button", { name: "Refresh" }));
+  expect(await screen.findByText(/showing Standard groups/)).toBeInTheDocument();
+  await waitFor(() => expect(standardReads().some((path) => path.endsWith("/leaderboard/groups/summary"))).toBe(true));
+  refuse = false;
+  await user.click(screen.getByRole("button", { name: "Refresh" }));
+  await waitFor(() => expect(screen.queryByText(/showing Standard groups/)).not.toBeInTheDocument());
+  await screen.findByText(/when this setup's scores last changed/);
+  const recovered = standardReads().length;
+  await user.click(screen.getByRole("button", { name: "Refresh" }));
+  await screen.findByText(/when this setup's scores last changed/);
+  expect(standardReads()).toHaveLength(recovered);
+});
+
+/** A live definition notice refreshes the model page and starts no Standard read. */
+it("refreshes model rows from a definition notice without a Standard read", async () => {
+  const { reads } = modelRowsResponses();
+  await openLiveModelRows("custom", RECIPIENT_DEFINITION);
+  await waitFor(() => expect(reads.pages).toHaveLength(1));
+  expect(standardReads()).toEqual([]);
+  await act(async () => emitChange([RECIPIENT_DEFINITION]));
+  await waitFor(() => expect(reads.pages).toHaveLength(2));
+  expect(standardReads()).toEqual([]);
+});
+
+it("reads a cold Analyze load's model summary and page once each, and no Standard summary, after the stream is ready", async () => {
   const { reads } = modelRowsResponses();
   installFakeEventSource();
   onTestFinished(/** Restore EventSource outside these live-reader cases. */ () => { vi.unstubAllGlobals(); });
@@ -532,7 +668,7 @@ it("reads a cold Analyze load's summaries and model page once each, after the st
   await waitFor(/** The model page starts once its summary answers. */ () => expect(reads.pages).toHaveLength(1));
   await screen.findByText(/when this setup's scores last changed/);
   await act(/** A second ready on the same stream hears nothing new. */ async () => markReady());
-  expect([reads.summary, groupSummaries(), reads.pages.length]).toEqual([1, 1, 1]);
+  expect([reads.summary, groupSummaries(), reads.pages.length]).toEqual([1, 0, 1]);
 });
 
 /** Read a visible row label from the table, including while it is Building. */
@@ -886,8 +1022,8 @@ it("keeps a setup board's display choices through the hidden Standard group's re
   const table = async () => (await screen.findAllByRole("button", { name: "Table" }))[0];
   await user.click(await table());
   expect(await table()).toHaveAttribute("aria-pressed", "true");
-  // The page asked for the Standard groups' summary, so the choice is kept through that refusal.
-  await waitFor(() => expect(vi.mocked(fetchCustomBenchmarkJson).mock.calls.some(([path]) => path.endsWith("/leaderboard/groups/summary"))).toBe(true));
+  // Model groups is on screen, so the refused Standard summary is never asked for.
+  expect(vi.mocked(fetchCustomBenchmarkJson).mock.calls.some(([path]) => path.endsWith("/leaderboard/groups/summary"))).toBe(false);
   // The setup's rows fail, so the board leaves; Refresh brings it back.
   rows = false;
   await user.click(screen.getByRole("button", { name: "Refresh" }));
@@ -958,9 +1094,9 @@ it.each(["custom", "dataset"] as const)("opens a %s setup board's cards on their
   expect(back, "MODEL_ROWS_409_RESETS_CHOICES").toHaveAttribute("aria-pressed", "false");
 });
 
-it.each(["custom", "dataset"] as const)("keeps a %s setup board's choices through a rows 503 and the Standard group's background 404", async (kind) => {
+it.each(["custom", "dataset"] as const)("keeps a %s setup board's choices through a rows 503 without reading the Standard group", async (kind) => {
   const server = await setupBoardOnTable(kind);
-  await waitFor(() => expect(server.standardReads).toBeGreaterThan(0));
+  expect(server.standardReads).toBe(0);
   server.rows.push(503);
   await rowsNotice();
   expect(await screen.findByText("Service unavailable")).toBeInTheDocument();

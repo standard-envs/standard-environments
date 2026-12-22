@@ -58,7 +58,9 @@ selector fills after the ready.
 
 The Standard summary's read and definition subscription begin after comparison
 navigation is restored, alongside the named page's startup. They do not wait for
-Zero's page answer. This lets a delayed grouping decision open one initial stream.
+Zero's page answer. Analyze starts them only once Model groups is neither
+deciding nor on screen (`standardComparisonEnabled`), so a delayed opening
+choice reads no Standard summary or page.
 
 ## The stored row's first delivery (2026-12-17)
 

@@ -111,7 +111,8 @@ it("keeps a hidden Standard error out of Model groups and its Refresh", async ()
   await deliver(1001);
   expect(screen.getByRole("alert")).toHaveTextContent("Saved tasks unavailable");
   await refresh();
-  expect(requests).toEqual([page]);
+  // Model groups is on screen, so the refused Standard page is never requested.
+  expect(requests).toEqual([]);
   expect(fetchRunGroups).toHaveBeenCalledTimes(1);
 });
 
