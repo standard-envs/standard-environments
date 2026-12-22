@@ -269,6 +269,18 @@ def test_a_bedrock_slash_name_keeps_the_region_price() -> None:
     ) == live_cost.estimate_live_cost("us.anthropic.claude-sonnet-5-6", usage)
 
 
+def test_cached_and_written_tokens_above_the_input_total_price_nothing() -> None:
+    """Cached plus written tokens past the input total has no price, on both paths."""
+    usage = {
+        "input_tokens": 100,
+        "output_tokens": 0,
+        "cached_input_tokens": 60,
+        "cache_write_input_tokens": 60,
+    }
+    assert live_cost.estimate_live_cost("claude-haiku-5-5", usage) is None
+    assert live_cost.estimate_live_cost("claude-sonnet-5-6", usage) is None
+
+
 def test_unknown_model_is_unpriced() -> None:
     assert (
         live_cost.estimate_live_cost(

@@ -103,7 +103,10 @@ def estimate_live_cost(model_name: str | None, usage: dict[str, Any]) -> float |
         if not isinstance(value, int) or isinstance(value, bool) or value < 0:
             return None
         tokens[field] = value
-    if tokens["cached_input_tokens"] > tokens["input_tokens"]:
+    if (
+        tokens["cached_input_tokens"] + tokens["cache_write_input_tokens"]
+        > tokens["input_tokens"]
+    ):
         return None
     litellm = litellm_module()
     if litellm is None:

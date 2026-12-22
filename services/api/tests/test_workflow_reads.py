@@ -936,6 +936,10 @@ async def test_list_runs_orders_newest_first_paginates_filters_lane_and_sums_cou
         db.sessions[UUID(int=302)].estimated_cost_usd = 0.03
         both = await client.get(f"/workflows/{WORKFLOW}/runs?lane=mac&limit=2")
         assert both.json()["runs"][0]["estimated_cost_usd"] == pytest.approx(0.05)
+        db.sessions[UUID(int=301)].estimated_cost_usd = 1e308
+        db.sessions[UUID(int=302)].estimated_cost_usd = 1e308
+        overflow = await client.get(f"/workflows/{WORKFLOW}/runs?lane=mac&limit=2")
+        assert overflow.json()["runs"][0]["estimated_cost_usd"] is None
         assert (
             runs1[1]["session_count"],
             runs1[1]["step_count"],
@@ -1039,6 +1043,12 @@ async def test_get_run_orders_sessions_oldest_first_resolves_parent_no_key_prefi
         self_parent.last_batch = 0
         resp3 = await client.get(f"/workflows/{WORKFLOW}/runs/{run.run_id}")
         assert resp3.json()["estimated_cost_usd"] == pytest.approx(0.02)
+        child.estimated_cost_usd = 1e308
+        lead.estimated_cost_usd = 1e308
+        child.last_batch = 1
+        lead.last_batch = 1
+        resp4 = await client.get(f"/workflows/{WORKFLOW}/runs/{run.run_id}")
+        assert resp4.json()["estimated_cost_usd"] is None
     sessions = body["sessions"]
     assert [s["session_id"] for s in sessions] == [
         str(child.session_id),

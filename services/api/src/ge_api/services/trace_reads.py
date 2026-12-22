@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -14,6 +16,14 @@ from ge_api.db.tables import TraceFolder, TraceRun, TraceSession
 from ge_api.services.traces import TraceNotFound, readable_trace_folders
 from ge_core.live_relay import workflow_run_prefix
 from ge_core.ports.identity import Principal
+
+
+def _finite_total(costs: list[float]) -> float | None:
+    """The sum of the session figures, or ``None`` when none exist or it overflows."""
+    if not costs:
+        return None
+    total = sum(costs)
+    return total if math.isfinite(total) else None
 
 
 class WorkflowRunRead(BaseModel):
@@ -189,35 +199,49 @@ async def list_workflow_runs(
     if not runs:
         return []
     run_ids = [run.run_id for run in runs]
-    grouped = (
-        await session.execute(
-            sa.select(
-                TraceSession.run_id,
-                sa.func.count(TraceSession.session_id),
-                sa.func.coalesce(sa.func.sum(TraceSession.step_count), 0),
-                sa.func.sum(TraceSession.total_tokens),
-                sa.func.sum(TraceSession.estimated_cost_usd),
-                sa.func.bool_or(
-                    sa.and_(
-                        TraceSession.last_batch > 0,
-                        TraceSession.estimated_cost_usd.is_(None),
-                    )
-                ),
-            )
-            .where(TraceSession.run_id.in_(run_ids))
-            .group_by(TraceSession.run_id)
-        )
-    ).all()
+    # Two finite figures can add past the column's range, and Postgres raises instead
+    # of returning infinity, so the page shows no total.
+    try:
+        grouped = await _session_totals(session, run_ids)
+    except sa.exc.DBAPIError:
+        grouped = []
     counts = {
         run_id: (
             int(sessions),
             int(steps),
             int(tokens) if tokens is not None else None,
-            None if unpriced else float(cost) if cost is not None else None,
+            None
+            if unpriced
+            else _finite_total([float(cost)] if cost is not None else []),
         )
         for run_id, sessions, steps, tokens, cost, unpriced in grouped
     }
     return [_run_read(run, *counts.get(run.run_id, (0, 0, None, None))) for run in runs]
+
+
+async def _session_totals(session: AsyncSession, run_ids: list[UUID]) -> list[Any]:
+    """Per-run session counts, token sums and cost sums for the listed runs."""
+    return list(
+        (
+            await session.execute(
+                sa.select(
+                    TraceSession.run_id,
+                    sa.func.count(TraceSession.session_id),
+                    sa.func.coalesce(sa.func.sum(TraceSession.step_count), 0),
+                    sa.func.sum(TraceSession.total_tokens),
+                    sa.func.sum(TraceSession.estimated_cost_usd),
+                    sa.func.bool_or(
+                        sa.and_(
+                            TraceSession.last_batch > 0,
+                            TraceSession.estimated_cost_usd.is_(None),
+                        )
+                    ),
+                )
+                .where(TraceSession.run_id.in_(run_ids))
+                .group_by(TraceSession.run_id)
+            )
+        ).all()
+    )
 
 
 async def read_workflow_run(
@@ -262,7 +286,7 @@ async def read_workflow_run(
     costs = [
         row.estimated_cost_usd for row in rows if row.estimated_cost_usd is not None
     ]
-    estimated_cost = None if unpriced or not costs else sum(costs)
+    estimated_cost = None if unpriced else _finite_total(costs)
     return WorkflowRunDetailRead(
         **_run_read(
             run, len(rows), step_count, total_tokens, estimated_cost
