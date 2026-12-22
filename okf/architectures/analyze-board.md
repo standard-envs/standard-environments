@@ -3199,9 +3199,10 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   240 px plot (`PLOT_HEIGHT`, the public page's least plot) at every width, and the chart is that plus the 26 px the means
   use and the band the longest name needs: the 10 px margin, cos 20 degrees of its length and sin 20 degrees of its two 13 px
   lines (`nameDrop`). Until then the chart was 472 px tall and the plot took what the names left, 343 px beside a ring drawn
-  339 px across on RandomBench at 1440 px and 285 px across at 390 px. Stacked on a page under about 340 px wide the ring is
-  still drawn under 240 px. A leaning name reaches left of its bar by about sin 20 degrees of its length (`nameReach`, which
-  counts about 7 px a character plus 15, and a 14 px line), so `rowFit`
+  339 px across on RandomBench at 1440 px and 285 px across at 390 px. The ring is drawn across 88% of its box
+  (`RING_RADIUS`), so stacked in a row under about 273 px, on a page under about 340 px wide, it is still drawn under 240 px.
+  A leaning name reaches left of its bar by sin 20 degrees of its length, at about 7 px a character, and cos 20 degrees of
+  one 13 px line, since the tick sits between its two lines (`nameReach`), so `rowFit`
   takes each name's length, left to right, and widens the bars by `lean`, what the first names reach past the plot's
   8 px side. The lean comes out of the bars' room in every layout, never the ring's: beside the ring that room is the row
   less the ring and the gap, and stacked or with no ring it is the whole row. `rowFit` takes the widest slot, from 64 px

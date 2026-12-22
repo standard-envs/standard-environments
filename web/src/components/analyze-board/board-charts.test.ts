@@ -1413,7 +1413,7 @@ it("measures upright two-line label widths with canvas measureText so wide glyph
     const lean = Math.PI / 9;
     const expectedPx = wideModel.length * 14;
     const expectedH = Math.ceil(26 + 240 + 10 + Math.cos(lean) * expectedPx + Math.sin(lean) * 26);
-    const expectedLean = Math.max(0, Math.ceil(Math.sin(lean) * (expectedPx + 6 + 9) + Math.cos(lean) * 7 - 64 * 0.5 - 8));
+    const expectedLean = Math.max(0, Math.ceil(Math.sin(lean) * expectedPx + Math.cos(lean) * 13 - 64 * 0.5 - 8));
     expect(fonts.some((f) => f.startsWith("600 12px "))).toBe(true);
     expect(fonts.some((f) => f.startsWith("400 10.5px "))).toBe(true);
     expect(built.h).toBe(expectedH);

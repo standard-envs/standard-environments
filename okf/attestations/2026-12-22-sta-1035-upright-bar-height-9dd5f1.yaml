@@ -17,3 +17,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named only because docs_seed/analyze.json changed (one paragraph's wording on the bars' height and names). Searched it for analyze.json, upright, swatch and bars. The note was not re-read."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1035-upright-bar-height"
+  at: "2026-12-22T02:20:55.708674Z"
+  kind: reread
+  status: pass
+  method: "Re-read the upright bars paragraph (3186 to 3222) against nameReach, nameDrop, NAME_ROW, RING_RADIUS, rowFit and uprightBarOption in chart-primitives.ts after changing nameReach. The 88% is RING_RADIUS's outer edge; 240 / 0.88 is 272.7 px. The rest of the note was not re-read."
+  details: "The lean now counts the name's own length and one of its two 13 px lines, without the 15 px once kept for a swatch; the ring sentence names the 88% of its box that is drawn."

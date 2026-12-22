@@ -141,18 +141,18 @@ const BARS_PAD = 16;
 /** Every upright plot's height under the means, in pixels, as the public page's `PLOT_MIN`: a layout size that limits no data,
     since a longer name makes the chart taller. The ring beside it is drawn at about 282 px or more. */
 const PLOT_HEIGHT = 240;
-/** How far each upright name leans off vertical, in degrees: it reads up and a little to the right, ending at its swatch. */
+/** How far each upright name leans off vertical, in degrees: it reads up and a little to the right, ending under its bar. */
 const NAME_LEAN = 20;
-/** About the px one character of a 12 px upright name takes, the px its gap and swatch add, and its line's px across. */
-const NAME_CHAR = 7, NAME_PAD = 6 + 9, NAME_LINE = 14;
+/** About the px one character of a 12 px upright name takes. */
+const NAME_CHAR = 7;
 /** The px across each of an upright name's two printed lines. */
 const NAME_ROW = 13;
-/** The px between the axis and the row of swatches. */
+/** The px between the axis and the names. */
 const NAME_MARGIN = 10;
 /** `NAME_LEAN` in radians. */
 const LEAN = (NAME_LEAN * Math.PI) / 180;
-/** How far a leaning name of *chars* characters reaches left of its tick, in pixels. */
-const nameReach = (chars: number) => Math.sin(LEAN) * (chars * NAME_CHAR + NAME_PAD) + Math.cos(LEAN) * NAME_LINE / 2;
+/** How far a leaning two-line name of *chars* characters reaches left of its tick, which sits between its lines, in pixels. */
+const nameReach = (chars: number) => Math.sin(LEAN) * chars * NAME_CHAR + Math.cos(LEAN) * NAME_ROW;
 /** How far a leaning two-line name of *chars* characters drops under its row's top, in pixels. */
 const nameDrop = (chars: number) => Math.cos(LEAN) * chars * NAME_CHAR + Math.sin(LEAN) * 2 * NAME_ROW;
 
