@@ -5,3 +5,45 @@
   status: pass
   method: "re-read the Cost section at lines 390-404 of trace-data.md against trace_ingest._record and trace_reads; no other section re-read"
   details: "cost_unpriced column removed; a session with a stored batch and no figure stays empty and blanks the run total"
+- note: "okf/architectures/rest-inventory.md"
+  by: "grok/live-estimate-rebased"
+  at: "2026-12-22T10:18:27.555916Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: not re-read; named only because services/api/openapi.json changed and the impact check requires them"
+  details: "dependency only: the live run cost field added to the generated OpenAPI"
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "grok/live-estimate-rebased"
+  at: "2026-12-22T10:18:27.555916Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: not re-read; named only because services/api/openapi.json changed and the impact check requires them"
+  details: "dependency only: the live run cost field added to the generated OpenAPI"
+- note: "okf/architectures/run-submission.md"
+  by: "grok/live-estimate-rebased"
+  at: "2026-12-22T10:18:27.555916Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: not re-read; named only because services/api/openapi.json changed and the impact check requires them"
+  details: "dependency only: the live run cost field added to the generated OpenAPI"
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "grok/live-estimate-rebased"
+  at: "2026-12-22T10:18:27.555916Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: not re-read; named only because services/api/openapi.json changed and the impact check requires them"
+  details: "dependency only: the live run cost field added to the generated OpenAPI"
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "grok/live-estimate-rebased"
+  at: "2026-12-22T10:18:27.555916Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: not re-read; named only because services/api/openapi.json changed and the impact check requires them"
+  details: "dependency only: the live run cost field added to the generated OpenAPI"
+- note: "okf/schemas/agent-roster.md"
+  by: "grok/live-estimate-rebased"
+  at: "2026-12-22T10:18:27.555916Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: not re-read; named only because services/api/openapi.json changed and the impact check requires them"
+  details: "dependency only: the live run cost field added to the generated OpenAPI"
