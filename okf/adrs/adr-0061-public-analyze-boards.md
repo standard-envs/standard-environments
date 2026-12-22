@@ -87,7 +87,7 @@ grant is written or the board stops being live), and acknowledges the
 generations it served. Pass five withdraws only grants, and since revision
 `1e2ab0933b2e` it deletes each target's `public_analyze_states` row in the commit
 that asks again, so the next answer inserts the row even when it repeats the last
-denial, and Zero sees a change. A concurrent source commit either invalidates the
+denial. A concurrent source commit either invalidates the
 worker's snapshot or sees its grant and can withdraw it. A second consumer
 cannot republish an acknowledged generation. Neither path takes source row locks
 after the advisory lock.
