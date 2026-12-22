@@ -2,7 +2,8 @@ import { BOARD_READ, BOARD_STATUS, FIRST, groupsResponse, LOW_ROW, mount, synced
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { expect, it, vi } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
+import { emitChange, installFakeEventSource, markReady, streamSubjects } from "@/lib/live-events.test-support";
 import { fetchAnalyses, fetchAnalysis, fetchAnalysisFile } from "@/data/analyses-client";
 import { CustomBenchmarkRequestError, fetchCustomBenchmarkJson } from "@/data/custom-benchmarks-client";
 import { fetchTrialSetObservability } from "@/data/run-observability";
@@ -86,6 +87,24 @@ it("draws Standard Metrics from incomplete split rows before summary and complet
   await waitFor(() => expect(JSON.parse(localStorage.getItem(qaKey)!)).toMatchObject(firstSelection));
   expect(pageReads()).toHaveLength(1);
   expect(fetchAnalyzeBoardStatus).toHaveBeenCalledTimes(1);
+  expect(fetchAnalyzeBoard).toHaveBeenCalledTimes(1);
+});
+
+it("reads cold split board status once across the first ready and again on a report change", async () => {
+  installFakeEventSource();
+  onTestFinished(/** Restore the browser after driving the stream. */ () => { vi.unstubAllGlobals(); });
+  holdIncompletePage();
+  mount("custom", createQueryClient(), undefined, true);
+  const subject = `benchmark_analyses:${FIRST}`;
+  await waitFor(() => expect(streamSubjects()).toEqual(expect.arrayContaining([subject, `comparison_definition:${FIRST}:dev-contributor`])));
+  const beforeReady = vi.mocked(fetchAnalyzeBoardStatus).mock.calls.length;
+  await act(async () => markReady());
+  await screen.findByRole("region", {name: "Lineup"});
+  expect([beforeReady, vi.mocked(fetchAnalyzeBoardStatus).mock.calls.length]).toEqual([0, 1]);
+  expect(summaryReads()).toBe(1);
+  expect(pageReads()).toHaveLength(0);
+  await act(async () => emitChange([subject]));
+  await waitFor(() => expect(fetchAnalyzeBoardStatus).toHaveBeenCalledTimes(2));
   expect(fetchAnalyzeBoard).toHaveBeenCalledTimes(1);
 });
 

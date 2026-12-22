@@ -1955,7 +1955,8 @@ selection, or defaults to the first ranked row and then the first incomplete
 row if none is ranked. A saved run selects its row in Metrics and stays in
 the URL for SE Analyze. The board supplies the export. SE Analyze and
 [Task QA](task-qa.md) still need the attempts behind the selected rows.
-See [ADR-0049](../adrs/adr-0049-leaderboard-first-read.md) for the first read.
+Opening from the split page lets the cold status read wait for the live
+subscription under [ADR-0049](../adrs/adr-0049-leaderboard-first-read.md).
 
 The SE Analyze tab of a custom benchmark follows the same grouping and lists the saved
 Model groups as its rows. Both workspaces read the model page under `analyze-rows` and

@@ -64,3 +64,15 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched for references to the changed Analyze, Zero and Task QA notes and for Standard Metrics, handoff, selected rows, split page and leaderboard page. Did not reread these notes in full or verify campaign conversion, builder, comparison preparation or the historical timings."
+- note: "okf/adrs/adr-0049-leaderboard-first-read.md"
+  by: "codex/sta-1229-standard-metrics"
+  at: "2026-12-22T06:11:15.782130Z"
+  kind: reread
+  status: pass
+  method: "Compared the split Metrics paragraphs with useLeaderboardComparison, BenchmarkAnalyze, useAnalyzeBoardStatus, the first-read wait and LiveEvents readiness on 04137c049 plus edits. Checked the early status subscription, deadline, change handling, refusal and lineup. Other sections were not rechecked."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-1229-standard-metrics"
+  at: "2026-12-22T06:11:15.782130Z"
+  kind: reread
+  status: pass
+  method: "Compared the split Metrics paragraphs with useLeaderboardComparison, BenchmarkAnalyze, useAnalyzeBoardStatus, the first-read wait and LiveEvents readiness on 04137c049 plus edits. Checked the early status subscription, deadline, change handling, refusal and lineup. Other sections were not rechecked."

@@ -1,6 +1,6 @@
 "use client";
 
-import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { hashKey, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { analyzeBoardKey, boardFromParts, boardSourceKey, documentParts, fetchAnalyzeBoard, fetchAnalyzeBoardStatus, isBuilt, isHeldForRun, isMarked, viewerStats, type BoardConfiguration, type BoardJudge, type BoardSource } from "@/data/analyze-board";
@@ -15,6 +15,7 @@ import { scopedChart, widened, type Built, type Fit, type View } from "./chart-p
 import { EChart, type ChartHub } from "./echart";
 import { ChoiceCard, HeldChoices, useCardChoice, useHeldBoard } from "./card-choices";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
+import { useLeaderboardRestEnabled } from "@/lib/zero-leaderboard-page";
 import { useZeroBoardParts, useZeroReadClient } from "@/lib/zero-reads";
 import { isQueryAccessRefused, isQueryScopeAccessRefused, scopeRefusal, useObserveQueryRefusals, useQueryScopeAccessRefused } from "@/lib/zero-revocation-gate";
 
@@ -251,13 +252,17 @@ const boardStatusKey = (board: readonly unknown[], revision?: number, scores?: {
   [...board, revision ?? null, "status", scores?.scores_updating ?? null, scores?.scores_stale ?? null] as const;
 
 /** One board's status read; Analyze reads it before drawing a model setup's board, under the board's own key. */
-export function useAnalyzeBoardStatus(source: BoardSource, userId: string, revision?: number, scores?: { scores_updating?: boolean; scores_stale?: boolean }, enabled = true) {
+export function useAnalyzeBoardStatus(source: BoardSource, userId: string, revision?: number, scores?: { scores_updating?: boolean; scores_stale?: boolean }, enabled = true, splitPage = false) {
   const queryClient = useQueryClient();
   useObserveQueryRefusals();
   const board = boardKey(userId, source);
   const key = boardStatusKey(board, revision, scores);
   // A report filed, projected or deleted moves no part, yet the viewer's invented-claim rate reads it.
-  useLiveSubjects([liveSubject.benchmarkAnalyses(source.id)], key);
+  const subject = liveSubject.benchmarkAnalyses(source.id);
+  useLiveSubjects([subject], key);
+  // A split page can arrive before the first ready frame, which would ask for status twice.
+  const readStatus = useLeaderboardRestEnabled({ key: hashKey(key), subject, scope: hashKey(board),
+    enabled, eligible: splitPage, hasRow: false });
   // The status is read again when the replica shows a part or the mark change, never on a timer; the
   // board itself comes from the replica, or from REST again when its calculation time moves.
   // Review finding (a viewer Zero does not serve never sees a rebuild land) is the no-polling design
@@ -267,7 +272,7 @@ export function useAnalyzeBoardStatus(source: BoardSource, userId: string, revis
     queryFn: ({ signal }) => fetchAnalyzeBoardStatus(source, signal),
     placeholderData: keepSameBoard(queryClient, board, true),
     retry: boardRetry,
-    enabled,
+    enabled: readStatus,
   }), enabled);
 }
 
@@ -276,8 +281,8 @@ export const boardNotFound = (error: unknown) => failedStatus(error) === 404;
 
 /** The Analyze board for a custom leaderboard group, a public dataset or a saved model setup: its statistics are stored when scores change,
     or once at a run's end, so the page only sorts and draws its lineup, the `actions` controls and the shown page's `scores` flags. */
-export function AnalyzeBoard({ source, revision, scores, userId, selected, select, limit, rowIdOf = boardRowId, actions, attention }: {
-  source: BoardSource; revision?: number; scores?: { scores_updating?: boolean; scores_stale?: boolean }; userId: string;
+export function AnalyzeBoard({ source, revision, scores, splitPage, userId, selected, select, limit, rowIdOf = boardRowId, actions, attention }: {
+  source: BoardSource; revision?: number; scores?: { scores_updating?: boolean; scores_stale?: boolean }; splitPage?: boolean; userId: string;
   selected: readonly string[]; select: (ids: string[]) => void; limit: number;
   /** The selection id a row carries in the page's URL; the board's own unless the page names rows another way. */
   rowIdOf?: (c: BoardConfiguration) => string;
@@ -289,7 +294,7 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
   const board = boardKey(userId, source);
   const statusKey = boardStatusKey(board, revision, scores);
   const sameBoard = keepSameBoard(queryClient, board, false);
-  const status = useAnalyzeBoardStatus(source, userId, revision, scores);
+  const status = useAnalyzeBoardStatus(source, userId, revision, scores, true, splitPage);
   const ids = status.data;
   const replica = useZeroReadClient();
   const parts = useZeroBoardParts(ids?.board_id, true);

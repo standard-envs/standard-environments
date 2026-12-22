@@ -12,6 +12,7 @@ sources:
   - "web/src/components/leaderboard-group-bar.tsx"
   - "web/src/components/leaderboard-model-groups.tsx"
   - "web/src/components/benchmark-analyze.tsx"
+  - "web/src/components/analyze-board/analyze-board.tsx"
   - "web/src/data/custom-benchmarks-hooks.ts"
   - "web/src/components/task-graded-runs.tsx"
 related:
@@ -86,6 +87,11 @@ explicit choices, and a conflicting group summary displaces it. A refusal of
 the summary or the named page also hides the early result. The evidence GET
 still needs a group ID. Until the summary supplies it, Refresh asks for the
 summary. An unnamed GET would score the legacy comparison.
+
+On a visible cold open from this split page, the first board status read
+waits up to one second for `benchmark_analyses` on the current stream.
+Otherwise the first ready frame can repeat the read. The subscription
+still catches up after a late ready and follows later report changes.
 
 ## The stored row's first delivery (2026-12-17)
 
