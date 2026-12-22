@@ -5728,7 +5728,9 @@ the caller has an active ungrouped job on the task, the same launch returns that
 lineup, seat, seat key or explicitly picked release is refused with `team lineup` in the message; the judge,
 sandbox, estimate and other fields are compared as for a single agent. A harness release the launch did not pick
 is not compared, so a newer catalog release does not turn the replay into a 409. The spend ceiling and the
-organization's balance are checked only for a new job.
+organization's balance are checked only for a new job. A single-agent launch that finds a team job active on the
+task is refused the same way: a team job's config names only `team-harness`, so `submit_task_job` reads its lineup
+too. A key that has died since refuses a replay, for a team as for a single agent, since keys are checked first.
 
 `POST /jobs/{job_id}/retry-agent` gives the failed job's replacement the same lineup, seats, seat keys, judge
 and config. A seat key that is revoked, expired or no longer the submitter's refuses the retry and names the

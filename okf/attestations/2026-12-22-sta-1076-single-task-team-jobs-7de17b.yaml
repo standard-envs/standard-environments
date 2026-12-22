@@ -75,3 +75,10 @@
   status: unknown
   method: "Dependency-only: Not re-read. Searched each body for team_lineup, team lineup, team-harness, seat, submit_task_job, retry_agent_job, retry-agent, POST /jobs, JobSubmitRequest, _incompatible_active_fields and retry_run_group: no match. Each only links to run-submission.md, at sections this change does not edit."
   details: "run-submission.md gained a section on one team job from POST /jobs."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1076-single-task-team-jobs"
+  at: "2026-12-22T11:34:38.624648Z"
+  kind: reread
+  status: pass
+  method: "Read the section 'One team job outside a run group' again after its edit. Checked the two new sentences against submit_task_job (its key selection, preflight, active-job comparison and _active_lineup call) and submit_team_job, and against test_team_jobs.py and a script that replayed both launches with a dead key. The rest of the note was not read for this record."
+  details: "A single-agent launch is refused beside an active team job; a dead key refuses either replay."

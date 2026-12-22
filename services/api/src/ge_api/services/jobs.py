@@ -5777,6 +5777,12 @@ async def submit_task_job(
         else:
             config["environment"] = source
     if active is not None:
+        active_team_lineup = None
+        if runs_team(active.harbor_job_config):
+            # Lazy: that module imports this one. A team job is never this launch's.
+            from ge_api.services.team_submission import _active_lineup
+
+            active_team_lineup = await _active_lineup(session, active.job_id, {})
         incompatible = _incompatible_active_fields(
             active,
             config=config,
@@ -5802,6 +5808,7 @@ async def submit_task_job(
                 else None
             ),
             environment_kwargs=environment_kwargs,
+            active_team_lineup=active_team_lineup,
         )
         if prepared_route is not None:
             # Release the transaction-scoped advisory lock before adapter cleanup;

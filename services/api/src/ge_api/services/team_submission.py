@@ -742,7 +742,9 @@ async def submit_team_job(
         [*keys.values(), *bindings.values()],
         run_seconds=_declared_run_seconds(continuation),
     )
-    # The order `submit_task_job` keeps: lock, replay, then the checks on new spend.
+    # Review finding (look for the active job before checking its keys) shown invalid:
+    # `submit_task_job` keeps this order too, so a dead key refuses both replays alike.
+    # Then the lock, the replay, and only for a new job the ceiling and the balance.
     await _lock_submission_scope(session, submitted_by=user_id, task_id=task.task_id)
     active = await active_task_job(session, submitted_by=user_id, task_id=task.task_id)
     if active is not None:

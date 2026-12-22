@@ -546,6 +546,63 @@ async def test_only_the_owner_retries_a_seat_on_the_owners_keys(
     assert session.rows == []
 
 
+def _single_agent(launch: Launch, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Let `submit_task_job` run too: no gateway, and its spend checks pass."""
+    launch.services.model_gateway = None
+    launch.services.settings.meter = SimpleNamespace(
+        cloud_unreachable_host=lambda _lane: None
+    )
+    launch.admission.digests = AsyncMock(return_value={})
+    launch.admission.can_be_held = False
+    for name, value in {
+        "enforce_ceiling": AsyncMock(),
+        "admit_launch": AsyncMock(return_value=ORGANIZATION),
+        "require_judge_key": MagicMock(),
+        # Neither agent takes an effort level; loading the roster to ask is slow.
+        "_effort_option": lambda *_, **__: None,
+    }.items():
+        monkeypatch.setattr(jobs_service, name, value)
+
+
+def _agent_body(agent: str, **changes: Any) -> JobSubmitRequest:
+    """A launch of one agent on the task, lane and judge a team launch names."""
+    team = _body().model_dump(mode="json", include={"task_id", "sandbox", "env"})
+    return JobSubmitRequest.model_validate(
+        {
+            **team,
+            "agents": [agent],
+            "judge_credential_id": str(JUDGE_KEY),
+            **changes,
+        }
+    )
+
+
+async def test_a_launch_naming_the_team_harness_is_not_answered_with_a_team(
+    monkeypatch: pytest.MonkeyPatch, launch: Launch
+) -> None:
+    """A team job's config names only its harness, so a launch of that bare name with
+    its estimate matches every field but the lineup it does not have."""
+    _single_agent(launch, monkeypatch)
+    team = await launch.submit(_body())
+    _replay(launch, team)
+    body = _agent_body("team-harness", estimated_usd=team.estimated_usd)
+    with pytest.raises(HTTPException, match="incompatible intent: team lineup$") as no:
+        await launch.submit(body)
+    assert no.value.status_code == 409
+    assert launch.session.rows == []
+
+
+async def test_a_single_agent_launch_still_replays_its_own_job(
+    monkeypatch: pytest.MonkeyPatch, launch: Launch
+) -> None:
+    """The lineup comparison leaves an ordinary replay as it was."""
+    _single_agent(launch, monkeypatch)
+    job = await launch.submit(_agent_body("oracle"))
+    _replay(launch, job)
+    assert await launch.submit(_agent_body("oracle")) is job
+    assert launch.session.rows == []
+
+
 def test_a_single_agent_launch_compares_no_lineup() -> None:
     """Two launches that name no team differ on nothing new."""
     job: Any = SimpleNamespace(
