@@ -46,7 +46,7 @@ A literal ending in a glued `${...}` (`/settings${path}`) reaches every operatio
 
 `GET /settings/endpoints/{endpoint_id}` includes `web/src/data/client.ts` because saving a Studio model can look up its owner endpoint after the load returns. A page with a ready Zero feed makes no endpoint GET on open.
 
-`POST /analyses/by-jobs` is a read (`routes` mark, STA-759): the web lists a jobs target's analyses with the job ids in the body, because a model row names more than a URL can carry. `web/src/data/analyses-client.ts` calls it.
+`POST /analyses/by-jobs` is a read (`routes` mark, STA-759): the web lists a jobs target's analyses with the job ids in the body, because a model row names more than a URL can carry. `web/src/data/analyses-client.ts` calls it. The browser batches concurrent job histories by viewer and query client in `analysis-history-loader.ts` (STA-1242).
 
 `POST /agents/reprobe` includes `web/src/data/client.ts` for the roster's stale-endpoint refresh.
 

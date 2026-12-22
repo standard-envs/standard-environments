@@ -1934,6 +1934,16 @@ read, and the public dataset's SE Analyze gets submitters from its own run candi
 On 2026-12-13, the previous per-run detail read started 185 overlapping requests on
 RandomBench. API logs captured SQLAlchemy QueuePool timeouts in the same window (STA-919).
 
+SE Analyze reads report histories for jobs through `analysesQuery` (STA-1242).
+The browser combines nonempty job targets queued in the same turn by the same
+viewer and query client. Each row keeps its own cache key, invalidations and
+cancellation. A later read starts a new batch even while the first is pending.
+The server returns reports that name any requested job, newest first. The loader
+keeps that order for each overlapping history. The row still matches the entire
+job and trial selection before offering a report. For a 400, 403, 404, 413 or
+422 response or a report schema error, each active row retries separately.
+Server outages do not trigger this retry. Comparisons and paged benchmark history keep their own requests.
+
 An open SE Analyze report follows its row in the viewer's setup across edits to other
 groups. Its report files stay selected across a sibling edit or evidence reorder and resume
 after a Building page only for the same row, trial evidence and report. A settled page that

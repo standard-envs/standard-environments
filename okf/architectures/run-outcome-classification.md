@@ -2269,10 +2269,15 @@ private to its originating Task QA conversation owner. Report reads reauthorize
 its frozen source scope; other admins do not gain access. A report produced using
 a private skill override has the same owner-only source checks even on a public
 target, and launch marks its inputs private.
-A run-group or jobs
-analysis is readable, listable and publishable only by the run group's or every job's
-submitter or an admin. Anyone else gets the same 404 an unknown target gives, including
-for one job of a selection that is not theirs, and nothing is recorded. `GET
+Publishing requires the group or job submitter, or an admin where the inputs
+are not owner-only. History
+also accepts a shared group or jobs reached through benchmark sharing. Both
+jobs history routes check every requested Harbor run with `job_owned` or
+`shared_job` in one ID query (STA-1242). The requested IDs bound the start
+of the retry walk, not its ancestors. The first missing or inaccessible job
+gives the same 404 in request order. Passing that check alone grants no report.
+The list still checks each report's full inputs, private evidence and sources
+through `analysis_facts`, including for comparisons. `GET
 /analyses?group_id=` or `?job_id=` lists them newest first; a job lists every jobs analysis
 that read it. The web lists a jobs target through `POST /analyses/by-jobs` instead, the same
 list with the same authorization, because a model row names more jobs than a URL can carry

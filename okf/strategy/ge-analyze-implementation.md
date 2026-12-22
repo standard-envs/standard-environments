@@ -303,6 +303,10 @@ the skill through Finish. A comparison has no check, since it publishes no sugge
 Report controls, in-page results and standalone reports share analysis histories
 and details per user and target. Opening a report can reuse history for five seconds
 and detail for thirty seconds; a queued detail stays immediately refreshable.
+For jobs histories opened together, `analysesQuery` shares one read across
+rows in the same query client and viewer (STA-1242). Each row receives
+reports overlapping its jobs in the original order. Selecting a report
+still requires matching the full job and trial set.
 Queued histories re-read when the queued analysis changes (an `analysis:` live event,
 `okf/architectures/live-events.md`) and stop listening when it finishes. Refresh, relaunch and reopening SE Analyze recheck histories before report
 selection. An older ready report remains visible while a newer analysis is queued.

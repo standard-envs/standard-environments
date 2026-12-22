@@ -185,6 +185,9 @@ fails, and shows a `curl` request that creates a folder with an SE key (2026-12-
 Its conversion paragraph (`tasks-agent-traces-conversion-p`, STA-283) explains offline
 per-lane conversion, D4 credential masking, ATIF-optional native retention, raw upload
 deletion, and failed-group reasons.
+
+The Analyze guide's `analyze-se-analyze-ownership` explains how rows load histories together and match reports by job and trial selection (STA-1242).
+
 Getting started defines Round in its Core concepts table and has a Roles section (contributor, dev, admin and
 lab) with a "Who can read a run" table, both written from `ADMIN_ROLES`, `job_visible_to`, `can_read_run_group` and, for a shared organization's members, `organization_run` and `organization_group`;
 a run carrying a private skill's instructions is owner-only even for an admin. Getting started's "Signing in" section distinguishes open sign-up deployments from invite-only deployments, describes signing in or creating an account with Google, GitHub or an email code, and says signing in agrees to the Terms, which the sign-in page links to `TERMS_URL` in `web/src/lib/site.ts`; `site.test.ts` pins that origin to `landing/wrangler.jsonc`. Run setup's Run on row names both

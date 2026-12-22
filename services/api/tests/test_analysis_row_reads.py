@@ -105,3 +105,28 @@ def test_three_hundred_sixty_two_ids_fit_without_a_cap() -> None:
         job_ids=[UUID(int=index) for index in range(1, _ROW_JOBS + 1)]
     )
     assert len(body.job_ids) == _ROW_JOBS
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method", ["GET", "POST"])
+async def test_history_rejects_first_missing_job_before_listing(
+    app: FastAPI, monkeypatch: pytest.MonkeyPatch, method: str
+) -> None:
+    """A combined read checks every requested job and names the first miss."""
+    session = AsyncMock()
+    jobs = [str(uuid4()) for _ in range(4)]
+    session.scalars.return_value = [UUID(jobs[3]), UUID(jobs[0])]
+    app.dependency_overrides[get_session] = lambda: session
+    listed = AsyncMock()
+    monkeypatch.setattr(analyses, "list_analyses", listed)
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        if method == "POST":
+            response = await client.post("/analyses/by-jobs", json={"job_ids": jobs})
+        else:
+            response = await client.get("/analyses", params={"job_id": jobs})
+    assert response.status_code == 404
+    assert response.json() == {"detail": f"no job {jobs[1]}"}
+    listed.assert_not_awaited()
+    session.scalars.assert_awaited_once()
