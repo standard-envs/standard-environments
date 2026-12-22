@@ -2720,6 +2720,8 @@ async def backfill_board_sections(sessions: async_sessionmaker[AsyncSession]) ->
     unnamed = " || ".join(f"!(exists(@.{field}))" for field in CONFIGURATION_FIELDS)
     unlisted = sa.cast(f"$.configurations[*] ? ({unnamed})", JSONPATH)
     # Read-only on production (2026-12-22): 3 of 32 boards, in 0.1 s (2.0 s uncached).
+    # Review (a cell's `n` may count unread traces and look even) does not hold: a trial
+    # stores `tool_calls` only when its trace was read (`called_tools`).
     uneven = (
         sa.select(AnalyzeBoardCell.config_key)
         .where(
