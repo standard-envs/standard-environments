@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -23,7 +24,10 @@ def _load():
 
 
 def _git(repo: Path, *args: str) -> str:
-    """Run git in *repo* as a throwaway committer and return its stdout."""
+    """Run git in *repo* without inherited Git local environment."""
+    env = {
+        key: value for key, value in os.environ.items() if not key.startswith("GIT_")
+    }
     return subprocess.run(
         [
             "git",
@@ -38,6 +42,7 @@ def _git(repo: Path, *args: str) -> str:
         check=True,
         capture_output=True,
         text=True,
+        env=env,
     ).stdout
 
 
@@ -181,3 +186,35 @@ def test_cli_resolves_relative_hosted_dir_and_repository_from_cwd(
         == 0
     )
     assert (public / ".hosted" / "private.txt").read_text() == "private\n"
+
+
+def test_checkout_ignores_inherited_git_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A hook's GIT_DIR cannot redirect checkout or verification into another repo."""
+    module = _load()
+    other = _public_repo(tmp_path / "other")
+    monkeypatch.setenv("GIT_DIR", str(other / ".git"))
+    public = _public_repo(tmp_path / "public")
+    private = _private_repo(tmp_path / "private")
+
+    roots = module.checkout_hosted(public, public / ".hosted", str(private))
+
+    assert roots.hosted_root == (public / ".hosted").resolve()
+    assert _git(public, "status", "--porcelain") == ""
+
+
+@pytest.mark.parametrize(
+    "remote",
+    [
+        "https://github.com/standard-envs/cloud.git",
+        "ssh://git@github.com/standard-envs/cloud.git",
+        "git@github.com:standard-envs/cloud.git",
+        "github.com:standard-envs/cloud.git",
+    ],
+)
+def test_resolve_repository_keeps_remote_addresses(remote: str) -> None:
+    """URL and scp-style remotes are not rewritten as local paths."""
+    module = _load()
+
+    assert module._resolve_repository(remote) == remote

@@ -190,11 +190,10 @@ def checkout_hosted(
 def _resolve_repository(repository: str) -> str:
     """Resolve a relative local repository path against the caller's directory."""
     candidate = Path(repository).expanduser()
-    if (
-        candidate.is_absolute()
-        or "://" in repository
-        or ("@" in repository and ":" in repository)
-    ):
+    if candidate.is_absolute() or "://" in repository:
+        return repository
+    host, separator, _path = repository.partition(":")
+    if separator and "/" not in host:
         return repository
     return str(candidate.resolve())
 
