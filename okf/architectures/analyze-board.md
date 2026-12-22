@@ -189,6 +189,9 @@ task list used for freshness stay unchanged.
 An unchanged proof with no visible omissions skips
 the finished-trial check. Otherwise it checks changed groups and visible omissions,
 or every eligible trial if the proof is missing, invalid or for another generation.
+On a live published benchmark, the GET checks the resulting candidate IDs for
+both graded and ungraded trials in one query under the shared run group scope.
+With no usable proof it retains separate checks under the viewer's scope.
 Pause release stays in the writing transaction. It checks every eligible trial against
 the held page on any uncertainty, including that transaction's pending revisions.
 A completed run outside

@@ -49,6 +49,7 @@ from ge_api.services.leaderboard_groups import (
     is_public_benchmark,
     private_group_scope,
     saved_groups,
+    shared_group_scope,
     visible_benchmark_runs,
 )
 from ge_api.services.retained_metrics import retained_metrics_from_row
@@ -736,8 +737,7 @@ async def _finished_trial_missing(
     *,
     repeatable: bool,
 ) -> bool:
-    """Whether this read covers a finished eligible trial the stored page lacks.
-    Graded and ungraded stay separate statements; their CTE names collide."""
+    """Whether this read covers a finished eligible trial the stored page lacks."""
     benchmark = await session.get(CustomBenchmark, header.benchmark_id)
     if benchmark is None:
         return False
@@ -753,9 +753,16 @@ async def _finished_trial_missing(
     )
     if candidates == []:
         return False
-    scope = private_group_scope(header.benchmark_id, benchmark.owner_id, principal)
+    # list_benchmark_rounds loads the benchmark inside the GET's repeatable snapshot.
+    shared = repeatable and candidates is not None and is_live_public(benchmark)
+    scope = (
+        shared_group_scope(header.benchmark_id)
+        if shared
+        else private_group_scope(header.benchmark_id, benchmark.owner_id, principal)
+    )
     stored_ids = uuid_array(held_ids)
-    for ungraded in (False, True):
+    # Each fallback query defines scoped_trials, so run them separately.
+    for ungraded in (None,) if shared else (False, True):
         # Private slots have one version rank per ordinal. Existence needs no ranking.
         eligible = _scoped_stored_trials(
             scope,

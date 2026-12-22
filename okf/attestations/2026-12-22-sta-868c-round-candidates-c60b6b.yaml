@@ -1,0 +1,7 @@
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-868c-round-candidates"
+  at: "2026-12-22T04:42:01.844685Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched campaigns for analyze-board, Run scores, private_group_scope, coverage and freshness. Checked the round conversion reference at line 63. Did not reread the rest of the note or campaign code."
+  details: "The change checks omitted trials on stored custom Run scores pages after authorization. Round conversion and its gap calculation do not change."
