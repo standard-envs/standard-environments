@@ -85,6 +85,7 @@ class Database:
         self.taken_folder: str | None = None
         self.subjects: list[str] = []
         self.uploads: list[int] = []
+        self.failing_uploads = 0
         self.open = 0
 
     @property
@@ -203,12 +204,17 @@ def database(monkeypatch: pytest.MonkeyPatch) -> Database:
 
     async def record(
         _session, _user, _transfer, _subject, n_bytes, *, upload_id: UUID | None = None
-    ) -> None:
-        """Keep the bytes of one upload event, unless its key was recorded before."""
+    ) -> bool:
+        """Keep the bytes of one upload event, unless its key was recorded before or
+        the database is to fail it, which the real one reports and does not raise."""
+        if database.failing_uploads:
+            database.failing_uploads -= 1
+            return False
         if upload_id is None or upload_id not in keys:
             database.uploads.append(n_bytes)
         if upload_id is not None:
             keys.add(upload_id)
+        return True
 
     async def folder(session: Database, folder_id: UUID) -> None:
         """Name the runs-list notice without the reader query behind it."""
@@ -664,6 +670,25 @@ async def test_the_next_end_records_only_the_bytes_since_the_last_one(
         await trace_ingest.end_run(database, WORKFLOW, "r", **named)  # type: ignore[arg-type]
 
     assert database.uploads == [100, 200]
+
+
+async def test_an_end_whose_volume_fails_still_ends_and_the_next_one_records_it(
+    database: Database, store: LocalNamedObjectStore
+) -> None:
+    """Of two sessions the first one's event fails: only its bytes are tried again."""
+    await _add(database, store, _batch(1, 1))
+    other = {"session": "s2"}
+    await _add(database, store, _batch(1, 1).model_copy(update=other))
+    await _add(database, store, _batch(2, 2).model_copy(update=other))
+    database.failing_uploads = 1
+
+    first = await trace_ingest.end_run(database, WORKFLOW, "r")  # type: ignore[arg-type]
+    assert database.uploads == [200]
+    assert all(row.ended_at for row in database.rows["trace_sessions"])
+
+    again = await trace_ingest.end_run(database, WORKFLOW, "r")  # type: ignore[arg-type]
+    assert database.uploads == [200, 100]
+    assert again.ended_at == first.ended_at
 
 
 @pytest.mark.parametrize("reopen", [False, True])

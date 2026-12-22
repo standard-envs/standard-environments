@@ -432,8 +432,9 @@ deletes them.
 **Volume.** Each accepted batch adds its request's size to `trace_sessions.byte_count`. Each end
 of a session, alone or with its run, records the bytes since its last end as one zero-charge
 ingress event ([transfer metering](../adrs/adr-0048-per-user-transfer-metering.md)), and
-`metered_bytes` keeps how many are recorded, so a repeated end adds none. A session nobody
-ends adds no event, and batches after an end wait for the next one.
+`metered_bytes` keeps how many are recorded, so a repeated end adds none. When
+the event cannot be recorded the session still ends, and its next end tries again. A session
+nobody ends adds no event, and batches after an end wait for the next one.
 
 **Load.** The target, no measurable change in read p95 with 50 sessions each sending a batch a
 second, is not met. Measured on 2026-12-22 with the API held to two cores: with no batches, p95

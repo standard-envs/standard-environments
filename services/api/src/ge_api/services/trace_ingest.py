@@ -555,7 +555,8 @@ async def _record_volume(
         return
     for one in unmetered:
         n_bytes = one.byte_count - one.metered_bytes
-        one.metered_bytes = one.byte_count
-        await record_upload(
+        # A failed event leaves the count, so the session's next end tries it again.
+        if await record_upload(
             session, owner_id, LocalTransfer.TRACE_PUSH, one.session_id, n_bytes
-        )
+        ):
+            one.metered_bytes = one.byte_count
