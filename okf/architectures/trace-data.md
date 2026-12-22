@@ -214,7 +214,8 @@ batch and error state, and notes when the active `SE_WORKFLOW_RUN` is ended.
 `PI_SESSION_ID` for Pi, and `GROK_SESSION_ID` for Grok when set; when unset in a
 shell, `done` falls back to open-run selection), or the project's sole open lead
 record (refusing and listing open runs when more than one is open). It sends
-`SE_WORKFLOW_LANE` when set, or the selected lead's lane. On 200 (or
+`SE_WORKFLOW_LANE` when set. Otherwise a named override targets `default`,
+and a run selected from local leads uses its recorded lane. On 200 (or
 404 for an un-flushed local unnamed lead, setting `end_pending`), it marks the lead
 `done` under the lead's send lock; otherwise 404 means nothing to end.
 The fast `se workflow hook` entry starts `ge_cli._workflow_upload` detached with
@@ -1334,8 +1335,9 @@ so it shows no error.
 
 **Where a run starts and stops.** With `SE_WORKFLOW_RUN` set, `se workflow done` ends that
 run in the lane `SE_WORKFLOW_LANE` names, or in `default` when `SE_WORKFLOW_LANE` is unset, so
-a named run in another lane needs both. With `SE_WORKFLOW_RUN` unset, it ends the most
-recently sent session's run, in that session's lane unless `SE_WORKFLOW_LANE` is set.
+a named run in another lane needs both. Without a run name, the calling session
+selects the run. With no session variable, `done` ends the project's sole open run
+or lists the choices if several are open. A lane override narrows the search.
 A run name joins the run that already has it, even one that has ended, and that run stays ended
 until a batch with `reopen: true` arrives, so a new run needs a new name.
 

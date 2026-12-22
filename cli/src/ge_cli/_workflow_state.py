@@ -531,6 +531,8 @@ def select_run_to_end(
         and (not wanted_lane or _lane_key(item[1].get("lane")) == wanted_lane)
     ]
     if named_run := run_name():
+        # Named uploads and /end both default to the same lane. Inferring one
+        # from local leads could close a different run with the same name.
         target_lane = _lane_key(wanted_lane)
         matched = [
             item

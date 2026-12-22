@@ -61,3 +61,10 @@
   status: pass
   method: "Read lines 132-144 and compared the workflow guide in cli.json lines 42 and 50 to select_run_to_end and _cut_and_flush. Did not reread other guide sections."
   details: "The CLI guide describes run selection, closing turns and the next prompt after se workflow done."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1140-run-cut"
+  at: "2026-12-22T20:37:58.371881Z"
+  kind: reread
+  status: pass
+  method: "Read lines 198-208 and 847-853 against select_run_to_end, done and RunEnd. Did not reread the rest of the note."
+  details: "The run override uses the default lane when unset. A calling session or sole open run selects the recorded lane without that override."
