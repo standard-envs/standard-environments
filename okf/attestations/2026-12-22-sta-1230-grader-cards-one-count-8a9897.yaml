@@ -41,3 +41,9 @@
   kind: reread
   status: pass
   method: "Read the line 182 clause about analyze-judge-p after the rebase onto 97c7f8dfc; it matches the STA-1230 sentences of that guide paragraph, which main did not change. Rest of the note not read."
+- note: "okf/adrs/adr-0061-public-analyze-boards.md"
+  by: "claude/sta-1230-grader-cards-one-count"
+  at: "2026-12-22T03:01:56.269604Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Two of this ADR's sources changed (git diff origin/main...HEAD at 72a682346, read): analyze_stats.py _regrades now counts only grades with a score, and one stub grade row in test_public_analyze_boards.py gained reward=1.0. Read the ADR's lines 1-139 with sed at 72a682346 and ran rg -n -i 'regrades|judging|judge|graded' over it: it lists regrades and judging among the fields the stand-in supplies and never says how they are counted, so no sentence changes. Not re-read: board_keys.py, public_analyze_inputs.py, db/tables/analyze_stats.py, the two migrations, the rest of analyze_stats.py."
