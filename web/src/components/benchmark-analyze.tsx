@@ -43,7 +43,7 @@ import { useMarkContent } from "@/lib/page-reads";
 import { AnalysisDeleteMenu } from "./analysis-delete";
 import { displayModelName } from "@/lib/self-hosted";
 import { replaceUrl } from "@/lib/url-view";
-import { rememberQaAnalyzeSelection } from "@/data/task-qa-analyze";
+import { deferQaAnalyzeSelection, rememberQaAnalyzeSelection } from "@/data/task-qa-analyze";
 import { analysesQuery, analysisQuery, launchOptionsQuery } from "@/data/analysis-queries";
 import { useAnalyzeRunOwnership } from "@/data/analyze-run-ownership";
 import { ANALYZE_NAME, SITE_SHORT_NAME } from "@/lib/site";
@@ -647,6 +647,10 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   const modelRowId = useCallback(/** The id a board row carries in the URL: its saved group's, else the board's own. */ (c: BoardConfiguration) => { const id = c.group_id ?? (c.name ? groupIds.get(c.name) : undefined); return id ? GROUPING_ROWS.models.rowId(id) : boardRowId(c); }, [groupIds]);
   const rowsRead = modelRows ? modelPage : group.query;
   const rowsPage = rowsRead.data;
+  // Split rows can name the Metrics lineup. Reports, trial selection and paging still need rowsPage.
+  const split = workspace === "metrics" && !modelRows && !modelDeciding ? group.metricsPage : undefined;
+  const standardPage = split ?? group.query.data;
+  const standardGroup = split?.group_id ?? group.effectiveGroupId;
   const datasetAnalyze = !custom && workspace === "analysis";
   const runListKey = ["analyze-candidates", identity.userId, source, capabilities.isAdmin] as const;
   const runList = useQuery({ queryKey: runListKey, queryFn: ({ signal }) => runGroupCandidates(source, signal, identity.userId, capabilities.isAdmin), enabled: datasetAnalyze });
@@ -669,7 +673,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
     : group.query.data && rowCandidates({ grouping: "standard", page: group.query.data }), [modelRows, modelPage.data, group.query.data]);
   const list = custom ? { data: groupRows, isPending: rowsRead.isPending, error: rowsRead.error, refetch: rowsRead.refetch }
     : { data: datasetRows, isPending: runList.isPending || roundsPending, error: runList.error ?? roundsError, refetch: /** Refresh run groups and, during REST fallback, the dataset snapshot. */ () => Promise.all([runList.refetch(), datasetRounds.refetch()]) };
-  useMarkContent(!modelDeciding && (rowsPage !== undefined || list.data !== undefined));
+  useMarkContent(!modelDeciding && (split !== undefined || rowsPage !== undefined || list.data !== undefined));
   const shown = useMemo(() => (list.data ?? []).flatMap((c) => [c, ...(c.children ?? [])]), [list.data]);
   // Rows from pages already read stay selectable after paging away; each fetch replaces its own page,
   // and a source change, edited group or Refresh starts over so dropped rows are not kept.
@@ -712,7 +716,9 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   const savedRows = params.getAll(rowField).filter(Boolean);
   const askedRows = modelRows && groupRows ? savedRows.map((id) => savedGroupRowId(id, groupRows)) : savedRows;
   // A saved group not run yet has no attempts to hand over, so the default skips it.
-  const asked = params.has(rowField) ? askedRows : datasetCandidatesPending ? [] : ((modelRows ? groupRows?.filter((c) => c.trialIds?.length) : list.data) ?? []).slice(0, 1).map((c) => c.id);
+  const firstSplit = split?.items[0] ?? split?.incomplete[0];
+  const asked = params.has(rowField) ? askedRows : firstSplit ? [GROUPING_ROWS.standard.rowId(firstSplit.configuration_id)]
+    : datasetCandidatesPending ? [] : ((modelRows ? groupRows?.filter((c) => c.trialIds?.length) : list.data) ?? []).slice(0, 1).map((c) => c.id);
   // The board compares whole rows, so a run an older Metrics picker saved counts as its row there,
   // and a longer restored or shared selection keeps its first twenty, as the board's lineup does.
   const selected = customBoard ? [...new Set(asked.map((id) => id.replace(/\/run:.*$/, "")))].slice(0, BOARD_LINEUP) : asked;
@@ -807,16 +813,33 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
     && liveSubject.analysis(result.data.newest.analysisId)), ["analyze-metrics", identity.userId]);
   const handoffReports = analyzeRows ? selectionReports : reports;
   const ticked = { candidate_ids: available.map((c) => c.id), analysis_ids: handoffReports.flatMap((result) => result.data?.ready ? [result.data.ready.analysisId] : []) };
-  const handoffRows = custom && !unresolvedSelection && !modelDeciding && rowsPage ? modelRows
+  // Metrics keeps an older run pick in the URL for SE Analyze while handing over the whole row.
+  const urlRows = customBoard && !modelRows && asked.some(id => id.includes("/run:")) ? asked : undefined;
+  const handoffRows = custom && !unresolvedSelection && !modelDeciding && rowsPage && (modelRows || !rowsBuilding) ? modelRows
     ? { grouping: "models", group_id: null, partition_id: null, revision: rowsPage.revision, ...ticked }
-    : group.effectiveGroupId ? { grouping: "standard", group_id: group.effectiveGroupId, partition_id: rowsPage.partition_id ?? null, revision: rowsPage.revision, ...ticked } : null : null;
+    : group.effectiveGroupId ? { grouping: "standard", group_id: group.effectiveGroupId, partition_id: rowsPage.partition_id ?? null, revision: rowsPage.revision, urlRows, ...ticked } : null : null;
   const handoff = handoffRows ? JSON.stringify(handoffRows) : null;
   const handoffTrials = JSON.stringify([...new Set(available.flatMap((c) => c.trialIds ?? []))].sort());
   const preference = grouping.models ? "models" : "standard";
-  useEffect(() => {
+  const draft = split && (selected.length || params.has(rowField)) ? JSON.stringify({ grouping: "standard", group_id: standardGroup,
+    partition_id: split.partition_id ?? null, revision: split.revision, candidate_ids: selected, analysis_ids: [], urlRows, metricsPage: group.live.row?.pageId }) : null;
+  const reserved = useRef<{key: string; value?: string} | null>(null);
+  useEffect(/** Reserve early picks for Task QA, then publish attempts only if this selection still owns the handoff. */ () => {
+    if (draft) {
+      const rows = JSON.parse(draft);
+      if (rows.candidate_ids.length) {
+        reserved.current = {key: storageKey, value: deferQaAnalyzeSelection(identity.userId, source.id, rows, preference)};
+      } else {
+        reserved.current = {key: storageKey, value: ""};
+        void rememberQaAnalyzeSelection(identity.userId, source.id, rows, [], preference);
+      }
+      return;
+    }
     if (handoff === null) return;
-    void rememberQaAnalyzeSelection(identity.userId, source.id, JSON.parse(handoff), JSON.parse(handoffTrials), preference);
-  }, [handoff, handoffTrials, identity.userId, source.id, preference]);
+    const expected = reserved.current?.key === storageKey ? reserved.current.value : undefined;
+    reserved.current = null;
+    void rememberQaAnalyzeSelection(identity.userId, source.id, JSON.parse(handoff), JSON.parse(handoffTrials), preference, expected);
+  }, [draft, handoff, handoffTrials, identity.userId, source.id, preference, storageKey]);
   const histories = useQueries({ queries: chosen.map((c) => ({
     queryKey: ["comparison-history", identity.userId, c.target ?? c.id],
     queryFn: ({ signal }: { signal: AbortSignal }) => fetchAnalyses(c.target!, signal, true),
@@ -957,10 +980,10 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   // A public board's lineup; an old public selection names runs or rounds in `compare`, not run groups.
   const lineup = params.getAll("lineup").filter(Boolean);
   // The board Metrics draws: the group the bar shows, once its page names the partition; none before a group is saved.
-  const boardSource: BoardSource | null = group.effectiveGroupId && group.query.data ? { kind: custom ? "custom" : "dataset", id: source.id, groupId: group.effectiveGroupId, partitionId: group.query.data.partition_id ?? group.partitionId } : null;
+  const boardSource: BoardSource | null = standardGroup && standardPage ? { kind: custom ? "custom" : "dataset", id: source.id, groupId: standardGroup, partitionId: standardPage.partition_id ?? group.partitionId } : null;
   // The cards' controls outlive a board that unmounts and returns for this viewer, access and comparison only.
   const choiceScope = JSON.stringify([identity.userId, identity.role, listChange ?? null, revokedAt ?? null, source.kind, source.id, workspace,
-    modelBoardShown ? ["models", grouping.audience, settingsId] : ["groups", group.effectiveGroupId, group.partitionId]]);
+    modelBoardShown ? ["models", grouping.audience, settingsId] : ["groups", standardGroup, group.partitionId]]);
   // Only the drawn board's reads refuse its cards' choices: the model setup's, or the Standard group's.
   // A model setup's rows settled on 409 refuse them too: its saved tasks are unavailable (ADR-0052).
   const unavailableRows = modelPage.error instanceof CustomBenchmarkRequestError && modelPage.error.status === 409;
@@ -1020,13 +1043,13 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
     {modelDeciding ? <p role="status">Loading stored statistics…</p> : null}
     {showsStandardComparison ? group.settings : null}
     {pageFailed ? <p role="alert" className="text-sm text-err">Could not load this comparison.{group.query.isEnabled ? " Select Refresh to try again." : null}</p> : null}
-    {showsStandardComparison && group.query.data ? <ComparisonScope data={group.query.data} partitionId={group.partitionId} effectiveGroupId={group.effectiveGroupId} chooseComparison={group.chooseComparison} /> : null}
-    {standardList && list.isPending ? <p>{custom ? "Loading model rows…" : "Loading runs…"}</p> : null}
+    {showsStandardComparison && standardPage ? <ComparisonScope data={standardPage} partitionId={group.partitionId} effectiveGroupId={standardGroup} chooseComparison={group.chooseComparison} /> : null}
+    {standardList && list.isPending && !split ? <p>{custom ? "Loading model rows…" : "Loading runs…"}</p> : null}
     {listError || launch.error || synthesize.error ? <p role="alert">{listError?.message ?? launch.error?.message ?? synthesize.error?.message}</p> : null}
     {ownership.error ? <p role="alert">Could not check run ownership. {ownership.error.message}</p> : null}
     {standardList && list.data?.length === 0 ? rowsBuilding ? <p role="status">{BUILDING_PAGE}</p>
       : <p>{custom ? "No graded attempts in this group yet." : "No fully completed, graded runs available to compare yet."}</p> : null}
-    {unresolvedSelection ? <p role="status">Load the remaining pages to resolve selected rows before updating the Task QA selection.</p> : null}
+    {unresolvedSelection && !split ? <p role="status">Load the remaining pages to resolve selected rows before updating the Task QA selection.</p> : null}
 
     {custom && !boardWorkspace ? <ModelRowSelector groups={modelRows} viewing={viewedId}
       onView={/** Open this row's report in the current setup. */ (id) => setViewed({ id, key: viewKey })}
@@ -1048,7 +1071,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
       actions={(runGroups, computedAt) => <ExportControl lineup={runGroups} userId={identity.userId} computedAt={computedAt} />}
       attention={(model, computedAt) => <WorthAnalyzing model={model} board={modelSource} source={source} computedAt={computedAt} userId={identity.userId ?? ""} />} />
     : modelBoardShown ? modelPage.error ? <p role="alert">{modelPage.error.message}</p> : <p role="status">Loading stored statistics…</p>
-    : boardWorkspace && !modelDeciding && boardSource ? <AnalyzeBoard source={boardSource} revision={custom ? group.changedAt : undefined} scores={custom ? group.query.data : undefined} userId={identity.userId ?? ""}
+    : boardWorkspace && !modelDeciding && boardSource ? <AnalyzeBoard source={boardSource} revision={custom ? group.changedAt : undefined} scores={custom ? standardPage : undefined} userId={identity.userId ?? ""}
       selected={custom ? boardLineup : lineup} select={custom ? select : selectLineup} limit={BOARD_LINEUP}
       actions={(runGroups, computedAt) => <ExportControl lineup={runGroups} userId={identity.userId} computedAt={computedAt} />}
       attention={(model, computedAt) => <WorthAnalyzing model={model} board={boardSource} source={source} computedAt={computedAt} userId={identity.userId ?? ""} />} /> : null}</CardChoices>

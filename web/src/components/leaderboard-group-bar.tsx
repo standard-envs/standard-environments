@@ -236,7 +236,15 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   // while the list is hidden, and the list's next answer replaces it.
   // The first group's id is kept while a purge hides the list, so the list's return starts no new read of a refused page.
   const effectiveGroupId = groupId ?? (listedFirst !== undefined ? listedFirst : first?.owner === ownerScope ? first.id : null);
-  const pageScope = groupScopes.page(ownerKey, effectiveGroupId, partitionId);
+  const groupSettings = groupsQuery.data;
+  const selectedGroup = groupSettings?.groups.find(/** Find the selected saved group. */ (g) => g.group_id === groupId) ?? (groupId ? undefined : groupSettings?.groups[0]);
+  // The checked first-position row can name the board before the catalog names the evidence GET.
+  const split = enabled && ownerKind === "custom" && needsFullPage && navigationRestored && navigation.hydrated
+    && live.row?.pageId && "benchmarkId" in live.row && live.page?.group_id && live.page.group_id === live.row.groupId
+    && (live.page.partition_id ?? "") === live.row.partitionId && live.page.revision && !live.page.building && !live.page.source_unavailable
+    && !groupsQuery.isError && !selectedGroup?.unavailable && (groupSettings ? selectedGroup?.group_id === live.row.groupId
+      : effectiveGroupId === null || effectiveGroupId === live.row.groupId) ? live.page : undefined;
+  const pageScope = groupScopes.page(ownerKey, effectiveGroupId ?? split?.group_id ?? null, partitionId);
   const pageRefused = useQueryScopeAccessRefused(pageScope);
   /** A page's key under the owner's prefix, which a save invalidates; a custom one is `leaderboardPageKey`'s. */
   const pageKey = (dimensions: Parameters<typeof leaderboardPageKey>[2]) => [...ownerKey, dimensions];
@@ -254,7 +262,7 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   // Only a REST read shows a refused page again, so it runs whatever Zero holds and, once its group is known, whatever the list answers.
   const restEnabled = enabled && (!summaryRefused || (pageRefused && effectiveGroupId !== null)) && navigationRestored && (effectiveGroupId !== null || !groupsQuery.isPending)
     && (needsFullPage ? !unsettledFullPage || unsettledAsked !== fullScope : pageRefused ? Number.isFinite(live.freshAfter) : !live.page && live.fallbackReady)
-    && (!owner.groupRequired || effectiveGroupId !== null);
+    && (!(owner.groupRequired || needsFullPage) || effectiveGroupId !== null);
   const leaderboardSubject = liveSubject.leaderboard(benchmarkId);
   const readRest = useLeaderboardRestEnabled({
     key: hashKey(restKey), subject: leaderboardSubject, scope: ownerScope, enabled: restEnabled, hasRow: !!live.row,
@@ -299,8 +307,10 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   ], restKey);
   // Review finding (Zero's page shows over a refused key) shown invalid: a REST answer for any page
   // of the scope lifts its refusal, and REST does not re-read a key while Zero has its page.
-  const query = summaryRefused ? hiddenResult<BenchmarkLeaderboardPage>(summaryRead)
+  // Refresh calls refetch even on a disabled query. Until the catalog names a split page, refresh the catalog.
+  const query = summaryRefused || (needsFullPage && effectiveGroupId === null) ? hiddenResult<BenchmarkLeaderboardPage>(summaryRead)
     : pageReadResult(maskRefusedQueryResult(queryClient, restKey, restQuery), needsFullPage ? undefined : live.page, freshAfter, live.updatedAt, pageRefused);
+  const metricsPage = query.isPending && !summaryRefused && !pageRefused ? split : undefined;
   // A first answer is the page itself arriving, not a change to it.
   if (restQuery.dataUpdatedAt && restQuery.dataUpdatedAt !== rest.seen) setRest({ seen: restQuery.dataUpdatedAt, changedAt: rest.seen ? restQuery.dataUpdatedAt : 0 });
   /** Read the list again and, once it answers, the page refused beside it. */
@@ -313,8 +323,6 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
     if (live.updatedAt === undefined && ownerKind !== "dataset" && rest.seen && (await restQuery.refetch({ cancelRefetch: false })).isSuccess) return;
     await summaryRead.refetch();
   };
-  const groupSettings = groupsQuery.data;
-  const selectedGroup = groupSettings?.groups.find(/** Find the selected saved group. */ (g) => g.group_id === groupId) ?? (groupId ? undefined : groupSettings?.groups[0]);
   const settings = <div className="space-y-3">
     {groupsQuery.isPending && <p role="status">Loading comparison groups…</p>}
     {groupsQuery.isError && <p role="status">Could not load comparison groups: {groupsQuery.error.message} <button onClick={/** Retry loading the saved comparison settings. */ () => void retryList()}>Retry groups</button></p>}
@@ -356,7 +364,7 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
     }} />}
     </>}
   </div>;
-  return { settings, query, groupsQuery, retry: summaryRefused ? retryList : query.refetch, refreshList, summaryRefused, pageRefused, live, changedAt, selectedGroup, groupId, partitionId, effectiveGroupId, chooseComparison, revision, setRevision, offset, setOffset, navigationRestored };
+  return { settings, query, metricsPage, groupsQuery, retry: summaryRefused ? retryList : query.refetch, refreshList, summaryRefused, pageRefused, live, changedAt, selectedGroup, groupId, partitionId, effectiveGroupId, chooseComparison, revision, setRevision, offset, setOffset, navigationRestored };
 }
 
 /** Partition choice, coverage and exclusion counts for the selected comparison. */

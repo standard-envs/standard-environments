@@ -1,0 +1,66 @@
+- note: "okf/adrs/adr-0049-leaderboard-first-read.md"
+  by: "codex/sta-1229-standard-metrics"
+  at: "2026-12-22T05:53:44.882516Z"
+  kind: reread
+  status: pass
+  method: "Compared the changed Standard Metrics paragraphs with useLeaderboardComparison, BenchmarkAnalyze and the Zero page query on 71b05526e plus edits. Checked the early lineup, selection, score flags, refusal and named read. Other sections were not rechecked."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-1229-standard-metrics"
+  at: "2026-12-22T05:53:44.882516Z"
+  kind: reread
+  status: pass
+  method: "Compared the changed Standard Metrics paragraphs with useLeaderboardComparison, BenchmarkAnalyze and the Zero page query on 71b05526e plus edits. Checked the early lineup, selection, score flags, refusal and named read. Other sections were not rechecked."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-1229-standard-metrics"
+  at: "2026-12-22T05:53:44.882516Z"
+  kind: reread
+  status: pass
+  method: "Compared the changed Standard Metrics paragraphs with useLeaderboardComparison, BenchmarkAnalyze and the Zero page query on 71b05526e plus edits. Checked the early lineup, selection, score flags, refusal and named read. Other sections were not rechecked."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-1229-standard-metrics"
+  at: "2026-12-22T05:53:44.882516Z"
+  kind: reread
+  status: pass
+  method: "Compared the changed Standard Metrics paragraphs with useLeaderboardComparison, BenchmarkAnalyze and the Zero page query on 71b05526e plus edits. Checked the early lineup, selection, score flags, refusal and named read. Other sections were not rechecked."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-1229-standard-metrics"
+  at: "2026-12-22T05:53:47.331433Z"
+  kind: reread
+  status: pass
+  method: "Compared the pending Standard handoff paragraphs with the Analyze handoff effect and task-qa-analyze.ts on 71b05526e plus edits. Checked the stored selection, current page read, complete graded attempts, preview and partition. Other sections were not rechecked."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/sta-1229-standard-metrics"
+  at: "2026-12-22T05:53:47.331433Z"
+  kind: reread
+  status: pass
+  method: "Compared the pending Standard handoff paragraphs with the Analyze handoff effect and task-qa-analyze.ts on 71b05526e plus edits. Checked the stored selection, current page read, complete graded attempts, preview and partition. Other sections were not rechecked."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1229-standard-metrics"
+  at: "2026-12-22T05:53:49.831749Z"
+  kind: reread
+  status: pass
+  method: "Read the new guide entry at line 87 against analyze-standard-lineup in analyze.json. Did not reverify the rest of the note."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1229-standard-metrics"
+  at: "2026-12-22T05:53:52.292713Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for references to the changed Analyze, Zero and Task QA notes and for Standard Metrics, handoff, selected rows, split page and leaderboard page. Did not reread these notes in full or verify campaign conversion, builder, comparison preparation or the historical timings."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/sta-1229-standard-metrics"
+  at: "2026-12-22T05:53:52.292713Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for references to the changed Analyze, Zero and Task QA notes and for Standard Metrics, handoff, selected rows, split page and leaderboard page. Did not reread these notes in full or verify campaign conversion, builder, comparison preparation or the historical timings."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "codex/sta-1229-standard-metrics"
+  at: "2026-12-22T05:53:52.292713Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for references to the changed Analyze, Zero and Task QA notes and for Standard Metrics, handoff, selected rows, split page and leaderboard page. Did not reread these notes in full or verify campaign conversion, builder, comparison preparation or the historical timings."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "codex/sta-1229-standard-metrics"
+  at: "2026-12-22T05:53:52.292713Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for references to the changed Analyze, Zero and Task QA notes and for Standard Metrics, handoff, selected rows, split page and leaderboard page. Did not reread these notes in full or verify campaign conversion, builder, comparison preparation or the historical timings."

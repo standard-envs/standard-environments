@@ -574,6 +574,22 @@ Analyze evidence before locking the session, then reread its revision under lock
 and reject intervening edits or turns before saving. Pending off-page selections block
 handoff until every selected row is resolved; clearing the active group resolves its
 canonical default before preview or creation. Public dataset Analyze has no handoff.
+
+For custom Standard Metrics, the browser keeps rows awaiting trial evidence
+separate from the last confirmed handoff. While those rows are pending, Task QA
+withholds the old preview. If Analyze closes first, opening Task QA reads the
+named group's first page for the selected partition, including an explicit
+partition. A pending selection's read uses the stored page version in its
+cache key and asks for current attempts even if the revision is unchanged.
+The group, partition and revision must match. A page still Building,
+a missing row or incomplete trial evidence leaves the selection unresolved.
+The checksum includes attempts from incomplete rounds. Before publishing it,
+the browser checks that another selection or a discard has not superseded it.
+A hidden Task QA panel waits until it is shown to start these reads. If the URL
+still names a run picked before Metrics switched to whole rows, the browser
+compares that original pick and sends the row. The URL pick and page version
+stay in the browser.
+
 A used handoff leaves its rows in the URL (`compare`, or `model_lineup` under Models) for Analyze, so the browser records them
 with that field. The other grouping's rows the URL keeps are no request either, and New starts a plain conversation until
 Analyze publishes a selection again. A changed Model groups lineup asks the user to resolve the selected model groups.

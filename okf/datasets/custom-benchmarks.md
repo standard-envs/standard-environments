@@ -1911,7 +1911,9 @@ Zero page, row evidence arrives while its Details panel is open, under the same
 coverage-versioned page authorization. When Details opens while the replica is disconnected,
 it reads the authorized REST page once; reconnect returns it to the live part. Analyze reads
 the complete authorized REST page to derive its targets when that stored page has split
-evidence; older pages retain their inline evidence.
+evidence. Older pages retain their inline evidence. Standard Metrics can use
+the group and partition on the matching split page to open the board while
+that read runs. Access to the board does not authorize the page.
 A visible cold Standard or Model group first page that Zero confirms is absent
 can wait up to one second for live coverage before reading scores over REST. The
 comparison summary's cold first read waits the same way, on the viewer's definition
