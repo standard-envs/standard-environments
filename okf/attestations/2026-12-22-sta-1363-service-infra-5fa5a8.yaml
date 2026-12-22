@@ -75,3 +75,10 @@
   status: pass
   method: "Read the Refinement service section again against infra/refinement/main.tf and deployer.tf after the updates job was added. The rest was not re-read."
   details: "Names the Cloud Run job that updates the database's tables, and that Terraform ignores its template too."
+- note: "okf/adrs/adr-0086-refinement-service.md"
+  by: "claude/sta-1363-service-infra"
+  at: "2026-12-22T23:55:56.889104Z"
+  kind: reread
+  status: pass
+  method: "Read the whole record after the rebase, against infra/refinement/*.tf and okf/runbooks/refinement-service.md. The app's signing code was not read."
+  details: "The status names both parts that exist: the cloud resources' Terraform and the app's signed reads."
