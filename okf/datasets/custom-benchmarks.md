@@ -518,8 +518,8 @@ entry of `domains`, and of the new `capabilities` (each capability with its task
 also gives `means` in the same `{mean, scored}` form: a domain bar counts each model's mean reward over every task whose
 primary domain it is and on which the model has a rewarded attempt, and a capability bar the same over its primary
 capability. They are the stranger's `_axis` reward cells, so they count what the pairs count. A domain or capability
-under five tasks keeps its means and carries `thin: true` (owner, 2026-11-15), as the app shows a thin sector unranked
-(`analyze_sectors.THIN`); a mean is null only where that row has no reward cell. Since 2026-11-16 each entry also gives
+under five tasks keeps its means and carries `thin: true` (owner, 2026-11-15), and the page draws none of them, as the app does not
+(`analyze_sectors.THIN`; STA-1235, 2026-12-22); a mean is null only where that row has no reward cell. Since 2026-11-16 each entry also gives
 `task_keys`, the `org/name` of every task its count covers, copied from the same `_axis` term (`members`). The pair floor still leaves a thin pair
 unlisted. An axis mean minus the listed pairs can give an unlisted thin pair's mean, which the `tasks:*` labels and
 per-task figures already publish, so the floor decides what is drawn and hides nothing. The landing's Domain / Capability switch reads these
@@ -671,7 +671,8 @@ no slice to draw and reports nothing. The part is read as the writer stored it, 
 first, and a part the section cannot draw hides only the section and reports with `console.error`. The section is one tile:
 a Domain / Capability switch (Domain pressed on load, shown only when the part's `domains` and `capabilities` both list
 terms, a switch returning the chips to All), an All chip, picked on load, then a chip for every term of the switched axis
-(its task count, biggest first; a term the part marks `thin` has its chip text and bar values in `muted`, pressed or not),
+(its task count, biggest first; a term the part marks `thin` has its chip text in `muted`, pressed or not, and since 2026-12-22 (STA-1235) no bars or table: "Games &
+Simulation has 4 tasks, too few to compare models on."),
 then that axis's ring beside the picked chip's bars, or switch, chips, ring, bars stacked on a phone. All (added
 2026-11-15, `allShown`) draws each leaderboard row's `mean_score`, the figure the leaderboard prints, coloured by
 `slotsBeside` as See more colours it, its chip counting the rows' `task_count` and each hover card giving `covered_tasks`;
@@ -709,7 +710,9 @@ each row in its own colour, slotted by its model, harness and reasoning sorted s
 model through two providers, take neighbouring slots),
 and a row narrower than the bars need scrolls them sideways inside their frame. A model
 with no entry has no bar, and a partial one's bar carries no note: its hover card gives "3 of 10 tasks scored", never "ran". A term
-that no model has a score on says so in the bars' room instead of bars. The section has no caption and its
+that no model has a score on says so in the bars' room instead of bars. One model with a score is a figure there, not a bar
+(`oneFigure`, STA-1235, 2026-12-22): the score in large type, the model beside its colour, its harness and reasoning, and its
+scored tasks. The figure is hidden from a screen reader, which reads the scores table. The section has no caption and its
 tile no note. While a run on a member's family is going, the writer keeps the part's figures from
 before it while the leaderboard above moves, and the page says nothing of that hold. A live update
 keeps the term on screen, whether the reader picked it or it was the default, while its axis lists it, and
@@ -747,7 +750,8 @@ show, asked when the pick or a switch needs them, and repeat the worker's arithm
 Reasoning tokens sum the means, as `usage_totals` sums them over all tasks; Total tokens sums input plus output on each task
 the group has both; Ranked and Wall time take their median (`percentile_cont(0.5)`, the two middle ones averaged for an even
 count), as the stored `median` does; Score per $100 divides the tile's mean on the term, which the Analysis bars draw, by
-the summed cost, times 100. A group counts only the term's tasks it has a mean on, as `covered_tasks` does, and one with
+the summed cost, times 100. Under a thin term these four tiles draw nothing, ask for no part and give the tile's reason (`few`,
+STA-1235), and By task still draws the term's tasks one at a time. A group counts only the term's tasks it has a mean on, as `covered_tasks` does, and one with
 none has no bar. The task means are the parts' (rounded to four decimals), so a term's figure can differ from a stored one
 by that rounding. A tile whose parts have not arrived keeps the bars it drew, and shows the term's figures once they do; a
 switch to another measure whose part is pending empties the tile, so no bar sits under the wrong button. A listing with no
@@ -760,11 +764,13 @@ the measures it reads under a picked term (below). Where it reads from follows t
 need no release order: a page holding any `bytask:` row (an old Zero's `page` query returns them) hands the measure's part or chunks, joined,
 or none once complete; a complete page with no `bytask:` row but a `measures` part asks the `bytask` query; a partial
 page, or one with no `measures` part (an old API), decides nothing, and each page result asks again for the measure wanted. Its `taskPicker` lists the tasks with a mean on some group (n above 0),
-widest spread between groups first, named by `taskLabel` (org shown only for a name two orgs share), filtered by the
+widest spread between groups first, opening on the typical one as the app's does (`typicalTask`, STA-1235, 2026-12-22: of the listed
+term's tasks the most groups have a mean on, the one whose means lie closest to each group's own median over those tasks, relative to size) or, when a search hides the task shown, on its first match, named by `taskLabel` (org shown only for a name two orgs share), filtered by the
 search box, keeping the pick while it is listed; each bar is the group's mean on that task, joined to its `measures` row
 by the part's `groups` key, never by position, and a group with n 0 has no bar. A 0 draws a zero-height bar printing "0";
 a null or a missing figure (a leaderboard part stored before #1925, a group with no reasoning round, a measure no task
-recorded) leaves the group out, and a group with no cost or a $0 cost has no Score per $100. A measure no group has says
+recorded) leaves the group out, and a group with no cost or a $0 cost has no Score per $100. One group with a figure
+shows it in large type in place of its bar, as the tile does. A measure no group has says
 so in one line, and a tile none of whose measures has a figure hides, on every lane: a listing with no `measures` part
 yet shows Per round and Score per $100 only, with Reasoning tokens saying no model has it. By task stays hidden until
 its measure's part arrives, and on every lane a listing with no `bytask` part for the measure (one built before the

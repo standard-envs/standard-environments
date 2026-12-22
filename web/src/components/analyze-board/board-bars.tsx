@@ -1,6 +1,6 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { displayModelName } from "@/lib/self-hosted";
-import { coverBars, hasTask, passBars, referenceJudgeBars, taskBars, taskGaps, type ReferenceMetric } from "./board-charts";
+import { coverBars, hasTask, passBars, referenceJudgeBars, taskBars, taskGaps, typicalTask, type ReferenceMetric } from "./board-charts";
 import { bad, say } from "./board-model";
 import { chip, OutsideLineup, Table } from "./board-ui";
 import { rowFit, scopedChart, widened, type Built, type Fit, type View } from "./chart-primitives";
@@ -44,18 +44,19 @@ export function BarsRow({ build, draw }: { build: (fit: Fit) => Built; draw: (bu
 }
 
 /** By task's chart, as on the public page: a search box over a task select, the tasks where the run groups drawn differ most
-    first, and each run group's mean on the task picked as upright bars. */
+    first, and each run group's mean on the task picked as upright bars, opening on the typical task. */
 export function TaskBars({ v, metric, draw }: { v: View; metric: string; draw: (built: Built) => ReactNode }) {
   const names = useMemo(() => taskNames(v.m), [v.m]);
   const [query, setQuery] = useCardInput("", names);
   const [picked, setPicked] = useCardInput<string | undefined>(undefined, names);
-  // The table's "Where they differ most" order, so both views open on the same task.
+  // The table's "Where they differ most" order.
   const order = useMemo(() => [...taskGaps(v, metric, v.lineup).gaps].sort((a, b) => (b.gap ?? -1) - (a.gap ?? -1)).map((g) => g.task), [v, metric]);
+  const typical = useMemo(() => typicalTask(v, metric, v.lineup), [v, metric]);
   const needle = query.trim().toLowerCase();
   const listed = needle ? order.filter((t) => v.m.taskName(t).toLowerCase().includes(needle)) : order;
   const outside = !listed.length && v.showAll && hasTask(v, metric, needle);
   // The pick stays while listed; a search that lists nothing picks nothing, so no bars stay from a task it hides.
-  const task = picked && listed.includes(picked) ? picked : listed[0];
+  const task = picked && listed.includes(picked) ? picked : needle ? listed[0] : typical;
   const build = useCallback((fit: Fit) => taskBars(v, metric, task!, fit), [v, metric, task]);
   let body: ReactNode;
   if (task) body = <BarsRow build={build} draw={draw} />;

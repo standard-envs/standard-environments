@@ -1,6 +1,6 @@
 import { held, ranked, scopeIds, thinRow } from "./board-charts";
 import { bad, coversHalf, fmt, meta } from "./board-model";
-import type { Built, Fit, SectorAxis, View } from "./chart-primitives";
+import { empty, type Built, type Fit, type SectorAxis, type View } from "./chart-primitives";
 
 /** One term of a sector axis: its key, label, tasks and whether it is thin. */
 export type SectorTerm = SectorAxis["terms"][number];
@@ -14,8 +14,9 @@ const scoredOn = (axis: SectorAxis, config: string, term: string) => axis.cells.
 export const cellCovers = (axis: SectorAxis, cell: SectorAxis["cells"][number]) => coversHalf(cell.n_tasks, scoredOn(axis, cell.config, cell.term));
 
 /** *term*'s *metric* per run group in *scope* (the lineup or all) as upright bars sized by *fit*, from *axis*'s cells of that
-    measure, leaving out a run group with no cell; a cell covers the term's tasks its group has a value on, given on hover. */
+    measure, leaving out a run group with no cell, or the reason a thin term has none; a cell's tasks are given on hover. */
 export function termScores(v: View, axis: SectorAxis, term: SectorTerm, metric: string, scope: string, fit: Fit): Built {
+  if (term.thin) return empty(v, `Only ${term.tasks} task${term.tasks === 1 ? "" : "s"}; a sector's scores need ${v.m.d.sectors!.gate.thin}`);
   const unit = meta(v.m, metric).unit;
   const rows = scopeIds(v, scope).flatMap((id) => {
     const cell = axis.cells.find((c) => c.config === id && c.term === term.key && c.key === metric);
@@ -26,11 +27,7 @@ export function termScores(v: View, axis: SectorAxis, term: SectorTerm, metric: 
     return cell ? [{ config: id, value: cell.value ?? cell.mean, extra: [counted(metric, cell.n_tasks, term.tasks),
       ...(bad(cell.lo) ? [] : [["95% interval", `${fmt(unit, held(cell.lo))} to ${fmt(unit, held(cell.hi))}`]])] as [string, string][] }] : [];
   });
-  const built = ranked(v, rows, metric, { upright: fit });
-  // A thin term's values print muted, as its chip does.
-  const [bars] = (built.opt.series ?? []) as { label?: { color?: string } }[];
-  if (term.thin && bars?.label) bars.label.color = v.T.muted;
-  return built;
+  return ranked(v, rows, metric, { upright: fit });
 }
 
 /** The All chip's bars: each run group's *metric* over the board in *scope*, by the registry's aggregate as a sector cell is,

@@ -2,12 +2,12 @@
 // model group, each tile with a switch when it has more than one measure. Every value goes in as text or escaped markup.
 import { watchFrame } from "../data-table.ts";
 import {
-  analysisLayout, barOption, fadeFrame, longestName, markFrame, modelTable, NAME_CHAR, namePen, ROW_UNMEASURED, rowKey, slotsBeside, stillMotion, tokens,
+  analysisLayout, barOption, fadeFrame, longestName, markFrame, modelTable, NAME_CHAR, namePen, oneFigure, ROW_UNMEASURED, rowKey, slotsBeside, stillMotion, tokens,
   type BarRow, type ByTasks, type ChartModule, type MoreTerm, type MoreView, type PublicAnalysis, type Tokens,
 } from "./analysis.ts";
 import { aboutInfo } from "./about.ts";
 import { button, el, redraw } from "./dom.ts";
-import { costText, formatDuration, sharedNames, taskLabel, wholeTokens, type LeaderboardRow, type PublicMeasureRow } from "./leaderboard.ts";
+import { costText, formatDuration, sharedNames, taskLabel, wholeTokens, type LeaderboardRow, type PublicByTaskPart, type PublicMeasureRow } from "./leaderboard.ts";
 
 // Measured at 390px on 2026-11-15: "$229.25" (47px at 600 12px) outran the tile's 40px least slot into its neighbour's value.
 /** Compact costs and counts in three, two and one figures, most first; a bar prints the first that fits its slot. */
@@ -132,17 +132,20 @@ function termScores(sources: Sources): { mean: number | undefined; scored: numbe
   });
 }
 
+/** The middle of *numbers*, or its two middle ones averaged; NaN for none. */
+function middle(numbers: Iterable<number>): number {
+  const sorted = [...numbers].sort(/** Least first. */ (a, b) => a - b);
+  const half = sorted.length >> 1;
+  return sorted.length % 2 ? sorted[half] : (sorted[half - 1] + sorted[half]) / 2;
+}
+
 /** How a term folds one group's task means, one map per measure read, into a figure; null when they cover too few of its *scored* tasks there. */
 type Fold = (means: Map<string, number>[], scored: number | undefined) => number | null;
 /** The three folds the worker's All figures take over every task: a round's usage sums its task means, a per-trial figure is
  *  their median (`percentile_cont(0.5)`), and total tokens add input and output on each task that has both. */
 const FOLDS: Record<"sum" | "median" | "total", Fold> = {
   sum: /** The task means added. */ ([means], scored) => (coversHalf(means.size, scored) ? [...means.values()].reduce(/** Add *mean*. */ (sum, mean) => sum + mean, 0) : null),
-  median: /** The middle task mean, or the two middle ones averaged. */ ([means], scored) => {
-    const sorted = [...means.values()].sort(/** Least first. */ (a, b) => a - b);
-    const middle = sorted.length >> 1;
-    return coversHalf(sorted.length, scored) ? (sorted.length % 2 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2) : null;
-  },
+  median: /** The middle task mean, or the two middle ones averaged. */ ([means], scored) => (coversHalf(means.size, scored) ? middle(means.values()) : null),
   // Review finding (PR 3412, a task with one of input and output understates the total) does not hold: All's `usage_totals` adds only
   // the tasks with both, as this does, and no production trial records one without the other (analyze_stats.py, 2026-11-02).
   total: /** Input plus output on the tasks with both. */ ([given, made], scored) => {
@@ -218,8 +221,27 @@ const SCORE: Measure[] = [{
   },
 }];
 
-/** By task's picker: a search box narrowing a select of the shown measure's tasks, the widest spread between groups first,
- *  opening on the first; `sync` asks for that measure's part through *ask* until it arrives. */
+// Review finding (groups with no measures row still count here) does not hold: `public_benchmarks.py` writes a `bytask` part's groups
+// from the same list as the `measures` rows, and a public page has no lineup to narrow them.
+/** How far *mean* is from its group's own median *own*, as a share of their sizes: 0 when equal, 1 when one of them is 0. */
+const apart = (mean: number, own: number) => (mean === own ? 0 : Math.abs(mean - own) / (Math.abs(mean) + Math.abs(own)));
+
+/** The key of the task By task opens on, as the app's: of *tasks* the most groups have a mean on, the one where those means lie
+ *  closest to each group's own median over *tasks*, relative to size (`apart`). */
+function typicalTask(tasks: PublicByTaskPart["tasks"]): string | undefined {
+  /** Group *index*'s mean on *task*, null with no trial there. */
+  const at = (task: PublicByTaskPart["tasks"][number], index: number) => (task.n[index] > 0 ? task.means[index] : null);
+  const middles = (tasks[0]?.means ?? []).map(/** Group *index*'s median. */ (_, index) =>
+    middle(tasks.map(/** Its mean on *task*. */ task => at(task, index)).filter(/** Whether it has one. */ (mean): mean is number => mean !== null)));
+  const near = tasks.map(/** *task* with its groups and their distance from their medians. */ task => {
+    const gaps = middles.flatMap(/** Group *index*'s distance, or none with no mean. */ (own, index) => { const mean = at(task, index); return mean === null ? [] : [apart(mean, own)]; });
+    return { key: taskKey(task), groups: gaps.length, off: gaps.reduce(/** Add *gap*. */ (sum, gap) => sum + gap, 0) };
+  });
+  return near.sort(/** Most groups first, then the nearest, then the part's order. */ (a, b) => b.groups - a.groups || a.off - b.off)[0]?.key;
+}
+
+/** By task's picker: a search box narrowing a select of the shown measure's tasks, the widest spread between groups first, opening
+ *  on the typical one or a search's first match; `sync` asks for that measure's part through *ask* until it arrives. */
 function taskPicker(doc: Document, ask: (measure: string) => void) {
   let picked: string | null = null;
   // Once a measure's part has arrived the tile stays, so a switch to a measure no group has cannot strand its buttons.
@@ -241,7 +263,7 @@ function taskPicker(doc: Document, ask: (measure: string) => void) {
     /** The picked task and the search, which a redraw compares. */
     scene: () => `${picked}|${search.value}`,
     /** List the tasks of *measure*'s part in *sources*, asking for the part while it has not arrived, and keep the pick when
-     *  it is listed, else take the first; *redraw* runs when the visitor picks or searches. */
+     *  it is listed, else take a search's first match or the typical task; *redraw* runs when the visitor picks or searches. */
     sync(measure: string, sources: Sources, redraw: () => void): void {
       again = redraw;
       const part = sources.byTasks[measure];
@@ -259,7 +281,7 @@ function taskPicker(doc: Document, ask: (measure: string) => void) {
         return means.length && label.toLowerCase().includes(query) ? [{ key: taskKey(task), label, spread: Math.max(...means) - Math.min(...means) }] : [];
       }).sort(/** The widest spread first, then the part's org-and-name order. */ (a, b) => b.spread - a.spread);
       // A search that lists nothing picks nothing, so no bars stay from a task it hides.
-      if (!listed.some(/** Whether *task* is the pick. */ task => task.key === picked)) picked = listed[0]?.key ?? null;
+      if (!listed.some(/** Whether *task* is the pick. */ task => task.key === picked)) picked = (listed.length && !query ? typicalTask(tasks) : listed[0]?.key) ?? null;
       select.replaceChildren(...listed.map(/** *task* as an option. */ task => {
         const option = el(doc, "option", "", task.label);
         option.value = task.key;
@@ -344,9 +366,12 @@ function barTile(doc: Document, title: string, measures: Measure[], pen: CanvasR
     stop() { chart?.dispose(); },
     /** The picked measure's key and By task's pick, which a redraw compares. */
     scene: () => `${measure.key}|${picker?.scene() ?? ""}`,
-    /** Draw the switch, table and bars from *sources* in tokens *t*, calling *redraw* when a button picks; a tile none of
-     *  whose measures has a figure hides, and one whose chart cannot draw shows its table instead. Returns whether it drew. */
-    draw(t: Tokens, sources: Sources, again: () => void): boolean {
+    /** Draw the switch, table and bars, or one group's figure, from *held* in tokens *t*, calling *again* when a button picks; a tile none
+     *  of whose measures has a figure hides, and one whose chart cannot draw shows its table instead. Returns whether it drew. */
+    draw(t: Tokens, held: Sources, again: () => void): boolean {
+      // A thin term has no figures of its own, so All's decide which tiles show, and each says why it draws none.
+      const few = picker ? undefined : held.term?.few;
+      const sources = few ? { ...held, term: null } : held;
       picker?.sync(measure.key, sources, again);
       /** Whether *each* has arrived with no figure. */
       const bare = (each: Measure): boolean => each.read(sources) !== null && !barRows(each, sources).length;
@@ -369,19 +394,20 @@ function barTile(doc: Document, title: string, measures: Measure[], pen: CanvasR
         return chip;
       }));
       if (waiting.length && shown === measure) return true;
-      const bars = barRows(measure, sources);
+      const bars = few ? [] : barRows(measure, sources);
       // A measure no group has yet says so in one line, as the tile does for a pair no model has a score on.
       const arrived = measure.read(sources) !== null;
-      noBars.replaceChildren(...(bars.length || !arrived ? [] : [el(doc, "p", "noPairs", `No model has a ${measure.words.toLowerCase()} yet.`)]));
+      noBars.replaceChildren(...(bars.length === 1 ? [oneFigure(doc, t, bars[0], measure.unit.exact(bars[0].value), measure.per.trim())]
+        : bars.length || !(few || arrived) ? [] : [el(doc, "p", "noPairs", few ?? `No model has a ${measure.words.toLowerCase()} yet.`)]));
       barTable.replaceChildren(modelTable(doc, `${measure.words} by model`, ["Model", measure.words],
         bars.map(/** *bar* with its exact value as its cell. */ bar => ({ ...bar, cells: [measure.unit.exact(bar.value)] }))));
       // The chart shows before `paint` measures it, since a hidden box has no size to take.
-      barFrame.hidden = !bars.length;
+      barFrame.hidden = bars.length < 2;
       // Set before `paint`, so a chart that fails leaves `shown` on the measure whose table now stands in its place.
       shown = bars.length ? measure : null;
       let failed = false;
       try {
-        if (bars.length) paint(t, bars);
+        if (bars.length > 1) paint(t, bars);
       } catch (error) {
         console.error("The Analysis section cannot draw its further charts", error);
         failed = true;

@@ -7,10 +7,10 @@ import { analyzeBoardKey, boardFromParts, boardSourceKey, documentParts, fetchAn
 import { CustomBenchmarkRequestError } from "@/data/custom-benchmarks-client";
 import { DatasetRequestError } from "@/data/dataset-client";
 import { BarsRow } from "./board-bars";
-import { CARDS, SECTORS, type Card } from "./board-cards";
-import { boardRowId, buildModel, distinguish, EFFORTS, fmt, isFullRounds, meta, modelShort, say, whatWhy, type Model } from "./board-model";
+import { CARDS, flatValue, SECTORS, type Card } from "./board-cards";
+import { boardRowId, buildModel, distinguish, EFFORTS, fmt, isFullRounds, modelShort, say, whatWhy, type Model } from "./board-model";
 import { PALETTE, readTheme, type Theme } from "./board-theme";
-import { ChartKey, chip, NoValue, OutsideLineup } from "./board-ui";
+import { ChartKey, chip, Figure, NoValue, OutsideLineup } from "./board-ui";
 import { scopedChart, widened, type Built, type Fit, type View } from "./chart-primitives";
 import { EChart, type ChartHub } from "./echart";
 import { ChoiceCard, HeldChoices, useCardChoice, useHeldBoard } from "./card-choices";
@@ -126,9 +126,9 @@ function CardBody({ card, v: board, judge, hub, toggle, tau, setTau, alone = fal
   const showMetrics = list.length > 1 || (card.showSingleMetric && list.length === 1);
   const state = useMemo(() => ({ scope, metric, tau }), [scope, metric, tau]);
   const detail = card.detail?.(v, metric, tau);
-  /** The note naming measures left out for holding one value wherever they were measured. */
-  const flatNote = flat.length ? <Listed summary={`${flat.length} measure${flat.length === 1 ? "" : "s"} not offered: the same value wherever measured`}
-    items={flat.map((k) => `${whatWhy(v.m, k).label} (${fmt(meta(v.m, k).unit, v.m.peak(k))})`)} /> : null;
+  /** The note naming measures left out because every run group with a value has or rounds to one, with that value. */
+  const flatNote = flat.length ? <Listed summary={say(v.m, `${flat.length} measure${flat.length === 1 ? "" : "s"} not offered: the same rounded value for every run group with a value`)}
+    items={flat.map((k) => `${whatWhy(v.m, k).label} (${flatValue(v, k)})`)} /> : null;
   /** The note naming measures no run group covers half of its scored tasks with, each with its best count. */
   const thinNote = thin.length ? <Listed summary={`${thin.length} measure${thin.length === 1 ? "" : "s"} not offered: recorded on under half of the tasks`}
     items={thin.map(([k, count]) => `${whatWhy(v.m, k).label} (${count})`)} /> : null;
@@ -144,12 +144,13 @@ function CardBody({ card, v: board, judge, hub, toggle, tau, setTau, alone = fal
   // The card can offer none of its measures and at least one holds one value everywhere, so it keeps its title and says why instead of drawing.
   if (card.list && !list.length) return <article className={frame}><h3 className="font-medium">{say(v.m, card.title)}</h3>{flatNote}{thinNote}</article>;
   // Review finding (`draw` is a new closure each render) does not hold: EChart gets the props it got inline, lambdas included.
-  /** A built chart with its key and notes under it. Chart cards draw theirs through it, and `table` cards are handed it. */
+  /** A built chart, or the figure in its place, with its key and notes under it. Chart cards draw theirs through it, and `table` cards are handed it. */
   const draw = (b: Built) => b.outside && !v.lineup.length ? <OutsideLineup v={v} /> : <>
-    <div className={b.fit ? "mx-auto max-w-full" : undefined} style={b.fit ? { width: b.fit.bars } : undefined}>
-      <EChart built={b} hub={hub} label={say(v.m, card.title)} onPick={toggle} labelOf={(key) => v.m.label[key]}
-        configOf={(name, seriesId, cfg) => (cfg && v.m.cfg[cfg] ? cfg : name ? v.m.byLabel[name] ?? null : seriesId && v.m.cfg[seriesId] ? seriesId : null)} />
-    </div>
+    {b.figure ? <Figure v={v} of={b.figure} label={say(v.m, card.title)} onPick={toggle} />
+      : <div className={b.fit ? "mx-auto max-w-full" : undefined} style={b.fit ? { width: b.fit.bars } : undefined}>
+        <EChart built={b} hub={hub} label={say(v.m, card.title)} onPick={toggle} labelOf={(key) => v.m.label[key]}
+          configOf={(name, seriesId, cfg) => (cfg && v.m.cfg[cfg] ? cfg : name ? v.m.byLabel[name] ?? null : seriesId && v.m.cfg[seriesId] ? seriesId : null)} />
+      </div>}
     {b.outside ? <OutsideLineup v={v} /> : null}
     {b.key?.length ? <ChartKey items={b.key.map((k) => ({ ...k, text: say(v.m, k.text) }))} /> : null}
     {b.skipped?.length ? <p className="text-xs text-muted">Not drawn: {b.skipped.map((r) => `${v.m.label[r.config]} (${r.why})`).join(", ")}.</p> : null}
@@ -463,8 +464,8 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
   const held = say(m, !lineup.length ? "No run group chosen" : `${lineup.length} run group${lineup.length === 1 ? "" : "s"}`);
   return <HeldChoices place={choices}><div className="space-y-5">
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-muted">
-      <span><b className="font-mono text-text">{m.tasks.length}</b> tasks</span>
-      <span><b className="font-mono text-text">{m.ids.length}</b> {say(m, "run groups")}, <b className="font-mono text-text">{m.complete.length}</b> complete</span>
+      <span><b className="font-mono text-text">{m.tasks.length}</b> {m.tasks.length === 1 ? "task" : "tasks"}</span>
+      <span><b className="font-mono text-text">{m.ids.length}</b> {say(m, m.ids.length === 1 ? "run group" : "run groups")}, <b className="font-mono text-text">{m.complete.length}</b> complete</span>
       <span>Calculated {new Date(read.data.computed_at).toLocaleString()}</span>
     </div>
     {heldForRun && <p role="status" className="text-sm text-warn">A run is in progress. These statistics are calculated once, when the run finishes{replica && ids?.replicated ? "." : "; reload when it finishes to see them."}</p>}

@@ -122,8 +122,8 @@ it.each([[0.2, 0.5], [0.004, 0.007], [40 * 3600, 50 * 3600], [30 * 3600, 900 * 3
   expect(new Set(marks).size).toBe(marks.length);
 });
 
-it("gives a lone point's axis a tick on each side of it", () => {
-  const [cost, time] = SCATTERS.map((card) => drawn(scatter(card, view(GROUPS.slice(0, 1))), 647));
+it("gives the axis of points at one cost and one wait a tick on each side of them", () => {
+  const [fable] = GROUPS, [cost, time] = SCATTERS.map((card) => drawn(scatter(card, view([fable, ["neon-4", fable[1], fable[2], 0.4]])), 647));
   expect(cost.texts.map((t) => t.text).filter((t) => t.startsWith("$"))).toEqual(["$1.00", "$2.00", "$5.00"]);
   expect(time.texts.map((t) => t.text).filter((t) => / (s|min|h)$/.test(t))).toEqual(["2 min", "5 min"]);
 });

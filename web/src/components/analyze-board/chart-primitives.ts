@@ -7,7 +7,9 @@ export type Option = Record<string, unknown>;
 export interface KeyItem { mark: "dashed" | "hollow"; text: string }
 /** A drawn chart; `missing` lists lineup run groups it draws nothing for, which the card names with `thin`'s count for one recorded on too few
     tasks, `listed` a long list the card opens from a one-line count, and `w` the least width it needs, which a narrower card scrolls. */
-export interface Built { h: number; w?: number; fit?: RowFit; opt: Option; skipped?: { config: string; value: number | null; why: string }[]; missing?: string[]; thin?: Record<string, string>; note?: string; empty?: string; outside?: boolean; listed?: { summary: string; items: string[] }; key?: KeyItem[] }
+export interface Built { h: number; w?: number; fit?: RowFit; opt: Option; skipped?: { config: string; value: number | null; why: string }[]; missing?: string[]; thin?: Record<string, string>; note?: string; empty?: string; outside?: boolean; listed?: { summary: string; items: string[] }; key?: KeyItem[]; figure?: FigureOf }
+/** What a card shows in place of a chart with one bar or dot: whose it is, the values in large type, and the hover card's other lines. */
+export interface FigureOf { config?: string; name: string; under?: string; color: string | null; values: [string, string][]; lines: [string, string][] }
 /** What every chart reads: the indexed board, the lineup, the theme and the pass line. */
 export interface View { m: Model; lineup: string[]; colorOf: (id: string) => string | null; T: Theme; tau: string; showAll?: () => void }
 

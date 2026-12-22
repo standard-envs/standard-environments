@@ -64,12 +64,16 @@ export function tipNote(v: View, key: string | undefined): string {
   const w = whatWhy(v.m, key);
   return `<div style="margin-top:8px;padding-top:6px;border-top:1px solid ${v.T.rule};color:${v.T.muted};font-size:11.5px;line-height:1.45;white-space:normal">${w.what ? `<b style="color:${v.T.ink}">What:</b> ${esc(w.what)}<br>` : ""}${w.why ? `<b style="color:${v.T.ink}">Why:</b> ${esc(w.why)}` : ""}</div>`;
 }
+/** Run group *id*'s harness and version, with its tasks when it ran only some. */
+const harnessOf = (v: View, id: string) => `${v.m.cfg[id].harness} ${v.m.cfg[id].harness_version ?? ""}${coverage(v, id)}`;
 /** Tooltip HTML for one run group: name, harness, the given lines, and the measure's note. */
 function tip(v: View, id: string, lines: [string, string][], key?: string): string {
-  const c = v.m.cfg[id];
-  return `<div style="font-weight:600;margin-bottom:2px">${esc(v.m.label[id])}</div><div style="color:${v.T.muted};font-size:11.5px;margin-bottom:6px">${esc(`${c.harness} ${c.harness_version ?? ""}${coverage(v, id)}`)}</div>`
+  return `<div style="font-weight:600;margin-bottom:2px">${esc(v.m.label[id])}</div><div style="color:${v.T.muted};font-size:11.5px;margin-bottom:6px">${esc(harnessOf(v, id))}</div>`
     + lines.map(([k, x]) => `<div style="display:flex;justify-content:space-between;gap:18px"><span style="color:${v.T.muted}">${esc(k)}</span><span style="font-family:${v.T.mono}">${esc(x)}</span></div>`).join("") + tipNote(v, key);
 }
+/** Run group *id*'s figure, which stands in for a chart of one bar or dot: the first *large* of its hover *lines* in large type. */
+const figure = (v: View, id: string, lines: [string, string][], large = 1): Built => ({ h: 0, opt: {},
+  figure: { config: id, name: v.m.label[id], under: harnessOf(v, id).trim(), color: v.colorOf(id), values: lines.slice(0, large), lines: lines.slice(large) } });
 /** An axis of run group names: each cut at `NAME_WIDTH`, and named in full with its agent and coverage on hover. */
 const groupNames = (v: View) => ({
   axisLabel: { width: NAME_WIDTH, overflow: "truncate" },
@@ -172,11 +176,14 @@ export function ranked(v: View, input: Row[], key: string, o: { unit?: string; d
     && rows.every((r) => r.value! >= 0 && r.value! <= 1);
   /** An interval end as shown: a bounded measure's whisker, printed interval and tooltip stop at 0 and 1. */
   const end = (n: number | null | undefined) => (bounded ? held(n) : n);
-  /** A row's tooltip: its value, its interval when drawn, any upright note, and extra lines. */
-  const tipFor = (r: Row) => tip(v, r.config, [[o.label ?? whatWhy(v.m, key).label, fv(r.value)],
+  /** A row's hover lines: its value, its interval when drawn, its note where none is printed beside it, and extra lines. */
+  const linesOf = (r: Row): [string, string][] => [[o.label ?? whatWhy(v.m, key).label, fv(r.value)],
     ...(o.ci && !bad(r.low) ? [["95% interval", `${fv(end(r.low))} to ${fv(end(r.high))}`] as [string, string]] : []),
-    ...(o.upright && r.note && !r.extra?.some(([k]) => k === "Tasks with a retry") ? [["Coverage", r.note] as [string, string]] : []),
-    ...(r.extra ?? [])], key);
+    ...((o.upright || rows.length === 1) && r.note ? [["Coverage", r.note] as [string, string]] : []),
+    ...(r.extra ?? [])];
+  if (rows.length === 1) return { ...figure(v, ids[0], linesOf(rows[0])), missing, thin };
+  /** A row's tooltip. */
+  const tipFor = (r: Row) => tip(v, r.config, linesOf(r), key);
   if (o.upright && !o.ci) {
     return { ...uprightBarOption(v, rows.map((r) => ({ config: r.config, value: r.value! })), {
       unit, bounded, fit: o.upright, missing, xAxisTooltip: groupNames(v).tooltip, tip: (i) => tipFor(rows[i]),
@@ -249,20 +256,26 @@ export function roundTotals(v: View, key: string, scope: string, fit: Fit): Buil
   return ranked(v, rows, key, { upright: fit, unit: key === "cost_usd" ? "usd" : "tokens", label: `${whatWhy(v.m, key).label}, one round` });
 }
 
-/** Each run group's retried attempts' usage for one round, which Per round leaves out, as upright linear-from-0 bars. */
+/** What the attempts a retry replaced used in one round, which Per round leaves out: a bar per run group that retried, a recorded
+    $0 included, and the number that did not. */
 export function retriedTotals(v: View, key: string, scope: string, fit: Fit): Built {
   const usage = v.m.d.usage;
   if (!usage) return empty(v, REBUILDING);
   const unit = key === "cost_usd" ? "usd" : "tokens";
-  const rows = scopeIds(v, scope).flatMap((id) => {
+  const none = scopeIds(v, scope).filter((id) => v.m.round(key, id)?.retried_tasks === 0);
+  const rows = scopeIds(v, scope).filter((id) => !none.includes(id)).flatMap((id): Row[] => {
     const r = v.m.round(key, id);
     if (!r) return thinRound(v, key, id);
+    // Review finding (PR 4345, a round with no `retried_tasks` reads as no retries) does not hold: the board's schema drops every
+    // usage total when a round lacks `retried`, and a build writes both or neither (`data/analyze-board.ts`).
     const lost = r.retried ?? 0, n = r.retried_tasks ?? 0;
-    return [{ config: id, value: lost, note: n ? `${n} task${n === 1 ? "" : "s"}` : undefined,
+    return [{ config: id, value: lost,
       extra: [["Tasks with a retry", `${n} of ${r.tasks}`], ["Per round, without them", fmt(unit, r.total)],
         ["Added to it", r.total > 0 ? `${((100 * lost) / r.total).toFixed(1)}%` : "-"]] as [string, string][] }];
   });
-  return ranked(v, rows, key, { upright: fit, unit, dir: "lower", label: `${whatWhy(v.m, key).label}, retried attempts, one round` });
+  if (none.length && !rows.length) return empty(v, "None of these run groups retried a task");
+  const built = ranked(v, rows, key, { upright: fit, unit, dir: "lower", label: `${whatWhy(v.m, key).label}, retried attempts, one round` });
+  return { ...built, missing: built.missing?.filter((id) => !none.includes(id)), note: none.length ? `${none.length} run group${none.length === 1 ? "" : "s"} did not retry.` : undefined };
 }
 
 /** A task is eligible when at least one displayed group has a measured mean, including zero. */
@@ -289,6 +302,20 @@ export function taskGaps(v: View, key: string, ids: readonly string[]) {
     }
     return { task, values, gap };
   }) };
+}
+
+/** How far *x* is from its group's own median *mid*, as a share of their sizes: 0 when equal, 1 when one of them is 0. */
+const apart = (x: number, mid: number) => (x === mid ? 0 : Math.abs(x - mid) / (Math.abs(x) + Math.abs(mid)));
+
+/** The task By task opens on: of the tasks the most of run groups *ids* have a value of *key* on, the one where those values lie
+    closest to each group's own median across tasks, relative to size (`apart`); none when no task has a value. */
+// By plain differences, RandomBench's costliest group alone picked the cost task on 7 of 26 public terms, and on 4 this way: the
+// groups' own median costs run from $0.005 to $0.72 (2026-12-22).
+export function typicalTask(v: View, key: string, ids: readonly string[]): string | undefined {
+  const middle = ids.map((id) => v.m.stored(key, id)?.median);
+  const near = taskGaps(v, key, ids).gaps.map(({ task, values }) => ({ task, got: values.filter((x) => !bad(x)).length,
+    off: values.reduce<number>((sum, x, i) => { const mid = middle[i]; return bad(x) || bad(mid) ? sum : sum + apart(x, mid); }, 0) }));
+  return near.sort((a, b) => b.got - a.got || a.off - b.off)[0]?.task;
 }
 
 // Review finding (#3104 follow-up's local review, a log axis where a task's values span tenfold or more) does not hold: STA-109
@@ -453,6 +480,15 @@ export function frontierScatter(v: View, field: "cost" | "wall", flag: "cost_fro
   if (!rows.length) return { ...empty(v, all.some((r) => !r.p && !bad(r.own)) ? `No run group here has a ${both} above zero on at least half of its scored tasks`
     : all.length ? "No run group here has a value above zero, which a log axis needs"
     : o.scope === "lineup" ? "Add a run group to compare it" : "No values recorded for these run groups"), skipped, missing, note: offAxis };
+  /** Row *r*'s hover lines, its two plotted values first. */
+  // Review finding (PR 4345, count coverage out of the board's tasks) does not hold: the board lists only tasks with a trial, so a
+  // task no group ran would leave the total, while `task_count` is the benchmark's size, as the lineup row prints it.
+  const linesOf = ({ config, on, p }: (typeof rows)[number]): [string, string][] => {
+    const { complete, tasks, task_count } = v.m.cfg[config];
+    return [["Mean reward", fmt("fraction", p.reward)], [o.xName, fmt(o.unit, p.value)],
+      ["95% interval", p.tasks >= 5 ? `${fmt("fraction", held(p.ci_low))} to ${fmt("fraction", held(p.ci_high))}` : "too few tasks"],
+      ...restsOn(v, config, p), ["On the frontier", on ? "yes" : complete ? "no" : `no, covered ${tasks}/${task_count} tasks`]];
+  };
   const front = rows.filter((r) => r.on).sort((a, b) => a.p.value - b.p.value);
   // The key under the chart names the dashed step and a hollow dot, which the legend does not (principal, 2026-11-06).
   const key: KeyItem[] = [
@@ -465,6 +501,7 @@ export function frontierScatter(v: View, field: "cost" | "wall", flag: "cost_fro
   const note = offAxis ?? (front.length ? undefined
     : !complete.length ? (o.scope === "lineup" ? "No frontier: no complete run group in the lineup to rank." : "No frontier yet: no complete run group to rank.")
     : complete.some((r) => r.p?.shared === false) ? `No frontier: the run groups share a ${both} on under half of the tasks.` : undefined);
+  if (rows.length === 1) return { ...figure(v, rows[0].config, linesOf(rows[0]).map(([k, x]) => [k.replace(" (log)", ""), x]), 2), skipped, missing, note };
   const widths = nameWidths(v, rows.map((r) => r.config)), room = Math.ceil(Math.min(NAME_WIDTH, Math.max(...widths))) + NAME_SWATCH;
   const series: Option[] = rows.map((r, i) => ({
     // A label layout is a series option; on the chart option ECharts ignores it. It moves names apart only when it also sets
@@ -500,9 +537,7 @@ export function frontierScatter(v: View, field: "cost" | "wall", flag: "cost_fro
       max: (e) => Math.min(1, Math.ceil(e.max * 10) / 10 + 0.1), name: "Mean reward", nameEnd: true }),
     tooltip: tooltip(v, { formatter: (p: Params) => {
       const cfg = item(p)?.cfg; if (!cfg) return "";
-      const { p: at, on } = rows.find((r) => r.config === cfg)!;
-      return tip(v, cfg, [["Mean reward", fmt("fraction", at.reward)], ["95% interval", at.tasks >= 5 ? `${fmt("fraction", held(at.ci_low))} to ${fmt("fraction", held(at.ci_high))}` : "too few tasks"],
-        [o.xName, fmt(o.unit, at.value)], ...restsOn(v, cfg, at), ["On the frontier", on ? "yes" : v.m.cfg[cfg].complete ? "no" : `no, covered ${v.m.cfg[cfg].tasks}/${v.m.cfg[cfg].task_count} tasks`]], field === "cost" ? "cost_frontier" : "time_frontier");
+      return tip(v, cfg, linesOf(rows.find((r) => r.config === cfg)!), field === "cost" ? "cost_frontier" : "time_frontier");
     } }),
     series } };
 }
@@ -533,6 +568,7 @@ export function passBars(v: View, tau: string, k: string, hat: boolean, fit: Fit
 
 /** Paired gaps: one run group against each other as a forest, several as a matrix. */
 export function headToHead(v: View): Built {
+  if (v.m.ids.length < 2) return empty(v, "Needs two or more run groups", 200);
   if (!v.lineup.length) return empty(v, "Add a run group to compare it", 200);
   /** A Holm-adjusted p, or undefined when the pair is outside the Holm family. */
   const pHolm = (p: number | undefined | null) => (p === undefined || p === null ? undefined : p);
@@ -767,21 +803,23 @@ export function referenceJudgeBars(v: View, entry: ReferenceAgreement, metric: R
   const colorIndex = new Map(entry.candidates.map((c, i) => [c.judge, i]));
   /** Format a nullable agreement figure to two decimals, or a dash. */
   const f = (x: number | null) => (bad(x) ? "–" : fmt("fraction", x));
-  /** Tooltip HTML for one candidate judge bar against the named reference judge. */
+  /** One candidate judge's hover lines against the named reference judge. */
+  const linesOf = (r: (typeof rows)[number]): [string, string][] => [
+    ["Reference judge", refName],
+    ["Threshold", entry.threshold.toFixed(2)],
+    ["Pairs", String(r.runs)],
+    [`Reference ≥ ${entry.threshold.toFixed(2)}`, String(r.reference_positive)],
+    [`Reference < ${entry.threshold.toFixed(2)}`, String(r.reference_negative)],
+    ["ROC-AUC", f(r.roc_auc)],
+    ["Precision", f(r.precision)],
+    ["Recall", f(r.recall)],
+  ];
+  if (rows.length === 1) return { h: 0, opt: {}, figure: { name: names[0], color: PALETTE[colorIndex.get(rows[0].judge)! % PALETTE.length],
+    values: [[label, f(rows[0][metric])]], lines: linesOf(rows[0]).filter(([k]) => k !== label) } };
+  /** Tooltip HTML for one candidate judge bar. */
   const tipFor = (idx: number) => {
-    const r = rows[idx];
-    const lines: [string, string][] = [
-      ["Reference judge", refName],
-      ["Threshold", entry.threshold.toFixed(2)],
-      ["Pairs", String(r.runs)],
-      [`Reference ≥ ${entry.threshold.toFixed(2)}`, String(r.reference_positive)],
-      [`Reference < ${entry.threshold.toFixed(2)}`, String(r.reference_negative)],
-      ["ROC-AUC", f(r.roc_auc)],
-      ["Precision", f(r.precision)],
-      ["Recall", f(r.recall)],
-    ];
     return `<div style="font-weight:600;margin-bottom:4px">${esc(names[idx])}</div>`
-      + lines.map(([k, x]) => `<div style="display:flex;justify-content:space-between;gap:18px"><span style="color:${v.T.muted}">${esc(k)}</span><span style="font-family:${v.T.mono}">${esc(x)}</span></div>`).join("")
+      + linesOf(rows[idx]).map(([k, x]) => `<div style="display:flex;justify-content:space-between;gap:18px"><span style="color:${v.T.muted}">${esc(k)}</span><span style="font-family:${v.T.mono}">${esc(x)}</span></div>`).join("")
       + tipNote(v, "judge_reference_agreement");
   };
   const h = Math.max(320, Math.ceil(26 + 180 + Math.max(...names.map((n) => n.length)) * 6.5));

@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { KeyItem, View } from "./chart-primitives";
+import type { FigureOf, KeyItem, View } from "./chart-primitives";
 
 /** Widen just this card when the current lineup has nothing to display. */
 export function OutsideLineup({ v }: { v: View }) {
@@ -25,6 +25,21 @@ export const chip = (on: boolean, { tight = false, muted = false }: { tight?: bo
 /** A run group's colour swatch and label, as a table column heads it. */
 export function Swatch({ v, id, title }: { v: View; id: string; title?: string }) {
   return <span className="inline-flex items-center gap-1.5" title={title}><i className="inline-block h-2.5 w-2.5 rounded-sm" style={{ background: v.colorOf(id) ?? "transparent" }} />{v.m.label[id]}</span>;
+}
+
+/** The one value a chart would have drawn, named *label*: its values in large type, whose they are, and the hover card's other
+    lines. A click on the run group's name calls *onPick*, as one on its bar does. */
+export function Figure({ v, of, label, onPick }: { v: View; of: FigureOf; label: string; onPick: (key: string) => void }) {
+  const { config } = of;
+  const name = <><i className="inline-block h-2.5 w-2.5 shrink-0 rounded-sm" style={{ background: of.color ?? v.T.grey }} />{of.name}</>;
+  return <div role="group" aria-label={label} className="space-y-2 pb-2">
+    <dl className="flex flex-wrap gap-x-8 gap-y-2">{of.values.map(([k, x]) =>
+      <div key={k}><dt className="text-xs text-muted">{k}</dt><dd className="text-3xl font-semibold">{x}</dd></div>)}</dl>
+    <p className="text-sm">{config ? <button type="button" aria-pressed={v.lineup.includes(config)} className="inline-flex items-center gap-1.5 hover:underline" onClick={() => onPick(config)}>{name}</button>
+      : <span className="inline-flex items-center gap-1.5">{name}</span>}{of.under ? <span className="ml-2 text-xs text-muted">{of.under}</span> : null}</p>
+    {of.lines.length ? <dl className="grid w-fit grid-cols-[auto_auto] gap-x-4 gap-y-0.5 text-xs">{of.lines.map(([k, x]) =>
+      <div key={k} className="contents"><dt className="text-muted">{k}</dt><dd className="font-mono">{x}</dd></div>)}</dl> : null}
+  </div>;
 }
 
 /** A table: a header row and rows of cells, the first column left-aligned, a muted row greyed. */

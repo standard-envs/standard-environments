@@ -166,18 +166,32 @@ export function SectorMarks({ v }: { v: View }) {
   </div>;
 }
 
-/** Where the order of the compared run groups in a sector differs from their order overall. */
+/** Each sector's leader on the tasks the compared run groups share, and the places a tested change of leader moved. */
 export function SectorRanks({ v }: { v: View }) {
   const [axis, control] = useAxis(v);
   const defs = useDefinitions();
   if (!axis) return <SectorGate v={v} />;
   const label = new Map(axis.terms.map((t) => [t.key, t.label]));
   const name = (id: string) => v.m.label[id] ?? id;
+  const ranks = [...axis.ranks].sort((a, b) => (a.tau ?? 1) - (b.tau ?? 1));
+  if (!ranks.length) return <div className="space-y-2">{control}<p className="text-sm text-muted">{say(v.m, v.m.compared.length < 2
+    ? "Needs two or more compared run groups." : "No sector has five or more tasks every compared run group ran.")}</p></div>;
+  // `reversal` is the one place the build tests; a row stored before that test has no `leaders`, and its `reversal` was never tested.
+  const moved = ranks.some((r) => r.leaders && r.reversal), tested = ranks.every((r) => r.leaders);
+  // Review finding (an empty overall order prints "undefined leads", or a place of 0) does not hold: `_axis` in analyze_sectors.py
+  // sorts `overall_order` and each `order` from the same compared groups, and writes a rank only for two or more of them.
+  // Every group at the top overall mean leads, within the build's own tolerance for a tie: `_leaders` calls `math.isclose`, whose
+  // default is a billionth of the larger value. `micro` is the mean the order sorts by.
+  const best = Math.max(...axis.balanced.map((b) => b.micro ?? -Infinity));
+  const tops = axis.overall_order.filter((id) => axis.balanced.some((b) => b.config === id && !bad(b.micro) && best - b.micro <= Math.max(1e-12, 1e-9 * best)));
+  /** The groups a sector's tested change of leader moved, each with its place overall and there; every leader is first where it leads. */
+  const places = (r: (typeof ranks)[number]) => (r.leaders && r.reversal ? [...r.leaders, ...tops].map((id) =>
+    `${name(id)} ${tops.includes(id) ? 1 : axis.overall_order.indexOf(id) + 1} to ${r.leaders!.includes(id) ? 1 : r.order.indexOf(id) + 1}`).join(", ") : "");
   return <div className="space-y-2">{control}
-    <p className="text-sm">{say(v.m, `Overall: ${axis.overall_order.map(name).join(" > ")}.`)}</p>
-    {axis.ranks.length ? <Table head={["Sector", "Shared tasks", "Order", "Kendall τ with overall", "Leader differs"]} rows={[...axis.ranks].sort((a, b) => (a.tau ?? 1) - (b.tau ?? 1)).map((r) => ({ key: r.term,
-      cells: [<SectorName key="n" defs={defs} axis={axis.axis} term={r.term} label={label.get(r.term) ?? r.term} />, r.shared, r.order.map(name).join(" > "), bad(r.tau) ? "–" : r.tau.toFixed(2), !r.leaders ? "–" : r.reversal ? "yes" : ""] }))} />
-      : <p className="text-sm text-muted">{say(v.m, "No sector has five or more tasks every compared run group ran.")}</p>}
+    <p className="text-sm">{`${new Intl.ListFormat("en-GB").format(tops.map(name))} ${tops.length > 1 ? "lead" : "leads"} overall.${tested && !moved ? ` No sector has a leader ahead of ${tops.length > 1 ? "them" : "it"} by more than chance.` : ""}`}</p>
+    <Table head={["Sector", "Shared tasks", "Leader", ...(moved ? ["Place changes"] : []), "Kendall τ with overall"]} rows={ranks.map((r) => ({ key: r.term,
+      cells: [<SectorName key="n" defs={defs} axis={axis.axis} term={r.term} label={label.get(r.term) ?? r.term} />, r.shared, (r.leaders ?? r.order.slice(0, 1)).map(name).join(", "),
+        ...(moved ? [places(r)] : []), bad(r.tau) ? "–" : r.tau.toFixed(2)] }))} />
   </div>;
 }
 

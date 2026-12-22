@@ -63,7 +63,7 @@ function PagedTable({ v, noun, headers, rows, names, sorts, empty, matchesAll }:
     differ there, opening on the tasks where they differ most. */
 export function TaskTable({ v, metric, ids }: { v: View; metric: string; ids: readonly string[] }) {
   const { unit, direction } = meta(v.m, metric);
-  // `taskGaps` is By task's chart order too, so the table and the chart's task picker open on the same task.
+  // `taskGaps` is the order of By task's chart picker too, which opens on the typical task instead of the first.
   const { ratio, gaps } = taskGaps(v, metric, ids);
   const rows = gaps.map(({ task: t, values, gap }): TaskRow => {
     const got = values.filter((x): x is number => !bad(x));

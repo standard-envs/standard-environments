@@ -679,11 +679,13 @@ test("By task asks for nothing until See more opens, then for Input tokens' part
   assert.equal(tile(root, BY_TASK).hidden, false);
 });
 
-test("By task opens on the widest spread and draws each group's mean there, joined by group key, with no bar for a group with no trial", /** Fails if the opening task, the key join, or the n 0 gap changes. */ async () => {
-  const { root, view, charts } = await opened();
+test("By task opens on the typical task, and draws each group's mean on the one picked, joined by group key, with no bar for a group with no trial", /** Fails if the opening task, the key join, or the n 0 gap changes. */ async () => {
+  const { root, view, charts, window } = await opened();
   view.setByTask("input_tokens", byTaskPart(TASKS));
   assert.deepEqual(optionLabels(picker(root).select), ["wide", "acme/narrow", "zeta/narrow"], "widest spread first; a name two orgs share shows its org");
-  assert.equal(pickedTask(picker(root).select), "acme/wide");
+  // Every group but row 3 has its own median on acme/narrow, and each of the ten has a mean there.
+  assert.equal(pickedTask(picker(root).select), "acme/narrow");
+  pickTask(window, picker(root).select, "acme/wide");
   const data = barsOf(root, charts, BY_TASK).last.series[0].data;
   assert.deepEqual(values(data), [100, 200, 300, 500, 600, 700, 800, 900, 1000], "row 3 had no trial, so it has no bar");
   const models = analysisContent().models;
@@ -691,6 +693,18 @@ test("By task opens on the widest spread and draws each group's mean there, join
   const own = new Map(tileBars(root, charts).last.series[0].data.map(/** *bar*'s model and colour. */ bar => [bar.model, bar.itemStyle.color]));
   assert.equal(data[0].itemStyle.color, own.get(models[0].model), "and its tile colour");
   assert.ok(tile(root, BY_TASK).querySelector("table[aria-label='Input tokens per trial by model']"));
+});
+
+test("By task's typical task weighs each group's distance against its own size", /** Fails if one group's large values outvote the rest, or a median and mean of 0 break the order. */ async () => {
+  /** A task where the last group has *large* and every other group *small*. */
+  const task = (name, small, large) => ({ org: "acme", name, mean: /** One large group. */ index => (index === 9 ? large : small) });
+  // Medians 10 and 1000: "near" misses only the large group, by 190; "far" is three times the others' median and 20 away for each.
+  // Then the small groups' medians and means are all 0, so the large group's distance decides.
+  for (const tasks of [[task("far", 30, 1000), task("near", 10, 1190), task("low", 2, 100)], [task("far", 0, 3000), task("near", 0, 1000), task("low", 0, 100)]]) {
+    const { root, view } = await opened();
+    view.setByTask("input_tokens", byTaskPart(tasks));
+    assert.equal(pickedTask(picker(root).select), "acme/near");
+  }
 });
 
 test("By task's switch asks for the next measure's part, shows no empty notice before it arrives, and keeps the picked task", /** Fails if a switch reads the last measure's part, says no model has the figure while it loads, or drops the pick. */ async () => {
@@ -720,7 +734,7 @@ test("By task keeps the bars of a part handed over while its own draw is asking 
   assert.ok(barsOf(root, charts, BY_TASK).options.length - drawn <= 2, "one redraw at most follows the asking draw");
   assert.equal(tile(root, BY_TASK).querySelector(".barFrame").hidden, false, "the bars show");
   assert.equal(tile(root, BY_TASK).querySelector(".noPairs"), null);
-  assert.deepEqual(values(barsOf(root, charts, BY_TASK).last.series[0].data), [100, 200, 300, 500, 600, 700, 800, 900, 1000]);
+  assert.deepEqual(values(barsOf(root, charts, BY_TASK).last.series[0].data), Array.from({ length: 10 }, /** 100 up by one. */ (_, index) => 100 + index));
 });
 
 test("By task's search narrows the tasks listed, and the bars follow its first match", /** Fails if the search stops filtering by label or keeps a pick it hides. */ async () => {
@@ -919,4 +933,19 @@ test("the (i) card is as wide as the app's own info card, and never wider than i
   const [, steps] = app.slice(app.indexOf("function Info(")).match(/role="tooltip" className="[^"]*\bw-(\d+)\b/);
   const css = readFileSync(new URL("../src/styles/benchmarks.css", import.meta.url), "utf8");
   assert.equal(css.match(/\.aboutCard \{[^}]*?\bwidth: ([^;]+);/)[1], `min(${Number(steps) / 4}rem, 100%)`);
+});
+
+test("a tile with one group's figure shows it in place of the bar, keeps its table for a screen reader, and draws bars again for two", /** Fails if one bar still fills a tile, or the figure loses its group or exact value. */ async () => {
+  /** A listing where the first *count* groups alone have a wall time. */
+  const WALL = "Median wall time per trial", { measures } = fixture("public-measures-row.json"), untimed = measures.filter(/** Every measure but wall time. */ each => each.key !== "wall_seconds");
+  const timed = count => listing(undefined, analysisContent(), /** Row *index*'s measures. */ index => ({ measures: index < count ? measures : untimed }));
+  const { root, view, charts } = await opened(timed(1));
+  const node = tile(root, WALL), figure = node.querySelector(".oneFigure");
+  const cells = [...node.querySelectorAll("table[aria-label='Median wall time per trial by model'] td")].map(/** *cell*'s text. */ cell => cell.textContent);
+  assert.equal(cells.length, 1);
+  assert.equal(figure.querySelector("strong").textContent, cells[0]);
+  assert.match(figure.textContent, new RegExp(analysisContent().models[0].model));
+  assert.deepEqual([figure.getAttribute("aria-hidden"), node.querySelector(".barFrame").hidden, barsOf(root, charts, WALL).options.length], ["true", true, 0]);
+  view.setParts(timed(2), true);
+  assert.deepEqual([node.querySelector(".oneFigure"), node.querySelector(".barFrame").hidden, barsOf(root, charts, WALL).last.series[0].data.length], [null, false, 2]);
 });

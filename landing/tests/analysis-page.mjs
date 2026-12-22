@@ -13,8 +13,11 @@ globalThis.requestAnimationFrame = callback => { callback(0); return 0; };
 
 /** A stored document read from this folder's fixtures. */
 export const fixture = name => JSON.parse(readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8"));
-/** The page's other documents, as the real writer stored them. */
-export const parts = () => fixture("public-benchmark-parts.json");
+/** The page's other documents, as the real writer stored them, its one leaderboard row joined by a second model's so All draws bars. */
+export const parts = () => fixture("public-benchmark-parts.json").map(part => (part.part !== "leaderboard" ? part
+  : { ...part, content: { ...part.content, rows: [...part.content.rows, { ...part.content.rows[0], rank: 2, model: "model-b", mean_score: 0.5 }],
+    // Its rank, name and score come second; every other figure ties, and a tie keeps the rank's order.
+    orders: Object.fromEntries(Object.keys(part.content.orders).map(sort => [sort, ["rank:desc", "model:desc", "mean_score:asc"].includes(sort) ? [1, 0] : [0, 1]])) } }));
 /** The `analysis` part a real build wrote, as Zero gives it. */
 export const analysisPart = (content = fixture("public-analysis-part.json")) => ({ listingId: "l", part: "analysis", digest: "d", content });
 /** The fixture's term *key* on *axis*, "domains" or "capabilities". */
