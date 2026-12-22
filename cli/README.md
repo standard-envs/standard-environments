@@ -459,13 +459,14 @@ The hooks run at session start, at each prompt, before and after each tool call 
 tool dispatch or MCP failures), at turn stop (including cancelled and failed turns), and
 at session end (in-turn hooks detach at once; `SessionEnd` uses `--wait` with a 5-second
 timeout so the final end request finishes before Grok's daemon exits). Grok's transcript
-holds prompts, assistant text and tool calls, never tool results, and rewrites the active
-assistant record in place as calls are added. The worker therefore holds the trailing assistant record until `Stop` (`end_turn`) or until
-a later record follows it with all of its tool results received, and keeps each tool
-result on your disk under `se`'s private config folder, masked before writing, until it
-is joined by `toolUseId` and confirmed by the server, then deletes it (and cleans up any
-unjoined results when session end is confirmed). `toolResultTruncated` can be true with
-nothing missing, so results are kept whole and never labelled cut on that flag.
+holds prompts, assistant text and tool calls, never tool results, and rewrites the
+active assistant record in place as calls are added. The worker therefore holds the
+trailing assistant record until `Stop` (`end_turn`) or until a later record follows it
+with all of its tool results received, and keeps each tool result on your disk under
+`se`'s private config folder, masked before writing, until it is joined by `toolUseId`
+and confirmed by the server, then deletes it (and cleans up any unjoined results when
+session end is confirmed). `toolResultTruncated` can be true with nothing missing, so
+results are kept whole and never labelled cut on that flag.
 
 Grok hooks inherit the terminal's `SE_WORKFLOW_ID`, `SE_WORKFLOW_RUN`,
 `SE_WORKFLOW_LANE` and `SE_WORKFLOW_SEAT` variables. `--continue` resumes with the same

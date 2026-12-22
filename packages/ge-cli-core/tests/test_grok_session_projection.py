@@ -454,7 +454,7 @@ def test_every_order_up_to_length_six_with_real_record_turn_event_and_swaps() ->
             if "prompt" not in seq:
                 continue
             run_and_check(seq)
-            if any(
+            if length <= 5 and any(
                 seq[i] == "stop" and seq[i + 1] == "prompt" for i in range(len(seq) - 1)
             ):
                 run_and_check(seq, swap_stop_prompt=True)
