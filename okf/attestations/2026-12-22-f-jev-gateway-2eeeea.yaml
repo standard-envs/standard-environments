@@ -1,0 +1,70 @@
+- note: "okf/adrs/adr-0087-classification-through-the-gateway.md"
+  by: "claude/F-jev-gateway"
+  at: "2026-12-22T19:40:09.518351Z"
+  kind: reread
+  status: pass
+  method: "Read the whole ADR against _NAMED_ONLY_EXACT and runtime_route_allowed in gateway-runtime main.py, taxonomy_openrouter_route, the application rollout, the backfill CLI, dataset_activities and openrouter_taxonomy.py. The request, cost, retry, 402, level and refusal claims are from a local LiteLLM 1.109.0 with a fake OpenRouter; no real OpenRouter call was made."
+  details: "New ADR: the front door serves LiteLLM's decisions route after a saved key's name, and two settings send paid classifier calls there."
+- note: "okf/adrs/adr-0007-platform-gateway-on-cloud-run.md"
+  by: "claude/F-jev-gateway"
+  at: "2026-12-22T19:40:11.004684Z"
+  kind: reread
+  status: pass
+  method: "Read the Management isolation amendment against _ALLOWED_EXACT and _NAMED_ONLY_EXACT in gateway-runtime main.py. The rest of the ADR was not re-read."
+  details: "The amendment's allowlist sentence now names the one route served only after a saved key's name."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/F-jev-gateway"
+  at: "2026-12-22T19:40:12.748524Z"
+  kind: reread
+  status: pass
+  method: "Read the section One SE key reaches every saved API key, its Front door and LiteLLM paragraphs, against gateway-runtime main.py; the dropped level on /v1/systemone is from the local LiteLLM 1.109.0 check. The rest of the note was read in full before the edit but not checked against code."
+  details: "The Front door paragraph says a named address serves POST /v1/systemone, and the level sentence says that route drops it."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/F-jev-gateway"
+  at: "2026-12-22T19:40:14.816402Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on the API keys guide's Call models section against settings-api-keys.json and test_call_models_guide.py. The rest of the note was not re-read."
+  details: "Names the guide's decisions example and what its test holds it to."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/F-jev-gateway"
+  at: "2026-12-22T19:40:16.472301Z"
+  kind: reread
+  status: pass
+  method: "Read the Dev requesters section against taxonomy_openrouter_route. The rest of the note was not re-read."
+  details: "Classification spends the owner's taxonomy OpenRouter key, or the owner's saved key behind the gateway settings."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/F-jev-gateway"
+  at: "2026-12-22T19:40:18.199800Z"
+  kind: reread
+  status: pass
+  method: "Read the classifier paragraphs from the evidence record to the canonical CLI parser, the worker credential paragraph and the owner-only paragraph against taxonomy_openrouter_route, dataset_activities and openrouter_taxonomy.py; the 12 calls on 429 or 500 and the one on 402 are from the local LiteLLM check. The rest was read before the edit but not checked against code."
+  details: "Says where paid classifier calls go, what a half-set gateway pair does, and how LiteLLM's own resends add up."
+- note: "okf/research/litellm-runtime-route-inventory.md"
+  by: "claude/F-jev-gateway"
+  at: "2026-12-22T19:40:20.431644Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note's route tables against _ALLOWED_EXACT and _NAMED_ONLY_EXACT in gateway-runtime main.py, and the four decisions paths against LiteLLM 1.109.0's proxy/decisions_endpoints/endpoints.py. The 1.97.0 path counts were not recounted."
+  details: "Adds the named-only route and the three LiteLLM addresses that are not served."
+- note: "okf/runbooks/controlled-taxonomy-rollout.md"
+  by: "claude/F-jev-gateway"
+  at: "2026-12-22T19:40:22.112222Z"
+  kind: reread
+  status: pass
+  method: "Read from the top through the dedicated-key paragraph of Evidence and safety setup against taxonomy_openrouter_route, the backfill CLI and the application budget identity's key_digest. The rest was not re-read, and no command was run."
+  details: "Application mode follows the gateway settings and needs a new ledger after the move; provider mode ignores them."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/F-jev-gateway"
+  at: "2026-12-22T19:40:23.955286Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on beast's orchestrator.env against infra/beast/env.example and taxonomy_openrouter_route. The rest of the runbook was not re-read."
+  details: "Names the two empty gateway lines, what unset and half-set do, and that filling them needs a unit restart."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/F-jev-gateway"
+  at: "2026-12-22T19:40:25.662981Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body for openrouter, taxonomy, gateway, classif and only the owner; no passage says which key classification spends. The rest of the note was not read."
+  details: "dataset-loading-pipeline.md, which this note depends on, now names the gateway settings beside the taxonomy key."
