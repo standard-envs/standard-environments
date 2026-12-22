@@ -9,6 +9,7 @@ import { ZeroReadProvider } from "@/lib/zero-reads";
 import { connectTo, listenerOf, resetSync, sync, syncJwt } from "@/lib/zero-reads.test-support";
 import { fallbacks, visitFresh } from "@/test/beacons";
 import { AnalyzeBoard } from "./analyze-board";
+import { buildModel } from "./board-model";
 import split from "./fixtures/first-view-parts.json";
 import { WorthAnalyzing } from "./worth-analyzing";
 
@@ -236,17 +237,23 @@ it("swaps a rebuilt board whole, keeping the drawn values and the search until t
   expect(paths).not.toContain("board");
 });
 
-it("applies a digest only to the parts it was taken of, whichever finishes first", async () => {
-  await openView();
-  near(byTask());
-  await opens(values);
-  const next = await rebuilt(120), real = crypto.subtle.digest.bind(crypto.subtle);
-  const held: (() => void)[] = [];
+/** Hold every digest taken from now on until its entry is called. */
+function holdDigests() {
+  const real = crypto.subtle.digest.bind(crypto.subtle), held: (() => void)[] = [];
   const digest = vi.spyOn(crypto.subtle, "digest").mockImplementation(async (name, bytes) => {
     const taken = await real(name, bytes);
     await new Promise<void>((done) => { held.push(done); });
     return taken;
   });
+  return { held, restore: /** Take digests at once again. */ () => digest.mockRestore() };
+}
+
+it("applies a digest only to the parts it was taken of, whichever finishes first", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const { paths } = await openView();
+  near(byTask());
+  await opens(values);
+  const next = await rebuilt(120), { held, restore } = holdDigests();
   await deliver(values, next.later);
   await deliver(values, LATER);
   await waitFor(() => expect(held).toHaveLength(2));
@@ -254,8 +261,36 @@ it("applies a digest only to the parts it was taken of, whichever finishes first
   await waitFor(() => expect(byTask().textContent).not.toContain(LOADING.By));
   const drawn = byTask().textContent;
   await act(async () => { held[0](); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(ZERO_WAIT_DEADLINE_MS + 500); });
   expect(byTask().textContent).toBe(drawn);
-  digest.mockRestore();
+  expect(paths).not.toContain("board");
+  expect(fallbacks()).toEqual([]);
+  restore();
+});
+
+it("draws new values that arrive before their board only once that board is in", async () => {
+  await openView();
+  near(byTask());
+  await opens(values);
+  await deliver(values, LATER);
+  await waitFor(() => expect(byTask().textContent).not.toContain(LOADING.By));
+  const before = cards(), next = await rebuilt(120), { held, restore } = holdDigests();
+  await deliver(values, next.later);
+  await waitFor(() => expect(held).toHaveLength(1));
+  expect(cards()).toEqual(before);
+  await act(async () => { held[0](); });
+  expect(cards()).toEqual(before);
+  await deliver(view, next.first);
+  await waitFor(() => expect(byTask().textContent).toContain("18000"));
+  restore();
+});
+
+it("takes each measure's range from the first view as it counts it from the cells", () => {
+  const first = buildModel(assembleBoard(VIEW)), counted = buildModel(assembleBoard(WHOLE));
+  /** What the cards read of every measure's range. */
+  const ranges = (m: typeof first) => Object.keys(first.d.first_view!.cell_range).map((key) => [key, m.floor(key), m.peak(key), m.flat(key)]);
+  expect(ranges(first)).toEqual(ranges(counted));
+  expect(ranges(first)).toContainEqual(["wall_seconds", 60, 310, false]);
 });
 
 it("lists each run group under Where to look at once, with one loading line until its tasks are in", async () => {
