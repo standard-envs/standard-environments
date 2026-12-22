@@ -4,7 +4,7 @@ title: "Run Submission and Durable Run Groups"
 description: "Ownership of evaluation submission, frozen selections, job workflows, and retry lineage."
 resource: "services/api/src/ge_api/services/run_groups.py"
 tags: [architecture, okf, integrity]
-timestamp: "2026-10-12T13:37:16Z"
+timestamp: "2026-12-22"
 status: stable
 verified:
   - by: "codex/harbor-analyze"
@@ -3760,7 +3760,9 @@ the whole text, and a registered composite secret can straddle any newline. Exce
 fall back to the root log when present, or a capped companion set otherwise,
 with the preview marked truncated.
 Since 2026-09-29 a launch keeps no per-run key copy. A capture without an agent,
-judge, task-secret or gateway credential marks the job without taking the registry lock.
+seat, judge, task-secret or gateway credential marks the job without taking the registry lock.
+Team launches include the seats' saved credential IDs in the revocation check. Even a team
+with no judge or shared agent key uses the vault and role routes for preview and ingest.
 For a credentialed capture the worker still holds that lock while refusing revoked
 credentials. Both set `job_submissions.log_redaction_by_pattern` (revision
 `184c1d2e3f40`), committed before runner submission. A reader of such a run scrubs with the vault's current
@@ -5770,6 +5772,14 @@ An agent retry resolves each seat again from its stored CLI, model, effort, rele
 the result equals the binding. So it never moves a seat to another model, route or way of paying, and a seat
 whose release is no longer the reviewed one needs a new launch. A regrade reads no seat key: `retry_grading_job`
 and the run group's grader retry carry only the judge's, so a dead seat key does not block one.
+
+With an explicit execution descriptor, the worker checks the lineup and roster
+before resolving model seats. It refreshes each shared sign-in once per launch
+batch and gives each proxy seat its own signed grant. It keeps the independent
+judge on its own channel and refuses a partial selector and key pair. For a
+regrade without agents in its config, the worker looks up the source lineup
+without reading its seat grants. Historical log reads still scrub source files
+against the source job's keys.
 
 A saved proxy records its family, Anthropic or OpenAI compatible, not whether it serves Responses. A `codex` seat
 on an OpenAI-compatible proxy passes here without that proof.

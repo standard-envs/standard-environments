@@ -1,0 +1,62 @@
+- note: "okf/adrs/adr-0040-cli-api-proxy.md"
+  by: "codex/sta-1073f-team-materialization"
+  at: "2026-12-22T18:49:48.380917Z"
+  kind: reread
+  status: pass
+  method: "Compared the edited passages only with the team credential, launch, revocation check and pause paths in service.py, JobSpec, SecretPayload.for_phase, scrub_materials and the raw tail and handoff in native_tail.py and publisher.py. The rest of each note was not reread."
+  details: "Documented seat and judge isolation, pause and cleanup, regrades and raw output across writes. Hosted lanes remain disabled."
+- note: "okf/adrs/adr-0080-hosted-team-harness-execution.md"
+  by: "codex/sta-1073f-team-materialization"
+  at: "2026-12-22T18:49:48.380917Z"
+  kind: reread
+  status: pass
+  method: "Compared the edited passages only with the team credential, launch, revocation check and pause paths in service.py, JobSpec, SecretPayload.for_phase, scrub_materials and the raw tail and handoff in native_tail.py and publisher.py. The rest of each note was not reread."
+  details: "Documented seat and judge isolation, pause and cleanup, regrades and raw output across writes. Hosted lanes remain disabled."
+- note: "okf/adrs/adr-0082-team-credentials.md"
+  by: "codex/sta-1073f-team-materialization"
+  at: "2026-12-22T18:49:48.380917Z"
+  kind: reread
+  status: pass
+  method: "Compared the edited passages only with the team credential, launch, revocation check and pause paths in service.py, JobSpec, SecretPayload.for_phase, scrub_materials and the raw tail and handoff in native_tail.py and publisher.py. The rest of each note was not reread."
+  details: "Documented seat and judge isolation, pause and cleanup, regrades and raw output across writes. Hosted lanes remain disabled."
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-1073f-team-materialization"
+  at: "2026-12-22T18:49:48.380917Z"
+  kind: reread
+  status: pass
+  method: "Compared the edited passages only with the team credential, launch, revocation check and pause paths in service.py, JobSpec, SecretPayload.for_phase, scrub_materials and the raw tail and handoff in native_tail.py and publisher.py. The rest of each note was not reread."
+  details: "Documented seat and judge isolation, pause and cleanup, regrades and raw output across writes. Hosted lanes remain disabled."
+- note: "okf/architectures/platform-gateway.md"
+  by: "codex/sta-1073f-team-materialization"
+  at: "2026-12-22T18:49:48.380917Z"
+  kind: reread
+  status: pass
+  method: "Compared the edited passages only with the team credential, launch, revocation check and pause paths in service.py, JobSpec, SecretPayload.for_phase, scrub_materials and the raw tail and handoff in native_tail.py and publisher.py. The rest of each note was not reread."
+  details: "Documented seat and judge isolation, pause and cleanup, regrades and raw output across writes. Hosted lanes remain disabled."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1073f-team-materialization"
+  at: "2026-12-22T18:49:48.380917Z"
+  kind: reread
+  status: pass
+  method: "Compared the edited passages only with the team credential, launch, revocation check and pause paths in service.py, JobSpec, SecretPayload.for_phase, scrub_materials and the raw tail and handoff in native_tail.py and publisher.py. The rest of each note was not reread."
+  details: "Documented seat and judge isolation, pause and cleanup, regrades and raw output across writes. Hosted lanes remain disabled."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/sta-1073f-team-materialization"
+  at: "2026-12-22T18:49:48.380917Z"
+  kind: reread
+  status: pass
+  method: "Compared the edited passages only with the team credential, launch, revocation check and pause paths in service.py, JobSpec, SecretPayload.for_phase, scrub_materials and the raw tail and handoff in native_tail.py and publisher.py. The rest of each note was not reread."
+  details: "Documented seat and judge isolation, pause and cleanup, regrades and raw output across writes. Hosted lanes remain disabled."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-1073f-team-materialization"
+  at: "2026-12-22T18:49:48.380917Z"
+  kind: reread
+  status: pass
+  method: "Compared the edited passages only with the team credential, launch, revocation check and pause paths in service.py, JobSpec, SecretPayload.for_phase, scrub_materials and the raw tail and handoff in native_tail.py and publisher.py. The rest of each note was not reread."
+  details: "Documented seat and judge isolation, pause and cleanup, regrades and raw output across writes. Hosted lanes remain disabled."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/sta-1073f-team-materialization"
+  at: "2026-12-22T18:49:50.895286Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for live-events, team-harness, team_roles, seat credential, live/vm, native_tail and scrubber. Found the live-events source link only. Did not reread the note."

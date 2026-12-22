@@ -39,8 +39,10 @@ from pydantic import (
     BaseModel,
     ConfigDict,
     Field,
+    SerializerFunctionWrapHandler,
     StrictBool,
     field_validator,
+    model_serializer,
     model_validator,
 )
 
@@ -272,6 +274,29 @@ class JobSpec(BaseModel):
     team_execution: TeamExecutionDescriptor | None = Field(
         default=None, exclude_if=lambda value: value is None
     )
+
+    # A regrade has no descriptor or seats, but its judge still belongs to the team.
+    team_regrade: bool = Field(default=False, repr=False, exclude=True)
+
+    @model_serializer(mode="wrap")
+    def _public_job(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        """Keep a hosted job's private channels in the phase secret alone."""
+        data: dict[str, Any] = handler(self)
+        if (
+            self.team_execution is not None
+            or self.team_roles is not None
+            or self.team_regrade
+        ):
+            for name in (
+                "judge_credential",
+                "judge_gateway_runtime",
+                "task_secrets",
+                "credential",
+                "gateway_runtime",
+                "litellm_key",
+            ):
+                data.pop(name, None)
+        return data
 
     @property
     def credential_source(self) -> CredentialSource:

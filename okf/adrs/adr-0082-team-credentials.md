@@ -132,14 +132,21 @@ lists the refusals. A proxy's recorded family is the only protocol evidence
 stored, so Responses support is still unproven at admission. The judge CLI's
 version is checked but not stored.
 
-For CLI API proxy seats and verifiers once worker materialization and a
-team-capable lane are enabled, `ProxyUse.team_seat` and `ProxyUse.team_judge`
-sign `job_id`, `workflow_run_id`, `role`, `seat`, one exact model slug,
+## Worker launch
+
+Require an explicit execution descriptor to prepare participants. Match
+its lineup digest and seat count to the frozen lineup. Check the seat names
+against the roster and the credential routes against the CLI registry.
+Refresh distinct sign-ins in one locked batch, even when seats share one
+with each other or with the judge. Resolve the judge from its own selector
+and credential. A regrade needs no participant grants or descriptor.
+
+For CLI API proxy seats and verifiers, `ProxyUse.team_seat` and
+`ProxyUse.team_judge` sign `job_id`, `workflow_run_id`, `role`, `seat`, one exact model slug,
 `channel`, and explicit `protocol`, keeping public proxy keys mediated through
 `/cli-proxy` and enforcing active attempt, binding match, exact model, and
 protocol operations (including explicit native Gemini
 `/v1beta/models/{model}:{action}`) fail-closed ([ADR-0040](adr-0040-cli-api-proxy.md)).
-No live launch path invokes these helpers while hosted execution stays disabled.
 
 Team preview uses stored prices
 and leaves self-hosted seats and judges unpriced. It cannot prove access.
@@ -158,8 +165,10 @@ private login entry. Each has its own served alias and price record.
 The payer must own the credential, so the same submitter can pay for both
 seats at the same rate.
 
-[Seat activation](../architectures/platform-gateway.md#hosted-team-seat-keys)
-is available for offline checks. The launch path does not yet call it.
+The worker shares [seat activation](../architectures/platform-gateway.md#hosted-team-seat-keys)
+with the offline checks. It commits new seat keys after runner preparation,
+once it has built the private seat payload. Cancellation or failure during
+activation, payload construction or commit triggers cleanup of new keys.
 
 A seat key lives until its job settles, unless its activation fails or it
 expires first. The job's judge and seat keys then end together, each revoked on

@@ -144,7 +144,7 @@ def scrubbed_text_chunks(
                 continue
             cut = _safe_cut(buffer)
             if cut is not None:
-                cut = _before_registered_secret(buffer, cut, scrubber)
+                cut = before_registered_secret(buffer, cut, scrubber)
             if cut is None:
                 # Review (PR 2568, Devin) shown invalid: a newline still runs
                 # `_safe_cut`, whose `str.count` passes took 6 ms on a 32 MiB hold;
@@ -181,13 +181,13 @@ def _before_split_match(
     shorter than *longest*, it splits; None when that leaves nothing to emit."""
     while True:
         held = before_open_match(buffer, cut, longest)
-        moved = _before_registered_secret(buffer, held, scrubber)
+        moved = before_registered_secret(buffer, held, scrubber)
         if moved is None or moved == held:
             return moved
         cut = moved
 
 
-def _before_registered_secret(
+def before_registered_secret(
     buffer: str, cut: int, scrubber: Callable[[str], str]
 ) -> int | None:
     """*cut* moved back before any registered secret it splits (a multi-line one can

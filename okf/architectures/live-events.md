@@ -8,7 +8,7 @@ tags:
   - web
   - api
   - database
-timestamp: "2026-11-03T12:00:00Z"
+timestamp: "2026-12-22"
 status: draft
 sources:
   - resource: "scripts/polling_guard/bindings.py"
@@ -1454,6 +1454,11 @@ authorization and durable evidence rules.
    transcript and takes a final snapshot at completion. Successful publication waits for
    an event; only failure arms retry backoff. Its preview exclusion is local to
    publication, so runner state watches also work under a configured `.ge-live` parent.
+   The raw agent and verifier tails use `Scrubber.straddle` before creating
+   steps. They hold a possible prefix of any registered credential, including
+   a seat or judge key, behind the committed byte offset. A restart rereads
+   those bytes. The verifier handoff flushes held agent text once UTF-8 is
+   complete. The final drain also flushes held text.
    The AGY boundary below remains separate.
 8. `packages/ge-core/src/ge_core/agy_conversation.py` and
    `packages/ge-core/src/ge_core/agy_mcp_bridge.py` scan mailbox files every 20 ms. A
