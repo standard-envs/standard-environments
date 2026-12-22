@@ -131,3 +131,10 @@
   status: pass
   method: "Compared the task control and the in-app guide with the count and run fields, manual expansion and Show all on the two member pages. Other sections were not reread."
   details: "The control displays a dash if the graded count is missing. A visible run makes the dash or zero clickable. Bulk expansion still requires a positive count."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-1070-unify-graded"
+  at: "2026-12-22T06:55:58.793316Z"
+  kind: reread
+  status: pass
+  method: "Compared both Show all passages with the custom member filter, useCanonicalTaskPage and the benchmark selection branches. Other sections were not reread."
+  details: "On the derived corpus a truncated names lookup also admits unknown counts to Show all after a selection."
