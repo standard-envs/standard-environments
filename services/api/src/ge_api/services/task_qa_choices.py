@@ -917,15 +917,17 @@ async def _load_execution_page(
             trial_visible_to(principal, candidate_job_ids=page_jobs),
         )
         .cte("visible_trials")
+        .prefix_with("MATERIALIZED")
     )
     rows = (
         await db.execute(
             sa.select(
                 page_cte,
-                visible_trials.c.trial_id.is_not(None).label("trial_visible"),
+                page_cte.c.trial_id.in_(sa.select(visible_trials.c.trial_id))
+                .is_(True)
+                .label("trial_visible"),
             )
             .select_from(page_cte)
-            .outerjoin(visible_trials, visible_trials.c.trial_id == page_cte.c.trial_id)
             .order_by(
                 page_cte.c.created_at.desc(),
                 page_cte.c.run_id.asc(),

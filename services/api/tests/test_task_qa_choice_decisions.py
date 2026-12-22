@@ -937,6 +937,43 @@ def test_execution_cursor_clause_handles_null_and_present_trial_ids() -> None:
     assert "job_submissions.job_id >" in trial_sql
 
 
+async def test_load_execution_page_uses_materialized_visible_trials_membership() -> (
+    None
+):
+    """_load_execution_page uses materialized visible_trials IN ... IS TRUE."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from sqlalchemy.dialects import postgresql
+
+    from ge_api.services.task_qa_choices import _load_execution_page
+    from ge_core.ports.identity import Principal, Role
+
+    captured: list[str] = []
+
+    async def fake_execute(stmt):
+        """Capture compiled PostgreSQL SQL and return an empty result."""
+        captured.append(str(stmt.compile(dialect=postgresql.dialect())))
+        return SimpleNamespace(all=lambda: [])
+
+    db = AsyncMock()
+    db.execute.side_effect = fake_execute
+    benchmark = SimpleNamespace(benchmark_id=uuid4(), owner_id="owner-1")
+    for principal in (
+        Principal(user_id="admin-1", role=Role.ADMIN),
+        Principal(user_id="owner-1", role=Role.CONTRIBUTOR),
+    ):
+        await _load_execution_page(db, principal, benchmark, [uuid4()], None)
+
+    assert len(captured) == 2
+    for sql in captured:
+        assert "execution_page AS MATERIALIZED" in sql
+        assert "visible_trials AS MATERIALIZED" in sql
+        assert "execution_page.trial_id IN (SELECT visible_trials.trial_id" in sql
+        assert "IS true AS trial_visible" in sql
+        assert "LEFT OUTER JOIN visible_trials" not in sql
+
+
 def test_narrowed_projection_matches_full_config_and_skips_read_budget_caps() -> None:
     """Narrowed JSONB rows match legacy choices and honor enforce_budget=False."""
     full = _row(
