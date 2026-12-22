@@ -64,7 +64,7 @@ export function makeStep(
     step_id: stepId,
     source,
     message,
-    timestamp: `2026-12-22T00:00:0${stepId % 10}Z`,
+    timestamp: new Date(Date.UTC(2026, 11, 22, 0, 0, stepId)).toISOString(),
   };
 }
 

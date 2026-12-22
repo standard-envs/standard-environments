@@ -58,7 +58,6 @@ export async function consumeSseFrames<T>(
     signal,
     protocolError,
     transportError,
-    isStreamError,
   } = options;
   if (!Number.isSafeInteger(maxFrameBytes) || maxFrameBytes < 1) throw protocolError();
   const reader = body.getReader();
@@ -120,7 +119,12 @@ export async function consumeSseFrames<T>(
       const { done, value } = read;
       if (done) break;
       pendingBytes += value.byteLength;
-      const chunk = decoder.decode(value, { stream: true });
+      let chunk: string;
+      try {
+        chunk = decoder.decode(value, { stream: true });
+      } catch {
+        throw protocolError();
+      }
       parts.push(chunk);
       if (chunk.indexOf("\n") >= 0) {
         const joined = parts.join("");
@@ -138,7 +142,11 @@ export async function consumeSseFrames<T>(
       }
       if (frameBytes + pendingBytes > maxFrameBytes) throw protocolError();
     }
-    parts.push(decoder.decode());
+    try {
+      parts.push(decoder.decode());
+    } catch {
+      throw protocolError();
+    }
     throw transportError();
   } catch (error) {
     try {
@@ -146,9 +154,7 @@ export async function consumeSseFrames<T>(
     } catch {
       // Transport already failed; cancellation is best-effort cleanup.
     }
-    if (signal?.aborted && !isStreamError(error)) throw error;
-    if (isStreamError(error)) throw error;
-    throw protocolError();
+    throw error;
   } finally {
     reader.releaseLock();
   }

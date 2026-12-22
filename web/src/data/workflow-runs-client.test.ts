@@ -179,4 +179,25 @@ describe("streamWorkflowSession", () => {
       retryable: false,
     });
   });
+
+  it("propagates consumer callback errors instead of masking them as protocol errors", async () => {
+    const sse = openableSse();
+    const boom = new TypeError("consumer failed");
+    vi.stubGlobal("fetch", vi.fn(async () => sse.response));
+
+    const streaming = streamWorkflowSession(WORKFLOW_ID, LEAD_SESSION_ID, () => {
+      throw boom;
+    });
+    sse.push(sseFrame("state", makeSession()));
+
+    await expect(streaming).rejects.toBe(boom);
+  });
+
+  it("produces strictly increasing timestamps across multi-digit step ids in makeStep", () => {
+    const t9 = Date.parse(makeStep(9, "nine").timestamp!);
+    const t10 = Date.parse(makeStep(10, "ten").timestamp!);
+    const t11 = Date.parse(makeStep(11, "eleven").timestamp!);
+    expect(t9).toBeLessThan(t10);
+    expect(t10).toBeLessThan(t11);
+  });
 });

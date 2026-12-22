@@ -110,9 +110,8 @@ export function pickDefaultSessionId(sessions: readonly WorkflowSession[]): stri
     }
     return best.session_id;
   }
-  const byId = new Set(sessions.map((session) => session.session_id));
   const firstLead = sessions.find(
-    (session) => !session.parent_session_id || !byId.has(session.parent_session_id),
+    (session) => !session.parent_session_id && !session.parent_cli_session_id,
   );
   return (firstLead ?? sessions[0])!.session_id;
 }
@@ -213,7 +212,11 @@ function WorkflowRunBody({
     stream.sessionState
       ? sessions.map((session) =>
           session.session_id === stream.sessionState!.session_id
-            ? stream.sessionState!
+            ? {
+                ...stream.sessionState!,
+                parent_session_id:
+                  session.parent_session_id ?? stream.sessionState!.parent_session_id,
+              }
             : session,
         )
       : sessions,

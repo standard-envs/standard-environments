@@ -504,3 +504,75 @@ it("sets hideMissingCost when a live session reports no cost", async () => {
   expect(viewer).toHaveAttribute("data-hide-missing-cost", "true");
   expect(viewer).toHaveTextContent("no cost");
 });
+
+it("preserves a newly resolved parent_session_id when overlaying stale stream state", async () => {
+  const orphan = makeSession({
+    session_id: SUB_SESSION_ID,
+    seat: "helper",
+    parent_session_id: null,
+    parent_cli_session_id: "lead-cli",
+    step_count: 0,
+  });
+  const parent = makeSession({
+    session_id: LEAD_SESSION_ID,
+    seat: "lead",
+    parent_session_id: null,
+    parent_cli_session_id: null,
+  });
+  const linked = { ...orphan, parent_session_id: LEAD_SESSION_ID };
+  const sse = openableSse();
+  let runRead = 0;
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => {
+      if (url.endsWith("/stream")) {
+        sse.push(sseFrame("state", orphan));
+        return sse.response;
+      }
+      runRead += 1;
+      return Response.json(
+        makeRun({ sessions: runRead === 1 ? [orphan] : [parent, linked] }),
+      );
+    }),
+  );
+
+  renderRun(SUB_SESSION_ID);
+
+  const nav = await screen.findByRole("navigation", { name: "Sessions" });
+  await waitFor(() => expect(streamSubjects()).toContain(`trace_run:${RUN_ID}`));
+  expect(within(nav).getByRole("button", { name: /helper/ }).closest("li")).toHaveAttribute(
+    "aria-level",
+    "1",
+  );
+
+  act(() => {
+    emitChange([`trace_run:${RUN_ID}`]);
+  });
+
+  await waitFor(() =>
+    expect(within(nav).getByRole("button", { name: /helper/ }).closest("li")).toHaveAttribute(
+      "aria-level",
+      "2",
+    ),
+  );
+});
+
+it("does not pick an orphan subagent as the default lane when all sessions have ended", () => {
+  const orphan = makeSession({
+    session_id: SUB_SESSION_ID,
+    seat: "helper",
+    parent_session_id: null,
+    parent_cli_session_id: "lead-cli",
+    ended_at: "2026-12-22T00:10:00Z",
+  });
+  const lead = makeSession({
+    session_id: LEAD_SESSION_ID,
+    seat: "lead",
+    parent_session_id: null,
+    parent_cli_session_id: null,
+    ended_at: "2026-12-22T00:12:00Z",
+  });
+
+  expect(pickDefaultSessionId([orphan, lead])).toBe(LEAD_SESSION_ID);
+});
