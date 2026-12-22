@@ -5,6 +5,7 @@ import * as analysesApi from "@/data/analyses-client";
 import { DatasetRequestError } from "@/data/dataset-client";
 import * as qaApi from "@/data/task-qa-client";
 import * as tracesApi from "@/data/traces-client";
+import * as runsApi from "@/data/workflow-runs-client";
 import type { TraceFolderDetail, TraceGroup } from "@/data/traces-client";
 import * as identityStore from "@/lib/identity-store";
 import { FakeSource, installFakeEventSource, liveWrapper, streamSubjects } from "@/lib/live-events.test-support";
@@ -36,11 +37,28 @@ function renderSection() {
 beforeEach(() => {
   installFakeEventSource();
   identityStore.setIdentity(identityStore.PRESETS.contributor);
+  vi.spyOn(runsApi, "fetchWorkflowRuns").mockResolvedValue([]);
 });
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+it("hides 'No uploads yet' when the workflow has a live run and no uploaded groups", async () => {
+  vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([FOLDER]);
+  vi.spyOn(tracesApi, "fetchTraceFolder").mockResolvedValue(detail([]));
+  vi.spyOn(runsApi, "fetchWorkflowRuns").mockResolvedValue([{
+    run_id: "r-live", workflow_id: FOLDER.folder_id, lane: "mac", folder: "2026-12-22-000000-r-live",
+    name: "live-run", source_url: null, started_at: "2026-12-22T00:00:00Z",
+    last_event_at: "2026-12-22T00:02:00Z", ended_at: null, session_count: 1, step_count: 1, total_tokens: null,
+  }]);
+
+  renderSection();
+
+  const folder = await screen.findByRole("listitem", { name: "Refactors" });
+  expect(await within(folder).findByRole("link", { name: "live-run" })).toBeInTheDocument();
+  expect(within(folder).queryByText("No uploads yet")).not.toBeInTheDocument();
 });
 
 it("lists each folder's groups with a colored status, the failure reason and a button to the group", async () => {

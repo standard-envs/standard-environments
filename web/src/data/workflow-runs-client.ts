@@ -53,6 +53,17 @@ export const workflowRunDetailSchema = workflowRunSchema.extend({
   sessions: z.array(workflowSessionSchema),
 });
 
+/** Response body of `GET /workflows/{workflow_id}/runs`. */
+export const workflowRunListSchema = z.object({
+  runs: z.array(workflowRunSchema),
+});
+
+/** Response body of `POST /workflows/{workflow_id}/end`. */
+export const workflowEndSchema = z.object({
+  run_id: z.string().min(1),
+  ended_at: z.string(),
+});
+
 export type WorkflowRun = z.infer<typeof workflowRunSchema>;
 export type WorkflowSession = z.infer<typeof workflowSessionSchema>;
 export type WorkflowRunDetail = z.infer<typeof workflowRunDetailSchema>;
@@ -70,6 +81,8 @@ type ParsedWorkflowEvent =
 export const workflowKeys = {
   run: (userId: string, workflowId: string, runId: string) =>
     ["workflow-run", userId, workflowId, runId] as const,
+  runs: (userId: string, workflowId: string) =>
+    ["workflow-runs", userId, workflowId] as const,
 };
 
 /** Transport, HTTP, or framing error raised while reading a workflow session stream. */
@@ -155,6 +168,47 @@ function parseWorkflowFrame(
     if (error instanceof WorkflowStreamError) throw error;
     throw protocolError();
   }
+}
+
+/** One page of a workflow's runs, newest start first. `before` asks for the next page. */
+export async function fetchWorkflowRuns(
+  workflowId: string,
+  before?: string,
+  signal?: AbortSignal,
+): Promise<WorkflowRun[]> {
+  const params = new URLSearchParams();
+  if (before) params.set("before", before);
+  const query = params.size > 0 ? `?${params.toString()}` : "";
+  const response = await fetch(
+    `${API_BASE_URL}/workflows/${encodeURIComponent(workflowId)}/runs${query}`,
+    { method: "GET", signal },
+  );
+  const payload: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new DatasetRequestError(errorDetail(payload, response.status), response.status);
+  }
+  return workflowRunListSchema.parse(payload).runs;
+}
+
+/** End a run by its lane and name. Ending one that already ended returns its first time. */
+export async function endWorkflowRun(
+  workflowId: string,
+  lane: string,
+  run: string,
+): Promise<{ run_id: string; ended_at: string }> {
+  const response = await fetch(
+    `${API_BASE_URL}/workflows/${encodeURIComponent(workflowId)}/end`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ lane, run }),
+    },
+  );
+  const payload: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new DatasetRequestError(errorDetail(payload, response.status), response.status);
+  }
+  return workflowEndSchema.parse(payload);
 }
 
 /** Read one workflow run and its sessions, oldest start first. */

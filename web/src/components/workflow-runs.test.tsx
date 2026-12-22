@@ -1,0 +1,86 @@
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
+import * as runsApi from "@/data/workflow-runs-client";
+import type { WorkflowRun } from "@/data/workflow-runs-client";
+import * as identityStore from "@/lib/identity-store";
+import { installFakeEventSource, liveWrapper } from "@/lib/live-events.test-support";
+
+import { WorkflowRuns } from "./workflow-runs";
+
+const WORKFLOW = "11111111-1111-4111-8111-111111111111";
+const OWNER = identityStore.PRESETS.contributor.userId;
+
+/** One run as the list route returns it. */
+function run(overrides: Partial<WorkflowRun> = {}): WorkflowRun {
+  return {
+    run_id: "22222222-2222-4222-8222-222222222222",
+    workflow_id: WORKFLOW,
+    lane: "mac",
+    folder: "2026-12-22-000000-22222222",
+    name: "nightly",
+    source_url: null,
+    started_at: "2026-12-22T00:00:00Z",
+    last_event_at: "2026-12-22T00:02:00Z",
+    ended_at: null,
+    session_count: 2,
+    step_count: 4,
+    total_tokens: 1200,
+    ...overrides,
+  };
+}
+
+/** Mount the list inside the live stream, as the workflow row does. */
+function renderList(owned: boolean) {
+  const { Wrapper } = liveWrapper();
+  return render(<WorkflowRuns workflowId={WORKFLOW} userId={OWNER} owned={owned} />, { wrapper: Wrapper });
+}
+
+beforeEach(() => {
+  installFakeEventSource();
+  identityStore.setIdentity(identityStore.PRESETS.contributor);
+});
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+});
+
+it("groups runs by lane, newest first, and hides End run from someone the workflow is shared with", async () => {
+  vi.spyOn(runsApi, "fetchWorkflowRuns").mockResolvedValue([
+    run({ run_id: "r-old", name: "older", lane: "mac", started_at: "2026-12-21T00:00:00Z" }),
+    run({ run_id: "r-new", name: "newer", lane: "mac", started_at: "2026-12-22T03:00:00Z" }),
+    run({ run_id: "r-cloud", name: "cloud-run", lane: "cloud", started_at: "2026-12-22T02:00:00Z" }),
+  ]);
+
+  renderList(false);
+
+  const mac = await screen.findByRole("region", { name: "mac lane" });
+  const names = within(mac).getAllByRole("link").map((link) => link.textContent);
+  expect(names).toEqual(["newer", "older"]);
+  expect(within(mac).getByRole("link", { name: "newer" })).toHaveAttribute(
+    "href",
+    `/tasks/workflows/${WORKFLOW}/runs/r-new`,
+  );
+  expect(within(mac).getAllByText(/2 sessions/).length).toBe(2);
+  expect(screen.getByRole("region", { name: "cloud lane" })).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "End run" })).not.toBeInTheDocument();
+});
+
+it("asks before ending a run and shows it ended once the server accepts", async () => {
+  vi.spyOn(runsApi, "fetchWorkflowRuns").mockResolvedValue([run({ name: "nightly" })]);
+  const end = vi.spyOn(runsApi, "endWorkflowRun").mockResolvedValue({
+    run_id: "22222222-2222-4222-8222-222222222222",
+    ended_at: "2026-12-22T01:00:00Z",
+  });
+
+  renderList(true);
+  const row = await screen.findByRole("listitem", { name: "nightly" });
+  await userEvent.click(within(row).getByRole("button", { name: "End run" }));
+  expect(within(row).getByText(/does not stop the agent/)).toBeInTheDocument();
+  expect(end).not.toHaveBeenCalled();
+
+  await userEvent.click(within(row).getAllByRole("button", { name: "End run" })[0]!);
+  await waitFor(() => expect(end).toHaveBeenCalledWith(WORKFLOW, "mac", "nightly"));
+});
