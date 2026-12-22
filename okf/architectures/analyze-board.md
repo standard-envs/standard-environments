@@ -2296,7 +2296,8 @@ a corrected run with a scored, eligible outcome, a regrade's included, since the
 those. A run without one has its counts stored and marks nothing. No trajectory file is read again
 and no family is re-projected. A corrected trial no longer matches, so a later start writes nothing.
 A trace whose MCP calls stay unknown is read at each start, and nothing is written or marked for it.
-One an older worker projects after the pass is corrected, and its boards marked, at the next start.
+A trial an older worker projects after the pass is corrected, and its boards marked, at the next
+start.
 
 A scored trial changes no board in its own transaction: the drain marks, and the owner's
 rebuild pass builds. While the trial's run still has a job going, the mark is a `score`

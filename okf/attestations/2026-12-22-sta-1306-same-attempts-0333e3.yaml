@@ -1,0 +1,28 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1306-same-attempts"
+  at: "2026-12-22T15:03:55.273503Z"
+  kind: reread
+  status: pass
+  method: "Read the start-up correction paragraph and the two bullets on what Tool calls and MCP calls count after editing them, against _backfill_call_counts in board_inputs.py, mark_family_boards in analyze_stats.py, TOOL_NAMES and RAW in analyze_queries.py, reports_mcp_servers, CODE_MODE_MCP and TOOL_CLASSES in trace_tool_metrics.py and _invoked in metric_registry.py. The production counts are read-only reads of 2026-12-22. The rest of the note was not re-read."
+  details: "A read trace that shows no MCP call counts as 0; the start-up step finds the trials lacking the count and marks only boards averaging a corrected run."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-1306-same-attempts"
+  at: "2026-12-22T15:03:57.803409Z"
+  kind: reread
+  status: pass
+  method: "Read the MCP tool names paragraph after editing it, against reports_mcp_servers, CODE_MODE_MCP and TOOL_CLASSES in trace_tool_metrics.py. The rest of the note was not re-read."
+  details: "A Codex trace without a script counts 0 MCP calls when every tool it called has a row."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1306-same-attempts"
+  at: "2026-12-22T15:04:00.330571Z"
+  kind: reread
+  status: pass
+  method: "Read the line on analyze-behaviour-p after editing it, against that paragraph in docs_seed/analyze.json. The rest of the note was not re-read."
+  details: "Names the guide's new text on which attempts count as 0."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1306-same-attempts"
+  at: "2026-12-22T15:04:02.855406Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for tool_calls, mcp, tools called, call count, start-up and _backfill: no line matches. The note was not read through."
+  details: "Named only because analyze-board.md changed."
