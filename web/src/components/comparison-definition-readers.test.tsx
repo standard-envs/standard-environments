@@ -145,7 +145,8 @@ function mountReaders({
     return jsonResponse({});
   };
   vi.stubGlobal("fetch", fetcher);
-  localStorage.setItem(`ge.leaderboard-grouping:${viewer}:${ownerKind}:${ID}`, "models");
+  const openingAudience = initialSettings.settings_id ? audience : null;
+  localStorage.setItem(`ge.leaderboard-grouping:${viewer}:${ownerKind}:${ID}`, JSON.stringify({ mode: "models", opening: JSON.stringify([openingAudience, initialSettings.settings_id ?? null]) }));
   if (audience === "public") window.history.replaceState(null, "", "/?leaderboard_models_audience=public");
   const readers = <>
     <ModelGroupsLeaderboard benchmarkId={ID} devUserId={viewer} ownerKind={ownerKind} openingAudience={audience} />

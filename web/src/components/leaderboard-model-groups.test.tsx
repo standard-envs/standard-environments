@@ -93,12 +93,13 @@ it("decides the opening view again when a card remounts while its answer is stil
   expect(screen.getByRole("button", { name: "Standard", pressed: true })).toBeInTheDocument();
 });
 
-it("opens Standard from the viewer's remembered Standard choice without reading model groups",/** A remembered choice wins over saved groups. */ () => {
-  localStorage.setItem(groupingKey("custom"), "standard");
+it("opens Standard from a choice made under the current model setup",/** Check the opening before honoring a remembered choice. */ async () => {
+  localStorage.setItem(groupingKey("custom"), JSON.stringify({ mode: "standard", opening: JSON.stringify(["custom", SETUP]) }));
   const { fetch } = mount();
-  expect(screen.getByText("Original Standard leaderboard")).toBeInTheDocument();
+  expect(await screen.findByText("Original Standard leaderboard")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Standard", pressed: true })).toBeInTheDocument();
-  expect(fetch).not.toHaveBeenCalled();
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(String(fetch.mock.calls[0][0])).toContain("/model-groups/default");
 });
 
 it("keeps the opening Model groups view after its last group is deleted", /** Decide the opening view once so a save never swaps the view under the editor. */ async () => {
@@ -141,7 +142,7 @@ it("keeps model sort independent and preserves Standard sort and group URL state
   const params = new URLSearchParams(window.location.search);
   expect(params.get("leaderboard_sort")).toBe("mean_score:desc"); expect(params.get("leaderboard_group")).toBe(GROUP);
   expect(params.get("leaderboard_models_sort")).toBe("rounds:desc"); expect(params.has("leaderboard_grouping")).toBe(false);
-  expect(localStorage.getItem(groupingKey("custom"))).toBe("standard");
+  expect(JSON.parse(localStorage.getItem(groupingKey("custom"))!)).toMatchObject({ mode: "standard" });
   fireEvent.click(screen.getByRole("button", { name: "Model groups" }));
   expect(await screen.findByRole("button", { name: /Rounds, sorted descending/ })).toBeInTheDocument();
 });

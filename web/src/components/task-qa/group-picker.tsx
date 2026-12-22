@@ -38,7 +38,7 @@ export function GroupPicker({
 }) {
   const { identity } = useIdentity();
   const navigation = useLeaderboardGroupSelection(identity.userId, benchmarkId);
-  // The same grouping Analyze and the Leaderboard open on: the remembered choice, else the setup's opening view.
+  // Analyze and Leaderboard share the choice when it was made under this opening setup.
   const { models: groupingModels, chooseGrouping } = useGroupingChoice({ benchmarkId, devUserId: identity.userId ?? "", ownerKind: "custom" });
   const catalog = useQuery({
     queryKey: [...customBenchmarkKeys.leaderboard(identity.userId, benchmarkId), "groups-summary"],

@@ -56,6 +56,10 @@ The summaries wait whether or not Zero holds a stored page, since they are REST
 reads either way. On a warm board the table paints from Zero and the group
 selector fills after the ready.
 
+The Standard summary's read and definition subscription begin after comparison
+navigation is restored, alongside the named page's startup. They do not wait for
+Zero's page answer. This lets a delayed grouping decision open one initial stream.
+
 ## The stored row's first delivery (2026-12-17)
 
 The Standard summary refreshes when the shown page changes. The stored row's
