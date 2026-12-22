@@ -96,3 +96,10 @@
   status: pass
   method: "Read trace-data.md:119-125 and 160-167 against hook_command and is_hook_command in _workflow_cli.py and launch_hook in _entry.py. The rest was not read again."
   details: "Hooks run the Python and package that connected, with -PE and a set PYTHONUSERBASE."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1145-codex-live"
+  at: "2026-12-22T15:44:11.378670Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:119-126 against hook_command and is_hook_command in _workflow_cli.py. The rest was not read again."
+  details: "The hook command sets PYTHONUSERBASE to the user folder Python used at connect, also when that came from HOME."

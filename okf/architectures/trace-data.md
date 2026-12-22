@@ -120,7 +120,8 @@ Each hook runs the Python and package that ran `connect` (`hook_command`), becau
 runs hooks outside its sandbox and a bare `se` could be the project's own. `-PE` keeps the
 project folder off the import path and ignores Python's settings, in the hook and in the
 worker it starts. `-E` leaves out `PYTHONUSERBASE`, which says where `pip install --user`
-put the package, so the command sets it to its value at `connect`, or to nothing.
+put the package, and without it Python looks under `HOME`. So the command sets it to the
+folder Python used at `connect`.
 Connecting again from another installation updates our own entry in its place; only a
 command of exactly this shape counts as ours (`is_hook_command`).
 A nonempty `SE_WORKFLOW_ID` overrides

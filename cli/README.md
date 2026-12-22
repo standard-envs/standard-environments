@@ -340,10 +340,11 @@ connected. Codex runs a new hook only after you approve it: open Codex in the pr
 and, when it asks or under `/hooks`, trust the nine that end in `workflow hook codex`.
 Approving during a session, or resuming an older one, sends that session from its start.
 Codex ties approval to a hook's place in the list, so approve again if you add or remove
-a hook above ours. The hooks run the Python and the `se` package that ran `connect`, and
-ignore Python settings from the project. If you move to another `se` installation,
-connect again: that updates our hooks where they are, and Codex asks you to approve them
-again. Anyone who can write to a project can still change a `se` installed inside it.
+a hook above ours. The hooks keep the Python, the `se` package and the user package
+folder that `connect` ran with, and ignore other Python settings. If you move to another
+`se` installation, connect again: that updates our hooks where they are, and Codex asks
+you to approve them again. Anyone who can write to a project can still change a `se`
+installed inside it.
 
 The hooks run at session start, at each prompt, after each tool result and model reply,
 at each stop or interrupt, when a sub-agent starts or stops, and at session end.

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import site
 import subprocess
 import sys
 import time
@@ -134,6 +135,8 @@ def codex(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Codex:
         "PYTHONUSERBASE",
     ):
         monkeypatch.delenv(name, raising=False)
+    # Python works its user folder out once and keeps it here.
+    monkeypatch.setattr(site, "USER_BASE", str(tmp_path / "user"))
     _push.save_login(_push.Login(url="https://example.test/api", key="login-key"))
     for workflow in (WORKFLOW, OTHER):
         key = state.key_path(workflow)
@@ -572,7 +575,7 @@ def test_connect_adds_hooks_after_the_ones_already_there(codex: Codex) -> None:
         "SubagentStart",
         "SubagentStop",
     }
-    command = f"PYTHONUSERBASE='' {sys.executable} {HOOK}"
+    command = f"PYTHONUSERBASE={site.USER_BASE} {sys.executable} {HOOK}"
     assert {hook["command"] for hook in ours.values()} == {command}
     waits = {
         event: hook["timeout"] for event, hook in ours.items() if "timeout" in hook
@@ -591,23 +594,44 @@ def _stop_hooks(codex: Codex) -> list[Any]:
     return json.loads((codex.home / "hooks.json").read_text())["hooks"]["Stop"]
 
 
-@pytest.mark.parametrize("base", ["", "my base"])
 def test_hooks_run_the_python_that_connected_with_its_own_user_folder(
-    codex: Codex, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, base: str
+    codex: Codex, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """`pip install --user` puts our package there, and a project could change it."""
     monkeypatch.setattr(sys, "executable", str(tmp_path / "my tools" / "python"))
-    if base:
-        monkeypatch.setenv("PYTHONUSERBASE", base)
+    monkeypatch.setattr(site, "USER_BASE", None)
+    monkeypatch.setenv("PYTHONUSERBASE", "my base")
     assert _connect("--cli", "codex").exit_code == 0
     [group] = _stop_hooks(codex)
-    pinned = f"'{Path.cwd() / base}'" if base else "''"
+    pinned = f"'{Path.cwd()}/my base'"
     command = f"PYTHONUSERBASE={pinned} '{tmp_path}/my tools/python' {HOOK}"
     assert group == {"hooks": [{"type": "command", "command": command}]}
 
 
+def test_a_hook_keeps_the_user_folder_of_the_home_that_connected(
+    codex: Codex, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With no setting, Python finds that folder from HOME, which a hook can get
+    from another terminal."""
+    show = "-c 'import site; print(site.getuserbase())'"
+
+    def user_folder(python: str, home: Path) -> str:
+        """The folder this start of Python uses under *home*."""
+        env = {**os.environ, "HOME": str(home)}
+        return subprocess.check_output(f"{python} {show}", shell=True, env=env).decode()
+
+    monkeypatch.setattr(site, "USER_BASE", None)
+    assert _connect("--cli", "codex").exit_code == 0
+    [group] = _stop_hooks(codex)
+    hook = group["hooks"][0]["command"].removesuffix("-m ge_cli workflow hook codex")
+    connected = user_folder(sys.executable, tmp_path)
+    assert user_folder(sys.executable, tmp_path / "other") != connected
+    assert user_folder(hook, tmp_path / "other") == connected
+
+
 def test_a_hook_loads_no_python_files_from_the_project(codex: Codex) -> None:
-    """A terminal with `PYTHONPATH=.` would run a project's file before our code."""
+    """A terminal with `PYTHONPATH=.` would run a project's file before our code.
+    The worker's own start is pinned by the test of both start paths above."""
     assert _connect("--cli", "codex").exit_code == 0
     [group] = _stop_hooks(codex)
     Path("ge_cli").mkdir()
@@ -648,7 +672,7 @@ def test_connecting_again_replaces_our_own_entry_in_its_place(
     codex.home.mkdir()
     (codex.home / "hooks.json").write_text(json.dumps({"hooks": {"Stop": groups}}))
     assert _connect("--cli", "codex").exit_code == 0
-    command = f"PYTHONUSERBASE='' {sys.executable} {HOOK}"
+    command = f"PYTHONUSERBASE={site.USER_BASE} {sys.executable} {HOOK}"
     new = {**ours[0], "command": command}
     assert _stop_hooks(codex) == [
         {"hooks": [before]},

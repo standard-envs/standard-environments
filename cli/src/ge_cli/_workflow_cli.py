@@ -6,6 +6,7 @@ import json
 import os
 import re
 import shlex
+import site
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -90,14 +91,14 @@ _RUN = ["-PE", "-m", "ge_cli", "workflow", "hook"]
 
 
 def hook_command(cli: str) -> str:
-    """The command a CLI runs at each event: the Python and package running now."""
-    # `-E` leaves out PYTHONUSERBASE, so it is pinned. Review #4352 (5017042063,
-    # 5018185236): an installation inside the project is not refused, though whoever can
-    # write there can change it. The README tells users, and Code rule 14 reserves that
-    # new refusal for the principal.
-    base = os.environ.get("PYTHONUSERBASE")
-    pinned = shlex.quote(str(Path(base).absolute()) if base else "")
-    return f"PYTHONUSERBASE={pinned} {shlex.join([sys.executable, *_RUN, cli])}"
+    """The command a CLI runs at each event: the Python and package running now, with
+    the user folder it uses, which `-E` leaves to the hook's PYTHONUSERBASE and HOME."""
+    # Review #4352 (5017042063, 5018185236, 5019687672): an installation the project can
+    # change, or LD_PRELOAD, can still run its code. The README names the first, and the
+    # loader acts before the shell reads this command. Refusing either is a new check,
+    # which Code rule 14 reserves for the principal.
+    base = shlex.quote(str(Path(site.getuserbase()).absolute()))
+    return f"PYTHONUSERBASE={base} {shlex.join([sys.executable, *_RUN, cli])}"
 
 
 def is_hook_command(command: Any, cli: str) -> bool:
