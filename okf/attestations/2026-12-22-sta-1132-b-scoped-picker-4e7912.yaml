@@ -1,0 +1,48 @@
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/sta-1132-b-scoped-picker"
+  at: "2026-12-22T15:04:16.372495Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for Task QA and evidence references against the scoped-picker diff; did not reread unrelated sections."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "codex/sta-1132-b-scoped-picker"
+  at: "2026-12-22T15:04:16.372495Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for Task QA and evidence references against the scoped-picker diff; did not reread unrelated sections."
+- note: "okf/architectures/rest-inventory.md"
+  by: "codex/sta-1132-b-scoped-picker"
+  at: "2026-12-22T18:17:07.698987Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for QaEvidenceSelection, evidence-selection, runs_only and /task-qa/benchmarks. Read rest-inventory lines 110\u2013121 and the OpenAPI diff. Only the response field and route description changed. No inventory classification change. Other sections were not reread."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-1132-b-scoped-picker"
+  at: "2026-12-22T18:17:07.698987Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for QaEvidenceSelection, evidence-selection, runs_only and /task-qa/benchmarks. Read rest-inventory lines 110\u2013121 and the OpenAPI diff. Only the response field and route description changed. No inventory classification change. Other sections were not reread."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1132-b-scoped-picker"
+  at: "2026-12-22T18:17:07.698987Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for QaEvidenceSelection, evidence-selection, runs_only and /task-qa/benchmarks. Read rest-inventory lines 110\u2013121 and the OpenAPI diff. Only the response field and route description changed. No inventory classification change. Other sections were not reread."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/sta-1132-b-scoped-picker"
+  at: "2026-12-22T18:17:07.698987Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for QaEvidenceSelection, evidence-selection, runs_only and /task-qa/benchmarks. Read rest-inventory lines 110\u2013121 and the OpenAPI diff. Only the response field and route description changed. No inventory classification change. Other sections were not reread."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/sta-1132-b-scoped-picker"
+  at: "2026-12-22T18:17:07.698987Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for QaEvidenceSelection, evidence-selection, runs_only and /task-qa/benchmarks. Read rest-inventory lines 110\u2013121 and the OpenAPI diff. Only the response field and route description changed. No inventory classification change. Other sections were not reread."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/sta-1132-b-scoped-picker"
+  at: "2026-12-22T18:17:07.698987Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for QaEvidenceSelection, evidence-selection, runs_only and /task-qa/benchmarks. Read rest-inventory lines 110\u2013121 and the OpenAPI diff. Only the response field and route description changed. No inventory classification change. Other sections were not reread."

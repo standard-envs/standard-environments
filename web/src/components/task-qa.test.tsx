@@ -15,6 +15,7 @@ import * as qa from "@/data/task-qa-client";
 import { fetchBenchmarkLeaderboard, fetchLeaderboardGroupsSummary } from "@/data/custom-benchmark-leaderboard";
 import { PromptsWorkspace } from "./prompts-workspace";
 import { createPromptWorkspaceTestFixture, SKILL } from "./prompts-workspace.test-support";
+import { evidenceGroups, evidencePreview } from "./task-qa/evidence-test-support";
 
 let row: qa.QaSession;
 let notify: Parameters<typeof qa.qaStream>[2];
@@ -34,7 +35,7 @@ it("refreshes mounted Task QA selections after a successful Prompts view save", 
   vi.mocked(qa.qaRequest).mockImplementation(async (path, ...args) => {
     const selected = fixture.savedOpen("benchmark");
     if (path.startsWith("/sessions?")) return { items: [row] };
-    if (path.endsWith("/evidence-choices")) return { groups: [], executions: [] };
+    if (path.endsWith("/evidence-groups")) return evidenceGroups({ groups: [], executions: [] });
     if (path === "/sessions/session") return { ...row, context: { ...row.context, editable_paths: selected } };
     if (path.endsWith("/refinement-targets")) return [{ key: "prompts", prompt_workspace: true,
       paths: [SKILL], default_paths: selected, label: "Prompts" }];
@@ -617,9 +618,9 @@ it("persists narrowed group evidence through the chat Apply request", async () =
   row = { ...row, turns: [], context: frozen };
   localStorage.setItem("ge.task-qa:admin:benchmark", "session");
   const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
-  vi.mocked(qa.qaRequest).mockImplementation(async (path, ...args) => {
+  vi.mocked(qa.qaRequest).mockImplementation(async (path, method, body, ...args) => {
     if (path.startsWith("/sessions?")) return { items: [row], next_offset: null };
-    if (path.endsWith("/evidence-choices")) return {
+    const inventory = {
       groups: [{ id: "comparison", name: "Code review", unavailable: false, choices: [0, 1] }],
       executions: ["model-a", "model-b"].map((model, index) => ({
         run_id: "run", job_id: "shared-job", task_id: "task", task_name: "Review",
@@ -627,15 +628,18 @@ it("persists narrowed group evidence through the chat Apply request", async () =
         created_at: "2026-10-15T12:00:00Z",
       })),
     };
-    return previous(path, ...args);
+    if (path.endsWith("/evidence-groups")) return evidenceGroups(inventory);
+    if (path.endsWith("/evidence-selection")) return evidencePreview(inventory, body);
+    return previous(path, method, body, ...args);
   });
   const user = userEvent.setup();
   mount("benchmark");
   await user.click(screen.getByRole("button", { name: "Task QA" }));
   await screen.findByText("Evidence");
   await user.selectOptions(await screen.findByLabelText("Evidence group"), "comparison");
-  await user.click(screen.getByText("Models (2/2)"));
+  await user.click(await screen.findByText("Models (2/2)"));
   await user.click(screen.getByLabelText("Evidence model model-b"));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Apply selection" })).toBeEnabled());
   await user.click(screen.getByRole("button", { name: "Apply selection" }));
   await waitFor(() => expect(qa.qaRequest).toHaveBeenCalledWith("/sessions/session/context", "PUT", {
     expected_revision: 1,
@@ -768,7 +772,7 @@ it("seeds a fresh conversation with exact Analyze rows without sending a questio
   vi.mocked(qa.qaRequest).mockImplementation(async (path, method, body, ...args) => {
     if (path.endsWith("/analyze-context")) return preview;
     if (path.startsWith("/sessions?")) return { items: [row], next_offset: null };
-    if (path.endsWith("/evidence-choices")) return { groups: [], executions: [] };
+    if (path.endsWith("/evidence-groups")) return evidenceGroups({ groups: [], executions: [] });
     if (path === "/sessions" && method === "POST") {
       row = { ...row, turns: [], context: { ...(body as { context: qa.QaContext }).context, analyze_snapshot: preview.analyze_snapshot } };
       return row;
@@ -798,7 +802,7 @@ it("preserves an existing conversation until Update from Analyze explicitly appl
   vi.mocked(qa.qaRequest).mockImplementation(async (path, ...args) => {
     if (path.endsWith("/analyze-context")) return preview;
     if (path.startsWith("/sessions?")) return { items: [row], next_offset: null };
-    if (path.endsWith("/evidence-choices")) return { groups: [], executions: [] };
+    if (path.endsWith("/evidence-groups")) return evidenceGroups({ groups: [], executions: [] });
     return previous(path, ...args);
   });
   const user = userEvent.setup();
@@ -841,7 +845,7 @@ it("treats server-reordered Analyze selector keys as the same retained selection
   vi.mocked(qa.qaRequest).mockImplementation(async (path, ...args) => {
     if (path.endsWith("/analyze-context")) return preview;
     if (path.startsWith("/sessions?")) return { items: [row], next_offset: null };
-    if (path.endsWith("/evidence-choices")) return { groups: [], executions: [] };
+    if (path.endsWith("/evidence-groups")) return evidenceGroups({ groups: [], executions: [] });
     return previous(path, ...args);
   });
   const user = userEvent.setup();

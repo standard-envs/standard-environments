@@ -513,10 +513,13 @@ selections take precedence over the browser preference; navigation and storage e
 refresh mounted pickers. Canonical group definitions key the private inventory, so cross-tab
 group edits refresh choices without persisting execution evidence. Group saves refresh
 catalog and inventory before publishing their active choice; staging waits for in-flight
-reads and leaves retained evidence recoverable when catalog loading fails. A changed active
+reads. A catalog error shows Retry even when a saved filter or Analyze handoff
+is waiting for its preview. A changed active
 group stages evidence in Task QA after the picker opens; unavailable groups remain pending
 until usable, and implicit-to-explicit default normalization preserves the draft. Opening preserves retained
-drafts, including All and narrower choices. A changed group missing from the cached
+drafts, including All and narrower choices. Without a saved filter the Analyze group
+defines the saved scope, so growth of that group alone raises no new selection warning.
+A changed group missing from the cached
 catalog triggers an inventory read before staging. If current group membership differs
 from the exact draft, the picker labels it retained evidence and offers Update from group;
 Apply retains those displayed sources, including older contexts without an explicit job map.
@@ -534,7 +537,17 @@ and setup ID match. A switch during the read takes effect immediately. If the re
 the picker uses the remembered choice or, without one, Standard.
 Choosing Model groups switches to that grouping. Choosing a Standard group switches back
 when Model groups is available. Choosing All leaves the grouping unchanged. The picker reads
-evidence choices directly. A new chat
+group metadata and previews the selected group and filter, paging matching runs on request.
+A full-selection 413 reads facets separately so the user can narrow or retry.
+If the filter lists exceed capacity, Matching runs opens with older runs available
+through Load more runs. Use whole group resets the current filters. Clear remains
+available and retained sources stay unchanged until a matching preview is staged. Selection
+and facets have distinct cache keys under the saved-group invalidation prefix. While a staged
+group read is pending, task, report and prompt edits and Update from Analyze are disabled;
+Clear cancels the choice. A failure restores those controls but leaves Apply disabled until
+the choice is retried, narrowed or cleared. An oversized preview also keeps the draft until
+narrowed or cleared; a bounded precreate uses the selected runs' tasks even if benchmark
+members are still loading or failed. A new chat
 with no Analyze handoff starts from the same grouping: under Model groups, the saved
 model groups' executions. The Start conversation and New buttons wait until that grouping is known. Saving a model group reads the choices again, as a Standard save does.
 Apply is required to change a retained chat.
@@ -626,7 +639,7 @@ with an unknown identity, unless trial privacy excludes it.
 Job and trial privacy predicates apply even for admins. Visible sibling trials remain
 selectable, but any hidden indexed trial disables inferred job-agent choices for that
 job so its identity cannot return as a trial-less fallback.
-Choices read their eligible trials, execution inventory and legacy projection through
+The legacy evidence-choices endpoint reads eligible trials, execution inventory and legacy projection through
 one `ReadBudget`, with a 10,000-choice expansion limit, a 250,000-cell projection limit
 and an 8 MiB serialized response limit. The Model groups choice has no cell limit of its own,
 since none was measured for it; the 8 MiB response limit still bounds it.
@@ -695,13 +708,17 @@ plus pinned `run_group_ids` when set) via lossless keyset-paged `_iter_run_batch
 projection (`harbor_job_config['agents']` and five `evaluation_config` keys). Trailing
 `(run_id, job_id)` rows are carried across keyset page boundaries (`_iter_batch_records`)
 so multi-trial jobs never split hidden-trial fallback suppression. Stage 2 adds no new row,
-cell, or input-array limits (`enforce_budget=False`); it returns complete cascading facets
+cell, or input-array limits (`enforce_budget=False`); it normally returns complete cascading facets
 (`models` or `parts`, `tasks`, `harnesses`, `versions`, lossless 50-run
 `EVIDENCE_RUN_PAGE_SIZE` offset-paged `runs` plus off-page `selected_run`), exact counts,
 canonical `selection_digest`, and frozen `selection` only when `include_selection` is true
 and `0 < run_count <= MAX_SELECTED_RUNS` (100). The existing `MAX_RESPONSE_BYTES` (8 MiB)
 limit returns 413 (`capacity_error`) when exceeded, and callers can retry with
 `include_selection=false` to recover facets, counts and `selection_digest`.
+If that response or an individual run exceeds the limit, `runs_only=true` omits
+model, part, task, harness and version choices. Applied filters, run pages, counts,
+digest and any requested selection stay exact. A response still over budget
+returns 413, including a single run whose identities alone exceed the limit.
 Apply is disabled for an empty group selection; Clear run evidence restores task-only selection.
 Apply freezes the selected jobs per run and trial IDs in the conversation JSON.
 Models and tasks support independent checkbox subsets within the selected group;

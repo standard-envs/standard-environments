@@ -1494,7 +1494,7 @@ it.each(["delayed", "failed"])("waits for %s benchmark members before starting T
     if (path.startsWith("/sessions?") && method === "GET") return { items: [] };
     if (path === "/sessions" && method === "POST") session = { ...session, context: (body as { context: taskQaApi.QaContext }).context };
     if (path.endsWith("/prompts") || path.includes("/refinements?") || path.endsWith("/refinement-targets")) return [];
-    if (path.endsWith("/evidence-choices")) return { groups: [], executions: [] };
+    if (path.endsWith("/evidence-groups")) return { max_selected_runs: 100, groups: [] };
     return session;
   });
   vi.spyOn(taskQaApi, "qaStream").mockImplementation((_id, _cursor, _event, connected) => { connected(true); return vi.fn(); });
@@ -1547,7 +1547,7 @@ it.each(["runs", "prompts"] as const)("loads Task QA evidence lazily from a %s d
     artifacts: [],
   };
   vi.spyOn(taskQaApi, "qaRequest").mockImplementation(async (path, method, body) => {
-    if (path.endsWith("/evidence-choices")) return { groups: [], executions: [] };
+    if (path.endsWith("/evidence-groups")) return { max_selected_runs: 100, groups: [] };
     if (path.startsWith("/sessions?") && method === "GET") return { items: [] };
     if (path.endsWith("/prompts"))
       return session.context.task_ids.length ? [{ path: "instruction.md" }] : [];

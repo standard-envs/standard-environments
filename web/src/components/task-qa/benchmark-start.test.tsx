@@ -2,6 +2,8 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it, vi } from "vitest";
 import { mount, setupTaskQaTest } from "./test-setup";
+import { evidenceGroups, evidencePreview } from "./evidence-test-support";
+import { ApiRequestError } from "@/data/client";
 import * as qa from "@/data/task-qa-client";
 import * as leaderboard from "@/data/custom-benchmark-leaderboard";
 
@@ -30,7 +32,8 @@ it.each([true, false])("starts benchmark conversations from the active group wit
   const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
   vi.mocked(qa.qaRequest).mockImplementation(async (path, method, body, ...args) => {
     if (path.startsWith("/sessions?")) return { items: [], next_offset: null };
-    if (path.endsWith("/evidence-choices")) return inventory;
+    if (path.endsWith("/evidence-groups")) return evidenceGroups(inventory);
+    if (path.endsWith("/evidence-selection")) return evidencePreview(inventory, body);
     if (path === "/sessions" && method === "POST") {
       row = { ...row, turns: [], context: (body as { context: qa.QaContext }).context };
       return row;
@@ -48,8 +51,9 @@ it.each([true, false])("starts benchmark conversations from the active group wit
 });
 
 /** Under Model groups a new chat starts from the saved model groups, the choice the picker and Analyze open on. */
-it("starts benchmark conversations from the model groups when Model groups is the grouping", async () => {
+it.each([true, false])("starts from model groups when the Standard catalog is empty: %s", async (emptyStandard) => {
   localStorage.setItem("ge.leaderboard-grouping:admin:custom:benchmark", "models");
+  if (emptyStandard) vi.mocked(leaderboard.fetchLeaderboardGroupsSummary).mockResolvedValue({ archived: false, groups: [] });
   const inventory = { groups: [
     { id: "comparison", name: "Standard group", unavailable: false, choices: [0] },
     { id: "models", name: "Model groups", unavailable: false, choices: [1], parts: [{ id: "early", name: "Early window", choices: [1] }] },
@@ -58,7 +62,8 @@ it("starts benchmark conversations from the model groups when Model groups is th
   const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
   vi.mocked(qa.qaRequest).mockImplementation(async (path, method, body, ...args) => {
     if (path.startsWith("/sessions?")) return { items: [], next_offset: null };
-    if (path.endsWith("/evidence-choices")) return inventory;
+    if (path.endsWith("/evidence-groups")) return evidenceGroups(inventory);
+    if (path.endsWith("/evidence-selection")) return evidencePreview(inventory, body);
     if (path === "/sessions" && method === "POST") {
       row = { ...row, turns: [], context: (body as { context: qa.QaContext }).context };
       return row;
@@ -84,9 +89,9 @@ it.each(["pending", "failed", "changed", "removed", "refresh failed"])("rechecks
   const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
   vi.mocked(qa.qaRequest).mockImplementation(async (path, method, body, ...args) => {
     if (path.startsWith("/sessions?")) return { items: [], next_offset: null };
-    if (path.endsWith("/evidence-choices")) {
+    if (path.endsWith("/evidence-groups") || path.endsWith("/evidence-selection")) {
       if (refreshFailed) throw new Error("Evidence refresh failed");
-      return inventory;
+      return path.endsWith("/evidence-groups") ? evidenceGroups(inventory) : evidencePreview(inventory, body);
     }
     if (path === "/sessions" && method === "POST") {
       row = { ...row, turns: [], context: (body as { context: qa.QaContext }).context };
@@ -122,14 +127,16 @@ it.each(["pending", "failed", "changed", "removed", "refresh failed"])("rechecks
 it("refuses an over-budget active group before creating a conversation", async () => {
   localStorage.setItem("ge.leaderboard-group:admin:benchmark", JSON.stringify(["active", null]));
   const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
-  vi.mocked(qa.qaRequest).mockImplementation(async (path, ...args) => {
+  vi.mocked(qa.qaRequest).mockImplementation(async (path, method, body, ...args) => {
     if (path.startsWith("/sessions?")) return { items: [], next_offset: null };
-    if (path.endsWith("/evidence-choices")) return { max_selected_runs: 1, groups: [
+    const inventory = { max_selected_runs: 1, groups: [
       { id: "active", name: "Large group", unavailable: false, choices: [0, 1] },
     ], executions: ["one", "two"].map((id) => ({ run_id: id, job_id: id, trial_id: id, task_id: id,
       task_name: id, model: "gpt-6-luna", model_key: id, harness: "codex", version: "0.159.2",
       status: "succeeded", created_at: "2026-10-19T12:00:00Z" })) };
-    return previous(path, ...args);
+    if (path.endsWith("/evidence-groups")) return evidenceGroups(inventory);
+    if (path.endsWith("/evidence-selection")) return evidencePreview(inventory, body);
+    return previous(path, method, body, ...args);
   });
   const user = userEvent.setup();
   mount("benchmark");
@@ -140,6 +147,42 @@ it("refuses an over-budget active group before creating a conversation", async (
   expect(await within(selection).findByText(/Select at most 1 runs/)).toBeInTheDocument();
   expect(within(selection).getByRole("button", { name: "Create conversation" })).toBeDisabled();
   expect(vi.mocked(qa.qaRequest).mock.calls.some(([path, method]) => path === "/sessions" && method === "POST")).toBe(false);
+});
+
+/** New conversations can narrow by run even when the full filter lists do not fit. */
+it("starts from a run page when facets exceed capacity", async () => {
+  localStorage.setItem("ge.leaderboard-group:admin:benchmark", JSON.stringify(["active", null]));
+  const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  const executions = ["one", "two"].map((id) => ({ run_id: id, job_id: "job-" + id, trial_id: "trial-" + id,
+    task_id: "task-" + id, task_name: id, model: "model", harness: "codex", version: "1",
+    status: "succeeded", created_at: "2026-10-19T12:00:00Z" }));
+  const inventory = { groups: [{ id: "active", name: "Large group", unavailable: false, choices: [0, 1] }], executions };
+  vi.mocked(qa.qaRequest).mockImplementation(async (path, method, body, ...args) => {
+    if (path.startsWith("/sessions?")) return { items: [], next_offset: null };
+    if (path.endsWith("/evidence-groups")) return evidenceGroups(inventory);
+    if (path.endsWith("/evidence-selection")) {
+      const request = body as { filter: qa.QaEvidenceFilter; include_selection: boolean };
+      if (!request.filter.run_id && request.include_selection) throw new ApiRequestError("Too large", 413);
+      return { ...evidencePreview(inventory, body), runs_only: true, models: [], tasks: [], harnesses: [], versions: [] };
+    }
+    return previous(path, method, body, ...args);
+  });
+  const user = userEvent.setup();
+  mount("benchmark");
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
+  await user.click(screen.getByRole("button", { name: "Start conversation" }));
+  const picker = within(await screen.findByRole("region", { name: "Choose conversation evidence" }));
+  const submit = picker.getByRole("button", { name: "Create conversation" });
+  const run = await picker.findByLabelText("Evidence run");
+  expect(run).toBeVisible();
+  expect(picker.queryByLabelText("Evidence harness")).toBeNull();
+  expect(submit).toBeDisabled();
+  await user.selectOptions(run, "two");
+  await waitFor(() => expect(submit).toBeEnabled());
+  await user.click(submit);
+  expect(qa.qaRequest).toHaveBeenCalledWith("/sessions", "POST", expect.objectContaining({
+    context: expect.objectContaining({ group_ids: ["two"], selected_jobs: { two: ["job-two"] }, trial_ids: ["trial-two"] }),
+  }));
 });
 
 /** A real-shaped group of 510 jobs and trials starts its conversation whole, with no narrowing step. */
@@ -164,7 +207,8 @@ it("creates a conversation from a large active group without narrowing it", asyn
   const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
   vi.mocked(qa.qaRequest).mockImplementation(async (path, method, body, ...args) => {
     if (path.startsWith("/sessions?")) return { items: [], next_offset: null };
-    if (path.endsWith("/evidence-choices")) return inventory;
+    if (path.endsWith("/evidence-groups")) return evidenceGroups(inventory);
+    if (path.endsWith("/evidence-selection")) return evidencePreview(inventory, body);
     if (path === "/sessions" && method === "POST") {
       row = { ...row, turns: [], context: (body as { context: qa.QaContext }).context };
       return row;
@@ -193,12 +237,14 @@ it("creates a conversation from a large active group without narrowing it", asyn
 it.each(["missing", "unavailable"])("refuses a %s active group before creating a conversation", async (state) => {
   localStorage.setItem("ge.leaderboard-group:admin:benchmark", JSON.stringify(["active", null]));
   const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
-  vi.mocked(qa.qaRequest).mockImplementation(async (path, ...args) => {
+  vi.mocked(qa.qaRequest).mockImplementation(async (path, method, body, ...args) => {
     if (path.startsWith("/sessions?")) return { items: [], next_offset: null };
-    if (path.endsWith("/evidence-choices")) return { groups: state === "missing" ? [] : [
+    const inventory = { groups: state === "missing" ? [] : [
       { id: "active", name: "Unavailable group", unavailable: true, choices: [] },
     ], executions: [] };
-    return previous(path, ...args);
+    if (path.endsWith("/evidence-groups")) return evidenceGroups(inventory);
+    if (path.endsWith("/evidence-selection")) return evidencePreview(inventory, body);
+    return previous(path, method, body, ...args);
   });
   const user = userEvent.setup();
   mount("benchmark");
@@ -213,7 +259,9 @@ it.each([true, false])("starts from benchmark tasks without runs (tasks availabl
   const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
   vi.mocked(qa.qaRequest).mockImplementation(async (path, method, body, ...args) => {
     if (path.startsWith("/sessions?")) return { items: [], next_offset: null };
-    if (path.endsWith("/evidence-choices")) return { groups: [{ id: "comparison", name: "Empty group", unavailable: false, choices: [] }], executions: [] };
+    const inventory = { groups: [{ id: "comparison", name: "Empty group", unavailable: false, choices: [] }], executions: [] };
+    if (path.endsWith("/evidence-groups")) return evidenceGroups(inventory);
+    if (path.endsWith("/evidence-selection")) return evidencePreview(inventory, body);
     if (path === "/sessions" && method === "POST") {
       row = { ...row, turns: [], context: (body as { context: qa.QaContext }).context };
       return row;
@@ -230,20 +278,20 @@ it.each([true, false])("starts from benchmark tasks without runs (tasks availabl
   if (!hasTasks) expect(await screen.findByText("No tasks or completed runs are available for this benchmark yet. You can discuss the selected Prompts files.")).toBeVisible();
 });
 
-/** An empty saved-group catalog keeps benchmark tasks and avoids evidence reads before creation. */
+/** An empty Standard catalog starts with tasks even if evidence endpoints are unavailable. */
 it.each([true, false])("starts with an empty saved-group catalog (tasks available: %s)", async (hasTasks) => {
   vi.mocked(leaderboard.fetchLeaderboardGroupsSummary).mockResolvedValue({ archived: false, groups: [] });
   const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
-  let evidenceChoicesRequests = 0;
-  let evidenceChoicesBeforePost: number | undefined;
+  let evidenceRequests = 0;
+  let evidenceBeforePost: number | undefined;
   vi.mocked(qa.qaRequest).mockImplementation(async (path, method, body, ...args) => {
     if (path.startsWith("/sessions?")) return { items: [], next_offset: null };
-    if (path.endsWith("/evidence-choices")) {
-      evidenceChoicesRequests += 1;
-      return { groups: [], executions: [] };
+    if (path.endsWith("/evidence-groups") || path.endsWith("/evidence-selection")) {
+      evidenceRequests += 1;
+      throw new Error("Evidence service unavailable");
     }
     if (path === "/sessions" && method === "POST") {
-      evidenceChoicesBeforePost = evidenceChoicesRequests;
+      evidenceBeforePost = evidenceRequests;
       row = { ...row, turns: [], context: (body as { context: qa.QaContext }).context };
       return row;
     }
@@ -256,6 +304,6 @@ it.each([true, false])("starts with an empty saved-group catalog (tasks availabl
   await waitFor(() => expect(qa.qaRequest).toHaveBeenCalledWith("/sessions", "POST", expect.objectContaining({
     context: expect.objectContaining({ task_ids: hasTasks ? ["benchmark-task"] : [] }),
   })));
-  expect(evidenceChoicesBeforePost).toBe(0);
+  expect(evidenceBeforePost).toBe(0);
   if (!hasTasks) expect(await screen.findByText("No tasks or completed runs are available for this benchmark yet. You can discuss the selected Prompts files.")).toBeVisible();
 });
