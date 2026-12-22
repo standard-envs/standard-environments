@@ -142,7 +142,7 @@ class _AtomicTextWriter:
         """Open a sibling temp file beside *target*."""
         target.parent.mkdir(parents=True, exist_ok=True)
         self._target = target
-        self._tmp = target.with_name(f".{target.name}.{uuid4().hex}.tmp")
+        self._tmp = target.with_name(f".{uuid4().hex}.tmp")
         self._handle: IO[str] = self._tmp.open("w", encoding="utf-8")
         self._done = False
 

@@ -475,6 +475,22 @@ async def test_local_open_write_is_atomic_and_versioned_writes_guard_races(
     assert await store.read("runs/r.json") == b"v2"
 
 
+async def test_local_open_write_atomic_handles_225_byte_basename(
+    tmp_path: Path,
+) -> None:
+    """An atomic sibling temp name must not embed the target basename or exceed 255B."""
+    store = LocalNamedObjectStore(tmp_path)
+    basename = f"{'s' * 220}.json"
+
+    with store.open_write(
+        f"runs/{basename}", content_type="application/json", atomic=True
+    ) as out:
+        out.write('{"ok":true}')
+
+    assert await store.read(f"runs/{basename}") == b'{"ok":true}'
+    assert [p.name for p in (tmp_path / "runs").iterdir()] == [basename]
+
+
 async def test_gcs_open_write_abort_terminates_and_versioned_checks_generation() -> (
     None
 ):

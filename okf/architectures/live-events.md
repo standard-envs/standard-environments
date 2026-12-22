@@ -1068,8 +1068,12 @@ queues a 2-element `workflow` row `[owner_id, folder_id]` in `gateway_call_work`
 whose insert sends the notice; ending a workflow run or storing a late batch after
 its end queues a 3-element `workflow` row `[owner_id, folder_id, run_id]` for
 [the run's ATIF save](trace-data.md) (STA-1144).
-The worker drains these requests on startup and wake, keeping failed ones for the
-existing failure backoff and shared reconcile (STA-1207).
+The worker drains these requests on startup and wake (`drain_record_work`), settling
+non-save asks first and re-checking for newly queued non-save asks before each run
+save (and before returning into failure backoff when a save pass has failures) so a
+deletion waits for at most one save without running saves concurrently beside deletions;
+failed asks stay queued for the existing failure backoff and shared reconcile (STA-1207,
+STA-1144).
 
 The control worker's [Stripe usage consumer](../adrs/adr-0047-stripe-usage-meter-delivery.md)
 subscribes to `queue:stripe-usage` before its startup read. A metering close

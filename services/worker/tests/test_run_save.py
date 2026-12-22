@@ -742,3 +742,22 @@ async def test_unlisted_cli_unsafe_session_id_and_session_level_metrics(
     summary = await world.summary()
     assert summary["seats"][0]["seat"] == "custom-cli"
     assert summary["seats"][0]["sessions"][0]["atif"] == rel
+
+
+async def test_long_220_char_session_id_writes_atif_and_run_json_through_local_store(
+    world: World,
+) -> None:
+    """A 220-character session id (225-byte ATIF basename) writes cleanly through the
+    local store without tripping NAME_MAX on a temp file."""
+    sid = "s" * 220
+    await world.session(sid, [_step(1, source="user")])
+
+    await world.save()
+
+    rel = f"atif/claude-code/{sid}.json"
+    traj = Trajectory.model_validate_json(await world.store.read(PREFIX + rel))
+    assert traj.session_id == sid
+    summary = await world.summary()
+    assert [one["id"] for seat in summary["seats"] for one in seat["sessions"]] == [sid]
+    atif_dir = world.core.data_dir / "workflow-traces" / f"{PREFIX}atif/claude-code"
+    assert [p.name for p in atif_dir.iterdir()] == [f"{sid}.json"]
