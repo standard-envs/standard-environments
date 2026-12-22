@@ -352,11 +352,16 @@ def _group_inputs_readable(
 
 
 def group_trial_data_readable_to(
-    principal: Principal, group: Any = RunGroup
+    principal: Principal, group: Any = RunGroup, *, probe_each_trial: bool = False
 ) -> sa.ColumnElement[bool]:
-    """Whether *principal* can open each trial behind this group's stored values."""
+    """Whether *principal* can open each trial behind this group's stored values;
+    *probe_each_trial* reads each by key instead of most of `trials` (STA-1297)."""
     return _group_inputs_readable(
-        principal, group, trial_visible_to(principal), _job_visible(principal)
+        principal,
+        group,
+        trial_visible_to(principal),
+        _job_visible(principal),
+        probe_each_trial=probe_each_trial,
     )
 
 
