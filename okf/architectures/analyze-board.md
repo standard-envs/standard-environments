@@ -1944,8 +1944,11 @@ the group. A named one admits that partition's built row. With no built match, e
 row of the group is a candidate, even on a named miss, and the selection is pending. One
 candidate is selected without a default lookup (STA-863, 2026-12-15). Several candidates
 read each one's board-wide part. The first by partition ID with a truthy `group.default` is
-selected, else the first by partition ID. A viewer who fails `viewer_reads_all` over the
-selected board's and the judge's trials and runs gets a 404. A pending or unbuilt selection
+selected, else the first by partition ID. A viewer who passes `viewer_reads_all` over the
+selected board's and the judge's trials and runs together gets both. Since STA-1296 (2026-12-22)
+one who fails it is checked over the board alone: passing gives the board with no judge
+(`judge_board_id` and `judge` null), failing gives a 404. Before, a judge covering one hidden
+run refused every group's board. A pending or unbuilt selection
 reads as `building` on status, and the board and new-trials reads answer it with a 404.
 The two flags cover the board's and the judge's trials and every current member's task the
 group compares, trial or not, as the leaderboard's flags cover its member tasks.
@@ -1954,8 +1957,9 @@ group compares, trial or not, as the leaderboard's flags cover its member tasks.
 the same shape, with the public groups' pairing. `group_id` is required. A public group is
 served to any signed-in viewer and a custom group to its creator only; an unknown dataset,
 a group the viewer cannot read ("no such leaderboard group") and a group with no board
-stored yet are each a 404. A viewer who cannot read every trial the board or its pairing
-covers is refused (`authorize_trial_set`). A public board stores no run, and a custom
+stored yet are each a 404. A viewer who cannot read every trial the board covers is refused
+(`authorize_trial_set`); one who reads those but not every trial the pairing covers gets the
+board with no judge (`_checked_dataset`, STA-1296). A public board stores no run, and a custom
 board's runs are its creator's, its one reader, so the run rule (`visible_run_scope`) does
 not apply. `scores_updating` and `scores_stale` cover every task the group compares, as a
 custom group's flags do.
@@ -2925,8 +2929,10 @@ script.
 [ADR-0061](../adrs/adr-0061-public-analyze-boards.md) adds a worker-written
 answer for a published custom benchmark. `public_answers` runs the same setup or
 group check as the status API, then excludes covered tasks requiring aliases.
-A Standard partition and its judge must both pass for a contributor with no
-personal rights. A Model setup has no judge. The worker stores their ids,
+A Standard partition must pass for a contributor with no personal rights. Its judge is
+granted with it when the two pass together, and left out (null judge ids) when only the
+partition passes (STA-1296). `_versions` therefore lists each group board as current both with
+its stored judge and without one. A Model setup has no judge. The worker stores their ids,
 calculation times, the default selection and the ten status fields together.
 Only assessments the stand-in may read enter the counts.
 
@@ -3150,9 +3156,8 @@ viewer may read; a custom group's counted runs must be visible too, as the board
 `first_ranked_group` (`stored_leaderboard.py`) states the rule once; it asks whether the viewer may
 read the first such group alone, and only if not, all the others in one check. Null means no group qualified
 or none was sought, and never which, so a refused group answers as an empty one does; the page then
-opens the first group. The board read's own check also covers the owner's judge pairing, one row
-added to every group's check. This answer leaves it out: a pairing the viewer may not read refuses every
-group's board alike, and null for that reason would tell them a hidden group has results. In the page,
+opens the first group. This answer does not check the owner's judge pairing: the board read leaves
+out a pairing the viewer may not read and still opens the board (STA-1296). In the page,
 `openOnResults` opens the group the visit's first answer names, or the first one when it names none, and keeps that group's
 id until the group leaves the list; then the list decides again. A ranked first group that Metrics drew
 before the list answered is that group already. So the reader stays when another
@@ -3638,7 +3643,10 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
 - **A viewer who cannot read every covered trial, or whose leaderboard hides a covered
   run, is refused the board (404).** These are the existing trial-set rule
   (`authorize_trial_set`) and the leaderboard's run rule (`visible_run_scope`: no other
-  user's owner-only run), applied to the board's and the judge pairing's ids together.
+  user's owner-only run), applied to the board's ids. The judge pairing is served only to a
+  viewer who passes them over its ids as well, on custom benchmarks and public datasets alike
+  (STA-1296). Otherwise Two graders side by side, Agreement and Case by case are absent, as they are when no
+  case has two graders (`_store_judge` then stores no row), and nothing says that one was left out.
   The run rule matters for a run with one private job, whose other jobs' trials stay
   readable.
 - **pass@k is left out where nothing reran.** It needs a run group that reran every task; on a

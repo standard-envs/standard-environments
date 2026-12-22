@@ -279,15 +279,21 @@ async def public_answers(
 
 
 def _versions(board_ids: Collection[UUID]) -> sa.CompoundSelect[Any]:
-    """The two document versions that would be served for each current main board."""
+    """The document versions that may be served for each current main board: a group's
+    with its judge, and each board's alone, as a judge not every reader may read is."""
     group, judge, model = AnalyzeGroupStats, AnalyzeJudgeStats, AnalyzeModelStats
     named = sa.any_(uuid_array(board_ids))
     return sa.union_all(
         sa.select(group.board_id, group.computed_at, judge.board_id, judge.computed_at)
-        .outerjoin(judge, judge.benchmark_id == group.benchmark_id)
+        .join(judge, judge.benchmark_id == group.benchmark_id)
         .where(group.board_id == named),
-        sa.select(model.board_id, model.computed_at, sa.null(), sa.null()).where(
-            model.board_id == named
+        # A judge stored since the answer was read moves the ask's generation, so an
+        # answer without one needs no other check that it is still current.
+        *(
+            sa.select(main.board_id, main.computed_at, sa.null(), sa.null()).where(
+                main.board_id == named
+            )
+            for main in (group, model)
         ),
     )
 

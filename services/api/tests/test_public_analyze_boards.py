@@ -217,6 +217,7 @@ async def test_model_board_grants_only_the_readable_public_setup(
     [
         "paired",
         "unreadable judge",
+        "unreadable group",
         "hidden group",
         "orphan",
         "removed group",
@@ -229,10 +230,11 @@ async def test_model_board_grants_only_the_readable_public_setup(
         "unbuilt no mark",
     ],
 )
-async def test_shared_standard_requires_the_whole_pair(
+async def test_shared_standard_grants_only_what_every_reader_may_read(
     case: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Neither half may open directly when the other half fails the public proof."""
+    """A judge no reader may read is left out of the grant; a hidden task in either half
+    or an unreadable group leaves no grant."""
     now = datetime.now(UTC)
     benchmark = CustomBenchmark(
         benchmark_id=uuid4(),
@@ -297,13 +299,16 @@ async def test_shared_standard_requires_the_whole_pair(
         return {}, {}
 
     async def readable(_session, _principal, _benchmark, trials, runs):
-        """A judge-only private run refuses the entire pairing."""
+        """A private run refuses each set it is in: the judge's, or the group's."""
         expected_main = (
             other if case in {"unbuilt partition", "empty partition fallback"} else main
         )
-        assert set(trials) == {*expected_main.trial_ids, *judge.trial_ids}
-        assert set(runs) == {*expected_main.run_group_ids, *judge.run_group_ids}
-        return case != "unreadable judge"
+        alone = (set(expected_main.trial_ids), set(expected_main.run_group_ids))
+        pair = (alone[0] | {*judge.trial_ids}, alone[1] | {*judge.run_group_ids})
+        assert (set(trials), set(runs)) in (alone, pair)
+        if case == "unreadable judge":
+            return (set(trials), set(runs)) == alone
+        return case != "unreadable group"
 
     session = AsyncMock(spec=AsyncSession)
     session.execute.side_effect = execute
@@ -346,7 +351,13 @@ async def test_shared_standard_requires_the_whole_pair(
         assert not answers and not outcomes
         grades.assert_not_awaited()
         return
-    if case not in {"paired", "held reason changed", "history group", "history judge"}:
+    if case not in {
+        "paired",
+        "unreadable judge",
+        "held reason changed",
+        "history group",
+        "history judge",
+    }:
         assert not answers and len(outcomes) == 1
         outcome = outcomes[0]
         assert (
@@ -379,11 +390,11 @@ async def test_shared_standard_requires_the_whole_pair(
         answer.partition_id,
         answer.is_default,
     ) == (SIGNED_IN_KEY, main.board_id, main.group_id, "", True)
-    assert (
-        answer.judge_board_id == judge.board_id
-        and answer.judge_computed_at == judge.computed_at
+    named = None if case == "unreadable judge" else judge
+    assert (answer.judge_board_id, answer.judge_computed_at) == (
+        (named.board_id, named.computed_at) if named else (None, None)
     )
-    assert answer.status["judge_board_id"] == str(judge.board_id)
+    assert answer.status["judge_board_id"] == (str(named.board_id) if named else None)
     assert answer.status["run_in_progress"] is (case != "held reason changed")
     grades.assert_awaited_once()
 
@@ -392,6 +403,7 @@ async def test_shared_standard_requires_the_whole_pair(
     "case",
     [
         "publish",
+        "judge left out",
         "late",
         "already served",
         "replaced judge",
@@ -416,9 +428,9 @@ async def test_drain_never_publishes_over_a_new_generation(
     group_id = uuid4()
     answer = PublicAnalyzeBoard(
         board_id=main,
-        judge_board_id=judge,
+        judge_board_id=None if case == "judge left out" else judge,
         computed_at=now,
-        judge_computed_at=now,
+        judge_computed_at=None if case == "judge left out" else now,
         benchmark_id=source,
         group_id=group_id,
         partition_id="v1",
@@ -474,7 +486,18 @@ async def test_drain_never_publishes_over_a_new_generation(
                     if case == "already served"
                     else [(main, 8 if case == "late" else 7)]
                 )
-            return [(main, now, new if case == "replaced judge" else judge, now)]
+            stored = new if case == "replaced judge" else judge
+            return _current(
+                [main],
+                [
+                    AnalyzeGroupStats(
+                        board_id=main, benchmark_id=source, computed_at=now
+                    ),
+                    AnalyzeJudgeStats(
+                        board_id=stored, benchmark_id=source, computed_at=now
+                    ),
+                ],
+            )
         assert events[-1] == "locked"
         writes.append(
             (
@@ -583,6 +606,34 @@ async def test_drain_never_publishes_over_a_new_generation(
                 op == "insert" and table == "public_analyze_states" for op, table in ops
             )
             assert ops[-1] == ("delete", "public_analyze_asks")
+
+
+def _current(board_ids: Any, rows: list[Any]) -> set[tuple[Any, ...]]:
+    """The document versions `_versions` lists over the stored *rows*."""
+    return set(selected_rows(board_keys._versions(board_ids), rows))
+
+
+def test_a_current_answer_may_leave_out_the_stored_judge() -> None:
+    """A stored judge is current beside its group, and so is the group without it; a
+    group with no judge and a setup are only ever listed alone."""
+    built, paired = datetime(2026, 12, 22, 9), datetime(2026, 12, 22, 10)
+    judged, plain = uuid4(), uuid4()
+    judge = AnalyzeJudgeStats(board_id=uuid4(), benchmark_id=judged, computed_at=paired)
+    groups = [
+        AnalyzeGroupStats(
+            board_id=uuid4(), group_id=uuid4(), benchmark_id=b, computed_at=built
+        )
+        for b in (judged, plain)
+    ]
+    setup = AnalyzeModelStats(
+        board_id=uuid4(), settings_id=uuid4(), benchmark_id=judged, computed_at=built
+    )
+    ids = [row.board_id for row in (*groups, setup)]
+
+    assert _current(ids, [judge, *groups, setup]) == {
+        (groups[0].board_id, built, judge.board_id, paired),
+        *((board_id, built, None, None) for board_id in ids),
+    }
 
 
 def test_public_capture_follows_board_access_and_status_inputs() -> None:
