@@ -90,10 +90,7 @@ def _flush(lead: Session, target: Destination, batches: list[list[str]]) -> None
         for active, data in group:
             name = active.row["session"]
             if target.cli.prepare_read is not None:
-                prepared = target.cli.prepare_read(lead, active, target, data)
-                if prepared is None:
-                    continue
-                data = prepared
+                data = target.cli.prepare_read(lead, active, target, data)
             boundary = stopped.get(name)
             finished = False
             with active.record_refusal():

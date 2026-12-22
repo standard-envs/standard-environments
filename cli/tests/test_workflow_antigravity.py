@@ -271,6 +271,31 @@ def agy(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> FixtureSession:
     return FixtureSession(tmp_path, monkeypatch)
 
 
+def test_repaired_history_releases_a_running_session_after_idle(
+    agy: FixtureSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A repaired history resets the old switch count and later idle releases it."""
+    agy.switches(10.0, 20.0, 30.0, 40.0)
+    agy.write("USER_INPUT", "before repair", 45)
+    agy.hook("Stop", fullyIdle=True)
+    assert agy.messages() == ["before repair"]
+    state.marker(agy.project).write_text("damaged")
+    monkeypatch.setattr(time, "time", lambda: 100.0)
+    with state.tracing_switch(agy.project, off=True):
+        pass
+    monkeypatch.setattr(time, "time", lambda: 99.0)
+    with state.tracing_switch(agy.project, off=False):
+        pass
+    assert len(state.off_periods(agy.project).boundaries) == 2
+    agy.write("USER_INPUT", "held after repair", 110)
+    agy.hook("PostInvocation")
+    assert agy.messages() == ["before repair"]
+    agy.hook("Stop", fullyIdle=True)
+    agy.write("USER_INPUT", "after idle", 120)
+    agy.hook("PostInvocation")
+    assert agy.messages() == ["before repair", "after idle"]
+
+
 def test_no_running_call_sends_first_prompt_after_reconnect(
     agy: FixtureSession,
 ) -> None:

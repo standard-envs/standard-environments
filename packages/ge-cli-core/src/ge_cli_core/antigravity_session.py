@@ -15,8 +15,8 @@ from ge_cli_core.claude_code_projection import SessionPiece, TracingPeriods
 class AntigravityPiece(SessionPiece):
     """A projected piece and the privacy state at its acknowledged boundary."""
 
-    privacy: dict[str, Any]
-    idle_stops: list[dict[str, int]]
+    saved: dict[str, Any]
+    held: bool
 
 
 def advance_privacy(state: dict[str, Any], event: str, position: int) -> bool:
@@ -96,6 +96,8 @@ def project_antigravity_session(
             instant = None
             event = {}
         if current is None:
+            if not periods.boundaries:
+                continue
             current = len(periods.boundaries)
             switches_to(current, position)
             state["held"] = True
@@ -168,5 +170,13 @@ def project_antigravity_session(
     stops_to(position, len(periods.boundaries))
     switches_to(len(periods.boundaries), position)
     return AntigravityPiece(
-        steps, consumed, next_step_id, tokens, model, None, interval, state, stops
+        steps,
+        consumed,
+        next_step_id,
+        tokens,
+        model,
+        None,
+        interval,
+        {"privacy": state, "idle_stops": stops},
+        state["held"],
     )

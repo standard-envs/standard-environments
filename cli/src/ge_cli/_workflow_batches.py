@@ -180,7 +180,11 @@ class Session:
             if row.get("pending"):
                 data = self._discard_pending(target, data)
             self.save(
-                reset=reset, interval=1, pending=None, base_step=row["last_step_id"]
+                reset=reset,
+                interval=1,
+                pending=None,
+                base_step=row["last_step_id"],
+                saved={},
             )
         while True:
             pending = row.get("pending")
@@ -192,7 +196,7 @@ class Session:
                 probe = target.cli.project_stateful(
                     self, data, {"periods": target.periods}
                 )
-                if getattr(probe, "privacy", {}).get("held"):
+                if getattr(probe, "held", False):
                     return
             periods = target.periods
             if pending:
@@ -347,12 +351,8 @@ class Session:
 
     def _advance(self, piece: SessionPiece) -> None:
         """Advance the byte cursor only when every step in its piece was accepted."""
-        privacy = getattr(piece, "privacy", None)
-        extra = (
-            {"antigravity_privacy": privacy, "antigravity_idle_stops": piece.idle_stops}
-            if privacy is not None
-            else {}
-        )
+        saved = getattr(piece, "saved", None)
+        extra = {"saved": saved} if saved is not None else {}
         self.save(
             offset=self.row["offset"] + piece.consumed,
             interval=piece.interval,

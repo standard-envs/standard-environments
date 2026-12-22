@@ -87,9 +87,7 @@ class WorkflowCli:
     add_hooks: Callable[[], tuple[Path, str]] | None = None
     approval: str = ""
     note_wake: Callable[[Session, dict[str, Any]], None] | None = None
-    prepare_read: (
-        Callable[[Session, Session, Destination, bytes], bytes | None] | None
-    ) = None
+    prepare_read: Callable[[Session, Session, Destination, bytes], bytes] | None = None
     record_off_hook: Callable[[Session, AcceptedHook], None] | None = None
     project_stateful: (
         Callable[[Session, bytes, dict[str, Any]], SessionPiece] | None
@@ -557,11 +555,10 @@ def _antigravity_prepare_read(
     pending = lead.row.get("antigravity_idle", {})
     markers = pending.get(session.row["session"], [])
     if markers:
-        saved = session.row.get("antigravity_idle_stops", [])
-        session.save(
-            antigravity_idle_stops=saved
-            + [stop for stop in markers if stop not in saved]
-        )
+        saved = session.row.get("saved", {}).copy()
+        stops = saved.get("idle_stops", [])
+        saved["idle_stops"] = stops + [stop for stop in markers if stop not in stops]
+        session.save(saved=saved)
         pending.pop(session.row["session"])
         lead.save(antigravity_idle=pending)
     return data
@@ -571,10 +568,11 @@ def _antigravity_project(
     session: Session, data: bytes, options: dict[str, Any]
 ) -> SessionPiece:
     """Project using the last acknowledged privacy state and idle boundaries."""
+    saved = session.row.get("saved", {})
     return project_antigravity_session(
         data,
-        privacy=session.row.get("antigravity_privacy"),
-        idle_stops=session.row.get("antigravity_idle_stops"),
+        privacy=saved.get("privacy"),
+        idle_stops=saved.get("idle_stops"),
         start_offset=session.row["offset"],
         **options,
     )

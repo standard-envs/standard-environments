@@ -89,6 +89,23 @@ def test_partial_record_waits_for_its_rest_without_repeating_previous_step() -> 
     assert rest.total_tokens is None
 
 
+@pytest.mark.parametrize("bad", [b"{broken\n", b'{"type":"CHECKPOINT"}\n'])
+def test_bad_record_does_not_hold_a_never_switched_session(bad: bytes) -> None:
+    """A bad line cannot make later work private when tracing never switched."""
+    data = record("USER_INPUT", "question") + bad + record("PLANNER_RESPONSE", "answer")
+    piece = project_antigravity_session(data)
+    assert [step["message"] for step in piece.steps] == ["question", "answer"]
+
+
+def test_undated_record_holds_when_history_has_a_switch() -> None:
+    """A missing time remains private when a switch may overlap the record."""
+    data = b'{"type":"CHECKPOINT"}\n' + record(
+        "PLANNER_RESPONSE", "answer", created_at="1970-01-01T00:03:30Z"
+    )
+    piece = project_antigravity_session(data, periods=TracingPeriods((100.0, 200.0)))
+    assert piece.steps == []
+
+
 def expected_sequence(sequence: tuple[str, ...]) -> list[str] | None:
     """Independently apply the stated on/off, idle and command rules."""
     on, opened, held, command = True, False, False, False
@@ -176,7 +193,7 @@ def replay_sequence(
                 start_offset=absolute,
             )
             output.extend(step["message"] for step in piece.steps)
-            privacy, stops = piece.privacy, piece.idle_stops
+            privacy, stops = piece.saved["privacy"], piece.saved["idle_stops"]
             absolute += piece.consumed
             pending = pending[piece.consumed :]
             next_step = piece.next_step_id

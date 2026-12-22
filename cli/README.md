@@ -292,9 +292,8 @@ have a saved key for, the project sends sessions there unless you run
 
 `se workflow off` stops tracing for this project for your user. Work done
 while it is off is never sent.
-Connect again to resume. The uploader excludes work recorded while tracing is off.
-Antigravity keeps steps already sent and drops steps while a crossing turn is
-held. If an uploaded lead session ends while tracing
+Connect again to resume. Claude Code and Codex skip a turn that spans either
+switch, including its tool results. If an uploaded lead session ends while tracing
 is off, its next hook after reconnect sends the end unless the session resumes.
 Without another hook, end the run on the run page. A wholly private session
 sends nothing.
@@ -384,7 +383,8 @@ Antigravity folder. Tool results with no recorded call link appear separately, a
 subagents show under the session you started. `/clear` starts a new run; resume
 continues the existing session. A Stop does not end the run: use
 `se workflow done` or **End run** on the page. If work spans a tracing switch,
-sending waits until Antigravity reports that session idle; an idle stop while
+sending waits until Antigravity reports that session idle; steps already sent stay,
+and an idle stop while
 tracing is off also counts. Antigravity records without fractional timestamps
 in the same second as `connect` or `off` are not sent.
 

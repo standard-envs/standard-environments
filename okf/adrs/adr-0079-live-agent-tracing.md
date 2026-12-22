@@ -122,6 +122,9 @@ and trace-to-skill without slowing the single-process API.
    its own named hooks and transcript reader; Grok and Pi are separate work.
    The client keeps per-project off periods in private user state. It excludes
    lead and subagent messages written while off, including their tool results.
+   Claude Code and Codex skip a turn that crosses either switch, including its
+   tool results.
+
    Antigravity retains steps sent before a switch and drops steps while held.
    It records the acknowledged byte offset and interval together so reconnecting
    and retrying preserve those exclusions.
