@@ -348,6 +348,21 @@ stored definition becomes runnable.
 
 ## Stage 5: Temporal `DatasetPublishWorkflow`
 
+For a slow or failed run, start with the [operator checklist](../runbooks/main-vm.md#follow-a-dataset-publication).
+The workflow uses three identities. Keep them separate when investigating retries.
+
+| Identifier | What it tracks | What changes on recovery |
+| --- | --- | --- |
+| `definition_id` | One catalog definition with at most one unfinished run | A change to the definition can invalidate a pending retry. |
+| `run_id` | One workflow attempt, including its activity retries | A scheduled or manual resume creates one successor with `resume_of` pointing to its parent. |
+| `publication_dataset_id` | The version to select on the platform | Replay must return the same ID. It becomes available at commit, before workflow completion. |
+
+The manifest digest identifies the content within a storage namespace.
+The worker can recover a lost receipt by checking the live object generation.
+It can reuse a proof for the same generation and size. A new generation needs
+a fresh content check. A small change can therefore take substantial time to
+validate even when very little needs uploading.
+
 `POST /dataset-pipelines/{definition_id}/runs` (or `ge-ingest dataset-pipeline-start <definition_id>`) inserts a `dataset_pipeline_runs` row (`status = queued`, `stage = queued`, `workflow_id = dataset-publish-<run_id>`), or takes the definition's unstarted identical run (One unfinished run per definition), and starts the workflow with the definition **pinned** in the request. Activities live in `dataset_activities.py`; the workflow body is deterministic and runs each activity with a 24-hour timeout and a five-attempt exponential retry policy. Every activity re-reads the definition and refuses with `catalog_definition_drift` if the registered row is no longer active or no longer equals the pinned copy.
 
 | Stage | Activity | What it does | Distinct failure codes |
@@ -388,8 +403,8 @@ with jitter. After four passes, look for `dataset_upload_deferred` and the
 per-object `error_class` and `retry_at`. [ADR-0078](../adrs/adr-0078-dataset-recovery.md)
 describes the separate retry timer. Inspect counts and due time with
 `ge-ingest dataset-pipeline-status RUN_ID`. Use
-`ge-ingest dataset-pipeline-resume RUN_ID` or POST
-`/dataset-pipelines/runs/{run_id}/resume` as the original operator to
+`ge-ingest dataset-pipeline-resume RUN_ID --as-user REQUESTER_ID` or POST
+`/dataset-pipelines/runs/{run_id}/resume` as the original operator with administrator and owner access to
 resume early. Cancel the scheduled retry from Dataset imports. A new
 attempt retains the first envelope and skips completed preparation. A bad receipt refuses publication. Standalone
 imports and replay keep the existing tree upload and cancellation behavior.
