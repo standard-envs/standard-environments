@@ -56107,7 +56107,7 @@
     },
     "/refinement/workflows/{workflow_id}/events": {
       "get": {
-        "description": "A page of the service's events, as many as it chooses when *limit* is absent.",
+        "description": "A page of the service's events: those older than the event *before*, as many as\nthe service chooses when *limit* is absent.",
         "operationId": "listRefinementEvents",
         "parameters": [
           {
@@ -56127,6 +56127,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "format": "uuid",
                   "type": "string"
                 },
                 {
@@ -56143,6 +56144,7 @@
             "schema": {
               "anyOf": [
                 {
+                  "maximum": 9223372036854775807,
                   "minimum": 1,
                   "type": "integer"
                 },

@@ -80,11 +80,13 @@ async def list_refinement_events(
     workflow: OneWorkflow,
     principal: CurrentUser,
     refinement: Refinement,
-    before: Annotated[str | None, Query()] = None,
-    limit: Annotated[int | None, Query(ge=1)] = None,
+    before: UUID | None = None,
+    limit: Annotated[int | None, Query(ge=1, le=2**63 - 1)] = None,
 ) -> dict[str, Any]:
-    """A page of the service's events, as many as it chooses when *limit* is absent."""
-    asked = {"before": before, "limit": limit}
+    """A page of the service's events: those older than the event *before*, as many as
+    the service chooses when *limit* is absent."""
+    # `limit` is any count Postgres takes, not a limit of ours.
+    asked = {"before": str(before) if before else None, "limit": limit}
     return await refinement.read(
         principal.user_id,
         workflow,

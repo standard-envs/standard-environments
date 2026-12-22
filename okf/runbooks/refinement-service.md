@@ -59,16 +59,20 @@ The address goes in last, because it is what turns the pages on.
 3. The line it prints is the public key. Give it to the service, which must be running
    with it before the app signs with the other half.
 4. Add the private key to the app's secret (bash; `P=general-envs-poc-20260824`). It
-   prints the names that changed, never a value.
+   prints the names that changed, never a value. If the current settings can't be read, or
+   are empty, it stores nothing and keeps `key`, so the step can be run again.
 
    ```bash
    name=GE_API_REFINEMENT_CLAIM_PRIVATE_KEY
-   old="$(gcloud secrets versions access latest --secret=ge-main-control-plane-env --project=$P)"
-   new="$(printf '%s\n' "$old" | grep -v "^$name="
-          printf '%s=%s\n' "$name" "$(printf '%s\n' "$key" | awk '{printf "%s\\n", $0}')")"
-   diff <(printf '%s\n' "$old" | cut -d= -f1 | sort) <(printf '%s\n' "$new" | cut -d= -f1 | sort)
-   printf '%s\n' "$new" | gcloud secrets versions add ge-main-control-plane-env --project=$P --data-file=-
-   unset key old new
+   if old="$(gcloud secrets versions access latest --secret=ge-main-control-plane-env --project=$P)" && [ -n "$old" ]; then
+     new="$(printf '%s\n' "$old" | grep -v "^$name="
+            printf '%s=%s\n' "$name" "$(printf '%s\n' "$key" | awk '{printf "%s\\n", $0}')")"
+     diff <(printf '%s\n' "$old" | cut -d= -f1 | sort) <(printf '%s\n' "$new" | cut -d= -f1 | sort)
+     printf '%s\n' "$new" | gcloud secrets versions add ge-main-control-plane-env --project=$P --data-file=- &&
+       unset key old new
+   else
+     echo "The current settings could not be read, or are empty. Nothing was stored."
+   fi
    ```
 
 5. Add the audience and the address the same way, then

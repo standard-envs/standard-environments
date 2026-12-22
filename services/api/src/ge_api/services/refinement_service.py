@@ -9,6 +9,7 @@ from typing import Any
 
 import httpx
 from fastapi import HTTPException, status
+from pydantic_core import from_json
 
 from ge_api.services import refinement_claim
 from ge_api.services.refinement_claim import OwnedWorkflows
@@ -18,6 +19,7 @@ from ge_cloud_run_identity import CloudRunIdentityTokenProvider
 logger = logging.getLogger(__name__)
 
 UNAVAILABLE = "Refinement is unavailable. Try again later."
+NO_SUCH_PAGE = "This page of events can't be opened. Go back to the newest events."
 #: For Google's token, then for the call, as `LiteLlmProxyClient` gives each of its two
 #: to the app's other private service.
 STEP_SECONDS = 10.0
@@ -56,8 +58,9 @@ class RefinementService:
         path: str,
         params: dict[str, str | int] | None = None,
     ) -> dict[str, Any]:
-        """The records at *path* that *viewer_id* may see of *workflows*, or 503; why
-        goes to the log, without the address, the claim or the service's own text."""
+        """The records at *path* that *viewer_id* may see of *workflows*, 422 when the
+        service refuses the page *params* ask for, or 503; why goes to the log, without
+        the address, the claim or the service's own text."""
         try:
             headers = await self._headers(viewer_id, workflows)
             return await self._get(path, params, headers)
@@ -117,11 +120,19 @@ class RefinementService:
                 )
         except (httpx.HTTPError, httpx.InvalidURL, TimeoutError) as exc:
             raise _NoAnswer(f"the call: {type(exc).__name__}") from None
+        # Only for a page someone asked for: with no *params*, a 400 is the app's fault.
+        if params and reply.status_code in (
+            httpx.codes.BAD_REQUEST,
+            httpx.codes.UNPROCESSABLE_ENTITY,
+        ):
+            raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, NO_SUCH_PAGE)
         if reply.status_code != httpx.codes.OK:
             said = [code for code in _CLAIM_CODES if code in reply.text]
             raise _NoAnswer(" ".join([f"status {reply.status_code}", *said]))
         try:
-            records = reply.json()
+            # Pydantic writes the answer out again, so its own reader decides: it
+            # refuses half a character pair and nesting too deep to write.
+            records = from_json(reply.content)
         except ValueError:
             records = None
         if not isinstance(records, dict):
