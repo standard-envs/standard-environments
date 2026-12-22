@@ -193,6 +193,13 @@ it("draws the gap matrix in cells wide enough to read, scrolling in its card, wi
   expect(narrowed(card("s-gap", view(3)), 440).w).toBeUndefined();
 });
 
+it.each(["t-split", "b-mix", "r-outcomes"])("%s draws a phone's rows the same height with or without the desktop chart's width rules", (id) => {
+  const desktop = card(id, view()), bare = { ...desktop, opt: { ...desktop.opt, media: undefined } };
+  // The rules are what this checks, so the desktop chart must carry some.
+  expect((desktop.opt as { media?: unknown[] }).media!.length).toBeGreaterThan(0);
+  for (const width of [PHONE, 200]) expect(drawn(narrowed(desktop, width), width).plot.height).toBe(drawn(narrowed(bare, width), width).plot.height);
+});
+
 it("returns the very chart it was given on a desktop card, before the card is measured and after a phone turns back", () => {
   for (const [, id, lineup] of [...ROWS, ["Gap", "s-gap", 16]] as [string, string, number][]) {
     const built = card(id, view(lineup));

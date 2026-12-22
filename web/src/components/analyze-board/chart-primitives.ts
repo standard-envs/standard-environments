@@ -167,6 +167,8 @@ function narrowRows(built: Built, width: number, [names, right]: Axis[], x: Axis
   // A names axis with no hover formatter shows the drawn label, markup and all, so it is given the name alone.
   const hover = names.tooltip && !names.tooltip.formatter ? { tooltip: { ...names.tooltip, formatter: (p: { value: string }) => esc(p.value) } } : {};
   return { ...built, h: top + bottom + 18 + (zoom ? Math.min(labels.length, zoom.endValue - zoom.startValue + 1) : labels.length) * row, opt: { ...built.opt,
+    // This layout owns the top margin, which a builder's width rules would reset.
+    media: undefined,
     grid: { ...grid, left: 8, right: zoom ? 28 : unique ? 12 : grid.right, top, bottom },
     xAxis: x.name ? { ...x, name: title.join("\n") } : x,
     // Names sit inside the plot's left edge, not on the zero line a gap chart crosses.

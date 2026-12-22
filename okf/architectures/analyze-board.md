@@ -3085,7 +3085,8 @@ tool calls) still sorts largest first, and its subtitle says the
 order is by size alone. The Trial outcomes stack has a Scored, refusal segment beside Scored, no answer, a Failed (grading)
 segment between Failed (agent) and Failed (system), and an Unscored
 segment for an attempt the projector classes `unscored`. A stacked card starts its bars under every row its
-legend wraps to (`belowLegend`), so a phone's legend never covers the first run group. A pair of graders too small for either agreement level
+legend wraps to (`belowLegend`; under 480 px the phone layout below does), so a phone's legend never covers the first
+run group. A pair of graders too small for either agreement level
 (fewer than three run groups and five cases) gets a row naming its counts, and a pair with
 only one level gets a row naming what the other needs. No card draws a line series but the
 frontiers' dashed step and the grader cases' y = x diagonal (`judgeCases`); Head to head also keeps its zero
@@ -3136,7 +3137,8 @@ Since 2026-12-22 (STA-1278) a chart measured under 480 px wide is laid out for a
 not name, the builder's option is drawn unchanged (at a 1440 px window a half card's chart is 662 px).
 A row chart (an inverse category y axis, one value x axis, and bar, scatter or custom series) stands each name above
 its row with the row's figures under it, taken from the right-hand value column or else from the bars' end labels,
-which are then hidden, so the plot spans the card. A figure wider than the card less 24 px breaks at its double
+which are then hidden, so the plot spans the card. It sets the top margin from its own count of legend rows and drops
+a stacked chart's `belowLegend` width rules, which would reset it. A figure wider than the card less 24 px breaks at its double
 spaces and a longer axis title at its spaces; a name wider than that is cut and shows whole on hover. Where two rows share a name no figure moves: end
 labels stay at their bars, and a chart with a right-hand column is drawn unchanged. The gap matrix makes each cell as
 wide as its longest line plus 12 px, wraps its names in a 100 px column, and scrolls sideways in its card when wider
