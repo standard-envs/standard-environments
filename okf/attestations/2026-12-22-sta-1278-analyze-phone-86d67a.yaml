@@ -1,0 +1,14 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1278-analyze-phone"
+  at: "2026-12-22T05:32:53.819640Z"
+  kind: reread
+  status: pass
+  method: "Reread only the STA-1278 sentence against the analyze-metrics-narrow paragraph of analyze.json, printed in the same command. The rest of the note was not reread."
+  details: "Names the guide paragraph that says how a narrow chart is laid out."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1278-analyze-phone"
+  at: "2026-12-22T05:33:01.552548Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for analyze-board, Analyze board, chart, phone, narrow, (i) and 180 px; the hits are printed by the same command (its analyze-board.md source, a section citation and a sentence about leaderboard rows). Not read: the rest of the note; its rules were not re-verified."
+  details: "Nothing in the note changed. It was named because analyze-board.md changed (how a chart is laid out under 480 px), which the note does not describe."

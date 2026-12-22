@@ -119,6 +119,36 @@ it("holds a hover card named before a lazy chart starts and shows it once the ch
   }
 });
 
+it("lays a chart out for its own width, and draws it as given again once the card is wide", () => {
+  let width = 324;
+  const observers: (() => void)[] = [];
+  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(() => width);
+  vi.stubGlobal("ResizeObserver", class {
+    /** Keep the callback so the test decides when the card changes width. */
+    constructor(fn: () => void) { observers.push(fn); }
+    /** Watch nothing; the test calls the callback itself. */
+    observe() {}
+    /** Stop watching. */
+    disconnect() {}
+  });
+  try {
+    const built = { h: 100, opt: { textStyle: { fontFamily: "sans-serif" }, grid: { top: 10, bottom: 10, right: 100 }, xAxis: { type: "value" },
+      yAxis: { type: "category", inverse: true, data: ["A"] }, series: [{ type: "bar", data: [1] }] } };
+    render(<EChart built={built} hub={new Set()} onPick={() => undefined} label="rows" configOf={() => null} labelOf={(key) => key} />);
+    /** The grid the chart was last drawn with. */
+    const grid = () => (charts[0].setOption.mock.calls.at(-1)![0] as { grid: object }).grid;
+    expect(grid()).toMatchObject({ left: 8, right: 12 });
+    expect(screen.getByRole("img", { name: "rows" }).style.height).toBe("77px");
+    width = 662;
+    act(() => observers.forEach((fn) => fn()));
+    expect(grid()).toEqual(built.opt.grid);
+    expect(screen.getByRole("img", { name: "rows" }).style.height).toBe("100px");
+  } finally {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  }
+});
+
 it("gives screen readers each chart's data, or the reason it has none, under its title", () => {
   const props = { hub: new Set() as ChartHub, onPick: () => undefined, configOf: () => null, labelOf: (key: string) => key };
   render(<><EChart {...props} label="By task" built={{ h: 100, opt: { series: [] } }} />

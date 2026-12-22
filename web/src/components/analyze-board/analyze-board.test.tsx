@@ -109,6 +109,19 @@ it("gives a card with nothing to explain no (i) button", async () => {
   expect(within(heading).queryByRole("button")).toBeNull();
 });
 
+it("spans a phone card's header with its help box, so the box never ends off the screen", async () => {
+  serve();
+  mount([row(A)]);
+  const button = (await screen.findAllByRole("button", { name: /^About / }))[0];
+  const box = document.getElementById(button.getAttribute("aria-describedby")!)!;
+  /** An element's classes, one by one. */
+  const classes = (el: Element) => el.className.split(" ");
+  // All three together place the box against the header: the (i)'s own wrapper stops being its containing block.
+  expect(classes(box)).toEqual(expect.arrayContaining(["max-sm:inset-x-0", "max-sm:top-full", "max-sm:w-auto"]));
+  expect(classes(button.parentElement!)).toContain("max-sm:static");
+  expect(classes(button.closest("h3")!.parentElement!.parentElement!)).toContain("max-sm:relative");
+});
+
 it("reads a public dataset group's stored board from the dataset's own route", async () => {
   const fetchMock = serve();
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
