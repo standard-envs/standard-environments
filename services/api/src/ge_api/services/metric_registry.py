@@ -687,7 +687,8 @@ STORED_METRICS: tuple[MetricRow, ...] = (
         "count",
         "neutral",
         _BEHAVIOUR,
-        "Tool calls in the primary trajectory.",
+        "Tool calls in the primary trajectory; a Codex script counts as one call, "
+        "whatever it calls inside.",
         _trace_count("tool_calls"),
     ),
     _row(
@@ -772,7 +773,8 @@ STORED_METRICS: tuple[MetricRow, ...] = (
         "ratio",
         "neutral",
         _BEHAVIOUR,
-        "Read plus search calls divided by edit calls.",
+        "Read plus search calls divided by edit calls, over the trials "
+        "that made an edit.",
         _read_edit_ratio,
     ),
 )
