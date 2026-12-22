@@ -10,6 +10,218 @@ const tick = () => new Promise<void>(/** Resolve after the queued open. */ (reso
 
 afterEach(/** Restore the browser's EventSource. */ () => { vi.unstubAllGlobals(); });
 
+it("delivers a queued folder change after adding a run subject", /** The second run committed before the replacement subscribed. */ async () => {
+  installFakeEventSource();
+  const live = new LiveEvents(new QueryClient(), "/live");
+  const folder = "trace_folder:00000000-0000-4000-8000-000000000001";
+  const stored: string[] = [];
+  const reads: string[][] = [];
+  live.add([folder], /** Snapshot the runs the list can see. */ () => { reads.push([...stored]); });
+  await tick();
+  const old = FakeSource.instances[0];
+  old.emit("stream", "00000000-0000-4000-8000-000000000002");
+  old.emit("ready");
+  stored.push("A");
+  old.changed([folder]);
+  live.add(["trace_run:00000000-0000-4000-8000-000000000003"], vi.fn());
+  stored.push("B");
+  await tick();
+  const replacement = FakeSource.instances[1];
+  replacement.emit("stream", "00000000-0000-4000-8000-000000000004");
+  replacement.emit("ready");
+  expect(reads).toEqual([[], ["A"]]);
+  if (!old.closed) old.changed([folder]);
+  expect(reads).toEqual([[], ["A"], ["A", "B"]]);
+  old.emit("end");
+  expect(old.closed).toBe(true);
+  live.close();
+});
+
+/** Open a stream and request a wider one, leaving both responses under the test's control. */
+async function widening() {
+  installFakeEventSource();
+  const live = new LiveEvents(new QueryClient(), "/live");
+  const shared = vi.fn();
+  const added = vi.fn();
+  live.add(["job:a"], shared);
+  await tick();
+  const first = FakeSource.instances[0];
+  first.emit("stream", "first");
+  first.emit("ready");
+  shared.mockClear();
+  live.add(["job:b"], added);
+  await tick();
+  return { live, first, second: FakeSource.instances[1], shared, added };
+}
+
+it.each(["ready", "end"])("drains a quiet swap with %s first", /** Adding ten rows needs one replacement and no list refresh. */ async (order) => {
+  installFakeEventSource();
+  const live = new LiveEvents(new QueryClient(), "/live");
+  const list = vi.fn();
+  const rows = vi.fn();
+  live.add(["trace_folder:a"], list);
+  await tick();
+  const first = FakeSource.instances[0];
+  first.emit("stream", "first");
+  first.emit("ready");
+  for (let i = 0; i < 10; i++) live.add([`trace_run:${i}`], rows);
+  await tick();
+  expect(FakeSource.instances).toHaveLength(2);
+  const second = FakeSource.instances[1];
+  expect(second.url).toContain("retire=first");
+  second.emit("stream", "second");
+  if (order === "end") first.emit("end");
+  second.emit("ready");
+  if (order === "ready") first.emit("end");
+  expect(first.closed).toBe(true);
+  expect(list).toHaveBeenCalledOnce();
+  expect(rows).toHaveBeenCalledTimes(10);
+  live.close();
+});
+
+it.each(["before", "after"])("waits for the middle stream id when its predecessor ends %s the next change", /** B alone can hold a change after A drained. */ async (order) => {
+  const { live, first, second, shared } = await widening();
+  if (order === "before") first.emit("end");
+  live.add(["job:c"], vi.fn());
+  await tick();
+  expect(FakeSource.instances).toHaveLength(2);
+  if (order === "after") first.emit("end");
+  second.emit("stream", "second");
+  await tick();
+  const third = FakeSource.instances[2];
+  expect(third.url).toContain("retire=second");
+  third.emit("stream", "third");
+  third.emit("ready");
+  expect(shared).not.toHaveBeenCalled();
+  second.changed(["job:a"]);
+  second.emit("end");
+  expect(shared).toHaveBeenCalledOnce();
+  live.close();
+});
+
+it("resumes a pending swap when its predecessor fails before sending an id", /** Recover the missing delivery on ready. */ async () => {
+  const { live, second, shared } = await widening();
+  live.add(["job:c"], vi.fn());
+  await tick();
+  expect(FakeSource.instances).toHaveLength(2);
+  second.onerror?.();
+  await tick();
+  const third = FakeSource.instances[2];
+  expect(third.url).toContain("job%3Ac");
+  third.emit("ready");
+  expect(shared).toHaveBeenCalledOnce();
+  live.close();
+});
+
+it("recovers only shared subjects if a draining source fails after ready", /** No later ready is needed for recovery. */ async () => {
+  const { live, first, second, shared, added } = await widening();
+  second.emit("stream", "second");
+  second.emit("ready");
+  added.mockClear();
+  first.onerror?.();
+  first.onerror?.();
+  expect(first.closed).toBe(true);
+  expect(shared).toHaveBeenCalledOnce();
+  expect(added).not.toHaveBeenCalled();
+  expect(live.heardRevision("job:a")).toBeGreaterThan(0);
+  expect(live.heardRevision("job:b")).toBe(0);
+  live.close();
+});
+
+it("recovers a missing end on the following swap and releases superseded drains", /** A failed marker cannot accumulate old connections. */ async () => {
+  const { live, first, second, shared, added } = await widening();
+  second.emit("stream", "second");
+  second.emit("ready");
+  second.changed(["job:b"]);
+  expect(added).toHaveBeenCalledTimes(2);
+  expect(first.closed).toBe(false);
+  live.add(["job:c"], vi.fn());
+  await tick();
+  const third = FakeSource.instances[2];
+  third.emit("stream", "third");
+  expect(first.closed).toBe(false);
+  third.emit("ready");
+  expect(first.closed).toBe(true);
+  expect(second.closed).toBe(false);
+  expect(shared).toHaveBeenCalledOnce();
+  expect(added).toHaveBeenCalledTimes(2);
+  live.add(["job:d"], vi.fn());
+  await tick();
+  const fourth = FakeSource.instances[3];
+  fourth.emit("stream", "fourth");
+  fourth.emit("ready");
+  expect(second.closed).toBe(true);
+  expect(third.closed).toBe(false);
+  expect(added).toHaveBeenCalledTimes(3);
+  fourth.emit("resync");
+  expect(third.closed).toBe(true);
+  live.close();
+  expect(fourth.closed).toBe(true);
+});
+
+it("recovers an ordinary drain ignored during token renewal", /** The token owner cannot prove an earlier stream drained. */ async () => {
+  const { live, first, second, shared } = await widening();
+  second.emit("stream", "second");
+  second.emit("ready");
+  second.emit("expiring", "1000");
+  const third = FakeSource.instances[2];
+  expect(third.url).toContain("retire=second");
+  first.changed(["job:a"]);
+  third.emit("ready");
+  expect(shared).not.toHaveBeenCalled();
+  second.emit("end");
+  expect(first.closed).toBe(true);
+  expect(shared).toHaveBeenCalledOnce();
+  live.close();
+});
+
+it("keeps the refusal backoff when a swap fails before its id", /** A refused replacement cannot immediately retry itself. */ async () => {
+  const { live, second } = await widening();
+  vi.useFakeTimers();
+  try {
+    second.readyState = FakeSource.CLOSED;
+    second.onerror?.();
+    await vi.advanceTimersByTimeAsync(1_999);
+    expect(FakeSource.instances).toHaveLength(2);
+    await vi.advanceTimersByTimeAsync(501);
+    expect(FakeSource.instances).toHaveLength(3);
+  } finally {
+    live.close();
+    vi.useRealTimers();
+  }
+});
+
+it("ignores an old frame for a subject the replacement omitted", /** An earlier admission cannot restore a refused subscription. */ async () => {
+  const { live, first, second, shared } = await widening();
+  second.emit("stream", "second");
+  second.emit("ready", JSON.stringify(["job:b"]));
+  first.changed(["job:a"]);
+  expect(shared).not.toHaveBeenCalled();
+  expect(live.heardRevision("job:a")).toBe(0);
+  second.emit("ready");
+  expect(shared).toHaveBeenCalledOnce();
+  live.close();
+});
+
+it("settles the oldest drain before starting another rapid swap", /** Keep the next change pending until the earlier overlap is covered. */ async () => {
+  const { live, first, second } = await widening();
+  second.emit("stream", "second");
+  live.add(["job:c"], vi.fn());
+  await tick();
+  const third = FakeSource.instances[2];
+  third.emit("stream", "third");
+  live.add(["job:d"], vi.fn());
+  await tick();
+  expect(FakeSource.instances).toHaveLength(3);
+  third.emit("ready");
+  await tick();
+  expect(first.closed).toBe(true);
+  expect(second.closed).toBe(false);
+  expect(FakeSource.instances[3].url).toContain("retire=third");
+  live.close();
+  expect(FakeSource.instances.every(/** No automatic reconnect after teardown. */ (source) => source.closed)).toBe(true);
+});
+
 it("drains an unchanged stream without rereading its subscriptions", /** Wait for the old stream's end before switching. */ async () => {
   installFakeEventSource();
   const live = new LiveEvents(new QueryClient(), "/live");
@@ -276,5 +488,20 @@ it("holds a replacement resync until both sides finish handover", /** A listener
   expect(read).not.toHaveBeenCalled();
   next.emit("ready");
   expect(read).toHaveBeenCalledTimes(1);
+  live.close();
+});
+
+it("holds a first read queued behind a replacement without an id", /** A late registration must also wait for its subject. */ async () => {
+  const { live, second } = await widening();
+  const release = vi.fn();
+  live.add(["job:c"], vi.fn());
+  await tick();
+  live.whenSubjectsSettle(["job:c"], release);
+  expect(release).not.toHaveBeenCalled();
+  second.emit("stream", "second");
+  await tick();
+  expect(release).not.toHaveBeenCalled();
+  FakeSource.instances[2].emit("ready");
+  expect(release).toHaveBeenCalledOnce();
   live.close();
 });

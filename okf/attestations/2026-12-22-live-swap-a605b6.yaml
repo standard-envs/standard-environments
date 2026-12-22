@@ -1,0 +1,13 @@
+- note: "okf/architectures/live-events.md"
+  by: "codex/live-swap"
+  at: "2026-12-22T11:52:53.362660Z"
+  kind: reread
+  status: pass
+  method: "Checked the Browser section on subscription changes and token handover against LiveEvents.open, stream retirement and the live router registration and end conditions. Other sections were outside this verification."
+  details: "Ordinary swaps keep listening for queued changes through end and recover shared subjects if the drain fails after ready."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/live-swap"
+  at: "2026-12-22T11:52:55.873811Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched in-app-docs.md for live-events, EventSource, ready, retire, drain, SSE and docs_drafts. Read Live subjects. The docs audiences and notification triggers are unchanged. Did not re-read the rest of the note."

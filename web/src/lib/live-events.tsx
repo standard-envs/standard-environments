@@ -39,7 +39,10 @@ function refused(error: unknown): boolean {
 export class LiveEvents {
   private readonly subscriptions = new Set<Subscription>();
   private stream: EventSource | undefined;
-  private retiring: EventSource[] = [];
+  // An ordinary drain remembers which subjects could still have a queued change.
+  private readonly retiring = new Map<EventSource, ReadonlySet<string> | undefined>();
+  private drain: EventSource | undefined;
+  private openingSwap: EventSource | undefined;
   private streamSet = "";
   // Subjects the server confirmed it hears, when each last changed, and when each query's read began.
   private readySet = new Set<string>();
@@ -123,7 +126,7 @@ export class LiveEvents {
     /** A wider subscription may still be scheduled while the current stream hears one subject. */
     const pending = (subject: string) => this.stream && requested.includes(subject)
       ? this.readyStream !== this.stream || !!this.handoverOwner && this.readySet.has(subject)
-      : this.scheduled && [...this.subscriptions].some(/** Check the next stream. */ (s) => s.subjects.has(subject));
+      : (this.scheduled || this.openingSwap) && [...this.subscriptions].some(/** Check the next stream. */ (s) => s.subjects.has(subject));
     for (const read of this.firstReads) {
       if (!this.hidden && !this.dropped && read.subjects.some(pending)) continue;
       this.firstReads.delete(read);
@@ -154,6 +157,7 @@ export class LiveEvents {
     this.waitingForStreamId = undefined;
     this.handoverOwner = undefined;
     this.streamIds.clear();
+    this.openingSwap = undefined;
     this.clearHandover();
     this.recoveryRevision = 0;
     this.hidden = false;
@@ -224,20 +228,30 @@ export class LiveEvents {
     });
   }
 
-  /** Open a stream for the current subjects. An ordinary reopen retires older streams at
-   *  ready; a token handover switches delivery only after both ready and the old end. */
+  /** Ordinary replacements deliver immediately while their predecessor drains.
+   *  A token handover switches delivery only after both ready and the old end. */
   private open(force = false): void {
     const subjects = [...new Set([...this.subscriptions].flatMap((s) => [...s.subjects]))].sort();
     const set = subjects.join("\n");
     if (!force && set === this.streamSet && this.stream) return;
+    if (!force && subjects.length && this.openingSwap) return;
+    this.openingSwap = undefined;
     this.waitingForStreamId = undefined;
     if (!force && this.handoverOwner) this.abandonHandover();
+    const previous = this.stream;
+    const older = this.retiring.size > 0;
     if (force) {
-      this.handoverOwner = this.stream;
+      this.handoverOwner = previous;
       // An older stream may hold a change committed before this owner subscribed.
-      if (this.retiring.length > 0) this.handoverResync = true;
+      if (older) this.handoverResync = true;
     }
-    if (this.stream) this.retiring.push(this.stream);
+    if (force || this.dropped) this.retire();
+    const shared = new Set(subjects.filter(/** Keep continuous coverage. */ (subject) => this.readySet.has(subject)));
+    const retiringId = previous && (force || (shared.size > 0 && !this.dropped)) ? this.streamIds.get(previous) : undefined;
+    this.drain = !force && retiringId ? previous : undefined;
+    if (previous) this.retiring.set(previous, this.drain ? shared : undefined);
+    // A narrower request can retire its predecessor before ready. A returning subject needs fresh coverage.
+    if (!force) this.readySet = shared;
     this.streamSet = set;
     clearTimeout(this.retry);
     for (const subject of this.frames.keys()) if (!subjects.includes(subject)) this.frames.delete(subject);
@@ -257,13 +271,21 @@ export class LiveEvents {
     // a benchmark's groups (largest in production: 84, 2026-11-03). Only an Analyze lineup of
     // about 350 hand-picked run groups would reach it.
     const query = subjects.map((s) => `s=${encodeURIComponent(s)}`).join("&");
-    const retiringId = this.handoverOwner && this.streamIds.get(this.handoverOwner);
     const retire = retiringId ? `&retire=${encodeURIComponent(retiringId)}` : "";
     const stream = new EventSource(`${this.url}?${query}&drain=1${retire}`);
     this.stream = stream;
     this.readyStream = undefined;
+    if (!force && (this.drain || older)) this.openingSwap = stream;
+    /** Resume queued subscriptions once we can name this source, or after a failed open. */
+    const resumeSwap = () => {
+      if (this.openingSwap !== stream) return;
+      this.openingSwap = undefined;
+      if (stream.readyState !== EventSource.CLOSED) this.schedule();
+    };
     stream.addEventListener("stream", /** Remember the capability used to retire this stream. */ (event: MessageEvent<string>) => {
       this.streamIds.set(stream, event.data);
+      // If two predecessors overlap, ready must first settle the earlier drain.
+      if (!older) resumeSwap();
       if (this.waitingForStreamId === stream && stream === this.stream && !this.hidden) {
         this.waitingForStreamId = undefined;
         this.open(true);
@@ -271,7 +293,7 @@ export class LiveEvents {
     });
     stream.addEventListener("end", /** The old server has delivered its entire queue. */ () => {
       if (stream !== this.handoverOwner) {
-        if (this.retiring.includes(stream)) stream.close();
+        if (this.retiring.has(stream)) this.closeRetiring(stream);
         return;
       }
       this.handoverEnded = true;
@@ -288,15 +310,12 @@ export class LiveEvents {
       if (stream !== this.stream) return;
       const handover = Boolean(this.handoverOwner);
       if (handover) this.handoverReady = true;
-      else this.retire();
+      resumeSwap();
       this.refusals = 0;
       // The server lists only the subjects it kept, so one it refused before counts as new here.
       const heard = JSON.parse(event.data) as string[];
       // A subject this stream newly hears was read before the server listened for it.
       const fresh = new Set(heard.filter((subject) => !this.readySet.has(subject)));
-      // Review note: a dropped subject leaves `readySet` here, at the narrower stream's ready;
-      // until then the old stream stays open and its frames feed `add`'s `missed` replay on a
-      // remount. Test: "re-reads a subject that left the stream and came back".
       this.readySet = new Set(heard);
       this.readyStream = stream;
       const unheard = this.unheard;
@@ -306,6 +325,10 @@ export class LiveEvents {
         this.recoverHandover();
         this.releaseFirstReads();
         return;
+      }
+      if (!handover) {
+        const gaps = this.retire(this.dropped ? undefined : this.drain);
+        if (!this.dropped && gaps.size) this.recordShared(gaps);
       }
       if (this.dropped) {
         this.recoveryRevision = ++this.revision;
@@ -318,6 +341,7 @@ export class LiveEvents {
     stream.addEventListener("resync", /** Hold or re-read subscriptions after a server-side gap. */ () => {
       if (this.handoverOwner && stream === this.stream) { this.handoverResync = true; return; }
       if (!this.hears(stream)) return;
+      if (!this.handoverOwner && this.readyStream === this.stream) this.retire();
       this.recoveryRevision = ++this.revision;
       this.onChange();
     });
@@ -334,10 +358,8 @@ export class LiveEvents {
         return;
       }
       if (!this.hears(stream)) return;
-      const now = Date.now();
-      const revision = ++this.revision;
-      for (const subject of changed) this.frames.set(subject, { at: now, revision });
-      this.onChange(changed);
+      if (stream !== this.stream && this.readyStream === this.stream) this.recordShared(changed);
+      else this.recordChanges(changed);
     };
     stream.onerror = /** Recover a dropped stream or an interrupted handover. */ () => {
       this.streamIds.delete(stream);
@@ -352,7 +374,16 @@ export class LiveEvents {
       }
       if (this.handoverOwner && stream === this.stream) this.abandonHandover();
       if (!this.hears(stream)) return;
+      if (stream !== this.stream) {
+        const shared = this.retiring.get(stream);
+        this.closeRetiring(stream);
+        if (shared && this.stream && this.readyStream === this.stream) {
+          this.recordShared(shared);
+          return;
+        }
+      }
       this.dropped = true;
+      resumeSwap();
       this.releaseFirstReads();
       // EventSource retries a dropped connection itself; an HTTP refusal closes it.
       if (stream.readyState === EventSource.CLOSED && stream === this.stream) {
@@ -381,10 +412,7 @@ export class LiveEvents {
       this.recoveryRevision = ++this.revision;
       this.onChange();
     } else if (this.handoverChanges.size) {
-      const revision = ++this.revision;
-      const at = Date.now();
-      for (const subject of this.handoverChanges) this.frames.set(subject, { at, revision });
-      this.onChange(this.handoverChanges);
+      this.recordChanges(this.handoverChanges);
     }
     this.clearHandover();
     this.releaseFirstReads();
@@ -408,13 +436,40 @@ export class LiveEvents {
 
   /** The handover has one event owner; otherwise active and retiring streams both carry changes. */
   private hears(stream: EventSource): boolean {
-    return this.handoverOwner ? stream === this.handoverOwner : stream === this.stream || this.retiring.includes(stream);
+    return this.handoverOwner ? stream === this.handoverOwner : stream === this.stream || this.retiring.has(stream);
   }
 
-  /** Close every stream the current one replaced. */
-  private retire(): void {
-    for (const old of this.retiring) { old.close(); this.streamIds.delete(old); }
-    this.retiring = [];
+  /** Record a frame or a scoped recovery for both current and late subscribers. */
+  private recordChanges(changed: ReadonlySet<string>): void {
+    const revision = ++this.revision;
+    const at = Date.now();
+    for (const subject of changed) this.frames.set(subject, { at, revision });
+    this.onChange(changed);
+  }
+
+  /** Late frames and drain failures apply only to subjects the replacement admitted. */
+  private recordShared(subjects: ReadonlySet<string>): void {
+    const shared = new Set([...subjects].filter(/** Omit subjects that left. */ (subject) => this.readySet.has(subject)));
+    if (shared.size) this.recordChanges(shared);
+  }
+
+  /** Stop an old source, including its automatic reconnect. */
+  private closeRetiring(old: EventSource): void {
+    if (old === this.drain) this.drain = undefined;
+    old.close();
+    this.streamIds.delete(old);
+    this.retiring.delete(old);
+  }
+
+  /** Keep the immediate drain and collect any older gaps for the new ready stream. */
+  private retire(keep?: EventSource): Set<string> {
+    const gaps = new Set<string>();
+    for (const [old, shared] of this.retiring) {
+      if (old === keep) continue;
+      if (shared) for (const subject of shared) gaps.add(subject);
+      this.closeRetiring(old);
+    }
+    return gaps;
   }
 
   /** Whether a frame for one of the subscription's subjects arrived after its read began.
