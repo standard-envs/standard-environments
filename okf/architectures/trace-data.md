@@ -857,6 +857,7 @@ gives 404. `se workflow pull <run-id> --root <directory>` stages the named files
 SHA-256, and publishes `run.json` last under `<directory>/<lane>/<folder>`; on a missing or
 changed named file it rereads the manifest and restarts once, reporting a save in progress
 if the next download also fails that check.
+New directories and files are private to the caller; existing directories keep their modes.
 
 **Deletion (STA-1207).** Deleting a trace folder directly or through a hard delete of
 its owner's `users` row cascades the runs and sessions. A user delete blocked by

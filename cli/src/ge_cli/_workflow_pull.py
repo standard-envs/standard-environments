@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import tempfile
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 from urllib.parse import quote
 
 import httpx
@@ -23,6 +24,18 @@ from ge_cli_core.team import linked_path
 
 class _SavedAgain(Exception):
     """A named file changed or disappeared while its manifest was read."""
+
+
+def _private_mkdir(path: Path) -> None:
+    """Create missing directories privately without changing existing ones."""
+    if not path.parent.exists():
+        _private_mkdir(path.parent)
+    path.mkdir(mode=0o700, exist_ok=True)
+
+
+def _private_file(path: Path) -> BinaryIO:
+    """Create a new private file for the downloaded bytes."""
+    return os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb")
 
 
 def _request(client: httpx.Client, url: str, key: str) -> httpx.Response:
@@ -93,7 +106,7 @@ def _download(
     """Stream each named file and check the digest before publication."""
     for name, expected in files:
         target = staging / name
-        target.parent.mkdir(parents=True, exist_ok=True)
+        _private_mkdir(target.parent)
         digest = hashlib.sha256()
         with client.stream(
             "GET", f"{url}/{quote(name, safe='/')}", headers=workflow_headers(key)
@@ -104,7 +117,7 @@ def _download(
                 raise _push.PushRefused(
                     f"cannot read saved file (HTTP {response.status_code})"
                 )
-            with target.open("wb") as output:
+            with _private_file(target) as output:
                 for chunk in response.iter_bytes():
                     output.write(chunk)
                     digest.update(chunk)
@@ -118,11 +131,11 @@ def pull_run(url: str, key: str, root: Path) -> Path:
         for attempt in range(2):
             raw = _request(client, url, key).content
             lane, folder, files = _manifest(raw)
-            root.mkdir(parents=True, exist_ok=True)
+            _private_mkdir(root)
             if linked_path(root, lane):
                 raise _push.PushRefused(f"destination lane is a symlink: {root / lane}")
             parent = root / lane
-            parent.mkdir(exist_ok=True)
+            _private_mkdir(parent)
             destination = parent / folder
             if destination.exists() or destination.is_symlink():
                 raise _push.PushRefused(
@@ -132,14 +145,15 @@ def pull_run(url: str, key: str, root: Path) -> Path:
                 prefix=".workflow-", dir=parent
             ) as temporary:
                 staging = Path(temporary) / "run"
-                staging.mkdir()
+                _private_mkdir(staging)
                 try:
                     _download(client, url, key, staging, files)
                 except _SavedAgain as exc:
                     if attempt:
                         raise _push.PushRefused("run is being saved again") from exc
                     continue
-                (staging / "run.json").write_bytes(raw)
+                with _private_file(staging / "run.json") as output:
+                    output.write(raw)
                 try:
                     _publish_no_clobber(staging, destination, destination)
                 except _push.PushRefused as exc:

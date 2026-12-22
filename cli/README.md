@@ -295,6 +295,7 @@ ended run under `<directory>/<lane>/<folder>`; `--root` defaults to the current 
 and an existing destination must be moved away first. Another program can read the saved
 `run.json` and its named `atif/` files there; the command checks their hashes, retries one
 changed save, and reports when a run has not ended, is not saved or is being saved again.
+New directories and files are private to your user; existing directories keep their permissions.
 
 `se workflow off` stops tracing for this project for your user. Work done
 while it is off is never sent.

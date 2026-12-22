@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import os
 from pathlib import Path
 
 import httpx
@@ -60,6 +61,47 @@ def test_pull_writes_verified_files_and_manifest(
     assert (target / "run.json").read_bytes() == raw
     assert (target / NAME).read_bytes() == content
     assert not (target / "live").exists()
+
+
+def test_pull_creates_private_files_without_changing_existing_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """New folders and files are private under a typical umask."""
+    _client(
+        monkeypatch,
+        lambda request: httpx.Response(
+            200,
+            content=_manifest(b"safe")
+            if request.url.path.endswith("run.json")
+            else b"safe",
+        ),
+    )
+    tmp_path.chmod(0o755)
+    root = tmp_path / "new-parent" / "new-root"
+    existing_root = tmp_path / "existing-root"
+    existing_root.mkdir(mode=0o755)
+    existing_root.chmod(0o755)
+    previous = os.umask(0o022)
+    try:
+        target = pull_run(URL, "made-up-key", root)
+        existing_target = pull_run(URL, "made-up-key", existing_root)
+    finally:
+        os.umask(previous)
+    assert tmp_path.stat().st_mode & 0o777 == 0o755
+    assert existing_root.stat().st_mode & 0o777 == 0o755
+    assert (existing_root / "review").stat().st_mode & 0o777 == 0o700
+    assert existing_target.stat().st_mode & 0o777 == 0o700
+    for directory in (
+        root.parent,
+        root,
+        root / "review",
+        target,
+        target / "atif",
+        target / "atif/codex",
+    ):
+        assert directory.stat().st_mode & 0o777 == 0o700
+    assert (target / NAME).stat().st_mode & 0o777 == 0o600
+    assert (target / "run.json").stat().st_mode & 0o777 == 0o600
 
 
 def test_pull_command_uses_project_workflow_key(
