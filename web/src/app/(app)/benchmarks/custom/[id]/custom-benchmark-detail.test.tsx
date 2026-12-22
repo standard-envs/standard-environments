@@ -1981,6 +1981,45 @@ it("shows every graded task's runs from one read", async () => {
   expect(batch).toHaveBeenCalledWith([first.task.id], 20, expect.anything(), 0);
 });
 
+it("demand-loads Show all graded runs on custom pages while manual expansion stays eager", async () => {
+  const observed: { target: Element; callback: IntersectionObserverCallback }[] = [];
+  vi.stubGlobal("IntersectionObserver", class {
+    private readonly callback: IntersectionObserverCallback;
+    /** Capture the observer callback without firing automatically. */
+    constructor(callback: IntersectionObserverCallback) { this.callback = callback; }
+    /** Track each deferred expansion element for manual intersection. */
+    observe(target: Element) { observed.push({ target, callback: this.callback }); }
+    /** No native observer survives this mock. */
+    disconnect() {}
+  });
+  const first = { ...member(1), runCount: 2, gradedTrialCount: 2 };
+  const second = { ...member(2), runCount: 3, gradedTrialCount: 3 };
+  serve([first, second]);
+  const batch = vi.spyOn(runsApi, "fetchTaskRunBatch").mockImplementation(async (taskIds) =>
+    new Map(taskIds.map((id) => [id, { items: [gradedRun(id)], ...NO_RUN_TOTALS, hasMore: false, limit: 20, offset: 0 }])));
+  const user = userEvent.setup();
+
+  renderDetail();
+  // Manual click on member 1 loads immediately without waiting for intersection.
+  await user.click(await screen.findByRole("button", { name: "2 graded trials" }));
+  expect(await screen.findByRole("table", { name: "Graded runs" })).toBeInTheDocument();
+  expect(batch).toHaveBeenCalledWith([first.task.id], 20, expect.anything(), 0);
+
+  // Show all defers member 2 until its expansion intersects the viewport.
+  await user.click(screen.getByRole("button", { name: "Show all graded runs" }));
+  expect(observed).toHaveLength(1);
+  expect(batch).toHaveBeenCalledTimes(1);
+
+  act(() => {
+    observed[0]!.callback(
+      [{ isIntersecting: true, target: observed[0]!.target } as IntersectionObserverEntry],
+      {} as IntersectionObserver,
+    );
+  });
+  await waitFor(() => expect(screen.getAllByRole("table", { name: "Graded runs" })).toHaveLength(2));
+  expect(batch).toHaveBeenLastCalledWith([second.task.id], 20, expect.anything(), 0);
+});
+
 it("shows a Run scores tab that reads the rounds and mirrors ?view=scores", async () => {
   serve([member(1)]);
   vi.spyOn(roundsApi, "fetchCustomBenchmarkRounds").mockResolvedValue({

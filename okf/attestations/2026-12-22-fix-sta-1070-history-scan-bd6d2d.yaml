@@ -1,0 +1,48 @@
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1070-history-scan"
+  at: "2026-12-22T00:19:31.043244Z"
+  kind: reread
+  status: pass
+  method: "Compared the imported job and credential sections against the CLI manifest, open_session, _publish_history_files, check_entry_secrets and name_matters. Exercised staged and stored aliases in test_upload_session_decisions. No hosted run or recheck of other execution lanes."
+- note: "okf/adrs/adr-0076-private-job-history.md"
+  by: "codex/sta-1070-history-scan"
+  at: "2026-12-22T00:21:15.445910Z"
+  kind: reread
+  status: pass
+  method: "Checked the decision and consequences against CLI and Git import_history calls, verified lock reads, regrade order, per-document limit, and source validation in _project. No hosted ingestion."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1070-history-scan"
+  at: "2026-12-22T00:21:16.623613Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for upload_sessions, imported jobs, history imports, regrades and job history. Checked the trace upload branch separately. No change to trace scans, worker regrades, QA or campaign results. Did not reread these notes in full."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/sta-1070-history-scan"
+  at: "2026-12-22T00:21:16.623613Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for upload_sessions, imported jobs, history imports, regrades and job history. Checked the trace upload branch separately. No change to trace scans, worker regrades, QA or campaign results. Did not reread these notes in full."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-1070-history-scan"
+  at: "2026-12-22T00:21:16.623613Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for upload_sessions, imported jobs, history imports, regrades and job history. Checked the trace upload branch separately. No change to trace scans, worker regrades, QA or campaign results. Did not reread these notes in full."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/sta-1070-history-scan"
+  at: "2026-12-22T00:21:16.623613Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for upload_sessions, imported jobs, history imports, regrades and job history. Checked the trace upload branch separately. No change to trace scans, worker regrades, QA or campaign results. Did not reread these notes in full."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1070-history-scan"
+  at: "2026-12-22T00:21:16.623613Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for upload_sessions, imported jobs, history imports, regrades and job history. Checked the trace upload branch separately. No change to trace scans, worker regrades, QA or campaign results. Did not reread these notes in full."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-1070-history-scan"
+  at: "2026-12-22T00:21:16.623613Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for upload_sessions, imported jobs, history imports, regrades and job history. Checked the trace upload branch separately. No change to trace scans, worker regrades, QA or campaign results. Did not reread these notes in full."

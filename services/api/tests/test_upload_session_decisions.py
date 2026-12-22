@@ -944,7 +944,57 @@ async def test_history_reuses_first_staged_content(monkeypatch):
     monkeypatch.setattr(uploads, "_history_target", AsyncMock(return_value=version))
     await uploads._finalize(db, store, OWNER, row, "synthetic")
     assert store.objects == {first.digest: b"{}"}
+    assert not any(event[0] == "read" for event in store.log)
     assert [e.path for e in project.await_args.args[-1] if e.digest] == [
         first.path,
         other.path,
     ]
+
+
+@pytest.mark.parametrize(
+    "template_first,held", [(False, False), (True, False), (False, True)]
+)
+@pytest.mark.parametrize(
+    "name,data",
+    [
+        (".env.example", b"API_KEY=violet-maple-41"),
+        (".npmrc", b"//registry.example.org/:_authToken=violet-maple-41"),
+    ],
+)
+async def test_history_scans_each_sensitive_alias(
+    monkeypatch, template_first, held, name, data
+):
+    """A stored or staged file needs the verdict for each name, in either order."""
+    from ge_api.services import task_history
+    from ge_api.services.upload_secrets import SecretsRefused
+
+    version, gate = version_and_gate()
+    row = upload_row(history_task_id=version.task_id, task_name=None)
+    template = f"jobs/job/t/workspace/{name}"
+    plain = "jobs/job/t/artifacts/copy.txt"
+    paths = [template, plain] if template_first else [plain, template]
+    store = MemoryUploads()
+    marker = upload_file(row, path="jobs/job/t/result.json", data=b"{}")
+    store.staged[uploads.staged_name(row.session_id, 0)] = ("v0", b"{}")
+    if held:
+        store.keep(data)
+    else:
+        store.staged[uploads.staged_name(row.session_id, 1)] = ("v1", data)
+    files = [
+        upload_file(row, ordinal=i, path=path, data=data, needed=i == 1 and not held)
+        for i, path in enumerate(paths, 1)
+    ]
+    project = AsyncMock(return_value={"imported": 1})
+    monkeypatch.setattr(task_history, "import_history", project)
+    monkeypatch.setattr(uploads, "_history_target", AsyncMock(return_value=version))
+    with pytest.raises(SecretsRefused) as error:
+        await uploads._finalize(
+            UploadRows(row, version, gate, marker, *files),
+            store,
+            OWNER,
+            row,
+            "synthetic",
+        )
+    assert template in str(error.value)
+    assert plain not in str(error.value)
+    project.assert_not_awaited()

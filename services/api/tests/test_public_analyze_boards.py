@@ -710,3 +710,45 @@ def test_a_case_only_task_update_withdraws_at_commit(
     )
     assert ran == [expected]
     assert original["_SOURCES"]["tasks"] == (before, ids)
+
+
+@pytest.mark.parametrize("step", ["upgrade", "downgrade"])
+def test_pass_five_drops_stale_states_and_asks_denied_boards_once(
+    step: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Revision 1e2ab0933b2e deletes a target's state in pass five and re-asks each
+    denied board once under lock (1034, 1); its downgrade restores the old body."""
+    from pathlib import Path
+    from runpy import run_path
+
+    from alembic import op
+
+    versions = Path(__file__).parents[1] / "migrations/versions"
+    original = run_path(str(versions / "20261217_public_analyze_status.py"))
+    revision = run_path(str(versions / "20261221_public_analyze_stale_states.py"))
+    ran: list[str] = []
+    monkeypatch.setattr(op, "execute", ran.append)
+    revision[step]()
+    before = original["_SETTLE"].replace(
+        "CREATE FUNCTION", "CREATE OR REPLACE FUNCTION", 1
+    )
+    if step == "downgrade":
+        assert ran == [before]
+        return
+    anchor = "AND t.withdraw\n    )\n"
+    assert before.count(anchor) == 1
+    stale = (
+        "AND t.withdraw\n    ), stale AS (\n"
+        "        DELETE FROM public_analyze_states s USING targets t\n"
+        "        WHERE s.board_id = t.board_id\n    )\n"
+    )
+    settle, lock, reask = ran
+    assert settle == before.replace(anchor, stale)
+    assert settle.index("pg_advisory_xact_lock") < settle.index("public_analyze_states")
+    assert lock == "SELECT pg_advisory_xact_lock(1034, 1)"
+    assert " ".join(reask.split()) == (
+        "WITH denied AS ( DELETE FROM public_analyze_states WHERE NOT waiting "
+        "RETURNING board_id ) INSERT INTO public_analyze_asks (board_id) "
+        "SELECT board_id FROM denied ON CONFLICT (board_id) "
+        "DO UPDATE SET generation = excluded.generation"
+    )

@@ -80,7 +80,8 @@ later locks and writes, breaking the commit-end lock order.
      separate fresh `READ COMMITTED` statement after waiting, and updates FK-free `campaign_viewers`.
    - **Pass 5 (public Analyze boards, STA-1034)** takes a separate transaction advisory
      lock `(1034, 1)` after four marker hops. In a fresh READ COMMITTED statement
-     `settle_public_analyze` withdraws changed grants and records requests. The
+     `settle_public_analyze` withdraws changed grants, deletes the asked boards'
+     non-grant outcomes (revision `1e2ab0933b2e`) and records requests. The
      worker takes this lock only for registration and publication after its source
      reads. Neither path writes earlier sources or locks their rows. See
      [ADR-0061](adr-0061-public-analyze-boards.md).

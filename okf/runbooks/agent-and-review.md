@@ -48,7 +48,11 @@ The rules are in `CLAUDE.md`:
 
 1. Every fix has a test that fails before it and passes after it, and fixtures match the shape production writes.
 2. Never weaken an assertion to go green, and never claim done without the real command output.
-3. Run the suites for the surface you changed before pushing.
+3. Trace every caller before editing a function, including when fixing a review finding.
+   Check what each caller expects and what the function expects from its dependencies.
+   Exercise each distinct use, including behavior that should stay the same
+   (Code rules 15 and 16, Tests rule 10).
+   Before pushing, run the tests and checks for the affected behavior.
 4. Agents a Claude Code session delegates to run on Sonnet and never spawn subagents, teams or workflows.
 5. Macs are for local development and recovery files only; production processes,
    credential refresh and deployment automation must work with them offline.

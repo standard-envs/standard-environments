@@ -4,7 +4,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "09b73d1ee5c8"
-down_revision = "6ed66c5b7f3e"
+down_revision = "1e2ab0933b2e"
 branch_labels = None
 depends_on = None
 TABLE = "dataset_pipeline_runs"

@@ -48,4 +48,6 @@ point each. A weighted rubric contributes the sum of earned criterion points.
 An explicit verifier total counts once. Client-supplied grades never enter
 public rankings. The importer counts a trial as incomplete if a metadata
 file exceeds Harbor’s existing verifier details read limit. The raw files
-remain in private storage.
+remain in private storage. Both import paths read the locks first to identify
+regrades. The importer queues only their job and trial names, then reads and
+saves one regrade at a time after processing the originals.

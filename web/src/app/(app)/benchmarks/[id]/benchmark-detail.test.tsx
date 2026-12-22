@@ -1436,6 +1436,54 @@ describe("BenchmarkDetail", () => {
     expect(individual).not.toHaveBeenCalled();
   });
 
+  it("demand-loads Show all graded runs on dataset pages and preserves search filtering", async () => {
+    const observed: { target: Element; callback: IntersectionObserverCallback }[] = [];
+    vi.stubGlobal("IntersectionObserver", class {
+      private readonly callback: IntersectionObserverCallback;
+      /** Capture the observer callback without firing automatically. */
+      constructor(callback: IntersectionObserverCallback) { this.callback = callback; }
+      /** Track each deferred expansion element for manual intersection. */
+      observe(target: Element) { observed.push({ target, callback: this.callback }); }
+      /** No native observer survives this mock. */
+      disconnect() {}
+    });
+    const first = task(1);
+    const second = task(2);
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockImplementation(async (params) => {
+      const items = params?.q === "Task 2"
+        ? [{ ...second, memberCounts: { runCount: 1, gradedTrialCount: 1 } }]
+        : [
+            { ...first, memberCounts: { runCount: 1, gradedTrialCount: 1 } },
+            { ...second, memberCounts: { runCount: 1, gradedTrialCount: 1 } },
+          ];
+      return { items, total: items.length, limit: 50, offset: 0 };
+    });
+    const batch = vi.spyOn(runsApi, "fetchTaskRunBatch").mockImplementation(async (taskIds) =>
+      new Map(taskIds.map((id) => [id, { items: [run({ taskId: id })], ...NO_RUN_TOTALS, hasMore: false, limit: 20, offset: 0 }])));
+    const user = userEvent.setup();
+
+    renderDetail(APEX_AGENTS_ID);
+    await user.click(await screen.findByRole("button", { name: "Show all graded runs" }));
+    expect(observed).toHaveLength(2);
+    expect(batch).not.toHaveBeenCalled();
+
+    // Filter with Search so only Task 2 stays on screen, then intersect it.
+    await user.type(screen.getByLabelText("Search"), "Task 2");
+    await waitFor(() => expect(screen.queryByText("Task 1")).not.toBeInTheDocument());
+    const target = observed.find((entry) => entry.target.isConnected);
+    expect(target).toBeDefined();
+    act(() => {
+      target!.callback(
+        [{ isIntersecting: true, target: target!.target } as IntersectionObserverEntry],
+        {} as IntersectionObserver,
+      );
+    });
+    expect(await screen.findByRole("table", { name: "Graded runs" })).toBeInTheDocument();
+    expect(batch).toHaveBeenCalledTimes(1);
+    expect(batch).toHaveBeenCalledWith([second.id], 20, expect.anything(), 0);
+  });
+
   it("shows configured metadata when strict comparability is unresolved", async () => {
     vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
     vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
