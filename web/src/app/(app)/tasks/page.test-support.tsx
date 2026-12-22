@@ -18,9 +18,6 @@ import * as identityStore from "@/lib/identity-store";
 import type { TasksSection } from "./tasks-sections";
 import { TasksSurface } from "./tasks-surface";
 
-vi.mock("../../../../../services/zero/src/schema", async () => (await import("@/lib/zero-reads.test-support")).schemaModule);
-vi.mock("../../../../../services/zero/src/queries", async () => (await import("@/lib/zero-reads.test-support")).queriesModule);
-
 /** Renders the Evaluations surface under a fresh query client, defaulting to My benchmarks. */
 export function renderPage(options?: { readonly section?: TasksSection; readonly tab?: string }) {
   if (options?.section !== undefined || options?.tab !== undefined) {

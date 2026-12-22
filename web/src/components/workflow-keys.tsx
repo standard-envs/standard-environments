@@ -50,9 +50,9 @@ export function buildWorkflowSetupPrompt(workflowId: string): string {
   ].join("\n");
 }
 
-/** Small clipboard button that flips briefly to "Copied" only after the write resolves. */
+/** Small clipboard button that says briefly whether the write resolved. */
 function CopyButton({ text, label }: { readonly text: string; readonly label: string }) {
-  const [copied, setCopied] = useState(false);
+  const [outcome, setOutcome] = useState<"Copied" | "Copy failed" | null>(null);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => () => {
@@ -61,20 +61,20 @@ function CopyButton({ text, label }: { readonly text: string; readonly label: st
 
   /** Copy *text* to the clipboard and reset the confirmation state after a short delay. */
   async function handleCopy() {
-    if (!navigator.clipboard?.writeText) return;
+    let next: "Copied" | "Copy failed" = "Copied";
     try {
       await navigator.clipboard.writeText(text);
     } catch {
-      return;
+      next = "Copy failed";
     }
-    setCopied(true);
+    setOutcome(next);
     if (timerRef.current !== null) clearTimeout(timerRef.current);
-    timerRef.current = setTimeout(() => setCopied(false), COPIED_MS);
+    timerRef.current = setTimeout(() => setOutcome(null), COPIED_MS);
   }
 
   return (
     <Button type="button" size="sm" onClick={() => void handleCopy()}>
-      {copied ? "Copied" : label}
+      {outcome ?? label}
     </Button>
   );
 }
@@ -345,7 +345,9 @@ export function WorkflowSetupPanel({
               {keyPending ? "Creating…" : "Create key"}
             </Button>
           </div>
-        ) : null}
+        ) : (
+          <p className="font-mono text-[11px] text-warn">Only accounts that can write can create a key.</p>
+        )}
       </div>
     </div>
   );

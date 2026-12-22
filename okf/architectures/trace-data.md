@@ -546,12 +546,13 @@ expiry); a failed key creation keeps the workflow and shows the error in its
 setup panel so the owner can retry. Each owned workflow row shows its copyable
 workflow id, live keys (filtered from `useApiKeys(userId)` by `workflowId`, with
 no extra request per row), inline key-creation form (for write-capable
-accounts), step 1 install-only Claude Code setup prompt (running `uv tool
+accounts; others read "Only accounts that can write can create a key."), step 1 install-only Claude Code setup prompt (running `uv tool
 install standardenvs==<version>` from `WORKFLOW_CLI_VERSION`, `claude plugin
 marketplace add standard-envs/live-traces`, and `claude plugin install
 live-traces`, never containing or asking for the key), and step 2 terminal
 connect commands (derived from `window.location.origin` + `API_BASE_URL`) behind
-a `Setup` toggle; the panel opens automatically right after creation.
+a `Setup` toggle; the panel opens automatically right after creation. Each copy
+button says "Copied", or "Copy failed" when the clipboard cannot be written.
 `AgentTraces` owns one key slot: idle, creating (a workflow, or a key for one
 workflow) or shown. The slot is taken before the first request, and `Create
 workflow` and `Create key` are disabled until it is idle again. The new secret

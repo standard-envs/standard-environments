@@ -690,6 +690,7 @@ it("creates a workflow, shows its id, one-time key, terminal commands, and Claud
 
   const panel = await screen.findByRole("region", { name: "Workflow setup" });
   expect(within(panel).getByText(created.folder_id)).toBeVisible();
+  expect(within(panel).queryByText(/Only accounts that can write/)).toBeNull();
   const notice = await findKeyNotice("My research");
   expect(within(notice).getByText(secret)).toBeVisible();
   expect(notice).toHaveClass("border-warn");
@@ -829,7 +830,26 @@ it("lets a lab account create a workflow without calling createApiKey", async ()
   const panel = await screen.findByRole("region", { name: "Workflow setup" });
   expect(within(panel).getByText(created.folder_id)).toBeVisible();
   expect(within(panel).queryByRole("button", { name: "Create key" })).toBeNull();
+  expect(within(panel).getByText("Only accounts that can write can create a key.")).toHaveClass("text-warn");
   expect(createKey).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["refuses the write", { writeText: vi.fn().mockRejectedValue(new Error("denied")) }],
+  ["is missing", undefined],
+])("says a copy failed when the clipboard %s", async (_case, clipboard) => {
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: clipboard });
+  vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([FOLDER]);
+  vi.spyOn(tracesApi, "fetchTraceFolder").mockResolvedValue(detail([]));
+
+  renderSection();
+
+  const row = await screen.findByRole("listitem", { name: "Refactors" });
+  fireEvent.click(within(row).getByRole("button", { name: "Setup" }));
+  fireEvent.click(within(row).getByRole("button", { name: "Copy id" }));
+
+  expect(await within(row).findByRole("button", { name: "Copy failed" })).toBeVisible();
+  expect(within(row).queryByRole("button", { name: "Copied" })).toBeNull();
 });
 
 it("keeps the secret when Setup is collapsed while its key request is pending", async () => {

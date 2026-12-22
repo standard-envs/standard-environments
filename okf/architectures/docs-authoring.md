@@ -203,7 +203,7 @@ only (not env-value secrets), `/uploads` session flow with best-effort cancel on
 live status updates, and the plain privacy notice that masking catches known secret
 shapes, not every secret or personal detail. It gives the group page's
 loading and no-lanes texts, says what stays under the alert and its Retry when a later read
-fails, and shows a `curl` request that creates a folder with an SE key (2026-12-04, STA-284).
+fails, and shows a `curl` request that creates a workflow with an SE key (2026-12-04, STA-284).
 Its conversion paragraph (`tasks-agent-traces-conversion-p`, STA-283) explains offline
 per-lane conversion, D4 credential masking, ATIF-optional native retention, raw upload
 deletion, and failed-group reasons.
