@@ -99,10 +99,12 @@ Since STA-1034-P2 both custom-benchmark REST reads answer a live public selectio
 from its grant under `audience:signed_in` before the per-viewer rule: the status read
 returns the stored status, and the board read splices the stored status and both
 boards' part texts. A status read that opts in with `include_pending=true` answers
-`{"kind": "pending"}` when there is no grant and the board is owed an answer; a read
-without the flag gets the answer it got before. Each predicate, with the code that
-checks it, is listed once in `okf/architectures/analyze-board.md` (Stored public
-benchmark status). This change publishes no new Zero table.
+`{"kind": "pending"}` when there is no grant and the board is owed an answer. A read
+without the flag still gets a grant's stored status when one exists, but never a
+pending answer, so an existing client keeps the response shapes it parses, not
+necessarily the same values. Each predicate, with the code that checks it, is listed
+once in `okf/architectures/analyze-board.md` (Stored public benchmark status). This
+change publishes no new Zero table.
 
 ## Rollout and costs
 

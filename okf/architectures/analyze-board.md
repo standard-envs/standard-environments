@@ -2840,8 +2840,9 @@ from its stored answer (ADR-0061, Delivery). The rule, in `analyze_stats.py`:
   the default, else the first by partition (`benchmark_partition`, `_partition_rows`).
   When it finds no row the read is not pending. A drain committing between the two
   statements has removed the ask, so the checked status answers.
-- Otherwise both reads keep the per-viewer rule. A read without the flag never gets a
-  pending answer, so existing clients get the answers they got before.
+- Otherwise both reads keep the per-viewer rule. A status read without the flag still
+  gets a grant's stored status when one exists, but never a pending answer, so an
+  existing client keeps the response shapes it parses, not necessarily the same values.
 
 The page reads these REST answers as it reads any stored board: where `replicated`
 is true it draws the board's own parts from Zero, otherwise it reads the REST board,
