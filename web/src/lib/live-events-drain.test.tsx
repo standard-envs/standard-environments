@@ -23,7 +23,7 @@ it("delivers a queued folder change after adding a run subject", /** The second 
   old.emit("ready");
   stored.push("A");
   old.changed([folder]);
-  live.add(["trace_run:00000000-0000-4000-8000-000000000003"], vi.fn());
+  live.add(["trace_run:00000000-0000-4000-8000-000000000003"], vi.fn<() => void>());
   stored.push("B");
   await tick();
   const replacement = FakeSource.instances[1];
@@ -82,7 +82,7 @@ it.each(["ready", "end"])("drains a quiet swap with %s first", /** Adding ten ro
 it.each(["before", "after"])("waits for the middle stream id when its predecessor ends %s the next change", /** B alone can hold a change after A drained. */ async (order) => {
   const { live, first, second, shared } = await widening();
   if (order === "before") first.emit("end");
-  live.add(["job:c"], vi.fn());
+  live.add(["job:c"], vi.fn<() => void>());
   await tick();
   expect(FakeSource.instances).toHaveLength(2);
   if (order === "after") first.emit("end");
@@ -101,7 +101,7 @@ it.each(["before", "after"])("waits for the middle stream id when its predecesso
 
 it("resumes a pending swap when its predecessor fails before sending an id", /** Recover the missing delivery on ready. */ async () => {
   const { live, second, shared } = await widening();
-  live.add(["job:c"], vi.fn());
+  live.add(["job:c"], vi.fn<() => void>());
   await tick();
   expect(FakeSource.instances).toHaveLength(2);
   second.onerror?.();
@@ -135,7 +135,7 @@ it("recovers a missing end on the following swap and releases superseded drains"
   second.changed(["job:b"]);
   expect(added).toHaveBeenCalledTimes(2);
   expect(first.closed).toBe(false);
-  live.add(["job:c"], vi.fn());
+  live.add(["job:c"], vi.fn<() => void>());
   await tick();
   const third = FakeSource.instances[2];
   third.emit("stream", "third");
@@ -145,7 +145,7 @@ it("recovers a missing end on the following swap and releases superseded drains"
   expect(second.closed).toBe(false);
   expect(shared).toHaveBeenCalledOnce();
   expect(added).toHaveBeenCalledTimes(2);
-  live.add(["job:d"], vi.fn());
+  live.add(["job:d"], vi.fn<() => void>());
   await tick();
   const fourth = FakeSource.instances[3];
   fourth.emit("stream", "fourth");
@@ -206,11 +206,11 @@ it("ignores an old frame for a subject the replacement omitted", /** An earlier 
 it("settles the oldest drain before starting another rapid swap", /** Keep the next change pending until the earlier overlap is covered. */ async () => {
   const { live, first, second } = await widening();
   second.emit("stream", "second");
-  live.add(["job:c"], vi.fn());
+  live.add(["job:c"], vi.fn<() => void>());
   await tick();
   const third = FakeSource.instances[2];
   third.emit("stream", "third");
-  live.add(["job:d"], vi.fn());
+  live.add(["job:d"], vi.fn<() => void>());
   await tick();
   expect(FakeSource.instances).toHaveLength(3);
   third.emit("ready");
@@ -494,7 +494,7 @@ it("holds a replacement resync until both sides finish handover", /** A listener
 it("holds a first read queued behind a replacement without an id", /** A late registration must also wait for its subject. */ async () => {
   const { live, second } = await widening();
   const release = vi.fn();
-  live.add(["job:c"], vi.fn());
+  live.add(["job:c"], vi.fn<() => void>());
   await tick();
   live.whenSubjectsSettle(["job:c"], release);
   expect(release).not.toHaveBeenCalled();
