@@ -250,9 +250,10 @@ class _OpenRouterTaxonomyClassifier:
     ) -> None:
         self._http = http
         self._api_key = api_key
-        # A gateway address is our front door's, so its route replaces OpenRouter's own.
+        # A gateway address is our front door's, so its route replaces OpenRouter's own;
+        # Settings shows that address with the `/v1` the route brings itself.
         self._url = (
-            f"{gateway_url.rstrip('/')}{self._gateway_path}"
+            f"{gateway_url.rstrip('/').removesuffix('/v1')}{self._gateway_path}"
             if gateway_url
             else f"{base_url.rstrip('/')}{self._path}"
         )

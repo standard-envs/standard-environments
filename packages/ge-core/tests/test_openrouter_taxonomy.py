@@ -168,15 +168,17 @@ async def test_jev_request_shape_and_probability_parsing() -> None:
         (OpenRouterStructuredTaxonomyClassifier, "/v1/chat/completions"),
     ],
 )
-@pytest.mark.parametrize("slash", ["", "/"])
+@pytest.mark.parametrize("tail", ["", "/", "/v1", "/v1/"])
 async def test_a_gateway_address_takes_the_same_body_on_the_gateways_route(
     classifier_type: type[
         OpenRouterJevTaxonomyClassifier | OpenRouterStructuredTaxonomyClassifier
     ],
     path: str,
-    slash: str,
+    tail: str,
 ) -> None:
-    """The gateway changes a call's address and key, never its body."""
+    """The gateway changes a call's address and key, never its body.
+
+    Settings shows an OpenRouter key's address ending in `/v1`, so that works too."""
     seen: list[httpx.Request] = []
 
     def respond(request: httpx.Request) -> httpx.Response:
@@ -188,7 +190,7 @@ async def test_a_gateway_address_takes_the_same_body_on_the_gateways_route(
     async with _client(respond) as http:
         await classifier_type(http, api_key=API_KEY).classify(_evidence())
         await classifier_type(
-            http, api_key="ge-sk-id.secret", gateway_url=named + slash
+            http, api_key="ge-sk-id.secret", gateway_url=named + tail
         ).classify(_evidence())
 
     direct, gateway = seen
