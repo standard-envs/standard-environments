@@ -43,3 +43,11 @@ it("labels native aggregation for every task inspector", async () => {
   expect(aggregationLabel("reported")).toBe("verifier-defined scoring");
   expect(aggregationLabel("weighted_mean")).toBe("weighted_mean");
 });
+
+it("declines to assign a grade when its dimension cannot identify a shared id", () => {
+  const sibling = { ...review, path: "steps/review/tests/recall/second.toml" };
+  const criteria = [review, sibling, validator];
+  expect(criterionForGrade(criteria, { criterionId: "g01", dimension: "review/recall" })).toBeUndefined();
+  expect(criterionForGrade(criteria, { criterionId: "g01", dimension: "review/rubric" })).toBeUndefined();
+  expect(criterionForGrade(criteria, { criterionId: "g01", dimension: "validator/recall" })).toBe(validator);
+});

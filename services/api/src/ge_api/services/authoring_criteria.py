@@ -6,7 +6,7 @@ import math
 import re
 import tomllib
 from collections.abc import Collection, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Literal, cast
 from uuid import UUID
@@ -663,6 +663,27 @@ def _native_grading_criteria(source: str, path: str) -> tuple[CriterionProjectio
 NATIVE_RUBRIC_READERS = {"tests/grading_config.json": _native_grading_criteria}
 
 
+def _read_only_collisions(criteria: list[CriterionProjection]) -> None:
+    """Preserve repeated local ids only across separate judge inputs within a step."""
+    groups: dict[tuple[str, str], list[int]] = {}
+    for index, item in enumerate(criteria):
+        step = (tests_root(item.path) or ("", None))[0]
+        groups.setdefault((step, item.id), []).append(index)
+
+    for indices in groups.values():
+        if len(indices) == 1:
+            continue
+        paths = {PurePosixPath(criteria[i].path) for i in indices}
+        if len(paths) != len(indices) or any(path.suffix != ".toml" for path in paths):
+            raise ValueError("criterion id appears more than once")
+        # A judge file and a child group of the same name compete for one input.
+        folders = {parent for path in paths for parent in path.parents}
+        if any(path.with_suffix("") in folders for path in paths):
+            raise ValueError("ambiguous scoring input")
+        for index in indices:
+            criteria[index] = replace(criteria[index], editable=False)
+
+
 def project_criteria_sources(
     sources: list[tuple[str, str]],
 ) -> CriteriaProjection:
@@ -685,13 +706,6 @@ def project_criteria_sources(
                 criteria.extend(
                     record.projection for record in _programmatic_records(source, path)
                 )
-        # RewardKit grades each step's tests/ separately, so ids are unique per step.
-        criterion_keys = [
-            ((tests_root(criterion.path) or ("", None))[0], criterion.id)
-            for criterion in criteria
-        ]
-        if len(criterion_keys) != len(set(criterion_keys)):
-            raise ValueError("criterion id appears more than once")
         aggregation = (
             "reported"
             if any(not item.editable for item in criteria)
@@ -706,11 +720,18 @@ def project_criteria_sources(
             )
             else _overall_aggregation(dict(sources))
         )
+        _read_only_collisions(criteria)
+        if any(not item.editable for item in criteria):
+            aggregation = "reported"
+    except SyntaxError as exc:
+        location = f" on line {exc.lineno}" if exc.lineno else ""
+        raise AuthoringValidationError(
+            f"criteria projection is invalid due to Python syntax{location}"
+        ) from None
     except (
         MemoryError,
         OverflowError,
         RecursionError,
-        SyntaxError,
         TypeError,
         UnicodeError,
         ValueError,
@@ -779,12 +800,11 @@ _DESCRIPTION = re.compile(r'(?ms)^description\s*=\s*(""".*?"""|\'\'\'.*?\'\'\'|[
 def _one_criterion(
     criteria: tuple[CriterionProjection, ...], criterion_id: str
 ) -> CriterionProjection | None:
-    """The criterion an edit names, or None; an id two steps share is refused, since
-    an edit by id alone could change the other step's criterion."""
+    """An id-only edit must identify one criterion across all files and steps."""
     matches = [item for item in criteria if item.id == criterion_id]
     if len(matches) > 1:
         raise AuthoringValidationError(
-            "criterion id is used by more than one step; edit that step's file"
+            "criterion id is used by more than one step or rubric file"
         )
     return matches[0] if matches else None
 
@@ -940,10 +960,13 @@ async def update_draft_criterion(
         )
         block = prefix + (suffix if count else f"\nweight = {weight!r}" + suffix)
     updated = source.content[:start] + block + source.content[end:]
-    try:
-        tomllib.loads(updated)
-    except tomllib.TOMLDecodeError:
-        raise AuthoringValidationError("rubric update is invalid") from None
+    # A description edit can change a generated id. Keep existing read-only pairs
+    # intact, but never create a new ambiguous target for an id-only edit.
+    candidate = project_criteria_sources([(criterion.path, updated)])
+    existing = {item.id for item in projection.criteria if item.path == criterion.path}
+    other = {item.id for item in projection.criteria if item.path != criterion.path}
+    if any(item.id in other and item.id not in existing for item in candidate.criteria):
+        raise AuthoringValidationError("criterion id is already in use")
     await write_draft_file(
         session,
         storage,

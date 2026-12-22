@@ -821,3 +821,32 @@ it.each(["added", "removed"] as const)("labels %s rubric documents without inven
     { path: "tests/rubric.md", status, diff: { status: "changed", lines: [{ kind: status, value: "Policy" }] } },
   ]);
 });
+
+it.each(["added", "removed", "changed", "unchanged"])(
+  "compares every judge path when a repeated id is %s",
+  async (status) => {
+    const judge = (folder: string, statement: string) => ({
+      ...criterion("shared", statement, 1), kind: "judge", function: "rk.llm_judge",
+      path: `steps/review/tests/rubric/${folder}/judge.toml`, dimension: `review/${folder}`,
+      editable: false,
+    });
+    const a = judge("a", "Alpha");
+    const b = judge("b", "Beta");
+    const before = status === "added" ? [b] : [a, b];
+    const after = status === "removed" ? [b] : [status === "changed" ? judge("a", "Updated") : a, b];
+    mockComparisonFetch({
+      draft: draftWorkspace({ criteria: { aggregation: "reported", criteria: after } }),
+      parent: parentWorkspace(null, { criteria: { aggregation: "reported", criteria: before } }),
+    });
+    const { diff } = await loadForkComparison(DRAFT_ID);
+    if (status === "unchanged") {
+      expect(diff.criteria.status).toBe("unchanged");
+      expect(diff.criteria.changes).toEqual([]);
+    } else {
+      expect(diff.criteria.changes).toEqual([{
+        id: expect.stringContaining(a.path), status,
+        fields: status === "changed" ? [{ field: "statement", parent: "Alpha", fork: "Updated" }] : [],
+      }]);
+    }
+  },
+);

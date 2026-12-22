@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 
 import type { Criterion, GradeEntry } from "@/contracts";
 import { Glyph } from "@/components/ui/chip";
-import { criterionForGrade } from "@/lib/criterion-key";
+import { criterionForGrade, repeatedKeys } from "@/lib/criterion-key";
 import { cn } from "@/lib/utils";
 
 import type { ModuleProps } from "../types";
@@ -24,14 +24,15 @@ export default function GradePanel({
   actions,
   capabilities,
 }: Props) {
-  const rows = useMemo(
-    () =>
-      data.grade.entries.map((entry) => ({
-        entry,
-        criterion: criterionForGrade(data.criteria.criteria, entry),
-      })),
-    [data.grade.entries, data.criteria.criteria],
-  );
+  const rows = useMemo(() => {
+    const multipleSources = repeatedKeys(data.criteria.criteria, (item) => item.id);
+    const multipleGrades = repeatedKeys(data.grade.entries, (entry) => entry.criterionId);
+    return data.grade.entries.map((entry) => ({
+      entry,
+      criterion: criterionForGrade(data.criteria.criteria, entry),
+      ambiguous: multipleSources.has(entry.criterionId) || multipleGrades.has(entry.criterionId),
+    }));
+  }, [data.grade.entries, data.criteria.criteria]);
 
   const passing = rows.filter(
     (r) => r.entry.status === "scored" && r.entry.score !== null && r.entry.score >= 1,
@@ -78,13 +79,14 @@ export default function GradePanel({
         </div>
       </header>
 
-      {rows.map(({ entry, criterion }) => (
+      {rows.map(({ entry, criterion, ambiguous }) => (
         <GradeRow
           key={`${entry.dimension}:${entry.criterionId}`}
           instanceId={instanceId}
           entry={entry}
           criterion={criterion}
           config={config}
+          ambiguous={ambiguous}
           canReview={capabilities.canReview}
           onGroundTruth={(v) => void actions["grade.setGroundTruth"](entry.criterionId, v)}
         />
@@ -104,6 +106,7 @@ function GradeRow({
   entry,
   criterion,
   config,
+  ambiguous,
   canReview,
   onGroundTruth,
 }: {
@@ -111,22 +114,20 @@ function GradeRow({
   entry: GradeEntry;
   criterion: Criterion | undefined;
   config: GradePanelConfig;
+  ambiguous: boolean;
   canReview: boolean;
   onGroundTruth: (score: number) => void;
 }) {
   const pass = entry.status === "scored" && entry.score !== null && entry.score >= 1;
   const [open, setOpen] = useState(!pass || !config.collapsePassing);
 
-  /**
-   * A grade for a criterion that is not in the criteria set is not a rendering
-   * edge case — it means the trial was graded against a different bundle
-   * version. Say so rather than showing a blank statement.
-   */
   const statement =
     criterion?.statement ??
     entry.criterionName ??
     entry.description ??
-    `Unknown criterion "${entry.criterionId}" — graded against a different bundle version.`;
+    (ambiguous
+      ? entry.criterionId
+      : `Unknown criterion "${entry.criterionId}" — graded against a different bundle version.`);
   const detailId = `${instanceId}-${entry.dimension}-${entry.criterionId}-detail`;
 
   return (
@@ -180,7 +181,7 @@ function GradeRow({
           ) : null}
           {entry.note ? <p className={cn(entry.failureReason && "mt-2")}>{entry.note}</p> : null}
 
-          {config.showGroundTruth && canReview ? (
+          {config.showGroundTruth && canReview && !ambiguous ? (
             <div className="mt-2.5 flex items-center gap-2 rounded-[var(--radius)] border border-border bg-elev px-2.5 py-2">
               <span className="font-mono text-[11px] text-faint">ground truth</span>
               <div className="flex-1" />
