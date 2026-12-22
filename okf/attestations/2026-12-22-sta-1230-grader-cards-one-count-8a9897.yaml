@@ -20,8 +20,9 @@
   by: "claude/sta-1230-grader-cards-one-count"
   at: "2026-12-22T02:50:42.132674Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Read the line 181 clause about analyze-judge-p after adding the STA-1230 rule, against that guide paragraph's text in analyze.json. Rest of the note not read."
+  details: "Retraction: Retracted: the rebase onto main moved the clause from line 181 to 182; re-recorded below."
 - note: "okf/adrs/adr-0070-compaction-and-window-outside-scoring.md"
   by: "claude/sta-1230-grader-cards-one-count"
   at: "2026-12-22T02:50:45.201508Z"
@@ -34,3 +35,9 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Read lines 978-986, 1058-1066, 1071-1079 and 1090-1098, which cover judge identity and unrecorded reasons; _judge_key behaves as described after the helper rename. Rest not read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1230-grader-cards-one-count"
+  at: "2026-12-22T02:58:50.847229Z"
+  kind: reread
+  status: pass
+  method: "Read the line 182 clause about analyze-judge-p after the rebase onto 97c7f8dfc; it matches the STA-1230 sentences of that guide paragraph, which main did not change. Rest of the note not read."

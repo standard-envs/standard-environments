@@ -29,7 +29,7 @@ def _status_inputs(
     monkeypatch: pytest.MonkeyPatch, board_id, reason="score"
 ) -> AsyncMock:
     """Return a held board with a stale projection and a single public grade."""
-    grades = AsyncMock(return_value=[SimpleNamespace(run_trial_id=uuid4())])
+    grades = AsyncMock(return_value=[SimpleNamespace(run_trial_id=uuid4(), reward=1.0)])
     monkeypatch.setattr(analyze_stats, "visible_grades", grades)
     monkeypatch.setattr(
         analyze_stats, "built_boards", AsyncMock(return_value={board_id})
