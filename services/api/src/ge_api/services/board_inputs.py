@@ -52,6 +52,9 @@ def agent_wrote_nothing(payload: Any, n_output_tokens: int | None) -> bool:
     unrecorded count after a start, or a payload with no agent window, is unknown."""
     if n_output_tokens is not None:
         return n_output_tokens == 0
+    # Review finding (a multi-step payload can name its agent windows only in its steps)
+    # does not hold: Harbor's `TrialResult` always dumps a root `agent_execution`, null
+    # when nothing ran; 0 of 2,139 stored multi-step attempts lack it (2026-12-22).
     if not isinstance(payload, Mapping) or "agent_execution" not in payload:
         return False
     return not any(
