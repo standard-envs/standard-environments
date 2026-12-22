@@ -211,6 +211,7 @@ cost shows in the transcript header, marked estimated, that the server estimates
 batch that names no cost of its own, that a cost the client sends is shown as sent, and
 that it is left out when a step's model or usage has no price and the client sent none.
 
+The Analyze guide's `analyze-se-analyze-where` describes opening benchmark history, refreshing after a failure and pausing reads by closing the list (STA-1288).
 The Analyze guide's `analyze-se-analyze-ownership` explains how rows load histories together and match reports by job and trial selection (STA-1242).
 
 Getting started defines Round in its Core concepts table and has a Roles section (contributor, dev, admin and

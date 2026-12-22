@@ -26,6 +26,7 @@ links:
   - "https://linear.app/standard-environments/issue/STA-1213"
   - "https://linear.app/standard-environments/issue/STA-970"
   - "https://linear.app/standard-environments/issue/STA-1229"
+  - "https://linear.app/standard-environments/issue/STA-1288"
 ---
 
 # ADR-0049: Subscribe before the first cold leaderboard fallback
@@ -120,3 +121,12 @@ read: an owner's imports arrive with the task's other runs, which start as soon 
 opens or a bulk expansion comes into view or gets focus. No read in a task expansion uses this
 wait now. A member with visible runs opens from its graded count even at zero or when a dash
 stands for an unknown count, and a member without runs starts no read.
+
+## Benchmark analysis history (2026-12-22)
+
+SE Analyze subscribes to the viewer and benchmark while the workspace is open.
+The benchmark history query runs when the reader expands the list. A visible
+cold read waits for those two subjects under the same one-second deadline.
+Previously the tab requested the list even when closed, and the first ready
+frame could queue a second request behind it. Closing disables new reads.
+Queued reports keep their own live subjects, and row reports load independently.

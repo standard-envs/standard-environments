@@ -350,20 +350,48 @@ function statusTone(status: Analysis["status"]): string {
 }
 
 /** All round, run-group and jobs analyses of this benchmark, newest first, with button-styled links and no count. */
-function BenchmarkAnalysesList({ analyses, error, hasMore, loadingMore, onLoadMore, onDeleted }: {
-  analyses: readonly Analysis[];
-  error: Error | null;
-  hasMore: boolean;
-  loadingMore: boolean;
-  onLoadMore: () => void;
+function BenchmarkAnalysesList({ source, userId, onDeleted }: {
+  source: BenchmarkSource;
+  userId: string | undefined;
   onDeleted: (ids: readonly string[]) => void;
 }) {
-  if (!analyses.length) {
-    return error ? <p role="alert" className="text-sm text-err">{error.message}</p> : null;
-  }
-  return <details className="rounded-lg border border-border-soft p-3">
+  const [open, setOpen] = useState(false);
+  const client = useQueryClient();
+  const queryKey = benchmarkAnalysesKey(userId, source);
+  const key = hashKey(queryKey);
+  const subjects = useMemo(/** Follow reports by this viewer and other benchmark authors. */ () =>
+    [liveSubject.user(userId), liveSubject.benchmarkAnalyses(source.id)].filter((s): s is string => !!s), [userId, source.id]);
+  const enabled = useLeaderboardRestEnabled({ key, scope: key, subject: subjects, enabled: open, eligible: true, hasRow: false });
+  const query = useInfiniteQuery({
+    queryKey,
+    initialPageParam: undefined as string | undefined,
+    queryFn: /** Fetch one extra report to detect another page. */ ({ pageParam, signal }) => fetchBenchmarkAnalyses(source, { limit: BENCHMARK_ANALYSES_PAGE + 1, cursor: pageParam }, signal),
+    getNextPageParam: /** Resume after the last displayed report. */ (lastPage) => lastPage.length > BENCHMARK_ANALYSES_PAGE ? analysisCursor(lastPage[BENCHMARK_ANALYSES_PAGE - 1]) : undefined,
+    enabled,
+  });
+  const history = maskRefusedQueryResult(client, queryKey, query);
+  const analyses = useMemo(/** Keep the first occurrence across page boundaries. */ () => {
+    const seen = new Set<string>();
+    const items: Analysis[] = [];
+    for (const page of history.data?.pages ?? []) {
+      for (const entry of page.slice(0, BENCHMARK_ANALYSES_PAGE)) {
+        if (seen.has(entry.analysisId)) continue;
+        seen.add(entry.analysisId);
+        items.push(entry);
+      }
+    }
+    return items;
+  }, [history.data]);
+  useLiveSubjects([
+    ...subjects,
+    ...analyses.filter((entry) => entry.status === "queued").map((entry) => liveSubject.analysis(entry.analysisId)),
+  ], queryKey);
+  return <details className="rounded-lg border border-border-soft p-3" onToggle={/** Read history only while expanded. */ (event) => setOpen(event.currentTarget.open)}>
     <summary className={`cursor-pointer list-none ${buttonVariants({ size: "sm" })}`}>All analyses of this benchmark</summary>
-    <div className="mt-2 overflow-x-auto"><table className="w-full text-left text-sm">
+    {history.error ? <p role="alert" className="mt-2 text-sm text-err">{history.error.message}</p> : null}
+    {open && history.isPending ? <p role="status" className="mt-2 text-accent">Loading analyses…</p> : null}
+    {open && history.isSuccess && history.data && !analyses.length ? <p className="mt-2 text-warn">No analyses yet.</p> : null}
+    {open && analyses.length > 0 ? <div className="mt-2 overflow-x-auto"><table className="w-full text-left text-sm">
       <thead><tr className="text-xs text-muted"><th className="pr-3">Started</th><th className="pr-3">Target</th><th className="pr-3">Plugin</th><th className="pr-3">Model</th><th className="pr-3">Status</th><th /></tr></thead>
       <tbody>{analyses.map((a) => <tr key={a.analysisId} className="border-t border-border-soft">
         <td className="whitespace-nowrap py-2 pr-3"><time dateTime={a.createdAt}>{new Date(a.createdAt).toLocaleString()}</time></td>
@@ -373,9 +401,8 @@ function BenchmarkAnalysesList({ analyses, error, hasMore, loadingMore, onLoadMo
         <td className={`pr-3 ${statusTone(a.status)}`}>{a.status}</td>
         <td className="whitespace-nowrap py-1"><span className="inline-flex items-center gap-2"><Link className={buttonVariants({ size: "sm" })} href={`/benchmarks/analyses/${a.analysisId}`}>Open</Link><AnalysisDeleteMenu analysis={a} onDeleted={onDeleted} /></span></td>
       </tr>)}</tbody>
-    </table></div>
-    {error ? <p role="alert" className="mt-2 text-sm text-err">{error.message}</p> : null}
-    {hasMore ? <div className="mt-2"><Button size="sm" disabled={loadingMore} onClick={onLoadMore}>{loadingMore ? "Loading…" : "Load more"}</Button></div> : null}
+    </table></div> : null}
+    {open && history.data && history.hasNextPage ? <div className="mt-2"><Button size="sm" disabled={history.isFetchingNextPage} onClick={/** Append the next page of reports. */ () => void history.fetchNextPage()}>{history.isFetchingNextPage ? "Loading…" : "Load more"}</Button></div> : null}
   </details>;
 }
 
@@ -852,36 +879,6 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
     queryFn: ({ signal }: { signal: AbortSignal }) => fetchAnalyses(c.target!, signal, true),
     enabled: workspace === "analysis" && c.target !== undefined,
   })) });
-  const benchmarkHistoryKey = benchmarkAnalysesKey(identity.userId, source);
-  const benchmarkHistory = useInfiniteQuery({
-    queryKey: benchmarkHistoryKey,
-    initialPageParam: undefined as string | undefined,
-    queryFn: ({ pageParam, signal }) => fetchBenchmarkAnalyses(source, { limit: BENCHMARK_ANALYSES_PAGE + 1, cursor: pageParam }, signal),
-    getNextPageParam: (lastPage) => lastPage.length > BENCHMARK_ANALYSES_PAGE ? analysisCursor(lastPage[BENCHMARK_ANALYSES_PAGE - 1]) : undefined,
-    enabled: workspace === "analysis",
-  });
-  const benchmarkAnalyses = useMemo(() => {
-    const seen = new Set<string>();
-    const items: Analysis[] = [];
-    for (const page of benchmarkHistory.data?.pages ?? []) {
-      for (const entry of page.slice(0, BENCHMARK_ANALYSES_PAGE)) {
-        if (seen.has(entry.analysisId)) continue;
-        seen.add(entry.analysisId);
-        items.push(entry);
-      }
-    }
-    return items;
-  }, [benchmarkHistory.data]);
-  useLiveSubjects(
-    workspace === "analysis"
-      ? [
-          liveSubject.user(identity.userId),
-          liveSubject.benchmarkAnalyses(source.id),
-          ...benchmarkAnalyses.filter((entry) => entry.status === "queued").map((entry) => liveSubject.analysis(entry.analysisId)),
-        ]
-      : [],
-    benchmarkHistoryKey,
-  );
   const savedComparisons = [...new Map(histories.flatMap((h) => (h.data ?? []).filter((a) => a.targetKind === "comparison").map((a) => [a.analysisId, a] as const))).values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const launchable = chosen.filter((candidate): candidate is Candidate & { target: AnalysisTarget } => candidate.launchable && candidate.target !== undefined);
   const launch = useMutation({
@@ -1043,7 +1040,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
       <p className="text-xs text-muted">This saved comparison keeps its original source reports and baseline. Selection changes above do not alter it.</p>
     </div> : null}
     {workspace === "analysis" ? <ComparisonVerdicts groupIds={chosen.flatMap((c) => c.target?.kind === "run_group" ? [c.target.groupId] : [])} /> : null}
-    {workspace === "analysis" ? <BenchmarkAnalysesList analyses={benchmarkAnalyses} error={benchmarkHistory.error} hasMore={Boolean(benchmarkHistory.hasNextPage)} loadingMore={benchmarkHistory.isFetchingNextPage} onLoadMore={() => void benchmarkHistory.fetchNextPage()} onDeleted={dismissDeletedAnalyses} /> : null}
+    {workspace === "analysis" ? <BenchmarkAnalysesList key={hashKey(benchmarkAnalysesKey(identity.userId, source))} source={source} userId={identity.userId} onDeleted={dismissDeletedAnalyses} /> : null}
     {workspace === "analysis" && savedComparisons.length ? <details><summary>Saved comparisons ({savedComparisons.length})</summary><ul>{savedComparisons.map((a) => <li key={a.analysisId} className="flex flex-wrap items-center gap-2"><Link className="text-accent underline" href={`/benchmarks/analyses/${a.analysisId}`}>{new Date(a.createdAt).toLocaleString()} · {a.status} · {a.analysisId.slice(0, 8)}</Link><AnalysisDeleteMenu analysis={a} onDeleted={dismissDeletedComparison} /></li>)}</ul></details> : null}
     {options.data?.refusal === "not_picked" ? <p className="text-sm text-muted"><PickYourOwnLink label="analysis" plugin={options.data.plugin} />. Existing reports remain readable.</p> : options.data?.refusal ? <p className="text-sm text-muted">Analysis launch: {options.data.refusal.replaceAll("_", " ")}. Existing reports remain readable.</p> : null}
     {modelFallback ? <p role="status" className="text-sm text-muted">{modelFallback}</p> : null}

@@ -514,12 +514,16 @@ of that run; a collapsed "All analyses of this run" list (date, plugin version, 
 input tokens, status) picks one into the URL, opens it, or deletes it through the
 existing delete menu. Comparison syntheses are not analyses of the run and are left
 out of that list. Beside the selectors on both published datasets and custom benchmarks,
-a collapsed "All analyses of this benchmark" list (`GET /analyses?dataset_id=` or
+the "All analyses of this benchmark" disclosure starts closed. Opening it enables
+the viewer's history read under ADR-0049. Closing it pauses new reads while
+the live subscription still marks changes for the next opening. Changing
+viewer or benchmark closes it. Refresh retries a failed read while open.
+The list (`GET /analyses?dataset_id=` or
 `custom_benchmark_id=`, 25 per page with a `cursor` keyset cursor and a Load more button,
 no total count) lists every readable round, run-group and jobs analysis of that benchmark
 newest first—including pooled runs, non-completed groups and drifted trial-scoped jobs
 reports—with button-styled `Open` links and the delete menu, updating live through
-`user:<user_id>` and each queued entry's `analysis:<id>` without a timer (comparisons stay
+`user:<user_id>`, `benchmark_analyses:<id>` and each queued entry's `analysis:<id>` without a timer (comparisons stay
 in Saved comparisons and refinement reports stay in Settings → Plugins). On the report
 page (`analysis-view.tsx`), `targetOf()` preserves `trialIds` for trial-scoped `jobs`
 reports so `Other analyses:` links exact `(jobIds, trialIds)` siblings instead of matching
