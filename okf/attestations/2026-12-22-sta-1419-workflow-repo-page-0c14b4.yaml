@@ -12,3 +12,10 @@
   status: pass
   method: "Read the changed Status and the lines on what the page and picker show beside workflow-repository.tsx, agent-traces.tsx, source-browser.tsx and the three data clients. The rest was read against the API code in the record this branch builds on. Renumbered from 0087 after that read, which changed only the number. Decision 6 and the Next round column describe later changes with no code here, so they were not checked against any."
   details: "The Status now says the page is built too."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1419-workflow-repo-page"
+  at: "2026-12-22T20:21:47.394460Z"
+  kind: reread
+  status: pass
+  method: "Read the Linked repository sentences after writing them, against that section in docs_seed/tasks.json, workflow-repository.tsx, source-browser.tsx, the two routes in workflows.py, the tree route in repo_sources.py, workflow_repositories.py, authorize_source_access and head_commit and tree in github_app.py. The rest of the note was not re-read."
+  details: "Names the guide's new Linked repository section and the test that holds its wording."

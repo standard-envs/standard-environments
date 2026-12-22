@@ -899,6 +899,49 @@ def test_plugins_guide_says_how_skill_refinement_is_reached():
         assert control in source and control in text, control
 
 
+def test_tasks_guide_quotes_the_repository_link_as_the_page_and_api_say_it():
+    """A label or refusal reworded in the code has to be reworded in the guide."""
+    services = ROOT / "services" / "api" / "src" / "ge_api"
+    page = (WEB / "components" / "workflow-repository.tsx").read_text()
+    browser = (WEB / "components" / "source-browser.tsx").read_text()
+    tree = (WEB / "components" / "file-tree.tsx").read_text()
+    link = (services / "services" / "workflow_repositories.py").read_text()
+    sources = (services / "services" / "repo_sources.py").read_text()
+    routes = (services / "routers" / "repo_sources.py").read_text()
+    workflows = (services / "routers" / "workflows.py").read_text()
+    core = ROOT / "packages" / "ge-core" / "src" / "ge_core"
+    github = (core / "github_app.py").read_text()
+    text = _section("tasks", "tasks-agent-traces-repository")
+    for words, source in (
+        ("None linked.", page),
+        ("whole repository", page),
+        ("Link a repository", page),
+        ("Connected repository", page),
+        ("You have no connected repositories.", page),
+        ("Could not load your repositories.", page),
+        ("Use the whole repository", page),
+        ("GitHub lists only part of a repository this large, so no folder", page),
+        ("can be picked. You can use the whole repository.", page),
+        ("Use folder", tree),
+        ("Search source paths", browser),
+        ("Previous files", browser),
+        ("Next files", browser),
+        ("Showing full paths because this page has deeply nested folders.", browser),
+        ("must be a folder inside the repository, such as evals/web", link),
+        ("the owner no longer has access to", sources),
+        ("no repository source", sources),
+        ("GitHub answered", routes),
+        ("GitHub did not answer", routes),
+        ("Workflow not found", workflows),
+        ("the GitHub App is no longer installed", github),
+        ("is not in installation", github),
+        ("no commit at", github),
+        ("no tree", github),
+    ):
+        assert words in source, f"the code no longer says {words!r}"
+        assert words in text, f"the guide does not say {words!r}"
+
+
 def test_plugins_guide_names_the_open_code_review_traces_artifact():
     """Its name, days and name words match the workflow and keep_traces.py."""
     import yaml
