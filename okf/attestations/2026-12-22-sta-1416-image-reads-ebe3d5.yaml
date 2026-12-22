@@ -68,3 +68,10 @@
   status: pass
   method: "After the local review: read only the Phase 2 provisioning paragraph against infra/gcpbatch/job_identities.tf and main.tf. The rest of the note was not re-read."
   details: "Says the repository grants will replace the project-wide reader role."
+- note: "okf/runbooks/benchmark-onboarding.md"
+  by: "claude/sta-1416-image-reads"
+  at: "2026-12-22T18:38:25.858563Z"
+  kind: reread
+  status: pass
+  method: "Named by freshness because infra/gcpbatch/README.md, its resource, changed. Read Prerequisites and Steps 1 to 4 against the README's source mirror section and trial_image_repositories in infra/gcpbatch/main.tf. The note puts every benchmark image in the ge repository and bakes as ge-batch-runner, which holds a reader grant there. The rest of the note was not re-read."
+  details: "No text change: the images it names stay readable."
