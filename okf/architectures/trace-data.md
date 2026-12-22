@@ -727,7 +727,7 @@ one batch at a time into `atif/<cli>/<session>.json` (validating each step again
 the `Trajectory` envelope and `FinalMetrics`; subfolder and file names are percent-encoded from
 `cli` and `cli_session_id` with no hardcoded CLI names). On re-saves after late batches or a
 resume, any session already listed in `run.json` with the same `batches` count whose ATIF file
-exists is reused without reopening a writer. Stream writes (`open_write(..., atomic=True)`)
+streams to the recorded `sha256` is reused without reopening a writer. Stream writes (`open_write(..., atomic=True)`)
 commit atomically on clean close and abort on error (temp+replace locally;
 `TextIOWrapper.detach()` + `BlobWriter.terminate()` on GCS), leaving `atomic=False` unchanged
 for `plugin_exec`. A session whose ATIF cannot be built (no steps, missing or oversized batch,

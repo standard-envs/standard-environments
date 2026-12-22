@@ -356,6 +356,18 @@ def _existing_is_newer(data: bytes, seen: _Seen) -> bool:
     return False
 
 
+def _file_matches_sha256(store: WorkflowSaveStore, name: str, expected: str) -> bool:
+    """True when *name* streams bytes whose SHA-256 matches *expected*."""
+    try:
+        with store.open_read(name) as reader:
+            digest = hashlib.sha256()
+            while chunk := reader.read(1024 * 1024):
+                digest.update(chunk)
+    except NamedObjectMissing:
+        return False
+    return digest.hexdigest() == expected
+
+
 def _reusable_sessions(data: bytes) -> dict[tuple[str, str], tuple[str, str, int, int]]:
     """Map `(cli, id)` to `(atif, sha256, batches, steps)` from `run.json`."""
     try:
@@ -499,7 +511,9 @@ async def settle_run_save(
             prior is not None
             and prior[0] == rel
             and prior[2] == int(one.last_batch)
-            and await store.exists(folder + rel)
+            and await asyncio.to_thread(
+                _file_matches_sha256, store, folder + rel, prior[1]
+            )
         ):
             saved.append(
                 _SavedSession(

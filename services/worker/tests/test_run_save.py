@@ -450,6 +450,33 @@ async def test_late_batch_on_one_session_reuses_unchanged_session_and_opens_one_
     assert after["session_batches"][str(second.session_id)] == 2
 
 
+async def test_reuse_verifies_existing_atif_sha256_and_repairs_stale_overwrite(
+    world: World,
+) -> None:
+    """If an overlapping older pass overwrites `s1.json` after `run.json` recorded
+    batch 2, the retry pass sees the hash mismatch and rewrites batch 2."""
+    lead = await world.session("s1", [_step(1, source="user")])
+    await world.save()
+    stale_atif = await world.store.read(f"{PREFIX}atif/claude-code/s1.json")
+
+    await world.batch(lead, [_step(2, "call-2")])
+    await world.save()
+    newer_summary = await world.summary()
+    expected_sha = newer_summary["seats"][0]["sessions"][0]["sha256"]
+
+    # Overlapping older pass closes late, putting batch 1 back over s1.json.
+    await world.store.write(f"{PREFIX}atif/claude-code/s1.json", stale_atif)
+
+    # Retry pass sees batches==2 in run.json, checks sha256, detects mismatch and heals.
+    await world.save()
+
+    healed = await world.store.read(f"{PREFIX}atif/claude-code/s1.json")
+    assert hashlib.sha256(healed).hexdigest() == expected_sha
+    traj = Trajectory.model_validate_json(healed)
+    assert [s.step_id for s in traj.steps] == [1, 2]
+    assert (await world.summary())["seats"][0]["sessions"][0]["sha256"] == expected_sha
+
+
 async def test_all_failed_run_with_steps_writes_run_json_and_zero_step_run_writes_none(
     world: World,
 ) -> None:

@@ -60,7 +60,11 @@ class CreateOnlyObjectStore(NamedObjectStore, Protocol):
 
 
 class WorkflowSaveStore(NamedObjectStore, Protocol):
-    """A named store with streaming writes and version-checked replaces."""
+    """A named store with streaming reads/writes and version-checked replaces."""
+
+    def open_read(self, name: str) -> IO[bytes]:
+        """Stream bytes from *name*, raising `NamedObjectMissing` when absent."""
+        ...
 
     def open_write(
         self, name: str, *, content_type: str = "text/plain", atomic: bool = False
