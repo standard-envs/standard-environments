@@ -9983,6 +9983,41 @@
             "title": "Requested By",
             "type": "string"
           },
+          "resume_of": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resume Of"
+          },
+          "retry_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retry At"
+          },
+          "retry_attempt": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retry Attempt"
+          },
           "run_id": {
             "format": "uuid",
             "title": "Run Id",
@@ -10040,6 +10075,18 @@
               }
             ],
             "title": "Unique Bytes"
+          },
+          "upload_progress": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Upload Progress"
           },
           "upload_seconds": {
             "anyOf": [
@@ -44987,6 +45034,50 @@
           }
         },
         "summary": "Cancel Dataset Pipeline Run",
+        "tags": [
+          "dataset-pipelines"
+        ]
+      }
+    },
+    "/dataset-pipelines/runs/{run_id}/resume": {
+      "post": {
+        "description": "Join a retained publication after an interrupted upload.",
+        "operationId": "resumeDatasetPipelineRun",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatasetPipelineRunRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Resume Dataset Pipeline Run",
         "tags": [
           "dataset-pipelines"
         ]
