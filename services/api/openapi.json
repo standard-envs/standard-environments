@@ -69384,6 +69384,62 @@
         ]
       }
     },
+    "/workflows/{workflow_id}/runs/{run_id}/files/{path}": {
+      "get": {
+        "description": "Stream the manifest or an ATIF file it names to an authorized reader.",
+        "operationId": "downloadWorkflowRunFile",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workflow_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Workflow Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "title": "Path",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Download a file from an ended workflow run",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
     "/workflows/{workflow_id}/sessions/{session_id}/stream": {
       "get": {
         "description": "Stream `step` and `state` SSE frames from stored batches, woken by database\nnotices with no polling; stays open past session end so late batches arrive.",
