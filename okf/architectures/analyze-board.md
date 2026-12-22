@@ -2973,7 +2973,7 @@ rule, in `web/src`:
   answers after the withdrawal, which with no grant answers under the viewer's own
   access, as the board read then does.
 - Each time a grant or a waiting outcome starts answering, a count shared by every view
-  of the board goes up (`useAnalyzeBoardStatus`), and the status key and the viewer's
+  of the board, never fetched or collected, goes up (`useAnalyzeBoardStatus`), and the status key and the viewer's
   own board REST key end with it (a grant's REST key ends with `grant` instead); neither
   read takes a placeholder from an earlier count, so a later
   return to the API never draws an answer from before. The first status GET after that

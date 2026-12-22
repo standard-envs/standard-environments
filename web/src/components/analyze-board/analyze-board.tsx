@@ -1,6 +1,6 @@
 "use client";
 
-import { hashKey, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { hashKey, skipToken, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { analyzeBoardKey, boardFromParts, boardSourceKey, documentParts, fetchAnalyzeBoard, fetchAnalyzeBoardStatus, isBuilt, isHeldForRun, isMarked, sharedStatus, viewerStats, type BoardConfiguration, type BoardJudge, type BoardSource } from "@/data/analyze-board";
@@ -284,7 +284,8 @@ export function useAnalyzeBoardStatus(source: BoardSource, userId: string, revis
   const [answeredByReplica, setAnsweredByReplica] = useState(false);
   if (served && !answeredByReplica) setAnsweredByReplica(true);
   const scope = hashKey(board);
-  const epoch = useQuery({ queryKey: ["analyze-board-replica", scope], queryFn: () => 0, initialData: 0, enabled: false }).data;
+  // The count is never fetched or collected, so no refetch of every query and no expiry takes it back to zero.
+  const epoch = useQuery({ queryKey: ["analyze-board-replica", scope], queryFn: skipToken, initialData: 0, gcTime: Infinity }).data;
   useEffect(() => {
     if (served) queryClient.setQueryData<number>(["analyze-board-replica", scope], /** One more count. */ (count) => (count ?? 0) + 1);
   }, [served, queryClient, scope]);

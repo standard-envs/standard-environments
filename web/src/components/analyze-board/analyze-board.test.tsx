@@ -2144,7 +2144,7 @@ it("keeps the drawn board through a waiting outcome only for the same viewer and
   expect(urls(fetchMock)).toHaveLength(asked);
 });
 
-it("never draws a stale cached REST answer from before a grant once the replica stops answering, and draws the next stored answer", async () => {
+it.each([["", false], [" in a view opened after every read was asked again with none open", true]])("never draws a stale cached REST answer from before a grant once the replica stops answering, and draws the next stored answer%s", async (_, refetchAll) => {
   const fetchMock = serve();
   const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
   const statusUrl = SHARED_STATUS;
@@ -2157,15 +2157,21 @@ it("never draws a stale cached REST answer from before a grant once the replica 
   const granted = `Calculated ${new Date(GRANT_STATUS.computed_at).toLocaleString()}`;
   zero.shared = { grant: undefined, state: undefined };
   const client = freshClient();
-  const { rerender } = render(sharedBoard(client));
+  const { rerender, unmount } = render(sharedBoard(client));
   expect(await screen.findByText(old)).toBeTruthy();
   zero.shared = { grant: grant(), state: undefined };
   rerender(sharedBoard(client));
   expect(await screen.findByText(granted)).toBeTruthy();
   hold = true;
   zero.shared = { grant: undefined, state: undefined };
-  rerender(sharedBoard(client));
-  await waitFor(() => expect(urls(fetchMock).filter((url) => url === statusUrl)).toHaveLength(2));
+  if (refetchAll) {
+    unmount();
+    hold = false;
+    await act(async () => { await client.refetchQueries(); });
+    hold = true;
+    render(sharedBoard(client));
+  } else rerender(sharedBoard(client));
+  await waitFor(() => expect(urls(fetchMock).filter((url) => url === statusUrl)).toHaveLength(refetchAll ? 3 : 2));
   expect(screen.queryByText(old)).toBeNull();
   await act(async () => { late(json({ kind: "pending" })); });
   expect(screen.queryByText(old)).toBeNull();
