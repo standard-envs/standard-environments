@@ -664,8 +664,8 @@ async def reads_stored_setup(
     benchmark: CustomBenchmark | None,
     stored: Any,
 ) -> bool:
-    """Whether this reader may have a setup's stored page: on a benchmark by Standard's
-    rule (exactly its runs, every trial and task), on a dataset every trial and task."""
+    """Use Standard's checks, including `public_history`, on benchmarks.
+    A dataset requires access to every covered trial and task."""
     coverage = coverage_of(stored)
     if coverage is None:
         return False

@@ -47,7 +47,10 @@ Since STA-1039 (2026-12-21), `public_history` exempts a covered task from aliasi
 when it has no `case_key`, neither version has an unapproved generated origin,
 and the live published benchmark holds a later version of its `org/name` at the pinned digest.
 A board whose only aliases were such tasks is granted.
-Stored leaderboard reads share this predicate in `visibility.py` (STA-1292).
+For custom benchmarks, the REST leaderboard uses this same predicate from
+`visibility.py` for stored Standard pages, missing partition checks, group summaries
+and Model groups (STA-1292). Run scores, dataset pages and Zero page grants keep
+their own task checks.
 Keep the private input list and the queue out of Zero.
 
 The worker uses the existing contributor stand-in with a new identity and no
