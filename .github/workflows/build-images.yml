@@ -1,10 +1,10 @@
 name: Build images
-# Names the commit this run builds (CI's tested one, or a dispatch's tip), not main's tip;
-# a release names it.
+# Names the commit this run builds: CI's tested one, or main's tip for a dispatch.
+# A release names it.
 run-name: Build images ${{ github.event.workflow_run.head_sha || github.sha }}
 
 # Build the main tip CI passed on beast (older tips are superseded); a release deploys it.
-# A dispatch builds main's tip too: a private merge's wake-up, which ships on the next release.
+# A dispatch builds main's tip too (a private merge's wake-up); it ships with a tick or release.
 on:
   workflow_run:
     workflows: [CI]

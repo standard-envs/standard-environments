@@ -145,10 +145,10 @@ hour: four hours had been chosen only to deploy less often, and an hour is the w
    policy changes, so a dispatch by the App migrates and deploys nothing. Build's
    supersession lists only `workflow_run` runs (`deploy_decide.py`), so a dispatched run is
    not cancelled by a newer one, and one whose tip has moved fails its own admission like a
-   stale CI-started run. A dispatch skips CI's `merged` marker, because Migrate's
-   `require-migration-head.sh` still refuses a commit with no successful CI push run, and
-   its `hosted-image-build` record is read as the previous record like a CI-started run's
-   (`hosted_build_record.py`). Releases coalesce: GitHub keeps one waiting run per queue and
+   stale CI-started run. A dispatch skips CI's `merged` marker; Migrate's
+   `require-migration-head.sh` still refuses a commit with no successful CI push run. A
+   dispatched Build's `hosted-image-build` record is read as the previous record, like a
+   CI-started run's (`hosted_build_record.py`). Releases coalesce: GitHub keeps one waiting run per queue and
    replaces it when a newer one arrives, and no change is lost because each Migrate and
    Deploy run decides on everything since the last applied run. A waiting rollback is
    replaceable, as before.
@@ -171,10 +171,10 @@ hour: four hours had been chosen only to deploy less often, and an hour is the w
 - **Run Build, Migrate and Deploy as one outer run of reusable workflows** (REPO-SEPARATION
   PR 10, dropped 2026-12-22). Rejected: the migrator's and deployer's trust policies require
   `workflow_ref` to be `migrate-database.yml` or `deploy.yml` on `main`
-  (`github_migrations.tf`, `deployer.tf`), so a caller puts those bindings in question, a
-  change nobody asked for, and one shared lock would undo the owner's separate Migrate and
-  Deploy queues (#532). Revisit only if a real release shows the separate queues break a
-  release pair.
+  (`github_migrations.tf`, `deployer.tf`), and what `workflow_ref` holds inside a reusable
+  workflow was not tested, so an outer run may need a trust-policy change. One shared lock
+  would also undo the owner's separate Migrate and Deploy queues (#532). Revisit only if a
+  real release shows the separate queues break a release pair.
 
 ## Consequences
 

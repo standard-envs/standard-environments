@@ -26,3 +26,17 @@
   status: pass
   method: "Read ADR-0028 138-157 (decision 9) and main-vm.md 794-808 (the wake-up paragraph) in the previous command at this tree, against build-images.yml 20-36, hosted_build_record.py 44-64 and deploy_decide.py 203-216; earlier this session read require-migration-head.sh whole and its call sites in migrate-database.yml (207, 268, 311), main-vm.md 605-620, deploy.yml 200-240. No edit since. Not re-read: the rest of ADR-0028 and main-vm.md."
   details: "Decision 9 and the wake-up paragraph now say a dispatch skips CI's merged marker while Migrate's guard still requires a successful CI push run, and that a dispatched Build's image record is read like a CI-started one's."
+- note: "okf/adrs/adr-0028-deploys-ship-on-a-release.md"
+  by: "claude/separation-10-public-release-queue"
+  at: "2026-12-22T14:35:20.434747Z"
+  kind: reread
+  status: pass
+  method: "Read in this command ADR-0028 135-180 (decision 9 and the rejected outer-run alternative) and main-vm.md 794-808 (the wake-up paragraph), against build-images.yml 1-36; earlier this session read hosted_build_record.py 44-64, deploy_decide.py 203-216, require-migration-head.sh whole, its three call sites in migrate-database.yml (207, 268, 311) and deploy.yml 200-240. The wording changed only by splitting sentences and replacing the vague 'puts those bindings in question' with the untested workflow_ref claim. Not re-read: the rest of ADR-0028 and main-vm.md."
+  details: "Decision 9's skipped-marker and record sentences are split in two, and the rejected outer-run alternative says what workflow_ref inside a reusable workflow was not tested."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/separation-10-public-release-queue"
+  at: "2026-12-22T14:35:20.434747Z"
+  kind: reread
+  status: pass
+  method: "Read in this command ADR-0028 135-180 (decision 9 and the rejected outer-run alternative) and main-vm.md 794-808 (the wake-up paragraph), against build-images.yml 1-36; earlier this session read hosted_build_record.py 44-64, deploy_decide.py 203-216, require-migration-head.sh whole, its three call sites in migrate-database.yml (207, 268, 311) and deploy.yml 200-240. The wording changed only by splitting sentences and replacing the vague 'puts those bindings in question' with the untested workflow_ref claim. Not re-read: the rest of ADR-0028 and main-vm.md."
+  details: "Decision 9's skipped-marker and record sentences are split in two, and the rejected outer-run alternative says what workflow_ref inside a reusable workflow was not tested."
