@@ -33,29 +33,24 @@ terraform -chdir=infra/sandboxes test -no-color
 
 ## What the network lets through
 
-Sandbox VMs carry the tag `sandbox`, and `sandbox-gateway-only` too when they may reach only
-the gateway. The gateway machine carries `sandbox-gateway`. The rules are the table in
-[`firewall.tf`](firewall.tf):
-
-- Into a sandbox: SSH from the gateway's subnet. Nothing else, not even another sandbox.
-- Into the gateway machine: its inside port from sandboxes, its outside port from Google's
-  load balancers, and SSH through Google IAP.
-- Out of a sandbox: the gateway's subnet and the internet, but no private address. With
-  `sandbox-gateway-only`, the gateway's subnet alone.
+The rules are the table in [`firewall.tf`](firewall.tf). They use three tags: `sandbox` on
+every sandbox VM, `sandbox-gateway-only` beside it on one that gets the stricter outbound rule,
+and `sandbox-gateway` on the gateway machine.
 
 Google's metadata server answers a VM whatever these rules say, with the project's own metadata
 too, so never store a secret in the metadata of `sandbox_project_id`.
 
 ## Accounts
 
-| Account | May |
+| Account | Who acts as it |
 | --- | --- |
-| `se-sandbox-launcher` | Read machines, disks, images and operations, and use any image of the sandbox project. Create, change and delete only instances, disks and images whose name starts `se-sbx-`. Place a machine on the VM subnet. Read and write the output bucket |
-| `se-sandbox-gateway` | Write logs and metrics, and pull from the `sandbox-gateway` repository |
+| `se-sandbox-launcher` | The API, when it manages sandboxes |
+| `se-sandbox-gateway` | The gateway machine |
 
-The API's account (`api_service_account`) and `launcher_token_creators` act as the launcher with
-tokens that last at most an hour; there is no key. The launcher cannot attach a service account
-to a VM. The API's account is also the only one that signs with `ssh-ca`.
+Their rights are the grants in [`accounts.tf`](accounts.tf), [`buckets.tf`](buckets.tf) and
+[`registry.tf`](registry.tf); the grant to sign with `ssh-ca` is in [`kms.tf`](kms.tf). This root
+makes no key file for either account: `api_service_account` and `launcher_token_creators` mint the
+launcher's short-lived tokens.
 
 ## Outputs
 

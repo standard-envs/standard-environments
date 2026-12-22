@@ -1,5 +1,5 @@
 # The gateway's image has a repository of its own: Google grants reading per repository,
-# and `ge` holds every other image of ours.
+# so the grant below covers none of our other images.
 
 resource "google_artifact_registry_repository" "gateway" {
   project       = var.project_id

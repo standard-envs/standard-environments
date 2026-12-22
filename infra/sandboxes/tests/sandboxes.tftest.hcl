@@ -22,9 +22,21 @@ override_resource {
 }
 
 override_resource {
-  target          = google_project_iam_custom_role.launcher
+  target          = google_project_iam_custom_role.launcher["read"]
   override_during = plan
-  values          = { id = "projects/sandboxes-test/roles/custom" }
+  values          = { id = "projects/sandboxes-test/roles/read" }
+}
+
+override_resource {
+  target          = google_project_iam_custom_role.launcher["write"]
+  override_during = plan
+  values          = { id = "projects/sandboxes-test/roles/write" }
+}
+
+override_resource {
+  target          = google_project_iam_custom_role.launcher["network"]
+  override_during = plan
+  values          = { id = "projects/sandboxes-test/roles/network" }
 }
 
 override_resource {
@@ -154,6 +166,28 @@ run "the_launcher_only_reads_and_uses_the_vm_subnet_elsewhere" {
       && google_compute_subnetwork_iam_member.launcher_network.subnetwork == "se-sandboxes-vms"
     )
     error_message = "The launcher may place a machine on the VM subnet and no other."
+  }
+}
+
+run "each_launcher_grant_binds_its_own_role" {
+  command = plan
+
+  assert {
+    condition = (
+      google_project_iam_member.launcher_reads.role == "projects/sandboxes-test/roles/read"
+      && length(google_project_iam_member.launcher_reads.condition) == 0
+      && google_project_iam_member.launcher_writes.role == "projects/sandboxes-test/roles/write"
+      && google_compute_subnetwork_iam_member.launcher_network.role == "projects/sandboxes-test/roles/network"
+    )
+    error_message = "The project-wide grant with no condition is the read role, the one with the name condition is the write role, and the subnet's is the network role."
+  }
+
+  assert {
+    condition = alltrue([
+      for grant in [google_project_iam_member.launcher_reads, google_project_iam_member.launcher_writes, google_compute_subnetwork_iam_member.launcher_network] :
+      grant.member == "serviceAccount:se-sandbox-launcher@sandboxes-test.iam.gserviceaccount.com"
+    ])
+    error_message = "All three grants go to the launcher."
   }
 }
 

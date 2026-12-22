@@ -1,5 +1,5 @@
 # No peering and no NAT: a VM leaves by its own address, and no other network of ours is
-# reachable from here. 10.125 is clear of batch (10.121), Temporal, the app and Cloud SQL (10.124).
+# joined to this one. 10.125 is clear of batch (10.121), Temporal, the app and Cloud SQL (10.124).
 
 resource "google_compute_network" "sandboxes" {
   name                    = "se-sandboxes"

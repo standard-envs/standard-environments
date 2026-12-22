@@ -21,8 +21,8 @@ locals {
   launcher_member = "serviceAccount:${google_service_account.launcher.email}"
   gateway_member  = "serviceAccount:${google_service_account.gateway.email}"
 
-  # No role holds compute.instances.setServiceAccount, and the launcher may act as no
-  # account, so it cannot put a Google identity on a VM.
+  # No role here lets the launcher act as an account, which Google requires before it puts
+  # an identity on a VM, and none holds compute.instances.setServiceAccount.
   launcher_roles = {
     read = {
       id    = "seSandboxLauncherRead"

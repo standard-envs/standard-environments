@@ -95,10 +95,8 @@ ge-dev-temporal-allow-iap      IN   35.235.240.0/20  tcp:22,7233,8080
 ge-dev-temporal-deny-ingress   IN   0.0.0.0/0        deny all
 ```
 
-The rules of `se-sandboxes` are the table in `infra/sandboxes/firewall.tf`. A sandbox accepts
-SSH from the gateway's subnet and nothing else, and reaches that subnet and the internet but
-no other private address. One tagged `sandbox-gateway-only` reaches the gateway's subnet alone.
-They were read from the Terraform, not from Google.
+The rules of `se-sandboxes` are the table in [`infra/sandboxes/firewall.tf`](../../infra/sandboxes/firewall.tf),
+which is what Terraform declares and not a live read.
 
 ## The tailnet
 
@@ -111,8 +109,9 @@ port 7233: the admin page has no login, so it, SSH and the HTTP API stay on IAP.
 and uses none of the Temporal VM's credentials.
 
 Google drops any inbound packet that no rule allows, so `ge-dev-app`, which has no deny
-rule of its own, is as closed to the internet as the others. Outbound is open on all but
-`se-sandboxes`. A public address on a VM is therefore its way out and not a way in.
+rule of its own, is as closed to the internet as the Temporal and batch networks. Outbound is
+open on all three; `se-sandboxes` has outbound rules of its own. A public address on a VM
+is therefore its way out and not a way in.
 
 ## Why batch VMs take a public address
 
