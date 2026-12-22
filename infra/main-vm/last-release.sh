@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # One fact about production releases from GitHub Deployments (KTD9), per mode: a release's
 # commit or payload, the newest attempt, the database's schema, or a gateway or Terraform apply.
-# Usage: last-release.sh sha | payload [<commit|release-id>] | last-payload | newest-payload | billing-digest <commit> | newest-state | newest-sha | pending-args | schema-sha [<older-commit>] | gateway-sha | gateway-failed | terraform-sha | terraform-failed | state <id>
+# Usage: last-release.sh sha | payload [<commit|release-id>] | last-payload | newest-payload | billing-digest <commit|commit:release-id:heads> | newest-state | newest-sha | pending-args | schema-sha [<older-commit>] | gateway-sha | gateway-failed | terraform-sha | terraform-failed | state <id>
 set -euo pipefail
 
 # GitHub API reads use the helper to retry transient network failures (STA-198).
 retry_network="$(dirname "${BASH_SOURCE[0]}")/../../scripts/retry_network.sh"
-mode="${1:?usage: last-release.sh sha | payload [<commit|release-id>] | last-payload | newest-payload | billing-digest <commit> | newest-state | newest-sha | pending-args | schema-sha [<older-commit>] | gateway-sha | gateway-failed | terraform-sha | terraform-failed | state <id>}"
+mode="${1:?usage: last-release.sh sha | payload [<commit|release-id>] | last-payload | newest-payload | billing-digest <commit|commit:release-id:heads> | newest-state | newest-sha | pending-args | schema-sha [<older-commit>] | gateway-sha | gateway-failed | terraform-sha | terraform-failed | state <id>}"
 want="${2:-}"
 repo="${GITHUB_REPOSITORY:?set GITHUB_REPOSITORY (owner/name)}"
 
@@ -234,18 +234,22 @@ fi
 # Only deploy.yml's own Deployments carry this task; Actions also makes payload-less
 # ones (task "deploy") for every job that names the environment.
 if [[ "${mode}" == billing-digest && -z "${want}" ]]; then
-  echo "usage: last-release.sh billing-digest <commit>" >&2
+  echo "usage: last-release.sh billing-digest <commit|commit:release-id:heads>" >&2
   exit 2
 fi
-if [[ "$mode" == payload && "$want" =~ ^[1-9][0-9]*-[1-9][0-9]*$ ]]; then
+recorded=""
+if [[ "$mode" == billing-digest && "$want" == *:*:* ]]; then
+  # A public commit can carry several private revisions. Use schema-sha's effective heads.
+  recorded="${want##*:}"
+  release=""
+elif [[ "$mode" == payload && "$want" =~ ^[1-9][0-9]*-[1-9][0-9]*$ ]]; then
   release="$(newest_success production "&task=main-vm-release" "" "$want")"
 else
   release="$(newest_success production "&task=main-vm-release${want:+&sha=${want}}" "${want}")"
 fi
 if [[ "${mode}" == billing-digest ]]; then
-  # The commit's own success wins when it names billing_job. Otherwise the newest
+  # For a plain SHA the commit's own success wins when it names billing_job. Otherwise the newest
   # same-head success that names one does. `payload` does not do this.
-  recorded=""
   if [[ -n "${release}" ]]; then
     fields="$(release_fields "${release%%:*}")" || exit 1
     if [[ -z "${fields#*$'\t'}" ]]; then

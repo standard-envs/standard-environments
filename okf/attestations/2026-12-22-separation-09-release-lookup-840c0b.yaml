@@ -26,3 +26,10 @@
   status: pass
   method: "Reread lines 127\u2013165 after the guard change against require-migration-head.sh, the pending and migrate jobs in migrate-database.yml and schema-sha in last-release.sh. Did not review the other sections or use a live database."
   details: "The hosted guard checks ancestry. Pending checks schema changes since the applied hosted commit, including both names of renamed files. The migration Deployment stores the pair, release ID and effective heads."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/separation/09-release-lookup"
+  at: "2026-12-22T23:52:00.551808Z"
+  kind: reread
+  status: pass
+  method: "Reread lines 1715\u20131727 against schema-sha, billing-digest and their release lookups in infra/main-vm/last-release.sh. Did not reread unrelated VM procedures or contact production."
+  details: "The billing recovery command passes the complete migration identity. Paired lookup matches recorded effective heads. Plain SHA lookup still prefers the successful release of that commit when it names billing_job."

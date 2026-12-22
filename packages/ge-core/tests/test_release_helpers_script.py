@@ -215,6 +215,61 @@ def test_rollback_by_release_id_uses_the_selected_private_build(
     assert json.loads(_last(github, "payload", "1-1").stdout) == history[1]["payload"]
 
 
+def test_billing_digest_uses_the_paired_migration_heads(
+    github: dict[str, str], tmp_path: Path
+) -> None:
+    """A newer release of the public SHA can carry different private migrations."""
+    deployments = f"repos/{github['GITHUB_REPOSITORY']}/deployments"
+    migration = {
+        "id": 9,
+        "sha": NEW,
+        "environment": "production",
+        "task": "database-migration",
+        "payload": {
+            "public_commit": NEW,
+            "private_commit": "a" * 40,
+            "release_id": "88-1",
+            "alembic_head": "aa,bb",
+        },
+    }
+    _api(tmp_path, f"{deployments}/9/statuses", [{"state": "success"}])
+    releases = []
+    for number, head, private in [(2, "aa,cc", "b"), (1, "aa,bb", "a")]:
+        payload = {
+            **_payload(NEW, head, "registry/control-plane@sha256:" + private * 64),
+            "pair": {
+                "release_id": f"88-{number}",
+                "public": {"sha": NEW},
+                "private": {"sha": private * 40},
+            },
+        }
+        row = {**migration, "task": "main-vm-release", "id": number, "payload": payload}
+        releases.append(row)
+        _api(tmp_path, f"{deployments}/{number}", row)
+    _api(tmp_path, deployments, [migration, *releases])
+
+    schema = _last(github, "schema-sha")
+    assert schema.returncode == 0, schema.stderr
+    assert schema.stdout.strip() == f"{NEW}:88-1:aa,bb"
+    paired = _last(github, "billing-digest", schema.stdout.strip())
+    assert paired.returncode == 0, paired.stderr
+    assert (
+        json.loads(paired.stdout)["billing_job"]
+        == "registry/control-plane@sha256:" + "a" * 64
+    )
+
+    plain = _last(github, "billing-digest", NEW)
+    assert plain.returncode == 0, plain.stderr
+    assert (
+        json.loads(plain.stdout)["billing_job"]
+        == "registry/control-plane@sha256:" + "b" * 64
+    )
+
+    missing = _last(github, "billing-digest", f"{NEW}:88-3:aa,dd")
+    assert missing.returncode != 0
+    assert missing.stdout == ""
+
+
 def test_a_later_release_of_the_same_head_supplies_its_billing_digest(
     github: dict[str, str], tmp_path: Path
 ) -> None:
