@@ -1,24 +1,24 @@
 - note: "okf/runbooks/main-vm.md"
   by: "agent8/sta-1206"
-  at: "2026-12-22T00:51:22.384813Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: Read the grant sentences against main_vm.tf main_vm_workflow_batch_cleanup (reuses gePluginRunApiCleanup, condition startsWith objects/users/ and extract /objects/users/{owner}/workflows/ non-empty). Rest of each note not re-read."
+  at: "2026-12-22T00:56:16.836314Z"
+  kind: reread
+  status: pass
+  method: "Read the edited grant sentences against main_vm.tf main_vm_workflow_batch_cleanup and main_vm_plugin_run_cleanup: two bindings of gePluginRunApiCleanup, runtime plus developer accounts, condition startsWith objects/users/ and extract of /objects/users/{owner}/workflows/ non-empty. The rest of each note was not re-read."
 - note: "okf/architectures/content-addressed-storage.md"
   by: "agent8/sta-1206"
-  at: "2026-12-22T00:51:22.384813Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: Read the grant sentences against main_vm.tf main_vm_workflow_batch_cleanup (reuses gePluginRunApiCleanup, condition startsWith objects/users/ and extract /objects/users/{owner}/workflows/ non-empty). Rest of each note not re-read."
+  at: "2026-12-22T00:56:16.836314Z"
+  kind: reread
+  status: pass
+  method: "Read the edited grant sentences against main_vm.tf main_vm_workflow_batch_cleanup and main_vm_plugin_run_cleanup: two bindings of gePluginRunApiCleanup, runtime plus developer accounts, condition startsWith objects/users/ and extract of /objects/users/{owner}/workflows/ non-empty. The rest of each note was not re-read."
 - note: "okf/architectures/gcp-control-plane.md"
   by: "agent8/sta-1206"
-  at: "2026-12-22T00:51:22.384813Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: Read the grant sentences against main_vm.tf main_vm_workflow_batch_cleanup (reuses gePluginRunApiCleanup, condition startsWith objects/users/ and extract /objects/users/{owner}/workflows/ non-empty). Rest of each note not re-read."
+  at: "2026-12-22T00:56:16.836314Z"
+  kind: reread
+  status: pass
+  method: "Read the edited grant sentences against main_vm.tf main_vm_workflow_batch_cleanup and main_vm_plugin_run_cleanup: two bindings of gePluginRunApiCleanup, runtime plus developer accounts, condition startsWith objects/users/ and extract of /objects/users/{owner}/workflows/ non-empty. The rest of each note was not re-read."
 - note: "okf/architectures/run-submission.md"
   by: "agent8/sta-1206"
-  at: "2026-12-22T00:51:22.384813Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: Read the grant sentences against main_vm.tf main_vm_workflow_batch_cleanup (reuses gePluginRunApiCleanup, condition startsWith objects/users/ and extract /objects/users/{owner}/workflows/ non-empty). Rest of each note not re-read."
+  at: "2026-12-22T00:56:16.836314Z"
+  kind: reread
+  status: pass
+  method: "Read the edited grant sentences against main_vm.tf main_vm_workflow_batch_cleanup and main_vm_plugin_run_cleanup: two bindings of gePluginRunApiCleanup, runtime plus developer accounts, condition startsWith objects/users/ and extract of /objects/users/{owner}/workflows/ non-empty. The rest of each note was not re-read."

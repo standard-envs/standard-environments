@@ -128,7 +128,8 @@ resource "google_storage_bucket_iam_member" "main_vm_plugin_run_cleanup" {
 }
 
 # API confirmation deletes live workflow batches under users/<owner>/workflows/.
-# extract() returns empty when the template is absent, so other users/ objects stay.
+# extract() returns the text between the first prefix and the next suffix, or
+# empty when either is absent (IAM conditions attribute reference, extract()).
 resource "google_storage_bucket_iam_member" "main_vm_workflow_batch_cleanup" {
   for_each = merge(
     { for name in local.main_vm : name => local.runtime_sa_member },

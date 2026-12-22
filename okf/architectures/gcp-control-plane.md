@@ -322,10 +322,11 @@ and task configuration determine what an agent receives.
 
 `plugin_run.tf` (2026-10-11) declares the Cloud Run job `ge-plugin-run` that in-app plugins run in: gen2, one task, no retries, a 6-hour ceiling each run overrides, 2 CPU and 8 GiB, as its own account `ge-dev-plugin-run`. The size is the live job's, set with `gcloud run jobs update --cpu --memory` because Terraform ignores the template; it was 4 CPU and 16 GiB from 2026-11-09 to 2026-11-12, while alert triage's fixer ran in this job, and every plugin and chat that runs here shares it, since Cloud Run sizes a job, not an execution. The job's filesystem is held in that memory, so the files a run stages count against it: analysis `17b804ea` filled 8 GiB on 2026-11-02 before #1426 cut what a run stages, and no hour's 99th-percentile memory has passed 5.6 GiB since 2026-10-14 outside the fixer's two days. That account reads and creates CAS objects, deletes only under `staging/`, and bills storage calls to the project; Terraform gives it no secret except alert triage's four named ones (see "Alert triage's steps"), since the worker grants it each run's `ge-plugin-<id>` secret. `ge-batch-worker` holds `run.jobsExecutorWithOverrides` and `run.viewer` on the job, and `infra/gcpbatch` lets it administer `ge-plugin-` secrets as it does `ge-job-` ones. Terraform ignores the job's template because provider 7.33.0 has no sandbox launcher field; the deployer holds `run.developer` on the job, acts as its account, and reads the `ge` repository (Cloud Run resolves the new image as the caller), so Deploy sets the image with `--sandbox-launcher` on each release.
 
-The API runtime uses ADC for named analysis-file deletion; `main_vm.tf` grants
-`storage.objects.delete` under CAS `plugin-runs/` and under `users/<owner>/workflows/`
-(live workflow batches), both through the delete-only role `gePluginRunApiCleanup`. The worker uses its
-impersonated identity with the separate grant in `infra/gcpbatch`.
+The API runtime uses ADC for named analysis-file deletion. `main_vm.tf` binds the
+delete-only role `gePluginRunApiCleanup` twice, for the runtime account and each
+contributor account: `main_vm_plugin_run_cleanup` under CAS `plugin-runs/`, and
+`main_vm_workflow_batch_cleanup` under `users/<owner>/workflows/` for live workflow
+batches. The worker uses its impersonated identity with the separate grant in `infra/gcpbatch`.
 
 ## Job events on Pub/Sub (2026-10-30)
 

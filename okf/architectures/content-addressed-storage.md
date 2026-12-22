@@ -288,8 +288,8 @@ published; the sweep logs how many it left for a refusal (an object already gone
 `infra/control-plane/dev/developers.tf` may delete in the CAS bucket only under `staging/`
 (`roles/storage.objectUser` with an IAM condition on that prefix, `cas_staging_delete` in
 `infra/control-plane/dev/main_vm.tf`); their `gePocCasRuntime` role has no delete. The same
-accounts delete under `users/<owner>/workflows/` through `main_vm_workflow_batch_cleanup`,
-which reuses that delete-only role with a condition on the `workflows` segment. GCS
+accounts, and not `ge-poc-storage`, delete under `users/<owner>/workflows/` through
+`main_vm_workflow_batch_cleanup`, which reuses the plugin-run delete-only role. GCS
 resumable uploads send `StorageSettings.upload_chunk_bytes` per request (a 256 KiB
 multiple, refused at settings load otherwise). The GCS adapter no longer keeps a
 per-process set of digests it believes present: after another process's sweep deleted
