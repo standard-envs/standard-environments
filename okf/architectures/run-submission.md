@@ -4668,6 +4668,11 @@ signed-in account could, for admins too.
 
 ### Member counts (2026-11-18)
 
+On 2026-12-22, STA-1070 updates run-list calculation version 10 to refresh
+existing imports. When the build records its new shape, it queues member
+counts for families with imports, including the parents of returned forks.
+The existing score drain refreshes the viewer overrides.
+
 `graded_counts` (`services/run_list_reads.py`) gives `task_graded_counts`' per-family graded-run
 and graded-trial counts from the stored rows. The benchmark members list, dataset reads and
 catalog search call it through `run_visibility.graded_counts`, which imports it where it runs

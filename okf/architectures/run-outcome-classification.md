@@ -2930,6 +2930,10 @@ without inferring credentials. Uploaded grades never enter community
 rankings, even if the task becomes public. Hosted jobs keep their existing
 eligibility rules.
 
+The common REST and Zero run reader takes the execution version from
+`imported.version` when present. A missing match displays Version unknown.
+The task used to store the evidence cannot supply its execution version.
+
 Since 2026-12-22 (STA-1077) an owner's graded lists and counts include their imports.
 `listed_graded_run()` in `trial_policy.py` is `completed_graded_run()` or a stored
 `imported_history`. It grants no access: an import is owner-only, and the reader column is

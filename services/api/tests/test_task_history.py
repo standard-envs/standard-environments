@@ -473,7 +473,7 @@ async def test_regrade_results_are_read_one_at_a_time_after_originals(monkeypatc
     source = str(uuid4())
     for name in ("a", "b", "original"):
         lock = {"source_trial": {"action": "regrade", "trial_id": source}}
-        documents = {
+        documents: dict[str, object] = {
             "result.json": {"id": source if name == "original" else str(uuid4())}
         }
         if name != "original":
@@ -511,3 +511,23 @@ async def test_regrade_results_are_read_one_at_a_time_after_originals(monkeypatc
     )
     assert counts["imported"] == 3
     assert events == ["read", "original", "read", "grade", "read", "grade"]
+
+
+async def test_run_list_rebuild_refreshes_imported_member_counts_once():
+    """A finished rebuild queues the owner counts that the replica reads."""
+    from unittest.mock import AsyncMock
+
+    from sqlalchemy.dialects.postgresql import dialect
+
+    from ge_api.services import run_list_rows
+
+    session = AsyncMock()
+    session.scalar.side_effect = ["previous", True, run_list_rows.SHAPE]
+    await run_list_rows.record_built_shape(session)
+    await run_list_rows.record_built_shape(session)
+    assert session.execute.await_count == 1
+    queue = session.execute.await_args.args[0]
+    sql = str(queue.compile(dialect=dialect()))
+    assert "INSERT INTO score_refresh_queue" in sql
+    assert "job_submissions.imported_history IS NOT NULL" in sql
+    assert "task_run_returns" in sql

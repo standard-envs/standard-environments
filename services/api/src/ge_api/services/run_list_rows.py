@@ -93,7 +93,7 @@ def _bound(job_ids: Iterable[UUID]) -> sa.ColumnElement[Any]:
 RUN_LIST_SUBJECT = "queue:run-list"
 #: Bump when what the calculator stores changes with no change to the read models, so
 #: worker start asks for every stored row again.
-CALCULATION_VERSION = 9
+CALCULATION_VERSION = 10
 # Review finding (no test backfills `cb:open:` onto rows stored before it) shown
 # invalid: the start-ask test in `test_run_list_rows.py` holds that a row of another
 # shape is asked, and `store_runs` rewrites an asked run whose digest, which covers
@@ -1434,14 +1434,22 @@ async def record_built_shape(session: AsyncSession) -> None:
     if await session.scalar(sa.select(RunListState.shape)) == SHAPE:
         return
     built = sa.select(sa.true(), sa.literal(SHAPE)).where(~sa.exists(_stale_runs()))
-    await session.execute(
+    changed = await session.scalar(
         insert(RunListState)
         .from_select(["id", "shape"], built)
         .on_conflict_do_update(
             index_elements=[RunListState.id],
             set_={"shape": SHAPE, "built_at": sa.func.now()},
+            where=RunListState.shape.is_distinct_from(SHAPE),
         )
+        .returning(RunListState.id)
     )
+    # New imports already queue their families through the submission and trial
+    # triggers. Only rows from before the list change need this extra refresh.
+    if changed:
+        from ge_api.services.canonical_task_counts import queue_imported_member_counts
+
+        await queue_imported_member_counts(session)
 
 
 async def ask_for_stale_rows(factory: async_sessionmaker[AsyncSession]) -> None:

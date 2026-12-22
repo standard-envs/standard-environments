@@ -1102,10 +1102,10 @@ function MemberTable({
             capabilityColumn(),
             {
               heading: "Graded trials",
-              cell: ({ task, gradedTrialCount }) => (
+              cell: ({ task, gradedTrialCount, runCount }) => (
                 <GradedRunsToggle
                   count={gradedTrialCount}
-                  includeHistory
+                  runCount={runCount}
                   expanded={graded.isExpanded(task.id)}
                   onToggle={() => graded.toggleTask(task.id)}
                 />

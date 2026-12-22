@@ -204,6 +204,9 @@ while a public run is still in progress), and shows the Building notice until it
 publish build finishes (2026-12-01, STA-135).
 The Benchmarks and Custom benchmarks guides explain the leaderboard's Columns control and
 its unsaved visibility choices; the Benchmarks guide also describes compact judge and contributor cells.
+The Custom benchmarks and repository guides describe imported grades in
+the usual trial count and direct owners to Runs for ungraded attempts.
+
 The Custom benchmarks guide's `custom-benchmarks-leaderboard-revisions` paragraph says which runs
 add an entry to a private benchmark's Benchmark revision menu for their launcher, the owner and
 admins, and which saved task sets every reader sees (2026-12-17).

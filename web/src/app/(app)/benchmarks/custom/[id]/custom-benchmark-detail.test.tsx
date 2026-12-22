@@ -1886,6 +1886,8 @@ it("expands a member's graded runs into the completed runs table", async () => {
 
   renderDetail();
   expect(await screen.findByLabelText("0 graded trials")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "0 graded trials" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "History" })).toBeNull();
   await user.click(await screen.findByRole("button", { name: "2 graded trials" }));
 
   const table = await screen.findByRole("table", { name: "Graded runs" });
@@ -1955,6 +1957,19 @@ it("keeps asking for every version on later pages", async () => {
 });
 
 /** Custom batch expansion uses trial counts without substituting job counts. */
+it("opens a visible run from an unknown graded count without reporting zero", async () => {
+  const item = { ...member(1), runCount: 1, gradedTrialCount: undefined };
+  serve([item]);
+  vi.spyOn(runsApi, "fetchTaskRunBatch").mockResolvedValue(
+    new Map([[item.task.id, { items: [gradedRun(item.task.id)], ...NO_RUN_TOTALS, hasMore: false, limit: 20, offset: 0 }]]),
+  );
+  renderDetail();
+  const toggle = await screen.findByRole("button", { name: "Runs, graded trial count unknown" });
+  expect(toggle).toHaveTextContent(/^—$/);
+  await userEvent.setup().click(toggle);
+  expect(await screen.findByRole("table", { name: "Graded runs" })).toBeVisible();
+});
+
 it("batches custom trial counts independently of zero or unknown job counts", async () => {
   const first = { ...member(1), runCount: 0, gradedTrialCount: 5 };
   serve([first, { ...member(2), runCount: 7, gradedTrialCount: 0 }, { ...member(3), runCount: 7, gradedTrialCount: undefined }]);
@@ -1965,6 +1980,8 @@ it("batches custom trial counts independently of zero or unknown job counts", as
   renderDetail();
   expect(await screen.findByRole("button", { name: "5 graded trials" })).toBeInTheDocument();
   expect(screen.getByLabelText("0 graded trials")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "History" })).toBeNull();
+  expect(screen.getByRole("button", { name: "0 graded trials" })).toHaveTextContent(/^0$/);
   await user.click(screen.getByRole("button", { name: "Show all graded runs" }));
   await waitFor(() => expect(batch).toHaveBeenCalledWith([first.task.id], 20, expect.anything(), 0));
   expect(screen.getAllByRole("table", { name: "Graded runs" })).toHaveLength(1);

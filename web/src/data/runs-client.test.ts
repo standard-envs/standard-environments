@@ -133,6 +133,14 @@ describe("runQueryString", () => {
 });
 
 describe("fetchRuns", () => {
+  it.each([null, 2])("uses the recorded execution version %s for an import", async (version) => {
+    const imported = { trial_id: TRIAL_ID, source_trial_id: null, label: null, version,
+      executed: null, grader: null, earned: 1, available: 2, models: [], usage_usd: null,
+      unpriced: null, comparison: null };
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(page([runWire({ task_version: 3, imported })])));
+    expect((await fetchRuns({ status: "succeeded" }))?.items[0]?.taskVersion).toBe(version);
+  });
+
   /** A matched failure trial id survives the wire-to-camel mapping. */
   it("maps a matched failure trial id", async () => {
     const fetchMock = vi.fn().mockResolvedValue(

@@ -370,6 +370,7 @@ export function CompletedRunsTable({
               const usage = !child && (trialIds.length > 0 || bestId !== null) ? bestUsage : row;
               const grades = gradeCounts[child ? trialId : !grouped && trialIds.length === 1 ? trialIds[0] : ""];
               const costTitle = [retainedCostLabel(usage.costUsd, usage.retainedMetrics), usage.retainedMetrics?.pricing_basis].filter(Boolean).join(" — ");
+              const missingVersion = row.imported ? "Version unknown" : "—";
               const date = child ? row.startedAt : row.startedAt ?? row.submittedAt;
               const runtime = elapsedLabel(row.startedAt, row.finishedAt);
               const queued = child ? null : elapsedLabel(row.submittedAt, row.startedAt);
@@ -394,7 +395,7 @@ export function CompletedRunsTable({
                 ) : null}
                 {showVersion ? (
                   <td className="whitespace-nowrap px-3 py-2">
-                    {row.taskVersion === null ? "—" : `v${row.taskVersion}`}
+                    {row.taskVersion === null ? missingVersion : `v${row.taskVersion}`}
                   </td>
                 ) : null}
                 <td className="whitespace-nowrap px-3 py-2">

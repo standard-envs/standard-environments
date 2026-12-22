@@ -93,3 +93,5 @@ followed stream readiness without a change event. Each newly opened custom
 task now uses the Run scores wait for its own cold history read. This can
 delay imported attempts by up to one second. The family table still starts
 as soon as the task opens or a bulk expansion comes into view or gets focus.
+A member with visible runs opens from its graded count even at zero or
+when a dash stands for an unknown count. Neither starts a read without runs.

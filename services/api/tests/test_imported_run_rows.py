@@ -375,3 +375,23 @@ def test_a_benchmark_keys_only_runs_of_its_own_versions():
     sql = _sql(run_list_rows._keys([uuid4()]))
     arm = next(part for part in sql.split("UNION") if "'cb:' ||" in part)
     assert "custom_benchmark_tasks.task_id = job_submissions.task_id" in arm
+
+
+def test_imported_job_counts_still_require_authoritative_graded_trials():
+    """Check the shared trial filter after the hosted and imported jobs are combined."""
+    jobs, trials = _counts(OWNER).rsplit("FROM graded_jobs JOIN trials", 1)
+    imports = jobs.split(ADMITS)[1:]
+    assert len(imports) == 2
+    for arm in imports:
+        assert (
+            "NOT IN (SELECT DISTINCT superseded_agent_jobs.job_id"
+            in arm.split("UNION ALL", 1)[0]
+        )
+    assert "retry_of_trial_id = trials.trial_id" in trials
+    assert "grading_purpose = 'replace'" in trials
+    assert "trials.finished_at IS NOT NULL AND trials.exception_type IS NULL" in trials
+    # TrialReward.outcome_shape requires a non-null value for every scored row.
+    reward = trials.split("trials.finished_at IS NOT NULL", 1)[1]
+    assert "dimension = 'reward' AND trial_rewards.status = 'scored'" in reward
+    assert "AND NOT (EXISTS" in reward.split("trial_rewards.status = 'scored'", 1)[1]
+    assert "trial_rewards.status = 'errored'" in reward

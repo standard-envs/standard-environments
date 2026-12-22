@@ -88,34 +88,23 @@ export function GradedRunsToggle({
   count,
   expanded,
   onToggle,
-  includeHistory = false,
+  runCount = 0,
 }: {
-  includeHistory?: boolean;
+  runCount?: number;
   count: number | undefined;
   expanded: boolean;
   onToggle: () => void;
 }) {
-  if (count === undefined || count === 0) {
-    return expanded ? (
-      <button type="button" className="text-left underline decoration-dotted" aria-expanded aria-label="Hide graded trials" onClick={onToggle}>
-        Hide
-      </button>
-    ) : count === 0 ? (
-      <>
-        <span className="text-faint" aria-label="0 graded trials">0</span>
-        {includeHistory && (
-          <button type="button" className="ml-2 text-accent hover:underline" aria-expanded={false} onClick={onToggle}>
-            History
-          </button>
-        )}
-      </>
-    ) : (
-      <span className="text-faint">—</span>
-    );
+  const available = runCount > 0 || (count ?? 0) > 0;
+  const unit = count === 1 ? "trial" : "trials";
+  const label = count === undefined ? "Runs, graded trial count unknown" : `${count} graded ${unit}`;
+  if (!available && !expanded) {
+    return <span className="text-faint" aria-label={count === 0 ? label : undefined}>{count ?? "—"}</span>;
   }
   return (
-    <button type="button" className="text-left underline decoration-dotted" aria-expanded={expanded} aria-label={`${count} graded ${count === 1 ? "trial" : "trials"}`} onClick={onToggle}>
-      {count}
+    <button type="button" className="text-left underline decoration-dotted" aria-expanded={expanded}
+      aria-label={available ? label : "Hide graded trials"} onClick={onToggle}>
+      {available ? count ?? "—" : "Hide"}
     </button>
   );
 }

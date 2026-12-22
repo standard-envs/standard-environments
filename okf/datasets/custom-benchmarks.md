@@ -1672,7 +1672,7 @@ owner is not an admin). STA-107 deleted `test_follow_origin.py`, which covered e
   expansions from Show all load on demand as they enter within 200px of the
   viewport or receive keyboard focus, while individually opened tasks and
   browsers without `IntersectionObserver` load immediately. The Trials column and Show all use the
-  same graded-trial count. On every lane, both counts and the member's graded-runs list leave out a run that a later succeeded run replaced, and any regrade of it, as the rounds do (`agent_receipts.replaced_by_retry`, which hashes the superseded ids once however many there are; `okf/architectures/run-outcome-classification.md`, 2026-11-19); zero or unknown counts stay collapsed. Once a run-list build has finished, both counts come from the stored run rows and equal the live statement's figures for every reader; the live statement answers a family with a run that holds a trial some reader of the run cannot read (`okf/architectures/run-submission.md`, "Member counts", 2026-11-18). Initial and continuation pages use the bounded
+  same graded-trial count. On every lane, both counts and the member's graded-runs list leave out a run that a later succeeded run replaced, and any regrade of it, as the rounds do (`agent_receipts.replaced_by_retry`, which hashes the superseded ids once however many there are; `okf/architectures/run-outcome-classification.md`, 2026-11-19); on custom benchmarks, Show all leaves zero and unknown counts collapsed. Once a run-list build has finished, both counts come from the stored run rows and equal the live statement's figures for every reader; the live statement answers a family with a run that holds a trial some reader of the run cannot read (`okf/architectures/run-submission.md`, "Member counts", 2026-11-18). Initial and continuation pages use the bounded
   task-run batch endpoint, with an offset for older rows. Individually opened
   tasks share the same first-page batch and refresh as Show all. Each expansion fits its header and four measured rows, scrolls independently and
   appends older runs automatically, retaining loaded rows without pagination buttons.
@@ -2638,7 +2638,11 @@ On a visible cold expansion, only the imported history waits up to one second
 for the viewer’s run and score subscriptions together. A manual click and
 Show all use the same wait once the expansion loads. The task can show graded
 rows in the meantime. When imports arrive, the table excludes their job IDs.
-A History button opens the expansion when the qualifying count is zero.
+Graded trials uses one control on both benchmark pages. A zero or a dash
+for an unknown count opens the list if the member has visible runs. Both
+are plain text without runs. Show all opens positive graded counts. On the
+derived corpus, when the membership lookup is truncated and the user has
+selected tasks, Show all also opens rows whose count is unknown.
 Since 2026-12-22 (STA-1077) that count includes the owner's imports, and the usual rows carry
 them too; this expansion leaves out a usual row whose job the imported list already shows.
 It shows the execution version when known, the digest or unknown version
