@@ -17,6 +17,7 @@ sources:
   - "services/api/src/ge_api/routers/settings.py"
   - "services/api/src/ge_api/routers/workflows.py"
   - "services/api/src/ge_api/services/trace_ingest.py"
+  - "services/api/src/ge_api/services/trace_reads.py"
   - "packages/ge-core/src/ge_core/live_relay.py"
   - "services/api/src/ge_api/schemas.py"
   - "services/zero/src/schema.ts"
@@ -37,10 +38,10 @@ links:
 
 Accepted (2026-12-21; amended 2026-12-22). Built across the STA-1104 ticket sequence:
 the folder rule for owners of any role landed in STA-1136, the `api_keys.workflow_id` mapping
-and its Zero and Settings reads in STA-1138, and the run and session tables, both write routes
-and batch storage in STA-1139. The remaining
-components described below are decided design to be implemented and updated here by their
-tickets (STA-1137, STA-1140 through STA-1148, STA-1207 through STA-1209).
+and its Zero and Settings reads in STA-1138, the run and session tables, both write routes
+and batch storage in STA-1139, and the three workflow read and session SSE routes in STA-1209.
+The remaining components described below are decided design to be implemented and updated here
+by their tickets (STA-1137, STA-1140 through STA-1148, STA-1207 through STA-1208).
 
 ## Context
 
@@ -156,8 +157,8 @@ and trace-to-skill without slowing the single-process API.
      `LocalTransfer.TRACE_PUSH` ingress event (`metered_bytes` holds how far they got).
    - Deleting a workflow or account cascades its database rows and deletes every object
      under `users/<owner_id>/workflows/<workflow_id>/` (STA-1207).
-7. **Live reading and streaming without polling (decided for STA-1209, STA-1142,
-   STA-1143).**
+7. **Live reading and streaming without polling (routes implemented in STA-1209; pages
+   decided for STA-1142 and STA-1143).**
    - Workflow owners and sharees read `GET /workflows/{workflow_id}/runs` (optional
      `lane` filter; `Run` includes `lane` and `folder`),
      `GET /workflows/{workflow_id}/runs/{run_id}`, and the SSE endpoint
@@ -165,8 +166,9 @@ and trace-to-skill without slowing the single-process API.
      Pages group by workflow, then its lanes, then each lane's runs newest first.
    - The stream reads the stored batches through `LiveRelayReader` under the run's `live/`
      prefix (`workflow_run_prefix(...) + "live/"`) and wakes on database `LIVE_CHANNEL`
-     notifications (`trace_session:<session_id>` inside the server; `trace_run:<run_id>`
-     in `LIVE_KINDS` for open run pages and open rows in the runs list;
+     notifications (`trace_session:<session_id>`, `trace_run:<run_id>` for late-arriving
+     parents, and `trace_folder:<workflow_id>` for share revocation inside the server;
+     `trace_run:<run_id>` in `LIVE_KINDS` for open run pages and open rows in the runs list;
      `trace_folder:<workflow_id>` for run start/end on the runs list). Because step ids
      never restart within a workflow session, the stream ignores `LiveRelayReader`'s
      `restarted` flag (including after an empty batch 1).
