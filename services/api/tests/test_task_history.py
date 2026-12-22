@@ -454,3 +454,60 @@ def test_legacy_lists_preserve_evidence_without_guessing_a_total():
     legacy = {"x": [{"criteria": [{"name": "correct", "value": 1}]}]}
     assert history_score({"x": 1}, legacy, None) is None
     assert history_score({"reward": 0.5}, legacy, None) == (0.5, 1)
+
+
+async def test_regrade_results_are_read_one_at_a_time_after_originals(monkeypatch):
+    """Only the locks need to be read before the original has been saved."""
+    import json
+    from unittest.mock import AsyncMock, Mock
+    from uuid import uuid4
+
+    from ge_api.db.tables import Task
+    from ge_api.services import task_history as history
+    from ge_core.layer_manifest import LayerEntry, digest_bytes
+    from ge_core.ports.identity import Principal, Role
+
+    events = []
+    entries = []
+    blobs = {}
+    source = str(uuid4())
+    for name in ("a", "b", "original"):
+        lock = {"source_trial": {"action": "regrade", "trial_id": source}}
+        documents = {
+            "result.json": {"id": source if name == "original" else str(uuid4())}
+        }
+        if name != "original":
+            documents["lock.json"] = lock
+        for filename, doc in documents.items():
+            raw = json.dumps(doc).encode()
+            digest = digest_bytes(raw)
+            blobs[digest] = raw
+            entries.append(
+                LayerEntry(f"jobs/j/{name}/{filename}", digest, len(raw), mode=0o644)
+            )
+
+    def fetch(key, size):
+        """Track when the importer loads a full result."""
+        if b'"id"' in blobs[key]:
+            events.append("read")
+        return blobs[key]
+
+    async def project(session, storage, principal, task, attempt, revision):
+        """Record writes at the database boundary."""
+        events.append("grade" if attempt.provenance["parent"] else "original")
+        return "imported"
+
+    store = AsyncMock()
+    store.get_prefix.side_effect = fetch
+    session = AsyncMock()
+    session.begin_nested = Mock(return_value=AsyncMock())
+    monkeypatch.setattr(history, "_project", project)
+    counts = await history.import_history(
+        session,
+        store,
+        Principal(user_id="one", role=Role.CONTRIBUTOR),
+        Task(org="team", name="task", contributor_id="one"),
+        entries,
+    )
+    assert counts["imported"] == 3
+    assert events == ["read", "original", "read", "grade", "read", "grade"]

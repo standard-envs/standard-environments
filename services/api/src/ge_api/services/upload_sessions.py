@@ -64,7 +64,7 @@ from ge_api.services.trace_upload_finalize import (
 )
 from ge_api.services.upload_secrets import check_upload_secrets, member_scan
 from ge_cli_core.scrubber import scrub
-from ge_cli_core.secret_scan import task_toml_refusal
+from ge_cli_core.secret_scan import name_matters, task_toml_refusal
 from ge_cli_core.trace_layout import (
     TraceLayoutError,
     validate_trace_group_paths,
@@ -736,6 +736,42 @@ async def _history_target(
     return task
 
 
+async def _publish_history_files(
+    storage: ObjectStorage,
+    row: UploadSession,
+    files: list[UploadSessionFile],
+    scans: Callable[[str, int], MemberScan],
+) -> tuple[dict[str, str], set[str]]:
+    """Publish once per blob. Share verdicts only where the name has no effect."""
+    first: dict[tuple[str, int], UploadSessionFile] = {}
+    shared: dict[tuple[str, int], str] = {}
+    representatives: dict[str, str] = {}
+    aliases = []
+    for file in files:
+        key = (file.digest, file.size)
+        representative = (
+            file.path if name_matters(file.path) else shared.setdefault(key, file.path)
+        )
+        representatives[file.path] = representative
+        if key not in first:
+            first[key] = file
+        elif representative == file.path:
+            aliases.append(file)
+    # Only the first occurrence can be staged. Its aliases can read CAS
+    # as soon as that occurrence has been published.
+    staged, flagged = await _read_and_publish_files(
+        storage, row, list(first.values()), scans
+    )
+    if aliases:
+        _, additional = await _read_and_publish_files(storage, row, aliases, scans)
+        flagged.update(additional)
+    return staged, {
+        path
+        for path, representative in representatives.items()
+        if representative in flagged
+    }
+
+
 async def _finalize(
     session: AsyncSession,
     storage: ObjectStorage,
@@ -754,24 +790,15 @@ async def _finalize(
     scans = member_scan(key_prefix, row.allow)
     if row.history_task_id is not None:
         from ge_api.services.task_history import import_history
-
-        task = await _history_target(session, principal, row.history_task_id)
-        staged, flagged = await _read_and_publish_files(
-            storage,
-            row,
-            # The last assignment wins. Reverse ordinal order keeps the first
-            # occurrence, the only one open_session asks the client to stage.
-            list({(f.digest, f.size): f for f in reversed(files)}.values()),
-            scans,
-        )
         from ge_api.services.upload_secrets import check_entry_secrets
 
-        suspect = {file.digest for file in files if file.path in flagged}
+        task = await _history_target(session, principal, row.history_task_id)
+        staged, flagged = await _publish_history_files(storage, row, files, scans)
         entries = _layer_entries(files)
         await check_entry_secrets(
             storage,
             entries,
-            {file.path for file in files if file.digest in suspect},
+            flagged,
             row.allow,
             # Like Git imports, retain private native sessions as opaque archives.
             archives=False,
