@@ -360,6 +360,38 @@ export const trialWireSchema = z.object({
       }),
     )
     .default([]),
+  // The import's own record, present for its submitter only; absent on older servers.
+  imported: z
+    .object({
+      trial_id: z.string().uuid(),
+      source_trial_id: z.string().uuid().nullable().default(null),
+      label: z.enum(["control", "partial", "regrade", "ungraded"]).nullable().default(null),
+      version: z.number().int().nullable().default(null),
+      executed: z.string().nullable().default(null),
+      grader: z.string().nullable().default(null),
+      earned: z.number().nullable().default(null),
+      available: z.number().nullable().default(null),
+      models: z.array(z.string()).default([]),
+      usage_usd: z.number().nullable().default(null),
+      unpriced: z.number().int().nullable().default(null),
+      comparison: z.string().nullable().default(null),
+      revision: z.string().nullable().default(null),
+      seats: z
+        .record(
+          z.string(),
+          z.object({
+            role: z.string().nullable().default(null),
+            cli: z.string().nullable().default(null),
+            model: z.string().nullable().default(null),
+            effort: z.string().nullable().default(null),
+            reasoning_effort: z.string().nullable().default(null),
+            version: z.string().nullable().default(null),
+          }),
+        )
+        .default({}),
+    })
+    .nullable()
+    .default(null),
 });
 
 /**
@@ -1617,12 +1649,33 @@ export async function fetchApiTrial(trialId: string, devUserId?: string) {
   }
   // TrialDetail requires these fields even for queued/redacted rows; retry-only fixtures
   // are not endpoint responses (PR 988 review). Keep the server contract validated.
-  const { harbor_payload: payload, ...detail } = trialWireSchema.passthrough().parse(await apiJson(`/trials/${trialId}`));
+  const { harbor_payload: payload, imported, ...detail } = trialWireSchema.passthrough().parse(await apiJson(`/trials/${trialId}`));
   const harbor = typeof payload === "object" && payload !== null ? payload as Record<string, unknown> : {};
   const agent = typeof harbor.agent_result === "object" && harbor.agent_result !== null
     ? harbor.agent_result as Record<string, unknown> : {};
   // Keep large embedded trajectories out of the metadata cache; playback can read them on demand.
-  return { ...detail, hasEmbeddedTrajectory: Boolean(harbor.trajectory || harbor.rollout_details || agent.rollout_details) };
+  return {
+    ...detail,
+    hasEmbeddedTrajectory: Boolean(harbor.trajectory || harbor.rollout_details || agent.rollout_details),
+    imported: importedRead(imported),
+  };
+}
+
+/** The page's view of an import: the fields it renders, null when the server sent none. */
+export function importedRead(wire: z.infer<typeof trialWireSchema>["imported"]) {
+  return wire && {
+    sourceTrialId: wire.source_trial_id,
+    label: wire.label,
+    earned: wire.earned,
+    available: wire.available,
+    revision: wire.revision,
+    seats: Object.fromEntries(
+      Object.entries(wire.seats).map(([seat, recorded]) => [
+        seat,
+        { role: recorded.role, cli: recorded.cli, model: recorded.model, effort: recorded.effort, version: recorded.version },
+      ]),
+    ),
+  };
 }
 
 /** Load a trial transcript with its retained task identity; null while the trial is still

@@ -3625,6 +3625,9 @@ class TrialDetail(TrialRead):
     navigation_task_id: UUID | None | MISSING = MISSING  # type: ignore[valid-type]
     #: Standalone trial detail only. Null means the viewer cannot read job detail.
     readable_job_id: UUID | None | MISSING = MISSING  # type: ignore[valid-type]
+    #: The import's own record, for its submitter; null for everyone else and for
+    #: a trial the platform ran.
+    imported: TrialImportedRead | None = None
 
 
 # --------------------------------------------------------------------------
@@ -5369,6 +5372,25 @@ class ImportedRunRead(BaseModel):
     unpriced: int | None = None
     #: The key of the totals this attempt compares under; null when not comparable.
     comparison: str | None = None
+
+
+class ImportedSeatRead(BaseModel):
+    """One seat of an imported team, as the import recorded it."""
+
+    role: str | None = None
+    cli: str | None = None
+    model: str | None = None
+    effort: str | None = None
+    reasoning_effort: str | None = None
+    version: str | None = None
+
+
+class TrialImportedRead(ImportedRunRead):
+    """An import's run facts plus the revision and roster its trial page shows."""
+
+    #: The commit the evidence was imported from; null when unrecorded.
+    revision: str | None = None
+    seats: dict[str, ImportedSeatRead] = Field(default_factory=dict)
 
 
 class RunRead(BaseModel):

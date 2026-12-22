@@ -20,7 +20,7 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { useRouter } from "next/navigation";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useMemo, useRef, useState } from "react";
 
 import { TranscriptReadContext, usePreparedDisplay } from "@/data/prepared-display-hooks";
 import { TranscriptReadStatus } from "@/components/transcript-read-status";
@@ -74,6 +74,16 @@ import { useWorkbenchNavigation } from "@/lib/workbench-navigation";
 import { trialVerifierQuery } from "@/data/trial-verifier-query";
 
 const TRAJECTORY = "agent/trajectory.json";
+
+/** The seat trace an imported roster names: `agent/<seat>/trajectory.json`. */
+function seatTrace(seat: string): string {
+  return `agent/${seat}/trajectory.json`;
+}
+
+/** Points an import recorded, shown only when both numbers exist. */
+function importedPoints(earned: number | null, available: number | null): string | null {
+  return earned !== null && available !== null ? `${earned} / ${available}` : null;
+}
 
 export {
   shouldOfferAgentPhaseFolder,
@@ -212,6 +222,20 @@ export function TrialReview({ trialId }: { trialId: string }) {
           </>
         ) : null}
         {transcript ? <Chip tone="cost">{retainedCostLabel(transcript.costUsd, transcript.retainedMetrics)}</Chip> : null}
+        {detail.data?.imported?.label ? (
+          <Chip tone="neutral">{detail.data.imported.label}</Chip>
+        ) : null}
+        {detail.data?.imported && importedPoints(detail.data.imported.earned, detail.data.imported.available) ? (
+          <Chip tone="accent">{importedPoints(detail.data.imported.earned, detail.data.imported.available)}</Chip>
+        ) : null}
+        {detail.data?.imported?.sourceTrialId ? (
+          <a
+            href={`/trials/${detail.data.imported.sourceTrialId}`}
+            className="font-mono text-[11.5px] text-accent"
+          >
+            original trial
+          </a>
+        ) : null}
         {verifier.data?.scoreReason === "no_answer" ? (
           <Chip
             tone="warn"
@@ -312,6 +336,9 @@ export function TrialReview({ trialId }: { trialId: string }) {
                 rows={traces.data?.filter(
                   (row) =>
                     row.kind !== "output-archive" && row.kind !== "output-file",
+                )}
+                missingSeats={Object.keys(detail.data?.imported?.seats ?? {}).filter(
+                  (seat) => !traces.data?.some((row) => row.name === seatTrace(seat)),
                 )}
                 isPending={traces.isPending}
                 transcript={transcript}
@@ -492,6 +519,7 @@ export function Traces({
   trialId,
   devUserId,
   rows,
+  missingSeats = [],
   isPending,
   transcript,
   capabilities,
@@ -499,6 +527,8 @@ export function Traces({
   trialId: string;
   devUserId: string;
   rows: readonly TrialTrace[] | undefined;
+  /** Seats the import recorded whose `agent/<seat>/trajectory.json` is absent. */
+  missingSeats?: readonly string[];
   isPending: boolean;
   transcript: Transcript | undefined;
   capabilities: ModuleCapabilities;
@@ -539,12 +569,19 @@ export function Traces({
       <h3 className="section-label px-3 py-2.5">traces</h3>
       {isPending ? (
         <p className="px-3 pb-3 font-mono text-[11.5px] text-faint">loading traces…</p>
-      ) : !rows || rows.length === 0 ? (
+      ) : (!rows || rows.length === 0) && missingSeats.length === 0 ? (
         <p className="px-3 pb-3 text-[12px] text-faint">
           This run left no readable files, or they have been cleaned up.
         </p>
       ) : (
-        rows.map((row) => (
+        <Fragment>
+        {missingSeats.map((seat) => (
+          <div key={seat} className="flex items-baseline gap-2.5 border-t border-border-soft px-3 py-2">
+            <span className="min-w-0 flex-1 break-all font-mono text-[12px]">{seatTrace(seat)}</span>
+            <span className="shrink-0 font-mono text-[10.5px] text-warn">trace missing</span>
+          </div>
+        ))}
+        {(rows ?? []).map((row) => (
           <div key={row.name} className="border-t border-border-soft">
             <div className="flex items-baseline gap-2.5 px-3 hover:bg-elev">
               <button
@@ -591,7 +628,8 @@ export function Traces({
               </pre>
             ) : null}
           </div>
-        ))
+        ))}
+        </Fragment>
       )}
     </section>
   );

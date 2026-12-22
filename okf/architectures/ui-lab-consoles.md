@@ -133,6 +133,12 @@ there. Under the verdict the trial page shows "Gradings of this run" (`TrialGrad
 grading: one row per grading, the counted one first and marked `counted`, with its judge,
 kind (launch judge, regrade, another judge), reward, criteria passed and job status, each
 other grading linking to its own trial page. A run graded once shows no list.
+The submitter of an imported trial also reads `TrialDetail.imported` (`TrialImportedRead`):
+the header shows its earned and available points and its label chip (`control`, `partial`,
+`regrade`, `ungraded`), a regrade links to `/trials/<source_trial_id>` whether or not a verdict
+was recorded, and each roster seat is matched against `agent/<seat>/trajectory.json`, reading
+"trace missing" when that file is absent. A viewer who does not own the trial, and every hosted
+trial, gets `imported` null and none of this.
 When a workbench source job becomes terminal, its existing refresh also invalidates
 that viewer's detail so cached partial grading metadata cannot survive the refresh.
 Finished detail stays fresh for 30 seconds; unfinished detail stays immediately

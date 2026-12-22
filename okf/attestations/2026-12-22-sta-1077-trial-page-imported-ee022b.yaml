@@ -1,0 +1,73 @@
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "agent8/sta-1077-trial-page-imported"
+  at: "2026-12-22T04:36:13.192728Z"
+  kind: reread
+  status: pass
+  method: "re-read lines 115-150 of ui-lab-consoles.md, the trial page section this change extends"
+  details: "TrialDetail.imported on the trial page for the submitter of an import"
+- note: "okf/architectures/rest-inventory.md"
+  by: "agent8/sta-1077-trial-page-imported"
+  at: "2026-12-22T04:36:15.794117Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by ge-okf impact --base origin/sta-1077-api-list-imported-runs; searched each for TrialDetail and the trial page, none describes the imported trial page, so not re-read"
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agent8/sta-1077-trial-page-imported"
+  at: "2026-12-22T04:36:15.794117Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by ge-okf impact --base origin/sta-1077-api-list-imported-runs; searched each for TrialDetail and the trial page, none describes the imported trial page, so not re-read"
+- note: "okf/architectures/run-submission.md"
+  by: "agent8/sta-1077-trial-page-imported"
+  at: "2026-12-22T04:36:15.794117Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by ge-okf impact --base origin/sta-1077-api-list-imported-runs; searched each for TrialDetail and the trial page, none describes the imported trial page, so not re-read"
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "agent8/sta-1077-trial-page-imported"
+  at: "2026-12-22T04:36:15.794117Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by ge-okf impact --base origin/sta-1077-api-list-imported-runs; searched each for TrialDetail and the trial page, none describes the imported trial page, so not re-read"
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "agent8/sta-1077-trial-page-imported"
+  at: "2026-12-22T04:36:15.794117Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by ge-okf impact --base origin/sta-1077-api-list-imported-runs; searched each for TrialDetail and the trial page, none describes the imported trial page, so not re-read"
+- note: "okf/schemas/agent-roster.md"
+  by: "agent8/sta-1077-trial-page-imported"
+  at: "2026-12-22T04:36:15.794117Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by ge-okf impact --base origin/sta-1077-api-list-imported-runs; searched each for TrialDetail and the trial page, none describes the imported trial page, so not re-read"
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent8/sta-1077-trial-page-imported"
+  at: "2026-12-22T04:36:15.794117Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by ge-okf impact --base origin/sta-1077-api-list-imported-runs; searched each for TrialDetail and the trial page, none describes the imported trial page, so not re-read"
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "agent8/sta-1077-trial-page-imported"
+  at: "2026-12-22T04:36:15.794117Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by ge-okf impact --base origin/sta-1077-api-list-imported-runs; searched each for TrialDetail and the trial page, none describes the imported trial page, so not re-read"
+- note: "okf/architectures/task-qa.md"
+  by: "agent8/sta-1077-trial-page-imported"
+  at: "2026-12-22T04:36:15.794117Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by ge-okf impact --base origin/sta-1077-api-list-imported-runs; searched each for TrialDetail and the trial page, none describes the imported trial page, so not re-read"
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "agent8/sta-1077-trial-page-imported"
+  at: "2026-12-22T04:36:15.794117Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by ge-okf impact --base origin/sta-1077-api-list-imported-runs; searched each for TrialDetail and the trial page, none describes the imported trial page, so not re-read"
+- note: "okf/architectures/self-hosted-model-relay.md"
+  by: "agent8/sta-1077-trial-page-imported"
+  at: "2026-12-22T04:36:15.794117Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by ge-okf impact --base origin/sta-1077-api-list-imported-runs; searched each for TrialDetail and the trial page, none describes the imported trial page, so not re-read"
