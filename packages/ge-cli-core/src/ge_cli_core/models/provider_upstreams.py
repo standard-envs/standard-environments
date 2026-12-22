@@ -7,7 +7,7 @@ own-key routes, so a provider is described once (own-key plan, 2026-10-22).
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from decimal import Decimal
 from fnmatch import fnmatchcase
@@ -20,6 +20,7 @@ __all__ = [
     "CACHE_CONTROL_INJECTION_POINTS",
     "PROVIDER_UPSTREAMS",
     "gateway_cache_rules",
+    "OpenRouterModelIndex",
     "ProviderUpstream",
     "provider_upstream",
 ]
@@ -46,6 +47,24 @@ _RELEASE_DATE = re.compile(r"-\d{8}$")
 def _comparable_model_id(model_id: str) -> str:
     """A model id with its version separators and release date made uniform."""
     return _VERSION_SEPARATOR.sub(".", _RELEASE_DATE.sub("", model_id.lower()))
+
+
+class OpenRouterModelIndex:
+    """Unique public IDs by provider namespace and normalized model name."""
+
+    def __init__(self, ids: Iterable[str]) -> None:
+        """Keep repeated IDs, but mark distinct IDs sharing a name ambiguous."""
+        self._matches: dict[tuple[str, str], str | None] = {}
+        for candidate in ids:
+            namespace, separator, name = candidate.partition("/")
+            if separator:
+                key = namespace, _comparable_model_id(name)
+                if self._matches.setdefault(key, candidate) != candidate:
+                    self._matches[key] = None
+
+    def match(self, namespace: str, model_id: str) -> str | None:
+        """Return the sole matching public ID, if there is one."""
+        return self._matches.get((namespace, _comparable_model_id(model_id)))
 
 
 @dataclass(frozen=True, slots=True)
@@ -130,21 +149,14 @@ class ProviderUpstream:
         }
 
     def openrouter_match(
-        self, model_id: str, openrouter_ids: frozenset[str]
+        self, model_id: str, openrouter_ids: frozenset[str] | OpenRouterModelIndex
     ) -> str | None:
-        """The one OpenRouter id naming this provider's model, or ``None`` when none
-        or several do; ids compare with version separators and dates made uniform."""
+        """Find a unique public match, accepting a prepared index for a batch."""
         if self.openrouter_namespace is None:
             return None
-        wanted = _comparable_model_id(model_id)
-        prefix = f"{self.openrouter_namespace}/"
-        matches = [
-            candidate
-            for candidate in openrouter_ids
-            if candidate.startswith(prefix)
-            and _comparable_model_id(candidate.removeprefix(prefix)) == wanted
-        ]
-        return matches[0] if len(matches) == 1 else None
+        if isinstance(openrouter_ids, frozenset):
+            openrouter_ids = OpenRouterModelIndex(openrouter_ids)
+        return openrouter_ids.match(self.openrouter_namespace, model_id)
 
 
 PROVIDER_UPSTREAMS: Mapping[CredentialProvider, ProviderUpstream] = MappingProxyType(

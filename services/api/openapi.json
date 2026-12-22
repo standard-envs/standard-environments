@@ -7017,6 +7017,45 @@
         "title": "ComputePartRead",
         "type": "object"
       },
+      "ComputePreview": {
+        "description": "One trial's machine and its per-task peak concurrent footprint.",
+        "properties": {
+          "machine_type": {
+            "title": "Machine Type",
+            "type": "string"
+          },
+          "memory_mib": {
+            "title": "Memory Mib",
+            "type": "integer"
+          },
+          "peak_memory_mib": {
+            "title": "Peak Memory Mib",
+            "type": "integer"
+          },
+          "peak_vcpus": {
+            "title": "Peak Vcpus",
+            "type": "integer"
+          },
+          "peak_vms": {
+            "title": "Peak Vms",
+            "type": "integer"
+          },
+          "vcpus": {
+            "title": "Vcpus",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "machine_type",
+          "vcpus",
+          "memory_mib",
+          "peak_vms",
+          "peak_vcpus",
+          "peak_memory_mib"
+        ],
+        "title": "ComputePreview",
+        "type": "object"
+      },
       "ComputeTotalsRead": {
         "description": "Summed numbers for a group of attempts, each beside its price at the markup,\nwith how many attempts lack each number and what accounts are charged for them.",
         "properties": {
@@ -21348,6 +21387,16 @@
       "PlannedTask": {
         "description": "Use decimal strings because a grid can exceed JavaScript's safe integers.",
         "properties": {
+          "compute": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ComputePreview"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "experiment": {
             "title": "Experiment",
             "type": "string"
@@ -21362,6 +21411,16 @@
             },
             "title": "Members",
             "type": "array"
+          },
+          "pricing": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PricingPreview"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "trials": {
             "title": "Trials",
@@ -22422,6 +22481,102 @@
           "comments"
         ],
         "title": "PostReviewOut",
+        "type": "object"
+      },
+      "PricePreview": {
+        "description": "Observed input and output token rates for one named participant.",
+        "properties": {
+          "input_usd_per_million": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input Usd Per Million"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "observed_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Observed At"
+          },
+          "output_usd_per_million": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Output Usd Per Million"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "PricePreview",
+        "type": "object"
+      },
+      "PricingPreview": {
+        "description": "Seat pricing availability and the separately selected judge.",
+        "properties": {
+          "judge": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PricePreview"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "priced_seats": {
+            "title": "Priced Seats",
+            "type": "integer"
+          },
+          "seats": {
+            "items": {
+              "$ref": "#/components/schemas/PricePreview"
+            },
+            "title": "Seats",
+            "type": "array"
+          },
+          "unpriced_seats": {
+            "title": "Unpriced Seats",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "seats",
+          "priced_seats",
+          "unpriced_seats"
+        ],
+        "title": "PricingPreview",
         "type": "object"
       },
       "Principal": {

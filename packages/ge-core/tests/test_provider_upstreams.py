@@ -8,6 +8,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from fnmatch import fnmatchcase
 from pathlib import Path
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -22,7 +23,7 @@ from ge_cli_core.models.provider_upstreams import (
     CACHE_CONTROL_INJECTION_POINTS,
     PROVIDER_UPSTREAMS,
 )
-from ge_core.adapters.model_catalogs import ModelCatalogService
+from ge_core.adapters.model_catalogs import ModelCatalogService, OpenRouterPriceIndex
 from ge_core.models.credential import CredentialProvider
 from ge_core.ports.model_gateway import (
     CatalogFreshness,
@@ -143,6 +144,36 @@ def _model(model_id: str, prefix: str, price: ModelPrice | None = None) -> Catal
         display_name=model_id,
         price=price,
     )
+
+
+async def test_single_and_indexed_quotes_preserve_unique_fresh_matches() -> None:
+    """Duplicate IDs keep their last price. Ambiguous names get none."""
+    first = ModelPrice(Decimal("0.000001"), Decimal("0.000002"), datetime.now(UTC))
+    last = replace(first, input_usd_per_token=Decimal("0.000003"))
+    public = _Listing(
+        CredentialProvider.OPENROUTER,
+        (
+            _model("anthropic/chat/v1.2", "openrouter", first),
+            _model("anthropic/chat/v1.2", "openrouter", last),
+            _model("anthropic/chat/v1-2", "openrouter"),
+            _model("openai/chat/v1-2", "openrouter", first),
+            _model("anthropic/alt-4.5", "openrouter", first),
+            _model("anthropic/alt-4-5", "openrouter", last),
+        ),
+    )
+    service = ModelCatalogService({"openrouter": public})
+    snapshot = await public.list_models(None, FreshnessRequirement.ADMISSION_FRESH)
+    stale = replace(snapshot, freshness=CatalogFreshness.STALE)
+    for source in (snapshot, OpenRouterPriceIndex(snapshot)):
+        assert (
+            service.openrouter_price_for("anthropic", "CHAT/v1-2-20261101", source)
+            == last
+        )
+        assert service.openrouter_price_for("anthropic", "alt-4-5", source) is None
+        assert service.openrouter_price_for("openai", "chat/v1.2", source) == first
+        assert service.openrouter_price_for("unknown", "chat/v1.2", source) is None
+    for source in (stale, OpenRouterPriceIndex(stale)):
+        assert service.openrouter_price_for("anthropic", "chat/v1.2", source) is None
 
 
 async def test_an_unpriced_own_key_listing_takes_openrouters_price() -> None:
@@ -315,6 +346,9 @@ async def test_an_own_key_openrouter_route_lists_the_keys_own_account() -> None:
 
     class _Gateway:
         """OpenRouter's catalog, scoped to the key when one is forced."""
+
+        prepare_run = AsyncMock(side_effect=AssertionError("unexpected run"))
+        finish_run = AsyncMock(side_effect=AssertionError("unexpected run"))
 
         async def list_models(self, credential, freshness) -> ModelCatalog:
             """One model, carrying the key it was listed with."""
@@ -642,9 +676,9 @@ def test_every_registration_site_agrees_for_each_model_in_the_fixtures() -> None
     gateway = PLATFORM_GATEWAY_PROVIDERS["deepseek"]
     provider = MODEL_PROVIDERS["deepseek"]
     for model_id in provider.static_prices_by_slug:
-        registration = _static_registration(model_id, provider, gateway)
-        assert registration is not None
-        params = registration["litellm_params"]
+        static = _static_registration(model_id, provider, gateway)
+        assert static is not None
+        params = static["litellm_params"]
         assert isinstance(params, dict)
         assert "cache_control_injection_points" not in params
         assert gateway.cache_control_points(model_id) is None

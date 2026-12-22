@@ -22,7 +22,7 @@ from ge_cli_core.models.model_providers import (
     litellm_byok_provider,
 )
 from ge_cli_core.models.platform_gateway_providers import PLATFORM_GATEWAY_PROVIDERS
-from ge_cli_core.models.provider_upstreams import ProviderUpstream
+from ge_cli_core.models.provider_upstreams import OpenRouterModelIndex, ProviderUpstream
 from ge_core.adapters.cheaperinference_catalog import cheaperinference_price_is_fresh
 from ge_core.adapters.provider_http_catalogs import (
     DEFAULT_REFRESH_SECONDS,
@@ -46,6 +46,7 @@ __all__ = [
     "FrozenProviderCatalog",
     "GatewayCatalogSource",
     "ModelCatalogService",
+    "OpenRouterPriceIndex",
     "StoredAccountCatalog",
     "StoredCatalog",
     "build_model_catalog_service",
@@ -395,17 +396,11 @@ class ModelCatalogService:
         )
         if openrouter.freshness is not CatalogFreshness.FRESH:
             return listed
-        priced = _openrouter_prices(openrouter)
-        ids = frozenset(priced)
+        prices = OpenRouterPriceIndex(openrouter)
         models = tuple(
             model
             if not _needs_price(model)
-            or (
-                price := _openrouter_price_from_prices(
-                    upstream, model.provider_model_id, priced, ids
-                )
-            )
-            is None
+            or (price := prices.price_for(upstream, model.provider_model_id)) is None
             else replace(model, price=price, availability_reason=None)
             for model in listed.models
         )
@@ -447,7 +442,10 @@ class ModelCatalogService:
         )
 
     def openrouter_price_for(
-        self, provider_id: str, model_id: str, public: ModelCatalog
+        self,
+        provider_id: str,
+        model_id: str,
+        public: ModelCatalog | OpenRouterPriceIndex,
     ) -> ModelPrice | None:
         """Find an own-key price match in a fresh public OpenRouter catalog."""
         if (
@@ -459,10 +457,9 @@ class ModelCatalogService:
         upstream = provider.upstream
         if upstream is None:
             return None
-        prices = _openrouter_prices(public)
-        return _openrouter_price_from_prices(
-            upstream, model_id, prices, frozenset(prices)
-        )
+        if isinstance(public, ModelCatalog):
+            public = OpenRouterPriceIndex(public)
+        return public.price_for(upstream, model_id)
 
     def _can_borrow_openrouter_price(self, provider_id: str) -> bool:
         """Whether this registered own-key row has an eligible public price source."""
@@ -585,21 +582,20 @@ def _needs_price(model: CatalogModel) -> bool:
     )
 
 
-def _openrouter_prices(public: ModelCatalog) -> dict[str, ModelPrice]:
-    """Index priced public models once, retaining the catalog's last duplicate."""
-    return {
-        model.provider_model_id: model.price
-        for model in public.models
-        if model.price is not None
-    }
+class OpenRouterPriceIndex:
+    """Prices available to own-key models from one public snapshot."""
 
+    def __init__(self, public: ModelCatalog) -> None:
+        """Keep the last priced row per ID before checking for ambiguous names."""
+        self.freshness = public.freshness
+        self._prices = {
+            model.provider_model_id: model.price
+            for model in public.models
+            if model.price is not None
+        }
+        self._ids = OpenRouterModelIndex(self._prices)
 
-def _openrouter_price_from_prices(
-    upstream: ProviderUpstream,
-    model_id: str,
-    prices: Mapping[str, ModelPrice],
-    ids: frozenset[str],
-) -> ModelPrice | None:
-    """Return the sole namespace and normalized-id match, if it is priced."""
-    match = upstream.openrouter_match(model_id, ids)
-    return prices.get(match) if match is not None else None
+    def price_for(self, upstream: ProviderUpstream, model_id: str) -> ModelPrice | None:
+        """Return the unique match for this upstream's model."""
+        match = upstream.openrouter_match(model_id, self._ids)
+        return self._prices.get(match) if match is not None else None

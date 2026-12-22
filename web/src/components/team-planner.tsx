@@ -162,6 +162,20 @@ function Planner({ versions, user, children, selection }: {
               <summary className="cursor-pointer break-words font-semibold text-accent">
                 {task.title} · v{task.version} · {plan.members.length} seats · {plan.lineups} × {submitted.rounds} = {plan.trials}
               </summary>
+              {plan.compute ? <div className="my-2 grid gap-1 font-mono">
+                <p>Estimated per trial · {plan.compute.machine_type} · {plan.compute.vcpus} vCPUs · {plan.compute.memory_mib / 1024} GiB</p>
+                <p>Peak · {plan.compute.peak_vms} VMs · {plan.compute.peak_vcpus} vCPUs · {plan.compute.peak_memory_mib / 1024} GiB</p>
+              </div> : <p className="my-2 text-warn">Compute shape unavailable</p>}
+              {plan.pricing && <div className="my-2 grid gap-1 font-mono">
+                <p className={plan.pricing.unpriced_seats ? "text-warn" : "text-ok"}>
+                  {plan.pricing.priced_seats} priced · {plan.pricing.unpriced_seats} unpriced seats
+                </p>
+                {plan.pricing.seats.filter((seat) => seat.input_usd_per_million !== null).map((seat) =>
+                  <p key={seat.name}>{seat.name} · ${seat.input_usd_per_million} input · ${seat.output_usd_per_million} output / 1M tokens</p>)}
+                {plan.pricing.judge && (plan.pricing.judge.input_usd_per_million !== null
+                  ? <p>Judge · ${plan.pricing.judge.input_usd_per_million} input · ${plan.pricing.judge.output_usd_per_million} output / 1M tokens</p>
+                  : <p className="text-warn">Judge unpriced</p>)}
+              </div>}
               <dl className="my-2 grid grid-cols-[minmax(0,1fr)_minmax(0,3fr)] gap-1 break-words font-mono">
                 {plan.members.map((member) => {
                   const pick = Object.hasOwn(seats, member.name) ? seats[member.name] : undefined;
