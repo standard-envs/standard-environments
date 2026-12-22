@@ -1,0 +1,49 @@
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1223-shared-task-frontier"
+  at: "2026-12-22T03:20:06.075455Z"
+  kind: reread
+  status: pass
+  method: "Checked the clause on analyze-cost-p and analyze-time-p against those two paragraphs in docs_seed/analyze.json. The rest of the note was not checked."
+  details: "STA-1223: names the sentences both paragraphs gained on which tasks the frontier cards use."
+- note: "okf/adrs/adr-0053-stored-dataset-rounds-withdrawal.md"
+  by: "claude/sta-1223-shared-task-frontier"
+  at: "2026-12-22T03:20:08.761358Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for frontier, cost_per_tenth and per 0.1 and found none. The notes were not re-read."
+  details: "Only the Analyze board's frontier rows and their rebuild mark changed in analyze_stats.py."
+- note: "okf/adrs/adr-0056-benchmark-reader-totals.md"
+  by: "claude/sta-1223-shared-task-frontier"
+  at: "2026-12-22T03:20:08.761358Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for frontier, cost_per_tenth and per 0.1 and found none. The notes were not re-read."
+  details: "Only the Analyze board's frontier rows and their rebuild mark changed in analyze_stats.py."
+- note: "okf/adrs/adr-0058-custom-benchmark-rounds-freshness.md"
+  by: "claude/sta-1223-shared-task-frontier"
+  at: "2026-12-22T03:20:08.761358Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for frontier, cost_per_tenth and per 0.1 and found none. The notes were not re-read."
+  details: "Only the Analyze board's frontier rows and their rebuild mark changed in analyze_stats.py."
+- note: "okf/adrs/adr-0061-public-analyze-boards.md"
+  by: "claude/sta-1223-shared-task-frontier"
+  at: "2026-12-22T03:20:08.761358Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for frontier, cost_per_tenth and per 0.1 and found none. The notes were not re-read."
+  details: "Only the Analyze board's frontier rows and their rebuild mark changed in analyze_stats.py."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-1223-shared-task-frontier"
+  at: "2026-12-22T03:20:08.761358Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched each note for frontier, cost_per_tenth and per 0.1 and found none. The notes were not re-read."
+  details: "Only the Analyze board's frontier rows and their rebuild mark changed in analyze_stats.py."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1223-shared-task-frontier"
+  at: "2026-12-22T03:20:53.963763Z"
+  kind: reread
+  status: pass
+  method: "Read the start-up pass passage against backfill_board_sections and FRONTIER_FIELDS, the empty-card and waiting-time axis sentences and the two frontier rules against FRONTIER_MEASURES, _covers_half, _frontier_points, _on_frontier and frontier_rows in analyze_stats.py and frontierPoint, restsOn, scoredWith and frontierScatter in board-charts.ts. The RandomBench figures come from running frontier_rows on its saved board. The rest of the note was not re-read."
+  details: "STA-1223: the frontier cards read the tasks every ranked run group has both figures for, leave out a group under half, and rank none when the shared tasks are under half of the board's; stored boards without points are rebuilt once."

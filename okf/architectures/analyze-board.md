@@ -3201,7 +3201,9 @@ Each chart gives screen readers its data, or the
 reason it has none, under its card title (ECharts `aria`), and a grader-pair card's (i)
 explains the card, since the pair it shows has no description of its own. A frontier card with nothing to
 plot says why. An empty lineup offers Show all when another group can be plotted and
-asks for a group otherwise. Values all zero or missing say a log axis needs a value above zero. The waiting-time frontier's caption and axis name its x value
+asks for a group otherwise. Values all zero or missing say a log axis needs a value above zero, and a
+card with a group left out for coverage and none to draw says no group has a cost (or waiting time) above zero on at
+least half of its scored tasks. The waiting-time frontier's caption and axis name its x value
 as the stored frontier row's point holds it: the median across the point's tasks of each task's mean wall time.
 Since 2026-12-22 (STA-1220) both frontier scatters are half-width cards, and so is Time to first token by
 configuration, so on a board that draws every Cost and Time card each half card has a neighbour. A half card with
@@ -3634,16 +3636,15 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   those where every one of them has a reward and the measure. When the shared tasks are at least
   half of the tasks the board holds any measure on (one with only failures counts), each ranked
   group's reward, interval and cost (mean) or time (median) come from them, and the dashed step
-  joins the groups none beats there. Otherwise
-  no group is ranked: each dot comes from the group's own tasks with both figures, and a note under
-  the chart says "No frontier: the run groups share a cost on under half of the tasks." ("a waiting
-  time" on the other card). Cost per 0.1 reward divides the cost card's own two figures. A dot's
-  hover, and a Cost per 0.1 reward bar's, give "Shared tasks" or "Own tasks" as "348 of 362". A
-  row's own `reward`, `cost` and `wall` stay over all its tasks, which the lineup picker prints
-  beside the leaderboard's, so a dot can differ from them: by up to 0.018 reward and 2.9% cost on
-  RandomBench (2026-12-22). There, 12 of 16 complete groups lacked a cost on 1 to 7 of 362 tasks and
-  were on no cost frontier before; the 16 share 348. This holds in every lane, on Standard and Model
-  groups, for custom benchmarks and public datasets.
+  joins the groups none beats there. Otherwise no group is ranked: each dot comes from the group's
+  own tasks with both figures, and a note under the chart says "No frontier: the run groups share a
+  cost on under half of the tasks." ("a waiting time" on the other card). Cost per 0.1 reward
+  divides the cost card's own two figures. A dot's hover, and a Cost per 0.1 reward bar's, give
+  "Shared tasks" or "Own tasks" as "348 of 362". A row's own `reward`, `cost` and `wall` stay over
+  all its tasks, which the lineup picker prints beside the leaderboard's, so a dot can differ from
+  them: by up to 0.018 reward and 2.9% cost on RandomBench (2026-12-22). There, 12 of 16 complete
+  groups lacked a cost on 1 to 7 of 362 tasks and were on no cost frontier before; the 16 share 348.
+  This holds in every lane, on Standard and Model groups, for custom benchmarks and public datasets.
 - **A group short of a task is drawn and not ranked on those cards** (2026-11-06). It keeps its hollow dot, on its own
   tasks, and its hover card reads "no, covered N/M tasks"; it takes no task from the shared ones and knocks no
   complete group off the step (`frontier_rows` ranks the keys the build passes as `finished`). A chart with no

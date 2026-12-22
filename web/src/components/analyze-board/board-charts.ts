@@ -441,11 +441,12 @@ export function frontierScatter(v: View, field: "cost" | "wall", flag: "cost_fro
   const missing = v.lineup.filter((id) => !rows.some((r) => r.config === id) && !skipped.some((s) => s.config === id));
   // A ranked group a log axis cannot place (a self-hosted $0 cost) is in the list above this note, so the note points there.
   const offAxis = all.some((r) => r.on && !rows.some((d) => d.config === r.config)) ? "A run group on the frontier is listed above as not on the log axis, which needs a value above zero." : undefined;
-  if (!rows.length) return { ...empty(v, all.length ? "No run group here has a value above zero, which a log axis needs"
+  const [both, step] = field === "cost" ? ["cost", "costs more"] : ["waiting time", "waits longer"];
+  if (!rows.length) return { ...empty(v, all.some((r) => !r.p && !bad(r.own)) ? `No run group here has a ${both} above zero on at least half of its scored tasks`
+    : all.length ? "No run group here has a value above zero, which a log axis needs"
     : o.scope === "lineup" ? "Add a run group to compare it" : "No values recorded for these run groups"), skipped, missing, note: offAxis };
   const front = rows.filter((r) => r.on).sort((a, b) => a.p.value - b.p.value);
   // The key under the chart names the dashed step and a hollow dot, which the legend does not (principal, 2026-11-06).
-  const [both, step] = field === "cost" ? ["cost", "costs more"] : ["waiting time", "waits longer"];
   const key: KeyItem[] = [
     // One frontier point draws no line (`symbol: "none"`), so the dashed entry waits for a step.
     ...(front.length > 1 ? [{ mark: "dashed" as const, text: `Frontier: the complete run groups nothing beats on both ${both} and reward; each step right ${step} and scores higher.` }] : []),

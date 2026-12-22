@@ -383,6 +383,12 @@ it("draws no dot and no Cost per 0.1 reward for a run group left out of the cost
   expect(frontierOf(v, "t-frontier").skipped).toEqual([]);
 });
 
+it("says a card is empty for coverage, not for a zero, when each run group's measure covers under half of its scored tasks", () => {
+  const v = patched({ frontier: stored.frontier.map((r) => ({ ...r, points: { cost: null, wall: null } })) });
+  expect(frontierOf(v, "c-frontier").empty).toBe("No run group here has a cost above zero on at least half of its scored tasks");
+  expect(frontierOf(v, "t-frontier").empty).toBe("No run group here has a waiting time above zero on at least half of its scored tasks");
+});
+
 it("says the run groups share too few tasks when none is ranked for that, and draws each on its own", () => {
   const v = onMany(stored.frontier.map((r) => moved(r, { cost_frontier: false, time_frontier: false }, { tasks: 200, shared: false })));
   for (const [id, both] of [["c-frontier", "cost"], ["t-frontier", "waiting time"]] as const) {
