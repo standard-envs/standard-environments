@@ -109,8 +109,8 @@ hour: four hours had been chosen only to deploy less often, and an hour is the w
    release's Migrate as it stopped a merge's; a dispatch still runs so Deploy records the
    pause and stops.
 7. **Beast's release healer runs explicitly.** Start it with
-   `systemctl --user start ge-release-healer.service` for now; TIMER-EVENTS tracks an
-   event-driven replacement. It can re-run an eligible CI or Build for `main`'s tip
+   `systemctl --user start ge-release-healer.service` for now; [STA-1135](https://linear.app/standard-environments/issue/STA-1135)
+   tracks event-driven replacements. It can re-run an eligible CI or Build for `main`'s tip
    and dispatch a missing landing deploy. It does not dispatch Migrate.
    `DEPLOY_PAUSED` holds the landing dispatch, not CI or Build repair.
 8. **An hourly tick ships `main`'s built tip** (recommended defaults taken 2026-12-11, hourly since 2026-12-14;

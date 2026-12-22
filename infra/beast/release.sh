@@ -176,12 +176,6 @@ if [[ -e "${timer}" || -L "${timer}" || -L "${units}/timers.target.wants/ge-rele
   if systemctl --user is-active --quiet ge-release-healer.timer; then
     systemctl --user stop ge-release-healer.timer
   fi
-  # Review note: the old unit did not take healer.lock; stopping it can interrupt
-  # a sent repair before its marker, so a later explicit run may repeat it.
-  healer_load="$(systemctl --user show -p LoadState --value ge-release-healer.service)"
-  if [[ "${healer_load}" != not-found ]]; then
-    systemctl --user stop ge-release-healer.service
-  fi
   if [[ -e "${timer}" ]]; then
     systemctl --user disable ge-release-healer.timer
   fi
@@ -190,11 +184,23 @@ if [[ -e "${timer}" || -L "${timer}" || -L "${units}/timers.target.wants/ge-rele
     || rm -f "${units}/timers.target.wants/ge-release-healer.timer"
   systemctl --user daemon-reload
 fi
+healer_load="$(systemctl --user show -p LoadState --value ge-release-healer.service)"
+if [[ "${healer_load}" != not-found ]]; then
+  healer_exec="$(systemctl --user show -p ExecStart ge-release-healer.service)"
+  case "${healer_exec}" in
+    *"path=/usr/bin/flock ; argv[]=/usr/bin/flock ${state}/healer.lock "*) ;;
+    *)
+      # Review note: stopping the old unit can repeat a repair sent before its marker.
+      # A manual start can still race this checkout until the locked unit reloads.
+      systemctl --user stop ge-release-healer.service ;;
+  esac
+fi
 if [[ -d "${worktree}" ]]; then
   git -C "${worktree}" checkout --quiet --detach "${commit}"
 else
   git -C "${checkout}" worktree add --quiet --detach "${worktree}" "${commit}"
 fi
+systemctl --user daemon-reload
 # A worktree made by hand may lack .env; one written there is kept.
 [[ -e "${worktree}/.env" || -L "${worktree}/.env" ]] || ln -s "${checkout}/.env" "${worktree}/.env"
 (cd "${worktree}" && uv sync --frozen --quiet)

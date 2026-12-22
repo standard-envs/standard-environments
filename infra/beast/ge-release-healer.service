@@ -10,5 +10,5 @@ WorkingDirectory=%h/ge-release
 # gh is logged in as the owner, the one actor the chain admits.
 Environment=PATH=/usr/local/bin:/usr/bin:/bin
 ExecStart=/usr/bin/flock %h/.local/state/ge/healer.lock %h/ge-release/.venv/bin/python scripts/release_healer.py
-# Bound a hung gh call during an explicit repair.
+# Bound the lock wait and repair together; a timeout stops the service.
 TimeoutStartSec=4min

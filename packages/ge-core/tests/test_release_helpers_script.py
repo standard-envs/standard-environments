@@ -809,6 +809,14 @@ FAKE_SYSTEMCTL = """#!/usr/bin/env bash
 echo "systemctl $* @ $PWD" >>"$FAKE_LOG"
 echo "${XDG_RUNTIME_DIR:-unset}" >>"$FAKE_LOG.xdg"
 case " $* " in
+  *" show -p LoadState "*)
+    if [[ -e "${XDG_CONFIG_HOME}/systemd/user/ge-release-healer.service" ]]; then
+      echo loaded
+    else
+      echo not-found
+    fi ;;
+  *" show -p ExecStart "*)
+    echo 'ExecStart={ path=/old/python ; argv[]=/old/python ; }' ;;
   *" show "*)
     count=0
     if [[ -n "${FAKE_CRASHLOOP:-}" ]]; then
@@ -919,6 +927,9 @@ def test_the_first_release_makes_the_worktree_then_syncs_and_restarts(
     assert _git(worktree, "rev-parse", "HEAD") == first
     assert (worktree / ".env").resolve() == (root / "checkout" / ".env").resolve()
     calls = (root / "tools.log").read_text().splitlines()
+    assert calls[0].startswith("systemctl --user show -p LoadState ")
+    assert calls[1].startswith("systemctl --user daemon-reload @ ")
+    calls = calls[2:]
     assert calls[0] == f"uv sync --frozen --quiet @ {worktree}"
     # The pinned CLIs the unit's PATH names are installed and checked before restart.
     pinned = "uv run --frozen python -m ge_core.pinned_clis"

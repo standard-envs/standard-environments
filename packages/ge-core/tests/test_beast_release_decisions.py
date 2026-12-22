@@ -74,11 +74,23 @@ systemctl() {
       fi
       cat "$GE_RELEASE_STATE/release-pending" >>"$TEST_LOG" ;;
     *'show -p NRestarts'*) printf '0\n' ;;
-    *'show -p LoadState'*) printf '%s\n' "${TEST_HEALER_LOAD:-loaded}" ;;
+    *'show -p LoadState'*)
+      [[ "${TEST_HEALER_LOOKUP_FAIL:-}" != 1 ]] || return 1
+      printf '%s\n' "${TEST_HEALER_LOAD:-loaded}" ;;
+    *'show -p ExecStart'*)
+      case "${TEST_HEALER_EXEC:-legacy}" in
+        legacy) printf '%s\n' 'ExecStart={ path=/old/python ; argv[]=/old/python ; }' ;;
+        locked) printf '%s%s%s\n' \
+          'ExecStart={ path=/usr/bin/flock ; argv[]=/usr/bin/flock ' \
+          "$GE_RELEASE_STATE/healer.lock" ' python scripts/release_healer.py ; }' ;;
+        other-lock) printf '%s%s\n' \
+          'ExecStart={ path=/usr/bin/flock ; argv[]=/usr/bin/flock ' \
+          '/other/lock python scripts/release_healer.py ; }' ;;
+      esac ;;
     *'is-active --quiet ge-release-healer.timer'*)
       [[ "${TEST_TIMER_ACTIVE:-1}" == 1 ]] ;;
-    *'is-active --quiet ge-release-healer.service'*)
-      [[ "${TEST_HEALER_STATE:-active}" == active ]] ;;
+    *'stop ge-release-healer.service'*)
+      [[ "${TEST_HEALER_STOP_FAIL:-}" != 1 ]] || return 1 ;;
     *'restart ge-dataset-orchestrator'*)
       [[ "${TEST_RESTART_FAIL:-}" != 1 ]] || return 1 ;;
     *'is-active --quiet ge-dataset-orchestrator'*)
@@ -402,12 +414,27 @@ def test_healer_lock_timeout_leaves_checkout_untouched(release_box) -> None:
 
     result = run("", TEST_HEALER_LOCK_FAIL="1")
 
-    assert result.returncode != 0
-    assert "checkout --quiet --detach" not in log.read_text()
+    assert result.returncode == 1, result.stderr
+    calls = log.read_text()
+    assert "flock <-w 240 8>" in calls
+    assert "checkout --quiet --detach" not in calls
 
 
-def test_release_stops_an_activating_legacy_healer(release_box, tmp_path: Path) -> None:
-    """An old oneshot still starting must stop before checkout."""
+def test_release_stops_a_loaded_legacy_healer_without_timer(release_box) -> None:
+    """A loaded legacy unit is stopped even when no timer link exists."""
+    _, log, run = release_box
+    result = run("", TEST_HEALER_EXEC="legacy")
+
+    assert result.returncode == 0, result.stderr
+    calls = log.read_text()
+    assert "systemctl <--user show -p ExecStart ge-release-healer.service>" in calls
+    assert calls.index(
+        "systemctl <--user stop ge-release-healer.service>"
+    ) < calls.index("checkout --quiet --detach")
+
+
+def test_release_leaves_a_locked_healer_waiting(release_box, tmp_path: Path) -> None:
+    """A locked unit can wait for the release instead of being stopped."""
     _, log, run = release_box
     timer = tmp_path / "timer"
     timer.touch()
@@ -416,14 +443,49 @@ def test_release_stops_an_activating_legacy_healer(release_box, tmp_path: Path) 
     (units / "ge-release-healer.timer").symlink_to(timer)
 
     result = run(
-        "", XDG_CONFIG_HOME=str(tmp_path / "config"), TEST_HEALER_STATE="activating"
+        "", XDG_CONFIG_HOME=str(tmp_path / "config"), TEST_HEALER_EXEC="locked"
     )
+
+    assert result.returncode == 0, result.stderr
+    calls = log.read_text()
+    assert "systemctl <--user show -p ExecStart ge-release-healer.service>" in calls
+    assert "systemctl <--user stop ge-release-healer.service>" not in calls
+    assert "checkout --quiet --detach" in calls
+
+
+def test_release_stops_a_healer_using_a_different_lock(release_box) -> None:
+    """An unrelated flock does not serialize the healer with this release."""
+    _, log, run = release_box
+
+    result = run("", TEST_HEALER_EXEC="other-lock")
 
     assert result.returncode == 0, result.stderr
     calls = log.read_text()
     assert calls.index(
         "systemctl <--user stop ge-release-healer.service>"
     ) < calls.index("checkout --quiet --detach")
+
+
+@pytest.mark.parametrize(
+    "failure", ["TEST_HEALER_LOOKUP_FAIL", "TEST_HEALER_STOP_FAIL"]
+)
+def test_release_does_not_checkout_when_legacy_stop_fails(
+    release_box, failure: str
+) -> None:
+    """A failed service lookup or stop cannot lead to checkout."""
+    _, log, run = release_box
+
+    result = run("", **{failure: "1"})
+
+    assert result.returncode == 1
+    calls = log.read_text()
+    assert (
+        "systemctl <--user show -p LoadState --value ge-release-healer.service>"
+        in calls
+    )
+    assert "checkout --quiet --detach" not in calls
+    if failure == "TEST_HEALER_STOP_FAIL":
+        assert "systemctl <--user stop ge-release-healer.service>" in calls
 
 
 def test_release_skips_a_missing_legacy_healer(release_box, tmp_path: Path) -> None:

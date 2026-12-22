@@ -873,8 +873,11 @@ or landing deploys, not Migrate; the hourly schedule, a release or a dispatch st
 Migrate (ADR-0028). A Migrate run waiting for review is not repaired by the healer.
 The healer and release share `~/.local/state/ge/healer.lock`; the release waits up to
 four minutes before changing its worktree and holds the lock until the service is linked.
-During timer retirement, the release also stops the old unlocked service. If that stop
-interrupts a sent repair before its marker is written, a later explicit run can repeat it.
+Before checkout, the release stops a loaded service whose command lacks that lock, whether
+or not the timer exists. A manual start of the old unit can race checkout before reload,
+including after a rollback to an unlocked unit. Stopping an old service can interrupt a sent
+repair before its marker is written, so a later explicit run can repeat it. The service's
+four-minute start timeout includes its lock wait and repair; a timeout stops that invocation.
 
 The healer acts only when `main`'s tip has a green push CI by actor `130847618` and no
 CI or Build run is still moving. A run counts as moving while a job is unfinished, it waits
@@ -1008,8 +1011,8 @@ the last successful release and retries a failed one. Report build, migrate, dep
 following a run that is still going. Check that the release's Deploy `apply`, `terraform` and
 `gateway` jobs ran: an older release published close behind it can replace any of them
 while it waits (the job shows `cancelled` with no steps), leaving production without the
-newer commit. Nothing else notices this now that the healer only repairs Build, so cut a new
-release of the newest built commit.
+newer commit. The healer repairs eligible CI and Build runs and may dispatch landing, but
+does not repair cancelled release jobs; cut a new release of the newest built commit.
 
 A release of a commit that lacks a migration already on `main` is refused by
 `require-migration-head.sh` before Migrate opens its production Deployment, so it records
