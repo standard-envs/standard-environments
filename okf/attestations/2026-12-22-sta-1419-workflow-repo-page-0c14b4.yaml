@@ -1,0 +1,7 @@
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/sta-1419-workflow-repo-page"
+  at: "2026-12-22T18:56:34.534935Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body, frontmatter left out, for file tree and source browser in their spellings, and read every matching line. No matching line says anything this change makes untrue. The rest of the note was not read."
+  details: "STA-1419 adds an optional folder button to the shared file tree and source browser. Existing callers do not turn it on."

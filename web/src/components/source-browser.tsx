@@ -32,11 +32,18 @@ function pageEntries(paths: string[], sizes: Record<string, number>): ManifestEn
   return [...entries.values()];
 }
 
-/** Search all paths while constructing and displaying only the current page. */
-const SourcePaths = memo(function SourcePaths({ tree, path, onSelect }: {
+/** The folders that directly hold *paths*, each once. */
+function foldersOf(paths: readonly string[]): string[] {
+  return [...new Set(paths.flatMap(/** The file's own folder; a top-level file has none. */ (path) => path.includes("/") ? [path.slice(0, path.lastIndexOf("/"))] : []))];
+}
+
+/** Search all paths while constructing and displaying only the current page; files open with
+ *  *onSelect*, and folders are offered with *onSelectFolder*. */
+export const SourcePaths = memo(function SourcePaths({ tree, path, onSelect, onSelectFolder }: {
   tree: SourceTree;
   path?: string;
-  onSelect: (path: string) => void;
+  onSelect?: (path: string) => void;
+  onSelectFolder?: (path: string) => void;
 }) {
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(/** Open the page containing the initially selected path. */ () => Math.floor(Math.max(0, tree.paths.indexOf(path ?? "")) / PAGE_SIZE));
@@ -50,7 +57,7 @@ const SourcePaths = memo(function SourcePaths({ tree, path, onSelect }: {
   const paths = useMemo(/** Select the bounded page of matching paths. */ () => matches.slice(start, start + PAGE_SIZE), [matches, start]);
   const entries = useMemo(/** Build bounded file-tree entries for the visible page. */ () => pageEntries(paths, tree.sizes), [paths, tree.sizes]);
   return (
-    <aside className="max-h-[75vh] overflow-auto border-b border-border lg:border-b-0 lg:border-r">
+    <aside className={`max-h-[75vh] overflow-auto ${onSelect ? "border-b border-border lg:border-b-0 lg:border-r" : ""}`}>
       <div className="space-y-2 border-b border-border p-3 text-xs">
         <input type="search" aria-label="Search source paths" placeholder="Search source paths…"
           value={query} onChange={/** Restart at the first page when the path filter changes. */ (event) => { setQuery(event.target.value); setPage(0); }}
@@ -62,13 +69,14 @@ const SourcePaths = memo(function SourcePaths({ tree, path, onSelect }: {
         </div>
       </div>
       {entries ? <FileTree key={`${query}-${currentPage}`} compact revealSelected
-        selectedPath={path} entries={entries} onSelectFile={/** Open the source file selected in the tree. */ (entry) => onSelect(entry.path)} /> : (
+        selectedPath={path} entries={entries} onSelectDirectory={onSelectFolder}
+        onSelectFile={onSelect && (/** Open the source file selected in the tree. */ (entry) => onSelect(entry.path))} /> : (
         <div className="space-y-1 p-3 text-xs">
           <p>Showing full paths because this page has deeply nested folders.</p>
-          {paths.map(/** Render a selectable full path when nesting exceeds the tree budget. */ (entry) => <button key={entry} title={entry}
+          {(onSelectFolder ? foldersOf(paths) : paths).map(/** Render a selectable full path when nesting exceeds the tree budget. */ (entry) => <button key={entry} title={entry}
             aria-current={path === entry ? "true" : undefined}
             className="block w-full break-all text-left font-mono"
-            onClick={/** Open this file from the flat path list. */ () => onSelect(entry)}>{entry}</button>)}
+            onClick={/** Pick this folder, or open this file, from the flat path list. */ () => (onSelectFolder ?? onSelect)?.(entry)}>{entry}</button>)}
         </div>
       )}
     </aside>

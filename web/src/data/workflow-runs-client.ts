@@ -213,6 +213,36 @@ export async function endWorkflowRun(
   return workflowEndSchema.parse(payload);
 }
 
+/** Change a workflow's repository link; both routes answer its owner only. */
+async function sendRepository(workflowId: string, init: RequestInit): Promise<void> {
+  const response = await fetch(
+    `${API_BASE_URL}/workflows/${encodeURIComponent(workflowId)}/repository`,
+    init,
+  );
+  if (!response.ok) {
+    const payload: unknown = await response.json().catch(() => null);
+    throw new DatasetRequestError(errorDetail(payload, response.status), response.status);
+  }
+}
+
+/** Link the workflow to a connected repository and a folder in it, "" for all of it. */
+export function linkWorkflowRepository(
+  workflowId: string,
+  sourceId: string,
+  folder: string,
+): Promise<void> {
+  return sendRepository(workflowId, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ source_id: sourceId, folder }),
+  });
+}
+
+/** Unlink the workflow; the repository stays connected. */
+export function unlinkWorkflowRepository(workflowId: string): Promise<void> {
+  return sendRepository(workflowId, { method: "DELETE" });
+}
+
 /** Read one workflow run and its sessions, oldest start first. */
 export async function fetchWorkflowRun(
   workflowId: string,

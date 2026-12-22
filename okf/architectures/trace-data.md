@@ -30,6 +30,7 @@ sources:
   - resource: "services/api/src/ge_api/db/tables/uploads.py"
   - resource: "services/api/src/ge_api/routers/traces.py"
   - resource: "services/api/src/ge_api/services/workflow_repositories.py"
+  - resource: "web/src/components/workflow-repository.tsx"
   - resource: "services/api/src/ge_api/routers/uploads.py"
   - resource: "services/api/src/ge_api/services/traces.py"
   - resource: "services/api/src/ge_api/routers/workflows.py"
@@ -554,6 +555,14 @@ group shows its label, source, lane count, upload time and status chip: grey for
 group also shows its `failure` text. A folder row whose detail answers 404, because
 the folder was deleted or unshared after the list was read, renders nothing until
 the list's re-read drops it. Open goes to `/tasks/traces/<group_id>`.
+
+When `refinement` is not null, the row also shows the workflow's repository and folder
+(`web/src/components/workflow-repository.tsx`). Its owner can link one, change it or
+unlink it; other readers see the names and no buttons. The picker lists the caller's
+connected repositories, then the files at the newest commit of the default branch
+(`GET /repo-sources/{id}/tree`), with a "Use folder" button on each folder. When GitHub
+cuts that list short, the picker says so and offers only the whole repository.
+
 That page shows the lane tree from
 `GET /trace-groups/{id}` as one flat list in reading order, the lead first and
 each subagent after the lane that started it, one indent level (`aria-level`)
