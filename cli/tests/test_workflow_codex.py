@@ -93,6 +93,24 @@ def _said(role: str, text: str) -> tuple[str, dict[str, Any]]:
     return "response_item", {"type": "message", "role": role, "content": content}
 
 
+def _answer_check(
+    monkeypatch: pytest.MonkeyPatch, status: int, body: dict[str, Any]
+) -> None:
+    """Stand in for the server that `connect` asks about the workflow and its key."""
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        """Reply to the check alone."""
+        assert (request.method, request.url.path) == (
+            "GET",
+            f"/api/workflows/{WORKFLOW}",
+        )
+        return httpx.Response(status, json=body)
+
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(answer))
+    )
+
+
 @pytest.fixture
 def codex(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Codex:
     """Connect a scratch project and give it an empty Codex home."""
@@ -119,6 +137,7 @@ def codex(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Codex:
         key.parent.mkdir(parents=True, exist_ok=True)
         key.write_text(KEY)
     monkeypatch.setattr(time, "sleep", lambda seconds: None)
+    _answer_check(monkeypatch, 200, {"workflow_id": WORKFLOW, "name": "Research"})
     return Codex(tmp_path / "codex")
 
 
@@ -701,11 +720,25 @@ def test_connect_says_when_only_the_hooks_failed(
         locked.setattr(os, "replace", refuse)
         result = _connect("--cli", "codex")
     assert result.exit_code == 1
-    assert f"Connected workflow {WORKFLOW}" in result.output
+    assert f"Connected workflow Research ({WORKFLOW})" in result.output
     assert "codex hooks were not added" in result.output
     assert "trust each one" not in result.output
     assert json.loads(project.read_text()) == {"workflow_id": WORKFLOW}
     assert not list(codex.home.iterdir())
+
+
+def test_connect_that_the_server_refuses_changes_nothing(
+    codex: Codex, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The server's check comes before the key, the project and the hooks."""
+    _answer_check(monkeypatch, 403, {})
+    key, project = state.key_path(WORKFLOW), Path(".se/workflow.json")
+    key.write_text("old-key")
+    project.write_text(json.dumps({"workflow_id": OTHER}))
+    assert _connect("--cli", "codex").exit_code == 1
+    assert key.read_text() == "old-key"
+    assert json.loads(project.read_text()) == {"workflow_id": OTHER}
+    assert not codex.home.exists()
 
 
 def test_connect_that_cannot_write_the_project_adds_no_hooks(codex: Codex) -> None:
