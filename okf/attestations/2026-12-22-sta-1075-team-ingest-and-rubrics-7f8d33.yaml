@@ -110,3 +110,10 @@
   status: pass
   method: "Read post-rebase Hosted team-harness section (lines 2977-3008) in full against team_evidence.py, results.py, retained_agent_metadata.py, trial_policy.py, score_projection.py, evaluation_config.py, and trial_projection.py; earlier sections were not re-read."
   details: "Updated post-rebase Hosted team-harness section (lines 2977-3008) after PR #4320 round-2 fixes (0/null USD condition on all-unpriced cost_usd=null, non-authoritative replay preserving grader_task_digest/rubric_revision, outcome_class excluding incomplete)."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "antigravity/sta-1075-team-ingest-and-rubrics"
+  at: "2026-12-22T09:30:57.958568Z"
+  kind: reread
+  status: pass
+  method: "Read Hosted team-harness section (lines 2995-3028) in full against team_evidence.py, retained_agent_metadata.py, retained_job_metrics.py, trial_policy.py, score_projection.py, trial_projection.py, schemas.py, and evaluation_config.py; earlier sections were not re-read."
+  details: "Narrowed Hosted team-harness section (lines 2995-3028) to foundation modules retained in STA-1075B after moving results.py ingest wiring to STA-1075C."
