@@ -173,70 +173,6 @@ async def test_history_is_scoped_to_owner_and_version_family():
         )
 
 
-async def test_historical_rounds_without_platform_credentials():
-    """Only matching complete historical configurations contribute to pass@k."""
-    from types import SimpleNamespace
-    from unittest.mock import AsyncMock
-    from uuid import uuid4
-
-    from ge_api.db.tables import Task
-    from ge_api.services.task_history import history_rows
-    from ge_core.ports.identity import Principal, Role
-    from ge_core.ports.runner import RunStatus
-
-    task = Task(task_id=uuid4(), org="team", name="task", contributor_id="one")
-    session = AsyncMock()
-    session.get.return_value = task
-    meta = dict(
-        executed="a",
-        grader="a",
-        roster={},
-        control=False,
-        partial=False,
-        earned=1,
-        available=1,
-        usage={},
-        revision=None,
-        version=1,
-        comparable=True,
-    )
-    session.execute.return_value = [
-        SimpleNamespace(
-            trial_id=uuid4(),
-            job_id=uuid4(),
-            agent_name="agent",
-            model_name="model",
-            started_at=None,
-            cost_usd=None,
-            status=RunStatus.SUCCEEDED,
-            imported_history={**meta, "configuration": config, "earned": int(solved)},
-            retry_of_trial_id=None,
-            eligible=False,
-            authoritative=True,
-            outcome_class="scored",
-            score_reward=int(solved),
-            solved=solved,
-            evaluation_config_digest=None,
-        )
-        for config, solved in (
-            ("one", True),
-            ("one", False),
-            ("two", False),
-            (None, True),
-        )
-    ]
-    rows = await history_rows(
-        session, Principal(user_id="one", role=Role.CONTRIBUTOR), task.task_id
-    )
-    assert rows[0].pass_at_k == {"1": 0.5, "2": 1}
-    assert rows[1].comparison == rows[0].comparison != rows[2].comparison
-    assert rows[2].pass_at_k == {"1": 0}
-    assert rows[3].comparison is None and not rows[3].pass_at_k
-    sql = str(session.execute.call_args.args[0])
-    assert "job_submissions.purged_at IS NULL" in sql
-    assert "job_submissions.imported_history IS NOT NULL" in sql
-
-
 async def test_regrade_parent_is_visible_during_ingest(monkeypatch):
     """Source failure classification reads the flushed submission before grading."""
     from types import SimpleNamespace
@@ -348,25 +284,31 @@ def test_trace_upload_explains_incompatible_history_target():
         )
 
 
-async def test_imported_attempts_are_owner_only():
-    """A missing task or a non-owner read cannot reach the family query."""
+async def test_imported_attempts_route_is_retired():
+    """The retired history endpoint returns 404 for an authenticated caller."""
     from unittest.mock import AsyncMock
     from uuid import uuid4
 
-    from ge_api.db.tables import Task
-    from ge_api.routers.runs import imported_attempts
+    from fastapi import FastAPI
+    from httpx import ASGITransport, AsyncClient
+
+    from ge_api.deps import get_current_user, get_session
+    from ge_api.routers.runs import router as runs_router
     from ge_core.ports.identity import Principal, Role
 
     session = AsyncMock()
-    session.get.side_effect = [None, Task(contributor_id="another")]
-    for _ in range(2):
-        assert (
-            await imported_attempts(
-                uuid4(), session, Principal(user_id="one", role=Role.CONTRIBUTOR)
-            )
-            == []
-        )
-    session.execute.assert_not_awaited()
+    session.get.return_value = None
+    app = FastAPI()
+    app.include_router(runs_router)
+    app.dependency_overrides[get_current_user] = lambda: Principal(
+        user_id="one", role=Role.CONTRIBUTOR
+    )
+    app.dependency_overrides[get_session] = lambda: session
+    async with AsyncClient(
+        transport=ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        response = await client.get(f"/runs/imported/{uuid4()}")
+    assert response.status_code == 404
 
 
 async def test_foreign_regrade_source_is_not_linked():

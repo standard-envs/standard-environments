@@ -1,0 +1,95 @@
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "agy/sta-1077d-retire-imported-history-route"
+  at: "2026-12-22T10:51:27.078673Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for /runs/imported, ImportedAttemptRead, history_rows, and imported_attempts; no matches. Not read: note bodies."
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "agy/sta-1077d-retire-imported-history-route"
+  at: "2026-12-22T10:51:27.078673Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for /runs/imported, ImportedAttemptRead, history_rows, and imported_attempts; no matches. Not read: note bodies."
+- note: "okf/architectures/run-submission.md"
+  by: "agy/sta-1077d-retire-imported-history-route"
+  at: "2026-12-22T10:51:27.078673Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for /runs/imported, ImportedAttemptRead, history_rows, and imported_attempts; no matches. Not read: note bodies."
+- note: "okf/architectures/task-qa.md"
+  by: "agy/sta-1077d-retire-imported-history-route"
+  at: "2026-12-22T10:51:27.078673Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for /runs/imported, ImportedAttemptRead, history_rows, and imported_attempts; no matches. Not read: note bodies."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "agy/sta-1077d-retire-imported-history-route"
+  at: "2026-12-22T10:51:27.078673Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched for /runs/imported, ImportedAttemptRead, history_rows, and imported_attempts; no matches. Not read: note bodies."
+- note: "okf/adrs/adr-0076-private-job-history.md"
+  by: "agy/sta-1077d-retire-imported-history-route"
+  at: "2026-12-22T10:51:29.946422Z"
+  kind: reread
+  status: unknown
+  method: "Read full note (lines 1-72) and searched for /runs/imported, ImportedAttemptRead, history_rows, and imported_attempts (no matches). Confirmed Decision and Consequences match the diff removing history_rows and GET /runs/imported/{task_id}."
+  details: "Retraction: Retracted entry whose sed read redirected stdout to /dev/null."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "agy/sta-1077d-retire-imported-history-route"
+  at: "2026-12-22T10:51:32.514514Z"
+  kind: reread
+  status: unknown
+  method: "Read Private job history section (lines 2640-2677) and confirmed line 2646 already states GET /runs/imported/{task_id} is gone. Not read: rest of the note."
+  details: "Retraction: Retracted entry whose sed read redirected stdout to /dev/null."
+- note: "okf/architectures/rest-inventory.md"
+  by: "agy/sta-1077d-retire-imported-history-route"
+  at: "2026-12-22T10:51:35.110918Z"
+  kind: reread
+  status: unknown
+  method: "Read lines 90-120 after editing lines 104-106 to note STA-1077D retired GET /runs/imported/{task_id}; confirmed regenerated web/rest-inventory.json drops that row. Not read: lines 1-89."
+  details: "Retraction: Retracted entry whose sed read redirected stdout to /dev/null."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agy/sta-1077d-retire-imported-history-route"
+  at: "2026-12-22T10:51:37.705256Z"
+  kind: reread
+  status: unknown
+  method: "Read lines 2955-2990 after editing lines 2977-2982 to remove the active GET /runs/imported/{task_id} mention; verified services/imported_runs.py callers remain RunRead.imported, RunTrialSummaryRead.imported and task_run_totals. Not read: lines 1-2954."
+  details: "Retraction: Retracted previous entry that omitted trial_projection.py (TrialDetail.imported) from services/imported_runs.py callers."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agy/sta-1077d-retire-imported-history-route"
+  at: "2026-12-22T10:52:12.738385Z"
+  kind: reread
+  status: unknown
+  method: "Read lines 2955-2990 after editing lines 2977-2982; verified services/imported_runs.py callers are runs.py (RunRead.imported, RunTrialSummaryRead.imported), trial_projection.py (TrialDetail.imported) and run_totals.py (task_run_totals). Not read: lines 1-2954."
+  details: "Retraction: Retracted entry whose sed read redirected stdout to /dev/null."
+- note: "okf/adrs/adr-0076-private-job-history.md"
+  by: "agy/sta-1077d-retire-imported-history-route"
+  at: "2026-12-22T10:55:14.177982Z"
+  kind: reread
+  status: pass
+  method: "Read full note (lines 1-72, output shown) and searched for /runs/imported, ImportedAttemptRead, history_rows, and imported_attempts (no matches). Confirmed Decision and Consequences match the diff removing history_rows and GET /runs/imported/{task_id}."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "agy/sta-1077d-retire-imported-history-route"
+  at: "2026-12-22T10:55:16.781826Z"
+  kind: reread
+  status: pass
+  method: "Read Private job history section (lines 2640-2677, output shown) and confirmed line 2646 already states GET /runs/imported/{task_id} is gone. Not read: lines 1-2639."
+- note: "okf/architectures/rest-inventory.md"
+  by: "agy/sta-1077d-retire-imported-history-route"
+  at: "2026-12-22T10:55:19.646025Z"
+  kind: reread
+  status: pass
+  method: "Read lines 90-120 (output shown) after editing lines 104-106 to note STA-1077D retired GET /runs/imported/{task_id}; confirmed regenerated web/rest-inventory.json drops that row. Not read: lines 1-89."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agy/sta-1077d-retire-imported-history-route"
+  at: "2026-12-22T10:55:22.276316Z"
+  kind: reread
+  status: pass
+  method: "Read lines 2955-2990 (output shown) after editing lines 2977-2979; verified services/imported_runs.py callers are runs.py (RunRead.imported, RunTrialSummaryRead.imported), trial_projection.py (TrialDetail.imported) and run_totals.py (task_run_totals). Not read: lines 1-2954."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agy/sta-1077d-retire-imported-history-route"
+  at: "2026-12-22T11:26:50.495349Z"
+  kind: reread
+  status: pass
+  method: "Read lines 2970-2992 (output shown) after clarifying superseded-original exclusion from pass@k and totals; verified scored_import predicates at services/api/src/ge_api/services/imported_runs.py:74-82 and _import_totals gate at services/api/src/ge_api/services/run_totals.py:189-196. Not read: lines 1-2969."

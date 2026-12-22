@@ -5766,28 +5766,6 @@ class TaskRunPage(BaseModel):
     scores_stale: bool = False
 
 
-class ImportedAttemptRead(BaseModel):
-    """Owner-only history summary. Trial detail carries the evidence."""
-
-    trial_id: UUID
-    job_id: UUID
-    source_trial_id: UUID | None
-    version: int | None
-    executed: str | None
-    grader: str | None
-    revision: str | None
-    status: str
-    agent: str
-    models: list[str]
-    started_at: datetime | None
-    earned: float | None
-    available: float | None
-    cost_usd: float | None
-    unpriced: int | None
-    comparison: str | None
-    pass_at_k: dict[str, float]
-
-
 class TaskRunBatchRead(BaseModel):
     tasks: list[TaskRunPage]
 

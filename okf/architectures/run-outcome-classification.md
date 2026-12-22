@@ -2981,12 +2981,13 @@ control counts, and an unfinished or incompletely graded import does not. A regr
 and its regrade are two listed runs with at most one graded trial between them.
 
 `services/imported_runs.py` states the label (control, partial, regrade, ungraded, in that
-order), the models and the comparison key for both `RunRead.imported` and
-`GET /runs/imported/{task_id}`, which the web app no longer calls. On a run row `comparison` is set whenever the import is
-comparable and has a configuration, a superseded original included. The history route
-sets it only on an attempt that counts (`scored_import`). `task_run_totals` adds a total
-for each task version and comparison on the page over the viewer's unpurged imports that
-count, and sends no statement for it when the page holds no comparable import.
+order), the models and the comparison key for `RunRead.imported`, `RunTrialSummaryRead.imported`,
+`TrialDetail.imported` and `task_run_totals`. On a run row `comparison` is set whenever the import is
+comparable and has a configuration, including a superseded original for row display. A superseded
+original keeps its row but is excluded from `pass@k` and totals: `task_run_totals` counts only the
+viewer's unpurged imports that pass `scored_import` (`authoritative`, `outcome_class == "scored"`,
+`score_reward` not null, `status == SUCCEEDED`, and `solved` not null), and sends no statement for
+them when the page holds no comparable import.
 
 In the web app a run row's own `imported` record decides how an import shows
 ([private job history](../datasets/custom-benchmarks.md#private-job-history)). The task table groups by

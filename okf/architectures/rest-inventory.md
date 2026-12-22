@@ -102,8 +102,8 @@ choices and an optional judge in the request body. The caller in `web/src/data/t
 makes it a page read.
 
 STA-1070 added `GET /runs/imported/{task_id}`, the owner’s imported attempts across
-versions. Since STA-1077 (2026-12-22) the run rows carry them and no web file calls the
-route, so it is an `api-read` with no `files`.
+versions. STA-1077 moved them onto run rows and retired the route in STA-1077D
+(2026-12-22), so it is no longer in `services/api/openapi.json` or `web/rest-inventory.json`.
 
 STA-1132-A adds `GET /task-qa/benchmarks/{benchmark_id}/evidence-groups` for
 Stage 1 comparison group metadata. The inventory classifies it as `page-read`

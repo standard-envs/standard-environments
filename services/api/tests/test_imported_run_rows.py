@@ -28,7 +28,6 @@ from ge_api.services import (
     score_projection,
 )
 from ge_api.services.imported_runs import imported_run_read
-from ge_api.services.task_history import history_rows
 from ge_api.services.trial_policy import completed_graded_run
 from ge_core.ports.identity import Principal, Role
 from ge_core.ports.runner import RunStatus
@@ -208,45 +207,16 @@ def test_purged_imports_stay_hidden():
         ({"earned": None, "comparable": False}, {"status": RunStatus.FAILED}, None),
     ],
 )
-async def test_a_row_and_the_history_read_say_the_same(meta, changes, label):
-    """Both readers give one attempt one label, comparison and set of models."""
+def test_imported_run_read_labels_models_and_comparison(meta, changes, label):
+    """The shared projection maps label, models, source trial and comparison key."""
     job = _job(_meta(**meta), **changes)
     trial_id = uuid4()
     read = imported_run_read(job, trial_id, "model", "config")
-    assert read is not None and read.label == label
-    session = AsyncMock()
-    session.get.return_value = Task(
-        task_id=uuid4(), org="org", name="task", contributor_id="owner"
-    )
-    session.execute.return_value = [
-        SimpleNamespace(
-            trial_id=trial_id,
-            job_id=job.job_id,
-            agent_name="team",
-            model_name="model",
-            started_at=None,
-            cost_usd=None,
-            status=job.status,
-            imported_history=job.imported_history,
-            retry_of_trial_id=job.retry_of_trial_id,
-            authoritative=True,
-            outcome_class="scored",
-            score_reward=1,
-            solved=True,
-            evaluation_config_digest="config",
-        )
-    ]
-    (old,) = await history_rows(session, OWNER, uuid4())
-    assert old.status == (label or job.status.value)
-    assert old.models == read.models == ["gpt", "opus"]
-    assert old.source_trial_id == read.source_trial_id
-    if job.status == RunStatus.SUCCEEDED:
-        assert old.comparison == read.comparison
-        assert (read.comparison is None) is (not _meta(**meta)["comparable"])
-    # Both key by the trial's own digest; the outcome's copy can lag it.
-    sql = _sql(session.execute.call_args.args[0])
-    assert "trials.evaluation_config_digest" in sql
-    assert "trial_outcomes.evaluation_config_digest" not in sql
+    assert read is not None
+    assert read.label == label
+    assert read.models == ["gpt", "opus"]
+    assert read.source_trial_id == job.retry_of_trial_id
+    assert (read.comparison is None) is (not _meta(**meta)["comparable"])
 
 
 def test_an_import_shows_its_points_and_never_bills_them():
@@ -356,6 +326,49 @@ async def test_import_totals_keep_lineups_apart(monkeypatch):
     assert "trials.evaluation_config_digest" in sql
     assert "trial_outcomes.evaluation_config_digest" not in sql
     assert "job_submissions.purged_at IS NULL" in sql
+
+
+async def test_historical_rounds_without_platform_credentials(monkeypatch):
+    """Only matching complete historical configurations contribute to pass@k."""
+    task_id = uuid4()
+    meta_one = _meta(roster={}, configuration="one", earned=1, available=1)
+    meta_two = _meta(roster={}, configuration="two", earned=0, available=1)
+    meta_none = _meta(roster={}, configuration=None, earned=1, available=1)
+    outcomes = [
+        _outcome(
+            task_id,
+            solved=solved,
+            evaluation_config_digest=None,
+            imported_history={**meta, "earned": int(solved)},
+        )
+        for meta, solved in (
+            (meta_one, True),
+            (meta_one, False),
+            (meta_two, False),
+            (meta_none, True),
+        )
+    ]
+    page = []
+    for meta in (meta_one, meta_two, meta_none):
+        job = _job(meta, task_id=task_id)
+        imported = imported_run_read(job, uuid4(), "model", None)
+        page.append(runs.run_public_read(_row(job, imported=imported)))
+    assert page[0].imported and page[1].imported and page[2].imported
+    assert page[0].imported.comparison != page[1].imported.comparison
+    assert page[2].imported.comparison is None
+    monkeypatch.setattr(run_totals, "family_states", AsyncMock(return_value={}))
+    monkeypatch.setattr(run_totals, "_configuration_totals", AsyncMock(return_value={}))
+    session = AsyncMock()
+    session.execute.return_value = outcomes
+    result = await run_totals.task_run_totals(session, OWNER, {task_id: page})
+    first, second = result[task_id].configurations
+    assert first.configuration_digest == page[0].imported.comparison
+    assert first.pass_at_k == {"1": 0.5, "2": 1}
+    assert second.configuration_digest == page[1].imported.comparison
+    assert second.pass_at_k == {"1": 0}
+    sql = _sql(session.execute.call_args.args[0])
+    assert "job_submissions.purged_at IS NULL" in sql
+    assert "job_submissions.imported_history IS NOT NULL" in sql
 
 
 async def test_a_hosted_page_totals_without_an_import_read(monkeypatch):
