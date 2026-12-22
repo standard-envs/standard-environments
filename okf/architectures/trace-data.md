@@ -1,7 +1,7 @@
 ---
 type: architecture
 title: "Uploaded trace data"
-description: "Private trace folders, inherited reader grants, agent lane trees and CAS retention."
+description: "Private trace folders, inherited reader grants, agent lane trees, CAS retention and live workflow runs."
 status: draft
 tags: [architecture, traces, privacy, retention]
 related:
@@ -26,6 +26,10 @@ sources:
   - resource: "services/api/src/ge_api/routers/traces.py"
   - resource: "services/api/src/ge_api/routers/uploads.py"
   - resource: "services/api/src/ge_api/services/traces.py"
+  - resource: "services/api/src/ge_api/routers/workflows.py"
+  - resource: "services/api/src/ge_api/services/trace_ingest.py"
+  - resource: "packages/ge-core/src/ge_core/live_relay.py"
+  - resource: "packages/ge-core/src/ge_core/gcp_batch/objects.py"
   - resource: "services/api/src/ge_api/services/trace_upload_finalize.py"
   - resource: "services/api/src/ge_api/services/transcript_projection.py"
   - resource: "services/api/src/ge_api/services/upload_sessions.py"
@@ -44,6 +48,8 @@ covers:
   - "packages/ge-core/tests/test_trace_layout.py"
   - "packages/ge-cli-core/tests/test_claude_session_projection.py"
   - "services/api/tests/test_traces.py"
+  - "services/api/tests/test_trace_ingest.py"
+  - "packages/ge-core/tests/test_named_object_store_names.py"
   - "services/api/tests/test_trace_display_projection.py"
   - "services/api/tests/test_trace_lane_tree.py"
   - "web/src/components/agent-traces.test.tsx"
@@ -345,13 +351,77 @@ Retry under its header, and the section's folder list and folders keep their row
 same way. A group re-read that answers 404 replaces the page with not found. A group
 with no lanes says so in the viewer pane.
 
+## Live workflow runs (STA-1139)
+
+A workflow is a trace folder: its id is the `folder_id`. A user's own agents send their
+steps to it while they work. `trace_runs` holds one row per run, named by the sender and
+unique in the workflow, with an optional `source_url` link. `trace_sessions` holds one row
+per CLI session or subagent in a run: its CLI and the CLI's own id, its seat, its parent
+by name, the last batch number, step and token counts, and the prefix of the key that
+opened it. `trace_group_id` is for the finished session saved as an ordinary trace; nothing
+writes it yet.
+
+| Route | Does |
+| -- | -- |
+| `POST /workflows/{workflow_id}/batches` | stores one numbered batch of steps |
+| `POST /workflows/{workflow_id}/end` | ends a run and its open sessions, or one session |
+
+**Who may call them.** Both take an SE key whose `api_keys.workflow_id` is the workflow in
+the path. Any other key gets the same 403 whether or not the workflow exists, and on the
+batch route before the body is read. `end` also takes the workflow owner's browser session.
+A sharee or stranger signed in gets 404. Batches skip the prepaid credit check.
+
+**What one batch does** (`trace_ingest.add_batch`):
+
+1. Reads the session's counters. A number already stored returns them and changes nothing.
+   A skipped number, or a first step that does not follow the last one, is a 409 with the
+   counters to resume from. The live reader lists what is stored past its cursor and does
+   not notice a hole, so a gap is never stored.
+2. Makes the run and session rows on a session's first batch.
+3. Masks the steps by known credential shapes. Parsing and masking each run in a worker
+   thread through `asyncio.to_thread`, not in the two projection slots transcript views share.
+4. Writes one create-only object (`write_new`) with no database connection held.
+5. Moves the rows on and queues the notices in one transaction, locking the run before its
+   session, as `end_run` does.
+
+If the API stops between 4 and 5, the retry finds the object there. The row then takes its
+counts from that object and not from the retry, because the object is what readers get. If
+the workflow was deleted meanwhile, step 5 finds no rows, deletes the object it wrote and
+answers 403.
+
+A run stays ended when a late batch arrives; the batch is still stored. A batch with
+`reopen: true` clears the end of its session and run. Ending twice returns the first time.
+
+Names must be printable text. A run name, or a CLI and session id together, is at most 2,600
+bytes, the measured index limit `MODEL_ID_MAX_BYTES`. A body over 64 MiB is a 413, since the
+live reader takes no larger batch (`MAX_LIVE_STREAM_BYTES`).
+
+**Storage.** Batches are in the CAS bucket under
+`users/<owner>/workflows/<workflow>/runs/<run>/sessions/<session>/batches/NNNNNNNN.jsonl`,
+one `LiveStepBatch` each, readable by `LiveRelayReader` with `workflow_sessions_prefix`. An
+app that stores files locally keeps them under `<data_dir>/workflow-traces`. Deleting a
+workflow deletes its run and session rows by cascade. Its stored batches stay until STA-1207
+deletes them.
+
+**Volume.** Each accepted batch adds its size to `trace_sessions.byte_count`. The first end
+of a session records that total as one zero-charge ingress event keyed by the session id
+([transfer metering](../adrs/adr-0048-per-user-transfer-metering.md)). A session nobody ends,
+and batches after that first end, add no event.
+
 ## Live updates
 
-`services/live_changes.py` registers two kinds:
+`services/live_changes.py` registers three kinds:
 
 - `trace_folder:<folder_id>` is a `rest` kind admitted by `readable_trace_folders`.
   It applies the routes' folder read rule at subscription time.
 - `trace_folders:<user_id>` is a `self` kind for the folder list.
+- `trace_run:<run_id>` is a `rest` kind admitted by `readable_trace_runs`, which applies
+  `readable_trace_folders` to the run's workflow.
+
+`notify_trace_run` queues `trace_run:<id>` when a run or session starts or ends and on each
+stored batch, with `trace_session:<id>` beside it for a batch or an end. `trace_session` is
+for a stream inside the server and is not a browser subject. When a run starts, ends or
+reopens it also calls `notify_trace_folder`, so a runs list need not re-read on every batch.
 
 `notify_trace_folder(session, folder_id)` queues `trace_folder:<id>` and one
 `trace_folders:<user>` for the owner and each sharee. Its SQL reads those
