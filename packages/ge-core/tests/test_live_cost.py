@@ -231,7 +231,7 @@ def test_current_claude_prices_by_kind_and_region() -> None:
 def test_bundled_price_wins_over_the_published_table(monkeypatch) -> None:
     """A model the bundled list prices keeps that price once the list gains it."""
     monkeypatch.setitem(
-        live_cost._CURRENT_CLAUDE_PRICES, "gpt-5-mini", (9.0, 9.0, 9.0, 9.0, 9.0)
+        live_cost._CURRENT_MODEL_PRICES, "gpt-5-mini", (9.0, 9.0, 9.0, 9.0, 9.0)
     )
 
     assert live_cost.estimate_live_cost(
@@ -267,6 +267,112 @@ def test_a_bedrock_slash_name_keeps_the_region_price() -> None:
     assert live_cost.estimate_live_cost(
         "bedrock/us.anthropic.claude-sonnet-5-6", usage
     ) == live_cost.estimate_live_cost("us.anthropic.claude-sonnet-5-6", usage)
+
+
+def test_gemini_api_neon_low_uses_published_price() -> None:
+    """gemini-api://gemini-4-neon-low prices from the published Gemini 4 table."""
+    usage = {
+        "input_tokens": 1_000_000,
+        "cached_input_tokens": 200_000,
+        "output_tokens": 100_000,
+    }
+    # 800k fresh at $3/M, 100k output at $15/M, 200k cached at $0.15/M.
+    assert live_cost.estimate_live_cost(
+        "gemini-api://gemini-4-neon-low", usage
+    ) == pytest.approx(2.4 + 1.5 + 0.03)
+    assert live_cost.estimate_live_cost(
+        "gemini-api://gemini-4-neon-xhigh", usage
+    ) == pytest.approx(2.4 + 1.5 + 0.03)
+    assert live_cost.estimate_live_cost("gemini/gemini-4-neon", usage) == pytest.approx(
+        2.4 + 1.5 + 0.03
+    )
+
+
+def test_gemini_api_other_gemini_4_models_use_published_prices() -> None:
+    """Carbon and Hydrogen price from Google's 2026-12-22 rates."""
+    usage = {
+        "input_tokens": 1_000_000,
+        "cached_input_tokens": 500_000,
+        "output_tokens": 100_000,
+    }
+    # Carbon: 500k fresh at $4/M, 100k out at $20/M, 500k cached at $0.20/M.
+    assert live_cost.estimate_live_cost(
+        "gemini-api://gemini-4-carbon-medium", usage
+    ) == pytest.approx(2.0 + 2.0 + 0.1)
+    # Hydrogen: 500k fresh at $1.50/M, 100k out at $7.50/M, 500k cached at $0.075/M.
+    assert live_cost.estimate_live_cost(
+        "gemini-api://gemini-4-hydrogen-high", usage
+    ) == pytest.approx(0.75 + 0.75 + 0.0375)
+
+
+def test_gemini_api_argon_with_effort_uses_bundled_price() -> None:
+    """Argon with an effort suffix falls back to the bundled gemini/gemini-4-argon."""
+    usage = {
+        "input_tokens": 1_000_000,
+        "cached_input_tokens": 400_000,
+        "output_tokens": 100_000,
+    }
+    # Bundled Argon (litellm 1.109.0): 600k @ $2/M, 100k @ $10/M, 400k @ $0.10/M.
+    assert live_cost.estimate_live_cost(
+        "gemini-api://gemini-4-argon-low", usage
+    ) == pytest.approx(1.2 + 1.0 + 0.04)
+
+
+def test_gemini_api_unknown_and_unsupported_suffix_are_unpriced() -> None:
+    """Unknown Gemini models, unsupported suffixes, and leaked Claude names are None."""
+    usage = {"input_tokens": 1_000, "output_tokens": 100}
+    assert (
+        live_cost.estimate_live_cost("gemini-api://gemini-unknown-low", usage) is None
+    )
+    assert live_cost.estimate_live_cost("gemini-api://gemini-4-neon-max", usage) is None
+    assert live_cost.estimate_live_cost("gemini-api://claude-sonnet-5-6", usage) is None
+    assert live_cost.estimate_live_cost("gemini/gemini-4-neon-low", usage) is None
+    assert live_cost.estimate_live_cost("custom/gemini-4-neon", usage) is None
+
+
+def test_gemini_api_effort_suffix_with_own_price_keeps_it(monkeypatch) -> None:
+    """A -low name with its own entry keeps that price instead of stripping -low."""
+    usage = {"input_tokens": 1_000_000, "output_tokens": 0}
+    monkeypatch.setitem(
+        live_cost._CURRENT_MODEL_PRICES,
+        "gemini/gemini-4-neon-low",
+        (9e-06, 9e-06, None, None, 9e-07),
+    )
+    assert live_cost.estimate_live_cost(
+        "gemini-api://gemini-4-neon-low", usage
+    ) == pytest.approx(9.0)
+
+    monkeypatch.setitem(
+        live_cost.litellm.model_cost,
+        "gemini/gemini-4-argon-low",
+        {"input_cost_per_token": 7e-06, "litellm_provider": "gemini"},
+    )
+    assert live_cost.estimate_live_cost(
+        "gemini-api://gemini-4-argon-low", usage
+    ) == pytest.approx(7.0)
+
+
+def test_gemini_cache_writes_without_rate_are_unpriced() -> None:
+    """Non-zero 5-min or 1-hr cache writes fail closed when write rates are None."""
+    assert (
+        live_cost.estimate_live_cost(
+            "gemini-api://gemini-4-neon-low",
+            {"input_tokens": 100, "output_tokens": 0, "cache_write_input_tokens": 10},
+        )
+        is None
+    )
+    assert (
+        live_cost.estimate_live_cost(
+            "gemini-api://gemini-4-neon-low",
+            {
+                "input_tokens": 100,
+                "output_tokens": 0,
+                "cache_write_input_tokens": 10,
+                "cache_write_1h_input_tokens": 10,
+            },
+        )
+        is None
+    )
 
 
 def test_cached_and_written_tokens_above_the_input_total_price_nothing() -> None:
