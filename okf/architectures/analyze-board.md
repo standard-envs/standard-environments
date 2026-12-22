@@ -3540,7 +3540,7 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   compared set. The cards these
   statistics feed open with "Over N run groups on M shared tasks"; the difficulty card plots each
   task's field mean on that set against its discrimination (2026-11-03; it no longer plots Rasch
-  difficulty). The frontier cards draw and rank run groups on the tasks they share (below).
+  difficulty). The frontier cards rank run groups on the tasks they share (below).
   This applies to every lane alike.
 - **A task shows its name; where two orgs' tasks share one, it shows `org/name`.** The
   board lists every task the stored task list holds, complete configuration or not, and
@@ -3627,8 +3627,8 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   server names in those scripts and leaves `mcp_calls` unknown. A server named
   only in a branch the script did not take still counts as used. A Codex trace that never ran
   `exec` reports neither measure. This holds in every lane.
-- **The cost and time frontier cards read the tasks every ranked run group (or model group) has both
-  figures for** (STA-1223, 2026-12-22; `frontier_rows` in `analyze_stats.py`). Each card works on
+- **The cost and time frontier cards rank run groups (or model groups) on the tasks every ranked one has
+  both figures for** (STA-1223, 2026-12-22; `frontier_rows` in `analyze_stats.py`). Each card works on
   its own measure, cost or wall time, and follows the half rule: a run group with that measure on
   under half of its scored tasks is left out first. It gets no dot, and the list under the chart gives
   its count ("Not drawn: … (3 of 362 tasks)", or "(no value)" with none recorded). A group left off

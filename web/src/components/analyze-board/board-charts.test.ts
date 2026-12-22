@@ -391,6 +391,13 @@ it("gives no count beside Cost per 0.1 reward on a board stored before points, w
   expect(tenth.thin).toEqual({});
 });
 
+it("ties the shared tasks to the dashed step in both frontier cards' (i), since a hollow dot, or any dot with no step, uses its own", () => {
+  for (const key of ["cost_frontier", "time_frontier"]) {
+    const said = whatWhy(patched({}).m, key).what.split(/(?<=\.) /).filter((x) => /tasks every ranked/.test(x));
+    expect(said).toEqual([expect.stringMatching(/^The dashed step joins .+, on the tasks every ranked run group has both for;/)]);
+  }
+});
+
 it("says a card is empty for coverage, not for a zero, when each run group's measure covers under half of its scored tasks", () => {
   const v = patched({ frontier: stored.frontier.map((r) => ({ ...r, points: { cost: null, wall: null } })) });
   expect(frontierOf(v, "c-frontier").empty).toBe("No run group here has a cost above zero on at least half of its scored tasks");
@@ -426,8 +433,8 @@ it("explains the frontier in (i) without a shared-task caveat, since it ranks th
     compared: { configs: ["c0", "c1", "c2"], tasks: 2 } });
   for (const id of ["c-frontier", "t-frontier"]) expect(whatWhy(v.m, CARDS.find((c) => c.id === id)!.info!).what).not.toContain("judged on");
   // A hollow point may sit cheaper and higher than the step, so the (i) note names complete groups only.
-  expect(whatWhy(v.m, "cost_frontier").what).toContain("complete run groups no cheaper complete run group outscores");
-  expect(whatWhy(v.m, "time_frontier").what).toContain("complete run groups no faster complete run group outscores");
+  expect(whatWhy(v.m, "cost_frontier").what).toContain("complete run groups no cheaper one outscores");
+  expect(whatWhy(v.m, "time_frontier").what).toContain("complete run groups no faster one outscores");
 });
 
 it("draws Coverage at the line picked as each lineup run group's stored share of tasks reaching it, on a 0 to 1 axis", () => {

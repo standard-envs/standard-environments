@@ -61,3 +61,10 @@
   status: pass
   method: "Read the half rule's opening, 'Where it lives' and exemption lines and the frontier bullet against _covers_half and _frontier_points in analyze_stats.py and scoredWith, tenthRow and the left-out list in board-charts.ts. The bullet's RandomBench figures were not measured again, and the rest of the note was not read."
   details: "STA-1223: the frontier cards and Cost per 0.1 reward follow the half rule, and Cost per 0.1 reward names a left-out lineup group with its count."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1223-shared-task-frontier"
+  at: "2026-12-22T05:59:50.813752Z"
+  kind: reread
+  status: pass
+  method: "Read the compared-set bullet's sentence on the frontier cards and the first 14 lines of the frontier bullet against _frontier_points and _on_frontier in analyze_stats.py and the two cards' (i) texts in board-model.ts. The rest of the note was not read."
+  details: "STA-1223: both sentences tie the shared tasks to the ranking, since a hollow dot, or any dot when too few tasks are shared, uses its own."
