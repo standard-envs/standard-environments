@@ -569,7 +569,6 @@ async function consumeFrames(
     signal,
     protocolError,
     transportError,
-    isStreamError: (error) => error instanceof TrialStreamError,
   });
 }
 

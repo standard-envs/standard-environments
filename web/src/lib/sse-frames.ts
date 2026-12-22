@@ -22,7 +22,6 @@ export interface ConsumeSseFramesOptions<T> {
   readonly signal?: AbortSignal;
   readonly protocolError: () => Error;
   readonly transportError: () => Error;
-  readonly isStreamError: (error: unknown) => boolean;
 }
 
 /** Split raw SSE lines into event name, optional id, and data lines. */

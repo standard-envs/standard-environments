@@ -224,6 +224,5 @@ export async function streamWorkflowSession(
     signal,
     protocolError,
     transportError,
-    isStreamError: (error) => error instanceof WorkflowStreamError,
   });
 }
