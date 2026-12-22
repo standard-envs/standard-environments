@@ -72,6 +72,9 @@ def run_migrations_offline() -> None:
 
 def _targets_head() -> bool:
     """Use revision transactions for the release runner's fixed head(s) target."""
+    # Review (PR 4384), shown invalid: get_revision_argument() never returns "heads".
+    # Alembic 1.19.1 resolves it to the tuple of head ids (script/base.py:289-304),
+    # the same call get_head_revisions() makes, so `upgrade heads` compares equal here.
     try:
         destination = context.get_revision_argument()
     except KeyError:
