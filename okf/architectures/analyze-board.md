@@ -3175,7 +3175,7 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   offers reward alone when no cell is stored, since a card with an empty list is dropped and the ring would go with it; a term gets a chip
   once the half rule passes a run group's cell of the measure picked there (`cellCovers`), and its bars are those cells (`termScores`), All's each run group's
   own `value` over the board (`overallScores`), so a term, All and the ranking cards use the registry's aggregate for a measure
-  (STA-1224). A term cell stored before 2026-12-22 has no `value`, and its bar is the cell's mean until the board is rebuilt. A term bar's hover names its scored tasks for reward or tasks
+  (STA-1224). A board stored before 2026-12-22 has no `value` on its cells, so its bars, on a term and on All, are means until it is rebuilt. A term bar's hover names its scored tasks for reward or tasks
   measured otherwise, and its 95% interval where the cell stores one. The sector table, the card naming one sector under
   the ring and the slice pick are gone; a thin term's bar values print in the muted colour (`termScores`), as its chip is greyed. Every sector is a slice, plus a grey "No label" slice for unlabelled tasks, so the
   slices sum to the board's tasks (`chart-primitives.sectorSlices`), and that total sits in the

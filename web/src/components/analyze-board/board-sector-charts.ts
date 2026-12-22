@@ -37,9 +37,11 @@ export function overallScores(v: View, metric: string, scope: string, fit: Fit):
   // `gate` comes with every `sectors`, so `of` is a number; with no rows, `ranked` gives the "No values recorded"
   // notice a term with no scores shows.
   const of = v.m.d.sectors?.gate.tasks;
+  // A board whose cells hold no `value` draws means on its terms, so All does too until the rebuild (STA-1224).
+  const rebuilt = v.m.d.sectors?.axes.some((axis) => axis.cells.some((cell) => cell.value !== undefined));
   const rows = scopeIds(v, scope).flatMap((id) => {
     const r = v.m.row(metric, id);
-    return r ? [{ config: id, value: r.value, extra: [counted(metric, r.n, of)] }] : thinRow(id, v.m.stored(metric, id)?.n, v.m.cfg[id].tasks);
+    return r ? [{ config: id, value: rebuilt ? r.value : r.mean, extra: [counted(metric, r.n, of)] }] : thinRow(id, v.m.stored(metric, id)?.n, v.m.cfg[id].tasks);
   });
   return ranked(v, rows, metric, { upright: fit });
 }

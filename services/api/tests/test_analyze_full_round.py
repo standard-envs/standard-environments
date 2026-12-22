@@ -1861,17 +1861,16 @@ async def test_document_full_rounds_marker_held_updates_parts_and_backfill_predi
     assert "matched_intervals" in str(group_ds_params.values())
     assert "retried" in str(group_ds_params.values())
     assert "complete" in str(group_ds_params.values())
-    # A board stored while the registry gave a time's mean is found by its own `metrics`
-    # rows, in the same query for groups, datasets and both kinds of model setup.
+    # A board stored while the registry gave a time's mean lacks these `metrics` rows. A
+    # plain `contains`, without the NOT, would mark each rebuilt board instead.
+    held = r"NOT \(\(analyze_board_parts\.value\[%\((\w+)\)s\] @> %\((\w+)\)s"
     for sql, params in captured_sql:
-        wanted = [v for v in params.values() if isinstance(v, list) and v]
-        held = [
-            {row["key"] for row in v}
-            for v in wanted
-            if all(isinstance(r, dict) and r["config_aggregate"] == "median" for r in v)
-        ]
-        assert any({"wall_seconds", "agent_execution_seconds"} <= keys for keys in held)
-        assert "@>" in sql
+        found = re.search(held, sql)
+        assert found is not None
+        assert params[found[1]] == "metrics"
+        rows = params[found[2]]
+        assert {row["config_aggregate"] for row in rows} == {"median"}
+        assert {"wall_seconds", "agent_execution_seconds"} <= {r["key"] for r in rows}
     assert "analyze_model_stats" in captured_sql[1][0]
     assert "analyze_dataset_model_stats" in captured_sql[2][0]
 

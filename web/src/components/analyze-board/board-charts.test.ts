@@ -1383,8 +1383,8 @@ it("draws any stored sector measure by the registry's aggregate, on All and on a
   for (const key of ["wall_seconds", "agent_execution_seconds", "output_tokens"]) {
     expect(drawn(key, [{ config: a, value: 30, mean: 900 }, { config: b, value: 40, mean: 300 }]), key).toEqual([[[a, 100], [b, 200]], [[a, 30], [b, 40]]]);
   }
-  // A board stored before cells kept `value` draws the mean it has until its rebuild.
-  expect(drawn("wall_seconds", [{ config: a, mean: 900 }, { config: b, mean: 300 }])[1]).toEqual([[b, 300], [a, 900]]);
+  // A board stored before cells kept `value` draws means on All and on a term until its rebuild.
+  expect(drawn("output_tokens", [{ config: a, mean: 900 }, { config: b, mean: 300 }])).toEqual([[[b, 500], [a, 800]], [[b, 300], [a, 900]]]);
 });
 
 it("gives a term's reward bar its stored interval on hover, which the bars do not draw", () => {

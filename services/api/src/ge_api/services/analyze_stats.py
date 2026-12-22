@@ -749,6 +749,8 @@ def _with_intervals(rows: list[dict[str, Any]], medians: Collection[str]) -> Non
     """Give each configuration row its mean's t interval; a median-aggregated metric's
     value is no mean, so it has none."""
     for row in rows:
+        # Review finding (local review, users lose wall and agent time's interval) does
+        # not hold: no card that draws a stored interval (`metricRows`) offers either.
         median = row["key"] in medians
         interval = (
             (None, None) if median else mean_interval(row["mean"], row["sd"], row["n"])

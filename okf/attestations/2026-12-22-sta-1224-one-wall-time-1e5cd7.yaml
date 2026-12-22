@@ -40,3 +40,10 @@
   status: unknown
   method: "Dependency-only: searched the three notes for wall time, wall_seconds, agent_execution, config_aggregate, metric_registry, analysis-more, median, See more and sector. main-vm.md line 378 lists the See more tiles' token switches and names no wall time title, campaigns.md's one hit is a load time, and adr-0035's is its source path. The notes were not re-read."
   details: "STA-1224 retitles a public tile and changes two time measures' aggregate; none of the three states either."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1224-one-wall-time"
+  at: "2026-12-22T04:17:39.534305Z"
+  kind: reread
+  status: pass
+  method: "Re-read lines 1531-1536 and 3148-3152 after editing line 3151, against overallScores and termScores in board-sector-charts.ts. The other passages this PR edits were checked in this file's first record and have not changed since. The rest of the note was not re-read."
+  details: "STA-1224: until a board is rebuilt, its sector card draws means on All as well as on a term."
