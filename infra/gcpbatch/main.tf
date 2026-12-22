@@ -167,6 +167,34 @@ resource "google_project_iam_member" "worker_roles" {
   member  = "serviceAccount:${google_service_account.worker.email}"
 }
 
+# This project's repositories that hold a trial's images. The runner builder publishes the runner
+# image to a repository of its own (infra/runner-builder), which no Terraform declares.
+locals {
+  trial_image_repositories = toset([
+    google_artifact_registry_repository.ge.repository_id,
+    google_artifact_registry_repository.source_mirror.repository_id,
+    "ge-runner-validate-output",
+  ])
+}
+
+resource "google_artifact_registry_repository_iam_member" "runner_reads_images" {
+  for_each   = local.trial_image_repositories
+  location   = var.region
+  repository = each.value
+  role       = "roles/artifactregistry.reader"
+  member     = "serviceAccount:${google_service_account.runner.email}"
+}
+
+# The worker resolves the runner image and sizes each image a job stages. A size it
+# cannot read refuses a hosted team; any other job only warns and may get too small a disk.
+resource "google_artifact_registry_repository_iam_member" "worker_reads_images" {
+  for_each   = local.trial_image_repositories
+  location   = var.region
+  repository = each.value
+  role       = "roles/artifactregistry.reader"
+  member     = "serviceAccount:${google_service_account.worker.email}"
+}
+
 data "google_project" "this" {
   project_id = var.project_id
 }

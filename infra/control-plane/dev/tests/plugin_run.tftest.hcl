@@ -95,3 +95,17 @@ run "the_worker_runs_the_job_and_the_deployer_releases_it" {
     error_message = "Cloud Run reads the new image as the caller, so the deployer reads the ge repository."
   }
 }
+
+run "the_jobs_account_reads_the_repository_that_holds_its_image" {
+  command = plan
+
+  assert {
+    condition = (
+      google_artifact_registry_repository_iam_member.plugin_run_reads_images.location == "us-east1"
+      && google_artifact_registry_repository_iam_member.plugin_run_reads_images.repository == "ge"
+      && google_artifact_registry_repository_iam_member.plugin_run_reads_images.role == "roles/artifactregistry.reader"
+      && google_artifact_registry_repository_iam_member.plugin_run_reads_images.member == "serviceAccount:ge-dev-plugin-run@test.iam.gserviceaccount.com"
+    )
+    error_message = "On a Batch VM the plugin-run account pulls the release image itself, from the ge repository."
+  }
+}

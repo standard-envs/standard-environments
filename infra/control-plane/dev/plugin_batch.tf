@@ -48,6 +48,14 @@ resource "google_project_iam_member" "plugin_run_batch_vm" {
   member  = local.plugin_run_member
 }
 
+# The VM pulls the release's plugin-run image, so it reads the one repository that holds it.
+resource "google_artifact_registry_repository_iam_member" "plugin_run_reads_images" {
+  location   = var.region
+  repository = "ge"
+  role       = "roles/artifactregistry.reader"
+  member     = local.plugin_run_member
+}
+
 # Batch needs the submitting worker to act as the VM's account.
 resource "google_service_account_iam_member" "worker_uses_plugin_run" {
   service_account_id = google_service_account.plugin_run.name

@@ -1,0 +1,56 @@
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/sta-1416-image-reads"
+  at: "2026-12-22T18:32:32.794058Z"
+  kind: reread
+  status: pass
+  method: "Read only the plugin_batch.tf sentence against infra/control-plane/dev/plugin_batch.tf after the edit. The rest of the note was not re-read."
+  details: "The plugin-run account also holds a reader grant on the ge repository."
+- note: "okf/adrs/adr-0036-gcp-batch-job-write-isolation.md"
+  by: "claude/sta-1416-image-reads"
+  at: "2026-12-22T18:32:34.180245Z"
+  kind: reread
+  status: pass
+  method: "Read only the Phase 2 provisioning paragraph against infra/gcpbatch/job_identities.tf and main.tf after the edit. The rest of the note was not re-read."
+  details: "A job account also needs a reader grant on each repository its images come from."
+- note: "okf/runbooks/cloud-sql-database-cutover.md"
+  by: "claude/sta-1416-image-reads"
+  at: "2026-12-22T18:32:35.392735Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for the new image-repository reader grants in infra/gcpbatch and plugin_batch.tf, or for the gcp-control-plane.md sentence on them. Searched each note for artifactregistry, artifact registry, image repositor, reader role, reader access, project roles, runner account and plugin_batch: no hit says which account may read which repository. The notes were not read against the code."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "claude/sta-1416-image-reads"
+  at: "2026-12-22T18:32:35.392735Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for the new image-repository reader grants in infra/gcpbatch and plugin_batch.tf, or for the gcp-control-plane.md sentence on them. Searched each note for artifactregistry, artifact registry, image repositor, reader role, reader access, project roles, runner account and plugin_batch: no hit says which account may read which repository. The notes were not read against the code."
+- note: "okf/architectures/network-topology.md"
+  by: "claude/sta-1416-image-reads"
+  at: "2026-12-22T18:32:35.392735Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for the new image-repository reader grants in infra/gcpbatch and plugin_batch.tf, or for the gcp-control-plane.md sentence on them. Searched each note for artifactregistry, artifact registry, image repositor, reader role, reader access, project roles, runner account and plugin_batch: no hit says which account may read which repository. The notes were not read against the code."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/sta-1416-image-reads"
+  at: "2026-12-22T18:32:35.392735Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for the new image-repository reader grants in infra/gcpbatch and plugin_batch.tf, or for the gcp-control-plane.md sentence on them. Searched each note for artifactregistry, artifact registry, image repositor, reader role, reader access, project roles, runner account and plugin_batch: no hit says which account may read which repository. The notes were not read against the code."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1416-image-reads"
+  at: "2026-12-22T18:32:35.392735Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for the new image-repository reader grants in infra/gcpbatch and plugin_batch.tf, or for the gcp-control-plane.md sentence on them. Searched each note for artifactregistry, artifact registry, image repositor, reader role, reader access, project roles, runner account and plugin_batch: no hit says which account may read which repository. The notes were not read against the code."
+- note: "okf/architectures/capacity-model.md"
+  by: "claude/sta-1416-image-reads"
+  at: "2026-12-22T18:32:35.392735Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for the new image-repository reader grants in infra/gcpbatch and plugin_batch.tf, or for the gcp-control-plane.md sentence on them. Searched each note for artifactregistry, artifact registry, image repositor, reader role, reader access, project roles, runner account and plugin_batch: no hit says which account may read which repository. The notes were not read against the code."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "claude/sta-1416-image-reads"
+  at: "2026-12-22T18:32:35.392735Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named for the new image-repository reader grants in infra/gcpbatch and plugin_batch.tf, or for the gcp-control-plane.md sentence on them. Searched each note for artifactregistry, artifact registry, image repositor, reader role, reader access, project roles, runner account and plugin_batch: no hit says which account may read which repository. The notes were not read against the code."
