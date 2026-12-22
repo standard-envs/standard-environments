@@ -340,15 +340,15 @@ function pieOption(analysis: PublicAnalysis, axis: Axis, t: Tokens, pick: string
   const run = (text: string) => (pen ? pen.measureText(text).width : text.length * NAME_CHAR);
   /** Whether every word of *name* fits the column beside the ring, so none breaks. */
   const fits = (name: string) => name.split(" ").every(word => run(word) <= room);
-  /** The lines *text* takes in that column, broken at its spaces. */
-  const lines = (text: string) => text.split(" ").reduce<string[]>(/** *done* with *word* on its last line, or a new one. */ (done, word) => {
+  /** *text* broken at its spaces into lines that each fit that column. */
+  const wrap = (text: string) => text.split(" ").reduce<string[]>(/** *done* with *word* on its last line, or a new one. */ (done, word) => {
     const joined = done.length ? `${done.at(-1)} ${word}` : word;
     return done.length && run(joined) <= room ? [...done.slice(0, -1), joined] : [...done, word];
-  }, []).length;
+  }, []);
   // The angle a share's width spans on the ring's middle circle; a narrower slice with no name beside it shows no label.
   const least = (RING_LABEL_PX / ((outer + inner) / 2)) * (180 / Math.PI);
-  // A ring shrunk for its names has no room for them along its curve: ECharts pushes one over the ring and hides it, share and all.
-  // So they stand in a column beside it, as the app's do, as many a side as its height holds with 1 px clear above and below each.
+  // A side takes names while their 12 px lines fit its height less 2 px: past that ECharts squeezes two together and hides one,
+  // share and all. A shrunk ring also has no room along its curve, so there the names stand in a column at the box's edge, as in the app.
   const narrow = width / 2 - RING_NAME - RING_LEAD < size * RING_EDGE[1], stacked = [0, 0];
   let passed = 0;
   const data = sectors.map((sector, index): Slice => {
@@ -360,13 +360,14 @@ function pieOption(analysis: PublicAnalysis, axis: Axis, t: Tokens, pick: string
     const color = t.shades[meets ? 1 : index % t.shades.length];
     const name = labelOf(analysis, axis, sector.key);
     const slice = { name, value: sector.tasks, key: sector.key, itemStyle: { color, ...outline } };
-    const side = passed + sector.tasks / 2 < sum / 2 ? 0 : 1, tall = lines(`${name} ${share(sector.tasks)}`) * 12 + 2;
+    const side = passed + sector.tasks / 2 < sum / 2 ? 0 : 1, lines = wrap(`${name} ${share(sector.tasks)}`);
     passed += sector.tasks;
-    if (fits(name) && (!narrow || stacked[side] + tall <= size)) {
-      stacked[side] += tall;
+    if (fits(name) && stacked[side] + lines.length * 12 <= size - 2) {
+      stacked[side] += lines.length * 12;
+      // The lines go in broken: left to wrap them, zrender can give a space a line of its own, past the height counted.
       return { ...slice, labelLine: { show: true },
-        label: { position: "outside", ...(narrow ? { alignTo: "edge", edgeDistance: 0, bleedMargin: 0 } : {}), color: t.fg, width: room, overflow: "break",
-          formatter: () => `${name} ${share(sector.tasks)}` } };
+        label: { position: "outside", ...(narrow ? { alignTo: "edge", edgeDistance: 0, bleedMargin: 0 } : {}), color: t.fg, width: room,
+          formatter: () => lines.join("\n") } };
     }
     // A share on its slice takes the theme's darkest or lightest token, whichever reads better on it.
     const [darker, lighter] = t.dark ? [t.bg, t.fg] : [t.fg, t.raised];

@@ -114,7 +114,10 @@ function ringLabels(width: number, size: number, sectors = CAPABILITIES) {
 const named = (label: { lines: string[] }) => label.lines.join(" ").replace(/\s*[\d.]+%$/, "");
 
 it("prints every capability's name whole beside the ring a 1440 px page draws with 16 groups, none touching another", () => {
+  // The page has a canvas to measure with; its face runs about 6 px a character, not the 7.2 estimated without one.
+  const spy = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ font: "", measureText: (text: string) => ({ width: text.length * 6 }) } as unknown as CanvasRenderingContext2D);
   const labels = ringLabels(498, 385);
+  spy.mockRestore();
   expect(labels.map(named).filter(Boolean).sort()).toEqual(CAPABILITIES.map(([name]) => name).sort());
   // Two labels on one side of the ring stand clear when the upper one's last line ends above the lower one's first.
   for (const a of labels) for (const b of labels)

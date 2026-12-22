@@ -991,29 +991,56 @@ test("drawn through the real chart module, a ring with too many slices drops the
   assert.ok(shown > 0 && shown < slices.length, `${shown} of ${slices.length} shares drawn`);
 });
 
-test("drawn through the real chart module, a phone's ring leaves no slice wide enough for its share bare", /** Fails if a name pushed over the ring takes a slice's name and share with it. */ async () => {
-  const content = fixture("public-analysis-part.json");
-  const crowded = { coding_software_maintenance: 66, safety_robustness: 42, content_transformation: 41, communication_support: 22,
-    research_information_retrieval: 14, memory_context_management: 3, analysis_reasoning: 2, knowledge_question_answering: 2, computer_gui_use: 2 };
-  content.capabilities = Object.entries(crowded).map(([key, tasks]) => ({ ...sectorAt(content, "capabilities", key), tasks }));
+/** Whether each slice of the Capability ring on a *width* px row draws its label, through the real chart module, and the ring's box. */
+async function ringDrawn(width, content) {
   // The pen measures as the chart draws, so the names that fit here are the ones a browser would print.
   const { platformApi } = createRequire(import.meta.resolve("echarts/core"))("zrender/lib/core/platform.js");
   const pen = { font: "", measureText: /** *text* at the set font. */ text => platformApi.measureText(text, pen.font) };
-  const { root, charts } = await capabilityRing(ROW[390], pen, content);
+  const { root, charts } = await capabilityRing(width, pen, content);
+  // A picked term draws a bar per analysis model group, as All does on a page whose leaderboard lists them.
+  biggest(root);
+  await settle();
   const { use } = await import("echarts/core");
   const { SVGRenderer } = await import("echarts/renderers");
   use([SVGRenderer]);
   const { init } = await import("../src/lib/public-benchmark/analysis-charts.ts");
-  const height = parseInt(section(root).querySelector(".pieFrame").style.height, 10);
-  const chart = init(null, null, { renderer: "svg", ssr: true, width: ROW[390], height });
+  const frame = section(root).querySelector(".pieFrame");
+  const box = [parseInt(frame.style.width, 10) || width, parseInt(frame.style.height, 10)];
+  const chart = init(null, null, { renderer: "svg", ssr: true, width: box[0], height: box[1] });
   chart.setOption({ ...chartOf(charts, "pie").last, animation: false });
   const labelled = [];
   chart._chartsViews[0].group.traverse(/** Note whether a slice draws its label. */ el => {
     if (el.type === "sector") labelled.push(Boolean(el.getTextContent()) && !el.getTextContent().ignore);
   });
   chart.dispose();
+  return { labelled, box };
+}
+
+/** The fixture with its capability sectors cut to *tasks*, by key and in that order. */
+const capabilitiesOf = (content, tasks) => ({ ...content, capabilities: Object.entries(tasks).map(([key, count]) => ({ ...sectorAt(content, "capabilities", key), tasks: count })) });
+
+test("drawn through the real chart module, a phone's ring leaves no slice wide enough for its share bare", /** Fails if a name pushed over the ring takes a slice's name and share with it. */ async () => {
+  const crowded = { coding_software_maintenance: 66, safety_robustness: 42, content_transformation: 41, communication_support: 22,
+    research_information_retrieval: 14, memory_context_management: 3, analysis_reasoning: 2, knowledge_question_answering: 2, computer_gui_use: 2 };
+  const { labelled } = await ringDrawn(ROW[390], capabilitiesOf(fixture("public-analysis-part.json"), crowded));
   // 28px of arc on the 64.5px middle circle is 6.9% of the ring: the first five slices of these 194 tasks.
   assert.equal(labelled.length, 9);
+  assert.deepEqual(labelled.slice(0, 5), [true, true, true, true, true]);
+});
+
+test("drawn through the real chart module, a desktop's ring leaves no slice wide enough for its share bare", /** Fails if more names than a side's height holds hide an 8.8% slice, as RandomBench's ring did at 1440. */ async () => {
+  const content = fixture("public-analysis-part.json");
+  const extra = Array.from({ length: 17 - content.models.length }, (_, n) => ({ ...content.models[0], model: `model-x${n}` }));
+  content.models.push(...extra);
+  addMeans(content, extra.length, (n, sector) => ({ mean: 0.2 + n / 100, scored: sector.tasks }));
+  const live = { coding_software_maintenance: 85, analysis_reasoning: 77, data_analysis_modeling: 49, workflow_execution: 32, research_information_retrieval: 26,
+    content_transformation: 17, knowledge_question_answering: 14, perception_multimodal_understanding: 12, tool_api_use: 10, safety_robustness: 9,
+    planning_optimization: 8, communication_support: 7, games_simulation: 6, memory_context_management: 5, computer_gui_use: 3, scientific_experimentation: 2 };
+  const { labelled, box } = await ringDrawn(ROW[1440], capabilitiesOf(content, live));
+  // RandomBench's ring had a 482x351 box beside its bars; these shorter model names leave it 4px more.
+  assert.deepEqual(box, [486, 351]);
+  assert.equal(labelled.length, 16);
+  // The five slices of 26 tasks or more are each over 28px of arc.
   assert.deepEqual(labelled.slice(0, 5), [true, true, true, true, true]);
 });
 

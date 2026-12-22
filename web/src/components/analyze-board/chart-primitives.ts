@@ -411,22 +411,23 @@ export function sectorPie(v: View, axis: SectorAxis, size: number, definitions?:
   const fits = (name: string) => name.split(" ").every((word) => wide(word, 11, v.T.font, 600) <= room);
   // The angle a share's width spans on the ring's middle circle; a narrower slice with no name beside it shows no label.
   const least = (RING_LABEL_PX / ((outer + inner) / 2)) * (180 / Math.PI);
-  // A ring shrunk for its names has no room for them along its curve: ECharts pushes one over the ring and hides it, share and all.
-  // So they stand in a column beside it, as many a side as its height holds, ECharts keeping 1 px clear above and below each.
+  // A side takes names while their 12 px lines fit its height less 2 px: past that ECharts squeezes two together and hides one,
+  // share and all. A shrunk ring also has no room along its curve, so there the names stand in a column at the box's edge.
   const narrow = width / 2 - RING_NAME - RING_LEAD < size * RING_EDGE[1], stacked = [0, 0];
   let passed = 0;
   // A share printed on its slice takes whichever of the text colour and the darker of the page and panel reads better
   // on it, as the landing ring does; the dark page is darker than its panel, the light page lighter.
   const data = slices.map((s) => {
     /** One slice: named beside the ring where the name fits its side, else with its share on it. */
-    const side = passed + s.tasks / 2 < total / 2 ? 0 : 1, tall = wrapped(`${s.name} ${share(s.tasks)}`, room, 11, v.T.font, 600).length * 12 + 2;
+    const side = passed + s.tasks / 2 < total / 2 ? 0 : 1, lines = wrapped(`${drawnText(s.name)} ${share(s.tasks)}`, room, 11, v.T.font, 600);
     passed += s.tasks;
     const slice = { name: s.name, value: s.tasks, definition: s.definition, itemStyle: { color: s.color } };
-    if (fits(s.name) && (!narrow || stacked[side] + tall <= size)) {
-      stacked[side] += tall;
+    if (fits(s.name) && stacked[side] + lines.length * 12 <= size - 2) {
+      stacked[side] += lines.length * 12;
+      // The lines go in broken: left to wrap them, zrender can give a space a line of its own, past the height counted.
       return { ...slice, labelLine: { show: true },
-        label: { position: "outside", ...(narrow ? { alignTo: "edge", edgeDistance: 0, bleedMargin: 0 } : {}), color: v.T.ink, width: room, overflow: "break",
-          formatter: () => `${drawnText(s.name)} ${share(s.tasks)}` } };
+        label: { position: "outside", ...(narrow ? { alignTo: "edge", edgeDistance: 0, bleedMargin: 0 } : {}), color: v.T.ink, width: room,
+          formatter: () => lines.join("\n") } };
     }
     return { ...slice, label: { show: (s.tasks / total) * 360 >= least, color: inkOn(s.color, [darkest([v.T.panel, v.T.bg]), v.T.ink], v.T.panel) },
       emphasis: { label: { color: v.T.panel } } };
