@@ -7,7 +7,7 @@ import {
 } from "./board-charts";
 import { uprightLabels, type Built, type Fit, type View } from "./chart-primitives";
 import { CoverBars, PassBars, ReferenceJudgeBars, TaskBars } from "./board-bars";
-import { bad, coversHalf, failedBy, fewN, fmt, INFO, isFullRounds, isMatched, meta, pIs, say, setName, type Model } from "./board-model";
+import { bad, coversHalf, failedBy, fewN, fmt, INFO, isFullRounds, isMatched, meta, mixesHarnesses, pIs, say, setName, type Model } from "./board-model";
 import { JudgesCompared, TaskTable, ToolTable, WeakTasks } from "./board-tables";
 import { TD, TH } from "./board-ui";
 import { cellCovers } from "./board-sector-charts";
@@ -80,8 +80,10 @@ const FIRST_TOKEN = new Set(["ttft_p50_ms", "ttft_p90_ms"]);
 /** Only offer percentiles measured for at least one configuration on this board. */
 const firstToken = (v: View) => TIME(v).filter((key) => FIRST_TOKEN.has(key) && v.m.ids.some((id) => !bad(v.m.stored(key, id)?.value)));
 const TASK_PERCENTILE = "Each task mean averages the selected percentile across measured trials for that task and configuration.";
-/** Behaviour measures: the registry's Behaviour rows. */
-const BEHAV = (v: View) => registry(v, "Behaviour");
+/** The measures built on shell reads, which no rule tells from other commands alike in every harness (STA-1232). */
+const SHELL_READS = new Set(["share_read", "share_search", "share_run", "read_edit_ratio"]);
+/** Behaviour measures: the registry's Behaviour rows, less those on shell reads where the board mixes harnesses. */
+const BEHAV = (v: View) => registry(v, "Behaviour").filter((key) => !SHELL_READS.has(key) || !mixesHarnesses(v.m));
 
 /** Whether a measure holds one value everywhere and is left out. */
 const dropped = (v: View, k: string) => v.m.flat(k);
@@ -244,7 +246,7 @@ export const CARDS: Card[] = [
     upright: (v, c, fit) => ranked(v, metricRows(v, c.metric, c.scope), c.metric, { upright: fit }) },
   { sector: "behaviour", id: "b-mix", scope: true, info: "tool_mix", title: "Tool mix",
     build: (v, c) => stacked(v, [{ key: "share_read", label: "Read", color: "#3fa7d6" }, { key: "share_search", label: "Search", color: "#a9d8ee" }, { key: "share_edit", label: "Edit", color: "#ef9a5f" },
-      { key: "share_run", label: "Run", color: "#8f7be0" }, { key: "share_other", label: "Other", color: "#d7dce2" }], { scope: c.scope, sortKey: "share_read", unit: "fraction", infoKey: "tool_mix" }) },
+      { key: "share_run", label: "Run", color: "#8f7be0" }, { key: "share_other", label: "Other", color: "#d7dce2" }], { scope: c.scope, sortKey: mixesHarnesses(v.m) ? undefined : "share_read", unit: "fraction", infoKey: "tool_mix" }) },
   { sector: "behaviour", id: "b-tools", wide: true, detailed: true, scope: true, widens: true, info: "tools_called", title: "Tools called",
     table: (v) => <ToolTable v={v} ids={v.lineup} /> },
   { sector: "behaviour", id: "b-task", wide: true, scope: true, widens: true, views: true, table: taskTable, list: (v) => avail(v, BEHAV), flat: (v) => flatOf(v, BEHAV), title: "By task",

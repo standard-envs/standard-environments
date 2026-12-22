@@ -17,6 +17,11 @@ export const isMatched = (m: Model): boolean => m.d.matched_intervals === true;
     on 2026-12-22 (STA-1218) RandomBench drew 0.67 precision for all 16 groups from 3 of their 362 tasks. */
 export const coversHalf = (n: number, of: number): boolean => of > 0 && 2 * n >= of;
 
+/** Whether *m*'s run groups run more than one harness, or one of them merges several (the API labels it `Mixed (…)`), so a measure
+    each harness records its own way ranks none of them. */
+export const mixesHarnesses = (m: Model): boolean =>
+  new Set(m.ids.map((id) => m.cfg[id].harness)).size > 1 || m.ids.some((id) => m.cfg[id].harness.startsWith("Mixed ("));
+
 /** Why each measure matters; the label only where no registry row names the measure. A
     grader's reward dimensions carry no entry: they show under the grader's names. */
 export const INFO: Record<string, [label: string | null, what: string | null, why: string]> = {
@@ -74,7 +79,7 @@ export const INFO: Record<string, [label: string | null, what: string | null, wh
   time_split: ["Where the time goes, mean per trial", "Mean time per trial in environment setup, agent setup, the agent working and grading, drawn as shares of the first three; grading runs after the agent finishes, outside wall time, and is shown as its own span.", "Separates the agent's own working time from the platform's overhead."],
   trial_outcomes: ["Trial outcomes", "Counted attempts, including those a retry replaced, by how they ended: scored, scored with no answer, failed by the agent, while grading or by the system, unscored, or void.", "A failed or void trial is wasted whatever it would have scored; who failed says whether to fix the agent, the grading or the platform."],
   tool_mix: ["Tool mix", "Each run group's tool calls split into reading, searching, editing, running and the rest, averaged per trial.", "Shows how a run group works: how much it reads before editing, and whether it runs code to check itself."],
-  tools_called: ["Tools called", "Each tool and MCP server by mean calls per trial whose trace was read; calls inside a code-mode script count as the script's own calls (Codex counts call sites, so a call in a loop counts once).", "Names the tools behind the mix, so a run group's reads, searches and MCP calls can be told apart."],
+  tools_called: ["Tools called", "Each tool and MCP server by mean calls per trial whose trace was read; calls written in a script count once each, however often a loop runs them.", "Names the tools behind the mix, so a run group's reads, searches and MCP calls can be told apart."],
   sector_marks: ["Strong and weak sectors", "Sectors where a run group's reward differs from its own other tasks by more than chance would explain: a shuffle test, Benjamini-Hochberg corrected over every run group and sector on the axis. A dash means no such sector, or a board stored before this test.", "Says what a run group is good and bad at, beyond its overall score."],
   sector_ranks: ["Where the order changes", "Who leads each sector on the tasks every compared run group ran, lowest agreement with the overall order first. A Place changes column appears when every run group leading a sector is ahead of every one leading overall there by more than chance would explain (paired t test, or the exact sign test when every difference is equal and not zero; Benjamini-Hochberg corrected), and names those run groups' places. Other places are not tested, so they are not named.", "Finds the sectors where another run group really beats the overall leader."],
   sector_balanced: ["Balanced across sectors", "Each run group's task-weighted mean reward on shared tasks beside its mean over non-thin sectors run by every compared run group, so a large sector counts once.", "Shows how much a rank comes from the benchmark's sector mix."],

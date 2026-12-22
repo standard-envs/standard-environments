@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Iterable, Mapping
+from itertools import batched
 from typing import Any
 from uuid import UUID
 
@@ -14,13 +15,23 @@ import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import JSONPATH, Insert, insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from ge_api.db.tables import JobSubmission, Trial, TrialMetricValue, TrialOutcome
+from ge_api.db.base import in_arrays, text_array
+from ge_api.db.tables import (
+    JobSubmission,
+    Trial,
+    TrialMetricProjection,
+    TrialMetricValue,
+    TrialOutcome,
+)
 from ge_api.services.agent_receipts import AGENT_STARTED, split_receipts
+from ge_api.services.lock_order import lock_families
 from ge_api.services.metric_registry import (
     AGENT_FAILURE,
     RETRIED_ATTEMPTS,
     RETRIED_PREFIX,
     USAGE_KEYS,
+    TrialMetricInput,
+    extract_metrics,
 )
 from ge_core.harbor.attempt_outcome import (
     ATTEMPT_FAILURE_KEY,
@@ -35,6 +46,8 @@ logger = logging.getLogger(__name__)
 #: Rows one backfill commit writes; the stored inputs are small, so a few hundred.
 OUTCOMES_PER_COMMIT = 200
 ROOTS_PER_COMMIT = 20
+#: Families, not rows: about ten counts each on production (2026-12-22).
+FAMILIES_PER_COMMIT = 50
 
 
 #: Agent-phase failure codes that say the task's image never came up, so no agent ran.
@@ -207,10 +220,11 @@ async def misclassed_families(session: AsyncSession) -> list[tuple[str, str]]:
 
 
 async def backfill_stored_inputs(sessions: async_sessionmaker[AsyncSession]) -> int:
-    """Store the agent-failure rows and retried spend older outcomes lack, from stored
-    rows alone, queueing nothing and marking no board; returns the rows written."""
+    """Store the agent-failure rows, retried spend and call counts older outcomes lack,
+    from stored rows alone and queueing nothing; returns the rows written."""
     written = await _backfill_failure_rows(sessions)
     written += await _backfill_retried(sessions)
+    written += await _backfill_call_counts(sessions)
     logger.info("backfilled stored board inputs rows=%d", written)
     return written
 
@@ -331,3 +345,76 @@ async def _backfill_retried(sessions: async_sessionmaker[AsyncSession]) -> int:
                 await session.execute(_missing(), inserts)
                 await session.commit()
                 written += len(inserts)
+
+
+async def _backfill_call_counts(sessions: async_sessionmaker[AsyncSession]) -> int:
+    """Count again the calls of each trial stored with its MCP servers and no MCP calls,
+    as a script's were before 2026-12-22, and mark the boards counting one."""
+    # Deferred: both modules import this one as they load.
+    from ge_api.services.analyze_stats import mark_family_boards
+    from ge_api.services.score_projection import _write_projection
+
+    servers, calls = (sa.orm.aliased(TrialMetricValue) for _ in range(2))
+    # Review findings (misses trials, trusts an outdated trace, never empties) do not
+    # hold: a trace that ran a script stores how many servers it named, 0 included, and
+    # the projector drops that with an outdated trace. Read-only on production
+    # (2026-12-22): all 5,022 found have a current trace; none outside was miscounted.
+    uncounted = sa.and_(
+        servers.metric_key == "mcp_servers_used",
+        ~sa.exists().where(
+            calls.trial_id == servers.trial_id, calls.metric_key == "mcp_calls"
+        ),
+    )
+    async with sessions() as session:
+        found = await session.execute(
+            sa.select(TrialOutcome.task_org, TrialOutcome.task_name)
+            .distinct()
+            .join(servers, servers.trial_id == TrialOutcome.trial_id)
+            .where(uncounted)
+        )
+        families = [(org, name) for org, name in found]
+    written = 0
+    for batch in batched(families, FAMILIES_PER_COMMIT):
+        async with sessions() as session, session.begin():
+            # A projection writes under this lock, so neither overwrites a newer count.
+            await lock_families(session, batch)
+            # Review finding (skip ineligible trials) does not hold: a projection stores
+            # these for every trial, and `projection_differences` compares every one.
+            traces = await session.stream(
+                sa.select(
+                    Trial.trial_id, Trial.agent_name, TrialMetricProjection.document
+                )
+                .join(TrialOutcome, TrialOutcome.trial_id == Trial.trial_id)
+                .join(servers, servers.trial_id == Trial.trial_id)
+                .join(
+                    TrialMetricProjection,
+                    TrialMetricProjection.trial_id == Trial.trial_id,
+                )
+                .where(
+                    uncounted,
+                    in_arrays(
+                        (TrialOutcome.task_org, TrialOutcome.task_name),
+                        text_array(org for org, _ in batch),
+                        text_array(name for _, name in batch),
+                    ),
+                )
+                .execution_options(yield_per=100)
+            )
+            rows: dict[tuple[UUID, str], dict[str, Any]] = {}
+            async for trial_id, harness, document in traces:
+                counted = extract_metrics(
+                    TrialMetricInput(agent_name=harness, trace=document)
+                )
+                for key in counted.keys() & {"tool_calls", "mcp_calls"}:
+                    rows[(trial_id, key)] = {
+                        "trial_id": trial_id,
+                        "metric_key": key,
+                        "value": counted[key].value,
+                        "complete": counted[key].complete,
+                    }
+            if rows:
+                await _write_projection(session, TrialMetricValue, rows)
+                # The start pass asks for every marked board's rebuild when it ends.
+                await mark_family_boards(session, batch)
+                written += len(rows)
+    return written

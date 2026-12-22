@@ -1810,6 +1810,8 @@ async def test_document_full_rounds_marker_held_updates_parts_and_backfill_predi
     )
     assert built_doc is not None
     assert built_doc["full_rounds"] is True
+    # A section the pass asks for and no build writes would rebuild on every start.
+    assert "written_calls" in BOARD_SECTIONS
     assert set(BOARD_SECTIONS) <= built_doc.keys()
     parts = analyze_parts.split(built_doc)
     board_part = next(p for p in parts if p.part == analyze_parts.BOARD_PART)
