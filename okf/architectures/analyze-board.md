@@ -2942,14 +2942,45 @@ from its stored answer (ADR-0061, Delivery). The rule, in `analyze_stats.py`:
   gets a grant's stored status when one exists, but never a pending answer, so an
   existing client keeps the response shapes it parses, not necessarily the same values.
 
-The page reads these REST answers as it reads any stored board: where `replicated`
-is true it draws the board's own parts from Zero, otherwise it reads the REST board,
-and the reader reloads for a newer one. This change publishes no new Zero table.
+Since STA-1034-P2Z Zero publishes both tables. `analyzeBoards.publicSelection`
+(`services/zero/src/queries.ts`) returns a selection's grant under one of the viewer's
+keys with its main and judge document parts and no evidence parts, and
+`analyzeBoards.publicState` returns the same selection's non-grant row; each picks the
+setup, the named partition or else the `is_default` row, never a board id. The page's
+rule, in `web/src`:
+
+- `BenchmarkAnalyze` marks its sources `shared` when the custom benchmark is public and
+  not archived (`custom-benchmark-detail.tsx`); a dataset page never does. Only a
+  `custom` source marked `shared` opens the two queries (`useAnalyzeBoardStatus`,
+  `useZeroPublicAnalyze`), and only such a source sends `include_pending=true`
+  (`boardJson` in `data/analyze-board.ts`).
+- The status answers from one source (`answering` in `useAnalyzeBoardStatus`): a grant
+  whose stored status parses; else a state row with `waiting` set; else, while either
+  query is before its deadline, the replica; else the API. Only that source's data,
+  error and refetch are returned, so no REST status is shown or asked for beside
+  another source.
+- A grant draws its own parts with no status or board GET. Its board is read over REST,
+  under a key of its own, only while its main or named judge parts hold no built
+  document (`viaRest`); a refusal the viewer got earlier never covers it.
+- A waiting outcome asks nothing and shows the building view, unless the page keeps the
+  board it drew. The kept board is tied to the viewer and selection, so a user or
+  selection change drops it, and a refusal or a withdrawal masks it.
+- The replica before its deadline shows Loading.
+- The API answers with one status GET whose key holds both queries' answers, so each
+  new answer asks once and no timer asks again. A pending answer shows the building
+  view, and says to reload when Zero does not serve the page.
+- A withdrawn grant hides the kept board and its held controls until a status GET
+  answers after the withdrawal.
+- The `benchmark_analyses` subject stays subscribed under every source; only the API
+  source's read is enabled, so a report event asks nothing under a grant, and the
+  report's own ask rebuilds the shared invented-claim rate.
 
 ## Delivery through Zero
 
 Zero publishes `analyze_board_parts` (`analyzeBoards.parts`, one board's parts) and, since
-2026-11-30 (STA-74), `analyze_board_keys` (`board_id, key`, revision `e3a9c7d1f254`). The
+2026-11-30 (STA-74), `analyze_board_keys` (`board_id, key`, revision `e3a9c7d1f254`); a
+published benchmark's shared answer comes from `public_analyze_boards` instead (Stored
+public benchmark status, above). The
 query returns a board's parts only when the board holds one of the keys in the viewer's
 stored permission list (`users.permissions`), and makes no call to the API. It reads one
 of those key rows and the board's parts under it, so each part is read once (2026-12-09).
@@ -3338,7 +3369,9 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
 - **A published benchmark's shared board stops being served when its grant is withdrawn
   (STA-1034-P2).** An unpublish, an archive, a loss of access or a rebuild's new parts
   withdraw the grant at commit. The next status or board read then answers under the
-  reader's own access. This holds on every lane.
+  reader's own access. Since STA-1034-P2Z the page hides the board it drew from the
+  grant and its held card choices until a status GET answers after the withdrawal, and
+  shows the building view while that answer is pending. This holds on every lane.
 - **No judge criterion, criteria count or Rubric row is stored (2026-11-30, STA-110).** Once
   STA-110 removed the Quality cards, no card read the `judge:`, `criteria_passed:`,
   `criteria_scored:` or `criteria_pass:` keys, `criterion_pass_fraction` or `criterion_all_pass`,

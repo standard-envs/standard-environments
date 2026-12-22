@@ -494,7 +494,8 @@ def test_benchmarks_guide_says_what_releases_a_held_round():
 
 
 def test_analyze_guide_explains_a_published_benchmarks_shared_board():
-    """Metrics says which selections share a board, what it counts and its fallback."""
+    """Metrics says which selections share a board, what it counts, how it updates
+    and its fallback."""
     shared = _inline(_block("analyze", "analyze-metrics-shared")["content"])
     assert (
         "On a published custom benchmark that is not archived or being deleted"
@@ -508,9 +509,23 @@ def test_analyze_guide_explains_a_published_benchmarks_shared_board():
     assert "no task on it would show as hidden" in shared
     assert "an owner's private reports never change them" in shared
     assert "no shared board reads the board with your own access" in shared
-    assert "only where your own access already lets that board do so" in shared
+    assert "the shared board updates by itself on an open page" in shared
+    assert "while it is recalculated it keeps the last numbers and says so" in shared
+    assert "while a new one is built the page shows Building this board" in shared
+    assert "drew this group's or setup's board with your own access" in shared
+    assert (
+        "the page asks the server, which still answers with the shared board" in shared
+    )
     assert "reload to see a recalculated one" in shared
-    assert "the page's next read of the board uses your own access" in shared
+    assert "takes the shared board off as soon as that change reaches it" in shared
+    assert "then reads the board with your own access" in shared
+    note = _inline(_block("analyze", "analyze-metrics-note")["content"])
+    assert (
+        "Building this board can show between taking the old board off and storing"
+        " the recalculated one"
+    ) in note
+    choices = _inline(_block("analyze", "analyze-metrics-choices")["content"])
+    assert "a published benchmark's shared board is taken off the page" in choices
     claims = _inline(_block("analyze", "analyze-outcome-invented-claims")["content"])
     assert (
         "reports any signed-in reader may read and are the same for everyone" in claims

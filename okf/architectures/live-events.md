@@ -554,6 +554,11 @@ coverage, access, marks, score queues, grades and reports. An insert or generati
 update wakes the worker. Registering a new input requests a fresh snapshot.
 A failed transaction leaves work for failure backoff, restart or reconnect.
 [ADR-0061](../adrs/adr-0061-public-analyze-boards.md) describes the publication race.
+Since STA-1034-P2Z the answer reaches a published benchmark's page through Zero, not an
+event. The page keeps its `benchmark_analyses` subscription under every source, so the
+stream does not reconnect when the source changes, and a report event there reads
+nothing while a grant or a waiting outcome answers, because only the API's status read
+is enabled.
 
 A custom benchmark's ordinary readers' stored answer is asked for the same way (revision
 `0f5f56b23476`, 2026-12-16, STA-878c, `services/reader_changes.py`). Each table the readers'
