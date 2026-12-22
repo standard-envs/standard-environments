@@ -541,6 +541,64 @@ def test_session_end_wait_delivers_end_even_when_next_lock_is_held(
     assert sent[-1] == ("end", {"run": SID})
 
 
+def test_first_prompt_without_path_coalesced_with_tool_hook_after_switch(
+    grok: Grok, sent: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Turn 1 prompt with no transcriptPath stays at pos=0 even if coalesced late."""
+    t = 1_766_400_000.0
+    monkeypatch.setattr(time, "time", lambda: t)
+    with state.tracing_switch(Path.cwd(), off=True):
+        pass
+    t = 1_766_400_002.0
+    with state.tracing_switch(Path.cwd(), off=False):
+        pass
+
+    path = grok.file()
+    # Write a PreToolUse wake and a UserPromptSubmit wake (pos=None) in one burst,
+    # with both user and assistant records already on disk when _take_wakes runs.
+    grok.user(path, "first ask")
+    grok.assistant(path, _call("c1", "Shell", command="echo hi"))
+    grok.assistant(path, _text("done"))
+    from ge_cli._workflow_cli import GROK, record_turn_event
+
+    row: dict[str, Any] = {
+        "session": SID,
+        "files": {SID: [str(path.relative_to(grok.home))]},
+    }
+    accepted = GROK.accept_hook(
+        {
+            "hookEventName": "user_prompt_submit",
+            "sessionId": SID,
+            "timestamp": "2025-12-22T10:40:05Z",
+        }
+    )
+    assert accepted is not None and accepted.wake["pos"] is None
+    record_turn_event(row, grok.home, accepted.wake, state.off_periods(Path.cwd()))
+    assert row["turns"][0][0] == 0
+
+
+def test_non_tool_hook_does_not_build_scrubber_eagerly(
+    grok: Grok, sent: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """UserPromptSubmit skips scrubber construction (no login read in record_hook)."""
+    calls = 0
+    real_load = _push.load_login
+
+    def spy_load() -> _push.Login:
+        """Count login reads."""
+        nonlocal calls
+        calls += 1
+        return real_load()
+
+    monkeypatch.setattr(_push, "load_login", spy_load)
+    path = grok.file()
+    grok.user(path, "hello")
+    grok.assistant(path, _text("hi"))
+    grok.hook("stop", path, reason="end_turn")
+    # Only _enqueue loads the login once; record_hook does not load it for Stop.
+    assert calls == 1
+
+
 @pytest.mark.parametrize(
     "case", ["other home", "link", "wrong session", "parent folder"]
 )

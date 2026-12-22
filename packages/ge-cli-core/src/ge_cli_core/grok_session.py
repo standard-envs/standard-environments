@@ -185,6 +185,8 @@ def _step_from_record(
             )
         else:
             return None
+        if not text:
+            return None
         return {
             "step_id": step_id,
             "timestamp": None,

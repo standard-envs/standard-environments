@@ -201,10 +201,8 @@ def _enqueue(
 
     from ge_cli import _push
     from ge_cli import _workflow_state as state
-    from ge_cli._traces import credential_materials
     from ge_cli._workflow_batches import Destination, UploadFailed
     from ge_cli_core.harbor.safe_read import read_confined_text
-    from ge_cli_core.scrubber import Scrubber, has_credential_shape
 
     folder = lead.path.with_suffix("")
     wake = folder / f"{time.time_ns()}-{uuid4()}.wake"
@@ -250,13 +248,12 @@ def _enqueue(
         except _push.PushRefused as exc:
             lead.error(UploadFailed(str(exc)))
             return
-        materials = credential_materials(login.key, key)
         with _push.client() as client:
             target = Destination(
                 client,
                 url,
                 key,
-                Scrubber(value for value in materials if has_credential_shape(value)),
+                _build_scrubber(login.key, key),
                 resolved,
                 run,
                 periods,
@@ -265,21 +262,27 @@ def _enqueue(
             _flush(lead, target, batches)
 
 
+def _build_scrubber(login_key: str, workflow_key: str) -> Any:
+    """Build a scrubber from known shapes, provider env vars, and both keys."""
+    from ge_cli._traces import credential_materials
+    from ge_cli_core.scrubber import Scrubber, has_credential_shape
+
+    materials = credential_materials(login_key, workflow_key)
+    return Scrubber(value for value in materials if has_credential_shape(value))
+
+
 def _hook_scrubber(workflow: str) -> Any:
-    """Build a scrubber covering known shapes, provider env vars, and saved keys."""
+    """Load the saved keys lazily and return a scrubber for one tool result."""
     from ge_cli import _push
     from ge_cli import _workflow_state as state
-    from ge_cli._traces import credential_materials
     from ge_cli_core.harbor.safe_read import read_confined_text
-    from ge_cli_core.scrubber import Scrubber, has_credential_shape
 
     key = read_confined_text(state.key_path(workflow), root=state.home()).strip()
     try:
         login_key = _push.load_login().key
     except _push.PushRefused:
         login_key = ""
-    materials = credential_materials(login_key, key)
-    return Scrubber(value for value in materials if has_credential_shape(value))
+    return _build_scrubber(login_key, key)
 
 
 def upload(
@@ -332,7 +335,7 @@ def upload(
     if off and kind == "SessionStart" and not lead.started:
         return
     if not off and adapter.record_hook is not None:
-        adapter.record_hook(lead, event, _hook_scrubber(workflow))
+        adapter.record_hook(lead, event, lambda: _hook_scrubber(workflow))
     _enqueue(adapter, lead, accepted.wake, run, local=off, wait=wait)
 
 

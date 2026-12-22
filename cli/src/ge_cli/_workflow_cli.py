@@ -104,7 +104,9 @@ class WorkflowCli:
     approval: str = ""
     note_wake: Callable[[Session, dict[str, Any]], None] | None = None
     prepare_read: Callable[[Session, Session, Destination, bytes], bytes] | None = None
-    record_hook: Callable[[Session, dict[str, Any], Scrubber], None] | None = None
+    record_hook: (
+        Callable[[Session, dict[str, Any], Callable[[], Scrubber]], None] | None
+    ) = None
     record_off_hook: Callable[[Session, AcceptedHook], None] | None = None
     project_stateful: (
         Callable[[Session, bytes, dict[str, Any]], SessionPiece] | None
@@ -997,7 +999,9 @@ def _grok_result_path(session: Session, call_id: str) -> Path:
     return session.path.with_suffix("") / "results" / f"{digest}.json"
 
 
-def _grok_record_hook(lead: Session, event: dict[str, Any], scrubber: Scrubber) -> None:
+def _grok_record_hook(
+    lead: Session, event: dict[str, Any], make_scrubber: Callable[[], Scrubber]
+) -> None:
     """Mask and privately save a Grok tool result before the wake is queued."""
     from ge_cli import _workflow_state as state
 
@@ -1013,6 +1017,7 @@ def _grok_record_hook(lead: Session, event: dict[str, Any], scrubber: Scrubber) 
         text, is_error = format_grok_tool_result(
             event.get("toolResult", event.get("tool_response"))
         )
+    scrubber = make_scrubber()
     state.write_state(
         _grok_result_path(lead, call_id),
         {"id": call_id, "content": scrubber(text), "is_error": is_error},
@@ -1023,15 +1028,13 @@ def record_turn_event(
     row: dict[str, Any], root: Path, wake: dict[str, Any], periods: TracingPeriods
 ) -> bool:
     """Record one `[pos, prompt_ts, private]` entry per prompt and close it at Stop."""
+    del root
     ts = wake.get("ts")
     if not isinstance(ts, (int, float)):
         return False
     kind = wake.get("kind")
     if kind == "UserPromptSubmit":
-        logs = row.get("files", {}).get(row["session"], [])
         pos = wake.get("pos")
-        if pos is None and logs:
-            pos = _grok_file_size(root, logs[-1])
         p_iv = bisect_right(periods.boundaries, float(ts))
         private: bool | None = True if p_iv % 2 == 1 else None
         row.setdefault("turns", []).append(

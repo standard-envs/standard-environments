@@ -184,7 +184,13 @@ def test_missing_result_and_unterminated_line_on_stop_vs_force() -> None:
 def test_next_user_closes_unstopped_turn_and_malformed_lines_are_skipped() -> None:
     """A later user line closes a prior turn; bad JSON lines do not halt reading."""
     log = GrokLog().user("first").assistant(_text("first reply"))
-    data = log.data + b"{broken\n[1,2]\n" + GrokLog().user("second").data
+    empty_user = (
+        json.dumps(
+            {"role": "user", "message": {"content": [{"type": "image"}]}}
+        ).encode()
+        + b"\n"
+    )
+    data = log.data + b"{broken\n[1,2]\n" + empty_user + GrokLog().user("second").data
     piece = project_grok_session(data)
     assert _texts(piece.steps) == ["first", "first reply", "second"]
     assert piece.consumed == len(data)
