@@ -463,6 +463,9 @@ def _project_trial(
         worked=worked,
         agent_name=trial.agent_name,
     )
+    # Review finding (the board calls more trials failed than `attempt_outcome` does)
+    # does not hold: `failed_attempt` in `trial_policy.py` tests the same payload key,
+    # and an exception or errored grade without it is stored as `void`, with no class.
     detail.failure_class = class_of_failure(  # type: ignore[assignment]
         detail.attempt_outcome or "",
         job.failure_reason if job else None,

@@ -326,6 +326,8 @@ export async function projectRunObservability({ groupId, group, rows, records, k
             ? { gateway_requests: null, gateway_failed_requests: null }
             : { gateway_requests: payload.gateway_requests, gateway_failed_requests: payload.gateway_failed_requests }),
           failure_reason: failed ? base.detail!.failure_reason : null, reward_dimension: trial.reward_dimension ?? null,
+          // Review finding (a null class drops a failure from every count) does not hold: null marks a void or unscored trial,
+          // which `roleOf` counts in `ungraded` and the board counts neither as a score nor as an agent failure.
           ...failureOf(job, failed, trial.failure_class), graded_trial_of: job.graded_trial_of ?? null, grading_purpose: purposeOf(job) },
         metrics: {
           ...Object.fromEntries(Object.entries(quality).map(([key, value]) => [key, measured(value, "recorded reward dimension")])),
