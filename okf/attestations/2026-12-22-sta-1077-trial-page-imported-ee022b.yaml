@@ -3,7 +3,7 @@
   at: "2026-12-22T04:36:13.192728Z"
   kind: reread
   status: pass
-  method: "re-read lines 115-150 of ui-lab-consoles.md, the trial page section this change extends"
+  method: "re-read lines 115-150 of ui-lab-consoles.md, the trial page section this change extends. Not read: the rest of the note."
   details: "TrialDetail.imported on the trial page for the submitter of an import"
 - note: "okf/architectures/rest-inventory.md"
   by: "agent8/sta-1077-trial-page-imported"
