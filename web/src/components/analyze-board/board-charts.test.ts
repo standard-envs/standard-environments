@@ -2112,6 +2112,12 @@ it("leaves a measure out of By task when no task tells the drawn groups apart, w
   expect([at(tasks, ["c0"]), at(tasks, [])]).toEqual([[true, []], [true, []]]);
 });
 
+it("lists a By task measure's value on a board of more cells than one call takes as arguments", () => {
+  const v = three("skill_calls", [0, 0, 0]), [t0] = modelTasks();
+  const large = { ...v, m: { ...v.m, tasks: Array<string>(200_000).fill(t0) } };
+  expect(CARDS.find((c) => c.id === "b-task")!.flat!(large)).toContainEqual(["skill_calls", "0.00"]);
+});
+
 it("judges a Failure signals rate by the percent its bars print, and lists it as that percent", () => {
   const [t0, t1] = modelTasks(), card = CARDS.find((c) => c.id === "r-fail")!;
   /** The board with c0 and c1 failing these shares of their tool calls. */

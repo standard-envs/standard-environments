@@ -137,8 +137,8 @@ function alikeByTask(v: View, k: string): boolean {
 }
 /** The one value a measure By task leaves out prints on every task, or its lowest and highest across tasks. */
 function taskRange(v: View, k: string): string {
-  const values = v.m.tasks.flatMap((task) => onTask(v, k, task));
-  const [lo, hi] = printed(v, meta(v.m, k).unit, values.length ? [Math.min(...values), Math.max(...values)] : [v.m.peak(k), v.m.peak(k)]);
+  const values = v.m.tasks.flatMap((task) => onTask(v, k, task)), first = values[0] ?? v.m.peak(k);
+  const [lo, hi] = printed(v, meta(v.m, k).unit, [values.reduce((a, b) => Math.min(a, b), first), values.reduce((a, b) => Math.max(a, b), first)]);
   return lo === hi ? lo : `${lo} to ${hi} across tasks`;
 }
 /** A By task card's measures: those it offers, and those left out because every cell holds one value or no task tells the lineup apart. */
