@@ -64,7 +64,7 @@ const FAIL = (v: View) => ["agent_failure", ...registry(v, "Reliability")];
 /** The native answer-quality dimensions this board actually carries, including ties and zeros. */
 const agentMetrics = (v: View) => ["reward:precision", "reward:recall", "reward:f1"].filter((key) => v.m.has(key));
 /** Whether a run group's invented-claim rate rests on at least half of its scored attempts. */
-const claimsCovered = (r: { assessed: number; unknown: number }) => r.assessed > 0 && coversHalf(r.assessed, r.assessed + r.unknown);
+const claimsCovered = (r: { assessed: number; unknown: number }) => coversHalf(r.assessed, r.assessed + r.unknown);
 /** Each run group's invented-claim rate from the viewer's status read, its counts in the tooltip; null rates go missing. */
 const claimRows = (v: View, scope: string) => {
   const counted = new Map((v.m.d.stats.invented_claims?.configs ?? []).map((r) => [r.config, r]));
@@ -102,7 +102,7 @@ const covered = (v: View, k: string) => v.m.ids.some((id) => v.m.row(k, id));
 /** The best cover any run group reached of its own scored tasks, as "10 of 166 tasks"; *count* gives the tasks a run group recorded. */
 function bestCount(v: View, count: (id: string) => number | undefined): string {
   /** The share of run group *id*'s scored tasks its figure covers. */
-  const share = (id: string) => (count(id) ? count(id)! / v.m.cfg[id].tasks : 0);
+  const share = (id: string) => (v.m.cfg[id].tasks ? (count(id) ?? 0) / v.m.cfg[id].tasks : 0);
   const best = v.m.ids.reduce((a, b) => (share(b) > share(a) ? b : a));
   return `${count(best) ?? 0} of ${v.m.cfg[best].tasks} tasks`;
 }

@@ -98,6 +98,28 @@ test("under All, a leaderboard total recorded on under half of a group's scored 
   }
 });
 
+test("two groups of one identity draw their leaderboard totals without a count, since the parts can list them in another order", /** Fails if one group's count hides the other's bar, as when a run holds the measures part while the leaderboard is rebuilt. */ async () => {
+  const kept = fixture("public-measures-row.json");
+  /** Every group scored on 362 tasks: the first and third groups' usage recorded on 57 of them. */
+  const counted = index => ({ scored: 362, rounds: kept.rounds.map(/** *each* on the group's tasks. */ each => ({ ...each, tasks: [57, 362, 57][index] ?? 362 })) });
+  const parts = listing(undefined, analysisContent(), counted);
+  /** The rows of the part named *name*. */
+  const rowsOf = name => parts.find(/** Whether *each* is *name*. */ each => each.part === name).content.rows;
+  for (const rows of [rowsOf("leaderboard"), rowsOf("measures")]) Object.assign(rows[1], { model: rows[0].model, harness: rows[0].harness, reasoning: rows[0].reasoning });
+  const measures = rowsOf("measures");
+  [measures[0], measures[1]] = [measures[1], measures[0]];
+  const { root, charts } = await opened(parts);
+  const [twin, , thin] = analysisContent().models.map(/** *each*'s name. */ each => each.model);
+  /** The models with a bar in *title*'s chart now. */
+  const barred = title => barsOf(root, charts, title).last.series[0].data.map(/** *bar*'s model. */ bar => bar.model);
+  for (const title of ["Per round", "Score per $100"]) {
+    assert.equal(barred(title).filter(/** Whether *model* is the shared one. */ model => model === twin).length, 2, `${title} draws both groups`);
+    assert.ok(!barred(title).includes(thin), `${title} still leaves out a group of its own identity on 57 tasks`);
+  }
+  measure(root, "Reasoning tokens").click();
+  assert.equal(barred("Per round").filter(/** Whether *model* is the shared one. */ model => model === twin).length, 1, "a total beside its own count follows it");
+});
+
 test("Wall time per trial draws each group's stored median as the app prints a duration, on a tile with no switch", /** Fails if wall time prints as a bare number, is read from another key, or the tile grows a one-button switch. */ async () => {
   const { root, charts } = await opened();
   const wallTile = tile(root, "Wall time per trial");

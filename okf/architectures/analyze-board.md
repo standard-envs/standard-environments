@@ -1668,8 +1668,8 @@ The board build adds three sections to the document, and the status read adds on
   (invented plus not), `unknown` (scored runs with no usable assessment) and `rate`
   (`invented / assessed`, null at none assessed). Uploaded reports are never projected, so they
   never count. The Model-judged hallucination (invented-claim) rate card in Outcome and quality
-  draws a run group's rate once `assessed` is at least half of its scored attempts (`assessed` plus
-  `unknown`) and shows once one run group's is (STA-1218, see "Rules that hide"), its totals under (i).
+  follows the half rule ("Rules that hide", STA-1218) over each run group's scored runs (`assessed` plus
+  `unknown`). It is hidden while no run group passes, and its totals are under (i).
 
   On a scratch database (2026-12-12: 1,400 runs, 21,406 trials, 26,009 attempts in 204 reports)
   the first form read in 43 to 47 ms for an admin and 168 to 181 ms for a contributor, most of the
@@ -2948,10 +2948,10 @@ run group whose trials ran 5.6 hours no longer flattens the rest. Its parts are 
 the total. The token split, whose median parts summed to a "Sum of medians", went with its card on
 2026-11-30 (STA-110). A part a run group did not record is unknown, not
 zero: its bar shares out the parts it has, its hover reads "not recorded", and a note under the
-chart names it (on RandomBench, environment setup for three run groups). A part recorded on under half of
-the run group's scored tasks is not drawn either (STA-1218): the bar shares out the others, and the hover
-and the note give its count. A part measured on fewer tasks than the run group's other parts, but on at
-least half of its scored ones, is a different sample, and the note names it with both counts. A fraction under 0.1 keeps
+chart names it (on RandomBench, environment setup for three run groups). A part the half rule leaves out
+(STA-1218) is not drawn either: the bar shares out the others, and the hover and the note give its count.
+A part that passes it on fewer tasks than the run group's other parts is a different sample, and the note
+names it with both counts. A fraction under 0.1 keeps
 a third decimal and one under 0.001 a significant digit, so a stored edit share of 0.0002 does not
 print as 0.000, nor one of 0.0005 as 0.001, and RandomBench's failure rates of 0.0121 and 0.0144 no
 longer both print 0.01 (2026-11-02). Axis ticks print to three significant digits, so ticks at
@@ -2975,12 +2975,12 @@ the axis prints org/name less the start every such org shares, so Writing Output
 states, tables and the lineup bar. Every chart's (i) explains the chart where the card
 names one (`card.info`), and the measure it draws otherwise. A card that draws some lineup
 run groups but not others names the missing ones under it ("No value here for: …"), and
-so does a card that draws none of them; one left out for covering too few tasks has its count
+so does a card that draws none of them; one the half rule leaves out has its count
 beside its name ("Argon 4 high (57 of 362 tasks)", STA-1218). Upright bar rows give these notes the row's width while
 the chart keeps its fitted width, so a single bar does not narrow the text. A Ranked row of a run
 group scored on only some tasks prints no coverage note beside its value; its hover card's subtitle
 carries "(n/N tasks)". One whose
-measure covers fewer tasks than it was scored on, but at least half of them (368 stored rows of complete run groups, mostly cost and
+measure passes the half rule on fewer tasks than it was scored on (368 stored rows of complete run groups, mostly cost and
 grader criteria, 2026-11-01) prints "recorded on n of N tasks" (`board-charts.shortOf`, from `covered_tasks`).
 Every run group keeps one colour on every card, set by its place on the board, so joining
 or leaving the lineup never repaints it. The lineup adds weight instead: its members are
@@ -3007,9 +3007,8 @@ Since 2026-11-30 (STA-110) one picker offers reward: since 2026-12-01 (STA-109) 
 benchmark is made of card's (`sec-mix`), which lists the sector measures (`analyze_sectors.KEYS`); the
 Each run group in each sector table (`sec-grid`) that offered them before is gone.
 The Outcome and quality card Agent precision, recall and F1 (ANALYTICS-UI-3) offers the
-exact stored `reward:precision`, `reward:recall` and `reward:f1` keys in that order, each when some
-run group recorded it on at least half of its scored tasks (STA-1218); a stored one no run group covers
-that far is named under the card with its best count, and with none to offer the card is hidden. It uses the existing reward-dimension eligibility rule above,
+exact stored `reward:precision`, `reward:recall` and `reward:f1` keys in that order, each when the
+half rule passes it for some run group (STA-1218). It uses the existing reward-dimension eligibility rule above,
 without new projections or board parts, on Standard, model and custom boards. Each bar
 is the mean of the measured task means, ranked best first, with a zero-based linear axis
 for nonnegative values. Recorded zeros and ties remain; missing values are not inferred,
@@ -3027,7 +3026,7 @@ By task shows each task's mean of the measured trial percentiles for that config
 The configuration card ranks the stored median of those task means (`configs.value`),
 lowest first. Hover gives measured task and trial counts. The two cards keep independent
 scope and measure choices. By task keeps a single measured cell selectable; the configuration card
-draws a run group with a delay on at least half of its scored tasks (STA-1218). Both draw a zero.
+follows the half rule (STA-1218). Both draw a zero.
 The page's code names no grader criterion or benchmark. Apart from the two first-token
 measures and three native reward dimensions, the measures it names itself (reward, cost, time, pass@k and the like)
 are ones every run records. An every-effort preset groups run groups that agree on
@@ -3128,12 +3127,12 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   offers every axis with terms (`mixAxes`); the ring shows only on an axis with primaries (domain and capability), where
   each task counts once, and an axis without primaries (environment) draws its chips and bars with no ring, and All's bars when no
   term has a cell of the measure. The card is not shown (`sec-mix`'s `show`) on a board with no axis with terms. The measure
-  switch lists the measures the build stored sector cells for (`analyze_sectors.KEYS`) and some run group recorded on at least
-  half of its scored tasks, over the board or on a term (`sectorCovered`, STA-1218), in the board's measure order
+  switch lists the measures the build stored sector cells for (`analyze_sectors.KEYS`) and the half rule passes for some
+  run group, over the board or on a term (`sectorCovered`, STA-1218), in the board's measure order
   (`INFO`), with any key missing from `INFO` placed after every key it names (2026-12-01, #3104's follow-up), so reward comes first even when
   the first cell stored is cost, as cells skip a measure a run group lacks, and
   offers reward alone when no cell is stored, since a card with an empty list is dropped and the ring would go with it; a term gets a chip
-  once a run group has a cell of the measure picked that covers half of its scored tasks there (`cellCovers`), and its bars are those cells (`termScores`), All's each run group's
+  once the half rule passes a run group's cell of the measure picked there (`cellCovers`), and its bars are those cells (`termScores`), All's each run group's
   mean of task means over the board (`overallScores`). A term bar's hover names its scored tasks for reward or tasks
   measured otherwise, and its 95% interval where the cell stores one. The sector table, the card naming one sector under
   the ring and the slice pick are gone; a thin term's bar values print in the muted colour (`termScores`), as its chip is greyed. Every sector is a slice, plus a grey "No label" slice for unlabelled tasks, so the
@@ -3355,30 +3354,37 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   median and range come from the compared set's shared tasks, so a task outside it, a measure the
   set did not record there (as RandomBench's read_edit_ratio on 6 shared tasks), or a group with no
   compared set gets bars whose hover names no field.
-- **A run group's figure is drawn only when it covers at least half of what that run group was scored
-  on (2026-12-22, STA-1218).** Exactly half counts, and nothing else about the measure is read: no
-  benchmark, grader or measure is named. RandomBench drew precision for all 16 model groups at 0.67 from
-  3 of their 362 tasks. `coversHalf` in `board-model.ts` decides it on the board, `Model.row` and
-  `Model.round` apply it, and `Model.stored` reads a figure whatever it covers. A stored measure and a
-  round's usage are judged against the run group's scored tasks (`configurations[].tasks`), a sector term
-  against the tasks that run group was scored on in the term (its reward cell's `n_tasks`), an
-  invented-claim rate and a Tools called column against its scored attempts.
-  - A measure no run group covers that far leaves the picker of the precision card, Time to first token by
+- **The half rule: a run group's figure is drawn only when it covers at least half of what that run
+  group was scored on (2026-12-22, STA-1218).** This bullet is its one full statement in the notes; other
+  passages name it. Exactly half counts, and with nothing scored nothing is drawn. No benchmark, grader or
+  measure is named in it. RandomBench drew precision for all 16 model groups at 0.67 from 3 of their 362 tasks.
+  - **What a figure is judged against.** A stored measure and a round's usage: the run group's scored tasks
+    (`configurations[].tasks`). A sector term: the tasks that run group was scored on in the term (its reward
+    cell's `n_tasks`). An invented-claim rate and a Tools called column: its scored attempts. On the public
+    page: the `measures` part's `scored`, or the picked term's own.
+  - **Where it lives.** `coversHalf` in `board-model.ts`, applied by `Model.row` and `Model.round`, while
+    `Model.stored` reads a figure whatever it covers; and its copy in
+    `landing/src/lib/public-benchmark/analysis-more.ts`.
+  - **A measure no run group passes on** leaves the picker of the precision card, Time to first token by
     configuration, Failure signals, Ranked, Per round, Retries per round and What the benchmark is made of,
     which list it under "recorded on under half of the tasks" with its best count ("Read:edit ratio (10 of
     166 tasks)"). A measure that also holds one value everywhere is listed there alone. A card left with
     no measure but such ones is hidden.
-  - Where only some run groups fall short, their bars, or their Tools called columns, go, and those in the
-    lineup are named with their counts. A lineup of such run groups alone says the measure was recorded on
-    under half of what they were scored on, not that nothing was recorded.
-  - By task is exempt: it shows one task's own mean, with the measure's other tasks one pick away. The
-    reward, pass, rank and pairwise figures rest on the scored tasks themselves, and the frontier cards and
-    Cost per 0.1 reward do not follow the rule yet (STA-1223).
-  - The public page's See more follows it in every tile but By task, against the `measures` part's `scored`,
-    or the picked term's own (`coversHalf` in `landing/src/lib/public-benchmark/analysis-more.ts`). Under All,
-    Cost, its other token totals and Score per $100 read their figures from the `leaderboard` part and their
-    task counts from the `measures` part's `rounds`, joined by model, harness and reasoning (`beside`); a row
-    with no count there keeps its bar. The leaderboard itself still prints every total.
+  - **Where only some run groups fall short,** their bars, or their Tools called columns, go, and those in the
+    lineup are named with their counts. Where the time goes drops only the part that falls short and gives its
+    count; a grading time that falls short goes from the end of its bar with no note. A lineup of such run
+    groups alone says the measure was recorded on under half of what they were scored on, not that nothing was
+    recorded.
+  - **On the public page** a group that falls short has no bar, and a measure no group passes on says no
+    model has it yet. Under All, Cost, its other token totals and Score per $100 read their figures from the
+    `leaderboard` part and their task counts from the `measures` part's `rounds`, joined by model, harness and
+    reasoning. Under a term every tile but By task takes its count from the `analysis` part the same way. A row
+    with no count there keeps its bar, and so does one whose identity either part repeats, as two providers of
+    one model do (`countsBeside`): a run holds `measures` and `analysis` while the `leaderboard` part is
+    rebuilt, so two such groups can be in another order. The leaderboard itself prints every total.
+  - **Exempt: By task,** which shows one task's own mean, with the measure's other tasks one pick away.
+  - **Exempt until STA-1223: the frontier cards and Cost per 0.1 reward.**
+  - The reward, pass, rank and pairwise figures rest on the scored tasks themselves.
   - This applies to every lane, harness and board kind alike.
 - **A measure with one value everywhere is not offered.** Ranked, By task,
   Time to first token by configuration and Failure signals omit a measure from the picker

@@ -52,20 +52,26 @@ type Figure = readonly [{ model: string; harness: string; reasoning: string }, n
 
 /** For each of *rows*, the one of *others* with its identity, undefined for none; rows of one identity take theirs in order. */
 function beside<Other extends Figure[0]>(rows: Figure[0][], others: Other[]): (Other | undefined)[] {
-  // Review finding (a join by position) does not hold: every part is written from one `items` order, and `slotsBeside`
-  // colours the same groups the same way; the leaderboard and analysis models carry no group key to join on.
+  // Only `measures` carries a group key, so groups of one identity, as two providers of one model have, pair in order, as `slotsBeside` colours them.
   const left = new Map<string, Other[]>();
   for (const other of others) left.set(rowKey(other), [...(left.get(rowKey(other)) ?? []), other]);
   return rows.map(/** *row*'s match. */ row => left.get(rowKey(row))?.shift());
 }
-/** Whether *n* is above 0 and at least half of the *of* tasks a group was scored on, as the app's `coversHalf` asks before a figure stands for it:
- *  on 2026-12-22 (STA-1218) RandomBench drew five groups' reasoning tokens from 57 to 62 of their 362 tasks. */
-const coversHalf = (n: number, of: number): boolean => n > 0 && 2 * n >= of;
+/** `beside` for a count, undefined too where either list repeats the identity: a run holds the `measures` and `analysis` parts while the
+ *  leaderboard is rebuilt (`held` in public_benchmarks.py), so two such groups can swap places and take each other's count. */
+function countsBeside<Other extends Figure[0]>(rows: Figure[0][], others: Other[]): (Other | undefined)[] {
+  const repeated = new Set([rows, others].flatMap(/** The identities *list* repeats. */ list =>
+    list.map(rowKey).filter(/** Whether *key* came earlier. */ (key, index, keys) => keys.indexOf(key) < index)));
+  return beside(rows, others).map(/** *match*, unless its identity repeats. */ (match, index) => (repeated.has(rowKey(rows[index])) ? undefined : match));
+}
+/** Whether *n* is at least half of the *of* tasks a group was scored on, none of 0, as the app's `coversHalf` asks; any *n* does while *of* is
+ *  unknown. On 2026-12-22 (STA-1218) RandomBench drew five groups' reasoning tokens from 57 to 62 of their 362 tasks. */
+const coversHalf = (n: number, of: number | undefined): boolean => (of === undefined ? n > 0 : of > 0 && 2 * n >= of);
 /** Each leaderboard row's figure in *field*, none where its measures row counts usage key *key* on too few of the group's scored tasks; a row
- *  with no count yet keeps its figure. */
+ *  with no sure count keeps its figure. */
 const board = (field: "cost_per_round" | "tokens_per_round" | "input_tokens_per_round" | "cached_tokens_per_round" | "output_tokens_per_round", key: string) =>
   /** The leaderboard rows' figures. */ (sources: Sources): Figure[] => {
-    const counted = beside(sources.board, sources.measured);
+    const counted = countsBeside(sources.board, sources.measured);
     return sources.board.map(/** *row* with its figure. */ (row, index) => {
       const stored = counted[index]?.rounds.find(/** Whether *each* is *key*. */ each => each.key === key);
       return [row, !stored || coversHalf(stored.tasks, counted[index]!.scored) ? row[field] : null];
@@ -115,14 +121,19 @@ function termMeans(sources: Sources, key: string): Map<string, Map<string, numbe
   return means;
 }
 
-/** Each measures row's mean on the picked term and the tasks it was scored on there, from the tile; undefined for a group the tile does not hold. */
-function termScores(sources: Sources): (MoreTerm["means"][number] | undefined)[] {
+/** Each measures row's mean on the picked term and the tasks it was scored on there, from the tile: no mean for a group with none, and
+ *  an undefined count for one the tile does not hold or lists twice. */
+function termScores(sources: Sources): { mean: number | undefined; scored: number | undefined }[] {
   const tile = sources.groups.map(/** *group* with its mean and count. */ (group, index) => ({ ...group, score: sources.term!.means[index] }));
-  return beside(sources.measured, tile).map(/** *match*'s mean and count. */ match => match?.score);
+  const counts = countsBeside(sources.measured, tile);
+  return beside(sources.measured, tile).map(/** *match*'s mean beside its count. */ (match, index) => {
+    const counted = counts[index];
+    return { mean: match?.score?.mean, scored: counted && (counted.score?.scored ?? 0) };
+  });
 }
 
 /** How a term folds one group's task means, one map per measure read, into a figure; null when they cover too few of its *scored* tasks there. */
-type Fold = (means: Map<string, number>[], scored: number) => number | null;
+type Fold = (means: Map<string, number>[], scored: number | undefined) => number | null;
 /** The three folds the worker's All figures take over every task: a round's usage sums its task means, a per-trial figure is
  *  their median (`percentile_cont(0.5)`), and total tokens add input and output on each task that has both. */
 const FOLDS: Record<"sum" | "median" | "total", Fold> = {
@@ -150,7 +161,7 @@ const reading = (stored: (sources: Sources) => Figure[], parts: string[], fold: 
     if (means.some(/** Whether *each* has not arrived. */ each => each === null)) return null;
     const scores = termScores(sources);
     return sources.measured.map(/** *row* with its folded figure. */ (row, index): Figure =>
-      [row, fold(means.map(/** *each*'s task means for *row*. */ each => each!.get(row.group) ?? new Map()), scores[index]?.scored ?? 0)]);
+      [row, fold(means.map(/** *each*'s task means for *row*. */ each => each!.get(row.group) ?? new Map()), scores[index].scored)]);
   },
 });
 
@@ -198,7 +209,7 @@ const SCORE: Measure[] = [{
     if (!costs) return null;
     const scores = termScores(sources);
     return sources.measured.map(/** *row* with the term's mean score per $100 of its cost. */ (row, index): Figure => {
-      const { mean, scored = 0 } = scores[index] ?? {};
+      const { mean, scored } = scores[index];
       // Review finding (a score and a cost over different tasks) does not hold: All divides `mean_score` by `cost_per_round` the same way,
       // so a term that scored or costed a different set of tasks would stop matching All when it covers every task.
       const spent = FOLDS.sum([costs.get(row.group) ?? new Map()], scored);

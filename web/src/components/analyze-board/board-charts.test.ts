@@ -1223,9 +1223,9 @@ it("labels a term's bar with its value alone, and gives every bar its scored-tas
 });
 
 it("counts a term's bar of any other measure as tasks measured on hover, never as scored tasks", () => {
-  const base = withTerm([]), [a] = base.m.ids;
+  const a = stored.configurations[0].key, base = withTerm([{ config: a, mean: 0.5, n_tasks: 6 }]);
   const [axis] = base.m.d.sectors!.axes;
-  const cells = [{ config: a, term: "s1", key: "output_tokens", mean: 900, n_tasks: 4, sd: null }];
+  const cells = [...axis.cells, { config: a, term: "s1", key: "output_tokens", mean: 900, n_tasks: 4, sd: null }];
   const { tip } = barsOf(patched({ sectors: { ...base.m.d.sectors!, axes: [{ ...axis, cells }] } }), "output_tokens")[a];
   expect(tip).toMatch(/Tasks measured[\s\S]*4 of 6/);
   expect(tip).not.toMatch(/Scored tasks/);
@@ -1241,6 +1241,24 @@ it("judges a term's bar against the tasks its own run group was scored on there,
   expect(termBars(costed(2), "cost_usd").thin).toEqual({ c0: "2 of 6 tasks" });
   expect(drawnBars(termBars(costed(3), "cost_usd"))).toEqual([["c1", 2], ["c0", 4]]);
   expect(drawnBars(termBars(costed(2)))).toEqual([["c1", 0.9], ["c0", 0.5]]);
+});
+
+it("draws no figure for a run group with no scored task, over the board or on a term, and gives no count out of 0", () => {
+  const round = (config: string, key: string, tasks: number) => ({ config, key, total: 5, tasks, retried: 0, retried_tasks: 0 });
+  const v = patched({ configurations: stored.configurations.map((c) => ({ ...c, tasks: c.key === "c0" ? 0 : 3 })),
+    usage: { rounds: [round("c0", "cost_usd", 3), round("c1", "cost_usd", 3), round("c0", "cached_tokens", 3), round("c1", "cached_tokens", 1)] } });
+  const card = CARDS.find((c) => c.id === "c-round")!;
+  const cost = card.upright!(v, { metric: "cost_usd", scope: "all", tau: "0.5" }, wide);
+  expect(drawnBars(cost)).toEqual([["c1", 5]]);
+  expect([cost.missing, cost.thin]).toEqual([["c0"], {}]);
+  expect(card.thin!(v)).toEqual([["cached_tokens", "1 of 3 tasks"]]);
+  const base = withTerm([{ config: "c1", mean: 0.9, n_tasks: 6 }]);
+  const [axis] = base.m.d.sectors!.axes;
+  /** *config*'s cost on *n_tasks* of the term's tasks. */
+  const costed = (config: string, n_tasks: number) => ({ config, term: "s1", key: "cost_usd", mean: 4, n_tasks, sd: null });
+  const term = termBars(patched({ sectors: { ...base.m.d.sectors!, axes: [{ ...axis, cells: [...axis.cells, costed("c0", 2), costed("c1", 6)] }] } }), "cost_usd");
+  expect(drawnBars(term)).toEqual([["c1", 4]]);
+  expect([term.missing, term.thin]).toEqual([["c0"], {}]);
 });
 
 it("offers the sector card a measure only when a run group covers half of its scored tasks, over the board or on a term", () => {
@@ -1273,9 +1291,9 @@ it("draws the All chip's bars as a term's, from each run group's overall mean re
 
 it("draws any stored sector measure: a term's cells and, on All, the mean of each run group's task means, best first by direction", () => {
   // A sector cell averages task means (`analyze_sectors`), so All takes a config row's `mean`, not a median-aggregated `value`.
-  const base = withTerm([]), [a, b] = base.m.ids;
+  const [a, b] = stored.configurations.map((c) => c.key), base = withTerm([a, b].map((config) => ({ config, mean: 0.5, n_tasks: 6 })));
   const [axis] = base.m.d.sectors!.axes;
-  const cells = [{ config: a, term: "s1", key: "output_tokens", mean: 900, n_tasks: 6, sd: null }, { config: b, term: "s1", key: "output_tokens", mean: 300, n_tasks: 5, sd: null }];
+  const cells = [...axis.cells, { config: a, term: "s1", key: "output_tokens", mean: 900, n_tasks: 6, sd: null }, { config: b, term: "s1", key: "output_tokens", mean: 300, n_tasks: 5, sd: null }];
   const configs = [...stored.configs.filter((r) => r.key !== "output_tokens"), { ...configRow("output_tokens", a, 100), mean: 800 }, { ...configRow("output_tokens", b, 900), mean: 200 }];
   const v = patched({ configs, sectors: { ...base.m.d.sectors!, axes: [{ ...axis, cells }] } });
   const fit = (n: number, chars: number[]) => rowFit(n, 1440, { chars });

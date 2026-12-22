@@ -736,8 +736,8 @@ and See more) prints a cost in cents, four places under a cent, and two signific
 Per round's switch is Cost, Total tokens, Input tokens, Cached tokens, Output tokens and Reasoning tokens, Cost picked
 first: the first five read the `leaderboard` part's `cost_per_round`, `tokens_per_round`, `input_tokens_per_round`,
 `cached_tokens_per_round` and `output_tokens_per_round`, and Reasoning tokens reads the `measures` part's
-`reasoning_tokens` round total. In every tile but By task, a figure recorded on under half of the tasks its group was scored on
-draws no bar (2026-12-22, STA-1218, "Rules that hide" in `okf/architectures/analyze-board.md`). Ranked's five buttons, in the app card's order (Input, Output, Cached and Reasoning tokens, and Cost), and Wall time per trial each draw the `measures`
+`reasoning_tokens` round total. Every tile but By task follows the half rule (2026-12-22, STA-1218,
+"Rules that hide" in `okf/architectures/analyze-board.md`). Ranked's five buttons, in the app card's order (Input, Output, Cached and Reasoning tokens, and Cost), and Wall time per trial each draw the `measures`
 part's stored `median` for that key (the median of the group's task means, not of its trials), and wall time as the app prints a duration. The cache-write, uncached-input, thinking-share and cache-hit-rate measures are not offered in Ranked or By task.
 Score per $100 is a group's `mean_score` over its `cost_per_round`, times 100. Under a term picked in the Analysis tile every
 tile reads that term's tasks instead (STA-334): `mountAnalysis` hands `mountMore` `{ tasks: task_keys, means }` for the pick,

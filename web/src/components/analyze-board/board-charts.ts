@@ -125,8 +125,8 @@ export function logScale(v: View, key: string, values: (number | null | undefine
 /** What a chart says when no run group in scope has a figure to draw, *thin* naming those recorded on too little to draw. */
 const nothing = (thin: Record<string, string>) => (Object.keys(thin).length ? "Recorded on under half of what these run groups were scored on" : "No values recorded for these run groups");
 /** The row of a run group recorded on too little for a bar, holding its count: *n* of the *of* tasks (or *what*) it was scored on.
-    There is no row when nothing was recorded. */
-export const thinRow = (id: string, n: number | undefined, of: number, what = "tasks"): Row[] => (n ? [{ config: id, value: null, thin: `${n} of ${of} ${what}` }] : []);
+    There is no row when nothing was recorded or scored. */
+export const thinRow = (id: string, n: number | undefined, of: number, what = "tasks"): Row[] => (n && of ? [{ config: id, value: null, thin: `${n} of ${of} ${what}` }] : []);
 
 /** A fraction's interval end held to 0 to 1, as the board shows it; a missing end stays missing. */
 const held = (n: number | null | undefined) => (bad(n) ? n : Math.min(1, Math.max(0, n)));
@@ -322,6 +322,8 @@ export function stacked(v: View, parts: Part[], o: { scope: string; sortKey?: st
   const pct = (x: number) => `${Math.round(x * 100)}%`;
   // A part a run group did not record is unknown, not zero, one recorded on under half of its tasks is not drawn, and one measured on
   // fewer tasks than the rest is another sample; all three are named.
+  // Review finding (PR 4292, Tool mix drops a thin share unnamed) does not hold: each share is a trace's calls of one class over all
+  // its calls (`_share` in metric_registry.py), so a run group has all five on the same tasks or none, and then `thin` names it.
   const gaps = new Map<string, string[]>(), light = new Map<string, string[]>(), short = new Map<string, string[]>();
   for (const id of o.share ? ids : []) {
     const lacks = parts.filter((p) => bad(val(p, id)) && !few(p, id)).map((p) => p.label).join(" and ");

@@ -268,16 +268,60 @@ test("a term holding every task draws the figures All draws, in every tile and b
   all().forEach(/** Compare set *index* with All's. */ (figures, index) => close(figures, whole[index], `set ${index}`));
 });
 
-test("a picked term judges each figure against the tasks its own group was scored on there, and By task keeps every group", /** Fails if a term figure on under half of a group's scored tasks draws a bar, or By task drops the group. */ async () => {
+test("a picked term judges each figure against the tasks its own group was scored on there, and By task keeps every group", /** Fails if a term figure on under half of a group's scored tasks draws a bar, the term's own count stands in for a group's, or By task drops a group. */ async () => {
   const content = termContent();
-  // Row 3 ran a and c: 2 of the 5 tasks it was scored on, where rows 0 and 1 ran 3 and 3 of 3, row 1 with 2 output means.
-  content.domains[0].means[3] = { mean: 0.6, scored: 5 };
-  const { root, charts } = await picked(content);
-  close(read(root, charts, "Per round", "Reasoning tokens"), [70, 140], "a round's sum");
-  close(read(root, charts, "Per round", "Total tokens"), [7700, 6600], "input plus output on the tasks with both");
-  close(read(root, charts, "Ranked", "Cost"), [1, 2], "a trial's median");
-  close(drawn(root, charts, "Score per $100"), [(0.9 / 3.5) * 100, (0.8 / 7) * 100], "a score over a thin cost");
-  assert.equal(drawn(root, charts, BY_TASK).length, 3, "By task shows one task's own mean, so it keeps the group");
+  // On tasks a, b and d, row 3 skipped b (2 of 3), row 5 ran d alone (1 of 3), and row 7, scored on two tasks, has usage on d alone.
+  content.domains[0].task_keys = ["acme/a", "acme/b", "acme/d"];
+  content.domains[0].means[7] = { mean: 0.2, scored: 2 };
+  const { root, charts, view } = await picked(content);
+  for (const key of Object.keys(BASE)) {
+    const part = partOf(key), row = part.groups.indexOf("g7"), task = part.tasks.find(/** Whether *each* is task d. */ each => each.name === "d");
+    task.means[row] = BASE[key];
+    task.n[row] = 3;
+    view.setByTask(key, part);
+  }
+  close(read(root, charts, "Per round", "Reasoning tokens"), [110, 220, 360, 10], "a round's sum");
+  close(read(root, charts, "Per round", "Total tokens"), [12100, 24200, 39600, 1100], "input plus output on the tasks with both");
+  close(read(root, charts, "Ranked", "Cost"), [1, 2, 9, 0.5], "a trial's median");
+  close(drawn(root, charts, "Score per $100"), [(0.9 / 5.5) * 100, (0.8 / 11) * 100, (0.6 / 18) * 100, 40], "a score over the term's cost");
+  assert.equal(drawn(root, charts, BY_TASK).length, 5, "By task shows one task's own mean, so it keeps the group on 1 of 3");
+});
+
+test("a group with no scored task draws no usage figure, under All or a picked term", /** Fails if 0 scored tasks counts as covered, so a cost with no score behind it stands beside the others. */ async () => {
+  const content = termContent();
+  content.domains[0].means[3] = null;
+  const kept = fixture("public-measures-row.json");
+  /** The first group's measures row, its usage recorded on 5 tasks and none of them scored. */
+  const unscored = index => (index === 0 ? { scored: 0, rounds: kept.rounds.map(/** *each* on 5 tasks. */ each => ({ ...each, tasks: 5 })), measures: kept.measures.map(/** *each* on 5 tasks. */ each => ({ ...each, tasks: 5 })) } : {});
+  const { root, charts, view } = await opened(listing(undefined, content, unscored));
+  const first = who(content, 0), third = who(content, 3);
+  for (const button of ["Cost", "Reasoning tokens"]) {
+    measure(root, button).click();
+    assert.equal(Object.keys(named(root, charts, "Per round")).length, 9, `Per round ${button}`);
+    assert.ok(!(first in named(root, charts, "Per round")), `Per round ${button} leaves out the unscored group`);
+  }
+  assert.ok(!(first in named(root, charts, "Wall time per trial")), "a median too");
+  chip(root, "Software").click();
+  for (const key of Object.keys(BASE)) view.setByTask(key, partOf(key));
+  measure(root, "Cost").click();
+  assert.ok(!(third in named(root, charts, "Per round")) && first in named(root, charts, "Per round"), "a term with no score for a group draws none of its usage");
+});
+
+test("a picked term draws a group without a count when the tile lacks it or lists two of its identity", /** Fails if a group with no sure count is judged on 0 tasks or on another group's, as when a run holds the analysis part. */ async () => {
+  const content = termContent();
+  content.domains[0].task_keys = ["acme/a", "acme/b", "acme/d"];
+  // Rows 1 and 5 share an identity, and the tile lists them the other way round: row 1 ran three tasks and row 5 one.
+  content.models[5] = { ...content.models[1] };
+  content.domains[0].means[1] = { mean: 0.8, scored: 1 };
+  content.domains[0].means[5] = { mean: 0.4, scored: 3 };
+  const parts = listing(undefined, content);
+  for (const each of [...content.domains, ...content.capabilities, ...content.pairs]) each.means.splice(3, 1);
+  content.models.splice(3, 1);
+  const { root, charts, view } = await opened(parts);
+  chip(root, "Software").click();
+  for (const key of Object.keys(BASE)) view.setByTask(key, partOf(key));
+  close(drawn(root, charts, "Per round"), [5.5, 11, 18, 24], "a round's cost");
+  close(read(root, charts, "Ranked", "Cost"), [1, 2, 9, 24], "a trial's median");
 });
 
 test("two groups of one identity take their own means and costs under a picked term's Score per $100", /** Fails if the second group reuses the first one's mean, so the ratios of two same-identity groups swap or repeat. */ async () => {

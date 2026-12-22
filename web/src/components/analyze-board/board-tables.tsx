@@ -107,6 +107,8 @@ export function WeakTasks({ v }: { v: View }) {
     under half of its scored attempts' traces read has no column and is named under the table. */
 export function ToolTable({ v, ids: lineup }: { v: View; ids: readonly string[] }) {
   const [kind, setKind] = useCardChoice<"tool" | "server">("kind", "tool");
+  // Review finding (PR 4292, name a lineup group with no row as 0 traces read) does not hold: `TOOL_NAMES` rows are per tool called, so
+  // a group whose traces were read but called no tool has none either, and its column of dashes is true of both.
   const thin = useMemo(() => Object.fromEntries((v.m.d.tool_names ?? []).flatMap((r) => {
     const of = v.m.stored("reward", r.config)?.attempts ?? 0;
     return coversHalf(r.traced, of) ? [] : [[r.config, `${r.traced} of ${of} traces read`]];

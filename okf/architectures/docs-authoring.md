@@ -126,7 +126,7 @@ budgets count as zero and names the current one-machine Harbor grading gap (STA-
 Its budget evidence paragraph names readable Batch sidecars, the source-trial, task-digest
 and artifact-manifest checks, and the checked grader-only regrade case.
 The Benchmarks and Custom benchmarks guides say where the Library and Community counts sit, and the Benchmarks, Custom benchmarks and Analyze guides describe each detail page's back arrow and where it returns to (2026-12-03, STA-291).
-The Analyze guide and the Custom benchmarks guide's See more entry say that a run group's figure is drawn only when it was recorded on at least half of what that run group was scored on, and what the page names in its place (2026-12-22, STA-1218).
+The half rule (2026-12-22, STA-1218) is stated in full once per guide: in the Analyze guide's `analyze-metrics-half-rule` paragraph, which its other blocks name, and in the Custom benchmarks guide's See more entry.
 The Campaigns guide explains when an expired pledge quote is checked again,
 that the quote includes the token bound plus one request fee for each trial and
 that model calls inside a trial sit outside that bound, that an older pledge

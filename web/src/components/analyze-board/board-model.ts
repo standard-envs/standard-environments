@@ -11,9 +11,9 @@ const STANDARD_RULE = ": the complete ones, or with fewer than three, the leadin
 /** Whether *m* was built under complete-rounds-only Analyze eligibility (STA-867). */
 export const isFullRounds = (m: Model): boolean => m.d.full_rounds === true;
 
-/** Whether *n* covers at least half of the *of* tasks or attempts a run group was scored on, so its figure may stand for the group:
+/** Whether *n* covers at least half of the *of* tasks or attempts a run group was scored on, so its figure may stand for it; none of 0 does:
     on 2026-12-22 (STA-1218) RandomBench drew 0.67 precision for all 16 groups from 3 of their 362 tasks. */
-export const coversHalf = (n: number, of: number): boolean => 2 * n >= of;
+export const coversHalf = (n: number, of: number): boolean => of > 0 && 2 * n >= of;
 
 /** Why each measure matters; the label only where no registry row names the measure. A
     grader's reward dimensions carry no entry: they show under the grader's names. */
