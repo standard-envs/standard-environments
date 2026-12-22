@@ -207,7 +207,7 @@ to select one CLI or on `done` to disambiguate connections.
 It shows sending off during an open interval or if the user's workflow
 key is absent. It reads the connected workflow and its saved session
 batch and error state, and notes when the active `SE_WORKFLOW_RUN` is ended.
-`done` reads `time.time()` before `POST /end`, then selects the run by
+`done` selects the run by
 `SE_WORKFLOW_RUN`, the calling CLI session's env var (`WorkflowCli.session_env_vars`:
 `CLAUDE_CODE_SESSION_ID` for Claude Code, `CODEX_THREAD_ID` for Codex,
 `ANTIGRAVITY_ROOT_CONVERSATION_ID`/`ANTIGRAVITY_CONVERSATION_ID` for Antigravity,
@@ -215,9 +215,19 @@ batch and error state, and notes when the active `SE_WORKFLOW_RUN` is ended.
 shell, `done` falls back to open-run selection), or the project's sole open lead
 record (refusing and listing open runs when more than one is open). It sends
 `SE_WORKFLOW_LANE` when set. Otherwise a named override targets `default`,
-and a run selected from local leads uses its recorded lane. On 200 (or
-404 for an un-flushed local unnamed lead, setting `end_pending`), it marks the lead
-`done` under the lead's send lock; otherwise 404 means nothing to end.
+and a run selected from local leads uses its recorded lane. Antigravity prefers
+the root ID. A conversation ID can match a lead or a child in its recorded files.
+After a cut, the child must have a checkpoint in the current run. An unknown
+conversation ID alone selects nothing and the command lists open choices.
+When there are no lead records for this project and workflow, open-run selection
+uses uploaded, open session checkpoints without a parent. It leaves them intact.
+
+For an open unnamed lead, `done` locks the sender, saves the boundary and
+`end_pending`, then holds the lock through `POST /end`. Success clears the pending
+end. A 404 before batch one keeps it pending. A named 404 leaves the run alone.
+A 401, 403, 413 or 422 restores the previous cut state. On a lost response the
+command reports the saved end and exits 1. The next sending hook can finish it.
+A repeated end returns the original end time on the server.
 The fast `se workflow hook` entry starts `ge_cli._workflow_upload` detached with
 its original stdin and inherited environment, with `-PE` as above for every CLI, so a
 package reached only through `PYTHONPATH` sends nothing; that uploader owns
@@ -484,8 +494,10 @@ After `done`, closing-turn bytes flush to the ended run as late batches without
 `reopen`; a deferred `end_pending` sends `/end` once batch 1 lands (without
 running `on_ended`, so leftover Grok results clear only at CLI session end) and
 clears on permanent 401/403/413/422 refusal. After `done` on an unnamed run,
-each flush scans complete lead records up to the first prompt dated at or
-after `done_at`. Group reads and retries stop at that checked byte position
+each flush scans complete records for the first prompt starting at or beyond
+the saved end of the lead transcript, measured across its files. If no position
+was available it uses the first prompt at or after `done_at`.
+Group reads and retries stop at that checked byte position
 even before the prompt hook arrives. For the run boundary, an undated Grok
 prompt waits for its hook or takes the time of the next dated prompt in
 the unread records. The next run starts once the uploader sees the prompt and a
@@ -499,8 +511,12 @@ any `parentSession` fork cutoff; Grok `role=="user"` matched against hook-saved
 The new run (`<session>-2`, …) starts at `start_offset` (batch 1, step 1, 0 tokens),
 carrying session state (`carried`, `saved`, `antigravity_idle`, `reset`, `interval`,
 `fork_cutoff`, `turns >= split_at`; Antigravity passes `tail=False` on mid-file cut).
-Sub-agents already discovered stay in `active_children` for their original run
-(receiving `prepare_read`) and stay excluded from later runs even after ending.
+The lead keeps each closed run and the time of the prompt that opened the next
+one until session end. A child resumes its checkpoint or follows its parent.
+For a newly discovered direct child, the first timestamp in its log selects
+the run, with first sighting breaking a tie. With no timestamp across a cut,
+it waits until session end and uses the hook time if available. The sender
+keeps child files and pending stops through the cut.
 After `/clear`, a new session starts a new run.
 `SessionStart` with source `resume` (or a prompt after a plain close) requests
 reopening only when `done` is false; after `done`, resuming stays closed until the

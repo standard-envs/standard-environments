@@ -68,3 +68,24 @@
   status: pass
   method: "Read lines 198-208 and 847-853 against select_run_to_end, done and RunEnd. Did not reread the rest of the note."
   details: "The run override uses the default lane when unset. A calling session or sole open run selects the recorded lane without that override."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1140-run-cut"
+  at: "2026-12-22T21:54:46.678504Z"
+  kind: reread
+  status: pass
+  method: "Compared trace-data 198\u2013219 and 365\u2013392, ADR 142\u2013152 and docs-authoring 132\u2013140 to done, lead selection, position, child routing and the cli.json line 42 selection paragraph. Other sections not reread."
+  details: "Documented saving the cut before the request, child start times and the guide changes for retry and run selection."
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "codex/sta-1140-run-cut"
+  at: "2026-12-22T21:54:46.678504Z"
+  kind: reread
+  status: pass
+  method: "Compared trace-data 198\u2013219 and 365\u2013392, ADR 142\u2013152 and docs-authoring 132\u2013140 to done, lead selection, position, child routing and the cli.json line 42 selection paragraph. Other sections not reread."
+  details: "Documented saving the cut before the request, child start times and the guide changes for retry and run selection."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1140-run-cut"
+  at: "2026-12-22T21:54:46.678504Z"
+  kind: reread
+  status: pass
+  method: "Compared trace-data 198\u2013219 and 365\u2013392, ADR 142\u2013152 and docs-authoring 132\u2013140 to done, lead selection, position, child routing and the cli.json line 42 selection paragraph. Other sections not reread."
+  details: "Documented saving the cut before the request, child start times and the guide changes for retry and run selection."

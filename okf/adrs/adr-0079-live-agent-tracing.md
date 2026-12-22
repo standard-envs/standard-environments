@@ -151,6 +151,10 @@ and trace-to-skill without slowing the single-process API.
      next prompt after `done` starts a new run (`<session>-2`, `<session>-3`, …)
      from batch 1, step 1, and 0 tokens; sub-agents already running stay with the run
      that started them. After `/clear`, a new session starts a new run.
+   - For an open unnamed lead, save the transcript position and pending end under
+     the sender lock before contacting the server. Use the cut time if the position
+     is unavailable. A late child belongs to the run open at its start. Nested
+     children follow their parent.
    - With `SE_WORKFLOW_RUN` set (and optional `SE_WORKFLOW_LANE` and `SE_WORKFLOW_SEAT`),
      every session sharing that lane and run name joins one run across seats, CLIs, and
      `/clear`, ending only at `se workflow done`. After `done`, later batches keep

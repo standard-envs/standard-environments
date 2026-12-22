@@ -525,7 +525,8 @@ def done(cli: str | None = None) -> None:
                     else "could not send end"
                 )
             for path, meta in rows:
-                meta.setdefault("done_at", time.time())
+                if meta.get("done_at") is None:
+                    meta.update(done_at=time.time(), done_pos=state.lead_position(meta))
                 state.write_state(path, dict(meta, done=True, end_pending=False))
         try:
              returned_run_id = UUID(response.json().get("run_id")) if status == 200 else None

@@ -838,6 +838,19 @@ def test_resume_after_plain_close_reopens_but_after_done_stays_closed(
         "r3",
     ]
 
+    # Ending an already closed second run must still cut on resume.
+    upload(_event(path, "SessionEnd"))
+    assert runner.invoke(app, ["workflow", "done"]).exit_code == 0
+    upload(_event(path, "SessionStart", source="resume"))
+    with path.open("a") as handle:
+        handle.write(
+            _line("user", "third job")
+            + _assistant("m4", [{"type": "text", "text": "r4"}])
+        )
+    upload(_event(path, "UserPromptSubmit", prompt="third job"))
+    upload(_event(path, "Stop"))
+    assert platform.batches[-1]["run"] == f"{path.stem}-3"
+
 
 @pytest.mark.parametrize("stored", [False, True], ids=["before-store", "after-store"])
 @pytest.mark.parametrize(
