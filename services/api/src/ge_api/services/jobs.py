@@ -2388,16 +2388,25 @@ async def retry_agent_job(
     ):
         raise JobSubmissionRefused("the original attempt has no judge credential")
 
-    team_keys: dict[str, UUID] | None = None
     if runs_team(source.harbor_job_config):
         # Lazy: that module imports this one.
-        from ge_api.services.team_submission import retry_seat_keys
+        from ge_api.services.team_submission import (
+            require_retry_seats,
+            require_team_judge,
+        )
 
-        team_keys = await retry_seat_keys(
+        await require_retry_seats(
             session,
             source.job_id,
             user_id=submitted_by,
             may_spend_owner_keys=may_spend_owner_keys,
+            catalogs=catalogs,
+        )
+        await require_team_judge(
+            session,
+            catalogs,
+            {row.name: row.value for row in source.env},
+            selected_credentials.get(CredentialRole.JUDGE),
         )
 
     prepared_route: ModelRoute | None = None
@@ -2554,14 +2563,13 @@ async def retry_agent_job(
         await session.rollback()
         await _abandon_prepared_route(model_gateway, prepared_route)
         raise
-    if team_keys is not None:
+    if runs_team(source.harbor_job_config):
         from ge_api.services.team_submission import clone_team
 
         await clone_team(
             session,
             source.job_id,
             replacement.job_id,
-            team_keys,
             refusal=JobSubmissionRefused,
         )
     if draft_run is not None:

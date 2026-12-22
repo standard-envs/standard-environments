@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from contextlib import contextmanager
 from importlib import util as importlib_util
+from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -27,9 +28,14 @@ _LIFECYCLE_STATUSES = frozenset(
 _GRADE_STATUSES = frozenset({"complete", "incomplete", "withheld", "errored"})
 
 
-def _load_migration() -> Any:
-    """Load the STA-1075A migration module directly from disk."""
-    spec = importlib_util.spec_from_file_location("m_20261222_team_lineups", _MIGRATION)
+#: Added to a table of `_MIGRATION` by its own later migration (STA-1073).
+_BINDING_MIGRATION = _MIGRATION.with_name("20261222_job_seat_binding.py")
+_BINDING_CHECK = "ck_job_seat_credentials_binding_is_object"
+
+
+def _load_migration(path: Path = _MIGRATION) -> Any:
+    """Load one migration module, STA-1075A's by default, directly from disk."""
+    spec = importlib_util.spec_from_file_location(f"m_{path.stem}", path)
     assert spec is not None and spec.loader is not None
     module = importlib_util.module_from_spec(spec)
     spec.loader.exec_module(module)
@@ -211,9 +217,11 @@ def test_new_team_persistence_columns_and_check_constraints() -> None:
         "job_id",
         "seat_name",
         "credential_id",
+        "binding",
         "created_at",
     }
     assert "ck_job_seat_credentials_seat_name_nonempty" in _check_map(JobSeatCredential)
+    assert _BINDING_CHECK in _check_map(JobSeatCredential)
 
     assert set(_table(TrialTeamMember).columns.keys()) == {
         "trial_id",
@@ -399,8 +407,9 @@ def test_migration_upgrade_and_downgrade_ddl_and_lock_safety(
     for table_name in created_tables:
         mig_tbl = scratch.tables[table_name]
         orm_tbl = Base.metadata.tables[table_name]
+        later = {"binding"} if table_name == "job_seat_credentials" else set()
         assert {c.name: bool(c.nullable) for c in mig_tbl.columns} == {
-            c.name: bool(c.nullable) for c in orm_tbl.columns
+            c.name: bool(c.nullable) for c in orm_tbl.columns if c.name not in later
         }, table_name
         assert [c.name for c in mig_tbl.primary_key] == [
             c.name for c in orm_tbl.primary_key
@@ -431,6 +440,7 @@ def test_migration_upgrade_and_downgrade_ddl_and_lock_safety(
             str(c.name): " ".join(str(c.sqltext).split())
             for c in orm_tbl.constraints
             if isinstance(c, sa.CheckConstraint)
+            and not (later and c.name == _BINDING_CHECK)
         }
         assert mig_checks == orm_checks, table_name
 
@@ -485,3 +495,62 @@ def test_migration_upgrade_and_downgrade_ddl_and_lock_safety(
         (name, table) for name, table, kind in dropped_checks if kind == "check"
     } == {(name, table) for name, table, _, _ in created_checks}
     assert set(dropped_cols) == {(table, col.name) for table, col, _ in added_cols}
+
+
+def test_the_binding_migration_matches_the_orm_and_scans_without_a_lock(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The column and check are the ORM's; the check is validated only after the lock
+    is released, and a rerun repeats every step safely."""
+    from ge_api.db.tables import JobSeatCredential
+
+    module = _load_migration(_BINDING_MIGRATION)
+    steps: list[tuple[str, Any]] = []
+
+    @contextmanager
+    def autocommit() -> Any:
+        """Record when the migration's transaction ends."""
+        steps.append(("commit", None))
+        yield
+
+    def add_column(table: str, column: sa.Column[Any], **options: Any) -> None:
+        """Compare the column with the ORM's."""
+        orm = _table(JobSeatCredential).columns[column.name]
+        assert (table, options) == ("job_seat_credentials", {"if_not_exists": True})
+        assert column.nullable is orm.nullable is True
+        assert isinstance(column.type, type(orm.type))
+        steps.append(("add", column.name))
+
+    def add_check(name: str, table: str, condition: str, **options: Any) -> None:
+        """Compare the check with the ORM's."""
+        assert (table, options) == (
+            "job_seat_credentials",
+            {"postgresql_not_valid": True},
+        )
+        assert condition == _check_map(JobSeatCredential)[name]
+        steps.append(("check", name))
+
+    context = MagicMock()
+    context.autocommit_block.side_effect = autocommit
+    for name, value in {
+        "add_column": add_column,
+        "create_check_constraint": add_check,
+        "f": lambda name: name,
+        "get_context": lambda: context,
+        "execute": lambda sql: steps.append(("sql", sql)),
+        "drop_constraint": lambda name, table, **_: steps.append(("drop", name)),
+        "drop_column": lambda table, name: steps.append(("drop", name)),
+    }.items():
+        monkeypatch.setattr(alembic.op, name, value)
+    module.upgrade()
+    alter = "ALTER TABLE job_seat_credentials"
+    assert steps == [
+        ("add", "binding"),
+        ("sql", f"{alter} DROP CONSTRAINT IF EXISTS {_BINDING_CHECK}"),
+        ("check", _BINDING_CHECK),
+        ("commit", None),
+        ("sql", f"{alter} VALIDATE CONSTRAINT {_BINDING_CHECK}"),
+    ]
+    steps.clear()
+    module.downgrade()
+    assert steps == [("drop", _BINDING_CHECK), ("drop", "binding")]

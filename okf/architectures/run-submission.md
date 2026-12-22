@@ -5704,14 +5704,16 @@ A launch is also refused when:
 - a task's stored `task.toml` has no team, or one the hosted contract rejects (ADR-0080);
 - the choices make more than `RUN_GROUP_TARGET_LIMIT` (32) lineups, the bound `targets` already had;
 - two tasks resolve to different lineups or seats, because a group stores one roster per target;
-- the judge rides the platform gateway, since a team job has no agent route to share.
+- the judge rides the platform gateway, since a team job has no agent route to share;
+- a model seat fails its credential check, or the judge fails its own (409, "Seat and judge credentials" below).
 
 `profile_credentials` maps a seat or profile name to a saved key. The key follows that runtime to each seat it
 runs and stays outside the lineup digest. A launch that compares lineups (`axes`, `uniform` or `mixed`) treats
 names with the same runtime as one, so they must share a key; in any other launch each seat keeps its own. A
 `seats` choice may name its own `credential_id`, which is in the digest. A key must be the caller's and
 runnable; when Harbor knows the CLI and no gateway is used, its provider and kind must fit too. A gateway seat
-with no key spends the owner's keys unless its model is self-hosted, so only the owner may launch or retry it.
+with no key whose model is not self-hosted is refused to anyone but the owner as the owner's spend. The seat
+check below then refuses every model seat with no key, the owner's too.
 
 `run_group_targets.lineup_digest` and `run_group_team_target_seats` hold the group's lineups;
 `job_team_lineups`, `job_team_seats` and `job_seat_credentials` hold each job's. Rows hold credential IDs, never
@@ -5719,10 +5721,43 @@ secrets. A run group read returns each target's `lineup_digest` and `seat_summar
 credentials. A team group's comparison fingerprint adds each lineup's digest without its keys and compaction choices
 (ADR-0070), and each seat key's provider; other groups' fingerprints are unchanged.
 
-A retry that runs the agents again copies the source job's lineup and seats, and reads each seat's key from the
-target's seat row, which outlives a deleted key. A missing or dead key refuses the retry and names the seat. Run
+A retry that runs the agents again, automatic or asked for, copies the source job's lineup, seats, seat keys and
+bindings. It reads each seat's key from the target's seat row, which outlives a deleted key. A missing or dead
+key, or a seat that no longer resolves to its binding, refuses the retry and names the seat. Run
 again does not swap a dead seat key, and only the submitter may rerun a launch that names one. Round completion
 skips team jobs, and a campaign refuses a team launch.
+
+### Seat and judge credentials (2026-12-22, STA-1073)
+
+`POST /run-groups` and `POST /jobs` check each distinct seat of a team launch with `resolve_team_seat`
+([ADR-0082](../adrs/adr-0082-team-credentials.md)), after the ownership, model and owner's-keys checks. A seat
+that starts on a message is checked like the others. `_seat_binding` picks the one route the CLI has for the
+key's provider and kind, reads that key's own model list, and refuses with 409 and the seat's name when:
+
+- the seat has a model but no saved key. There is no host login to fall back to;
+- the CLI is not in `TEAM_CLI_CAPABILITIES`, or has no route for that provider and kind;
+- a picked release differs from the CLI's one reviewed release. A seat with no pick is checked at the reviewed
+  release, and a catalog seat stores it as `harness_version`. For a seat that keeps the task's own command, this
+  records the release the runner must find; nothing here reads the image;
+- the key's list is stale, failed or for another release, does not name the model exactly once, or names levels
+  for it and not the seat's;
+- the seat sets compaction, or any option but `reasoning_effort`.
+
+A script seat gets no key. The result is stored beside the key in `job_seat_credentials.binding`: provider, kind,
+route, protocol, harness, version, model and effort, never a secret or a vault reference. It is not in
+`job_team_seats.options`, which feeds the public evaluation digest and takes plain values only.
+
+A launch that names a judge or a judge key needs both, and `resolve_team_judge` checks them against that key's
+own list, after the ADR-0066 rule on whose task may see a raw key. A launch that names neither keeps the task's
+own grading. An agent retry checks the judge again.
+
+An agent retry resolves each seat again from its stored CLI, model, effort, release and key, and refuses unless
+the result equals the binding. So it never moves a seat to another model, route or way of paying, and a seat
+whose release is no longer the reviewed one needs a new launch. A regrade reads no seat key: `retry_grading_job`
+and the run group's grader retry carry only the judge's, so a dead seat key does not block one.
+
+A saved proxy records its family, Anthropic or OpenAI compatible, not whether it serves Responses. A `codex` seat
+on an OpenAI-compatible proxy passes here without that proof.
 
 ### One team job outside a run group (2026-12-22, STA-1076)
 
@@ -5740,18 +5775,18 @@ default, which can be `gke`. A launch is also refused when:
 
 Each seat's key and the judge's is refreshed to cover the task's declared run before the launch takes its submission lock. While
 the caller has an active ungrouped job on the task, the same launch returns that job. A launch with another
-lineup, seat, seat key or explicitly picked release is refused with `team lineup` in the message; the judge,
+lineup, seat, seat key, seat binding or explicitly picked release is refused with `team lineup` in the message; the judge,
 sandbox, estimate and other fields are compared as for a single agent. A harness release the launch did not pick
-is not compared, so a newer catalog release does not turn the replay into a 409. The spend ceiling and the
+is not compared, so a newly reviewed release does not turn the replay into a 409. The spend ceiling and the
 organization's balance are checked only for a new job. A single-agent launch that finds a team job active on the
 task is refused the same way: a team job's config names only `team-harness`, so `submit_task_job` reads its lineup
 too. A key that has died since refuses a replay, for a team as for a single agent, since keys are checked first.
 
-`POST /jobs/{job_id}/retry-agent` gives the failed job's replacement the same lineup, seats, seat keys, judge
-and config. A seat key that is revoked, expired or no longer the submitter's refuses the retry and names the
-seat. Deleting a saved key only revokes it, so `job_seat_credentials` still names it. A gateway seat with no key
-of its own and a model that is not self-hosted is on the owner's keys, so only someone who may spend those can
-retry the job.
+`POST /jobs/{job_id}/retry-agent` gives the failed job's replacement the same lineup, seats, seat keys, bindings,
+judge selectors and config, after the checks above. The caller may name another judge key, which gets the same check. A seat key that is revoked, expired or no longer the submitter's refuses the retry and names the
+seat. Deleting a saved key only revokes it, so `job_seat_credentials` still names it. A stored seat with a model
+and no key is refused too: as the owner's spend for a gateway seat whose model is not self-hosted, unless the
+caller may spend those keys, and otherwise for having no key.
 
 ## Multi-agent team submission (2026-12-08, STA-571)
 

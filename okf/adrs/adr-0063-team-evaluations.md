@@ -93,7 +93,9 @@ round as one job (STA-1076, 2026-12-22). Its tasks must share the same lineups a
 seats. A comparison ignores whose key a seat uses and whether it compacts.
 [Run submission](../architectures/run-submission.md#team-lineup-run-groups-2026-12-22-sta-1076)
 lists the refusals. `POST /jobs` takes one lineup of one stored task as a single job, and
-sends more lineups or rounds to a run group. Its retry copies the lineup, seats and seat keys.
+sends more lineups or rounds to a run group. Its agent retry copies the lineup and seats, and each model
+seat's key and binding (ADR-0082). It keeps the judge's selectors and checks the judge again, on
+the original key or another one the caller names.
 No lane accepts a team launch until STA-1072 and STA-1073 turn one on.
 The CLI previews one task's lineups. It groups identical runtimes on each axis
 before counting combinations. A command template counts only the model

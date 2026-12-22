@@ -153,7 +153,12 @@ from ge_api.services.runs import (
 )
 from ge_api.services.score_projection import project_before_locks
 from ge_api.services.task_storage import TaskStorageUnreachable
-from ge_api.services.team_submission import clone_team, require_seat_keys
+from ge_api.services.team_submission import (
+    clone_team,
+    require_seat_bindings,
+    require_seat_keys,
+    require_team_judge,
+)
 from ge_api.services.trial_policy import (
     GRADING_REPLACEMENT_ACTIVE,
     authoritative_trial,
@@ -2832,10 +2837,14 @@ _REPLACEMENT_SOURCE_LOADS = (
 )
 
 
-async def _team_seat_keys(
-    session: AsyncSession, slot: RunGroupAttemptSlot, user_id: str
-) -> dict[str, UUID]:
-    """The key each seat of this slot's lineup launched with, still runnable. The
+async def _require_team(
+    session: AsyncSession,
+    slot: RunGroupAttemptSlot,
+    source: JobSubmission,
+    judge_credential_id: UUID | None,
+    catalogs: ModelCatalogService | None,
+) -> None:
+    """Refuse a team's retry unless every seat and the judge still run as launched. The
     target row outlives a deleted key, so a missing one is refused, never dropped."""
     seats = await session.scalars(
         sa.select(RunGroupTeamTargetSeat)
@@ -2848,9 +2857,29 @@ async def _team_seat_keys(
     )
     keys = {seat.seat_name: seat.credential_id for seat in seats if seat.credential_id}
     await require_seat_keys(
-        session, keys, user_id=user_id, refusal=RunGroupCredentialRefused
+        session,
+        keys,
+        user_id=source.submitted_by or "",
+        refusal=RunGroupCredentialRefused,
     )
-    return keys
+    await require_seat_bindings(
+        session,
+        source.job_id,
+        keys,
+        catalogs=catalogs,
+        refusal=RunGroupCredentialRefused,
+    )
+    judge = (
+        await session.get(UserCredential, judge_credential_id)
+        if judge_credential_id is not None
+        else None
+    )
+    try:
+        await require_team_judge(
+            session, catalogs, {row.name: row.value for row in source.env}, judge
+        )
+    except JobSubmissionRefused as exc:
+        raise RunGroupCredentialRefused(str(exc)) from exc
 
 
 async def _agent_run_source(
@@ -3404,7 +3433,7 @@ async def _create_run_group_attempt_replacement(
         raise RunGroupRefused("current task access does not allow a new agent attempt")
     if regrade is not None and regrade_trial_id is None and not grader_regrade:
         raise RunGroupRefused("the run holds no agent output to grade again")
-    team_keys: dict[str, UUID] | None = None
+    copies_team = False
     if regrade is not None and regrade_trial_id is not None:
         replacement = await _trial_regrade_job(
             session,
@@ -3494,8 +3523,11 @@ async def _create_run_group_attempt_replacement(
                     judge_cred, source_judge_selector, admitted=admitted
                 ):
                     raise RunGroupCredentialRefused(refusal)
+        # Review finding (a regrade skips the team's judge check) shown invalid:
+        # STA-1073 leaves regrades as they were, on the judge key's health and access.
         if not grader_regrade and runs_team(source.harbor_job_config):
-            team_keys = await _team_seat_keys(session, slot, source.submitted_by or "")
+            await _require_team(session, slot, source, judge_cred_id, catalogs)
+            copies_team = True
         images, hold = await replacement_images(session, source)
         provenance = (
             await _checked_source_provenance(
@@ -3591,12 +3623,11 @@ async def _create_run_group_attempt_replacement(
     replacement.available_at = schedule.next_attempt_at
     session.add(replacement)
     await session.flush()
-    if team_keys is not None:
+    if copies_team:
         await clone_team(
             session,
             source.job_id,
             replacement.job_id,
-            team_keys,
             refusal=RunGroupRefused,
         )
     # A regrade on a newer version grades its published bytes; the execution keeps the

@@ -430,7 +430,6 @@ async def create_job(
                 ),
                 body,
                 cast(Task, subject),
-                frozen_versions,
                 ChildSandbox(
                     environment,
                     environment_kwargs,
