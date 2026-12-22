@@ -2117,8 +2117,7 @@ setups are unchanged.
 **Public history (STA-1292, 2026-12-22).** The REST check for the owner’s stored Model
 and Standard pages and the Standard summary accepts earlier versions under the
 [Analyze history rule](../architectures/analyze-board.md#reading-a-board). It still checks
-the trials, named runs and any extra runs. A stored page carries its calculation time
-and stays marked updating while a score change awaits the next build.
+the trials, named runs and any extra runs. Zero still requires task keys for its page grant.
 **Complete this round (2026-11-03).** A private leaderboard offers the public card's
 "Closest incomplete round" panel (`web/src/components/round-completion.tsx`), for the rounds
 of the view it shows. Standard puts it under `In progress · unranked`, on the current revision

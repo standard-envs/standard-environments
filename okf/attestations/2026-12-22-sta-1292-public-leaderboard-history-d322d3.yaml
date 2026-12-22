@@ -32,3 +32,17 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched campaigns for stored page, history, older version, round completion and _gap_page. The conversion passage at line 63 still uses a settled stored page or a live read. Did not read the entire passage, campaign code or full note."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-1292"
+  at: "2026-12-22T10:59:38.751574Z"
+  kind: reread
+  status: pass
+  method: "Checked the task_keys passage and Public history paragraph against page_keys._granted, stored_leaderboard.viewer_sees_every_task, analyze_stats._keep_page and round_completion._model_gap_page. Did not re-read unrelated sections."
+  details: "Identified the distinction between REST history and Zero task grants."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-1292"
+  at: "2026-12-22T10:59:38.751574Z"
+  kind: reread
+  status: pass
+  method: "Checked the task_keys passage and Public history paragraph against page_keys._granted, stored_leaderboard.viewer_sees_every_task, analyze_stats._keep_page and round_completion._model_gap_page. Did not re-read unrelated sections."
+  details: "Identified the distinction between REST history and Zero task grants."

@@ -1867,8 +1867,9 @@ dump.
 dataset group or model setup page does not store it, as nothing reads it there. Zero syncs
 the stored `page` whole, so that row's `task_ids` also hold every id in `task_keys`. When
 the owner cannot read a saved task version, a key names another version of its family. A
-viewer who cannot see that version is granted no page id and reads live, on the REST read
-and through Zero, whatever lane ran the trials. A row that gains an id this way gets a new
+viewer without the required task key receives no page through Zero. On every lane,
+REST checks coverage separately and may still serve a stored page for public history
+(STA-1292). A row that gains an id this way gets a new
 `page_id`. The gap never reads an attempt's `completion_seconds`, the one field the stored
 page fills and the completion read's live build leaves empty. Model-group round gap and
 completion (on a benchmark and on `Yours`/`Public` dataset audiences alike), plus Community

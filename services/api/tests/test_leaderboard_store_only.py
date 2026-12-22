@@ -204,7 +204,9 @@ def _covered_row() -> SimpleNamespace:
     return row
 
 
-@pytest.mark.parametrize("source", ["model", "standard", "summary", "dataset"])
+@pytest.mark.parametrize(
+    "source", ["model", "standard", "summary", "dataset", "rounds"]
+)
 async def test_stored_task_check_scopes_public_history_to_its_benchmark(
     monkeypatch, source
 ):
@@ -250,6 +252,10 @@ async def test_stored_task_check_scopes_public_history_to_its_benchmark(
             )
             is None
         )
+    elif source == "rounds":
+        assert not await stored_leaderboard.viewer_may_read_stored_page(
+            session, viewer, benchmark, stored_leaderboard.coverage_of(row)
+        )
     else:
         assert not await leaderboard_model_groups.reads_stored_setup(
             session, viewer, None if source == "dataset" else benchmark, row
@@ -258,7 +264,7 @@ async def test_stored_task_check_scopes_public_history_to_its_benchmark(
     statement = session.scalar.await_args.args[0].compile(dialect=postgresql.dialect())
     sql = str(statement)
     assert "tasks.task_id = ANY" in sql
-    if source == "dataset":
+    if source in {"dataset", "rounds"}:
         assert "held_version" not in sql
         return
     assert BENCHMARK in statement.params.values()
@@ -270,6 +276,27 @@ async def test_stored_task_check_scopes_public_history_to_its_benchmark(
     assert "held_version.digest = custom_benchmark_tasks.task_digest" in sql
     assert "custom_benchmarks.archived_at IS NULL" in history
     assert "custom_benchmarks.deletion_started_at IS NULL" in history
+
+
+async def test_model_setup_rechecks_task_coverage_on_withdrawal_and_recovery(
+    monkeypatch,
+):
+    """A prior answer cannot mask loss or restoration of access on the next read."""
+    viewer = Principal(user_id="reader", role=Role.CONTRIBUTOR)
+    benchmark = SimpleNamespace(benchmark_id=BENCHMARK)
+    row = _covered_row()
+    row.task_ids = [uuid4()]
+    session = SimpleNamespace(scalar=AsyncMock(side_effect=[False, True, False]))
+    for check in ("viewer_reads_all", "viewer_sees_no_extra_run"):
+        monkeypatch.setattr(stored_leaderboard, check, AsyncMock(return_value=True))
+    for readable in (True, False, True):
+        assert (
+            await leaderboard_model_groups.reads_stored_setup(
+                session, viewer, benchmark, row
+            )
+            is readable
+        )
+    assert session.scalar.await_count == 3
 
 
 def _group_row(
