@@ -24,7 +24,7 @@ test('compose.yaml resolves both blue and green services cleanly with distinct p
     assert.equal(svc.read_only, true, `${name} must keep read-only rootfs`);
     assert.equal(svc.env_file, '/etc/ge-zero/zero.env', `${name} must read operator env`);
     assert.deepEqual(svc.volumes, ['/var/lib/ge-zero:/data'], `${name} must mount /var/lib/ge-zero:/data`);
-    // Docker would probe a healthcheck for the container's whole life; readiness is one /keepalive read, else zero-cache's log line.
+    // Docker would probe a healthcheck for the container's whole life; readiness is a /keepalive read, else zero-cache's log line and a second read.
     assert.equal(svc.healthcheck, undefined, `${name} must carry no healthcheck`);
     const env = svc.environment as Record<string, unknown>;
     assert.equal(String(env.ZERO_PORT), expected.port);

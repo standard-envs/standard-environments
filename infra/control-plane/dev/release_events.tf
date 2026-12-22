@@ -48,8 +48,8 @@ resource "google_pubsub_subscription" "release_changes" {
   }
 }
 
-# The VM's containers share this identity and can take a wake. set-release.sh and set-zero-release.sh restart the
-# agent after each write, so a taken wake holds a release back only when their stop failed or waited out the lock.
+# The VM's containers share this identity and can take a wake. The set scripts restart the agent after each write, so a
+# release is held back only when a taken wake meets a stop that failed or waited out the lock, or the restart failed.
 resource "google_pubsub_subscription_iam_member" "vm_reads_release_changes" {
   for_each     = local.release_readers
   subscription = google_pubsub_subscription.release_changes[each.key].name
