@@ -5751,7 +5751,9 @@ For a `byok` binding, `add_team_rows` freezes a [gateway route](platform-gateway
 in the same transaction. This applies to single jobs and each run group slot. It requires enabled own-key
 routing, a gateway, a catalog and a matching saved key. The API checks the provider, key kind, harness
 release, protocol and canonical model against the reviewed route and prices the model on that key.
-A failed check names the seat. Admission writes no virtual key. Replaying the active job keeps its routes.
+A failed check names the seat. A launch or agent retry first takes each own-key seat's credential admission
+lock, which it holds to commit, so a [revoke](platform-gateway.md#hosted-team-seat-keys) either refuses the
+launch or finds its routes and cancels it. Admission writes no virtual key. Replaying the active job keeps its routes.
 An agent retry prices new routes under the replacement job ID. A regrade creates no seat routes.
 
 A launch that names a judge or a judge key needs both, and `resolve_team_judge` checks them against that key's

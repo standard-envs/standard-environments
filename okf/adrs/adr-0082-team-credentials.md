@@ -20,6 +20,7 @@ sources:
   - "services/api/src/ge_api/services/api_proxy.py"
   - "packages/ge-core/src/ge_core/run_plugins.py"
   - "services/api/src/ge_api/services/plugin_runs.py"
+  - "services/api/src/ge_api/services/gateway_cleanup_predicates.py"
   - "services/api/src/ge_api/services/team_submission.py"
   - "services/worker/src/ge_worker/plugin_runs.py"
   - "services/worker/src/ge_worker/service.py"
@@ -159,3 +160,11 @@ seats at the same rate.
 
 [Seat activation](../architectures/platform-gateway.md#hosted-team-seat-keys)
 is available for offline checks. The launch path does not yet call it.
+
+A seat key lives until its job settles. The job's judge and seat keys then end
+together, each revoked on its own. Revoking a login cancels the jobs whose
+seats use it.
+
+Report a team's gateway spend only when the gateway metered every seat that
+runs a model. With a sign-in or proxy seat in the team, that spend is unknown
+rather than a partial figure.

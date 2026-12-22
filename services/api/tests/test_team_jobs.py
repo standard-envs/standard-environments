@@ -793,6 +793,75 @@ async def test_a_retry_prices_new_seat_routes(
     assert all(r.input_cost_per_token is None for r in routes)
 
 
+@pytest.fixture
+def held(monkeypatch: pytest.MonkeyPatch) -> list[tuple[UUID, int]]:
+    """Each admission lock taken, with how many rows its session had written by then."""
+    locks: list[tuple[UUID, int]] = []
+
+    async def lock(session: Any, *, credential_id: UUID) -> None:
+        """Record one lock."""
+        locks.append((credential_id, len(session.rows)))
+
+    monkeypatch.setattr(team_submission, "lock_credential_admission_scope", lock)
+    return locks
+
+
+async def test_a_launch_and_its_retry_hold_a_seats_key_before_they_write(
+    monkeypatch: pytest.MonkeyPatch, pi_launch: Launch, held: list[tuple[UUID, int]]
+) -> None:
+    """Two seats on one key take one lock, ahead of any row a revoke would wait on;
+    the Claude sign-in has no route and takes none."""
+    source = await pi_launch.submit(_body())
+    assert held == [(WORKER_KEY, 0)]
+    pi_launch.services.model_gateway = None
+    session = _retried(monkeypatch, pi_launch, source)
+    held.clear()
+    await _retry(pi_launch, session, source)
+    assert held == [(WORKER_KEY, 0)]
+
+
+@pytest.mark.parametrize("attempt", ["launch", "retry"])
+async def test_a_key_revoked_while_its_seat_waits_is_refused(
+    monkeypatch: pytest.MonkeyPatch, pi_launch: Launch, attempt: str
+) -> None:
+    """A revoke that commits first leaves no job behind on the key it took."""
+    source = await pi_launch.submit(_body()) if attempt == "retry" else None
+    pi_launch.services.model_gateway = None
+    session: Any = (
+        _retried(monkeypatch, pi_launch, source) if source else pi_launch.session
+    )
+
+    async def revoked(key: Any, **_: Any) -> None:
+        """Read the row as the revoke left it."""
+        key.revoked_at = datetime.now(UTC)
+
+    session.refresh = AsyncMock(side_effect=revoked)
+    with pytest.raises(HTTPException, match="seat 'worker-.': .*unusable") as refusal:
+        if source is None:
+            await pi_launch.submit(_body())
+        else:
+            await _retry(pi_launch, session, source)
+    assert refusal.value.status_code == 409
+    assert session.rows == []
+
+
+async def test_seat_keys_are_held_in_id_order(held: list[tuple[UUID, int]]) -> None:
+    """Two launches naming the same keys by other seats cannot deadlock; a proxy, a
+    sign-in and a key with no binding freeze no route, so take no lock."""
+    session: Any = Recorder()
+    session.get = AsyncMock(side_effect=lambda _kind, key: SAVED[key])
+    await team_submission.hold_seat_keys(
+        session,
+        [
+            ("a", (SPARE_KEY, {"route": "byok"})),
+            ("b", (WORKER_KEY, {"route": "byok"})),
+            ("c", (LEAD_KEY, {"route": "proxy"})),
+            ("d", (JUDGE_KEY, None)),
+        ],
+    )
+    assert [key for key, _ in held] == [WORKER_KEY, SPARE_KEY]
+
+
 async def test_a_byok_binding_requires_enabled_routing(pi_launch: Launch) -> None:
     """Even an authored Pi command needs its gateway."""
     pi_launch.services.settings.cheaperinference_byok_enabled = False

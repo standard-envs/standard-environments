@@ -75,6 +75,7 @@ from ge_api.db.tables import (
     JobSandboxImage,
     JobSeatCredential,
     JobSubmission,
+    JobTeamSeat,
     PluginRunGatewayRoute,
     PreparationBuild,
     RunGroup,
@@ -137,7 +138,9 @@ from ge_api.services.gate import (
 from ge_api.services.gateway_cleanup import request_gateway_cleanup
 from ge_api.services.gateway_cleanup_predicates import (
     ended_plugin_route,
-    unended_judge_route,
+    job_owned_role,
+    open_job_role_route,
+    unended_job_role_route,
     unreleased_job_route,
 )
 from ge_api.services.gateway_cleanup_selection import (
@@ -384,6 +387,7 @@ from ge_core.ports.gateway_route import (
     GatewayRouteRequest,
     GatewayRuntime,
     GatewayUsage,
+    combined_usage,
 )
 from ge_core.ports.meter import enforce_ceiling
 from ge_core.ports.model_gateway import (
@@ -414,7 +418,12 @@ from ge_core.ports.storage import ObjectStorage
 from ge_core.retry_policy import (
     retryable_per_policy,
 )
-from ge_core.run_plugins import JUDGE_ROLE, role_route_id, seat_role
+from ge_core.run_plugins import (
+    JUDGE_ROLE,
+    SEAT_ROLE_PREFIX,
+    role_route_id,
+    seat_role,
+)
 from ge_core.runner_images import (
     RUNNER_PREPARATION_DEADLINE,
     RunnerImagePreparation,
@@ -1585,8 +1594,8 @@ class JobService:
         self, job_id: UUID, run_id: str
     ) -> dict[str, tuple[str, GatewayRuntime]]:
         """Return each BYOK seat's served model and runtime after committing its key."""
-        # Review (STA-1073): hosted lanes still refuse teams. Launch must wait for
-        # terminal seat cleanup and a runner that can deliver each key privately.
+        # Review (STA-1073): hosted lanes still refuse teams. Launch must wait for a
+        # runner that can deliver each key privately.
         async with self._sessionmaker() as session:
             job = await session.get(
                 JobSubmission, job_id, with_for_update={"key_share": True}
@@ -1810,24 +1819,36 @@ class JobService:
             del bindings[CredentialRole.JUDGE]
         return selectors
 
-    async def _end_judge_route(self, session: AsyncSession, job_id: UUID) -> None:
-        """Mark a finished job's judge route ended, so its key can be revoked."""
-        await session.execute(
-            sa.update(PluginRunGatewayRoute)
-            .where(
-                PluginRunGatewayRoute.run_id == job_id,
-                PluginRunGatewayRoute.role == JUDGE_ROLE,
-                PluginRunGatewayRoute.ended_at.is_(None),
-                PluginRunGatewayRoute.released_at.is_(None),
-            )
-            .values(ended_at=datetime.now(UTC))
+    async def _end_job_role_routes(self, session: AsyncSession, job_id: UUID) -> None:
+        """Mark a finished job's judge and seat routes ended, so their keys can be
+        revoked."""
+        await self._end_role_routes(
+            session,
+            sa.and_(PluginRunGatewayRoute.run_id == job_id, open_job_role_route()),
         )
 
-    async def _end_finished_jobs_judge_routes(self, session: AsyncSession) -> None:
-        """End the judge route of a finished job whose finish step never ran."""
+    async def _end_finished_jobs_role_routes(self, session: AsyncSession) -> None:
+        """End the judge and seat routes of a finished job whose finish step never
+        ran."""
+        await self._end_role_routes(session, unended_job_role_route(self.deployment))
+
+    @staticmethod
+    async def _end_role_routes(
+        session: AsyncSession, unended: sa.ColumnElement[bool]
+    ) -> None:
+        """Mark each *unended* route ended, locking the rows in run and role order."""
+        # Seat activation locks a job's rows by role, and an UPDATE takes them in any
+        # order, so two of these over one job's rows could otherwise deadlock.
+        locked = (
+            sa.select(PluginRunGatewayRoute.route_id)
+            .where(unended)
+            .order_by(PluginRunGatewayRoute.run_id, PluginRunGatewayRoute.role)
+            .with_for_update(of=PluginRunGatewayRoute)
+            .correlate(None)
+        )
         await session.execute(
             sa.update(PluginRunGatewayRoute)
-            .where(unended_judge_route(self.deployment))
+            .where(PluginRunGatewayRoute.route_id.in_(locked))
             .values(ended_at=datetime.now(UTC))
             .execution_options(synchronize_session=False)
         )
@@ -1835,9 +1856,13 @@ class JobService:
     async def _terminal_usage(
         self, session: AsyncSession, job: JobSubmission
     ) -> tuple[GatewayUsage | None, GatewayUsage | None]:
-        """Resolve both keys, then read their separate spend logs concurrently."""
+        """Resolve the agent's and judge's keys, then read their spend logs together."""
         row = job.gateway_route
-        agent_key = None if row is None else self._gateway_route(row)
+        agent_keys = (
+            await self._metered_seat_keys(session, job)
+            if row is None
+            else [self._gateway_route(row)]
+        )
         judge_key = None if row is None else self._judge_key_route(row)
         if judge_key is None and job.credential_for(CredentialRole.JUDGE) is not None:
             # Review finding shown invalid: only freeze_judge_route keys a route
@@ -1845,10 +1870,40 @@ class JobService:
             # Plugin routes key theirs by analysis id.
             own = await session.get(PluginRunGatewayRoute, (job.job_id, JUDGE_ROLE))
             judge_key = None if own is None else plugin_gateway_route(own)
-        agent_usage, judge_usage = await asyncio.gather(
-            self._key_usage(job, agent_key), self._key_usage(job, judge_key)
+        judge_usage, *read = await asyncio.gather(
+            *(self._key_usage(job, key) for key in (judge_key, *agent_keys))
         )
-        return agent_usage, judge_usage
+        agent_usage = [usage for usage in read if usage is not None]
+        if not agent_usage or len(agent_usage) < len(read):
+            return None, judge_usage
+        return combined_usage(agent_usage), judge_usage
+
+    async def _metered_seat_keys(
+        self, session: AsyncSession, job: JobSubmission
+    ) -> list[GatewayRoute]:
+        """A hosted team's seat keys, or none unless the gateway meters every model
+        seat: part of a team's calls would read as all of its cost."""
+        if not is_team_job_config(job.harbor_job_config):
+            return []
+        seats = await session.scalars(
+            sa.select(JobTeamSeat.seat_name).where(
+                JobTeamSeat.job_id == job.job_id, JobTeamSeat.is_scripted.is_(False)
+            )
+        )
+        routes = {
+            route.role: route
+            for route in await session.scalars(
+                sa.select(PluginRunGatewayRoute)
+                .where(
+                    PluginRunGatewayRoute.run_id == job.job_id,
+                    PluginRunGatewayRoute.role.startswith(SEAT_ROLE_PREFIX),
+                )
+                .order_by(PluginRunGatewayRoute.role)
+            )
+        }
+        if routes.keys() != {seat_role(name) for name in seats}:
+            return []
+        return [plugin_gateway_route(route) for route in routes.values()]
 
     async def _key_usage(
         self, job: JobSubmission, key: GatewayRoute | None
@@ -1872,9 +1927,14 @@ class JobService:
         self, session: AsyncSession, job: JobSubmission
     ) -> None:
         """Ask for the cleanup pass once this commits, when the job has a key route or a
-        judge route; a job with neither leaves nothing to clean."""
-        judge = await session.get(PluginRunGatewayRoute, (job.job_id, JUDGE_ROLE))
-        if job.gateway_route is not None or judge is not None:
+        judge or seat route; a job with none leaves nothing to clean."""
+        if job.gateway_route is not None or await session.scalar(
+            sa.select(
+                sa.exists().where(
+                    PluginRunGatewayRoute.run_id == job.job_id, job_owned_role()
+                )
+            )
+        ):
             request_gateway_cleanup(session)
 
     async def _release_queued_proxy(self, job: JobSubmission) -> bool:
@@ -4848,7 +4908,7 @@ class JobService:
             )
         await store.ack(session, job, status=status)
         await self._release_gateway_route(job)
-        await self._end_judge_route(session, job.job_id)
+        await self._end_job_role_routes(session, job.job_id)
         await self._discard_grading_retry_wrapper(job)
 
     async def _require_launch_owner(
@@ -8691,9 +8751,9 @@ class JobService:
             # Flush first: the sweep locks a job's route row before its judge's, so this
             # transaction takes them in that order too.
             await session.flush()
-            await self._end_judge_route(session, job_id)
+            await self._end_job_role_routes(session, job_id)
             # Before the copies below, so a long trace walk never holds a live key.
-            await self._revoke_judge_route(session, job_id)
+            await self._revoke_job_role_routes(session, job_id)
             await self._ask_for_job_routes(session, row)
             if row.placement_held_at is not None and await self._wake_next_held(
                 session, job_id
@@ -8717,10 +8777,11 @@ class JobService:
         await self.prepare_human_reviews(job_id=job_id)
 
     async def release_gateway(self, job_id: UUID, run_id: str) -> None:
-        """Revoke a finished job's key and its judge's; raise while either is live."""
+        """Revoke a finished job's key and its judge's and seats'; raise while any is
+        live."""
         # Review: not folded into `finish`, which tries the revoke as the job ends; this
         # step is what a refusal retries. With nothing live a try reads the job and its
-        # judge, runs a 0-row UPDATE, the ownership check, and asks cleanup if routed,
+        # roles, runs a 0-row UPDATE, the ownership check, and asks cleanup if routed,
         # calling no gateway.
         async with self._owned_session(job_id, run_id) as session:
             row = await session.get(JobSubmission, job_id, populate_existing=True)
@@ -8728,42 +8789,59 @@ class JobService:
                 return
             released = await self._release_gateway_route(row)
             await session.flush()  # the job's route row first, as in `finish`
-            await self._end_judge_route(session, job_id)
-            judge_released = await self._revoke_judge_route(session, job_id)
+            await self._end_job_role_routes(session, job_id)
+            live_roles = await self._revoke_job_role_routes(session, job_id)
             await self._ask_for_job_routes(session, row)
             await session.commit()
-        if not judge_released:
-            escalate_stuck_release(f"judge of job {job_id}", [JUDGE_ROLE])
+        if live_roles:
+            escalate_stuck_release(f"roles of job {job_id}", live_roles)
         # Review: with no manager `_release_gateway_route` returns False on its one path
-        # that counts no refusal, so this step names the key. A live judge key logs its
+        # that counts no refusal, so this step names the key. A live role key logs its
         # own line, as with a manager, where the job key's ERROR comes from the counter
         # instead.
         if not released and self._services.gateway_route_lifecycle is None:
             escalate_stuck_release(f"job {job_id}", ["job key"])
-        if not (released and judge_released):
+        if not released or live_roles:
             raise RuntimeError(f"gateway key for job {job_id} still not revoked")
 
-    async def _revoke_judge_route(self, session: AsyncSession, job_id: UUID) -> bool:
-        """Revoke an ended judge route's key now; False while the gateway holds it."""
-        route = await session.get(
-            PluginRunGatewayRoute, (job_id, JUDGE_ROLE), populate_existing=True
+    async def _revoke_job_role_routes(
+        self, session: AsyncSession, job_id: UUID
+    ) -> list[str]:
+        """Revoke an ended job's judge and seat keys now, each on its own; the roles
+        whose key the gateway still holds."""
+        routes = list(
+            await session.scalars(
+                sa.select(PluginRunGatewayRoute)
+                .where(
+                    PluginRunGatewayRoute.run_id == job_id,
+                    job_owned_role(),
+                    PluginRunGatewayRoute.released_at.is_(None),
+                )
+                .order_by(PluginRunGatewayRoute.role)
+                .execution_options(populate_existing=True)
+            )
         )
-        if route is None or route.released_at is not None:
-            return True
         lifecycle = self._services.gateway_route_lifecycle
         if lifecycle is None:
-            if route.minted_at is None:
-                return True  # no key was minted, so none is left to revoke
-            logger.warning(
-                "gateway route manager is unavailable for judge of %s", job_id
-            )
-            return False
-        return await self._revoke_plugin_route(lifecycle, route)
+            # A role with no minted key has none left to revoke.
+            live = [route.role for route in routes if route.minted_at is not None]
+            if live:
+                logger.warning(
+                    "gateway route manager is unavailable for %s of %s",
+                    ", ".join(live),
+                    job_id,
+                )
+            return live
+        revoked = await asyncio.gather(
+            *(self._revoke_plugin_route(lifecycle, route) for route in routes)
+        )
+        return [route.role for route, ok in zip(routes, revoked, strict=True) if not ok]
 
     async def _revoke_plugin_route(
         self, lifecycle: GatewayRouteLifecycle, route: PluginRunGatewayRoute
     ) -> bool:
-        """Revoke one ended plugin, conversation or judge key; False when refused."""
+        """Revoke one ended plugin, conversation, judge or seat key; False when
+        refused."""
         try:
             await lifecycle.release(plugin_gateway_route(route))
         except Exception as exc:  # noqa: BLE001 -- the caller asks again
@@ -8899,14 +8977,15 @@ class JobService:
                 if not count and len(refused) == skipped:
                     return
 
-        async def end_judges(session: AsyncSession) -> int:
-            """Mark the judge keys of finished jobs ended, once, before their pages."""
-            await self._end_finished_jobs_judge_routes(session)
+        async def end_roles(session: AsyncSession) -> int:
+            """Mark finished jobs' judge and seat keys ended, once, before their
+            pages."""
+            await self._end_finished_jobs_role_routes(session)
             return 0
 
         # Keys before entries: an entry a live key still names must outlive that key.
         if request is None or request.include_new:
-            await pages(end_judges)
+            await pages(end_roles)
         await pages(
             functools.partial(
                 self._release_job_routes,
