@@ -112,6 +112,7 @@ interface Axis {
   type?: string; inverse?: boolean; position?: string; name?: string; data?: string[];
   axisLabel?: Option & { formatter?: (name: string) => string; rich?: Option }; tooltip?: Option & { formatter?: unknown };
 }
+/** A series as `narrowed` reads it: its type, its data and the label that prints a row's figures. */
 interface Series { type?: string; name?: string; yAxisIndex?: number; data?: unknown[];
   label?: { show?: boolean; position?: string; color?: string; fontFamily?: string; fontSize?: number; formatter?: (p: Option) => string } }
 /** An option's one-or-many field as a list. */

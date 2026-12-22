@@ -3004,8 +3004,8 @@ configuration's `effort_label` (the API's `effective_reasoning_effort`, null on 
 `effort` stays the request the rows match on. When a default that ran at medium and a requested
 medium would share a name, the next part is "not requested" or "requested". A board stored before
 `effort_label` reads "default effort" until the effort backfill rebuilds it. A
-chart cuts a name at 180 px (a narrow row chart at its own width less 24 px, below) and shows it whole on hover, the grader dumbbell's axis
-included, and "By task" task names lie flat, cut at 88 px. Where two orgs share a task name,
+chart cuts a name at 180 px (a narrow row chart at its own width less 24 px, below)
+and shows it whole on hover, the grader dumbbell's axis included, and "By task" task names lie flat, cut at 88 px. Where two orgs share a task name,
 the axis prints org/name less the start every such org shares, so Writing Output Bench's
 `writing-article/wordcraft` reads `article/wordcraft` instead of every task cutting to
 `writing-ar…`; tooltips and sentences print the full name. A model board's text says

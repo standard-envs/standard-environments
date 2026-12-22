@@ -26,8 +26,11 @@ const TASKS = stored.tasks.slice(0, 3).map((t) => t.task);
     *without* drops one group's metric, as a run group that never recorded it has none. */
 function view(lineup = 16, without?: { config: number; key: string }): View {
   const reward = stored.configs.find((c) => c.key === "reward")!;
+  /** *fn* of every group, by its place and key. */
   const each = <X,>(fn: (i: number, id: string) => X) => MODELS.map((_, i) => fn(i, `g${i}`));
+  /** *fn* of every group, keyed by group. */
   const byId = <X,>(fn: (i: number) => X) => Object.fromEntries(each((i, id) => [id, fn(i)]));
+  /** A stored config row of *key* for every group, holding *value*. */
   const rows = (key: string, value: (i: number) => number) => each((i, id) => ({ ...reward, key, config: id, n: 3, mean: value(i), median: value(i), value: value(i) }));
   const configs = [
     ...rows("reward", (i) => 0.7 - i / 100), ...rows("setup_seconds", () => 40), ...rows("agent_setup_seconds", () => 20),
