@@ -39,8 +39,6 @@ from ge_api.db.tables import (
     JobSandboxGpu,
     JobSandboxImage,
     JobSubmission,
-    JobTeamLineup,
-    JobTeamSeat,
     RunGroup,
     RunGroupAttemptCurrentExecution,
     RunGroupAttemptExecution,
@@ -155,6 +153,7 @@ from ge_api.services.runs import (
 )
 from ge_api.services.score_projection import project_before_locks
 from ge_api.services.task_storage import TaskStorageUnreachable
+from ge_api.services.team_submission import clone_team, require_seat_keys
 from ge_api.services.trial_policy import (
     GRADING_REPLACEMENT_ACTIVE,
     authoritative_trial,
@@ -2847,58 +2846,11 @@ async def _team_seat_keys(
         )
         .order_by(RunGroupTeamTargetSeat.seat_name)
     )
-    keys: dict[str, UUID] = {}
-    for seat in seats:
-        assert seat.credential_id is not None
-        try:
-            await reresolve_for_retry(
-                session,
-                user_id=user_id,
-                bindings=[(CredentialRole.AGENT, seat.credential_id)],
-            )
-        except (CredentialNotFound, CredentialForbidden) as exc:
-            raise RunGroupCredentialRefused(
-                f"seat {seat.seat_name!r}: the original credential is unavailable to "
-                "the run owner; explicitly select an owned credential for a new run"
-            ) from exc
-        except CredentialUnusable as exc:
-            raise RunGroupCredentialRefused(f"seat {seat.seat_name!r}: {exc}") from exc
-        keys[seat.seat_name] = seat.credential_id
+    keys = {seat.seat_name: seat.credential_id for seat in seats if seat.credential_id}
+    await require_seat_keys(
+        session, keys, user_id=user_id, refusal=RunGroupCredentialRefused
+    )
     return keys
-
-
-async def _clone_team(
-    session: AsyncSession, source_id: UUID, job_id: UUID, keys: Mapping[str, UUID]
-) -> None:
-    """Give a replacement its source's exact lineup and seats, with the slot's keys."""
-    from ge_api.services.team_submission import JOB_SEAT, add_team_rows
-
-    lineup = await session.get(JobTeamLineup, source_id)
-    if lineup is None:
-        raise RunGroupRefused("retry source has no frozen team lineup")
-    seats = await session.scalars(
-        sa.select(JobTeamSeat).where(JobTeamSeat.job_id == source_id)
-    )
-    await add_team_rows(
-        session,
-        [
-            JobTeamLineup(
-                job_id=job_id,
-                lineup_digest=lineup.lineup_digest,
-                source_task_digest=lineup.source_task_digest,
-                effective_team=deepcopy(lineup.effective_team),
-                n_seats=lineup.n_seats,
-            )
-        ],
-        [
-            JobTeamSeat(
-                job_id=job_id,
-                **{name: deepcopy(getattr(seat, name)) for name in JOB_SEAT},
-            )
-            for seat in seats
-        ],
-        {(job_id, name): key for name, key in keys.items()},
-    )
 
 
 async def _agent_run_source(
@@ -3640,7 +3592,13 @@ async def _create_run_group_attempt_replacement(
     session.add(replacement)
     await session.flush()
     if team_keys is not None:
-        await _clone_team(session, source.job_id, replacement.job_id, team_keys)
+        await clone_team(
+            session,
+            source.job_id,
+            replacement.job_id,
+            team_keys,
+            refusal=RunGroupRefused,
+        )
     # A regrade on a newer version grades its published bytes; the execution keeps the
     # slot's task id, and scoring credits the slot through the trial's lineage.
     same_version = replacement.task_id == source.task_id

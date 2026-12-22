@@ -1,13 +1,16 @@
-"""Turn a run group's team lineups into frozen targets and one job per slot."""
+"""Turn team lineups into frozen targets and their jobs: one per run-group slot, or
+a single job of one task, and copy a job's lineup onto its retry."""
 
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from typing import Any
 from uuid import UUID, uuid4
 
+import sqlalchemy as sa
 from pydantic import ValidationError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -19,13 +22,21 @@ from ge_api.db.tables import (
     JobTeamSeat,
     Task,
 )
-from ge_api.schemas import RUN_GROUP_TARGET_LIMIT, RunGroupLaunchRequest
+from ge_api.schemas import (
+    RUN_GROUP_TARGET_LIMIT,
+    JobSubmitRequest,
+    RunGroupLaunchRequest,
+)
 from ge_api.services.continuation import plan_continuation
 from ge_api.services.credentials import (
     CREDENTIAL_RUN_SECONDS_CONFIG_KEY,
+    CredentialForbidden,
+    CredentialNotFound,
+    CredentialPreflight,
     CredentialUnusable,
     assert_usable_for_run,
     credential_requirements_for_agents,
+    reresolve_for_retry,
 )
 from ge_api.services.endpoints import owned_alias_facts
 from ge_api.services.job_env import build_job_env
@@ -34,11 +45,14 @@ from ge_api.services.jobs import (
     JobSubmissionRefused,
     ModelAdmission,
     _declared_run_seconds,
+    _incompatible_active_fields,
     _judge_rides_platform_gateway,
     _litellm_byok_intent,
+    _lock_submission_scope,
     _platform_gateway_intent,
     _refuse_a_gateway_tier_without_effort,
     _refuse_a_tiered_model_without_effort,
+    active_task_job,
     estimate_task_job_usd,
     gateway_option_models,
     launch_judge_env,
@@ -49,6 +63,7 @@ from ge_api.services.jobs import (
     submission_hold,
     task_job_config,
 )
+from ge_api.services.launch_admission import admit_launch
 from ge_api.services.model_catalogs import credential_ref
 from ge_api.services.owner_key_spend import (
     OWNER_KEYS_SPEND_REFUSAL,
@@ -77,6 +92,7 @@ from ge_core.harbor.harness_registry import HarnessRegistryView
 from ge_core.harbor.team_contract import authored_workflow
 from ge_core.models.credential import CredentialRole
 from ge_core.ports.identity import Principal
+from ge_core.ports.meter import enforce_ceiling
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.storage import ObjectStorage
 from ge_core.task_judge import names_no_judge_selector
@@ -167,7 +183,9 @@ def _cohort_digests(plan: LineupPlan) -> list[str]:
 
 
 def plan_lineups(
-    raw: bytes, run: RunGroupLaunchRequest, harness_versions: Mapping[str, str]
+    raw: bytes,
+    run: RunGroupLaunchRequest | JobSubmitRequest,
+    harness_versions: Mapping[str, str],
 ) -> tuple[tuple[TeamTarget, ...], list[dict[str, Any]]]:
     """The distinct lineups *run* selects from one task.toml, in the planner's order,
     and the full roster of each."""
@@ -177,6 +195,11 @@ def plan_lineups(
     plan = LineupPlan(
         authored_workflow(team), Experiment(**run.team_lineup.model_dump())
     )
+    if isinstance(run, JobSubmitRequest) and plan.count > 1:
+        raise ValueError(
+            f"a job runs one lineup, not {plan.count}; launch them through "
+            "POST /run-groups"
+        )
     if plan.count > RUN_GROUP_TARGET_LIMIT:
         raise ValueError(
             f"{plan.count} lineups are more than the {RUN_GROUP_TARGET_LIMIT} "
@@ -216,6 +239,36 @@ def plan_lineups(
     return tuple(targets), teams
 
 
+async def _read_lineups(
+    storage: ObjectStorage,
+    name: str,
+    archive_digest: str | None,
+    run: RunGroupLaunchRequest | JobSubmitRequest,
+    harness_versions: Mapping[str, str],
+) -> tuple[tuple[TeamTarget, ...], list[dict[str, Any]]]:
+    """The lineups *run* selects from the stored task *name*, refused by that name."""
+    try:
+        with task_storage_reachable(storage):
+            files = await read_bundle_files(
+                storage, archive_digest or "", ("task.toml",)
+            )
+        return await asyncio.to_thread(
+            plan_lineups, files["task.toml"], run, harness_versions
+        )
+    # Review finding shown invalid: a malformed member is a ValidationError below,
+    # so a KeyError here is only a bundle with no task.toml.
+    except (FileNotFoundError, LegacyTarballBundle, KeyError) as exc:
+        raise RunGroupRefused(f"task {name} has no readable task.toml") from exc
+    except ValidationError as exc:
+        # Locations only: a member's prompt and command are private to the task.
+        fields = {".".join(map(str, error["loc"])) for error in exc.errors()}
+        raise RunGroupRefused(
+            f"task {name}: a hosted team cannot use {', '.join(sorted(fields))}"
+        ) from exc
+    except ValueError as exc:
+        raise RunGroupRefused(f"task {name}: {exc}") from exc
+
+
 async def plan_group(
     storage: ObjectStorage,
     prepared: PreparedRunGroup,
@@ -228,26 +281,9 @@ async def plan_group(
     teams = {}
     for selected in prepared.tasks:
         name = f"{selected.task.org}/{selected.task.name}"
-        try:
-            with task_storage_reachable(storage):
-                files = await read_bundle_files(
-                    storage, selected.ran.archive_digest or "", ("task.toml",)
-                )
-            targets, teams[selected.task.task_id] = await asyncio.to_thread(
-                plan_lineups, files["task.toml"], run, harness_versions
-            )
-        # Review finding shown invalid: a malformed member is a ValidationError below,
-        # so a KeyError here is only a bundle with no task.toml.
-        except (FileNotFoundError, LegacyTarballBundle, KeyError) as exc:
-            raise RunGroupRefused(f"task {name} has no readable task.toml") from exc
-        except ValidationError as exc:
-            # Locations only: a member's prompt and command are private to the task.
-            fields = {".".join(map(str, error["loc"])) for error in exc.errors()}
-            raise RunGroupRefused(
-                f"task {name}: a hosted team cannot use {', '.join(sorted(fields))}"
-            ) from exc
-        except ValueError as exc:
-            raise RunGroupRefused(f"task {name}: {exc}") from exc
+        targets, teams[selected.task.task_id] = await _read_lineups(
+            storage, name, selected.ran.archive_digest, run, harness_versions
+        )
         if shared is not None and targets != shared:
             raise RunGroupRefused(
                 f"task {name} has a different team from the first task; launch "
@@ -397,7 +433,9 @@ class TeamLaunch:
         return kwargs
 
     async def admit(
-        self, launch: RunGroupLaunchRequest, targets: Sequence[TeamTarget]
+        self,
+        launch: RunGroupLaunchRequest | JobSubmitRequest,
+        targets: Sequence[TeamTarget],
     ) -> tuple[TeamTarget, ...]:
         """*targets* once each distinct seat passed, with its options as admitted."""
         choices = launch.team_lineup.seats if launch.team_lineup else {}
@@ -456,6 +494,51 @@ async def add_team_rows(
     await session.flush()
 
 
+async def _write_team_jobs(
+    session: AsyncSession,
+    slots: Sequence[
+        tuple[JobSubmission, Task | DraftRunSubject, TeamTarget, dict[str, Any]]
+    ],
+) -> None:
+    """Write each job with the lineup, seats and seat keys it runs."""
+    session.add_all([job for job, *_ in slots])
+    await session.flush()
+    await add_team_rows(
+        session,
+        [
+            JobTeamLineup(
+                job_id=job.job_id,
+                lineup_digest=target.lineup_digest,
+                source_task_digest=ran.digest,
+                effective_team=team,
+                n_seats=len(target.seats),
+            )
+            for job, ran, target, team in slots
+        ],
+        [
+            JobTeamSeat(
+                job_id=job.job_id, **{name: getattr(seat, name) for name in JOB_SEAT}
+            )
+            for job, _, target, _ in slots
+            for seat in target.seats
+        ],
+        {
+            (job.job_id, name): key
+            for job, _, target, _ in slots
+            for name, key in _seat_keys(target).items()
+        },
+    )
+
+
+def _seat_keys(target: TeamTarget) -> dict[str, UUID]:
+    """Seat name -> the saved key it runs on, for the seats that name one."""
+    return {
+        seat.seat_name: seat.credential_id
+        for seat in target.seats
+        if seat.credential_id is not None
+    }
+
+
 async def add_team_jobs(
     session: AsyncSession,
     prepared: PreparedRunGroup,
@@ -466,60 +549,32 @@ async def add_team_jobs(
 ) -> list[JobSubmission]:
     """One job per task, target and sample, in the order `finalize_run_group` reads."""
     slots = [
-        (build(selected, target), selected, target, team)
+        (build(selected, target), selected.ran, target, team)
         for selected in prepared.tasks
         for target, team in zip(
             plan.targets, plan.teams[selected.task.task_id], strict=True
         )
         for _ in range(n_attempts)
     ]
-    jobs = [job for job, *_ in slots]
-    session.add_all(jobs)
-    await session.flush()
-    await add_team_rows(
-        session,
-        [
-            JobTeamLineup(
-                job_id=job.job_id,
-                lineup_digest=target.lineup_digest,
-                source_task_digest=selected.ran.digest,
-                effective_team=team,
-                n_seats=len(target.seats),
-            )
-            for job, selected, target, team in slots
-        ],
-        [
-            JobTeamSeat(
-                job_id=job.job_id, **{name: getattr(seat, name) for name in JOB_SEAT}
-            )
-            for job, _, target, _ in slots
-            for seat in target.seats
-        ],
-        {
-            (job.job_id, seat.seat_name): seat.credential_id
-            for job, _, target, _ in slots
-            for seat in target.seats
-            if seat.credential_id is not None
-        },
-    )
-    return jobs
+    await _write_team_jobs(session, slots)
+    return [job for job, *_ in slots]
 
 
-async def submit_team_jobs(
+@dataclass(frozen=True, slots=True)
+class TeamJudge:
+    """One launch's judge: its environment and the saved key it runs on."""
+
+    env: dict[str, str] | None
+    keys: Mapping[CredentialRole, Any]
+
+
+async def _team_judge(
     context: TeamLaunch,
-    launch: RunGroupLaunchRequest,
-    prepared: PreparedRunGroup,
-    harness_versions: Mapping[str, str],
-    sandboxes: Sequence[ChildSandbox],
-    continuations: Mapping[str | None, TaskContinuation],
-    organization_id: UUID | None,
-) -> tuple[list[JobSubmission], tuple[TeamTarget, ...]]:
-    """Check one launch's lineups, keys and judge, then write a job per slot."""
-    user_id, settings = context.principal.user_id, context.settings
-    plan = await plan_group(
-        context.services.storage, prepared, launch, harness_versions
-    )
-    plan = replace(plan, targets=await context.admit(launch, plan.targets))
+    launch: RunGroupLaunchRequest | JobSubmitRequest,
+    tasks: Sequence[Task | DraftRunSubject],
+) -> TeamJudge:
+    """The judge every one of *tasks* may run with, refused on the platform gateway."""
+    user_id = context.principal.user_id
     env = launch_judge_env(
         launch.env.as_mapping(),
         judge_credential_id=launch.judge_credential_id,
@@ -537,54 +592,287 @@ async def submit_team_jobs(
         judge_credential_id=launch.judge_credential_id,
         task_default_judge=names_no_judge_selector(env),
     )
-    for selected in prepared.tasks:
-        require_judge_key(selected.ran, user_id, judge, keys.get(CredentialRole.JUDGE))
+    for task in tasks:
+        require_judge_key(task, user_id, judge, keys.get(CredentialRole.JUDGE))
+    return TeamJudge(env, keys)
+
+
+def _team_job(
+    context: TeamLaunch,
+    task: Task | DraftRunSubject,
+    target: TeamTarget,
+    sandbox: ChildSandbox,
+    continuation: TaskContinuation | None,
+    judge: TeamJudge,
+    organization_id: UUID | None = None,
+) -> JobSubmission:
+    """One lineup's pending job, priced at one trial per model-backed seat."""
+    settings = context.settings
+    environment, kwargs = sandbox.environment, sandbox.environment_kwargs
+    config = team_job_config(task, continuation)
+    if (source := source_build_environment(environment, kwargs)) is not None:
+        config["environment"] = source
+    return JobSubmission(
+        job_id=uuid4(),
+        kind=HARBOR_RUN_KIND,
+        submitted_by=context.principal.user_id,
+        organization_id=organization_id,
+        task_id=task.task_id,
+        status=RunStatus.PENDING,
+        environment=environment,
+        **sandbox_columns(kwargs),
+        harbor_job_config=config,
+        estimated_usd=estimate_task_job_usd(
+            agents=[seat.cli for seat in target.seats if not seat.is_scripted],
+            models=None,
+            n_attempts=1,
+            tokens_per_trial=settings.job_estimated_tokens_per_trial,
+            usd_per_million_tokens=settings.job_blended_usd_per_million_tokens,
+        ),
+        judge_estimated_usd=0.0,
+        max_attempts=3,
+        env=build_job_env(judge.env),
+        credentials=[
+            JobCredential(role=role, credential_id=key.credential_id)
+            for role, key in judge.keys.items()
+        ],
+        **submission_hold(
+            environment,
+            image_publish_workflow_id=sandbox.image_publish_workflow_id,
+            preflight_pending=sandbox.preflight_pending,
+        ),
+    )
+
+
+async def submit_team_jobs(
+    context: TeamLaunch,
+    launch: RunGroupLaunchRequest,
+    prepared: PreparedRunGroup,
+    harness_versions: Mapping[str, str],
+    sandboxes: Sequence[ChildSandbox],
+    continuations: Mapping[str | None, TaskContinuation],
+    organization_id: UUID | None,
+) -> tuple[list[JobSubmission], tuple[TeamTarget, ...]]:
+    """Check one launch's lineups, keys and judge, then write a job per slot."""
+    plan = await plan_group(
+        context.services.storage, prepared, launch, harness_versions
+    )
+    plan = replace(plan, targets=await context.admit(launch, plan.targets))
+    judge = await _team_judge(context, launch, [s.ran for s in prepared.tasks])
     sandbox_by_task = {
         selected.task.task_id: sandbox
         for selected, sandbox in zip(prepared.tasks, sandboxes, strict=True)
     }
-
-    def build(selected: SelectedTask, target: TeamTarget) -> JobSubmission:
-        """One slot's pending job, priced at one trial per model-backed seat."""
-        sandbox = sandbox_by_task[selected.task.task_id]
-        environment, kwargs = sandbox.environment, sandbox.environment_kwargs
-        config = team_job_config(
-            selected.ran, continuations[selected.ran.archive_digest]
-        )
-        if (source := source_build_environment(environment, kwargs)) is not None:
-            config["environment"] = source
-        return JobSubmission(
-            job_id=uuid4(),
-            kind=HARBOR_RUN_KIND,
-            submitted_by=user_id,
-            organization_id=organization_id,
-            task_id=selected.ran.task_id,
-            status=RunStatus.PENDING,
-            environment=environment,
-            **sandbox_columns(kwargs),
-            harbor_job_config=config,
-            estimated_usd=estimate_task_job_usd(
-                agents=[seat.cli for seat in target.seats if not seat.is_scripted],
-                models=None,
-                n_attempts=1,
-                tokens_per_trial=settings.job_estimated_tokens_per_trial,
-                usd_per_million_tokens=settings.job_blended_usd_per_million_tokens,
-            ),
-            judge_estimated_usd=0.0,
-            max_attempts=3,
-            env=build_job_env(env),
-            credentials=[
-                JobCredential(role=role, credential_id=key.credential_id)
-                for role, key in keys.items()
-            ],
-            **submission_hold(
-                environment,
-                image_publish_workflow_id=sandbox.image_publish_workflow_id,
-                preflight_pending=sandbox.preflight_pending,
-            ),
-        )
-
     jobs = await add_team_jobs(
-        context.session, prepared, plan, n_attempts=launch.n_attempts, build=build
+        context.session,
+        prepared,
+        plan,
+        n_attempts=launch.n_attempts,
+        build=lambda selected, target: _team_job(
+            context,
+            selected.ran,
+            target,
+            sandbox_by_task[selected.task.task_id],
+            continuations[selected.ran.archive_digest],
+            judge,
+            organization_id,
+        ),
     )
     return jobs, plan.targets
+
+
+def _lineup_identity(
+    digest: str,
+    seats: Iterable[TeamTargetSeat | JobTeamSeat],
+    keys: Mapping[str, UUID],
+    picked: Mapping[str, str],
+) -> tuple[Any, ...]:
+    """What makes two launches one lineup. A release counts only where this launch
+    *picked* one: an unpicked default stays the one the active job froze."""
+    rows = {
+        seat.seat_name: {
+            name: getattr(seat, name)
+            for name in JOB_SEAT
+            if name != "harness_version" or seat.cli in picked
+        }
+        for seat in seats
+    }
+    return digest, rows, dict(keys)
+
+
+async def _active_lineup(
+    session: AsyncSession, job_id: UUID, picked: Mapping[str, str]
+) -> tuple[Any, ...] | None:
+    """The lineup a stored job runs, or none for a single-agent job."""
+    if (lineup := await session.get(JobTeamLineup, job_id)) is None:
+        return None
+    return _lineup_identity(
+        lineup.lineup_digest,
+        await _job_seats(session, job_id),
+        await _job_seat_keys(session, job_id),
+        picked,
+    )
+
+
+async def submit_team_job(
+    context: TeamLaunch,
+    launch: JobSubmitRequest,
+    task: Task,
+    harness_versions: Mapping[str, str],
+    sandbox: ChildSandbox,
+    continuation: TaskContinuation | None,
+    credential_preflight: CredentialPreflight,
+) -> JobSubmission:
+    """Check one task's single lineup, its keys and its judge, then write its job, or
+    answer with the active one when it runs the same launch."""
+    session, user_id = context.session, context.principal.user_id
+    targets, [team] = await _read_lineups(
+        context.services.storage,
+        f"{task.org}/{task.name}",
+        task.archive_digest,
+        launch,
+        harness_versions,
+    )
+    [target] = await context.admit(launch, targets)
+    judge = await _team_judge(context, launch, [task])
+    job = _team_job(context, task, target, sandbox, continuation, judge)
+    keys = _seat_keys(target)
+    bindings = {role: key.credential_id for role, key in judge.keys.items()}
+    await credential_preflight(
+        [*keys.values(), *bindings.values()],
+        run_seconds=_declared_run_seconds(continuation),
+    )
+    # Review finding (look for the active job before checking its keys) shown invalid:
+    # `submit_task_job` keeps this order too, so a dead key refuses both replays alike.
+    # Then the lock, the replay, and only for a new job the ceiling and the balance.
+    await _lock_submission_scope(session, submitted_by=user_id, task_id=task.task_id)
+    active = await active_task_job(session, submitted_by=user_id, task_id=task.task_id)
+    if active is not None:
+        picked = launch.harness_versions
+        incompatible = _incompatible_active_fields(
+            active,
+            config=job.harbor_job_config,
+            environment=sandbox.environment,
+            estimated_usd=job.estimated_usd or 0.0,
+            max_attempts=job.max_attempts,
+            litellm_key=None,
+            bindings=bindings,
+            env_rows=job.env,
+            model_route=None,
+            environment_kwargs=sandbox.environment_kwargs,
+            active_team_lineup=await _active_lineup(session, active.job_id, picked),
+            team_lineup=_lineup_identity(
+                target.lineup_digest, target.seats, keys, picked
+            ),
+        )
+        if incompatible:
+            raise JobSubmissionRefused(
+                "active job has incompatible intent: " + ", ".join(incompatible)
+            )
+        return active
+    await enforce_ceiling(
+        context.services.meter,
+        user_id=user_id,
+        estimated_usd=job.estimated_usd or 0.0,
+    )
+    job.organization_id = await admit_launch(session, user_id=user_id)
+    await _write_team_jobs(session, [(job, task, target, team)])
+    return job
+
+
+async def _job_seats(session: AsyncSession, job_id: UUID) -> list[JobTeamSeat]:
+    """The seats a stored job runs."""
+    return list(
+        await session.scalars(
+            sa.select(JobTeamSeat).where(JobTeamSeat.job_id == job_id)
+        )
+    )
+
+
+async def _job_seat_keys(session: AsyncSession, job_id: UUID) -> dict[str, UUID]:
+    """Seat name -> the saved key a stored job runs it on, in seat order."""
+    rows = await session.scalars(
+        sa.select(JobSeatCredential)
+        .where(JobSeatCredential.job_id == job_id)
+        .order_by(JobSeatCredential.seat_name)
+    )
+    return {row.seat_name: row.credential_id for row in rows}
+
+
+async def require_seat_keys(
+    session: AsyncSession,
+    keys: Mapping[str, UUID],
+    *,
+    user_id: str,
+    refusal: type[Exception],
+) -> None:
+    """Refuse a retry, as the caller's own error, by the first seat whose original key
+    its owner can no longer run; the seat never runs without it."""
+    for name, credential_id in keys.items():
+        try:
+            await reresolve_for_retry(
+                session,
+                user_id=user_id,
+                bindings=[(CredentialRole.AGENT, credential_id)],
+            )
+        except (CredentialNotFound, CredentialForbidden) as exc:
+            raise refusal(
+                f"seat {name!r}: the original credential is unavailable to "
+                "the run owner; explicitly select an owned credential for a new run"
+            ) from exc
+        except CredentialUnusable as exc:
+            raise refusal(f"seat {name!r}: {exc}") from exc
+
+
+async def retry_seat_keys(
+    session: AsyncSession, source_id: UUID, *, user_id: str, may_spend_owner_keys: bool
+) -> dict[str, UUID]:
+    """The keys an ungrouped team job launched its seats with, all still runnable. A
+    deleted key is only revoked, so its row still names the seat it refuses."""
+    keys = await _job_seat_keys(session, source_id)
+    # A team job has no route: a gateway seat with no key of its own is on the owner's.
+    if not may_spend_owner_keys and any(
+        seat.gateway
+        and seat.seat_name not in keys
+        and spends_owner_keys(False, seat.model or "", None)
+        for seat in await _job_seats(session, source_id)
+    ):
+        raise JobSubmissionRefused(OWNER_KEYS_SPEND_REFUSAL)
+    await require_seat_keys(
+        session, keys, user_id=user_id, refusal=JobSubmissionRefused
+    )
+    return keys
+
+
+async def clone_team(
+    session: AsyncSession,
+    source_id: UUID,
+    job_id: UUID,
+    keys: Mapping[str, UUID],
+    *,
+    refusal: type[Exception],
+) -> None:
+    """Give a replacement its source's exact lineup and seats, on the given *keys*."""
+    lineup = await session.get(JobTeamLineup, source_id)
+    if lineup is None:
+        raise refusal("retry source has no frozen team lineup")
+    await add_team_rows(
+        session,
+        [
+            JobTeamLineup(
+                job_id=job_id,
+                lineup_digest=lineup.lineup_digest,
+                source_task_digest=lineup.source_task_digest,
+                effective_team=deepcopy(lineup.effective_team),
+                n_seats=lineup.n_seats,
+            )
+        ],
+        [
+            JobTeamSeat(
+                job_id=job_id,
+                **{name: deepcopy(getattr(seat, name)) for name in JOB_SEAT},
+            )
+            for seat in await _job_seats(session, source_id)
+        ],
+        {(job_id, name): key for name, key in keys.items()},
+    )

@@ -27,6 +27,7 @@ async def test_job_refreshes_only_selected_harness(
         targets=None,
         agents=["codex"],
         harness_versions={"codex": "0.999.0", "gemini-cli": "0.999.0"},
+        team_lineup=None,
     )
     session = AsyncMock()
     services = SimpleNamespace(settings=SimpleNamespace(harness_versions_enabled=True))

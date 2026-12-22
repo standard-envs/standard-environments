@@ -149,7 +149,7 @@ from ge_api.services.run_outputs import (
     trial_subtree,
 )
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
-from ge_api.services.runs import config_agents
+from ge_api.services.runs import config_agents, runs_team
 from ge_api.services.skill_overlays import overlay_skills
 from ge_api.services.trial_policy import (
     GRADING_REPLACEMENT_ACTIVE,
@@ -2388,6 +2388,18 @@ async def retry_agent_job(
     ):
         raise JobSubmissionRefused("the original attempt has no judge credential")
 
+    team_keys: dict[str, UUID] | None = None
+    if runs_team(source.harbor_job_config):
+        # Lazy: that module imports this one.
+        from ge_api.services.team_submission import retry_seat_keys
+
+        team_keys = await retry_seat_keys(
+            session,
+            source.job_id,
+            user_id=submitted_by,
+            may_spend_owner_keys=may_spend_owner_keys,
+        )
+
     prepared_route: ModelRoute | None = None
     route_admission: tuple[UserCredential, str] | None = None
     if source.model_route is not None:
@@ -2542,6 +2554,16 @@ async def retry_agent_job(
         await session.rollback()
         await _abandon_prepared_route(model_gateway, prepared_route)
         raise
+    if team_keys is not None:
+        from ge_api.services.team_submission import clone_team
+
+        await clone_team(
+            session,
+            source.job_id,
+            replacement.job_id,
+            team_keys,
+            refusal=JobSubmissionRefused,
+        )
     if draft_run is not None:
         try:
             session.add(
@@ -4599,6 +4621,8 @@ def _incompatible_active_fields(
     gateway_secret_ref: str | None = None,
     gateway_route_fanout: tuple[str, str] | None = None,
     environment_kwargs: dict[str, Any] | None = None,
+    active_team_lineup: tuple[Any, ...] | None = None,
+    team_lineup: tuple[Any, ...] | None = None,
 ) -> list[str]:
     """The intent fields on which a replay differs from *active*; empty when none."""
     fields: list[str] = []
@@ -4622,6 +4646,8 @@ def _incompatible_active_fields(
     # active-job comparisons do not need a special case for held pledges.
     if active_fanout != fresh_fanout:
         fields.append("agents/models/task fanout")
+    if active_team_lineup != team_lineup:
+        fields.append("team lineup")
     if active.environment != environment:
         fields.append("environment")
     if not _sandbox_matches(
@@ -5775,6 +5801,12 @@ async def submit_task_job(
         else:
             config["environment"] = source
     if active is not None:
+        active_team_lineup = None
+        if runs_team(active.harbor_job_config):
+            # Lazy: that module imports this one. A team job is never this launch's.
+            from ge_api.services.team_submission import _active_lineup
+
+            active_team_lineup = await _active_lineup(session, active.job_id, {})
         incompatible = _incompatible_active_fields(
             active,
             config=config,
@@ -5800,6 +5832,7 @@ async def submit_task_job(
                 else None
             ),
             environment_kwargs=environment_kwargs,
+            active_team_lineup=active_team_lineup,
         )
         if prepared_route is not None:
             # Release the transaction-scoped advisory lock before adapter cleanup;

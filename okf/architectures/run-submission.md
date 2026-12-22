@@ -5707,7 +5707,36 @@ credentials. A team group's comparison fingerprint adds each lineup's digest wit
 A retry that runs the agents again copies the source job's lineup and seats, and reads each seat's key from the
 target's seat row, which outlives a deleted key. A missing or dead key refuses the retry and names the seat. Run
 again does not swap a dead seat key, and only the submitter may rerun a launch that names one. Round completion
-skips team jobs, a campaign refuses a team launch, and `POST /jobs` takes no lineup yet.
+skips team jobs, and a campaign refuses a team launch.
+
+### One team job outside a run group (2026-12-22, STA-1076)
+
+`POST /jobs` takes `team_lineup` and `profile_credentials` with the run group's names, types and rules for one
+stored task. It makes one job with one trial (`team_submission.submit_team_job`). The route refuses it with 409
+on a lane whose `supports_team_harness` is false, so today on every lane, before it refreshes a picked harness
+version, reads the task, checks a key or writes a row. With no `sandbox`, that lane is the runner's configured
+default, which can be `gke`. A launch is also refused when:
+
+- it sets one of the single-agent fields a run group's team refuses, or `team`, `draft_id` or an estimate (422);
+- `n_attempts` is above 1 (422) or the choices make more than one lineup (409); both name `POST /run-groups`;
+- `profile_credentials` has no `team_lineup`, or comes with a `seats` choice (422);
+- the task's `task.toml`, a seat's model or route, or the judge fails the check a run group makes (409);
+- a named key is dead (409), someone else's (403) or missing (404).
+
+Each seat's key and the judge's is refreshed to cover the task's declared run before the launch takes its submission lock. While
+the caller has an active ungrouped job on the task, the same launch returns that job. A launch with another
+lineup, seat, seat key or explicitly picked release is refused with `team lineup` in the message; the judge,
+sandbox, estimate and other fields are compared as for a single agent. A harness release the launch did not pick
+is not compared, so a newer catalog release does not turn the replay into a 409. The spend ceiling and the
+organization's balance are checked only for a new job. A single-agent launch that finds a team job active on the
+task is refused the same way: a team job's config names only `team-harness`, so `submit_task_job` reads its lineup
+too. A key that has died since refuses a replay, for a team as for a single agent, since keys are checked first.
+
+`POST /jobs/{job_id}/retry-agent` gives the failed job's replacement the same lineup, seats, seat keys, judge
+and config. A seat key that is revoked, expired or no longer the submitter's refuses the retry and names the
+seat. Deleting a saved key only revokes it, so `job_seat_credentials` still names it. A gateway seat with no key
+of its own and a model that is not self-hosted is on the owner's keys, so only someone who may spend those can
+retry the job.
 
 ## Multi-agent team submission (2026-12-08, STA-571)
 

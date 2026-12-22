@@ -715,6 +715,9 @@ async def _retry(
         **patch,
     }.items():
         monkeypatch.setattr(retries, name, value)
+        if name == "reresolve_for_retry":
+            # Each seat's key is checked by the code both team retries share.
+            monkeypatch.setattr(team_submission, name, value)
     session = RetrySession(launch, [current, None, source, None, True])
     await retries._create_run_group_attempt_replacement(
         session,  # type: ignore[arg-type]

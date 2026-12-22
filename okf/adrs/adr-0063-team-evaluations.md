@@ -85,7 +85,9 @@ A run group stores each distinct lineup as one target and each task, lineup and
 round as one job (STA-1076, 2026-12-22). Its tasks must share the same lineups and
 seats. A comparison ignores whose key a seat uses and whether it compacts.
 [Run submission](../architectures/run-submission.md#team-lineup-run-groups-2026-12-22-sta-1076)
-lists the refusals. No lane accepts a team launch until STA-1072 and STA-1073 turn one on.
+lists the refusals. `POST /jobs` takes one lineup of one stored task as a single job, and
+sends more lineups or rounds to a run group. Its retry copies the lineup, seats and seat keys.
+No lane accepts a team launch until STA-1072 and STA-1073 turn one on.
 The CLI previews one task's lineups. It groups identical runtimes on each axis
 before counting combinations. A command template counts only the model
 and reasoning arguments it consumes, including reasoning inside a model name.
