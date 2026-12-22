@@ -203,6 +203,11 @@ def test_distinguish_native_gemini_from_aggregated_agy_tiers():
     google = _funding("google", KEY, "gemini", slug)
     native = _seat("agy", "gemini-api://" + slug, "1.4.2", google)
     assert (native.protocol, native.model, native.effort_args) == ("gemini", slug, ())
+    versioned = replace(google.catalog, listed_release="1.4.2")
+    with pytest.raises(ValueError, match="version"):
+        _seat(
+            "agy", "gemini-api://" + slug, "1.4.2", replace(google, catalog=versioned)
+        )
     login = _funding(
         "antigravity",
         LOGIN,
@@ -213,6 +218,9 @@ def test_distinguish_native_gemini_from_aggregated_agy_tiers():
     )
     folded = _seat("agy", slug, "1.4.2", login)
     assert (folded.model, folded.effort) == ("gemini-3.8-flash", "high")
+    unversioned = replace(login.catalog, listed_release=None)
+    with pytest.raises(ValueError, match="version"):
+        _seat("agy", slug, "1.4.2", replace(login, catalog=unversioned))
     with pytest.raises(ValueError, match="effort"):
         _seat("agy", slug, "1.4.2", login, "low")
     with pytest.raises(ValueError, match="Gemini"):
@@ -297,6 +305,15 @@ def test_catalog_cannot_be_swapped_or_assumed(change):
             "0.178.0",
             replace(key, catalog=replace(key.catalog, **change)),
         )
+
+
+@pytest.mark.parametrize("catalog_id", [None, JUDGE])
+def test_login_requires_the_selected_credential_id(catalog_id):
+    """A host listing or a different sign-in cannot stand in for a hosted login."""
+    login = _funding("openai", LOGIN, "login", "gpt-5.6-sol", release="0.178.0")
+    catalog = replace(login.catalog, credential_id=catalog_id)
+    with pytest.raises(ValueError, match="catalog"):
+        _seat("codex", "gpt-5.6-sol", "0.178.0", replace(login, catalog=catalog))
 
 
 def test_refuse_ambiguous_unavailable_and_mismatched_rows():

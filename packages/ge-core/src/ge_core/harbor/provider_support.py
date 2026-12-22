@@ -249,6 +249,8 @@ def _team_funding(
     ):
         raise ValueError(f"expected the selected {role} credential")
     catalog = credential.catalog
+    # Review #4357: USER_LISTED returns the selected sign-in ID even for OAuth
+    # (model_catalogs._release_catalog). An unscoped host list cannot establish it.
     if (
         catalog.credential_id != selected
         or catalog.provider is not credential.provider

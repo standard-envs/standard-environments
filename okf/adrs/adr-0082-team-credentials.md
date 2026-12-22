@@ -61,11 +61,17 @@ requires explicit protocol evidence as well as its model list
 harness's registered channel, including Grok and Pi's chat settings.
 
 Match a fresh catalog without a reported failure to the selected provider
-and credential ID. A native Codex or Antigravity listing must name the
-requested release. HTTP and proxy listings have no release and must name
-the provider on the model. Require one available match by full ID or its
-canonical Harbor name. Keep the original request alongside the resolved
-ID. Reject self-hosted aliases even inside provider and judge routes.
+and credential ID. When several logins share a stored listing, the API
+returns a catalog with the selected sign-in's ID.
+
+Codex and Antigravity CLI listings must name the requested release.
+When `agy` uses a Google key for Gemini, the resolver still checks the
+executable version but reads an HTTP listing. HTTP and proxy listings
+have no release and must name the provider on the model.
+
+Require one available match by full ID or canonical Harbor name.
+Keep the original request alongside the resolved ID. Reject self-hosted
+aliases even inside provider and judge routes.
 
 A listed set of tiers requires an explicit selection. A Grok or Antigravity
 login can name a listed tier in the model suffix, as can a Grok proxy.
