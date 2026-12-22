@@ -132,8 +132,8 @@ type Role = { kind: "counted"; reward: number; solved: boolean | null } | { kind
 function roleOf(e: ExecutionMetrics): Role {
   // A slot a later retry replaced counts once, by its current attempt.
   if (e.lineage?.is_current === false) return { kind: "retried" };
-  // A regrade counts by its own outcome: the board's list (`authoritative_trial` in trial_policy.py) already
-  // leaves out each grade a complete regrade replaced, so nothing here picks between two grades of a run.
+  // A regrade counts by its own outcome: past the replaced attempts above, the board's list (`authoritative_trial` in
+  // trial_policy.py) holds no grade a complete regrade replaced, so nothing here picks between two grades of a run.
   if (e.outcome === "failed") {
     const failure = e.detail?.failure_class;
     // A void trial records no failed attempt, and the boards count it in no rate.

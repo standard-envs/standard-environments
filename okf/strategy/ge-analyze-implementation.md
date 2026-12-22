@@ -1209,8 +1209,9 @@ reads the job's reason alone by the payer rule (`metering.payer`) and is `system
 The summary files count each row by the first of these rules it matches (`roleOf`), on every
 lane. Only rules 5 and 6 enter a rate or a mean.
 
-1. `retried`: an attempt a later retry replaced (its run-group lineage row is no longer
-   current), so a retried slot counts once, by its current attempt.
+1. `retried`: an attempt a later retry replaced (the board names it in `replaced`, or its
+   run-group lineage row is no longer current), so a retried slot counts once, by its current
+   attempt.
 2. `ungraded`: a row that reads `failed` in `status` with an empty `failure_class`, which is a
    trial with no recorded attempt failure that raised, has an errored reward (void), or is
    unscored in a failed job. The boards count it in no rate either.
@@ -1224,7 +1225,8 @@ lane. Only rules 5 and 6 enter a rate or a mean.
 
 A regrade (`grading_kind=regrade`) is counted by the same rules, by its own outcome, and
 `regrades` counts it as well (STA-1284). The export adds no check for two scored grades of one
-run: `trial_ids` is already authoritative, because `authoritative_trial` (`trial_policy.py`)
+run. Rule 1 leaves out the attempts a retry replaced, which `trial_ids` also names since
+STA-1226. The rest of the list is authoritative: `authoritative_trial` (`trial_policy.py`)
 leaves out each grade a complete regrade replaced when the board picks its trials. A grading
 replacement that rewrote its original trial row in place is the slot's only record, so
 `graded_trial_of` stays empty for it and `regrades` does not count it.

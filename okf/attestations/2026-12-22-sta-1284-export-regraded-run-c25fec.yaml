@@ -40,3 +40,17 @@
   status: pass
   method: "After the rebase onto e40e9731a: read the moved analyze-metrics-export sentence (line 138) against the edited paragraph of docs_seed/analyze.json. The rest of the note was not re-read."
   details: "No text change: the sentence still holds; a regrade is no longer among the attempts left out."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/sta-1284-export-regraded-run"
+  at: "2026-12-22T09:59:19.207377Z"
+  kind: reread
+  status: pass
+  method: "After the rebase onto eb4074a10: read counting rules 1 to 7 and the regrade paragraph against roleOf in analysis-stats.ts, boardTrials in benchmark-analyze.tsx (is_current from the board's replaced list), _add_attempts in analyze_stats.py and authoritative_trial in trial_policy.py. The rest of the note was not re-read."
+  details: "Rule 1 names the board's replaced list, and the regrade paragraph says the rest of trial_ids is authoritative, since STA-1226 added replaced attempts to it."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1284-export-regraded-run"
+  at: "2026-12-22T09:59:22.082716Z"
+  kind: reread
+  status: pass
+  method: "After the rebase onto eb4074a10: read the passages on trial_ids with replaced and on what Export writes (is_current false for a replaced trial) against boardTrials in benchmark-analyze.tsx, _add_attempts in analyze_stats.py and roleOf in analysis-stats.ts. The rest of the note was not re-read."
+  details: "No text change: a replaced attempt still leaves the export's statistics by its mark, before a regrade is counted."

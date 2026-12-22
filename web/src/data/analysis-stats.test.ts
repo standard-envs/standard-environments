@@ -257,6 +257,13 @@ describe("regrades on a board's list", () => {
     expect([task.runs, task.meanReward, task.gradingFailures, task.regrades]).toEqual([1, 1, 1, 2]);
   });
 
+  it("leaves out an attempt a retry replaced and counts the retry by its regrade", () => {
+    // The board names the replaced attempt, luna-t1-0, beside the regrade that stands for its retry, luna-t1-1.
+    const replaced = { ...listed("luna", "t1", 0, 0), lineage: { run_group_id: "", job_id: "", is_current: false } };
+    const [task] = summarize([replaced, regrade("luna-t1-1", 3, 1)]).tasks;
+    expect([task.runs, task.meanReward, task.retried, task.regrades]).toEqual([1, 1, 1, 1]);
+  });
+
   it.each([
     ["its original", listed("luna", "a", 0, 1)], ["an earlier regrade", regrade("luna-a-0", 0, 1)],
   ])("gives a failed regrade beside %s no round of its own, so later attempts keep theirs", (_, first) => {
