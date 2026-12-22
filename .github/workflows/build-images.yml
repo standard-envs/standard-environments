@@ -4,7 +4,7 @@ name: Build images
 run-name: Build images ${{ github.event.workflow_run.head_sha || github.sha }}
 
 # Build the main tip CI passed on beast (older tips are superseded); a release deploys it.
-# A dispatch builds main's tip too (a private merge's wake-up); it ships with a tick or release.
+# A dispatch builds main's tip too (a private merge's wake-up); Migrate ships it if CI passed.
 on:
   workflow_run:
     workflows: [CI]
@@ -66,7 +66,7 @@ jobs:
 
   build:
     needs: pending
-    if: needs.pending.outputs.build == 'true'
+    if: needs.pending.outputs.build == 'true' && github.ref == 'refs/heads/main'
     runs-on: [self-hosted, beast]
     env:
       COMMIT: ${{ github.event.workflow_run.head_sha || github.sha }}

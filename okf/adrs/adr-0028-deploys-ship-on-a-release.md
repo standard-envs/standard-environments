@@ -138,9 +138,10 @@ hour: four hours had been chosen only to deploy less often, and an hour is the w
 9. **A private merge wakes Build and nothing else** (REPO-SEPARATION PR 10, 2026-12-22).
    `build-images.yml` also runs on a `workflow_dispatch` with no inputs, admitted for the
    owner and for the release-trigger App, whose actor id is the repository variable
-   `RELEASE_TRIGGER_ACTOR_ID`; unset admits no App. The dispatch builds `main`'s tip as a CI
-   push does, under the run title `Build images <sha>` that Migrate's preflight and the
-   release healer match on, and ships with the next tick, release or Release now like any
+   `RELEASE_TRIGGER_ACTOR_ID`; unset admits no App. Both `pending` and `build` require the
+   `main` ref. The dispatch builds `main`'s tip as a CI push does, under the run title
+   `Build images <sha>` that Migrate's preflight and the release healer match on, and, once
+   Migrate's guard below passes, ships with the next tick, release or Release now like any
    merge (decision 1). Migrate and Deploy still admit the owner's actor alone and no trust
    policy changes, so a dispatch by the App migrates and deploys nothing. Build's
    supersession lists only `workflow_run` runs (`deploy_decide.py`), so a dispatched run is
@@ -148,7 +149,10 @@ hour: four hours had been chosen only to deploy less often, and an hour is the w
    stale CI-started run. A dispatch skips CI's `merged` marker; Migrate's
    `require-migration-head.sh` still refuses a commit with no successful CI push run. A
    dispatched Build's `hosted-image-build` record is read as the previous record, like a
-   CI-started run's (`hosted_build_record.py`). Releases coalesce: GitHub keeps one waiting run per queue and
+   CI-started run's (`hosted_build_record.py`). Until REPO-SEPARATION PR 04 compares the
+   private commit, the `check` step builds nothing for a private-only dispatch, because no
+   deployable public path changed since the last release (`pending_decision` in
+   `deploy_decide.py`). Releases coalesce: GitHub keeps one waiting run per queue and
    replaces it when a newer one arrives, and no change is lost because each Migrate and
    Deploy run decides on everything since the last applied run. A waiting rollback is
    replaceable, as before.

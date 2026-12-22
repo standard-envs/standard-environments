@@ -63,7 +63,9 @@ def test_only_hosted_build_admission_checks_freshness_and_can_cancel() -> None:
     assert workflow["run-name"] == f"Build images {tested_sha}"
     assert decision["if"] == "steps.admission.outputs.current == 'true'"
     assert all("build-admission" not in step.get("run", "") for step in build["steps"])
-    assert build["if"] == "needs.pending.outputs.build == 'true'"
+    assert build["if"] == (
+        "needs.pending.outputs.build == 'true' && github.ref == 'refs/heads/main'"
+    )
     assert "if" not in image_push
 
 
@@ -72,7 +74,9 @@ def _admits(condition: str, context: dict[str, str]) -> bool:
     value is null, and comparing a string with null is false."""
     python = condition.replace("&&", " and ").replace("||", " or ")
     python = re.sub(
-        r"\b(?:github|vars)(?:\.\w+)+", lambda m: f"ctx.get({m.group(0)!r})", python
+        r"\b(?:github|vars|needs)(?:\.\w+)+",
+        lambda m: f"ctx.get({m.group(0)!r})",
+        python,
     )
     return bool(eval(python, {"__builtins__": {}}, {"ctx": context}))
 
@@ -140,6 +144,25 @@ def test_build_admits_the_ci_push_or_a_dispatch_by_the_owner_or_the_app(
     context = {"github.ref": "refs/heads/main", **context}
 
     assert _admits(pending["if"], context) is admitted
+
+
+@pytest.mark.parametrize(
+    ("built", "ref", "runs"),
+    [
+        ("true", "refs/heads/main", True),
+        ("true", "refs/heads/other", False),
+        ("false", "refs/heads/main", False),
+    ],
+)
+def test_build_job_restates_main_so_a_dispatch_from_another_branch_never_builds(
+    built: str, ref: str, runs: bool
+) -> None:
+    """The build job runs only when pending says build and the run is on main, so
+    its checkout never reads a branch a dispatcher chose."""
+    build = _workflow(WORKFLOWS / "build-images.yml")["jobs"]["build"]
+    context = {"needs.pending.outputs.build": built, "github.ref": ref}
+
+    assert _admits(build["if"], context) is runs
 
 
 def test_build_images_keeps_its_ci_trigger_and_adds_a_dispatch_with_no_inputs() -> None:

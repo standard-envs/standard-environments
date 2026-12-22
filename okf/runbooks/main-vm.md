@@ -798,12 +798,15 @@ by the owner or by the release-trigger App, whose actor id the owner stores in t
 variable `RELEASE_TRIGGER_ACTOR_ID`; with it unset the App's dispatch is skipped and nothing
 else changes. The run builds `main`'s tip and is titled `Build images <sha>`, so Migrate's
 preflight and the healer read it like a CI-started one, and what it built ships at the next
-tick, release or Release now. Build's cancel-older lists only `workflow_run` runs, so a
-dispatched Build is never cancelled by a newer one; one whose tip has since moved fails its
-own admission, as a stale CI-started Build does. A dispatch skips CI's `merged` marker, but
-Migrate's `require-migration-head.sh` still refuses a commit with no successful CI push run.
-A dispatched Build's `hosted-image-build` record is read like a CI-started one's. Build
-has no concurrency group, so two wake-ups for one tip are two runs. Migrate and Deploy
+tick, release or Release now once Migrate's guard below passes. Build's cancel-older lists
+only `workflow_run` runs, so a dispatched Build is never cancelled by a newer one; one
+whose tip has since moved fails its own admission, as a stale CI-started Build does. A
+dispatch skips CI's `merged` marker, but Migrate's `require-migration-head.sh` still
+refuses a commit with no successful CI push run. A dispatched Build's
+`hosted-image-build` record is read like a CI-started one's. Until REPO-SEPARATION PR 04
+compares the private commit, the `check` step builds nothing for a private-only dispatch,
+because no deployable public path changed since the last release. Build has no
+concurrency group, so two wake-ups for one tip are two runs. Migrate and Deploy
 are unchanged and admit the owner alone.
 
 The surviving release moves production's code and schema together. Migrate runs before Deploy,
