@@ -1815,7 +1815,8 @@ authorization and durable evidence rules.
   rewrites. The agents publish each outcome (with `generation` on the main VM) to their own VM's
   topic, `ge-dev-main-release-reports` or `ge-dev-zero-release-reports`, which only that VM's
   account may publish to, so neither can send the other's report (2026-12-21). A report Pub/Sub refuses is sent again. The main VM keeps
-  it in `release.owed` until a pass sends it (one it cannot write there is published once without being kept),
+  it in `release.owed`, beside any report kept before it, until a pass sends them all in one publish (one it cannot
+  write there is published once without being kept),
   and Zero's next pass publishes what it runs. Every `curl` in both agents and both set scripts
   goes through one `request` function per script that adds a one-shot deadline (`--max-time`):
   30 s for each request (5 s for Zero's `/keepalive` read), so none can hold a stop that waits on the lock without end, and 120 s for

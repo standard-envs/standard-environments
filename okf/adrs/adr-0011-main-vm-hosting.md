@@ -132,8 +132,9 @@ nightly window this ADR first set.
    it ran, to its own topic
    (`ge-dev-<vm>-release-reports`), which only that VM's account may publish to, so neither VM can
    send the other's report (2026-12-21). A report Pub/Sub refused goes again on the
-   next pass, and the main VM keeps it in `release.owed` until then, or publishes it once without
-   keeping it when it cannot write that file. Deploy reads that VM's reports on its own
+   next pass, and the main VM keeps it in `release.owed` until then, beside any report kept before it
+   (2026-12-22, each send publishes all of them), or publishes it once without keeping it when it
+   cannot write that file. Deploy reads that VM's reports on its own
    subscription (`ge-dev-<vm>-release-reports`). Waiters sharing one subscription ack the reports
    each skips, and the operator has no grant on it, so a hand release writes, restarts the agent and
    waits on no report (2026-12-21). Deploy waits with `scripts/release_report_wait.py` until one

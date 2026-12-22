@@ -58,19 +58,26 @@ report() {
   echo "ge-release: $1"
   message="$(jq -cn --arg data "$(printf '%s' "$1" | base64 -w0)" --arg generation "${generation}" \
     '{messages: [{data: $data, attributes: {vm: "main", generation: $generation}}]}')"
-  # A keep that fails (a full disk) leaves no later pass a report to resend, so this is the only send.
-  printf '%s\n' "${message}" >"${OWED}" \
-    || { rm -f "${OWED}"; echo "ge-release: could not keep the report in ${OWED}; sending it once" >&2; }
-  if publish "${message}"; then rm -f "${OWED}"; fi
+  # Kept beside any report an earlier failed send left, so each generation's waiter still gets its own.
+  # A keep that fails (a full disk) leaves no later pass this report to resend, so it is sent once here.
+  if printf '%s\n' "${message}" >>"${OWED}"; then
+    publish_owed
+  else
+    echo "ge-release: could not keep the report in ${OWED}; sending it once" >&2
+    publish "${message}" || true
+  fi
 }
 
-# Send the kept report and drop it once Pub/Sub takes it; a refused send keeps it for the next pass.
+# Send every kept report in one publish and drop them once Pub/Sub takes it; a refused send keeps them.
+# A line a failed keep cut short is skipped, as its report was sent once when it was made.
 publish_owed() {
+  local body
   [[ -s "${OWED}" ]] || return 0
-  if publish "@${OWED}"; then rm -f "${OWED}"; fi
+  body="$(jq -cRs '{messages: [split("\n")[] | fromjson? | .messages[]]}' "${OWED}")" || return 0
+  if [[ "${body}" == '{"messages":[]}' ]] || publish "${body}"; then rm -f "${OWED}"; fi
 }
 
-# Publish one report body (the message, or @file holding it); 1 when Pub/Sub did not take it.
+# Publish one report body, a messages array; 1 when Pub/Sub did not take it.
 publish() {
   local topic="" auth="" rc=1
   topic="$(metadata ge-release-report-topic)" && [[ -n "${topic}" ]] && auth="$(auth_file)" \
@@ -404,7 +411,7 @@ read_release() {
   rm -f "${body}" "${headers}" "${auth}"
 }
 
-# One pass: resend a kept report, read release.json and apply a new generation. It runs again unless
+# One pass: resend the kept reports, read release.json and apply a new generation. It runs again unless
 # the read finished and no report is kept.
 pass() {
   local bucket

@@ -1346,6 +1346,50 @@ def test_a_report_that_did_not_publish_is_sent_once_by_a_later_pass(
     assert pulls == [_compose(watcher.root, "pull")]
 
 
+def test_a_kept_report_is_still_sent_after_a_newer_generations_report(
+    watcher: Watcher,
+) -> None:
+    """Review (PR 4210): a newer generation's report is kept beside one a failed send
+    left, so the Deploy waiting on the older generation still gets its answer."""
+    watcher.state.refuse_reports = True
+    watcher.state.release = json.dumps(RELEASE)
+    watcher.once()
+    watcher.state.release = json.dumps({**RELEASE, "commit": "7777777"})
+    watcher.once()
+    watcher.state.refuse_reports = False
+
+    watcher.once()
+
+    assert watcher.state.generations == ["1", "2"]
+    assert watcher.state.reports == [
+        f"{RELEASE['commit']} healthy",
+        "7777777 healthy",
+    ]
+
+
+def test_a_kept_line_cut_short_is_skipped_and_the_whole_ones_are_sent(
+    watcher: Watcher,
+) -> None:
+    """A keep that failed part way leaves a cut line, whose report went out once then,
+    so a later pass sends the whole lines and drops the file."""
+    kept = {
+        "messages": [
+            {
+                "data": base64.b64encode(b"1111111 healthy").decode(),
+                "attributes": {"vm": "main", "generation": "4"},
+            }
+        ]
+    }
+    owed = watcher.root / "release.owed"
+    owed.write_text(json.dumps(kept) + '\n{"messages":[{"da')
+
+    watcher.once()
+
+    assert watcher.state.reports == ["1111111 healthy"]
+    assert watcher.state.generations == ["4"]
+    assert not owed.exists()
+
+
 @pytest.mark.skipif(not Path("/dev/full").exists(), reason="Linux's /dev/full")
 def test_a_report_that_cannot_be_kept_is_still_sent(watcher: Watcher) -> None:
     """A keep that fails (a full disk) leaves nothing for a later pass to resend, so the
@@ -1495,6 +1539,8 @@ def test_a_new_api_without_its_running_line_or_pids_keeps_the_old_one(
         _follow("api-new"),
         "rm -f api-new",
     ]
+    assert "stop api-old" not in watcher.docker_calls()
+    assert "rm api-old" not in watcher.docker_calls()
     assert "the new api did not serve :18001; recreating it instead" in done.stderr
 
 

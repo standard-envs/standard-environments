@@ -183,6 +183,8 @@ async def test_the_running_line_is_logged_once_the_shared_socket_listens() -> No
             listener.close()
         sock.close()
         gc.unfreeze()
+        gc.collect()
+        gc.freeze()
 
     want = f"Uvicorn running on http://127.0.0.1:{port} (Press CTRL+C to quit)"
     assert seen == [(want, True)]
