@@ -84,6 +84,10 @@ const claimCountsSchema = z.object({ invented: z.number(), assessed: z.number(),
 /** Each run group's invented-claim rate over its scored runs, and the board's, from reports the viewer may read. */
 const inventedClaimsSchema = z.object({ configs: z.array(claimCountsSchema.extend({ config: z.string() })), total: claimCountsSchema });
 
+/** What a frontier card draws for a run group: its mean reward against its cost or time, over *tasks* tasks, which are the
+    ones every ranked run group has both for when *shared*. */
+const frontierPointSchema = z.object({ value: z.number(), reward: z.number(), ci_low: num, ci_high: num, tasks: z.number(), shared: z.boolean() });
+
 /** One stored board, of a custom group, a public dataset or a model setup (`kind: "model"`), as `analyze_stats` writes it. */
 export const boardSchema = z.object({
   group: z.object({ id: z.string(), name: z.string(), partition_id: z.string(), revision: z.string().nullable(), default: z.boolean().optional(), kind: z.enum(["public", "custom", "model"]).optional() }),
@@ -119,7 +123,9 @@ export const boardSchema = z.object({
   pairs: z.array(z.object({ key: z.string(), a: z.string(), b: z.string(), delta: num, a_wins: z.number(), b_wins: z.number(), ties: z.number() })),
   outcomes: z.array(z.object({ config: z.string(), outcome_class: z.string(), no_answer: z.boolean(), refusal: z.boolean().optional().default(false), fclass: z.string().nullable(), trials: z.number() })),
   task_field: z.array(z.object({ key: z.string(), task: z.string(), mean: num, ...spread })),
-  frontier: z.array(z.object({ config: z.string(), reward: num, cost: num, wall: num, cost_frontier: z.boolean(), time_frontier: z.boolean(), cost_per_tenth: num })),
+  frontier: z.array(z.object({ config: z.string(), reward: num, cost: num, wall: num, cost_frontier: z.boolean(), time_frontier: z.boolean(), cost_per_tenth: num,
+    // Null for a run group whose measure covers under half of its scored tasks; a board stored before STA-1223 has none.
+    points: z.object({ cost: frontierPointSchema.nullable(), wall: frontierPointSchema.nullable() }).optional() })),
   metric_field: z.array(z.object({ key: z.string(), ...spread })),
   stats: z.object({
     config: z.record(z.string(), configStatsSchema),

@@ -413,31 +413,49 @@ function nameWidths(v: View, ids: string[]): number[] {
   return ids.map((id) => drawnText(v.m.label[id])).map((name) => (pen ? pen.measureText(name).width : name.length * CHAR_PX));
 }
 
+/** The point a frontier card draws for run group *id*, null when it is left out; a board stored before points gives its own means. */
+export function frontierPoint(v: View, id: string, field: "cost" | "wall") {
+  const r = v.m.frontier(id), q = v.m.row("reward", id);
+  if (r?.points) return r.points[field];
+  return !r || bad(r[field]) || bad(r.reward) ? null : { value: r[field], reward: r.reward, ci_low: q?.ci_low ?? null, ci_high: q?.ci_high ?? null, tasks: q?.n ?? 0, shared: undefined };
+}
+/** The hover line saying how many tasks a frontier point rests on; none on a board stored before points. */
+export function restsOn(v: View, id: string, p: ReturnType<typeof frontierPoint>): [string, string][] {
+  return p?.shared === undefined ? [] : [[p.shared ? "Shared tasks" : "Own tasks", `${p.tasks} of ${v.m.cfg[id].task_count}`]];
+}
+
+/** How many of run group *id*'s scored tasks have measure *key*, the count a frontier card leaves a group out on. */
+function scoredWith(v: View, id: string, key: string): string {
+  const has = new Set(v.m.cells(key, id).map((c) => c.task)), scored = v.m.cells("reward", id);
+  return `${scored.filter((c) => has.has(c.task)).length} of ${scored.length} tasks`;
+}
+
 /** Reward against a cost on a log axis, with the frontier of run groups nothing beats. */
 export function frontierScatter(v: View, field: "cost" | "wall", flag: "cost_frontier" | "time_frontier", o: { scope: string; unit: string; xName: string }): Built {
-  const all = scopeIds(v, o.scope).flatMap((id) => v.m.frontier(id) ?? []);
-  const rows = all.filter((r) => (r[field] ?? 0) > 0 && !bad(r.reward));
+  const all = scopeIds(v, o.scope).flatMap((id) => { const r = v.m.frontier(id); return r ? [{ config: id, own: r[field], on: r[flag], p: frontierPoint(v, id, field) }] : []; });
+  const rows = all.flatMap((r) => (r.p && r.p.value > 0 ? [{ config: r.config, on: r.on, p: r.p }] : []));
   // Review finding (PR 1175, a zero wall time labelled "$0, self-hosted") does not apply: no stored
   // frontier row has a zero wall time (2026-10-26), so a zero here is a $0 cost.
-  const skipped = all.filter((r) => !((r[field] ?? 0) > 0)).map((r) => ({ config: r.config, value: r[field],
-    why: bad(r[field]) ? "no value" : "$0, self-hosted" }));
+  const skipped = all.filter((r) => !((r.p?.value ?? 0) > 0)).map((r) => ({ config: r.config, value: r.own,
+    why: r.p ? "$0, self-hosted" : bad(r.own) ? "no value" : scoredWith(v, r.config, field === "cost" ? "cost_usd" : "wall_seconds") }));
   const missing = v.lineup.filter((id) => !rows.some((r) => r.config === id) && !skipped.some((s) => s.config === id));
   // A ranked group a log axis cannot place (a self-hosted $0 cost) is in the list above this note, so the note points there.
-  const offAxis = all.some((r) => r[flag] && !rows.includes(r)) ? "A run group on the frontier is listed above as not on the log axis, which needs a value above zero." : undefined;
+  const offAxis = all.some((r) => r.on && !rows.some((d) => d.config === r.config)) ? "A run group on the frontier is listed above as not on the log axis, which needs a value above zero." : undefined;
   if (!rows.length) return { ...empty(v, all.length ? "No run group here has a value above zero, which a log axis needs"
     : o.scope === "lineup" ? "Add a run group to compare it" : "No values recorded for these run groups"), skipped, missing, note: offAxis };
-  const front = rows.filter((r) => r[flag]).sort((a, b) => a[field]! - b[field]!);
+  const front = rows.filter((r) => r.on).sort((a, b) => a.p.value - b.p.value);
   // The key under the chart names the dashed step and a hollow dot, which the legend does not (principal, 2026-11-06).
   const [both, step] = field === "cost" ? ["cost", "costs more"] : ["waiting time", "waits longer"];
   const key: KeyItem[] = [
     // One frontier point draws no line (`symbol: "none"`), so the dashed entry waits for a step.
     ...(front.length > 1 ? [{ mark: "dashed" as const, text: `Frontier: the complete run groups nothing beats on both ${both} and reward; each step right ${step} and scores higher.` }] : []),
     ...(rows.some((r) => !v.m.cfg[r.config].complete) ? [{ mark: "hollow" as const, text: "Hollow: covered fewer tasks, so not ranked on the frontier." }] : [])];
-  // Only complete run groups are ranked (2026-11-06): with none in scope there is no step, and the chart says why.
-  const note = offAxis ?? (front.length || all.some((r) => v.m.cfg[r.config].complete) ? undefined
-    : o.scope === "lineup" ? "No frontier: no complete run group in the lineup to rank." : "No frontier yet: no complete run group to rank.");
-  /** Run group *id*'s stored reward row. */
-  const rw = (id: string) => v.m.row("reward", id);
+  // Only complete run groups are ranked (2026-11-06), on the tasks they share (STA-1223): with none in scope, or too few shared
+  // tasks to rank any on, there is no step, and the chart says why.
+  const complete = all.filter((r) => v.m.cfg[r.config].complete);
+  const note = offAxis ?? (front.length ? undefined
+    : !complete.length ? (o.scope === "lineup" ? "No frontier: no complete run group in the lineup to rank." : "No frontier yet: no complete run group to rank.")
+    : complete.some((r) => r.p?.shared === false) ? `No frontier: the run groups share a ${both} on under half of the tasks.` : undefined);
   const widths = nameWidths(v, rows.map((r) => r.config)), room = Math.ceil(Math.min(NAME_WIDTH, Math.max(...widths))) + NAME_SWATCH;
   const series: Option[] = rows.map((r, i) => ({
     // A label layout is a series option; on the chart option ECharts ignores it. It moves names apart only when it also sets
@@ -450,13 +468,13 @@ export function frontierScatter(v: View, field: "cost" | "wall", flag: "cost_fro
     itemStyle: { color: v.colorOf(r.config) ?? v.T.dot, borderColor: v.T.panel, borderWidth: 1.4 }, emphasis: { scale: 1.4, itemStyle: { borderColor: v.T.ink } },
     label: { show: true, position: "right", lineHeight: NAME_LINE, formatter: () => nameMarkup(v, r.config), rich: richNames(v),
       ...(widths[i] > NAME_WIDTH ? { width: NAME_WIDTH + NAME_SWATCH, overflow: "truncate" } : {}) },
-    data: [{ value: [r[field], r.reward], name: v.m.label[r.config], cfg: r.config }],
+    data: [{ value: [r.p.value, r.p.reward], name: v.m.label[r.config], cfg: r.config }],
   }));
   series.unshift({
     type: "custom", silent: true, z: 1, encode: { x: 0, y: [1, 2] },
     // Review finding (PR 1175, clamped frontier interval) stands: rewards run from 0 to 1, so the
     // whisker and the tooltip's interval stop where a mean can go.
-    data: rows.map((r) => { const q = rw(r.config); return [r[field], q && q.n >= 5 ? held(q.ci_low) ?? null : null, q && q.n >= 5 ? held(q.ci_high) ?? null : null]; }),
+    data: rows.map(({ p }) => [p.value, p.tasks >= 5 ? held(p.ci_low) ?? null : null, p.tasks >= 5 ? held(p.ci_high) ?? null : null]),
     renderItem: (p: CustomSeriesRenderItemParams, api: CustomSeriesRenderItemAPI) => {
       if (bad(api.value(1) as number)) return null;
       const id = rows[p.dataIndex].config, col = v.colorOf(id) ?? v.T.grey;
@@ -465,17 +483,17 @@ export function frontierScatter(v: View, field: "cost" | "wall", flag: "cost_fro
         { ...capH(a[0], a[1], 3), style: { stroke: col, lineWidth: 1.2 } }, { ...capH(b[0], b[1], 3), style: { stroke: col, lineWidth: 1.2 } }] };
     },
   });
-  series.push({ type: "line", name: "Frontier", silent: true, z: 2, step: "end", symbol: "none", lineStyle: { color: v.T.ink, width: 1.6, type: [6, 4] }, data: front.map((r) => [r[field], r.reward]) });
+  series.push({ type: "line", name: "Frontier", silent: true, z: 2, step: "end", symbol: "none", lineStyle: { color: v.T.ink, width: 1.6, type: [6, 4] }, data: front.map((r) => [r.p.value, r.p.reward]) });
   return { h: Math.max(440, (rows.length + 1) * NAME_LINE), skipped, missing, key, note, opt: { ...base(v),
     grid: { left: 20, right: room + NAME_LEAD, top: 34, bottom: 36, containLabel: true },
     // The reward axis fits the points, a tenth past each, so five groups between 0.62 and 0.73 do not share one band.
-    xAxis: fittedLogAxis(v, o.unit, o.xName, rows.map((r) => r[field]!)), yAxis: valueAxis(v, "fraction", { min: (e) => Math.max(0, Math.floor(e.min * 10) / 10 - 0.1),
+    xAxis: fittedLogAxis(v, o.unit, o.xName, rows.map((r) => r.p.value)), yAxis: valueAxis(v, "fraction", { min: (e) => Math.max(0, Math.floor(e.min * 10) / 10 - 0.1),
       max: (e) => Math.min(1, Math.ceil(e.max * 10) / 10 + 0.1), name: "Mean reward", nameEnd: true }),
     tooltip: tooltip(v, { formatter: (p: Params) => {
       const cfg = item(p)?.cfg; if (!cfg) return "";
-      const r = v.m.frontier(cfg)!, q = rw(cfg);
-      return tip(v, cfg, [["Mean reward", fmt("fraction", r.reward)], ["95% interval", q && q.n >= 5 ? `${fmt("fraction", held(q.ci_low))} to ${fmt("fraction", held(q.ci_high))}` : "too few tasks"],
-        [o.xName, fmt(o.unit, r[field])], ["On the frontier", r[flag] ? "yes" : v.m.cfg[cfg].complete ? "no" : `no, covered ${v.m.cfg[cfg].tasks}/${v.m.cfg[cfg].task_count} tasks`]], field === "cost" ? "cost_frontier" : "time_frontier");
+      const { p: at, on } = rows.find((r) => r.config === cfg)!;
+      return tip(v, cfg, [["Mean reward", fmt("fraction", at.reward)], ["95% interval", at.tasks >= 5 ? `${fmt("fraction", held(at.ci_low))} to ${fmt("fraction", held(at.ci_high))}` : "too few tasks"],
+        [o.xName, fmt(o.unit, at.value)], ...restsOn(v, cfg, at), ["On the frontier", on ? "yes" : v.m.cfg[cfg].complete ? "no" : `no, covered ${v.m.cfg[cfg].tasks}/${v.m.cfg[cfg].task_count} tasks`]], field === "cost" ? "cost_frontier" : "time_frontier");
     } }),
     series } };
 }

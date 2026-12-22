@@ -1866,6 +1866,7 @@ async def test_document_full_rounds_marker_held_updates_parts_and_backfill_predi
     assert "shuffled_marks" in str(group_ds_params.values())
     assert "retried" in str(group_ds_params.values())
     assert "complete" in str(group_ds_params.values())
+    assert "!(exists(@.points))" in str(group_ds_params.values())
     # A board stored while the registry gave a time's mean lacks these `metrics` rows. A
     # plain `contains`, without the NOT, would mark each rebuilt board instead.
     held = r"NOT \(\(analyze_board_parts\.value\[%\((\w+)\)s\] @> %\((\w+)\)s"

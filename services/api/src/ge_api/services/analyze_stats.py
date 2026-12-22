@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import partial
 from math import fsum
-from statistics import fmean, median
+from statistics import fmean, median, stdev
 from typing import Any, cast
 from uuid import UUID, uuid4
 
@@ -763,19 +763,74 @@ def usage_totals(
     return {"rounds": rounds}
 
 
-#: The measures the frontier cards set against reward, by the row field each fills.
-FRONTIER_KEYS = {"cost": "cost_usd", "wall": "wall_seconds"}
+#: The measure each frontier card sets against reward and how a point averages it over
+#: tasks, by the row field that holds a run group's own figure.
+FRONTIER_MEASURES: dict[str, tuple[str, Callable[[Iterable[float]], float]]] = {
+    "cost": ("cost_usd", fmean),
+    "wall": ("wall_seconds", median),
+}
 
 
-def _on_frontier(points: Mapping[str, tuple[float, float]]) -> set[str]:
-    """The configurations of *points* (value, reward) no other matches or beats on both
-    while beating it on one; a lower value and a higher reward are better."""
+def _covers_half(n: int, of: int) -> bool:
+    """Whether *n* tasks may stand for *of*: on 2026-12-22 the board drew 0.67 precision
+    for 16 groups from 3 of 362 tasks (STA-1218). Exactly half does."""
+    return 2 * n >= of
+
+
+def _frontier_points(
+    means: Mapping[str, Mapping[str, Mapping[str, float]]],
+    finished: Collection[str],
+    field: str,
+    board_tasks: int,
+) -> dict[str, dict[str, Any] | None]:
+    """Each run group's point on one frontier card, over the tasks every ranked group
+    has both figures for or else its own; None where its measure covers under half."""
+    key, average = FRONTIER_MEASURES[field]
+    both = {
+        config: of["reward"].keys() & of[key].keys() for config, of in means.items()
+    }
+    kept = {
+        config
+        for config, tasks in both.items()
+        if tasks and _covers_half(len(tasks), len(means[config]["reward"]))
+    }
+    # A thin group is left out before the intersection, so it cannot empty it.
+    ranked = kept & set(finished)
+    shared = set.intersection(*(both[config] for config in ranked)) if ranked else set()
+    ranks = bool(shared) and _covers_half(len(shared), board_tasks)
+    points: dict[str, dict[str, Any] | None] = dict.fromkeys(means)
+    for config in kept:
+        on_shared = ranks and config in ranked
+        tasks = shared if on_shared else both[config]
+        rewards = [means[config]["reward"][task] for task in tasks]
+        reward = fmean(rewards)
+        spread = stdev(rewards) if len(rewards) > 1 else None
+        low, high = mean_interval(reward, spread, len(rewards))
+        points[config] = {
+            "value": average(means[config][key][task] for task in tasks),
+            "reward": reward,
+            "ci_low": low,
+            "ci_high": high,
+            "tasks": len(tasks),
+            "shared": on_shared,
+        }
+    return points
+
+
+def _on_frontier(points: Mapping[str, dict[str, Any] | None]) -> set[str]:
+    """The run groups on the shared tasks that no other one matches or beats on both
+    figures while beating it on one; a lower value and a higher reward are better."""
+    ranked = {
+        config: (point["value"], point["reward"])
+        for config, point in points.items()
+        if point and point["shared"]
+    }
     return {
-        key
-        for key, (value, reward) in points.items()
+        config
+        for config, (value, reward) in ranked.items()
         if not any(
             v <= value and r >= reward and (v < value or r > reward)
-            for v, r in points.values()
+            for v, r in ranked.values()
         )
     }
 
@@ -783,40 +838,39 @@ def _on_frontier(points: Mapping[str, tuple[float, float]]) -> set[str]:
 def frontier_rows(
     cells: Sequence[dict[str, Any]], finished: Collection[str]
 ) -> list[dict[str, Any]]:
-    """Reward, cost and median time per configuration over its own tasks; the frontier
-    marks rank complete ones on those; one missing a cost or a time is on none."""
-    read = {"reward", *FRONTIER_KEYS.values()}
+    """Each run group's reward, cost and median time over its own tasks, with the point
+    each frontier card draws and whether it is on that card's frontier."""
+    read = {"reward", *(key for key, _ in FRONTIER_MEASURES.values())}
     means: dict[str, dict[str, dict[str, float]]] = {}
     for cell in cells:
         of = means.setdefault(cell["config"], defaultdict(dict))
         if cell["key"] in read and cell["mean"] is not None:
             of[cell["key"]][cell["task"]] = float(cell["mean"])
-    rows: list[dict[str, Any]] = [
-        {
-            "config": config,
-            "reward": fmean(of["reward"].values()) if of["reward"] else None,
-            "cost": fmean(of["cost_usd"].values()) if of["cost_usd"] else None,
-            "wall": median(of["wall_seconds"].values()) if of["wall_seconds"] else None,
-            "complete": config in finished,
-        }
-        for config, of in means.items()
-    ]
-    for field, mark in (("cost", "cost_frontier"), ("wall", "time_frontier")):
-        full = {
-            row["config"]: (row[field], row["reward"])
-            for row in rows
-            if row["complete"]
-            and (of := means[row["config"]])["reward"]
-            and of["reward"].keys() <= of[FRONTIER_KEYS[field]].keys()
-        }
-        front = _on_frontier(full)
-        for row in rows:
-            row[mark] = row["config"] in front
-    for row in rows:
-        row["cost_per_tenth"] = (
-            row["cost"] / (row["reward"] / 0.1)
-            if row["reward"] and row["cost"] is not None
-            else None
+    board_tasks = len({cell["task"] for cell in cells})
+    points = {
+        field: _frontier_points(means, finished, field, board_tasks)
+        for field in FRONTIER_MEASURES
+    }
+    on = {field: _on_frontier(points[field]) for field in FRONTIER_MEASURES}
+    rows: list[dict[str, Any]] = []
+    for config, of in means.items():
+        cost = points["cost"][config]
+        rows.append(
+            {
+                "config": config,
+                "reward": fmean(of["reward"].values()) if of["reward"] else None,
+                **{
+                    field: average(of[key].values()) if of[key] else None
+                    for field, (key, average) in FRONTIER_MEASURES.items()
+                },
+                "complete": config in finished,
+                "points": {field: points[field][config] for field in points},
+                "cost_per_tenth": cost["value"] / (cost["reward"] / 0.1)
+                if cost and cost["reward"]
+                else None,
+                "cost_frontier": config in on["cost"],
+                "time_frontier": config in on["wall"],
+            }
         )
     return sorted(
         rows, key=lambda r: (r["reward"] is None, -(r["reward"] or 0), r["config"])
@@ -2560,8 +2614,8 @@ BOARD_SECTIONS = (
 #: round without `retried` summed its retried attempts into its total.
 USAGE_ROUND_FIELDS = ("retried", "retried_tasks")
 #: The fields the current build writes into every frontier row; a board whose rows lack
-#: `complete` predates the 2026-11-06 complete-groups-only rule and is rebuilt once.
-FRONTIER_FIELDS = ("complete",)
+#: one predates complete-only ranking (2026-11-06) or the shared-task points (STA-1223).
+FRONTIER_FIELDS = ("complete", "points")
 #: The field the current build writes into every configuration; a board without it left
 #: out the attempts a retry replaced (STA-1226), and is rebuilt once.
 CONFIGURATION_FIELDS = ("replaced",)
