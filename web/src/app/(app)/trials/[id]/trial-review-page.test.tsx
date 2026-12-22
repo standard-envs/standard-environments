@@ -26,7 +26,7 @@ const SOURCE = "96dc37c7-3887-40ce-af12-b36b12301553";
 /** An import's record as `fetchApiTrial` returns it. */
 function imported(overrides: Record<string, unknown> = {}) {
   return {
-    sourceTrialId: null,
+    sourceTrialId: SOURCE,
     label: "regrade" as const,
     earned: 3,
     available: 5,
@@ -397,13 +397,28 @@ it("shows collapsed thinking rows and thinking tokens on TrialReview from the pr
 
 it("shows an import's points and label, and links an ungraded regrade to its original", async () => {
   renderPage(TRIAL, undefined, {
-    imported: imported({ sourceTrialId: SOURCE, label: "ungraded", earned: null, available: null }),
+    imported: imported({ earned: null, available: null }),
   });
 
-  expect(await screen.findByText("ungraded")).toBeInTheDocument();
+  expect(await screen.findByText("regrade")).toBeInTheDocument();
   expect(screen.queryByText(/\/ /)).not.toBeInTheDocument();
   const link = screen.getByRole("link", { name: "original trial" });
   expect(link).toHaveAttribute("href", `/trials/${SOURCE}`);
+});
+
+it("shows an ordinary scored import's points with no label chip and no original link", async () => {
+  renderPage(TRIAL, undefined, { imported: imported({ sourceTrialId: null, label: null }) });
+
+  expect(await screen.findByText("3 / 5")).toBeInTheDocument();
+  expect(screen.queryByText(/^(control|partial|regrade|ungraded|null)$/)).not.toBeInTheDocument();
+  expect(screen.queryByRole("link", { name: "original trial" })).not.toBeInTheDocument();
+});
+
+it("names every recorded seat missing when the trial's files are gone", async () => {
+  renderPage(TRIAL, undefined, { imported: imported() });
+
+  expect(await screen.findByText("trace missing")).toBeInTheDocument();
+  expect(screen.getByText("agent/lead/trajectory.json")).toBeInTheDocument();
 });
 
 it("names a recorded seat whose trajectory file is absent, and lists traces when no roster was recorded", async () => {

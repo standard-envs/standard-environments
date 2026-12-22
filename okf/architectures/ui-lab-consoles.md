@@ -133,12 +133,18 @@ there. Under the verdict the trial page shows "Gradings of this run" (`TrialGrad
 grading: one row per grading, the counted one first and marked `counted`, with its judge,
 kind (launch judge, regrade, another judge), reward, criteria passed and job status, each
 other grading linking to its own trial page. A run graded once shows no list.
-The submitter of an imported trial also reads `TrialDetail.imported` (`TrialImportedRead`):
-the header shows its earned and available points and its label chip (`control`, `partial`,
-`regrade`, `ungraded`), a regrade links to `/trials/<source_trial_id>` whether or not a verdict
-was recorded, and each roster seat is matched against `agent/<seat>/trajectory.json`, reading
-"trace missing" when that file is absent. A viewer who does not own the trial, and every hosted
-trial, gets `imported` null and none of this.
+The submitter of an imported trial also reads `TrialDetail.imported` (`TrialImportedRead`).
+The header shows points when `earned` and `available` are both recorded, and a label chip when
+`import_label` returns one: the first that applies of `control`, `partial`, `regrade` and
+`ungraded` (a succeeded run with no earned points). Any other import has no chip, so a partial
+regrade reads `partial` and an ungraded regrade reads `regrade`. When `source_trial_id` is set,
+the header links to `/trials/<source_trial_id>` whether or not a verdict was recorded.
+Once the traces read succeeds, each roster seat with no `agent/<seat>/trajectory.json` in the
+list reads "trace missing". The API lists seat files for `team-harness` trials. A 404 on that
+read counts as an empty list, so every roster seat reads "trace missing"; any other failed read
+marks none, and an import with no roster adds no such rows. `imported` is null for a hosted
+trial and for a viewer who fails `viewer_owns`, another admin included, because the importer
+stores every import `owner_only`.
 When a workbench source job becomes terminal, its existing refresh also invalidates
 that viewer's detail so cached partial grading metadata cannot survive the refresh.
 Finished detail stays fresh for 30 seconds; unfinished detail stays immediately
