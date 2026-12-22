@@ -137,6 +137,7 @@ def _claude_accept_hook(event: dict[str, Any]) -> AcceptedHook | None:
         except ValueError:
             return None
     resolved = root / "projects" / relative
+    calls = event.get("tool_calls")
     if (
         len(relative.parts) != 2
         or ".." in relative.parts
@@ -151,6 +152,12 @@ def _claude_accept_hook(event: dict[str, Any]) -> AcceptedHook | None:
             "kind": kind,
             "resume": event.get("source") == "resume",
             "agent": event.get("agent_id"),
+            # PostToolBatch lists a finished reply's calls; their text stays out.
+            "calls": [
+                call["tool_use_id"]
+                for call in (calls if isinstance(calls, list) else ())
+                if isinstance(call, dict) and isinstance(call.get("tool_use_id"), str)
+            ],
         },
     )
 

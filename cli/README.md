@@ -305,7 +305,9 @@ and sends work dated at or after it. A reset also discards any pending batch
 whose receipt was lost.
 
 Claude Code hooks pass events to `se workflow hook` on stdin. A detached worker
-waits one second per group of events. A later hook can finish a stopped
+waits one second per group of events. When Claude Code reports that all of a
+reply's tool calls have finished, the worker sends them after that wait. Calls
+made together go when the last one finishes. A later hook can finish a stopped
 turn when its tool result arrives late. If the worker cannot identify a
 subagent's parent, the child waits for that link, its own stop
 or the lead's session end. The worker reads the lead and subagent files under

@@ -165,7 +165,13 @@ class Session:
         return data[consumed:]
 
     def send(
-        self, target: Destination, data: bytes, *, final_at: int | None, force: bool
+        self,
+        target: Destination,
+        data: bytes,
+        *,
+        final_at: int | None,
+        force: bool,
+        batches: list[list[str]],
     ) -> None:
         """Replay an outstanding request before processing bytes appended since it."""
         row = self.row
@@ -189,6 +195,9 @@ class Session:
                 )
             final = final_at is not None
             limit = final_at - row["offset"] if final_at is not None else None
+            named = pending.get("batches") if pending else batches
+            # Only a CLI whose hooks name finished replies has a reader that takes them.
+            extra: dict[str, Any] = {"batches": named} if named else {}
             piece = target.cli.project_session(
                 data[:length],
                 next_step_id=row["base_step"] + 1,
@@ -199,6 +208,7 @@ class Session:
                 periods=periods,
                 previous=row.get("interval"),
                 carried=row.get("carried"),
+                **extra,
             )
             skip = row["last_step_id"] - row["base_step"]
             steps = piece.steps[skip:]
@@ -230,6 +240,7 @@ class Session:
                 force=force,
                 reopen=row.get("reopen", False),
                 count=len(steps),
+                batches=batches,
             )
             count = request["count"]
             metadata = {
@@ -269,7 +280,9 @@ class Session:
                 row["reopen"] = False
             row.update(last_batch=batch, last_step_id=step, pending=None)
             if step < row["base_step"]:
-                self.save(offset=0, base_step=0, base_tokens=0, interval=None)
+                self.save(
+                    offset=0, base_step=0, base_tokens=0, interval=None, carried=None
+                )
                 data = self.read()
                 continue
             if step == piece.next_step_id - 1:

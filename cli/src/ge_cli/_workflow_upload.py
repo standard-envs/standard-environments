@@ -55,8 +55,9 @@ def _session(
     return Session(path, file, root, row)
 
 
-def _flush(lead: Session, target: Destination) -> None:
-    """Flush every file before ending the lead's session or implicit run."""
+def _flush(lead: Session, target: Destination, batches: list[list[str]]) -> None:
+    """Flush every file, and the replies whose calls are in *batches*, before ending
+    the lead's session or implicit run."""
     from ge_cli import _workflow_state as state
     from ge_cli._workflow_batches import UploadFailed
 
@@ -91,7 +92,9 @@ def _flush(lead: Session, target: Destination) -> None:
             boundary = stopped.get(name)
             finished = False
             with active.record_refusal():
-                active.send(target, data, final_at=boundary, force=force)
+                active.send(
+                    target, data, final_at=boundary, force=force, batches=batches
+                )
                 finished = boundary is not None and active.row["offset"] >= boundary
             if (
                 active is not lead
@@ -112,15 +115,20 @@ def _flush(lead: Session, target: Destination) -> None:
         lead.save(ending=False, stopped=stopped)
 
 
-def _take_wakes(folder: Path, lead: Session) -> bool:
-    """Coalesce the burst and save lifecycle changes before removing its wakes."""
+def _take_wakes(folder: Path, lead: Session) -> list[list[str]] | None:
+    """Coalesce the burst and save lifecycle changes before removing its wakes.
+    Return the calls of each finished reply, or None when nothing is to be sent."""
     wakes = sorted(folder.glob("*.wake"))
     if not wakes:
-        return False
+        return None
     # Review #4333: `next` is already released here, so a hook during this wait
     # queues behind this sender (later hooks leave wakes for it) and reads its
     # own wake after us with a full second for records flushed after Stop.
     time.sleep(1)
+    # The batch hook starts just after its last tool's own, so its wake lands in this
+    # wait. It stays for the next sender; its calls count only with their results.
+    events = (json.loads(wake.read_text()) for wake in folder.glob("*.wake"))
+    batches = [event["calls"] for event in events if event.get("calls")]
     stopped = lead.row.get("stopped", {}).copy()
     send = False
     for wake in wakes:
@@ -144,7 +152,7 @@ def _take_wakes(folder: Path, lead: Session) -> bool:
     lead.save(stopped=stopped)
     for wake in wakes:
         wake.unlink()
-    return send
+    return batches if send else None
 
 
 def _enqueue(
@@ -191,7 +199,8 @@ def _enqueue(
             run,
             lead.row["session"],
         )
-        if not _take_wakes(folder, lead):
+        batches = _take_wakes(folder, lead)
+        if batches is None:
             return
         key = read_confined_text(state.key_path(workflow), root=state.home()).strip()
         periods = state.off_periods(resolved)
@@ -219,7 +228,7 @@ def _enqueue(
                 periods,
                 adapter,
             )
-            _flush(lead, target)
+            _flush(lead, target, batches)
 
 
 def upload(event: dict[str, Any], *, cli: str | None = None) -> None:

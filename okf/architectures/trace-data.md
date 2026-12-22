@@ -172,7 +172,18 @@ lock before collecting the events, so a hook arriving during an upload can
 start the next send. The worker lists pending events, waits one second for
 Claude to finish writing, then consumes the listed events. A stop arriving
 during the wait gets another full second before its final read. If the waiter
-dies, its pending event stays on disk for the next hook. Each send
+dies, its pending event stays on disk for the next hook.
+
+`PostToolBatch` runs once all of a reply's tool calls have finished, and lists their
+ids. The event keeps those ids and none of the calls' text. The worker sends that reply
+once the file holds the whole batch and a result for every call the reply shows. It also
+reads the ids from events that arrived during its wait, because the batch hook starts
+just after the last tool's own. If the file is not that far yet, a later line or a stop
+closes the reply, as it does without this hook: after Escape, or when the plugin or Claude
+Code does not run it. The ids find a sub-agent's reply too, though its hook names the
+lead's file. The saved request keeps them, so a retry sends the same steps.
+
+Each send
 reads the lead file and `agent-*.jsonl` under both `<session>/subagents/`
 and its `workflows/wf_*/` directories. A sidecar's `toolUseId` identifies
 the spawning Agent or Task call. A child can upload as soon as both the sidecar
@@ -412,6 +423,11 @@ that offset and `next_step_id`, and a file fed in pieces gives the same steps as
   Tool results do not set the time. Without a timestamp the projector leaves it null.
   The platform's native tail still stamps undated steps on arrival.
 - A turn is returned once a later line closes it.
+- With `batches` (call ids from `PostToolBatch`) the newest turn is returned if every call in
+  it has a result and it holds all the ids of one batch. A result line can precede later
+  calls of its own reply, so results alone do not count. A line of that reply that still
+  comes after it was sent is a step of its own with no usage, since each line repeats the
+  reply's usage. `carried` keeps the sent message ID for that.
 - With `final=True` (a turn-stop hook) the newest turn is returned too, if its last assistant
   line has a terminal `stop_reason` and a `text` block and the turn began before
   the stop's byte boundary when one was supplied. A thinking line of the same message

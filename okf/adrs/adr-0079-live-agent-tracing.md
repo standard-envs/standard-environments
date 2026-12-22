@@ -113,8 +113,10 @@ and trace-to-skill without slowing the single-process API.
    only the workflow id (safe to commit); the key stays in the user's `se` config folder
    and the server URL comes only from their `se` login so a cloned repo cannot redirect
    traces. Hooks detach immediately, coalesce changes within a second, and run no
-   background daemon or polling loop. Claude Code ships first through its own small
-   public marketplace repository (`standard-envs/live-traces`). Codex follows in
+   background daemon or polling loop. A Claude Code reply with tool calls goes out once
+   its `PostToolBatch` hook has listed those calls and the session file has their results;
+   no line in that file marks a reply's last call. Claude Code ships first through its
+   own small public marketplace repository (`standard-envs/live-traces`). Codex follows in
    STA-1145: `se workflow connect --cli codex` adds the hooks to the user's Codex
    settings after their own, and the user approves them in Codex. Antigravity, Grok,
    and Pi come later.
