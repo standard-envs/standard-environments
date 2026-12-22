@@ -592,6 +592,64 @@ def test_write_flags_count_only_for_the_program_that_writes(command, share):
     assert values[share] == (1.0, True)
 
 
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ('rg "a|b" file', "search"),
+        ("rg 'a|b' file", "search"),
+        ("grep -E 'foo|bar' file", "search"),
+        ("grep -e 'a|b' file", "search"),
+        ('rg "a|b" file | head -5', "search"),
+        ("cd src && rg 'a|b' file", "search"),
+        ("sed -n '1,20p' file", "read"),
+        ("sed -n 1,20p file", "read"),
+        ("sed -n '1,5p' file | head", "read"),
+        ("head -n 5 file | sed -n '1,3p'", "read"),
+    ],
+)
+def test_a_quoted_pipe_or_a_print_only_sed_is_a_read_or_search(command, expected):
+    """A `|` inside a quoted pattern is not a pipe, and `sed -n` that only prints
+    reads, so both move out of run."""
+    trace = _trace("claude-code", ("Bash", {"command": command}))
+    values = _values(agent_name="claude-code", trace=trace)
+    assert values[f"share_{expected}"] == (1.0, True)
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "sed -i 's/a/b/' file",
+        "sed --in-place 's/a/b/' file",
+        "sed -n 'w out' file",
+        "sed -n 'W out' file",
+        "sed -n 'e' file",
+        "sed -n 'r other' file",
+        "sed -n 'R other' file",
+        "sed -f script.sed file",
+        "sed --file=script.sed file",
+        "rg foo > hits.txt",
+        "rg foo >> hits.txt",
+        "cat a.py | tee b.py",
+        'rg "$(touch marker.txt)" file',
+        "rg `rm -f x` file",
+        'rg "a|b',
+        "sed -n '1,20p",
+        "awk '{print $1}' file",
+        "sed 's/a/b/' file",
+        "sed -n '1,20p' file && rm out",
+        "sed -n 's/a/b/w out' file",
+        "sed -n -i '1,5p' file",
+        "sed -n '1,5p' file | sed -i 's/a/b/' other",
+    ],
+)
+def test_a_sed_that_can_write_or_a_broken_line_stays_a_run(command):
+    """Any sed that edits, writes, reads a script or runs a command, a redirect,
+    a substitution or an unclosed quote stays a run."""
+    trace = _trace("claude-code", ("Bash", {"command": command}))
+    values = _values(agent_name="claude-code", trace=trace)
+    assert values["share_run"] == (1.0, True)
+
+
 def _steps_trace(agent: str, *steps: dict[str, Any]) -> dict[str, Any]:
     """The projection of agent steps shaped as the prod survey of 2026-10-21 found."""
     return compact_trajectory(

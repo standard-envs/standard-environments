@@ -352,22 +352,56 @@ _WRITING_FLAGS: dict[str, frozenset[str]] = {
 #: A lone `&` starts a command the program split misses, so the call stays a run.
 #: Substitutions (`$(…)`, backticks, `<(…)`) also run commands the split misses.
 _HIDDEN_COMMAND = re.compile(r"(?<![&>|])&(?![&>])|\$\(|`|<\(")
+#: A sed command that writes a file (`w`, `W`) or runs a command (`e`).
+_SED_WRITES = re.compile(r"(?:^|[\n;{}])[0-9,$.]*[wWe]")
+#: What a print-only `sed -n` script may hold: an address and `p`, `l`, `=` or `q`.
+_SED_PRINTS = re.compile(r"[0-9$,]*\s*[plq=]")
+
+
+def _sed_prints_only(words: list[str]) -> bool:
+    """`sed -n` whose script only prints, so it reads; one that can write does not."""
+    scripts, i = [], 1
+    while i < len(words):
+        word = words[i]
+        if word in ("-n", "--quiet", "--silent"):
+            i += 1
+        elif word in ("-e", "--expression") and i + 1 < len(words):
+            scripts.append(words[i + 1])
+            i += 2
+        elif word.startswith("--expression="):
+            scripts.append(word.split("=", 1)[1])
+            i += 1
+        elif word.startswith("-") or word in ("--posix", "--sandbox"):
+            return False
+        else:
+            scripts.append(word)
+            break
+    if not scripts or not all(_SED_PRINTS.fullmatch(s) for s in scripts):
+        return False
+    return all(_SED_WRITES.search(s) is None for s in scripts)
 
 
 def shell_class(line: str) -> str | None:
     """ "read" or "search" when every program in the line only reads or searches and
     nothing redirects into a file; otherwise None, and the call stays a run."""
+    from ge_api.services._shell_scan import scan_commands
+
     if ">" in _HARMLESS_REDIRECT.sub("", line) or _HIDDEN_COMMAND.search(line):
         return None
-    programs = []
-    for segment in re.split(r"&&|\|\||[;|\n]", line):
-        program = shell_program(segment)
-        flags = _WRITING_FLAGS.get(program or "", frozenset())
-        if any(word.split("=")[0] in flags for word in segment.split()):
+    parsed = scan_commands(line)
+    if parsed is None:
+        return None
+    classes = []
+    for program, words in parsed:
+        flags = _WRITING_FLAGS.get(program, frozenset())
+        if any(word.split("=")[0] in flags for word in words):
             return None
-        if program and program not in {"cd", "export", "set"}:
-            programs.append(program)
-    classes = [COMMAND_CLASSES.get(program) for program in programs]
+        if program == "sed":
+            if not _sed_prints_only(words):
+                return None
+            classes.append("read")
+        elif program not in {"cd", "export", "set"}:
+            classes.append(COMMAND_CLASSES.get(program))
     if not classes or None in classes:
         return None
     return "search" if "search" in classes else "read"
@@ -434,19 +468,7 @@ def reports_skills(harness: str | None) -> bool:
 def reads_skill_file(line: str) -> bool:
     """A shell line that only prints file contents (cat, head, a print-only `sed -n`),
     so a SKILL.md in it is loaded rather than listed, searched or written."""
-    if _DISCARDED_STDOUT.search(line):
-        return False
-    if shell_class(line) == "read":
-        return True
-    words = line.split()
-    return (
-        shell_program(line) == "sed"
-        and "-n" in words
-        and not any(w.startswith(("-i", "--in-place")) for w in words)
-        and ">" not in _HARMLESS_REDIRECT.sub("", line)
-        and not _HIDDEN_COMMAND.search(line)
-        and not re.search(r"&&|\|\||[;|\n]", line)
-    )
+    return not _DISCARDED_STDOUT.search(line) and shell_class(line) == "read"
 
 
 def reports_mcp_servers(harness: str | None, tools: Mapping[str, Any]) -> bool:

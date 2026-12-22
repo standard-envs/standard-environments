@@ -2086,7 +2086,9 @@ to drop. Each one's source is a data row, so the next harness is a row:
   stored count was None, a wrong value, and the principal named missing thinking tokens as
   a defect. The bump
   marks every stored projection stale, so that pass re-extracts all of them, not only
-  mini-swe-agent's. The trial page's transcript code (`web/src/lib/atif.ts`) reads the same step paths and
+  mini-swe-agent's. `EXTRACTOR_VERSION` 10 (2026-12-22) reclassifies a shell line whose `|`
+  sits inside quotes, and a `sed -n` whose script only prints, from run to search or read;
+  the same pass re-extracts every stored projection for that too. The trial page's transcript code (`web/src/lib/atif.ts`) reads the same step paths and
   sealed keys. A
   native transcript GE folds into steps (`universal_projection._metrics`) records a usage
   field that names reasoning (`thinking_tokens` from antigravity-cli, `reasoning` from pi and
