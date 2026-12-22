@@ -117,7 +117,10 @@ carries the typed descriptor and disappears from serialized jobs when unset.
 The predicate recognizes typed contracts and descriptors. Neither a task tag
 nor a Harbor agent name establishes operator approval. Existing Bespoke
 `team-agent` routing is unchanged. The worker can pass an explicit descriptor
-to the sizing path. Admission and stored job bindings remain separate work.
+to the sizing path. `POST /run-groups` checks the stored `task.toml` with
+`authored_workflow`, the same validation the contract runs, and stores each
+job's lineup and seat keys (STA-1076). It creates no contract, and
+`ExecutionLane.supports_team_harness` is false on every lane, so it refuses the launch.
 Batch refuses a fresh hosted team submission before writing a manifest or
 secret. A worker can recover the handle but cannot place a hosted team VM.
 The VM runner can decode the wire format and refuses hosted execution

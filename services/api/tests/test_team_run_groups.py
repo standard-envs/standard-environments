@@ -821,6 +821,12 @@ async def test_a_kept_command_takes_only_a_key_its_cli_can_use(
     context = _context()
     usable = AsyncMock()
     monkeypatch.setattr(team_submission, "assert_usable_for_run", usable)
+    # What Harbor's roster answers for these two names; loading it takes seconds.
+    monkeypatch.setattr(
+        team_submission,
+        "credential_requirements_for_agents",
+        lambda agents: [None if name == "claude" else MagicMock() for name in agents],
+    )
     keys = {"lead": str(LEAD_KEY), "worker-1": str(WORKER_KEY)}
     run = _body({"authored": True}, profile_credentials=keys).run
     targets, _ = team_submission.plan_lineups(TEAM, run, {})

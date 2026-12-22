@@ -1534,7 +1534,8 @@ runs had succeeded on the VM, failed result processing, and read "not retryable"
   (`void_trial`).** A batch job's trials carry no slot, so each rerun records the trial
   it replaces in `replaces_trial_id` (unique, one rerun per trial). `_void_rerun_pairs`
   places each unreplaced `rerunnable_trial` on a free slot of its job for the trial's own
-  target, matched from the agent entry Harbor writes into `config.agent`. A trial
+  target, matched from the agent entry Harbor writes into `config.agent`; `slot_agent_index`
+  says which entry a slot ran, the only one when its job has one. A trial
   whose agent produced a result (`agent_output`) is not rerun when it is void or when its
   grader did not score (a `verifier_not_scored` failed attempt); `regradable_trial`
   decides this (issue 1870). It also needs the tree a regrade reads, the
@@ -2988,7 +2989,9 @@ conftest stubs `require_local_docker` for each test.
 
 The AWS Batch lane was retired on 2026-10-02 ([tombstone](aws-batch.md)), and with it
 the per-execution fan-out it needed (one physical job per task, target and sample) and
-`run.parallelism`. Every lane now creates one child job per task, `max_concurrency` is
+`run.parallelism`. Every lane now creates one child job per task (a
+[team lineup](#team-lineup-run-groups-2026-12-22-sta-1076) launch creates one per task, lineup and
+round), `max_concurrency` is
 the one concurrency cap, and a launch that names `parallelism` is refused with a 422.
 Capacity and startup refusals stay typed retryable system failures through the shared
 retry-policy registry (`capacity_unavailable`, `grader_capacity_unavailable`,
@@ -5633,8 +5636,8 @@ A worker thread parses one lineup per version. The endpoint accepts named
 seat choices and an optional judge for the selection. Each exported experiment
 includes that judge's reviewed selectors under `[judge.env]` and its optional
 saved `credential_id` under `[judge]`. The CLI shows the same judge in full and
-summary output. Preview checks selector shapes without resolving secrets. Profiles, linked axes and mixed experiments remain local
-CLI inputs. It creates no jobs, run groups or ledger entries.
+summary output. Preview checks selector shapes without resolving secrets. The preview takes no profiles, linked axes or mixed
+experiments; the CLI and `POST /run-groups` do. It creates no jobs, run groups or ledger entries.
 The web client sends a seats map keyed by the task's agent names.
 An entry contains a saved credential UUID alone or a catalog harness with
 its model, credential reference, gateway, compaction and launch options.
@@ -5642,9 +5645,47 @@ Numeric options must be finite so the CLI can stream valid JSON.
 An omitted member keeps its task configuration. The seat map and profile
 experiments are separate formats. The Bespoke submission route below remains separate.
 
+## Team lineup run groups (2026-12-22, STA-1076)
+
+`POST /run-groups` takes `run.team_lineup`, the CLI experiment's lineup choices (`LineupChoices`).
+Each distinct lineup is one target, and each task, lineup and round is one job with one trial, so
+2 leads by 3 linked worker choices over 3 rounds is 18 slots and 18 jobs. `n_attempts` is the rounds,
+and `max_concurrency`, pause and cancel act on those jobs as on any others. The judge comes from `env` and
+`judge_credential_id`. `services/team_submission.py` plans, checks and writes the launch.
+
+**No lane runs one yet.** `ExecutionLane.supports_team_harness` is false for `docker` and `gcpbatch`, and
+`GET /run-groups/readiness` returns it. `require_team_lane` refuses a team launch with 409, after the replay
+lookup and task selection and before it checks a key or creates a group or job. STA-1072 and STA-1073 turn lanes on.
+
+A launch is also refused when:
+
+- it sets a field a seat names for itself, such as `agents`, `targets`, `gateway` or `credential_id`, or
+  a skill overlay, task drafts or an estimate (422);
+- it is part of `POST /run-groups/comparisons` (422), since one group already compares lineups;
+- a task's stored `task.toml` has no team, or one the hosted contract rejects (ADR-0080);
+- the choices make more than `RUN_GROUP_TARGET_LIMIT` (32) lineups, the bound `targets` already had;
+- two tasks resolve to different lineups or seats, because a group stores one roster per target;
+- the judge rides the platform gateway, since a team job has no agent route to share.
+
+`profile_credentials` maps a seat or profile name to a saved key. The key follows that runtime to each seat it
+runs, stays outside the lineup digest, and two names for one runtime must agree on it. A `seats` choice names
+its own `credential_id` instead. A key must be the caller's and runnable; when Harbor knows the CLI and no
+gateway is used, its provider and kind must fit too. A gateway seat with no key spends the owner's keys unless its
+model is self-hosted, so only the owner may launch or retry it.
+
+`run_group_targets.lineup_digest` and `run_group_team_target_seats` hold the group's lineups;
+`job_team_lineups`, `job_team_seats` and `job_seat_credentials` hold each job's. Rows hold credential IDs, never
+secrets. A run group read returns each target's `lineup_digest` and `seat_summary`, without commands, prompts or
+credentials. The digests and seat providers join a team group's comparison fingerprint; other groups' are unchanged.
+
+A retry that runs the agents again copies the source job's lineup and seats, and reads each seat's key from the
+target's seat row, which outlives a deleted key. A missing or dead key refuses the retry and names the seat. Run
+again does not swap a dead seat key, and only the submitter may rerun a launch that names one. Round completion
+skips team jobs, a campaign refuses a team launch, and `POST /jobs` takes no lineup yet.
+
 ## Multi-agent team submission (2026-12-08, STA-571)
 
-`POST /jobs` (`JobSubmitRequest`, `services/api/src/ge_api/schemas.py`, `services/api/src/ge_api/services/jobs.py`) admits `agents=["team-agent"]` on `gateway="litellm"` (`POST /run-groups` team support is deferred to the run-group/UI phase):
+`POST /jobs` (`JobSubmitRequest`, `services/api/src/ge_api/schemas.py`, `services/api/src/ge_api/services/jobs.py`) admits `agents=["team-agent"]` on `gateway="litellm"` (`POST /run-groups` support for `team-agent` is deferred to the run-group/UI phase):
 
 - **Team launch options:** `require_valid_launch_options` (for `JobSubmitRequest`) and `launch_option_kwargs` admit `TEAM_AGENT_ADMITTED_KWARGS` (`harness`, `orchestration`, `agent_names`, `max_turns`) via `admit_team_agent_kwargs`, refusing `model_effort`. `submit_task_job` resolves `_platform_gateway_intent` / `_litellm_byok_intent` against the inner harness (`codex` or `claude-code`; `antigravity` is unsupported because upstream `multi-agent-harness` calls Gemini `/v1beta/models` while GE's platform gateway exposes OpenAI and Anthropic surfaces only), clears `compaction=()` on `PlatformGatewayIntent` for team launches so active-job replay agrees on `gateway_route`, and skips single-agent `gateway_option_models` lookups.
 - **Team sizing and budget (`JobSubmitRequest.team: TeamLaunchConfig`):** Optional `team` accepts `n_agents` (`ge=1`), `hub_cpus` (`ge=1`), `hub_memory_mb` (`ge=512`, matching upstream `environment.py:236`), `budget_usd` (`gt=0`), and `agent_budget_usd` (`gt=0`), with no artificial upper caps and no cross-field refusal between `agent_budget_usd` and `budget_usd`. Sending `team` on a non-`team-agent` job is rejected with 422 because team environment kwargs have no consumer on single-agent jobs. `submit_task_job` merges `team.as_env_kwargs()` into `config["environment"]["kwargs"]` (preserving `source_build_images`) and raises `base_estimated_usd` and `estimated_usd` to at least the effective per-trial budget (`team.budget_usd`, or upstream `DEFAULT_TEAM_BUDGET_USD = 5.0` from `environment.py:207` when omitted) times `trial_count` (plus `additional_estimated_usd`) before both the BYOK budget calculation and `enforce_ceiling`.

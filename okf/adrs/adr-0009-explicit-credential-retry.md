@@ -8,7 +8,7 @@ tags:
   - credentials
   - security
   - retry
-timestamp: "2026-12-14T00:59:32Z"
+timestamp: "2026-12-22"
 status: stable
 sources:
   - "services/api/src/ge_api/services/credentials.py"
@@ -220,7 +220,7 @@ material at a worker's start.
 
 `retry_run_group_failures` takes `may_spend_owner_keys` for the acting principal (`may_spend_platform` until #1581) and raises `RunGroupRefused` after the group authorization check when the group spends the owner's keys. A clone keeps the original submitter, so the check cannot rely on the submitter.
 
-A group spends the owner's keys when the route of any one of its jobs does (`group_spends_owner_keys`). Since 2026-11-17 (#1967), `test_a_dev_cannot_retry_a_group_with_any_route_on_the_owner_keys` (deleted in STA-107) checks that a dev's retry is refused when the group's one owner's-keys route sits first or last beside caller-key and self-hosted routes, and goes through when no route is on the owner's keys.
+A group spends the owner's keys when the route of any one of its jobs does, or when a team seat uses the platform gateway with no key of its own (`group_spends_owner_keys`). A retry of a team job keeps each seat's own key, and refuses by seat name when one is gone or dead (STA-1076). Since 2026-11-17 (#1967), `test_a_dev_cannot_retry_a_group_with_any_route_on_the_owner_keys` (deleted in STA-107) checks that a dev's retry is refused when the group's one owner's-keys route sits first or last beside caller-key and self-hosted routes, and goes through when no route is on the owner's keys.
 
 ## Custom benchmark source (2026-09-30)
 

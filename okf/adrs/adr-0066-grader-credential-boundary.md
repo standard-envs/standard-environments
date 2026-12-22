@@ -5,7 +5,7 @@ description: "Isolate raw judge credentials at the verifier boundary while keepi
 resource: "services/api/src/ge_api/services/owner_trust.py"
 tags: [adr, security, credentials, judge, verifier]
 status: stable
-timestamp: "2026-12-18"
+timestamp: "2026-12-22"
 sources:
   - "services/api/src/ge_api/services/owner_trust.py"
   - "services/api/src/ge_api/services/credentials.py"
@@ -61,7 +61,8 @@ tasks closes all four channels without reversing the 2026-10-27 public
   `is_raw_judge_credential` / `raw_judge_credential_refusal` (`credentials.py`)
   are enforced across every `CredentialRole.JUDGE` submission path on every
   lane (`docker`, `gke`, `gcpbatch`): `jobs.submit_task_job` (also covering run
-  groups, reruns, round completions, and campaigns), `jobs.retry_agent_job`,
+  groups, reruns, round completions, and campaigns),
+  `team_submission.submit_team_jobs` (through the same `require_judge_key`), `jobs.retry_agent_job`,
   `jobs.retry_grading_job` (also covering additional gradings and run-group
   trial regrades), `run_group_retries._create_run_group_attempt_replacement`,
   `gate.enqueue_gate_run_idempotent`, and `harbor_checks.enqueue_harbor_checks`.

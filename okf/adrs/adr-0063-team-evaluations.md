@@ -76,8 +76,13 @@ The API reads the frozen workflow after checking task visibility. Both clients
 use the same lineup counter. The web planner exports one CLI experiment per
 version and shows the sum of trial counts before anyone allocates a machine.
 
-Only the CLI accepts profile experiments. The hosted preview accepts one
-configuration per seat and skips template comparisons.
+The CLI and `POST /run-groups` accept profile experiments. The hosted preview
+accepts one configuration per seat and skips template comparisons.
+A run group stores each distinct lineup as one target and each task, lineup and
+round as one job (STA-1076, 2026-12-22). Its tasks must share the same lineups and
+seats. A saved key is named per runtime and stays outside the lineup digest.
+[Run submission](../architectures/run-submission.md#team-lineup-run-groups-2026-12-22-sta-1076)
+lists the refusals. No lane accepts a team launch until STA-1072 and STA-1073 turn one on.
 The CLI previews one task's lineups. It groups identical runtimes on each axis
 before counting combinations. A command template counts only the model
 and reasoning arguments it consumes, including reasoning inside a model name.
@@ -92,5 +97,5 @@ and grade display can be checked independently of a hosted run. The normalized p
 shipped in place while keeping `run_groups.planned_trials_exact`,
 `job_credentials`, and Zero publications (`services/zero/publication.json`,
 which do not publish these tables) untouched. Hosted ingest/projection wiring, private runtime
-distribution, provider routing, Batch launch, experiment scheduling and comparison
+distribution, provider routing, Batch launch and comparison
 UI are separate acceptance steps on STA-1070. A preview does not allocate compute.
