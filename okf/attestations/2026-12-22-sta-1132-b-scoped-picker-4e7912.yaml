@@ -1,0 +1,12 @@
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/sta-1132-b-scoped-picker"
+  at: "2026-12-22T15:04:16.372495Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for Task QA and evidence references against the scoped-picker diff; did not reread unrelated sections."
+- note: "okf/architectures/task-qa-comparisons.md"
+  by: "codex/sta-1132-b-scoped-picker"
+  at: "2026-12-22T15:04:16.372495Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for Task QA and evidence references against the scoped-picker diff; did not reread unrelated sections."

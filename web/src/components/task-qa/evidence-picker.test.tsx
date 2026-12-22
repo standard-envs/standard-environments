@@ -324,6 +324,7 @@ it("recovers facets after a selection 413 and applies a narrowed selection", asy
   } } as unknown as QaSession;
   const calls: { include_selection?: boolean; filter: { harness: string } }[] = [];
   let refused = true;
+  let facetsUnavailable = true;
   const facets = { max_selected_runs: 100, unavailable: false, models: [{ key: "sha256:5a156166f268171aea134cc1805867b7efd8cc3747e9bf8e2c829e9623aeedf3", model: "model", model_name: "model", model_provider: "provider", reasoning_effort: null }], parts: null,
     tasks: [{ task_id: "00000000-0000-4000-8000-000000000001", task_org: "org", task_name: "Task", task_version: 1 }],
     harnesses: ["codex"], versions: ["1"], runs: [{ run_id: "00000000-0000-4000-8000-000000000002", created_at: "2026-12-22T00:00:00Z", index: 1 }], selected_run: null, runs_total: 1,
@@ -335,6 +336,10 @@ it("recovers facets after a selection 413 and applies a narrowed selection", asy
       const request = body as { include_selection?: boolean; filter: { harness: string } };
       calls.push(request);
       if (refused && !request.filter.harness && request.include_selection !== false) throw new ApiRequestError("Evidence exceeds capacity", 413);
+      if (request.include_selection === false && facetsUnavailable) {
+        facetsUnavailable = false;
+        throw new Error("Facets unavailable");
+      }
       return request.include_selection !== false ? { ...facets, selection: {
         group_ids: ["00000000-0000-4000-8000-000000000002"],
         selected_jobs: { "00000000-0000-4000-8000-000000000002": ["00000000-0000-4000-8000-000000000003"] },
@@ -347,10 +352,14 @@ it("recovers facets after a selection 413 and applies a narrowed selection", asy
   try {
     render(<QueryClientProvider client={client}><EvidencePicker row={row} benchmarkId="benchmark"
       taskIds={[]} availableTasks={[]} disabled={false} saving={false} onSave={onSave} initiallyOpen /></QueryClientProvider>);
-    await waitFor(() => expect(calls.some((request) => request.include_selection === false)).toBe(true));
+    expect(await screen.findByText(/Facets unavailable/)).toBeInTheDocument();
     expect(calls.filter((request) => request.include_selection !== false)).toHaveLength(1);
     expect(onSave).not.toHaveBeenCalled();
     expect(screen.getByRole("button", { name: "Clear run evidence" })).toBeEnabled();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(calls.filter((request) => request.include_selection === false)).toHaveLength(2));
+    expect(calls.filter((request) => request.include_selection !== false)).toHaveLength(1);
+    expect(await screen.findByText(/selection exceeds capacity/)).toBeInTheDocument();
     refused = false;
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     await waitFor(() => expect(calls.filter((request) => request.include_selection !== false)).toHaveLength(2));
