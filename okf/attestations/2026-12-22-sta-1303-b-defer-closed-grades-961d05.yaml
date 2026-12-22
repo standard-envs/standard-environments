@@ -1,0 +1,35 @@
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "agent10/sta-1303-b"
+  at: "2026-12-22T14:43:00.010064Z"
+  kind: reread
+  status: pass
+  method: "Read the Details paragraph (custom-benchmarks.md lines 1890-1897) against web/src/components/leaderboard-table.tsx:83,150-155,170-194 and the shared callers custom-benchmark-leaderboard.tsx:98,119, leaderboard-model-groups.tsx:266 and leaderboard-model-group-editor.tsx:174, plus direct tests in leaderboard-evidence.test.tsx. The rest of the note was not re-read."
+  details: "The shared Evidence component mounts task-grade status and table only while Details is open across shared callers; browser Find cannot match closed grades and no hidden search index is kept."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent10/sta-1303-b"
+  at: "2026-12-22T14:43:02.640557Z"
+  kind: reread
+  status: pass
+  method: "Read the two added lines (docs-authoring.md lines 249-251) against the custom-benchmarks-tabs-table Leaderboard cell in services/api/src/ge_api/docs_seed/custom-benchmarks.json and benchmarks-open-a-benchmark-rows in benchmarks.json. The rest of the note was not re-read."
+  details: "Names the new Custom benchmarks and Benchmarks guide sentences on closed Details task grades and browser Find."
+- note: "okf/architectures/analyze-board.md"
+  by: "agent10/sta-1303-b"
+  at: "2026-12-22T14:43:05.406909Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because okf/datasets/custom-benchmarks.md changed. Searched the whole note for task.grade, task grades, FourRowScroll, leaderboard-table, browser find, find bar, closed details, Details panel, Details opens, evidence component and inline evidence; one hit at line 948 about two checks inspecting inline evidence, plus the broader Evidence/Details hits are about stored page evidence and the Analyze Show detailed statistics details element. The rest of the note was not read."
+  details: "STA-1303-B changes only frontend leaderboard Details rendering; no backend board or page-evidence read described here changes."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "agent10/sta-1303-b"
+  at: "2026-12-22T14:43:08.063334Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because okf/datasets/custom-benchmarks.md changed. Searched the whole 321-line note for task.grade, task grades, FourRowScroll, leaderboard-table, browser find, find bar, closed details, Details panel, Details opens, evidence component, inline evidence and details: no hits. The note was not otherwise read."
+  details: "STA-1303-B changes only frontend leaderboard Details rendering."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "agent10/sta-1303-b"
+  at: "2026-12-22T14:43:10.802826Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because okf/datasets/custom-benchmarks.md changed. Searched the whole 57-line note for task.grade, task grades, FourRowScroll, leaderboard-table, browser find, find bar, closed details, Details panel, Details opens, evidence component, inline evidence and details: no hits (its tags line mentions evidence generally). The note was not otherwise read."
+  details: "STA-1303-B changes only frontend leaderboard Details rendering."
