@@ -286,6 +286,10 @@ GH_SPAWN = re.compile(r'(?<![\w./-])gh (?:api|run|release|pr|workflow)\b|"gh"')
 RETRIED_PYTHON = ["scripts/deploy_decide.py"]
 # Files that spawn `gh` off the helper, each with its call count and reason (STA-198).
 LEFT_OUT = {
+    ".github/workflows/ask-coderabbit.yml": (
+        1,
+        "it checks out no code to run the helper from",
+    ),
     ".github/workflows/deploy-landing.yml": (
         1,
         "the landing site's deploy, no release",
