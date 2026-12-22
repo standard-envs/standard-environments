@@ -211,7 +211,12 @@ def resolve_job_config(
 def _build_spec(
     manifest: PhaseManifest, config: dict[str, Any], secret: SecretPayload | None
 ) -> JobSpec:
+    """Reassemble the public and private inputs before exposing either to Harbor."""
     payload = secret or SecretPayload()
+    try:
+        payload.check_team(manifest.job_id, manifest.team_execution)
+    except ValueError as exc:
+        raise PhaseSetupError(str(exc)) from None
     if manifest.phase is BatchPhase.GRADER:
         # The regrade runs no agent: only the judge's credential may enter, and
         # an agent channel against an agent-less config is refused at launch.
@@ -227,6 +232,8 @@ def _build_spec(
         config["gateway_channel"] = manifest.gateway_channel
     return JobSpec(
         job_id=manifest.job_id,
+        team_execution=manifest.team_execution,
+        team_roles=payload.team_roles,
         harbor_job_config=config,
         # The VM is the Docker host; Harbor runs its docker provider there.
         environment="docker",
@@ -1220,6 +1227,10 @@ async def run_phase(
     manifest = PhaseManifest.model_validate_json(raw)
     if manifest.job_id != job_id or manifest.phase is not phase:
         raise PhaseSetupError("manifest does not describe this job and phase")
+    if manifest.team_execution is not None or (
+        secret and secret.team_roles is not None
+    ):
+        raise PhaseSetupError("hosted team execution is not enabled")
     validate_digest_aliases(manifest.images)
 
     work = Path(work)
@@ -1638,8 +1649,20 @@ def _load_secret_from_env(environ: dict[str, str]) -> SecretPayload | None:
     try:
         return SecretPayload.model_validate_json(raw)
     except ValidationError as exc:
-        # Pydantic echoes input values; a secret must never reach the VM log.
-        fields = sorted({str(e["loc"][0]) for e in exc.errors() if e.get("loc")})
+        # Preserve legacy field diagnostics without printing private role identifiers.
+        fields: list[str] = []
+        with suppress(ValueError):
+            data = json.loads(raw)
+            if isinstance(data, dict) and "team_roles" in data:
+                fields = ["team_roles"]
+            else:
+                fields = sorted(
+                    {
+                        str(e["loc"][0])
+                        for e in exc.errors(include_input=False)
+                        if e["loc"]
+                    }
+                )
         raise PhaseSetupError(
             f"secret payload does not match this runner image (fields: {fields}); "
             "rebuild and repin GE_GCPBATCH__RUNNER_IMAGE"

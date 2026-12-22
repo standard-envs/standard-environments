@@ -13,6 +13,10 @@ sources:
   - "packages/ge-core/tests/test_team_contract.py"
   - "packages/ge-core/src/ge_core/gcp_batch/shape.py"
   - "packages/ge-core/tests/test_gcp_batch_team_shape.py"
+  - "packages/ge-core/src/ge_core/gcp_batch/handle.py"
+  - "packages/ge-core/src/ge_core/gcp_batch/manifest.py"
+  - "packages/ge-core/src/ge_core/gcp_batch/runner.py"
+  - "packages/ge-core/tests/test_gcp_batch_team_wire.py"
 related:
   - "okf/adrs/adr-0062-public-core-private-hosted-boundary.md"
   - "okf/adrs/adr-0063-team-evaluations.md"
@@ -93,6 +97,19 @@ for preflight and Batch placement. Fit the peak of each resource independently.
 The VM must hold the declared workload even when the host reserve will not fit.
 Keep setup, play, seal and isolated verification on one deadline.
 
+## Batch wire format
+
+Use a [versioned agent manifest and handle](../architectures/two-vm-gcp-batch.md#hosted-team-wire-format)
+for the public descriptor. An older worker ignores unknown handle fields.
+Giving hosted attempts their own handle version makes that worker refuse
+the handle before it can overwrite the descriptor. Keep existing versions
+and serialized bytes for ordinary jobs, sequential steps and Bespoke teams.
+
+Bind the private seat grants to the job UUID and contract digest. The
+trusted runner receives them through the job secret. The independent
+judge keeps its own credential and gateway fields. A separate regrade
+receives neither the execution descriptor nor the participant grants.
+
 ## Implementation boundary
 
 The public interface defines the data and its validation. `JobSpec.team_execution`
@@ -102,4 +119,6 @@ nor a Harbor agent name establishes operator approval. Existing Bespoke
 `team-agent` routing is unchanged. The worker can pass an explicit descriptor
 to the sizing path. Admission and stored job bindings remain separate work.
 Batch refuses a fresh hosted team submission before writing a manifest or
-secret. Launch awaits manifest delivery and the private operator runtime.
+secret. A worker can recover the handle but cannot place a hosted team VM.
+The VM runner can decode the wire format and refuses hosted execution
+before staging inputs. Launch awaits the private operator runtime.

@@ -17,10 +17,13 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from ge_core.gcp_batch.client import TERMINAL_STATES
 from ge_core.gcp_batch.manifest import BatchPhase, CasLocation, ContainerLimits
 from ge_core.gcp_batch.usage import PhaseUsage
+from ge_core.ports.runner import TeamExecutionDescriptor
 
 #: Schemas 4-6 add preparation holds, VM-slot ownership and graded_in_place.
 #: Schemas 7-9 guard quota cancellation, Pause and pending grader stops.
 HANDLE_SCHEMA_VERSION = 9
+#: Older workers ignore unknown fields, so only hosted teams need a newer reader.
+TEAM_HANDLE_SCHEMA_VERSION = 10
 
 #: A v1 handle counted attempts only in the job name's `-rN` suffix.
 _JOB_ATTEMPT = re.compile(r"-r(\d+)$")
@@ -110,9 +113,12 @@ class PhaseRecord(BaseModel):
 class GcpBatchHandle(BaseModel):
     """Persisted job state interpreted only after its schema version is accepted."""
 
-    model_config = ConfigDict(extra="ignore")
+    model_config = ConfigDict(extra="ignore", hide_input_in_errors=True)
 
-    schema_version: int = HANDLE_SCHEMA_VERSION
+    schema_version: int = Field(default=HANDLE_SCHEMA_VERSION, strict=True, ge=1)
+    team_execution: TeamExecutionDescriptor | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     job_id: UUID
     project: str
     region: str
@@ -209,6 +215,18 @@ class GcpBatchHandle(BaseModel):
     @model_validator(mode="after")
     def upgrade_older_versions(self) -> GcpBatchHandle:
         """Upgrade v1 placement and attempts; keep records from later schemas."""
+        if self.team_execution is not None:
+            if (
+                self.schema_version != TEAM_HANDLE_SCHEMA_VERSION
+                or self.phase is not BatchPhase.AGENT
+                or not self.graded_in_place
+                or self.grader is not None
+                or self.regrade_source_job_id is not None
+            ):
+                raise ValueError("expected an in-place hosted team handle")
+            return self
+        if self.schema_version == TEAM_HANDLE_SCHEMA_VERSION:
+            raise ValueError("missing team descriptor")
         if self.schema_version >= HANDLE_SCHEMA_VERSION:
             return self
         if self.schema_version >= 2:
