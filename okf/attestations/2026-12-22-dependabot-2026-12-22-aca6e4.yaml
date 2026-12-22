@@ -61,3 +61,38 @@
   status: unknown
   method: "Dependency-only: Read the two sentences on test_litellm_proxy_pin.py against the new test_prepush_scope.py row for images/litellm-proxy/orjson_stand_in.py; they name the folder, so they still hold. The rest was not re-read."
   details: "One more path in a selection test; no text change."
+- note: "okf/research/dependabot-2026-12-22.md"
+  by: "claude/dependabot-2026-12-22"
+  at: "2026-12-22T20:08:39.946047Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note against the eight locks, the Node overrides, variables.tf, images/litellm-proxy/, the verifier Dockerfile and this branch's build, start and test output. The advisory table was generated from the alerts API."
+  details: "New note."
+- note: "okf/runbooks/platform-gateway-cloud-run.md"
+  by: "claude/dependabot-2026-12-22"
+  at: "2026-12-22T20:08:41.816370Z"
+  kind: reread
+  status: pass
+  method: "Read the LiteLLM image section against scripts/build_litellm_proxy_image.py, images/litellm-proxy/ and test_litellm_proxy_pin.py. The other sections were not re-read."
+  details: "Three more overlay packages, and the orjson stand-in with when to remove it."
+- note: "okf/runbooks/aikido-findings.md"
+  by: "claude/dependabot-2026-12-22"
+  at: "2026-12-22T20:08:43.560841Z"
+  kind: reread
+  status: pass
+  method: "Read section 5 against cli/tests/test_aikido_dependency_floors.py. The other sections were followed for this upgrade but not re-read against code."
+  details: "Names the per-major floor and override tables."
+- note: "okf/runbooks/motion-graphics.md"
+  by: "claude/dependabot-2026-12-22"
+  at: "2026-12-22T20:08:45.370242Z"
+  kind: reread
+  status: pass
+  method: "Read the Remotion version lines against motion/package.json and its lock. The rest was not re-read."
+  details: "Remotion 4.0.549."
+- note: "okf/research/fastapi-ghsa-f56c-2026-12-05.md"
+  by: "claude/dependabot-2026-12-22"
+  at: "2026-12-22T20:08:47.398250Z"
+  kind: reread
+  status: pass
+  method: "Read the overlay bullets against OVERLAY_SPECS and the LiteLLM Dockerfile. The rest was not re-read."
+  details: "Adds that the overlay gained three packages and dropped orjson on 2026-12-22."

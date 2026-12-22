@@ -108,7 +108,7 @@ The facade image exports its requirements from the root `uv.lock`, so its opente
 
 | Image | Before | After |
 | --- | --- | --- |
-| `litellm_image` | `litellm-proxy@sha256:bead697e…` | `litellm-proxy@sha256:22f40a23…` (source sha256 `db07c632…`) |
+| `litellm_image` | `litellm-proxy@sha256:bead697e…` | `litellm-proxy@sha256:561bdd1c…` (source sha256 `9de20130…`) |
 | `runtime_proxy_image` | `gateway-runtime@sha256:3ca891af…` | `gateway-runtime@sha256:74f01eb9…` (source sha256 `e280d995…`) |
 
 Both were built and pushed on beast from a clean checkout; the "Before" digests are the rollback targets.
@@ -154,8 +154,9 @@ The orjson alerts stay open because GitHub reads the locks: `infra/litellm/uv.lo
 - The LiteLLM image's build ran both `check_overlay.py` checks in the real base and built 729 API paths.
 - The pushed LiteLLM image started against `postgres:15-alpine` listening only on a unix socket, with the service's `?host=` URL and `USE_V2_MIGRATION_RESOLVER=false`, and issued a key. An earlier local build of the overlay, started without that variable, still exited 2 (P1001), so `main.tf` keeps it.
 - The same 19 requests went to that image and to one that differs only in keeping orjson, on mock models: chat, streaming, Anthropic messages, router and key aliases, a 1.7 MB body, and malformed bodies. 17 answers matched after ids and times were masked; the other two are the same 400 with different parser wording.
-- The stand-in is slower on large bodies. Median latency for a 1.7 MB body was 21.5 and 32.4 ms, against 19.0 and 18.4 with orjson; parsing 1.58 MB alone took 6.5 ms against 1.3. Small bodies showed no difference (9.3 and 11.4 ms against 7.7 and 12.0). The host was busy, so read these as rough.
+- The stand-in is slower on large bodies. Over four runs the median latency for a 1.7 MB body averaged 24.5 ms, against 20.1 with orjson; parsing 1.58 MB alone took 6.5 ms against 1.3. Small bodies showed no clear difference (medians 7.3 to 16.8 ms against 7.4 to 18.2). The host was busy, so read these as rough.
 - A local build of the facade from the same sources imports its app with opentelemetry-api 1.45.3 and pyasn1 0.6.5.
+- A local 0.4.8 verifier build passes its judge parity and criteria checks, reads a two-page PDF's text on pypdf 7.3.1, and grades `images/verifier/example` with no network: two numeric scores, and the judged dimension recorded as errored for its missing key.
 
 ## Not run
 
