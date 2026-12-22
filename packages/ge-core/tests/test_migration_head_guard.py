@@ -176,20 +176,24 @@ def test_paired_hosted_guard_checks_hosted_main_and_migrations_without_ci_query(
         status: str = "ahead",
         versions: tuple[str, str] = ("hv1", "hv1"),
         features: tuple[str, str] = ("hf1", "hf1"),
+        hosted_web: tuple[str, str] = ("hw1", "hw1"),
     ) -> None:
         """Write hosted repo API fixtures into the fake gh API directory."""
         bodies: dict[str, object] = {
             f"{hosted_repo}/git/ref/heads/main": {"object": {"sha": hosted_main}},
             f"{hosted_repo}/compare/{hosted_sha}...{hosted_main}": {"status": status},
         }
-        for sha, ver, feat in zip(
-            (hosted_sha, hosted_main), versions, features, strict=True
+        for sha, ver, feat, web in zip(
+            (hosted_sha, hosted_main), versions, features, hosted_web, strict=True
         ):
             bodies[f"{hosted_repo}/contents/migrations?ref={sha}"] = [
                 {"name": "versions", "sha": ver}
             ]
             bodies[f"{hosted_repo}/contents/ge_hosted?ref={sha}"] = [
                 {"name": "features.toml", "sha": feat}
+            ]
+            bodies[f"{hosted_repo}/contents?ref={sha}"] = [
+                {"name": "hosted_web", "sha": web}
             ]
         for url, body in bodies.items():
             (api / f"{_key(url)}.json").write_text(json.dumps(body))
@@ -228,6 +232,8 @@ def test_paired_hosted_guard_checks_hosted_main_and_migrations_without_ci_query(
     write_hosted(versions=("hv1", "hv2"))
     assert run_paired().returncode != 0
     write_hosted(features=("hf1", "hf2"))
+    assert run_paired().returncode != 0
+    write_hosted(hosted_web=("hw1", "hw2"))
     assert run_paired().returncode != 0
     write_hosted(status="diverged")
     assert run_paired().returncode != 0

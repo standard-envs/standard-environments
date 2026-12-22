@@ -65,13 +65,15 @@ if [ -n "$hosted_sha" ]; then
   hosted_token="${HOSTED_GH_TOKEN:?}"
   hosted_main="$(GH_TOKEN="$hosted_token" "$retry_network" gh api "${hosted_repo}/git/ref/heads/main" --jq .object.sha)"
   hosted_schema() {
-    local versions features
+    local versions features hosted_web
     versions="$(GH_TOKEN="$hosted_token" "$retry_network" gh api "${hosted_repo}/contents/migrations?ref=$1" \
       --jq '.[] | select(.name == "versions") | .sha')" || return 1
     features="$(GH_TOKEN="$hosted_token" "$retry_network" gh api "${hosted_repo}/contents/ge_hosted?ref=$1" \
       --jq '.[] | select(.name == "features.toml") | .sha')" || return 1
+    hosted_web="$(GH_TOKEN="$hosted_token" "$retry_network" gh api "${hosted_repo}/contents?ref=$1" \
+      --jq '.[] | select(.name == "hosted_web") | .sha')" || return 1
     [ -n "$versions" ] || return 1
-    printf '%s %s\n' "$versions" "$features"
+    printf '%s %s %s\n' "$versions" "$features" "$hosted_web"
   }
   if [ "$hosted_sha" != "$hosted_main" ]; then
     hosted_status="$(GH_TOKEN="$hosted_token" "$retry_network" gh api "${hosted_repo}/compare/${hosted_sha}...${hosted_main}" --jq .status)"

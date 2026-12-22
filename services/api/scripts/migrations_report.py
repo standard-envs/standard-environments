@@ -164,12 +164,6 @@ def database_revisions(url: str, instance: str | None = None) -> tuple[str, ...]
         engine.dispose()
 
 
-def database_revision(url: str, instance: str | None = None) -> str | None:
-    """Comma-joined database revisions for callers expecting one string or None."""
-    revisions = database_revisions(url, instance)
-    return ",".join(revisions) if revisions else None
-
-
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument(
