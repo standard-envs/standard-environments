@@ -55,6 +55,9 @@ def class_of_failure(
     # The payer rule calls whatever is not the platform's `agent`; statistics split it.
     if failure_class(failure_reason) == "system":
         return "system"
+    # Review finding (class a job naming only `source_agent_job_id` as a regrade) does
+    # not hold: none of the 7 such live jobs has a source with a stored trial
+    # (2026-12-22), so its trial is the run's one record and counts once.
     if regrade or recorded.get("phase") == "verifier":
         return "grader"
     return "system" if recorded.get("code") in IMAGE_FAILURES else "agent"
