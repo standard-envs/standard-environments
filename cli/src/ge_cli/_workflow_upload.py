@@ -53,6 +53,19 @@ def _session(
     return Session(path, file, root, row)
 
 
+def _parents_first(group: list[tuple[Session, bytes]]) -> list[tuple[Session, bytes]]:
+    """Order *group* so that each parent's prompts are read before its sub-agents."""
+    waiting, ordered = list(group), []
+    while waiting:
+        names = {active.row["session"] for active, _ in waiting}
+        ready = [
+            item for item in waiting if item[0].row.get("parent_session") not in names
+        ]
+        ordered += ready or waiting
+        waiting = [item for item in waiting if item not in ready] if ready else []
+    return ordered
+
+
 def _flush(lead: Session, target: Destination, batches: list[list[str]]) -> None:
     """Flush every file, and the replies whose calls are in *batches*, before ending
     the lead's session or implicit run."""
@@ -75,7 +88,8 @@ def _flush(lead: Session, target: Destination, batches: list[list[str]]) -> None
             name,
         )
 
-    group = target.cli.read_group(lead, target, load_session)
+    group = _parents_first(target.cli.read_group(lead, target, load_session))
+    rows = {active.row["session"]: active.row for active, _ in group}
     stopped = dict(row["stopped"])
     # Snapshot after the wait. Later hooks can complete this turn or start another.
     for active, data in group:
@@ -91,6 +105,12 @@ def _flush(lead: Session, target: Destination, batches: list[list[str]]) -> None
             finished = False
             with active.record_refusal():
                 data = active.reset_history(target, data)
+                parent = rows.get(active.row.get("parent_session"), {})
+                turns = (parent.get("carried") or {}).get("turns")
+                if turns is not None and not active.row.get("pending"):
+                    # Its own log never says whether its parent's turn was private.
+                    known = active.row.get("carried") or {}
+                    active.row["carried"] = {**known, "parent": turns}
                 if target.cli.prepare_read is not None:
                     data = target.cli.prepare_read(lead, active, target, data)
                 active.send(

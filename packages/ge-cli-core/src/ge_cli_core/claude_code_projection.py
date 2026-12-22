@@ -379,19 +379,7 @@ class ClaudeSessionProjector(IncrementalClaudeCodeProjector):
             self._consume_assistant(
                 {"id": message.get("id"), "content": []}, None, steps
             )
-        elif (
-            event.get("type") == "user"
-            and not event.get("isMeta")
-            and (
-                isinstance(content, str)
-                or (
-                    isinstance(content, list)
-                    and any(
-                        isinstance(b, dict) and b.get("type") == "text" for b in content
-                    )
-                )
-            )
-        ):
+        elif _user_text(event) is not None:
             self._flush_pending(steps)
 
     def _consume_event(
@@ -474,14 +462,85 @@ class TracingPeriods:
 
     def interval(self, timestamp: object) -> int | None:
         """Return the interval of a Claude timestamp, odd while off."""
-        if isinstance(timestamp, str):
-            try:
-                instant = datetime.fromisoformat(timestamp)
-            except ValueError:
-                return None
-            if instant.tzinfo is not None:
-                return bisect_right(self.boundaries, instant.timestamp())
+        instant = _instant(timestamp)
+        return None if instant is None else bisect_right(self.boundaries, instant)
+
+    def open_turn(self, known: dict[str, Any], now: Any) -> None:
+        """Keep the first prompt of each interval in *known*. A sub-agent's counts
+        only after one of its parent's in the same interval."""
+        here, at = self.interval(now), _instant(now)
+        if at is None or self._within(here, known.get("turns")):
+            return
+        turns, parent = known.setdefault("turns", []), known.get("parent")
+        if parent is None or any(
+            (_instant(turn) or 0) <= at for turn in self._within(here, parent)
+        ):
+            known["turns"] = [*turns, now]
+
+    def shows(self, interval: int | None, known: dict[str, Any], recap: bool) -> bool:
+        """Whether tracing is on and the turn began since it was; with no prompt known,
+        on is enough. A *recap* also needs that no switch followed the first prompt."""
+        if not self.boundaries:
+            return True
+        turns = known.get("turns")
+        if recap:
+            turns = (turns or [])[:1]
+        on = interval is not None and interval % 2 == 0
+        return on and (turns is None or bool(self._within(interval, turns)))
+
+    def _within(self, interval: int | None, turns: list[str] | None) -> list[str]:
+        """Those of *turns* that fall in *interval*."""
+        return [turn for turn in turns or () if self.interval(turn) == interval]
+
+
+def _instant(timestamp: object) -> float | None:
+    """The time a record gives, or None without a zone to place it by."""
+    if not isinstance(timestamp, str):
         return None
+    try:
+        instant = datetime.fromisoformat(timestamp)
+    except ValueError:
+        return None
+    return None if instant.tzinfo is None else instant.timestamp()
+
+
+#: How the text starts on user lines that Claude Code writes itself.
+_NOT_TYPED = (
+    "[Request interrupted by user",
+    "<bash-stdout>",
+    "<bash-stderr>",
+    "<command-name>",
+    "<local-command-",
+    "<task-notification>",
+)
+
+
+def _user_text(event: dict[str, Any]) -> str | None:
+    """The first text of a user line, or None for tool results and injected lines."""
+    message = event.get("message")
+    if event.get("type") != "user" or event.get("isMeta"):
+        return None
+    content = message.get("content") if isinstance(message, dict) else None
+    if isinstance(content, str):
+        return content
+    for block in content if isinstance(content, list) else ():
+        if isinstance(block, dict) and block.get("type") == "text":
+            return str(block.get("text") or "")
+    return None
+
+
+def _recaps(event: dict[str, Any]) -> bool:
+    """Whether Claude Code wrote this user line from earlier work: a compaction
+    summary, or the notice that a background task finished."""
+    text = _user_text(event) or ""
+    return bool(event.get("isCompactSummary")) or text.startswith("<task-notification>")
+
+
+def _opens_turn(event: dict[str, Any]) -> bool:
+    """Whether a person, or a sub-agent's parent, wrote this line as a prompt."""
+    text = (_user_text(event) or "").strip()
+    system = event.get("isCompactSummary") or event.get("promptSource") == "system"
+    return bool(text) and not system and not text.startswith(_NOT_TYPED)
 
 
 @dataclass(slots=True)
@@ -500,8 +559,11 @@ def session_lines(
     *,
     previous: int | None = None,
     force: bool = False,
+    subagent: bool = False,
+    known: dict[str, Any],
 ) -> list[SessionLine]:
-    """Keep each message and its results together for live and saved traces."""
+    """Keep each message and its results together for live and saved traces, and add
+    the prompts that open turns to *known*."""
     lines: list[SessionLine] = []
     start = 0
     while start < len(data):
@@ -518,7 +580,10 @@ def session_lines(
         interval = periods.interval(event.get("timestamp"))
         if interval is not None:
             previous = interval
-        lines.append(SessionLine(event, stop, previous))
+        if _opens_turn(event) and (subagent or not event.get("isSidechain")):
+            periods.open_turn(known, event.get("timestamp"))
+        visible = periods.shows(previous, known, _recaps(event))
+        lines.append(SessionLine(event, stop, previous, visible))
         start = stop
     if not periods.boundaries:
         return lines
@@ -526,12 +591,12 @@ def session_lines(
     first = next((line.interval for line in lines if line.interval is not None), None)
     if first is None:
         return []  # Wait for the first date rather than guessing where the file starts.
-    turns: dict[str, list[SessionLine]] = {}
+    replies: dict[str, list[SessionLine]] = {}
     calls: dict[str, str] = {}
     for line in lines:
         if line.interval is None:
             line.interval = first
-        line.visible = line.interval % 2 == 0
+            line.visible = first % 2 == 0 and not _recaps(line.event)
         message = line.event.get("message")
         if not isinstance(message, dict):
             continue
@@ -539,7 +604,7 @@ def session_lines(
         if line.event.get("type") != "assistant" or not isinstance(msg_id, str):
             msg_id = None
         else:
-            turns.setdefault(msg_id, []).append(line)
+            replies.setdefault(msg_id, []).append(line)
         content = message.get("content")
         if not isinstance(content, list):
             continue
@@ -555,12 +620,14 @@ def session_lines(
             if block.get("type") == "tool_result":
                 call = block.get("tool_use_id")
                 if isinstance(call, str) and call in calls:
-                    turns[calls[call]].append(line)
+                    replies[calls[call]].append(line)
                 else:
                     line.visible = False
-    for turn in turns.values():
-        if any(line.interval != turn[0].interval or not line.visible for line in turn):
-            for line in turn:
+    for reply in replies.values():
+        if any(
+            line.interval != reply[0].interval or not line.visible for line in reply
+        ):
+            for line in reply:
                 line.visible = False
     return lines
 
@@ -595,7 +662,8 @@ def project_claude_session(
 ) -> SessionPiece:
     """Project a session file from the last piece's end. `final` also takes a finished
     newest turn, `batches` a reply whose calls they list, and `force` all as it is."""
-    sent_id = (carried or {}).get("sent_id")
+    known = dict(carried or {})
+    sent_id = known.pop("sent_id", None)
     projector = ClaudeSessionProjector(
         next_step_id=next_step_id, subagent=subagent, sent_id=sent_id
     )
@@ -603,7 +671,12 @@ def project_claude_session(
     consumed = start = 0
     interval = previous
     for line in session_lines(
-        data, periods or TracingPeriods(), previous=previous, force=force
+        data,
+        periods or TracingPeriods(),
+        previous=previous,
+        force=force,
+        subagent=subagent,
+        known=known,
     ):
         pending = projector.pending_id
         projector.consume_line(line, steps)
@@ -624,6 +697,9 @@ def project_claude_session(
     if force or batched or ended:
         steps.extend(projector.feed([], finalize=True).steps)
         consumed, interval = start, previous
+    # Every prompt read is before `consumed`: each ends the reply it follows.
+    if sent_id:
+        known["sent_id"] = sent_id
     version = projector.agent_version
     return SessionPiece(
         steps=steps,
@@ -637,7 +713,7 @@ def project_claude_session(
         model_name=projector.model_name,
         agent_version=None if version == "unknown" else version,
         interval=interval,
-        carried={"sent_id": sent_id} if sent_id else None,
+        carried=known or None,
     )
 
 

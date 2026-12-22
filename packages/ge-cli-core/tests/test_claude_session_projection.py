@@ -12,6 +12,7 @@ import pytest
 from ge_cli_core.claude_code_projection import (
     IncrementalClaudeCodeProjector,
     SessionPiece,
+    TracingPeriods,
     project_claude_session,
 )
 
@@ -323,3 +324,175 @@ def test_a_finished_batch_never_sends_the_next_reply() -> None:
     [step] = piece.steps
     assert [call["tool_call_id"] for call in step["tool_calls"]] == ["a"]
     assert piece.consumed == len(first + first_done)
+
+
+def _at(second: int, line: bytes) -> bytes:
+    """Date one session-file line on the test's clock, whose switches are seconds."""
+    stamp = f"1970-01-01T00:00:{second:02}.000Z"
+    return json.dumps({**json.loads(line), "timestamp": stamp}).encode() + b"\n"
+
+
+def _said(text: Any, second: int, **event: Any) -> bytes:
+    """A dated user line."""
+    return _at(second, _line("user", {"content": text}, **event))
+
+
+def _reply(text: str, second: int) -> bytes:
+    """A dated reply of its own message id."""
+    return _at(second, _assistant({"type": "text", "text": text}, None, msg_id=text))
+
+
+def _shown(
+    lines: list[bytes], *switches: float, carried: dict[str, Any] | None = None
+) -> list[str]:
+    """What is sent, the same wherever one read ends and the next begins."""
+    data, periods = b"".join(lines), TracingPeriods(switches)
+    whole = project_claude_session(data, force=True, periods=periods, carried=carried)
+    for count in range(1, len(lines)):
+        end = len(b"".join(lines[:count]))
+        first = project_claude_session(data[:end], periods=periods, carried=carried)
+        rest = project_claude_session(
+            data[first.consumed :],
+            next_step_id=first.next_step_id,
+            force=True,
+            periods=periods,
+            previous=first.interval,
+            carried=first.carried,
+        )
+        assert first.steps + rest.steps == whole.steps
+    return [step["message"] for step in whole.steps]
+
+
+@pytest.mark.parametrize("prompt", [1, 3], ids=["crossed", "begun-off"])
+def test_a_turn_tracing_was_off_in_shows_nothing_after_the_switch(prompt: int) -> None:
+    """Tracing comes back before the reply; only the next prompt is sent again."""
+    lines = [
+        _said("open", 0),
+        _said("ask", prompt),
+        _reply("late", 5),
+        _at(6, CALL),
+        _at(6, RESULT),
+        _said("next", 7),
+        _reply("answer", 8),
+    ]
+    before = ["open"] + ["ask"] * (prompt == 1)
+    assert _shown(lines, 2, 4) == [*before, "next", "answer"]
+
+
+def test_the_first_switch_ever_finds_the_prompt_read_before_it() -> None:
+    """The prompt was read while the project had no switch history at all."""
+    prompt, reply = _said("ask", 1), _reply("late", 5)
+    first = project_claude_session(prompt)
+    rest = project_claude_session(
+        reply + _said("next", 6),
+        force=True,
+        periods=TracingPeriods((2, 4)),
+        previous=first.interval,
+        carried=first.carried,
+    )
+    assert [step["message"] for step in rest.steps] == ["next"]
+
+
+NOTICE = "<task-notification>\n<task-id>a1</task-id>\n<result>made up</result>"
+
+
+@pytest.mark.parametrize(
+    ("text", "event"),
+    [
+        ([{"type": "tool_result", "tool_use_id": "gone", "content": "ok"}], {}),
+        ([{"type": "text", "text": "body of a command"}], {"isMeta": True}),
+        ("This session is being continued", {"isCompactSummary": True}),
+        (NOTICE, {"promptSource": "system"}),
+        (NOTICE, {}),
+        ("made up by the program", {"promptSource": "system"}),
+        ([{"type": "text", "text": "[Request interrupted by user for tool use]"}], {}),
+        ("<bash-stdout>made-up</bash-stdout><bash-stderr></bash-stderr>", {}),
+        ("<command-name>/compact</command-name>\n<command-message>c", {}),
+        ("<local-command-stdout>Compacted</local-command-stdout>", {}),
+        ("sub-agent work in the lead's own file", {"isSidechain": True}),
+        ("  ", {}),
+    ],
+)
+def test_a_line_nobody_typed_does_not_open_a_turn(
+    text: Any, event: dict[str, Any]
+) -> None:
+    """None of these may let the rest of a private turn out."""
+    lines = [_said("private", 3), _said(text, 5, **event), _reply("late", 6)]
+    assert _shown([*lines, _said("next", 7)], 2, 4) == ["next"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "typed",
+        [{"type": "text", "text": "typed"}],
+        "<command-message>mine</command-message>\n<command-name>/mine</command-name>",
+        "<bash-input>echo made-up</bash-input>",
+    ],
+)
+def test_a_typed_prompt_opens_a_turn(text: Any) -> None:
+    """The model answers each of these, so sending resumes with it."""
+    lines = [_said("private", 3), _said(text, 5), _reply("answer", 6)]
+    assert _shown(lines, 2, 4)[1:] == ["answer"]
+
+
+@pytest.mark.parametrize(
+    ("text", "event"),
+    [("This session is being continued", {"isCompactSummary": True}), (NOTICE, {})],
+)
+def test_a_recap_is_sent_only_before_a_switch(text: str, event: dict[str, Any]) -> None:
+    """It can repeat private turns, even in a turn that is sent itself."""
+    recap = _said(text, 6, **event)
+    lines = [_said("ask", 1), _reply("answer", 1), _said("next", 5), recap]
+    assert _shown(lines) == ["ask", "answer", "next", text]
+    assert _shown(lines, 8) == ["ask", "answer", "next", text]
+    assert _shown(lines, 2, 4) == ["ask", "answer", "next"]
+    assert _shown([recap, _said("next", 7)], 2, 4) == ["next"]
+
+
+def test_with_no_prompt_known_a_reply_written_while_on_is_sent() -> None:
+    """Saved state from an older version does not say which turn is open."""
+    assert _shown([_reply("answer", 5)], 2, 4) == ["answer"]
+
+
+@pytest.mark.parametrize(
+    ("parent", "expected"),
+    [([1, 3], []), ([3, 6], []), ([4], ["task", "work"]), (None, ["task", "work"])],
+    ids=["private", "later-prompt", "public", "parent-unknown"],
+)
+def test_a_subagent_shows_only_what_its_parents_turn_does(
+    parent: list[int] | None, expected: list[str]
+) -> None:
+    """It starts at 5, after tracing came back, and its own log says no more."""
+    known = parent and [f"1970-01-01T00:00:{at:02}.000Z" for at in parent]
+    piece = project_claude_session(
+        _said("task", 5, isSidechain=True)
+        + _at(
+            7,
+            _line(
+                "assistant",
+                {"id": "m", "content": [{"type": "text", "text": "work"}]},
+                isSidechain=True,
+            ),
+        ),
+        subagent=True,
+        force=True,
+        periods=TracingPeriods((2, 4)),
+        carried={"parent": known} if known else None,
+    )
+    assert [step["message"] for step in piece.steps] == expected
+
+
+def test_a_repaired_history_keeps_the_open_turn_private() -> None:
+    """The repair renumbers the intervals; the prompt's own time still tells."""
+    first = project_claude_session(
+        _said("ask", 5), periods=TracingPeriods((2, 4)), previous=None
+    )
+    rest = project_claude_session(
+        _reply("late", 9) + _said("next", 10),
+        force=True,
+        periods=TracingPeriods((float("-inf"), 8)),
+        previous=1,
+        carried=first.carried,
+    )
+    assert [step["message"] for step in rest.steps] == ["next"]

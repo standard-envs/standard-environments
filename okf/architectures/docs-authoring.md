@@ -139,6 +139,7 @@ named runs, seats, lanes and ending a run.
 It lists the credentials the uploader masks, the symlink rules and how
 to sign back in. It covers resumed sessions, retries and which session pauses
 when a batch is malformed or a step is too large.
+It says what a tracing switch in the middle of a Claude Code or Codex turn keeps back, and that a later reply can still mention private work.
 Its Antigravity paragraph covers hook setup, parent display, manual completion, terminal override handling, switch-second exclusion and the idle boundary after a tracing switch.
 Its Pi paragraph covers extension setup, detached hook execution, fork history exclusion, named-run variables, session file confinement and stated Pi limits.
 The API keys guide's CLI example prints the signed-in user ID. The Credentials

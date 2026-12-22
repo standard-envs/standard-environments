@@ -501,9 +501,23 @@ that offset and `next_step_id`, and a file fed in pieces gives the same steps as
   dated line across reads. Leading undated lines take the first date. With switch
   history and no date yet, the uploader waits. After a history reset it treats
   undated lines as private until a new timestamp establishes their interval.
-- A message and its tool results are omitted together if any part falls in an
-  off period or they span a switch. Omitted bytes consume no step numbers or
-  tokens. A wholly private session sends neither batches nor an end. Retries
+- Once tracing is off at any point of a Claude Code or Codex turn, nothing more of
+  that turn is sent, sub-agents included, until the next prompt. The saved session's
+  `carried.turns` holds the time of the first prompt in each interval between
+  switches, and a record is sent only if one of them is in its own interval. A log
+  with no known prompt sends what was written while on.
+  A person's text line opens a Claude Code turn. Tool results, `isMeta` lines,
+  compaction summaries, interrupt markers, local commands, command output and lines
+  with `promptSource: system` do not. `task_started` opens a Codex turn, so a message
+  typed during a turn does not. A sub-agent's prompt opens one only after a prompt of
+  its direct parent in the same interval (`carried.parent`). If no hook has named a
+  Codex parent's log yet, the sub-agent's own prompts decide.
+- After a switch that follows a session's first prompt, a compaction summary (Claude
+  Code) and a finished task's notice (`<task-notification>`, Codex
+  `<subagent_notification>`) are never sent, as they can repeat private work. A later
+  reply can still mention it.
+- A message and its tool results are omitted together if any part is. Omitted
+  bytes consume no step numbers or tokens. A wholly private session sends neither batches nor an end. Retries
   use the original switch history unless it was reset. After a reset, a retry
   with no steps recovers the server counters. The uploader skips the pending
   batch's completed turns even if dated after the reset boundary. It keeps

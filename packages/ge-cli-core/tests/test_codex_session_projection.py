@@ -362,6 +362,104 @@ def test_reply_touching_an_off_period_is_never_sent(off: int, on: int) -> None:
     assert piece.consumed == len(log.data)
 
 
+def _message(log: Log, role: str, text: str) -> Log:
+    """Append an input message in the part type Codex gives one."""
+    content = [{"type": "input_text", "text": text}]
+    return log.add("response_item", type="message", role=role, content=content)
+
+
+START = 1767225600.0 + 355 * 86400
+
+
+def _at(log: Log, second: int) -> Log:
+    """Move the log's clock."""
+    log.second = second
+    return log
+
+
+def _shown(log: Log, *switches: int, **known: Any) -> list[str]:
+    """What is sent, the same wherever one read ends and the next begins."""
+    data = log.data
+    periods = TracingPeriods(tuple(START + second for second in switches))
+    whole = project_codex_session(data, force=True, periods=periods, carried=known)
+    for end in [at + 1 for at, byte in enumerate(data) if byte == ord("\n")][:-1]:
+        first = project_codex_session(data[:end], periods=periods, carried=known)
+        rest = project_codex_session(
+            data[first.consumed :],
+            next_step_id=first.next_step_id,
+            force=True,
+            periods=periods,
+            previous=first.interval,
+            carried=first.carried,
+        )
+        assert first.steps + rest.steps == whole.steps
+    return _texts(whole.steps)
+
+
+@pytest.mark.parametrize("prompt", [1, 3], ids=["crossed", "begun-off"])
+def test_a_turn_tracing_was_off_in_shows_nothing_after_the_switch(prompt: int) -> None:
+    """Tracing comes back before the reply; only the next prompt is sent again."""
+    log = _at(Log().meta(), prompt).prompt("ask")
+    _at(log, 5).message("assistant", "late").call("c1").result("c1", "late").close()
+    _at(log, 7).prompt("next").message("assistant", "answer").close()
+    assert _shown(log, 2, 4) == ["ask"] * (prompt == 1) + ["next", "answer"]
+
+
+def test_the_first_switch_ever_finds_the_prompt_read_before_it() -> None:
+    """The prompt was read while the project had no switch history at all."""
+    log = _at(Log().meta(), 1).prompt("ask")
+    first = project_codex_session(log.data)
+    _at(log, 5).message("assistant", "late").close()
+    rest = project_codex_session(
+        _at(log, 6).prompt("next").data[first.consumed :],
+        periods=TracingPeriods((START + 2, START + 4)),
+        previous=first.interval,
+        carried=first.carried,
+    )
+    assert _texts(rest.steps) == ["next"]
+
+
+@pytest.mark.parametrize(
+    ("role", "text"),
+    [
+        ("user", "typed during the turn"),
+        ("developer", "made-up instructions"),
+        ("user", "<environment_context>made up</environment_context>"),
+        ("user", "<turn_aborted>\nmade up\n</turn_aborted>"),
+        ("user", "<subagent_notification>\n{}\n</subagent_notification>"),
+    ],
+)
+def test_a_message_inside_a_turn_does_not_open_one(role: str, text: str) -> None:
+    """Whatever follows it still answers the private prompt."""
+    log = _at(Log().meta(), 3).prompt("private")
+    _message(_at(log, 5), role, text).message("assistant", "late").close()
+    assert _shown(_at(log, 7).prompt("next"), 2, 4) == ["next"]
+
+
+def test_a_finished_subagents_notice_is_sent_only_before_a_switch() -> None:
+    """It can hold a private sub-agent's answer, even in a turn that is sent itself."""
+    notice = "<subagent_notification>\n{}\n</subagent_notification>"
+    log = _at(Log().meta(), 1).prompt("ask")
+    _message(_at(log, 5).prompt("next"), "user", notice)
+    assert _shown(log) == _shown(log, 8) == ["ask", "next", notice]
+    assert _shown(log, 2, 4) == ["ask", "next"]
+
+
+@pytest.mark.parametrize(
+    ("parent", "expected"),
+    [([1, 3], []), ([3, 6], []), ([4], ["task", "work"])],
+    ids=["private", "later-prompt", "public"],
+)
+def test_a_subagent_shows_only_what_its_parents_turn_does(
+    parent: list[int], expected: list[str]
+) -> None:
+    """It starts at 5, after tracing came back, and its own log says no more."""
+    log = _at(Log().meta("child"), 5).prompt("task")
+    _at(log, 7).message("assistant", "work").close()
+    known = [f"2026-12-22T00:00:{at:02d}.000Z" for at in parent]
+    assert _shown(log, 2, 4, parent=known) == expected
+
+
 def test_malformed_record_does_not_stop_the_reader() -> None:
     """One unreadable line is passed over and the rest is sent."""
     log = Log().meta()

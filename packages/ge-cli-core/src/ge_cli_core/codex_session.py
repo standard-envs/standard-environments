@@ -30,6 +30,7 @@ class _Record:
     payload: dict[str, Any]
     stop: int
     interval: int | None
+    visible: bool = True
 
     @property
     def is_input(self) -> bool:
@@ -51,13 +52,31 @@ class _Record:
     @property
     def tells_of_stop(self) -> bool:
         """Whether this is the message Codex adds once the user stops a turn."""
+        return self._holds("turn_aborted")
+
+    @property
+    def recaps(self) -> bool:
+        """Whether this is the message Codex adds once a sub-agent finishes."""
+        return self._holds("subagent_notification")
+
+    @property
+    def opens_turn(self) -> bool:
+        """Whether a turn starts here. A message typed during one starts none, since
+        its reply still answers the prompt before it."""
+        return (
+            self.event.get("type") == "event_msg"
+            and self.payload.get("type") == "task_started"
+        )
+
+    def _holds(self, tag: str) -> bool:
+        """Whether this is a message Codex wrote itself, wrapped in *tag*."""
         parts = self.payload.get("content") if self.is_input else None
         return any(
             isinstance(part, dict)
             and part.get("type") == "input_text"
             and isinstance(text := part.get("text"), str)
-            and text.strip().startswith("<turn_aborted>")
-            and text.strip().endswith("</turn_aborted>")
+            and text.strip().startswith(f"<{tag}>")
+            and text.strip().endswith(f"</{tag}>")
             for part in (parts if isinstance(parts, list) else ())
         )
 
@@ -185,7 +204,7 @@ def project_codex_session(
     steps: list[dict[str, Any]] = []
     tokens: int | None = None
     consumed, interval = 0, previous
-    # The model of the turn and Codex's own token total, as far as `consumed`.
+    # The turn's model, Codex's own token total and the prompts, as far as `consumed`.
     known = dict(carried or {})
     group: list[_Record] = []
 
@@ -207,10 +226,9 @@ def project_codex_session(
             elif kind == "token_usage_record" and isinstance(named, str):
                 model = named
         model = model or known.get("model")
-        kinds = {record.interval for record in group}
         if not periods.boundaries or (
-            len(kinds) == 1
-            and all(kind is not None and kind % 2 == 0 for kind in kinds)
+            len({record.interval for record in group}) == 1
+            and all(record.visible for record in group)
         ):
             made: list[dict[str, Any]] = []
             replied = False
@@ -239,6 +257,9 @@ def project_codex_session(
         # Wait for the child's first own record, or a date that says on or off.
         records = []
     for index, record in enumerate(records):
+        if record.opens_turn:
+            periods.open_turn(known, record.event.get("timestamp"))
+        record.visible = periods.shows(record.interval, known, record.recaps)
         if record.is_input:
             close()
         group.append(record)

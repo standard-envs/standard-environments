@@ -1,0 +1,21 @@
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1443-switch-turns"
+  at: "2026-12-22T22:14:00.537491Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:455-490 and adr-0079:120-136 against the whole diff of claude_code_projection.py, codex_session.py, _workflow_upload.py and _workflow_batches.py. The rest of each note was not read again."
+  details: "Once tracing is off at any point of a Claude Code or Codex turn, nothing more of it is sent, sub-agents included, and recaps written after a switch are never sent."
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "claude/sta-1443-switch-turns"
+  at: "2026-12-22T22:14:00.537491Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:455-490 and adr-0079:120-136 against the whole diff of claude_code_projection.py, codex_session.py, _workflow_upload.py and _workflow_batches.py. The rest of each note was not read again."
+  details: "Once tracing is off at any point of a Claude Code or Codex turn, nothing more of it is sent, sub-agents included, and recaps written after a switch are never sent."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1443-switch-turns"
+  at: "2026-12-22T22:15:10.296176Z"
+  kind: reread
+  status: pass
+  method: "Read docs-authoring.md:130-146 against the switch sentences of cli-workflow-p in docs_seed/cli.json. The rest was not read again."
+  details: "The workflow tracing section says what a switch in the middle of a turn keeps back."

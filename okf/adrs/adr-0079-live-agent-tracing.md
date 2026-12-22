@@ -125,8 +125,9 @@ and trace-to-skill without slowing the single-process API.
    separate work.
    The client keeps per-project off periods in private user state. It excludes
    lead and subagent messages written while off, including their tool results.
-   Claude Code, Codex and Pi skip a turn that crosses either switch, including its
-   tool results.
+   Once tracing is off at any point of a Claude Code or Codex turn, nothing more
+   of that turn is sent, sub-agents included, until the next prompt.
+   Pi skips a turn that crosses either switch, including its tool results.
 
    Antigravity retains steps sent before a switch and drops steps while held.
    It records the acknowledged byte offset and interval together so reconnecting

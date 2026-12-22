@@ -190,6 +190,9 @@ class Session:
                 base_step=self.row["last_step_id"],
             )
         )
+        parent = (self.row.get("carried") or {}).get("parent")
+        if rewind and parent is not None:
+            changes["carried"] = {"parent": parent}
         saved = self.row.get("saved")
         if target.cli.reset_saved is not None and isinstance(saved, dict):
             changes["saved"] = target.cli.reset_saved(saved, rewind)

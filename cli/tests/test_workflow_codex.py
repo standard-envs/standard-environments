@@ -274,6 +274,35 @@ def test_grandchild_with_private_work_first_keeps_its_parent(
     assert sent[0][1]["parent_session"] == CHILD
 
 
+def test_subagent_of_a_private_turn_stays_private(
+    codex: Codex, sent: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """It starts after tracing came back, so only its parent's log can tell."""
+    off = datetime.fromisoformat("2026-12-22T10:05:12Z").timestamp()
+    periods = TracingPeriods((off, off + 10))
+    monkeypatch.setattr(state, "off_periods", lambda project: periods)
+    started = ("event_msg", {"type": "task_started"})
+    lead, child, later = (codex.file(n) for n in (LEAD, CHILD, GRANDCHILD))
+    codex.second = 15
+    codex.open(lead, LEAD)
+    codex.write(lead, started, _said("user", "private"))
+    codex.second = 24
+    codex.hook("PostModelRequest", lead)
+    for path, name, second in ((child, CHILD, 25), (later, GRANDCHILD, 40)):
+        codex.second = second
+        codex.open(path, name, LEAD)
+        codex.write(path, started)
+        codex.turn(path, f"task at {second}", f"work at {second}")
+        codex.second += 5
+        codex.write(lead, started)
+        codex.turn(lead, f"next at {codex.second}", "answer")
+        codex.hook("PostToolUse", path, name)
+    codex.hook("Stop", lead)
+    assert _shown(sent, LEAD) == ["next at 30", "answer", "next at 45", "answer"]
+    assert _shown(sent, CHILD) == []
+    assert _shown(sent, GRANDCHILD) == ["task at 40", "work at 40"]
+
+
 def test_grandchild_of_an_older_codex_keeps_its_parent(
     codex: Codex, sent: list[Any]
 ) -> None:
