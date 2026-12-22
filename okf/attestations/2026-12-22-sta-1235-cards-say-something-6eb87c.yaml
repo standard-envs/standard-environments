@@ -31,3 +31,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: searched both notes for analyze-board/, By task, See more, thin term or sector, Where the order, Retries per round, analysis-more, typical task and oneFigure. One hit, main-vm's sentence on the public Benchmarks page's See more tiles, was read and still holds. Neither note was read otherwise."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1235-cards-say-something"
+  at: "2026-12-22T10:03:14.327922Z"
+  kind: reread
+  status: pass
+  method: "Reread the lines on measures left out of Ranked, Time to first token and Failure signals (3585-3603) against flatNote in analyze-board.tsx and alike in board-cards.tsx; the rest of the note was not reread"
+  details: "The list's heading now says the same rounded value (local review of STA-1235)"

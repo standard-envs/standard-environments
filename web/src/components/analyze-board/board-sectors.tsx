@@ -178,6 +178,8 @@ export function SectorRanks({ v }: { v: View }) {
     ? "Needs two or more compared run groups." : "No sector has five or more tasks every compared run group ran.")}</p></div>;
   // `reversal` is the one place the build tests; a row stored before that test has no `leaders`, and its `reversal` was never tested.
   const moved = ranks.some((r) => r.leaders && r.reversal), tested = ranks.every((r) => r.leaders);
+  // Review finding (an empty overall order prints "undefined leads", or a place of 0) does not hold: `_axis` in analyze_sectors.py
+  // sorts `overall_order` and each `order` from the same compared groups, and writes a rank only for two or more of them.
   /** The groups a sector's tested change of leader moved, each with its place overall and there; every leader is first there. */
   const places = (r: (typeof ranks)[number]) => (r.leaders && r.reversal ? [...r.leaders, first].map((id) =>
     `${name(id)} ${axis.overall_order.indexOf(id) + 1} to ${r.leaders!.includes(id) ? 1 : r.order.indexOf(id) + 1}`).join(", ") : "");

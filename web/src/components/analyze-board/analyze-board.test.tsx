@@ -698,7 +698,7 @@ it("lists the flat first-token configuration value with its unit instead of rank
   const card = configurationCard();
   expect(card.queryByRole("img")).toBeNull();
   expect(card.queryByRole("button")).toBeNull();
-  fireEvent.click(card.getByText(/same value for every run group/));
+  fireEvent.click(card.getByText(/same rounded value for every run group/));
   expect(card.getByText(/Time to first token, p50 \(875 ms\)/)).toBeVisible();
 });
 
@@ -921,7 +921,7 @@ it("keeps a card whose every measure holds one value, naming them instead of dro
   const section = await screen.findByRole("region", { name: "Consistency and reruns" });
   expect(within(section).getByText("Failure signals")).toBeTruthy();
   // A long list (110 grader dimensions on Writing Output Bench) opens from its count.
-  const count = within(section).getByText("1 measure not offered: the same value for every run group");
+  const count = within(section).getByText("1 measure not offered: the same rounded value for every run group");
   expect(count.tagName).toBe("SUMMARY");
   expect(count.closest("details")!.textContent).toContain("Agent failure rate (0.00)");
 });

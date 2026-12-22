@@ -221,6 +221,8 @@ const SCORE: Measure[] = [{
   },
 }];
 
+// Review finding (groups with no measures row still count here) does not hold: `public_benchmarks.py` writes a `bytask` part's groups
+// from the same list as the `measures` rows, and a public page has no lineup to narrow them.
 /** The key of the task By task opens on, as the app's: of *tasks* the most groups have a mean on, the one where those means lie
  *  closest to each group's own median over *tasks*. */
 function typicalTask(tasks: PublicByTaskPart["tasks"]): string | undefined {

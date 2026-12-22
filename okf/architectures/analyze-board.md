@@ -3609,7 +3609,7 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   also leave out a measure two or more run groups have when every bar would print the same text (`alike`, on the text
   `uprightLabels` puts over a bar), as RandomBench's models used, 1.000 to 1.039, prints 1.0 sixteen times. By task still offers
   such a measure, since single tasks can differ. The card lists each omitted measure and its value under
-  "the same value for every run group". If all measures are omitted, the card keeps its
+  "the same rounded value for every run group". If all measures are omitted, the card keeps its
   title and that list. Failure signals says how many of all run groups
   record its measure. This applies to every lane alike.
 - **A recorded zero cannot sit on a log axis**, so the log frontier scatters (`cost_frontier`,
