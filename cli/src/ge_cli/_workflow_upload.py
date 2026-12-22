@@ -48,9 +48,7 @@ def _session(
             seat=os.environ.get("SE_WORKFLOW_SEAT") or None,
             last_batch=0,
             last_step_id=0,
-            offset=0,
-            base_step=0,
-            base_tokens=0,
+            **Session.INITIAL_CURSOR,
         )
     return Session(path, file, root, row)
 

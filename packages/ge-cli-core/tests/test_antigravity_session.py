@@ -442,3 +442,125 @@ def test_made_up_model_change_uses_each_reply_model() -> None:
     ]
     assert [step["metrics"]["prompt_tokens"] for step in piece.steps] == [15, 20]
     assert piece.total_tokens == 50
+
+
+def test_delayed_stop_behind_read_record_cannot_clear_hold_or_advance_boundary() -> (
+    None
+):
+    """A delayed Stop behind a read record keeps work held and stays unrecorded."""
+    first = record("USER_INPUT", "first", created_at="1970-01-01T00:01:30Z")
+    second = record(
+        "GENERIC", "running", created_at="1970-01-01T00:01:32Z", status="RUNNING"
+    )
+    after_switch = record(
+        "SYSTEM_MESSAGE", "private result", created_at="1970-01-01T00:03:30Z"
+    )
+    piece1 = project_antigravity_session(first + second)
+    assert [step["message"] for step in piece1.steps] == ["first", "running"]
+    piece2 = project_antigravity_session(
+        b"",
+        privacy=piece1.saved["privacy"],
+        idle_stops=[{"boundary": len(first), "generation": 0}],
+        idle_history=piece1.saved["idle_history"],
+        start_offset=piece1.consumed,
+    )
+    assert piece2.saved["privacy"]["idle_boundary"] < piece1.consumed
+    assert piece2.saved["idle_history"] == []
+    piece3 = project_antigravity_session(
+        after_switch,
+        periods=TracingPeriods((100.0, 200.0)),
+        privacy=piece2.saved["privacy"],
+        idle_stops=piece2.saved["idle_stops"],
+        idle_history=piece2.saved["idle_history"],
+        start_offset=piece1.consumed,
+    )
+    assert piece3.steps == []
+    assert piece3.held is True
+
+
+def test_replay_from_zero_after_two_off_on_cycles_matches_first_pass() -> None:
+    """Rewinding to 0 keeps effective stops, drops late ones and replays identically."""
+    from ge_cli_core.antigravity_session import reset_antigravity_saved
+
+    r1 = record("USER_INPUT", "prompt 1", created_at="1970-01-01T00:00:50Z")
+    p1 = record("GENERIC", "private 1", created_at="1970-01-01T00:02:30Z")
+    p1_res = record(
+        "SYSTEM_MESSAGE", "private res 1", created_at="1970-01-01T00:03:30Z"
+    )
+    dropped = record("USER_INPUT", "dropped held", created_at="1970-01-01T00:03:35Z")
+    r2 = record(
+        "PLANNER_RESPONSE",
+        "prompt 2",
+        created_at="1970-01-01T00:03:40Z",
+        input_tokens=10,
+        output_tokens=5,
+    )
+    p2 = record("GENERIC", "private 2", created_at="1970-01-01T00:05:50Z")
+    p2_res = record(
+        "SYSTEM_MESSAGE", "private res 2", created_at="1970-01-01T00:06:50Z"
+    )
+    r3 = record(
+        "PLANNER_RESPONSE",
+        "prompt 3",
+        created_at="1970-01-01T00:07:00Z",
+        input_tokens=20,
+        output_tokens=7,
+    )
+
+    offset = 0
+    next_id = 1
+    saved: dict[str, Any] = {}
+    pass1_steps: list[tuple[int, str]] = []
+    pass1_tokens = 0
+
+    def feed(
+        chunk: bytes,
+        switches: tuple[float, ...],
+        extra_stops: list[dict[str, int]] | None = None,
+    ) -> None:
+        nonlocal offset, next_id, saved, pass1_tokens
+        stops = list(saved.get("idle_stops", [])) + list(extra_stops or [])
+        piece = project_antigravity_session(
+            chunk,
+            next_step_id=next_id,
+            periods=TracingPeriods(switches),
+            privacy=saved.get("privacy"),
+            idle_stops=stops,
+            idle_history=saved.get("idle_history"),
+            start_offset=offset,
+        )
+        pass1_steps.extend((s["step_id"], s["message"]) for s in piece.steps)
+        pass1_tokens += piece.total_tokens or 0
+        offset += piece.consumed
+        next_id = piece.next_step_id
+        saved = piece.saved
+
+    feed(r1, (), [{"boundary": len(r1), "generation": 0}])
+    held_boundary = len(r1) + len(p1) + len(p1_res)
+    feed(p1 + p1_res + dropped, (100.0, 200.0))
+    # Late Stop captured before `dropped` arrives after `dropped` was read and dropped.
+    feed(b"", (100.0, 200.0), [{"boundary": held_boundary, "generation": 2}])
+    feed(b"", (100.0, 200.0), [{"boundary": offset, "generation": 2}])
+    feed(r2, (100.0, 200.0))
+    feed(p2 + p2_res, (100.0, 200.0, 300.0, 400.0))
+    feed(b"", (100.0, 200.0, 300.0, 400.0), [{"boundary": offset, "generation": 4}])
+    feed(r3, (100.0, 200.0, 300.0, 400.0))
+    assert pass1_steps == [(1, "prompt 1"), (2, "prompt 2"), (3, "prompt 3")]
+    assert pass1_tokens == 42
+
+    rewound = reset_antigravity_saved(saved, keep_stops=True)
+    assert "privacy" not in rewound
+    assert all(s["boundary"] != held_boundary for s in rewound["idle_stops"])
+    full = r1 + p1 + p1_res + dropped + r2 + p2 + p2_res + r3
+    replay = project_antigravity_session(
+        full,
+        next_step_id=1,
+        periods=TracingPeriods((100.0, 200.0, 300.0, 400.0)),
+        privacy=rewound.get("privacy"),
+        idle_stops=rewound.get("idle_stops"),
+        idle_history=rewound.get("idle_history"),
+        start_offset=0,
+    )
+    assert [(s["step_id"], s["message"]) for s in replay.steps] == pass1_steps
+    assert replay.total_tokens == pass1_tokens
+    assert reset_antigravity_saved(saved, keep_stops=False) == {}

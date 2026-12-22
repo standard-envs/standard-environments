@@ -15,7 +15,10 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 from uuid import uuid4
 
-from ge_cli_core.antigravity_session import project_antigravity_session
+from ge_cli_core.antigravity_session import (
+    project_antigravity_session,
+    reset_antigravity_saved,
+)
 from ge_cli_core.claude_code_projection import (
     SessionPiece,
     TracingPeriods,
@@ -92,6 +95,7 @@ class WorkflowCli:
     project_stateful: (
         Callable[[Session, bytes, dict[str, Any]], SessionPiece] | None
     ) = None
+    reset_saved: Callable[[dict[str, Any], bool], dict[str, Any]] | None = None
 
 
 #: Our own package, without Python settings (`-E`) or the folder a hook runs in (`-P`):
@@ -575,8 +579,18 @@ def _antigravity_prepare_read(
     if markers:
         saved = session.row.get("saved", {}).copy()
         stops = saved.get("idle_stops", [])
-        saved["idle_stops"] = stops + [stop for stop in markers if stop not in stops]
-        session.save(saved=saved)
+        known = {
+            (item["boundary"], item["generation"])
+            for item in (*stops, *saved.get("idle_history", []))
+        }
+        added = [
+            stop
+            for stop in markers
+            if (stop["boundary"], stop["generation"]) not in known
+        ]
+        if added:
+            saved["idle_stops"] = stops + added
+            session.save(saved=saved)
         pending.pop(session.row["session"])
         lead.save(antigravity_idle=pending)
     return data
@@ -591,6 +605,7 @@ def _antigravity_project(
         data,
         privacy=saved.get("privacy"),
         idle_stops=saved.get("idle_stops"),
+        idle_history=saved.get("idle_history"),
         start_offset=session.row["offset"],
         **options,
     )
@@ -607,6 +622,7 @@ ANTIGRAVITY = WorkflowCli(
     prepare_read=_antigravity_prepare_read,
     record_off_hook=_antigravity_record_off,
     project_stateful=_antigravity_project,
+    reset_saved=reset_antigravity_saved,
 )
 
 WORKFLOW_CLIS: dict[str, WorkflowCli] = {

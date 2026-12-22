@@ -760,3 +760,239 @@ def test_connect_updates_previous_installation_hook_in_place(
         {"command": "user-hook"},
         {"command": _workflow_cli.hook_command("antigravity")},
     ]
+
+
+def _deliver_captured_stop(
+    monkeypatch: pytest.MonkeyPatch,
+    captured: Any,
+    event: dict[str, Any],
+) -> None:
+    """Deliver a previously accepted Stop hook without recomputing its boundary."""
+    import dataclasses
+
+    from ge_cli import _workflow_cli as registry
+
+    replaced = dataclasses.replace(
+        registry.ANTIGRAVITY, accept_hook=lambda _e: captured
+    )
+    original = registry.WORKFLOW_CLIS
+    monkeypatch.setattr(
+        registry, "WORKFLOW_CLIS", {**original, "antigravity": replaced}
+    )
+    try:
+        upload(event, cli="antigravity")
+    finally:
+        monkeypatch.setattr(registry, "WORKFLOW_CLIS", original)
+
+
+def test_delayed_stop_does_not_free_newer_running_command(
+    agy: FixtureSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A delayed Stop processed after a newer command never marks that command idle."""
+    from ge_cli import _workflow_cli as registry
+
+    agy.write("USER_INPUT", "first", 90)
+    agy.write("PLANNER_RESPONSE", "first answer", 91)
+    stop_event = {
+        "hookEventName": "Stop",
+        "conversationId": SESSION,
+        "rootConversationId": SESSION,
+        "transcriptPath": str(agy.path),
+        "fullyIdle": True,
+    }
+    captured = registry.ANTIGRAVITY.accept_hook(stop_event)
+    assert captured is not None
+
+    agy.write("USER_INPUT", "second", 92)
+    agy.write("GENERIC", "second running", 93, status="RUNNING")
+    agy.hook("PostInvocation")
+    assert agy.messages() == ["first", "first answer", "second", "second running"]
+
+    _deliver_captured_stop(monkeypatch, captured, stop_event)
+
+    agy.switches(100.0, 200.0)
+    agy.write("SYSTEM_MESSAGE", "private result", 210)
+    agy.hook("PostInvocation")
+    assert "private result" not in agy.messages()
+
+
+def test_delayed_stop_while_off_does_not_free_newer_running_command(
+    agy: FixtureSession, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A delayed Stop recorded during an off period never clears a newer command."""
+    from ge_cli import _workflow_cli as registry
+
+    agy.write("USER_INPUT", "first", 90)
+    agy.write("PLANNER_RESPONSE", "first answer", 91)
+    stop_event = {
+        "hookEventName": "Stop",
+        "conversationId": SESSION,
+        "rootConversationId": SESSION,
+        "transcriptPath": str(agy.path),
+        "fullyIdle": True,
+    }
+    captured = registry.ANTIGRAVITY.accept_hook(stop_event)
+    assert captured is not None
+
+    agy.write("USER_INPUT", "second", 92)
+    agy.write("GENERIC", "second running", 93, status="RUNNING")
+    agy.hook("PostInvocation")
+    assert agy.messages() == ["first", "first answer", "second", "second running"]
+
+    agy.switches(100.0)
+    _deliver_captured_stop(monkeypatch, captured, stop_event)
+
+    agy.switches(100.0, 200.0)
+    agy.write("SYSTEM_MESSAGE", "private result", 210)
+    agy.hook("PostInvocation")
+    assert "private result" not in agy.messages()
+
+
+@pytest.mark.parametrize("rewind_to", [0, 1])
+def test_409_rewind_after_two_off_on_cycles_replays_same_steps_and_skips_late_stop(
+    agy: FixtureSession, monkeypatch: pytest.MonkeyPatch, rewind_to: int
+) -> None:
+    """A 409 rewind replays pass 1's exact steps and keeps skipped late Stops out."""
+    from ge_cli import _workflow_cli as registry
+
+    accepted: list[dict[str, Any]] = []
+    rewind_once = True
+
+    def accept(request: httpx.Request) -> httpx.Response:
+        """Accept batches until batch 3 triggers one 409 behind base_step."""
+        nonlocal rewind_once
+        body = json.loads(request.content)
+        if rewind_once and body["batch"] == 3:
+            rewind_once = False
+            del accepted[rewind_to:]
+            return httpx.Response(
+                409,
+                json={
+                    "detail": {
+                        "code": "step_gap",
+                        "message": "rewound",
+                        "last_batch": rewind_to,
+                        "last_step_id": rewind_to,
+                    }
+                },
+            )
+        accepted.append(body)
+        return httpx.Response(
+            200,
+            json={
+                "run_id": "run",
+                "session_id": "session",
+                "stored": True,
+                "last_batch": body["batch"],
+                "last_step_id": sum(len(b["steps"]) for b in accepted),
+            },
+        )
+
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(accept))
+    )
+    stop_event = {
+        "hookEventName": "Stop",
+        "conversationId": SESSION,
+        "rootConversationId": SESSION,
+        "transcriptPath": str(agy.path),
+        "fullyIdle": True,
+    }
+
+    agy.write("USER_INPUT", "prompt 1", 50)
+    agy.hook("Stop", fullyIdle=True)
+    assert [(s["step_id"], s["message"]) for b in accepted for s in b["steps"]] == [
+        (1, "prompt 1")
+    ]
+
+    agy.switches(100.0, 200.0)
+    agy.write("GENERIC", "private 1", 150, status="RUNNING")
+    agy.write("SYSTEM_MESSAGE", "private result 1", 210)
+    late_stop = registry.ANTIGRAVITY.accept_hook(stop_event)
+    assert late_stop is not None
+    # A prompt arrives while still held, before the delayed Stop is delivered.
+    agy.write("USER_INPUT", "dropped while held", 215)
+    agy.hook("PostInvocation")
+    _deliver_captured_stop(monkeypatch, late_stop, stop_event)
+    agy.hook("Stop", fullyIdle=True)
+    agy.write("USER_INPUT", "prompt 2", 220)
+    agy.hook("PostInvocation")
+    assert [(s["step_id"], s["message"]) for b in accepted for s in b["steps"]] == [
+        (1, "prompt 1"),
+        (2, "prompt 2"),
+    ]
+
+    agy.switches(100.0, 200.0, 300.0, 400.0)
+    agy.write("GENERIC", "private 2", 350, status="RUNNING")
+    agy.write("SYSTEM_MESSAGE", "private result 2", 410)
+    agy.hook("PostInvocation")
+    agy.hook("Stop", fullyIdle=True)
+    agy.write("USER_INPUT", "prompt 3", 420)
+    agy.hook("PostInvocation")
+    assert [(s["step_id"], s["message"]) for b in accepted for s in b["steps"]] == [
+        (1, "prompt 1"),
+        (2, "prompt 2"),
+        (3, "prompt 3"),
+    ]
+    assert "dropped while held" not in json.dumps(accepted)
+    assert "private" not in json.dumps(accepted)
+
+
+def test_restart_from_zero_via_reset_position_and_deleted_state(
+    agy: FixtureSession,
+) -> None:
+    """Explicit rewind replays with retained stops; missing state keeps work private."""
+    from ge_cli import _workflow_cli as registry
+    from ge_cli._workflow_batches import Destination
+    from ge_cli._workflow_upload import _session
+    from ge_cli_core.scrubber import Scrubber
+
+    agy.write("USER_INPUT", "prompt 1", 50)
+    agy.hook("Stop", fullyIdle=True)
+    agy.switches(100.0, 200.0)
+    agy.write("GENERIC", "private 1", 150, status="RUNNING")
+    agy.write("SYSTEM_MESSAGE", "private result 1", 210)
+    agy.hook("PostInvocation")
+    agy.hook("Stop", fullyIdle=True)
+    agy.write("USER_INPUT", "prompt 2", 220)
+    agy.hook("PostInvocation")
+    assert agy.messages() == ["prompt 1", "prompt 2"]
+
+    session = _session(
+        registry.ANTIGRAVITY,
+        agy.path.parents[3],
+        agy.path,
+        agy.project,
+        WORKFLOW,
+        {"run": SESSION},
+        SESSION,
+    )
+    target = Destination(
+        _push.client(),
+        "https://example.test/api/workflows/" + WORKFLOW,
+        "made-up-workflow-key",
+        Scrubber(()),
+        agy.project,
+        {"run": SESSION},
+        state.off_periods(agy.project),
+        registry.ANTIGRAVITY,
+    )
+    session.reset_position(target, rewind=True)
+    assert session.row["offset"] == 0
+    assert session.row["carried"] is None
+    assert "privacy" not in session.row["saved"]
+    piece = registry.ANTIGRAVITY.project_stateful(
+        session,
+        session.read(),
+        {"periods": target.periods, "next_step_id": 1},
+    )
+    assert [(s["step_id"], s["message"]) for s in piece.steps] == [
+        (1, "prompt 1"),
+        (2, "prompt 2"),
+    ]
+
+    # Deleting saved state loses known idle stops: privacy wins after the switch.
+    session.path.unlink()
+    agy.batches.clear()
+    agy.hook("PostInvocation")
+    assert agy.messages() == ["prompt 1"]

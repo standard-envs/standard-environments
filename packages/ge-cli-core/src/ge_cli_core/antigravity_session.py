@@ -19,16 +19,65 @@ class AntigravityPiece(SessionPiece):
     held: bool
 
 
-def advance_privacy(state: dict[str, Any], event: str, position: int) -> bool:
+def advance_privacy(
+    state: dict[str, Any],
+    event: str,
+    position: int,
+    *,
+    boundary: int | None = None,
+) -> bool:
     """Apply one ordered event and report whether a record may be sent."""
     if event == "switch":
         if position > state["idle_boundary"]:
             state["held"] = True
         state["switches"] += 1
     elif event == "idle":
-        state["idle_boundary"] = position
-        state["held"] = False
+        mark = position if boundary is None else boundary
+        state["idle_boundary"] = max(state["idle_boundary"], mark)
+        if state.get("last_record_start", -1) < mark:
+            state["held"] = False
+    elif event == "record":
+        state["last_record_start"] = position
     return state["switches"] % 2 == 0 and not state["held"]
+
+
+def _record_idle_stop(
+    history: list[dict[str, Any]], stop: dict[str, int], *, cleared: bool
+) -> None:
+    """Keep hold-releasing stops and the latest non-clearing stop per generation."""
+    entry: dict[str, Any] = {
+        "boundary": stop["boundary"],
+        "generation": stop["generation"],
+    }
+    if cleared:
+        entry["cleared"] = True
+    else:
+        history[:] = [
+            item
+            for item in history
+            if item.get("cleared") or item["generation"] != stop["generation"]
+        ]
+    history.append(entry)
+
+
+def reset_antigravity_saved(saved: dict[str, Any], keep_stops: bool) -> dict[str, Any]:
+    """Return fresh saved state, keeping known idle stops only when rewinding."""
+    if not keep_stops:
+        return {}
+    seen: set[tuple[int, int]] = set()
+    merged: list[dict[str, int]] = []
+    for key in ("idle_history", "idle_stops"):
+        for item in saved.get(key, []):
+            if not isinstance(item, dict):
+                continue
+            boundary, generation = item.get("boundary"), item.get("generation")
+            if type(boundary) is int and type(generation) is int:
+                pair = (boundary, generation)
+                if pair not in seen:
+                    seen.add(pair)
+                    merged.append({"boundary": boundary, "generation": generation})
+    merged.sort(key=lambda item: (item["boundary"], item["generation"]))
+    return {"idle_stops": merged}
 
 
 def project_antigravity_session(
@@ -44,16 +93,27 @@ def project_antigravity_session(
     carried: dict[str, Any] | None = None,
     privacy: dict[str, Any] | None = None,
     idle_stops: list[dict[str, int]] | None = None,
+    idle_history: list[dict[str, Any]] | None = None,
     start_offset: int = 0,
 ) -> AntigravityPiece:
     """Replay records, switches and idle stops in order without persisting text."""
     # Privacy and idle wakes live in saved session state, not the carry-forward field.
     del subagent, final, final_before, force, carried
     periods = periods or TracingPeriods()
-    state = dict(privacy or {"idle_boundary": 0, "held": False, "switches": 0})
+    state = dict(
+        privacy
+        or {
+            "idle_boundary": 0,
+            "held": False,
+            "switches": 0,
+            "last_record_start": start_offset - 1,
+        }
+    )
+    state.setdefault("last_record_start", start_offset - 1)
     stops = sorted(
         idle_stops or [], key=lambda item: (item["boundary"], item["generation"])
     )
+    history = [dict(item) for item in (idle_history or [])]
     steps: list[dict[str, Any]] = []
     consumed = 0
     tokens: int | None = None
@@ -73,10 +133,15 @@ def project_antigravity_session(
             and stops[0]["generation"] <= count
         ):
             stop = stops.pop(0)
-            if stop["generation"] < state["switches"]:
+            if (
+                stop["generation"] < state["switches"]
+                or state["last_record_start"] >= stop["boundary"]
+            ):
                 continue
             switches_to(stop["generation"], position)
-            advance_privacy(state, "idle", position)
+            was_held = state["held"]
+            advance_privacy(state, "idle", position, boundary=stop["boundary"])
+            _record_idle_stop(history, stop, cleared=was_held)
 
     for raw in data.splitlines(keepends=True):
         if not raw.endswith(b"\n"):
@@ -98,6 +163,7 @@ def project_antigravity_session(
             instant = None
             event = {}
         if current is None:
+            state["last_record_start"] = position
             if not periods.boundaries:
                 continue
             current = len(periods.boundaries)
@@ -106,6 +172,7 @@ def project_antigravity_session(
             continue
         stops_to(position, current)
         if current < state["switches"]:
+            state["last_record_start"] = position
             state["held"] = True
             continue
         switches_to(current, position)
@@ -183,6 +250,6 @@ def project_antigravity_session(
         model,
         None,
         interval,
-        saved={"privacy": state, "idle_stops": stops},
+        saved={"privacy": state, "idle_stops": stops, "idle_history": history},
         held=state["held"],
     )

@@ -242,11 +242,17 @@ reads `SE_WORKFLOW_ID`; `done` reads that ID, `SE_WORKFLOW_RUN` and `SE_WORKFLOW
 Installed hook commands keep the Python, `se` package and user package folder used
 by connect; reconnecting updates existing commands in place.
 A switch while work is open holds that session until its own idle Stop, even
-when the Stop arrives while tracing is off. The worker saves the idle boundary,
-held state and switch count with the byte cursor, and saves off-period idle
-wakes without transcript text or a network request. After history repair, the worker
-clears old session state before transferring new idle wakes to the session. A whole-second timestamp
-that overlaps a switch is private; a fractional timestamp is treated as an instant.
+when the Stop arrives while tracing is off. Each idle Stop keeps the file byte
+size recorded when the hook ran and clears only work whose record started before
+that boundary; a delayed Stop behind already-read work is ignored. The worker
+saves the privacy state, pending idle stops and effective idle history (every
+hold-releasing stop plus the latest non-clearing stop per switch generation)
+with the byte cursor, and saves off-period idle wakes without transcript text or
+a network request. When a receipt sits behind `base_step`, rewind restores the
+retained idle history and resets privacy and carried state to offset zero;
+history repair discards old session state and old-generation idle stops before
+transferring new idle wakes. A whole-second timestamp that overlaps a switch is
+private; a fractional timestamp is treated as an instant.
 
 The worker resolves the configured Claude home once and accepts paths under
 either spelling. It refuses links below that root. When an enabled hook

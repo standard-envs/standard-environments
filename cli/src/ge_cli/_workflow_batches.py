@@ -9,7 +9,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, ClassVar
 
 import httpx
 
@@ -89,6 +89,14 @@ class Session:
     row: dict[str, Any]
     #: Files the session filled before `file`; the byte cursor runs through them all.
     earlier: tuple[Path, ...] = ()
+    #: Zero-cursor fields shared by a new session and a rewind to the start.
+    INITIAL_CURSOR: ClassVar[dict[str, Any]] = {
+        "offset": 0,
+        "base_step": 0,
+        "base_tokens": 0,
+        "interval": None,
+        "carried": None,
+    }
 
     @property
     def started(self) -> bool:
@@ -164,6 +172,31 @@ class Session:
         row["carried"] = pending.get("carried")
         return data[consumed:]
 
+    def reset_position(
+        self,
+        target: Destination,
+        *,
+        rewind: bool = False,
+        reset: float | None = None,
+    ) -> None:
+        """Align saved reader state with a rewind or a repaired switch history."""
+        changes: dict[str, Any] = (
+            dict(self.INITIAL_CURSOR)
+            if rewind
+            else dict(
+                reset=reset,
+                interval=1,
+                pending=None,
+                base_step=self.row["last_step_id"],
+            )
+        )
+        saved = self.row.get("saved")
+        if target.cli.reset_saved is not None and isinstance(saved, dict):
+            changes["saved"] = target.cli.reset_saved(saved, rewind)
+        elif not rewind:
+            changes["saved"] = {}
+        self.save(**changes)
+
     def reset_history(self, target: Destination, data: bytes) -> bytes:
         """Discard old checkpoints before transferring newly captured wakes."""
         row = self.row
@@ -171,13 +204,7 @@ class Session:
         if reset is not None and row.get("reset") != reset:
             if row.get("pending"):
                 data = self._discard_pending(target, data)
-            self.save(
-                reset=reset,
-                interval=1,
-                pending=None,
-                base_step=row["last_step_id"],
-                saved={},
-            )
+            self.reset_position(target, rewind=False, reset=reset)
         return data
 
     def send(
@@ -303,9 +330,7 @@ class Session:
                 row["reopen"] = False
             row.update(last_batch=batch, last_step_id=step, pending=None)
             if step < row["base_step"]:
-                self.save(
-                    offset=0, base_step=0, base_tokens=0, interval=None, carried=None
-                )
+                self.reset_position(target, rewind=True)
                 data = self.read()
                 continue
             if step == piece.next_step_id - 1:
