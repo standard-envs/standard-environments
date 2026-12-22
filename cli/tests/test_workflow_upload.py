@@ -991,7 +991,7 @@ def test_off_undated_across_checkpoint(transcript, sent, monkeypatch):
 
 def _texts_by_session(sent):
     """Every step sent so far, under its session's name."""
-    texts = {}
+    texts: dict[str, list[str]] = {}
     for route, body in sent:
         if route == "batches":
             steps = texts.setdefault(body["session"], [])
@@ -1042,7 +1042,8 @@ def test_a_rewound_subagent_keeps_its_private_turn(transcript, monkeypatch):
     """The server lost its steps, so its log is read again from the first byte."""
     from ge_cli._workflow_upload import upload
 
-    requests, lost = [], []
+    requests: list[tuple[str, dict]] = []
+    lost: list[bool] = []
 
     def accept(request):
         """Store each batch until told to answer that the sub-agent has none."""

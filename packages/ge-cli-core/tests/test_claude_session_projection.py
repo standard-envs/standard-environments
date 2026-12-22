@@ -464,7 +464,7 @@ def test_a_subagent_shows_only_what_its_parents_turn_does(
     parent: list[int] | None, expected: list[str]
 ) -> None:
     """It starts at 5, after tracing came back, and its own log says no more."""
-    known = parent and [f"1970-01-01T00:00:{at:02}.000Z" for at in parent]
+    known = [f"1970-01-01T00:00:{at:02}.000Z" for at in parent or ()]
     piece = project_claude_session(
         _said("task", 5, isSidechain=True)
         + _at(
