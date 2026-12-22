@@ -11,6 +11,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 from uuid import UUID
 
 from ge_core.gcp_batch.manifest import BatchPhase
@@ -33,6 +34,8 @@ _TRIAL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,254}")
 #: A boundary object (450) is `NNNNNNNN.restart.jsonl`: a reader from before 450
 #: matches plain names only, so it skips the boundary instead of stalling on it.
 _BATCH_NAME = re.compile(r"batches/(\d{8})(\.restart)?\.jsonl$")
+#: The last number that fits the eight digits; a reader skips a longer name.
+MAX_BATCH_NUMBER = 99_999_999
 _BOUNDARY_SUFFIX = ".restart.jsonl"
 #: 450: one object per trial naming the newest boundary's sequence, so a reader
 #: finds a boundary past a full page with one read, whatever the listing caps.
@@ -89,8 +92,10 @@ def plugin_live_prefix(analysis_id: UUID | str) -> str:
 
 
 def workflow_prefix(owner_id: str, workflow_id: UUID | str) -> str:
-    """The CAS bucket's named-object prefix holding all of a workflow's run folders."""
-    return f"users/{owner_id}/workflows/{UUID(str(workflow_id))}/"
+    """The named-object prefix holding all of a workflow's run folders; the owner id,
+    which may hold any character, is percent-encoded into one path part."""
+    owner = quote(owner_id, safe="").replace(".", "%2E")
+    return f"users/{owner}/workflows/{UUID(str(workflow_id))}/"
 
 
 def workflow_run_prefix(

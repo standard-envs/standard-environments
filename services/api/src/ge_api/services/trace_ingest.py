@@ -26,7 +26,7 @@ from ge_api.services.live_changes import notify_trace_run
 from ge_api.services.local_transfer import LocalTransfer, record_upload
 from ge_cli_core.scrubber import scrub, scrub_structure
 from ge_core.gcp_batch.objects import CreateOnlyObjectStore, NamedObjectMissing
-from ge_core.live_relay import workflow_batch_name
+from ge_core.live_relay import MAX_BATCH_NUMBER, workflow_batch_name
 from ge_core.live_trajectory import MAX_LIVE_STREAM_BYTES, LiveStepBatch, LiveTailCursor
 from ge_core.models.self_hosted import MODEL_ID_MAX_BYTES
 
@@ -127,7 +127,7 @@ class SessionBatch(BaseModel):
     session: Name
     seat: Name | None = None
     parent_session: Name | None = None
-    batch: int = Field(ge=1, le=_INTEGER_MAX)
+    batch: int = Field(ge=1, le=MAX_BATCH_NUMBER)
     #: Clears the end of the session and its run: the CLI resumed the session.
     reopen: bool = False
     steps: list[dict[str, Any]]
@@ -297,6 +297,9 @@ async def add_batch(
         place.session_id,
         batch.batch,
     )
+    # Review, shown invalid: "write the `-trials/` markers, or `trials()` misses a
+    # session past 4,096 names". Nothing lists a workflow's sessions from the store:
+    # they are `trace_sessions` rows, and a reader is given the one session it reads.
     with _batch_store():
         wrote = await store.write_new(name, body)
     if not wrote:

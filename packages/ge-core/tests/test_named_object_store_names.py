@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 import errno
 import io
 import os
 import threading
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from google.api_core.exceptions import PreconditionFailed
@@ -251,6 +253,30 @@ async def test_gcs_store_streams_a_kept_file_and_names_a_missing_one() -> None:
     assert client.opened == ["rb"]
 
 
+async def test_local_write_new_lets_one_of_two_racing_writers_win(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Both have written their bytes before either publishes them, so a check for the
+    name made before the write would let both through."""
+    both = threading.Barrier(2, timeout=0.5)
+    write_bytes = Path.write_bytes
+
+    def together(path: Path, data: bytes) -> int:
+        """Write, then wait for the other writer to have written too."""
+        size = write_bytes(path, data)
+        both.wait()
+        return size
+
+    monkeypatch.setattr(Path, "write_bytes", together)
+    store = LocalNamedObjectStore(tmp_path)
+    bodies = (b"one", b"another")
+    wrote = await asyncio.gather(*(store.write_new("users/u/a", b) for b in bodies))
+
+    assert sorted(wrote) == [False, True]
+    assert (tmp_path / "users/u/a").read_bytes() == bodies[wrote.index(True)]
+    assert [file.name for file in (tmp_path / "users/u").iterdir()] == ["a"]
+
+
 async def test_local_write_new_keeps_the_first_bytes(tmp_path: Path) -> None:
     """The second writer is told so, and leaves neither its bytes nor a temp file."""
     store = LocalNamedObjectStore(tmp_path)
@@ -288,22 +314,29 @@ async def test_local_write_new_cleans_up_after_a_failed_write(
     assert await store.write_new("users/u/a.jsonl", b"again") is True
 
 
+@pytest.mark.parametrize(
+    ("owner", "call"), [(Path, "mkdir"), (Path, "write_bytes"), (os, "link")]
+)
 async def test_local_write_new_leaves_the_event_loop_free(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, owner: object, call: str
 ) -> None:
-    """A slow disk must hold up one worker thread, not every other request."""
-    threads: list[int] = []
-    link = os.link
+    """While any one disk call hangs, the loop still runs the code that frees it."""
+    store = LocalNamedObjectStore(tmp_path)
+    hanging, freed = threading.Event(), threading.Event()
+    real = getattr(owner, call)
 
-    def watched(source: Path, target: Path) -> None:
-        """Note the thread, then link as usual."""
-        threads.append(threading.get_ident())
-        link(source, target)
+    def slow(*args: Any, **kwargs: Any) -> Any:
+        """Hang until the event loop frees the call."""
+        hanging.set()
+        assert freed.wait(0.5), f"{call} held up the event loop"
+        return real(*args, **kwargs)
 
-    monkeypatch.setattr(os, "link", watched)
-    assert await LocalNamedObjectStore(tmp_path).write_new("a", b"1") is True
+    monkeypatch.setattr(owner, call, slow)
+    writing = asyncio.create_task(store.write_new("users/u/a", b"1"))
+    assert await asyncio.to_thread(hanging.wait, 0.5)
+    freed.set()
 
-    assert threads and threading.get_ident() not in threads
+    assert await writing is True
 
 
 async def test_gcs_write_new_asks_the_bucket_to_refuse_a_taken_name() -> None:

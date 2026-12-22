@@ -89,6 +89,9 @@ async def readable_trace_runs(
     session: AsyncSession, principal: Principal, run_ids: set[UUID]
 ) -> set[UUID]:
     """The live runs among *run_ids* whose workflow folder the caller may read."""
+    # Review, shown invalid: "return early for an admin, who can probe run ids here". An
+    # admin reads their own workflows (`_read_access`), so that would end their live run
+    # page, and a run they may not read is left out exactly as one that does not exist.
     rows = await session.execute(
         sa.select(TraceRun.run_id, TraceRun.workflow_id).where(
             TraceRun.run_id.in_(run_ids)

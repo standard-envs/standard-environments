@@ -36,7 +36,12 @@ from ge_api.services.trace_ingest import (
 )
 from ge_core.config import Settings, StorageBackend
 from ge_core.gcp_batch.objects import GcsNamedObjectStore, LocalNamedObjectStore
-from ge_core.live_relay import LiveRelayReader, workflow_run_prefix
+from ge_core.live_relay import (
+    _BATCH_NAME,
+    LiveRelayReader,
+    workflow_batch_name,
+    workflow_run_prefix,
+)
 from ge_core.live_trajectory import LiveStepBatch
 from ge_core.ports.identity import Principal, Role
 
@@ -713,10 +718,9 @@ async def test_a_batch_waits_out_a_missing_or_refused_bucket(
     assert (again.status_code, again.json()["stored"]) == (200, True)
 
 
-def test_a_batch_number_past_its_column_is_invalid() -> None:
-    """A session at the column's last number would store the next one, then fail its
-    row for good."""
-    last = 2**31 - 1
+def test_a_batch_number_past_eight_digits_is_invalid() -> None:
+    """The reader would skip its object, and the session's stream would stop there."""
+    last = 99_999_999
 
     assert _batch(last).batch == last
     with pytest.raises(ValidationError):
@@ -735,6 +739,14 @@ def test_every_whole_number_a_batch_carries_has_a_maximum() -> None:
 
     assert {"batch", "total_tokens"} <= whole.keys()
     assert [name for name, maximum in whole.items() if maximum is None] == []
+
+
+def test_the_largest_batch_number_has_a_name_the_reader_takes() -> None:
+    """A stored batch the reader skips would stop the session's stream for good."""
+    last = SessionBatch.model_json_schema()["properties"]["batch"]["maximum"]
+    name = workflow_batch_name(OWNER, WORKFLOW, "mac", "run", UUID(int=2), last)
+
+    assert _BATCH_NAME.fullmatch(name.partition(f"{UUID(int=2)}/")[2])
 
 
 def test_a_step_id_past_its_column_is_invalid() -> None:

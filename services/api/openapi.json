@@ -66926,7 +66926,7 @@
                     "title": "Agent Version"
                   },
                   "batch": {
-                    "maximum": 2147483647,
+                    "maximum": 99999999,
                     "minimum": 1,
                     "title": "Batch",
                     "type": "integer"

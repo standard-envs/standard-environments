@@ -67,7 +67,8 @@ and trace-to-skill without slowing the single-process API.
      rotation or multiple machines.
    - `POST /settings/api-keys` accepts an optional `workflow_id` owned by the caller
      (verified under `FOR KEY SHARE`; unowned or missing ids return 404). Keys are still
-     created only from a signed-in browser session and shown once (ADR-0013).
+     created only from a signed-in browser session, by a contributor, an admin or a dev
+     (a lab account gets 403), and shown once (ADR-0013).
    - The mapping is set at creation and does not change afterwards. Deleting the
      workflow clears `workflow_id` to `NULL` so the key continues working as an ordinary
      SE key.
@@ -90,7 +91,7 @@ and trace-to-skill without slowing the single-process API.
      the lead id has characters other than letters, digits and `-`, or when another run
      in the lane already has that folder.
    - `trace_sessions`: `session_id`, `run_id` (`ON DELETE CASCADE`), `cli` (open text,
-     no fixed enum), `cli_session_id` (unique per `(run_id, cli)`), nullable
+     no fixed enum), `cli_session_id` (`(run_id, cli, cli_session_id)` is unique), nullable
      `parent_cli_session_id` (stored by name because a subagent's first batch may arrive
      before its parent's), `seat`, `se_key_prefix` (not returned on reads), `last_batch`,
      `step_count`, `total_tokens`, `estimated_cost_usd`, `model_name`, `byte_count`,
