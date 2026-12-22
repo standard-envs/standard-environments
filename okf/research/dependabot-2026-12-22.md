@@ -1,7 +1,7 @@
 ---
 type: research
 title: "Dependabot alerts, 2026-12-22"
-description: "All 253 open Dependabot alerts: 241 fixed by lock moves, exact overrides and gateway image rebuilds, 12 left open on orjson, pillow and diskcache because no release that fixes them can be taken yet."
+description: "All 262 open Dependabot alerts: 250 fixed by lock moves, exact overrides and gateway image rebuilds, 12 left open on orjson, pillow and diskcache because no release that fixes them can be taken yet."
 tags: [security, dependencies, dependabot]
 status: draft
 sources:
@@ -38,9 +38,8 @@ generated:
 
 # Dependabot alerts, 2026-12-22
 
-GitHub listed 253 open alerts on 2026-12-22, across eight lockfiles.
-This change fixes 241 of them; 12 stay open on three packages (see [Left open](#left-open)).
-An OSV query of both `uv.lock` files also found two advisories published that day that were not among the alerts: pypdf GHSA-vxwm-8m4v-3m2w (fixed in 7.2.0) and wcmatch GHSA-5fhc-4v76-7q52 (fixed in 13.0). Both are fixed here.
+GitHub listed 262 open alerts on 2026-12-22, across eight lockfiles; nine of them appeared during the work.
+This change fixes 250 of them; 12 stay open on three packages (see [Left open](#left-open)).
 
 ## Python
 
@@ -85,6 +84,9 @@ An OSV query of both `uv.lock` files also found two advisories published that da
 | minimatch 11 | `web`, `ramp-up`, parser | typescript-eslint 8.75.0 (web, parser); override 11.0.11 (ramp-up, for ts-morph) |
 | uuid | `web`, `landing`, `services/zero` | override 11.1.1 |
 | css-what | `landing` | override 8.1.0 |
+| domutils | `landing` | override 4.1.2; linkedom's parents ask for 3.x, which has no fix, and its queries return the same on both |
+| es-toolkit 1.53.2 | `web`, `ramp-up` | lock move |
+| postcss-selector-parser 7.2.1 | `motion` | lock move |
 | semver 6.3.2 and 7.8.6 | `web`, `landing`, `motion`, `ramp-up`, parser | lock move; `motion` also needs the override `semver@^7`, because Remotion pins an older 7.x |
 | terser 5.51.4 | `motion` | lock move, with Remotion 4.0.549 |
 | zod 4.6.7 | `ramp-up` | pin and override, for Nextra |
@@ -141,7 +143,7 @@ The orjson alerts stay open because GitHub reads the locks: `infra/litellm/uv.lo
 
 ## Verified
 
-- On the old locks the floor test failed 56 rows, one or more for each fixed package; on the new locks the file passes. The pypdf 7.2.0 and wcmatch 13.0 rows were added later and also failed before their moves.
+- On the old locks the floor test failed 56 rows, one or more for each fixed package; on the new locks the file passes. The pypdf 7.2.0, wcmatch 13.0, domutils, es-toolkit and postcss-selector-parser rows were added later and also failed before their moves.
 - OSV on the final Python locks returns only orjson, pillow and diskcache. `pnpm audit` in the five pnpm roots and `npm audit` in `services/zero` return 0.
 - Frozen installs of all six Node roots and both uv projects exit 0, and `check_dependency_policy.py` reports `dependency policy ok`.
 - `web`: `tsc`, lint, a production build and 9,864 vitest tests pass.
@@ -176,6 +178,8 @@ The orjson alerts stay open because GitHub reads the locks: `infra/litellm/uv.lo
 | diskcache | 1 | none | GHSA-w8v5-vhqr-4h9v |
 | dnspython | 4 | 2.9.0, 2.9.2 | GHSA-45c3-73f7-pv4m GHSA-vvf4-9x63-8xvv |
 | dompurify | 2 | 3.4.18, 3.5.0 | GHSA-hrxw-jjj6-2g2j GHSA-qm7q-q8h9-jg8q |
+| domutils | 3 | 4.1.0 | GHSA-42h4-gpjh-8xhf GHSA-pvqx-4ghw-x6gp GHSA-qx47-vpjg-465w |
+| es-toolkit | 2 | 1.53.1 | GHSA-mc5p-3gj7-h877 |
 | fast-uri | 12 | 3.1.9, 4.2.3 | GHSA-333x-w4r6-6crp GHSA-w74x-v6f9-j3xg GHSA-wjr9-j795-jxcr GHSA-xhq7-xmqj-769h |
 | filelock | 78 | 4.0.9, 4.2.1, 4.2.12, 4.3.0 | GHSA-22wc-j8c9-7gxg GHSA-386w-3w6q-9c53 GHSA-567q-5qvw-pf92 GHSA-57mc-wxv7-332q GHSA-5qxg-3g64-7g62 GHSA-6627-m3xw-93mp GHSA-69hj-f68j-2879 GHSA-6hxh-7x44-pwfg GHSA-6w8w-m5rc-xhvp GHSA-7mx6-8qvh-pvc4 GHSA-8f2v-28m2-26xx GHSA-8gxc-gmm5-cjc4 GHSA-8mx5-7m5m-r77g GHSA-9c4x-gm8v-wgc4 GHSA-9vhv-jxww-xfm5 GHSA-c7vg-7rqj-fjhq GHSA-cwqr-hh33-gh44 GHSA-cx2x-xp53-fq3w GHSA-f37p-fqrx-f498 GHSA-f65c-c2qh-wf3m GHSA-fff3-xpx8-wvvv GHSA-fmp2-7mgr-gp5h GHSA-fq56-3cx3-fjxp GHSA-gqj6-5294-r46r GHSA-h4mc-mqxc-5vrm GHSA-hjx8-83j4-9x3q GHSA-j77v-qg7h-37qr GHSA-j8f7-rjxc-mr56 GHSA-jcqr-c9r9-vgjh GHSA-jw9g-h6rh-jp8v GHSA-m462-7rxw-wvpg GHSA-q5j8-xrw5-8mhf GHSA-qg3h-xpfc-449f GHSA-qhq2-c99f-cqjv GHSA-rfpc-qcw5-3pc4 GHSA-v4x8-3wr5-3wq8 GHSA-v72p-9mx4-gh3c GHSA-vggp-mrgc-7g8j GHSA-x3f4-g3q6-f985 |
 | glob | 3 | 13.0.7 | GHSA-3g3m-2fjr-6pw4 |
@@ -188,9 +192,10 @@ The orjson alerts stay open because GitHub reads the locks: `infra/litellm/uv.lo
 | orjson | 8 | none | GHSA-8w9h-qcf8-jg86 GHSA-gxwc-9pfr-x84p GHSA-x24x-6cph-g679 GHSA-xx49-6mph-j9xm |
 | parse5 | 1 | 8.1.1 | GHSA-wp8c-jm64-5g84 |
 | pillow | 3 | none | GHSA-rr9w-vmjp-9cg9 |
+| postcss-selector-parser | 1 | 7.1.8 | GHSA-67xj-gfww-g738 |
 | pyasn1 | 4 | 0.6.5 | GHSA-2qm8-x737-gmw5 GHSA-9m75-vc3g-4x39 GHSA-fm9c-5rcf-2q5p GHSA-mm57-4v3p-rchx |
 | pyjwt | 2 | 2.15.0 | GHSA-42vr-xj54-vc7v GHSA-x33g-cr3x-6449 |
-| pypdf | 36 | 6.20.0, 6.20.1, 6.21.0, 6.21.1, 6.21.2, 6.21.3, 6.21.4 | GHSA-39mj-jf6j-2qj3 GHSA-42gh-23hr-vphw GHSA-4vqv-7265-gm2w GHSA-5849-834g-hvw5 GHSA-5hx5-vpf9-5wcv GHSA-62m5-6wh8-28x7 GHSA-6c7f-9265-g8fw GHSA-6vvc-x485-93v7 GHSA-7mh2-4gg2-979f GHSA-9mx8-4j7g-633p GHSA-cgf9-327m-v77c GHSA-cggf-277g-3q54 GHSA-f54x-cmq8-qg57 GHSA-gmh7-3g9r-mjh5 GHSA-jr96-gvgh-j3r4 GHSA-mfr5-77xh-9j7h GHSA-qfv9-64jg-mh7p GHSA-x3rh-gjgm-fmqc |
+| pypdf | 38 | 6.20.0, 6.20.1, 6.21.0, 6.21.1, 6.21.2, 6.21.3, 6.21.4, 7.2.0 | GHSA-39mj-jf6j-2qj3 GHSA-42gh-23hr-vphw GHSA-4vqv-7265-gm2w GHSA-5849-834g-hvw5 GHSA-5hx5-vpf9-5wcv GHSA-62m5-6wh8-28x7 GHSA-6c7f-9265-g8fw GHSA-6vvc-x485-93v7 GHSA-7mh2-4gg2-979f GHSA-9mx8-4j7g-633p GHSA-cgf9-327m-v77c GHSA-cggf-277g-3q54 GHSA-f54x-cmq8-qg57 GHSA-gmh7-3g9r-mjh5 GHSA-jr96-gvgh-j3r4 GHSA-mfr5-77xh-9j7h GHSA-qfv9-64jg-mh7p GHSA-x3rh-gjgm-fmqc GHSA-vxwm-8m4v-3m2w |
 | semver | 8 | 3.1.3, 6.3.2, 7.8.6 | GHSA-3qgw-g8j9-rcg4 GHSA-rfgr-cjwv-66j6 |
 | seroval | 2 | 1.6.10, 1.6.11 | GHSA-9wx9-5pv9-3349 GHSA-f86p-h4j2-7qgj |
 | soupsieve | 4 | 2.10.0, 3.0.2, 4.0.0 | GHSA-4j63-6c4x-wfg4 GHSA-6655-6qjp-jx7x GHSA-7g44-g9rc-x53w GHSA-mmhr-3c5m-f64f |
@@ -198,5 +203,6 @@ The orjson alerts stay open because GitHub reads the locks: `infra/litellm/uv.lo
 | terser | 1 | 5.51.3 | GHSA-6jpm-p5cq-9q44 |
 | uuid | 3 | 11.1.1 | GHSA-w5hq-g745-h8pq |
 | vite | 7 | 8.2.4, 8.2.5 | GHSA-587h-7wmj-h5pm GHSA-698v-4r3x-3vcv GHSA-9jrq-w75r-8gcw GHSA-p4f5-76q4-ffq7 GHSA-r825-w8mm-5pxw GHSA-rq7h-c2jc-7f22 GHSA-vfpm-58rq-9qcg |
+| wcmatch | 1 | 13.0 | GHSA-5fhc-4v76-7q52 |
 | ws | 4 | 8.23.0 | GHSA-37g9-w4hg-h9qr |
 | zod | 2 | 4.6.6 | GHSA-mrhx-c7xc-m3w5 |
