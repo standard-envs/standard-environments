@@ -108,6 +108,95 @@ it("ranks only present native precision, recall and F1 as upright bars with meas
   expect(card.detail!(v, "reward:precision", "0.5")).toContain("1 of 2 run groups");
 });
 
+/** The stored board with both run groups scored on 362 tasks, as RandomBench's groups were (2026-12-22, STA-1218), and *patch* on it. */
+const scoredOn362 = (patch: Record<string, unknown>) => patched({ configurations: stored.configurations.map((c) => ({ ...c, tasks: 362, task_count: 362 })), ...patch });
+
+it("offers no precision when every run group measured it on 3 of its 362 scored tasks, though the tasks differ", () => {
+  const key = "reward:precision", tasks = modelTasks();
+  const v = scoredOn362({ configs: [...stored.configs, configRow(key, "c0", 2 / 3), configRow(key, "c1", 2 / 3)],
+    cells: [...stored.cells, ...["c0", "c1"].flatMap((c) => tasks.map((t, i) => taskCell(key, c, t, i < 2 ? 1 : 0)))] });
+  expect(v.m.flat(key)).toBe(false);
+  expect(CARDS.find((c) => c.id === "q-agent-metrics")!.list!(v, null)).toEqual([]);
+});
+
+it("offers recall on exactly half of the scored tasks, and names the precision beside it with its best count", () => {
+  const v = scoredOn362({ configs: [...stored.configs, configRow("reward:recall", "c0", 0.5, 181), configRow("reward:recall", "c1", 0.9, 180),
+    configRow("reward:precision", "c0", 0.7, 3), configRow("reward:precision", "c1", 0.7, 10)] });
+  const card = CARDS.find((c) => c.id === "q-agent-metrics")!;
+  expect(card.list!(v, null)).toEqual(["reward:recall"]);
+  expect(card.thin!(v)).toEqual([["reward:precision", "10 of 362 tasks"]]);
+  const built = card.upright!(v, { metric: "reward:recall", scope: "all", tau: "0.5" }, wide);
+  expect(drawnBars(built)).toEqual([["c0", 0.5]]);
+  expect([built.missing, built.thin]).toEqual([["c1"], { c1: "180 of 362 tasks" }]);
+  // (i) counts the run groups that recorded it at all, the thin one too.
+  expect(card.detail!(v, "reward:recall", "0.5")).toContain("2 of 2 run groups");
+});
+
+it("draws reasoning tokens per round only for a run group that recorded them on half of its scored tasks", () => {
+  const round = (config: string, key: string, tasks: number, retried_tasks = 0) => ({ config, key, total: 100 * tasks, tasks, retried: 0, retried_tasks });
+  const v = scoredOn362({ usage: { rounds: [round("c0", "reasoning_tokens", 57, 2), round("c1", "reasoning_tokens", 362), round("c0", "cached_tokens", 9, 1)] } });
+  const [card, retries] = ["c-round", "c-retried"].map((id) => CARDS.find((c) => c.id === id)!);
+  const ask = { metric: "reasoning_tokens", scope: "all", tau: "0.5" };
+  for (const c of [card, retries]) {
+    expect(c.list!(v, null)).toEqual(["reasoning_tokens"]);
+    expect(c.thin!(v)).toEqual([["cached_tokens", "9 of 362 tasks"]]);
+    const built = c.upright!(v, ask, wide);
+    expect(drawnBars(built).map(([id]) => id)).toEqual(["c1"]);
+    expect(built.thin).toEqual({ c0: "57 of 362 tasks" });
+  }
+  // The only retries sit in rounds too thin to draw, so Retries per round would open on $0 bars alone.
+  expect(retries.show!(v, null)).toBe(false);
+  // A lineup of thin run groups alone did record the measure, so the empty chart must not say otherwise.
+  expect(card.upright!({ ...v, lineup: ["c0"] }, { ...ask, scope: "lineup" }, wide).empty).toMatch(/under half/);
+});
+
+it("takes a measure recorded on 1 task off Ranked, even one with a single value, and keeps it on By task", () => {
+  const [t0, t1] = modelTasks();
+  const v = scoredOn362({ configs: [...stored.configs, configRow("turns", "c0", 5, 1), configRow("turns", "c1", 9, 1), configRow("models_used", "c0", 1, 2)],
+    cells: [...stored.cells, taskCell("turns", "c0", t0, 5), taskCell("turns", "c1", t0, 9), taskCell("models_used", "c0", t0, 1), taskCell("models_used", "c0", t1, 1)] });
+  const [ranks, byTask] = ["b-rank", "b-task"].map((id) => CARDS.find((c) => c.id === id)!);
+  expect(ranks.list!(v, null)).toEqual([]);
+  // `models_used` is flat too; the card names it once, as too thin.
+  expect([ranks.flat!(v), ranks.thin!(v)]).toEqual([[], [["turns", "1 of 362 tasks"], ["models_used", "2 of 362 tasks"]]]);
+  expect(byTask.list!(v, null)).toEqual(["turns"]);
+  expect(drawnBars(taskBars(v, "turns", t0, wide))).toEqual([["c1", 9], ["c0", 5]]);
+});
+
+it("shows invented claims only for a run group assessed on half of its scored attempts", () => {
+  const card = CARDS.find((c) => c.id === "q-invented-claims")!;
+  /** The board with c0 assessed on *assessed* attempts of its *of*, and c1 on none. */
+  const claims = (assessed: number, of: number) => patched({ stats: { ...stored.stats, invented_claims: { total: { invented: 1, assessed, unknown: 2 * of - assessed, rate: 1 / assessed },
+    configs: [{ config: "c0", invented: 1, assessed, unknown: of - assessed, rate: 1 / assessed }, { config: "c1", invented: 0, assessed: 0, unknown: of, rate: null }] } } });
+  expect(card.show!(claims(1, 362), null)).toBe(false);
+  expect(card.show!(claims(4, 6), null)).toBe(true);
+  /** The card drawn over every run group. */
+  const draw = (v: View) => card.upright!(v, { metric: "", scope: "all", tau: "0.5" }, wide);
+  const built = draw(claims(4, 6));
+  expect(drawnBars(built)).toEqual([["c0", 0.25]]);
+  expect([built.missing, built.thin]).toEqual([["c1"], {}]);
+  expect(draw(claims(1, 362)).thin).toEqual({ c0: "1 of 362 attempts" });
+});
+
+it("leaves a run group's median wall time out when under half of its scored tasks recorded one", () => {
+  const configs = [...stored.configs.filter((r) => r.key !== "wall_seconds"), configRow("wall_seconds", "c0", 40, 362), configRow("wall_seconds", "c1", 7, 57)];
+  const built = spread(scoredOn362({ configs }), "wall_seconds", "all", wide);
+  expect(drawnBars(built)).toEqual([["c0", 40]]);
+  expect(built.thin).toEqual({ c1: "57 of 362 tasks" });
+});
+
+it("says a time phase was recorded on too few tasks, never that it was not recorded", () => {
+  const phases = ["setup_seconds", "agent_setup_seconds", "agent_execution_seconds"];
+  const v = scoredOn362({ configs: [...stored.configs, ...phases.map((k, i) => configRow(k, "c0", 10 * (i + 1), i ? 362 : 5)), ...phases.map((k) => configRow(k, "c1", 10, 5))] });
+  const built = CARDS.find((c) => c.id === "t-split")!.build!(v, { scope: "all", metric: "", tau: "0.5" }, null);
+  expect(built.note).toBe(`Recorded on under half of the tasks, so these bars share out the other parts: Environment setup for ${v.m.label.c0} (5 of 362 tasks).`);
+  const series = built.opt.series as { name: string; data: { value: number | null }[] }[];
+  const hover = (built.opt.tooltip as { formatter: (ps: unknown[]) => string }).formatter(series.map((s) => ({ seriesName: s.name, value: s.data[0].value, axisValue: v.m.label.c0 })));
+  expect(hover).toMatch(/Environment setup[\s\S]*>5 of 362 tasks</);
+  expect(hover).not.toMatch(/not recorded/);
+  // c1 has no part to draw, so the card names it with its count instead.
+  expect([built.missing, built.thin]).toEqual([["c1"], { c1: "5 of 362 tasks" }]);
+});
+
 it("draws By task as one upright bar per lineup run group on the task picked, its stored mean there, best first", () => {
   const v = patched({ task_field: [] });
   for (const { task } of stored.tasks) {
@@ -1134,12 +1223,56 @@ it("labels a term's bar with its value alone, and gives every bar its scored-tas
 });
 
 it("counts a term's bar of any other measure as tasks measured on hover, never as scored tasks", () => {
-  const base = withTerm([]), [a] = base.m.ids;
+  const a = stored.configurations[0].key, base = withTerm([{ config: a, mean: 0.5, n_tasks: 6 }]);
   const [axis] = base.m.d.sectors!.axes;
-  const cells = [{ config: a, term: "s1", key: "output_tokens", mean: 900, n_tasks: 4, sd: null }];
+  const cells = [...axis.cells, { config: a, term: "s1", key: "output_tokens", mean: 900, n_tasks: 4, sd: null }];
   const { tip } = barsOf(patched({ sectors: { ...base.m.d.sectors!, axes: [{ ...axis, cells }] } }), "output_tokens")[a];
   expect(tip).toMatch(/Tasks measured[\s\S]*4 of 6/);
   expect(tip).not.toMatch(/Scored tasks/);
+});
+
+it("judges a term's bar against the tasks its own run group was scored on there, not the term's", () => {
+  const base = withTerm([{ config: "c0", mean: 0.5, n_tasks: 6 }, { config: "c1", mean: 0.9, n_tasks: 1 }]);
+  const [axis] = base.m.d.sectors!.axes;
+  /** c0's cost on *n* of its 6 scored tasks, and c1's on the 1 task it was scored on. */
+  const costed = (n: number) => patched({ sectors: { ...base.m.d.sectors!, axes: [{ ...axis, cells: [...axis.cells,
+    { config: "c0", term: "s1", key: "cost_usd", mean: 4, n_tasks: n, sd: null }, { config: "c1", term: "s1", key: "cost_usd", mean: 2, n_tasks: 1, sd: null }] }] } });
+  expect(drawnBars(termBars(costed(2), "cost_usd"))).toEqual([["c1", 2]]);
+  expect(termBars(costed(2), "cost_usd").thin).toEqual({ c0: "2 of 6 tasks" });
+  expect(drawnBars(termBars(costed(3), "cost_usd"))).toEqual([["c1", 2], ["c0", 4]]);
+  expect(drawnBars(termBars(costed(2)))).toEqual([["c1", 0.9], ["c0", 0.5]]);
+});
+
+it("draws no figure for a run group with no scored task, over the board or on a term, and gives no count out of 0", () => {
+  const round = (config: string, key: string, tasks: number) => ({ config, key, total: 5, tasks, retried: 0, retried_tasks: 0 });
+  const v = patched({ configurations: stored.configurations.map((c) => ({ ...c, tasks: c.key === "c0" ? 0 : 3 })),
+    usage: { rounds: [round("c0", "cost_usd", 3), round("c1", "cost_usd", 3), round("c0", "cached_tokens", 3), round("c1", "cached_tokens", 1)] } });
+  const card = CARDS.find((c) => c.id === "c-round")!;
+  const cost = card.upright!(v, { metric: "cost_usd", scope: "all", tau: "0.5" }, wide);
+  expect(drawnBars(cost)).toEqual([["c1", 5]]);
+  expect([cost.missing, cost.thin]).toEqual([["c0"], {}]);
+  expect(card.thin!(v)).toEqual([["cached_tokens", "1 of 3 tasks"]]);
+  const base = withTerm([{ config: "c1", mean: 0.9, n_tasks: 6 }]);
+  const [axis] = base.m.d.sectors!.axes;
+  /** *config*'s cost on *n_tasks* of the term's tasks. */
+  const costed = (config: string, n_tasks: number) => ({ config, term: "s1", key: "cost_usd", mean: 4, n_tasks, sd: null });
+  const term = termBars(patched({ sectors: { ...base.m.d.sectors!, axes: [{ ...axis, cells: [...axis.cells, costed("c0", 2), costed("c1", 6)] }] } }), "cost_usd");
+  expect(drawnBars(term)).toEqual([["c1", 4]]);
+  expect([term.missing, term.thin]).toEqual([["c0"], {}]);
+});
+
+it("offers the sector card a measure only when a run group covers half of its scored tasks, over the board or on a term", () => {
+  const base = withTerm([{ config: "c0", mean: 0.5, n_tasks: 6 }]);
+  const [axis] = base.m.d.sectors!.axes, card = CARDS.find((c) => c.id === "sec-mix")!;
+  /** The board with turns on *n* of c0's 6 scored tasks in the term and on 2 of its 362 overall. */
+  const turns = (n: number) => scoredOn362({ configs: [...stored.configs.map((r) => ({ ...r, n: 362 })), configRow("turns", "c0", 5, 2)],
+    sectors: { ...base.m.d.sectors!, axes: [{ ...axis, cells: [...axis.cells, { config: "c0", term: "s1", key: "turns", mean: 5, n_tasks: n, sd: null }] }] } });
+  expect(card.list!(turns(2), null)).toEqual(["reward"]);
+  expect(card.thin!(turns(2))).toEqual([["turns", "2 of 362 tasks"]]);
+  expect(card.list!(turns(3), null)).toEqual(["reward", "turns"]);
+  expect(card.thin!(turns(3))).toEqual([]);
+  // The All chip draws no bar for it, and says what it has.
+  expect(overallScores(turns(3), "turns", "all", wide).thin).toEqual({ c0: "2 of 362 tasks" });
 });
 
 it("draws the All chip's bars as a term's, from each run group's overall mean reward: value alone, scored tasks of the board's on hover", () => {
@@ -1158,9 +1291,9 @@ it("draws the All chip's bars as a term's, from each run group's overall mean re
 
 it("draws any stored sector measure: a term's cells and, on All, the mean of each run group's task means, best first by direction", () => {
   // A sector cell averages task means (`analyze_sectors`), so All takes a config row's `mean`, not a median-aggregated `value`.
-  const base = withTerm([]), [a, b] = base.m.ids;
+  const [a, b] = stored.configurations.map((c) => c.key), base = withTerm([a, b].map((config) => ({ config, mean: 0.5, n_tasks: 6 })));
   const [axis] = base.m.d.sectors!.axes;
-  const cells = [{ config: a, term: "s1", key: "output_tokens", mean: 900, n_tasks: 6, sd: null }, { config: b, term: "s1", key: "output_tokens", mean: 300, n_tasks: 5, sd: null }];
+  const cells = [...axis.cells, { config: a, term: "s1", key: "output_tokens", mean: 900, n_tasks: 6, sd: null }, { config: b, term: "s1", key: "output_tokens", mean: 300, n_tasks: 5, sd: null }];
   const configs = [...stored.configs.filter((r) => r.key !== "output_tokens"), { ...configRow("output_tokens", a, 100), mean: 800 }, { ...configRow("output_tokens", b, 900), mean: 200 }];
   const v = patched({ configs, sectors: { ...base.m.d.sectors!, axes: [{ ...axis, cells }] } });
   const fit = (n: number, chars: number[]) => rowFit(n, 1440, { chars });

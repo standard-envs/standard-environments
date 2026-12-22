@@ -78,6 +78,10 @@ derived, follow the existing `ra_judge_metrics.calculate` contract (unique
 binary scored criteria, matched bugs, submitted findings), preserving its
 undefined cases and its distinction between weighted and unweighted recall.
 Show coverage of each measure. Do not require labels from a second judge.
+The board's half rule decides which dimensions are offered and which run groups
+get a bar ("Rules that hide" in `okf/architectures/analyze-board.md`;
+[STA-1218](https://linear.app/standard-environments/issue/STA-1218), 2026-12-22):
+RandomBench drew 0.67 for all 16 model groups from 3 of 362 tasks.
 
 ### Judge metrics: option B
 
@@ -159,7 +163,8 @@ publication-time ties). Do not count multiple reports of one attempt as
 multiple attempts; a null assessment supplies no label. The rate is
 `true / (true + false)`; show that denominator and the count of scoped
 attempts without a usable assessment. When the denominator is zero the rate
-is unavailable. Label this model-judged hallucination (invented-claim) rate on
+is unavailable. The half rule decides which run groups get a bar, over their
+scored attempts, and hides the card while none passes (STA-1218). Label this model-judged hallucination (invented-claim) rate on
 analyzed attempts only, not a rate over all agent trials. The 88 ready reports
 in the inventory do not determine its denominator. Analyzed runs may be
 selected for failures and are not a representative sample of the benchmark.

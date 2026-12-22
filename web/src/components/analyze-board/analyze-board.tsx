@@ -9,7 +9,7 @@ import { BarsRow } from "./board-bars";
 import { CARDS, SECTORS, type Card } from "./board-cards";
 import { boardRowId, buildModel, distinguish, EFFORTS, fmt, isFullRounds, meta, modelShort, say, whatWhy, type Model } from "./board-model";
 import { PALETTE, readTheme, type Theme } from "./board-theme";
-import { ChartKey, chip, OutsideLineup } from "./board-ui";
+import { ChartKey, chip, NoValue, OutsideLineup } from "./board-ui";
 import { scopedChart, widened, type Built, type Fit, type View } from "./chart-primitives";
 import { EChart, type ChartHub } from "./echart";
 import { ChoiceCard, HeldChoices, useCardChoice, useHeldBoard } from "./card-choices";
@@ -100,6 +100,7 @@ function CardBody({ card, v: board, judge, hub, toggle, tau, setTau, alone = fal
   const tabled = !!card.table && (!card.views || view === "table");
   const list = card.list?.(v, judge) ?? [];
   const flat = card.flat?.(v) ?? [];
+  const thin = card.thin?.(v) ?? [];
   // Review finding (PR 4034, clear a kept measure the card stops offering) does not hold: ADR-0052 keeps it while away, so a
   // same-board refresh that offers it again shows it again; the fallback writes nothing, and only a measure chip replaces it.
   const metric = chosen && list.includes(chosen) ? chosen : list[0] ?? card.info ?? "";
@@ -109,6 +110,9 @@ function CardBody({ card, v: board, judge, hub, toggle, tau, setTau, alone = fal
   /** The note naming measures left out for holding one value wherever they were measured. */
   const flatNote = flat.length ? <Listed summary={`${flat.length} measure${flat.length === 1 ? "" : "s"} not offered: the same value wherever measured`}
     items={flat.map((k) => `${whatWhy(v.m, k).label} (${fmt(meta(v.m, k).unit, v.m.peak(k))})`)} /> : null;
+  /** The note naming measures no run group covers half of its scored tasks with, each with its best count. */
+  const thinNote = thin.length ? <Listed summary={`${thin.length} measure${thin.length === 1 ? "" : "s"} not offered: recorded on under half of the tasks`}
+    items={thin.map(([k, count]) => `${whatWhy(v.m, k).label} (${count})`)} /> : null;
   const built = useMemo(() => {
     if (tabled || !card.build || (card.list && !list.length)) return;
     return scopedChart(v, card.build(v, state, judge), () => card.build!(card.widens ? widened(board) : board, { ...state, scope: "all" }, judge));
@@ -116,8 +120,8 @@ function CardBody({ card, v: board, judge, hub, toggle, tau, setTau, alone = fal
   /** Fit the selected rows, checking the same measure under All if they have no bars. */
   const buildUpright = useCallback((fit: Fit) => scopedChart(v, card.upright!(v, state, fit),
     () => card.upright!(board, { ...state, scope: "all" }, fit)), [card, board, v, state]);
-  // Every measure the card lists holds one value, so it keeps its title and says so instead of drawing.
-  if (card.list && !list.length) return <article className="min-w-0 space-y-2 rounded border border-border-soft bg-panel p-4"><h3 className="font-medium">{say(v.m, card.title)}</h3>{flatNote}</article>;
+  // The card can offer none of its measures and at least one holds one value everywhere, so it keeps its title and says why instead of drawing.
+  if (card.list && !list.length) return <article className="min-w-0 space-y-2 rounded border border-border-soft bg-panel p-4"><h3 className="font-medium">{say(v.m, card.title)}</h3>{flatNote}{thinNote}</article>;
   // Review finding (`draw` is a new closure each render) does not hold: EChart gets the props it got inline, lambdas included.
   /** A built chart with its key and notes under it. Chart cards draw theirs through it, and `table` cards are handed it. */
   const draw = (b: Built) => b.outside && !v.lineup.length ? <OutsideLineup v={v} /> : <>
@@ -128,7 +132,7 @@ function CardBody({ card, v: board, judge, hub, toggle, tau, setTau, alone = fal
     {b.outside ? <OutsideLineup v={v} /> : null}
     {b.key?.length ? <ChartKey items={b.key.map((k) => ({ ...k, text: say(v.m, k.text) }))} /> : null}
     {b.skipped?.length ? <p className="text-xs text-muted">Not on the log axis: {b.skipped.map((r) => `${v.m.label[r.config]} (${r.why})`).join(", ")}.</p> : null}
-    {b.missing?.length ? <p className="text-xs text-muted">No value here for: {b.missing.map((id) => v.m.label[id]).join(", ")}.</p> : null}
+    <NoValue v={v} ids={b.missing ?? []} thin={b.thin} />
     {b.note ? <p className="text-xs text-muted">{say(v.m, b.note)}</p> : null}
     {b.listed ? <Listed summary={say(v.m, b.listed.summary)} items={b.listed.items} /> : null}
   </>;
@@ -158,6 +162,7 @@ function CardBody({ card, v: board, judge, hub, toggle, tau, setTau, alone = fal
     </div> : null}
     {body()}
     {flatNote}
+    {thinNote}
   </article>;
 }
 

@@ -5,9 +5,9 @@ import { darkest, inkOn, isDark, SECTOR_HUES, SECTOR_SECOND_STEPS, SECTOR_STEP_O
 export type Option = Record<string, unknown>;
 /** One entry of the key under a chart: a mark its legend does not name, and what that mark means. */
 export interface KeyItem { mark: "dashed" | "hollow"; text: string }
-/** A drawn chart; `missing` lists lineup run groups it has no value for, which the card names, and
-    `listed` a long list the card opens from a one-line count, and `w` the least width it needs, which a narrower card scrolls. */
-export interface Built { h: number; w?: number; fit?: RowFit; opt: Option; skipped?: { config: string; value: number | null; why: string }[]; missing?: string[]; note?: string; empty?: string; outside?: boolean; listed?: { summary: string; items: string[] }; key?: KeyItem[] }
+/** A drawn chart; `missing` lists lineup run groups it draws nothing for, which the card names with `thin`'s count for one recorded on too few
+    tasks, `listed` a long list the card opens from a one-line count, and `w` the least width it needs, which a narrower card scrolls. */
+export interface Built { h: number; w?: number; fit?: RowFit; opt: Option; skipped?: { config: string; value: number | null; why: string }[]; missing?: string[]; thin?: Record<string, string>; note?: string; empty?: string; outside?: boolean; listed?: { summary: string; items: string[] }; key?: KeyItem[] }
 /** What every chart reads: the indexed board, the lineup, the theme and the pass line. */
 export interface View { m: Model; lineup: string[]; colorOf: (id: string) => string | null; T: Theme; tau: string; showAll?: () => void }
 

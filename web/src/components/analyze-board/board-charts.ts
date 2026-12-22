@@ -9,7 +9,7 @@ import {
 } from "./chart-primitives";
 
 type Item = { value: number[]; cfg?: string; task?: string; n?: number; name?: string };
-type Row = { config: string; value: number | null | undefined; low?: number | null; high?: number | null; extra?: [string, string][]; note?: string };
+type Row = { config: string; value: number | null | undefined; low?: number | null; high?: number | null; extra?: [string, string][]; note?: string; thin?: string };
 
 const DARK_LABEL = "#10202c";
 /** The data item ECharts hands a formatter, as the chart built it. */
@@ -122,6 +122,12 @@ export function logScale(v: View, key: string, values: (number | null | undefine
   return unit === "count" && xs.length > 1 && xs.every((x) => x > 0) && Math.max(...xs) >= 10 * Math.min(...xs);
 }
 
+/** What a chart says when no run group in scope has a figure to draw, *thin* naming those recorded on too little to draw. */
+const nothing = (thin: Record<string, string>) => (Object.keys(thin).length ? "Recorded on under half of what these run groups were scored on" : "No values recorded for these run groups");
+/** The row of a run group recorded on too little for a bar, holding its count: *n* of the *of* tasks (or *what*) it was scored on.
+    There is no row when nothing was recorded or scored. */
+export const thinRow = (id: string, n: number | undefined, of: number, what = "tasks"): Row[] => (n && of ? [{ config: id, value: null, thin: `${n} of ${of} ${what}` }] : []);
+
 /** A fraction's interval end held to 0 to 1, as the board shows it; a missing end stays missing. */
 const held = (n: number | null | undefined) => (bad(n) ? n : Math.min(1, Math.max(0, n)));
 
@@ -132,7 +138,8 @@ export function ranked(v: View, input: Row[], key: string, o: { unit?: string; d
   const rows = sortBest(input.filter((r) => !bad(r.value)), o.dir ?? meta(v.m, key).direction, (r) => r.value!);
   const ids = rows.map((r) => r.config);
   const missing = v.lineup.filter((id) => !ids.includes(id));
-  if (!rows.length) return { ...empty(v, "No values recorded for these run groups"), missing };
+  const thin = Object.fromEntries(input.flatMap((r) => (r.thin ? [[r.config, r.thin]] : [])));
+  if (!rows.length) return { ...empty(v, nothing(thin)), missing, thin };
   /** A value in the ranking's unit. */
   const fv = (n: number | null | undefined) => fmt(unit, n);
   // A mean of 0-1 values stays in 0-1: a fraction or reward measure (unit "reward" covers counts)
@@ -149,9 +156,9 @@ export function ranked(v: View, input: Row[], key: string, o: { unit?: string; d
     ...(o.upright && r.note && !r.extra?.some(([k]) => k === "Tasks with a retry") ? [["Coverage", r.note] as [string, string]] : []),
     ...(r.extra ?? [])], key);
   if (o.upright && !o.ci) {
-    return uprightBarOption(v, rows.map((r) => ({ config: r.config, value: r.value! })), {
+    return { ...uprightBarOption(v, rows.map((r) => ({ config: r.config, value: r.value! })), {
       unit, bounded, fit: o.upright, missing, xAxisTooltip: groupNames(v).tooltip, tip: (i) => tipFor(rows[i]),
-    });
+    }), thin };
   }
   const series: Option[] = [];
   if (o.ci) series.push({
@@ -179,7 +186,7 @@ export function ranked(v: View, input: Row[], key: string, o: { unit?: string; d
   const right = o.ci ? rightValues(v, rows.map((r) => fv(r.value) + (!bad(r.low) ? `   ${fv(end(r.low))}–${fv(end(r.high))}` : "") + (r.note ? ` · ${r.note}` : ""))) : null;
   // A fraction starts at zero unless a value or interval drawn falls below it (an ICC can).
   const below = rows.some((r) => r.value! < 0 || (o.ci && (end(r.low) ?? 0) < 0));
-  return { h: rowsHeight(ids.length), missing, opt: { ...base(v),
+  return { h: rowsHeight(ids.length), missing, thin, opt: { ...base(v),
     // A bar's label sits past its end, outside what containLabel measures: 11 px mono is about 6.7 px a character.
     grid: { left: 18, right: right ? 8 : Math.max(40, Math.ceil(Math.max(0, ...rows.map((r) => (fv(r.value) + (r.note ? ` · ${r.note}` : "")).length)) * 6.7) + 8), top: 8, bottom: 28, containLabel: true },
     xAxis: valueAxis(v, unit, { unit, min: below ? undefined : ["fraction", "percent"].includes(unit) ? 0 : undefined, max: o.max }),
@@ -194,14 +201,17 @@ const shortOf = (v: View, id: string, n: number) => {
   const { tasks } = v.m.cfg[id];
   return n < tasks ? `recorded on ${n} of ${tasks} tasks` : undefined;
 };
-/** A stored metric's value per run group (by the registry's aggregate), with the t interval of a mean at five
-    or more tasks; a value measured on fewer than every task prints how many beside it. */
+/** A stored metric's value per run group (by the registry's aggregate), with the t interval of a mean at five or more tasks; a value
+    measured on fewer than every task prints how many beside it, and one on under half of them has its count alone. */
 export const metricRows = (v: View, key: string, scope: string): Row[] => scopeIds(v, scope).flatMap((id) => {
   const r = v.m.row(key, id);
   return r ? [{ config: id, value: r.value, low: r.n >= 5 ? r.ci_low : null, high: r.n >= 5 ? r.ci_high : null,
     note: shortOf(v, id, r.n),
-    extra: [["Tasks", String(r.n)], ["Trials", String(r.attempts)]] as [string, string][] }] : [];
+    extra: [["Tasks", String(r.n)], ["Trials", String(r.attempts)]] as [string, string][] }] : thinRow(id, v.m.stored(key, id)?.n, v.m.cfg[id].tasks);
 });
+/** Run group *id*'s row for a usage total summed on too few of its tasks to draw, or none when it has no total. */
+const thinRound = (v: View, key: string, id: string) =>
+  thinRow(id, v.m.d.usage?.rounds.find((r) => r.config === id && r.key === key)?.tasks, v.m.cfg[id].tasks);
 
 /** What a usage card shows on a board stored before its current usage totals, until its rebuild adds them. */
 const REBUILDING = "This board was stored before its current usage totals; it is being rebuilt with them.";
@@ -211,8 +221,8 @@ export function roundTotals(v: View, key: string, scope: string, fit: Fit): Buil
   const usage = v.m.d.usage;
   if (!usage) return empty(v, REBUILDING);
   const rows = scopeIds(v, scope).flatMap((id) => {
-    const r = usage.rounds.find((x) => x.config === id && x.key === key), of = v.m.cfg[id].task_count;
-    return r ? [{ config: id, value: r.total, extra: [["Tasks summed", `${r.tasks} of ${of}`]] as [string, string][] }] : [];
+    const r = v.m.round(key, id), of = v.m.cfg[id].task_count;
+    return r ? [{ config: id, value: r.total, extra: [["Tasks summed", `${r.tasks} of ${of}`]] as [string, string][] }] : thinRound(v, key, id);
   });
   return ranked(v, rows, key, { upright: fit, unit: key === "cost_usd" ? "usd" : "tokens", dir: v.m.reg[key]?.direction ?? "lower", label: `${whatWhy(v.m, key).label}, one round` });
 }
@@ -223,8 +233,8 @@ export function retriedTotals(v: View, key: string, scope: string, fit: Fit): Bu
   if (!usage) return empty(v, REBUILDING);
   const unit = key === "cost_usd" ? "usd" : "tokens";
   const rows = scopeIds(v, scope).flatMap((id) => {
-    const r = usage.rounds.find((x) => x.config === id && x.key === key);
-    if (!r) return [];
+    const r = v.m.round(key, id);
+    if (!r) return thinRound(v, key, id);
     const lost = r.retried ?? 0, n = r.retried_tasks ?? 0;
     return [{ config: id, value: lost, note: n ? `${n} task${n === 1 ? "" : "s"}` : undefined,
       extra: [["Tasks with a retry", `${n} of ${r.tasks}`], ["Per round, without them", fmt(unit, r.total)],
@@ -278,7 +288,8 @@ export function spread(v: View, key: string, scope: string, fit: Fit): Built {
   const unit = unitOf(v, key);
   const rows = scopeIds(v, scope).flatMap((id) => {
     const r = v.m.row(key, id);
-    if (!r || bad(r.median)) return [];
+    if (!r) return thinRow(id, v.m.stored(key, id)?.n, v.m.cfg[id].tasks);
+    if (bad(r.median)) return [];
     return [{ config: id, value: r.median,
       extra: [["Highest task", fmt(unit, r.hi)], ["Upper quartile", fmt(unit, r.q3)], ["Lower quartile", fmt(unit, r.q1)], ["Lowest task", fmt(unit, r.lo)]] as [string, string][] }];
   });
@@ -296,18 +307,28 @@ export function stacked(v: View, parts: Part[], o: { scope: string; sortKey?: st
   const ids = scopeIds(v, o.scope).filter((id) => parts.some((p) => !bad(val(p, id))) && (!o.share || total(id) > 0));
   if (o.sortKey) ids.sort((a, b) => (v.m.row(o.sortKey!, b)?.value ?? -1) - (v.m.row(o.sortKey!, a)?.value ?? -1));
   const missing = v.lineup.filter((id) => !ids.includes(id));
-  if (!ids.length) return { ...empty(v, "No values recorded for these run groups"), missing };
+  /** How many of its tasks recorded part *p* for run group *id*, when that is too few to draw. */
+  const few = (p: Part, id: string) => (p.get || v.m.row(p.key, id) ? undefined : thinRow(id, v.m.stored(p.key, id)?.n, v.m.cfg[id].tasks)[0]?.thin);
+  const thin = Object.fromEntries(scopeIds(v, o.scope).flatMap((id) => {
+    const count = ids.includes(id) ? undefined : parts.map((p) => few(p, id)).find(Boolean);
+    return count ? [[id, count]] : [];
+  }));
+  if (!ids.length) return { ...empty(v, nothing(thin)), missing, thin };
   /** The last part run group *id* has a value for, whose end carries the total in share mode. */
   const last = (id: string) => parts.reduce((k, p, j) => (bad(val(p, id)) ? k : j), -1);
   /** Run group *id*'s span after the whole, as printed, or empty. */
   const later = (id: string) => (o.after && !bad(val(o.after, id)) ? fmt(o.unit, val(o.after, id)) : "");
   /** A share as a whole percent. */
   const pct = (x: number) => `${Math.round(x * 100)}%`;
-  // A part a run group did not record is unknown, not zero, and one measured on fewer tasks is another sample; both are named.
-  const gaps = new Map<string, string[]>(), short = new Map<string, string[]>();
+  // A part a run group did not record is unknown, not zero, one recorded on under half of its tasks is not drawn, and one measured on
+  // fewer tasks than the rest is another sample; all three are named.
+  // Review finding (PR 4292, Tool mix drops a thin share unnamed) does not hold: each share is a trace's calls of one class over all
+  // its calls (`_share` in metric_registry.py), so a run group has all five on the same tasks or none, and then `thin` names it.
+  const gaps = new Map<string, string[]>(), light = new Map<string, string[]>(), short = new Map<string, string[]>();
   for (const id of o.share ? ids : []) {
-    const lacks = parts.filter((p) => bad(val(p, id))).map((p) => p.label).join(" and ");
+    const lacks = parts.filter((p) => bad(val(p, id)) && !few(p, id)).map((p) => p.label).join(" and ");
     if (lacks) gaps.set(lacks, [...(gaps.get(lacks) ?? []), v.m.label[id]]);
+    for (const p of parts) if (few(p, id)) light.set(p.label, [...(light.get(p.label) ?? []), `${v.m.label[id]} (${few(p, id)})`]);
     const tasks = parts.flatMap((p) => { const n = p.get || bad(val(p, id)) ? undefined : v.m.row(p.key, id)?.n; return n === undefined ? [] : [[p.label, n] as const]; });
     const most = Math.max(0, ...tasks.map(([, n]) => n));
     for (const [part, n] of tasks) if (n < most) short.set(part, [...(short.get(part) ?? []), `${v.m.label[id]} (${n} of ${most} tasks)`]);
@@ -315,12 +336,13 @@ export function stacked(v: View, parts: Part[], o: { scope: string; sortKey?: st
   /** Each part and the run groups it applies to, as a note lists them. */
   const listed = (by: Map<string, string[]>) => [...by].map(([part, names]) => `${part} for ${names.join(", ")}`).join("; ");
   const note = [gaps.size ? `Not recorded, so these bars share out the other parts: ${listed(gaps)}.` : "",
+    light.size ? `Recorded on under half of the tasks, so these bars share out the other parts: ${listed(light)}.` : "",
     short.size ? `Measured on fewer tasks than the other parts, so its share mixes samples: ${listed(short)}.` : ""].filter(Boolean).join(" ");
   /** The label after a share bar: its total, then the grading that followed the run. */
   const endLabel = (id: string) => fmt(o.unit, total(id)) + (later(id) ? `  then ${later(id)} grading` : "");
   // The margin holds the longest end label: a fixed 150 px cut "10.6 min  then 75 s grading" (2026-11-03).
   const right = o.share ? Math.max(0, ...ids.map((id) => endLabel(id).length)) * CHAR_PX + 16 : 30;
-  return { h: rowsHeight(ids.length) + 20, missing, note: note || undefined, opt: { ...base(v),
+  return { h: rowsHeight(ids.length) + 20, missing, thin, note: note || undefined, opt: { ...base(v),
     grid: { left: 18, right, top: 34, bottom: 28, containLabel: true },
     legend: { top: 0, left: 0, itemWidth: 10, itemHeight: 10, icon: "roundRect", textStyle: { color: v.T.ink, fontSize: 12 } },
     // Quarter steps end on 100%; four automatic splits put 90% against it.
@@ -332,8 +354,10 @@ export function stacked(v: View, parts: Part[], o: { scope: string; sortKey?: st
         if (!o.share) return tip(v, id, ps.map((p) => [p.seriesName!, fmt(o.unit, p.value as number)]), o.infoKey);
         // Review finding (local review, restore the "Sum of medians" label) does not hold: only token measures
         // aggregate by median, and no stacked card takes a token part since the token split went (STA-110).
-        return tip(v, id, [...ps.map((p): [string, string] => [p.seriesName!, bad(p.value as number) ? "not recorded"
-          : `${fmt(o.unit, val(parts.find((x) => x.label === p.seriesName)!, id))} · ${pct(p.value as number)}`]), ["Total", fmt(o.unit, total(id))], ...(later(id) ? [[`${o.after!.label} (after the run)`, later(id)] as [string, string]] : [])], o.infoKey);
+        return tip(v, id, [...ps.map((p): [string, string] => {
+          const part = parts.find((x) => x.label === p.seriesName)!;
+          return [p.seriesName!, bad(p.value as number) ? few(part, id) ?? "not recorded" : `${fmt(o.unit, val(part, id))} · ${pct(p.value as number)}`];
+        }), ["Total", fmt(o.unit, total(id))], ...(later(id) ? [[`${o.after!.label} (after the run)`, later(id)] as [string, string]] : [])], o.infoKey);
       } }),
     series: parts.map((p, j) => ({
       type: "bar", stack: "s", name: p.label, barWidth: "62%", itemStyle: { color: p.color }, emphasis: { focus: "series" },

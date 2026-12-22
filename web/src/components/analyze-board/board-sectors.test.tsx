@@ -131,6 +131,15 @@ it("draws the measure the card's switch picks: a chip per term with a cell of it
   expect(bars()).toEqual([[b, 0.3], [a, 0.9]]);
 });
 
+it("gives a term no chip for a measure every run group recorded on under half of its scored tasks there", () => {
+  const v = view(), [a, b] = v.m.order;
+  const [axis] = v.m.d.sectors!.axes;
+  const cell = { key: "cost_usd", mean: 0.9, sd: null };
+  axis.cells.push({ ...cell, config: a, term: "s1", n_tasks: 20 }, { ...cell, config: a, term: "s2", n_tasks: 3 }, { ...cell, config: b, term: "s2", n_tasks: 3 });
+  render(<SectorMix v={v} metric="cost_usd" scope="all" draw={draw} />);
+  expect(pressed()).toEqual([["All33", "true"], ["First sector20", "false"]]);
+});
+
 it("heads its run group columns plainly and says model group on a model board", () => {
   const base = view();
   const v = { ...base, m: buildModel({ ...base.m.d, group: { ...base.m.d.group, kind: "model" } } as Board) };
