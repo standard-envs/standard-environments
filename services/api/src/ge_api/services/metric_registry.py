@@ -341,6 +341,9 @@ def _invoked(field: str, *, distinct: bool = False):
         counts = _available_map(source, field)
         harness = _harness(source)
         if field == "mcp_servers":
+            # Review finding (a read trace without `tools` counts as 0) does not hold:
+            # `compact_trajectory` always writes it, empty when no tool was called, and
+            # all 14,937 read traces on production have it (read-only, 2026-12-22).
             tools = _mapping(_mapping(source.trace).get("tools"))
             known = reports_mcp_servers(harness, tools)
         else:

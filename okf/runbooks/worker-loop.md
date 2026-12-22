@@ -2138,11 +2138,13 @@ MCP tool names are matched on the same unpacked calls as tool mix (`_entries`), 
 `tools.mcp__server__tool(...)` calls Codex makes inside an `exec` script count. Before
 `EXTRACTOR_VERSION` 7 (2026-11-01) only top-level names were read, so every Codex trial
 stored no MCP servers (trial 43437e1f called 4 servers from its scripts and stored none).
-Codex has a `CODE_MODE_MCP` row: its MCP servers are known only for a trace that ran
-`exec`, since an older Codex trace calls MCP tools top-level under bare names (a sampled
-2026-10 trial's `clock__curr_time`) that name no server. Since 2026-12-22 (STA-1232) its
-`tool_calls` and `mcp_calls` count each call a script writes once, as Tools called does: a
-floor where the script loops, as 74 of 200 sampled scripts that call an MCP tool do
+Codex has a `CODE_MODE_MCP` row: its MCP servers are named only in the scripts `exec` runs,
+since an MCP tool called outside one is stored under its bare name (`read_document`, say, for a
+server named `files`), which names no server. A trace that ran no script therefore counts 0
+MCP calls when it called no tool or only tools with a Codex row in `TOOL_CLASSES`, and stays
+unknown when it called any other (STA-1306), so a new Codex tool needs its row there. Since
+2026-12-22 (STA-1232) its `tool_calls` and `mcp_calls` count each call a script writes once, as
+Tools called does: a floor where the script loops, as 74 of 200 sampled scripts that call an MCP tool do
 (`files.map(...)` runs one written call once per file). No other argument text is kept. OpenCode MCP calls stay unattributed: OpenCode joins
 server and tool with a single `_`.
 In a sample of 8 prod traces per harness, Codex recorded no tool failure (all 4,899
