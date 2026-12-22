@@ -1017,7 +1017,9 @@ stored page lacks `saved_order` (added 2026-11-27; no earlier build wrote it, so
 rebuilt once), and asks its owner's rebuild, in one commit
 (`backfill_board_sections`). Since 2026-12-15 (STA-867), `BOARD_SECTIONS` includes
 `full_rounds`, written into `BOARD_PART` so pre-STA-867 group, dataset, and model setup
-boards rebuild once. Since 2026-12-22 (STA-1224) the same query also marks a board whose stored
+boards rebuild once; since 2026-12-22 (STA-1232) it includes `written_calls`, which marks a board
+built after Tool calls and MCP calls took the counts Tools called lists. Since 2026-12-22 (STA-1224)
+the same query also marks a board whose stored
 `metrics` rows do not call every `MEDIAN_KEYS` measure a median: it holds that measure's mean
 as `value`, and no `value` on its sector cells. A rebuilt board names them all, so it is marked once.
 Since 2026-12-22 (STA-1225) `BOARD_SECTIONS` includes `tested_leaders`, so a board whose sector
@@ -1552,8 +1554,16 @@ The board build adds three sections to the document, and the status read adds on
   (the configuration's read traces), `per_trial` (calls over `traced`) and, for a tool, its
   class from `trace_tool_metrics.tool_class` under the trial's harness. Antigravity calls
   MCP tools through `call_mcp_tool`, so its servers come only from `mcp_servers`; Codex names
-  `mcp__<server>__<tool>` in `inner_tools`, and its counts are call sites. The web's "Tools
-  called" card shows the table.
+  `mcp__<server>__<tool>` in `inner_tools`. A call written in a script counts once, however
+  often a loop runs it. The web's "Tools called" card shows the table. Since 2026-12-22
+  (STA-1232) the trial measures `tool_calls` and `mcp_calls` sum these same maps for every
+  harness, so Tool calls and MCP calls count what Tool mix splits and this table lists.
+  One MCP server is one name (`_server_spellings`): a name that equals exactly one other on
+  the board once that one's punctuation is `_` takes its spelling, as Codex writes
+  `vita-runtime` as `vita_runtime`. On production (read-only, 2026-12-22) 11 servers had two
+  names this way, each called under both on at least one task, and none of the 4,551 server
+  names tasks declare equals another. Names differing in a letter or in case stay apart, as
+  does a `_` name that two others match; tools' own names are never joined.
 - **`sectors`**, built by `analyze_sectors.board_sectors` from the board's cells and the
   taxonomy labels of the newest task version among each task's counted trials (`LABELS`, the
   registry's current version). A task counts once per axis, in its primary term, or in
@@ -2246,6 +2256,17 @@ It selects the four facts the rule reads from each payload (the recorded phase a
 window is recorded, and whether the agent started), never the payload, since every worker start reads them all.
 A corrected family no longer matches. One an older worker projects after the pass waits for
 the family's next change or a worker restart.
+
+The backfill's last step corrects stored call counts (`_backfill_call_counts`, STA-1232). A
+trial stored with `mcp_servers_used` and no `mcp_calls` was counted before 2026-12-22, when a
+script was one tool call and its MCP calls were unknown (5,022 trials in 962 families on
+production, all Codex; Tool calls was short on 2,274 of them). In one transaction it takes those
+families' score locks, reads their stored traces, writes both measures as the registry now
+counts them, and marks every board counting one of the families. No trajectory file is read again
+and no family is re-projected. A corrected trial no longer matches, so a later start writes nothing; one
+an older worker projects after the pass is corrected, and its boards marked, at the next start.
+On a scratch Postgres with as many trials and families it took 1.6 to 4.3 s, and 35 to 50 ms once
+none was left.
 
 A scored trial changes no board in its own transaction: the drain marks, and the owner's
 rebuild pass builds. While the trial's run still has a job going, the mark is a `score`
@@ -3662,13 +3683,24 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   cache-write tokens), tool error rate, thinking share, truncated turns, models used,
   criterion pass fraction, summed agent time and output speed (output tokens over that
   agent time), in every lane.
-- **A Codex run shows the MCP servers it used, never its MCP call count.** Codex calls MCP
-  tools inside the scripts its `exec` tool runs. A call written once inside a loop runs once
-  per item, so the calls a script names are not the calls it made. The registry
-  (`CODE_MODE_MCP` in `trace_tool_metrics.py`) therefore reports `mcp_servers_used` from the
-  server names in those scripts and leaves `mcp_calls` unknown. A server named
-  only in a branch the script did not take still counts as used. A Codex trace that never ran
-  `exec` reports neither measure. This holds in every lane.
+- **Tool calls and MCP calls count the calls a script writes, not the times they ran.** Codex
+  calls tools inside the scripts its `exec` tool runs. A call written once inside a loop runs
+  once per item, so for such a script the count is a floor: 214 of 954 sampled scripts naming a
+  tool hold a loop (production, 2026-12-22). MCP calls stayed unknown for Codex until STA-1232;
+  it is shown now because Tools called already listed the same count per server, so the board
+  gave the figure on one card and called it unknown on another. A server or tool named only in a
+  branch the script did not take still counts. A Codex trace that never ran `exec` names no
+  server (`CODE_MODE_MCP` in `trace_tool_metrics.py`) and reports neither MCP measure. This holds
+  in every lane.
+- **A board that mixes harnesses does not rank its groups by reads (STA-1232).** Where the board's
+  run groups run more than one harness (`mixesHarnesses` in `board-model.ts`), Ranked and By task
+  leave out Read share, Search share, Run share and Read:edit ratio, and Tool mix keeps the
+  lineup's order instead of sorting by Read share. Each harness reads files its own way, and a
+  shell call cannot be told apart well enough to correct for it. In 281 sampled RandomBench traces
+  (2026-12-22), 40 to 74% of shell lines ran a script, which may read, compute or both; and one
+  counted read line held more than one program in 57% of Codex's, 80% of Claude Code's and 16% of
+  Antigravity's. Edit and Other share, and a board with one harness, are unchanged. This applies
+  to custom benchmark, public dataset and model setup boards in every lane.
 - **The cost and time frontier cards rank run groups (or model groups) on the tasks every ranked one has
   both figures for** (STA-1223, 2026-12-22; `frontier_rows` in `analyze_stats.py`). Each card works on
   its own measure, cost or wall time, and follows the half rule: a run group with that measure on
