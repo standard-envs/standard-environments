@@ -57,6 +57,37 @@ describe("AgentSelector own-key route picks", () => {
     credentialSource: "byo_api_key",
   };
 
+  it.each([["claude-code", "codex"], ["codex", "claude-code"]])(
+    "keeps the saved gateway key when replacing %s with %s",
+    async (from, to) => {
+      const row = (name: string, named?: string): AgentRosterEntry => ({
+        ...gooseRow([
+          ownKey(CREDENTIAL_ID, "Default CI", ["cheaperinference/default"]),
+          ownKey(OTHER_CREDENTIAL_ID, "Personal CI", named === OTHER_CREDENTIAL_ID ? [listedModel] : []),
+        ]),
+        name,
+      });
+      const previous = row(from, OTHER_CREDENTIAL_ID);
+      const onChange = vi.fn();
+      const load = vi.fn(async (name: string, key?: string) => row(name, key));
+      render(<AgentSelector
+        agents={[previous, row(to)].map(verdictOf)}
+        rows={new Map([[from, previous]])}
+        targets={[{ ...gooseCard, harness: from, credentialId: OTHER_CREDENTIAL_ID }]}
+        onTargetsChange={onChange}
+        onLoadAgentModels={load}
+        maxTargets={1}
+      />);
+
+      await userEvent.selectOptions(screen.getByRole("combobox", { name: "Harness" }), to);
+
+      await waitFor(() => expect(onChange).toHaveBeenLastCalledWith([
+        expect.objectContaining({ harness: to, gateway: "litellm", credentialId: OTHER_CREDENTIAL_ID, providerModelId: listedModel }),
+      ], [0]));
+      expect(load).toHaveBeenCalledWith(to, OTHER_CREDENTIAL_ID);
+    },
+  );
+
   it("keeps a failed non-default key visible with its reason", async () => {
     const row = gooseRow([
       ownKey(CREDENTIAL_ID, "Default CI", [listedModel]),
@@ -875,6 +906,81 @@ describe("AgentSelector harness picks on the run's credential", () => {
       credentialChoices: [choice(CREDENTIAL_ID, "Default OR"), choice(OTHER_CREDENTIAL_ID, "Personal OR")],
     };
   };
+  it.each([
+    ["claude-code", "codex"],
+    ["codex", "claude-code"],
+  ])("keeps the saved key when replacing %s with %s", async (from, to) => {
+    const previous = keyedRow(from, OTHER_CREDENTIAL_ID);
+    const load = vi.fn(async (name: string, key?: string) => keyedRow(name, key));
+    const onChange = vi.fn();
+    render(
+      <AgentSelector
+        agents={[previous, keyedRow(to)].map(verdictOf)}
+        rows={new Map([[from, previous]])}
+        targets={[{ harness: from, providerModelId: "vendor/free", credentialId: OTHER_CREDENTIAL_ID, credentialSource: "byo_api_key" }]}
+        onTargetsChange={onChange}
+        onLoadAgentModels={load}
+        credentials={keys}
+        maxTargets={1}
+      />,
+    );
+
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Harness" }), to);
+
+    await waitFor(() => expect(onChange).toHaveBeenLastCalledWith([
+      expect.objectContaining({ harness: to, credentialId: OTHER_CREDENTIAL_ID, providerModelId: "vendor/free" }),
+    ], [0]));
+    expect(load).toHaveBeenCalledWith(to, OTHER_CREDENTIAL_ID);
+  });
+
+  it("keeps an already loaded saved key when replacing a harness", async () => {
+    const previous = keyedRow("claude-code", OTHER_CREDENTIAL_ID);
+    const next = keyedRow("codex", OTHER_CREDENTIAL_ID);
+    const onChange = vi.fn();
+    render(
+      <AgentSelector
+        {...selectorRoster([previous, next])}
+        targets={[{ harness: "claude-code", providerModelId: "vendor/free", credentialId: OTHER_CREDENTIAL_ID, credentialSource: "byo_api_key" }]}
+        onTargetsChange={onChange}
+        credentials={keys}
+        maxTargets={1}
+      />,
+    );
+
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "codex");
+
+    expect(onChange).toHaveBeenLastCalledWith([
+      expect.objectContaining({ harness: "codex", credentialId: OTHER_CREDENTIAL_ID, providerModelId: "vendor/free" }),
+    ], [0]);
+    expect(onChange.mock.lastCall?.[1]).toEqual([0]);
+  });
+
+  it("keeps the saved key on the latest replacement when reads finish out of order", async () => {
+    const previous = keyedRow("claude-code", OTHER_CREDENTIAL_ID);
+    const pending = new Map<string, (row: AgentRosterEntry) => void>();
+    const onChange = vi.fn();
+    render(<AgentSelector
+      agents={[previous, keyedRow("codex"), keyedRow("goose")].map(verdictOf)}
+      rows={new Map([["claude-code", previous]])}
+      targets={[{ harness: "claude-code", providerModelId: "vendor/free", credentialId: OTHER_CREDENTIAL_ID, credentialSource: "byo_api_key" }]}
+      onTargetsChange={onChange}
+      onLoadAgentModels={(name) => new Promise((resolve) => pending.set(name, resolve))}
+      credentials={keys}
+      maxTargets={1}
+    />);
+
+    const picker = screen.getByRole("combobox", { name: "Harness" });
+    await userEvent.selectOptions(picker, "codex");
+    await userEvent.selectOptions(picker, "goose");
+    await act(async () => pending.get("goose")!(keyedRow("goose", OTHER_CREDENTIAL_ID)));
+    await act(async () => pending.get("codex")!(keyedRow("codex", OTHER_CREDENTIAL_ID)));
+
+    expect(onChange).toHaveBeenCalledTimes(1);
+    expect(onChange).toHaveBeenLastCalledWith([
+      expect.objectContaining({ harness: "goose", credentialId: OTHER_CREDENTIAL_ID }),
+    ], [0]);
+  });
+
   /** A list the main VM has not stored yet. */
   const listing = {
     state: "credential_derived" as const,
