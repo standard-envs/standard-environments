@@ -189,6 +189,9 @@ does not start when the builder is off, when its credential is no longer availab
 when the conversation owner or credential owner is inactive, which the page shows.
 Its Agent traces section (`tasks-agent-traces`) explains that every role can upload
 to its own folders and that admins and devs can read only their own folders.
+It says how to create a workflow and follow its Setup panel, and `tasks-agent-traces-connected-p`
+(STA-1215) says a session's first send starts at the beginning of its transcript, that a clone
+naming your saved workflow sends to it too, and where `se workflow off` and `status` are explained.
 The folder instructions cover deletion of live runs, background file cleanup and the folders kept after account deletion.
 It also says what a group row and each status
 show, that live updates refresh folder groups when a group is uploaded or deleted, and how the
