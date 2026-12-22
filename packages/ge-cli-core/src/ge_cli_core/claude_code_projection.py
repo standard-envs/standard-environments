@@ -442,6 +442,7 @@ class TracingPeriods:
     """UTC switch times, alternating off and on from an initially enabled project."""
 
     boundaries: tuple[float, ...] = ()
+    damaged: bool = False
 
     @property
     def off(self) -> bool:
@@ -560,6 +561,7 @@ def project_claude_session(
     next_step_id: int = 1,
     subagent: bool = False,
     final: bool = False,
+    final_before: int | None = None,
     force: bool = False,
     periods: TracingPeriods | None = None,
     previous: int | None = None,
@@ -581,7 +583,9 @@ def project_claude_session(
             consumed, interval = start, previous
         start, previous = line.stop, line.interval
     answered = projector.pending_call_ids == projector.pending_tool_results.keys()
-    if force or (final and projector.complete and (not subagent or answered)):
+    # While an assistant message is pending, consumed points to its first byte.
+    stopped = final and (final_before is None or consumed < final_before)
+    if force or (stopped and projector.complete and (not subagent or answered)):
         steps.extend(projector.feed([], finalize=True).steps)
         consumed, interval = start, previous
     version = projector.agent_version

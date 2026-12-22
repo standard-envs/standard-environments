@@ -287,13 +287,14 @@ def test_named_children_and_nested_spawner(transcript, sent, monkeypatch):
     monkeypatch.setenv("SE_WORKFLOW_RUN", "daily")
     monkeypatch.setenv("SE_WORKFLOW_LANE", "mac")
     monkeypatch.setenv("SE_WORKFLOW_SEAT", "builder")
-    transcript.write_text(_line("user", "lead"))
+    transcript.write_text(_line("user", "lead") + _spawn("root"))
     folder = transcript.with_suffix("") / "subagents"
     nested = folder / "workflows" / "wf_42"
     nested.mkdir(parents=True)
     (folder / "agent-absent.meta.json").write_text("{}")
     (nested / "journal.jsonl").write_text(_line("user", "ignore"))
     parent = folder / "agent-a1.jsonl"
+    parent.with_suffix(".meta.json").write_text('{"toolUseId":"root"}')
     parent.write_text(
         _line("user", "child")
         + _line(
@@ -738,6 +739,8 @@ def test_missing_login_records_error_and_retains_end(transcript, sent, monkeypat
 
     login = _push.load_login()
     _push.login_path().unlink()
+    before = CliRunner().invoke(app, ["workflow", "status"])
+    assert before.exit_code == 0 and "Last error: none" in before.output
     transcript.write_text(_answer("final"))
     monkeypatch.setattr(
         sys, "stdin", io.StringIO(json.dumps(_event(transcript, "SessionEnd")))
@@ -1100,3 +1103,206 @@ def test_off_replay_undated_pending(transcript, sent, monkeypatch):
     upload(_event(transcript, "SessionEnd"))
     assert first[0]["steps"][0]["message"] == "before"
     assert sent == [("batches", first[0]), ("end", {"run": transcript.stem})]
+
+
+def _spawn(call):
+    """Record a pending Agent call in the spawner's own transcript."""
+    return _line(
+        "assistant",
+        [{"type": "tool_use", "id": call, "name": "Agent", "input": {}}],
+        id="msg-" + call,
+        stop_reason="tool_use",
+    )
+
+
+@pytest.mark.parametrize("later_turn", [False, True])
+def test_delayed_child_result_consumes_just_its_stop(transcript, sent, later_turn):
+    """An old stop finishes its own tool call without forcing a newer answer."""
+    from ge_cli._workflow_upload import upload
+
+    transcript.write_text(_line("user", "lead"))
+    child = transcript.with_suffix("") / "subagents" / "agent-child.jsonl"
+    child.parent.mkdir(parents=True)
+    child.write_text(_line("user", "child") + _spawn("task"))
+    upload(_event(transcript, "SubagentStop", agent_id="child"))
+    before = [route for route, _ in sent]
+    with child.open("a") as stream:
+        stream.write(
+            _line(
+                "user",
+                [{"type": "tool_result", "tool_use_id": "task", "content": "late"}],
+            )
+        )
+        if later_turn:
+            stream.write(_answer("another turn"))
+    upload(_event(transcript, "PostToolUse"))
+    upload(_event(transcript, "PostToolUse"))
+    steps = [
+        step
+        for route, body in sent
+        if route == "batches" and body["session"] == "child"
+        for step in body["steps"]
+    ]
+    assert [step["step_id"] for step in steps] == [1, 2]
+    assert steps[1]["observation"]["results"][0]["content"] == "late"
+    assert before == ["batches", "batches"]
+    assert [route for route, _ in sent] == ["batches", "batches", "batches", "end"]
+    if later_turn:
+        upload(_event(transcript, "SubagentStop", agent_id="child"))
+        assert sent[-2][1]["steps"][0]["message"] == "another turn"
+
+
+def test_delayed_lead_text_keeps_stop(transcript, sent):
+    """A thinking fragment cannot consume the last answer's stop."""
+    from ge_cli._workflow_upload import upload
+
+    transcript.write_text(
+        _line("user", "prompt")
+        + _line(
+            "assistant",
+            [{"type": "thinking", "thinking": "working"}],
+            id="msg-1",
+            stop_reason="end_turn",
+        )
+    )
+    upload(_event(transcript, "Stop"))
+    with transcript.open("a") as stream:
+        stream.write(_answer("late"))
+    upload(_event(transcript, "PostToolUse"))
+    assert [s["message"] for _, b in sent for s in b["steps"]] == ["prompt", "late"]
+
+
+@pytest.mark.parametrize("missing", ["metadata", "call", "legacy"])
+def test_child_waits_for_parent_before_first_batch(transcript, sent, missing):
+    """An unresolved parent can change until the first batch creates the session."""
+    from ge_cli._workflow_upload import upload
+
+    transcript.write_text(_line("user", "lead") + _spawn("outer"))
+    folder = transcript.with_suffix("") / "subagents"
+    folder.mkdir(parents=True)
+    parent = folder / "agent-parent.jsonl"
+    parent.write_text(
+        _line("user", "work") + (_spawn("inner") if missing == "metadata" else "")
+    )
+    parent.with_suffix(".meta.json").write_text('{"toolUseId":"outer"}')
+    child = folder / "agent-child.jsonl"
+    child.write_text(_line("user", "child") + _answer("finished"))
+    meta = child.with_suffix(".meta.json")
+    if missing == "call":
+        meta.write_text('{"toolUseId":"inner"}')
+    upload(_event(transcript, "PostToolUse"))
+    assert {body["session"] for _, body in sent} == {transcript.stem, "parent"}
+    if missing == "metadata":
+        meta.write_text('{"toolUseId":"inner"}')
+    elif missing == "call":
+        with parent.open("a") as stream:
+            stream.write(_spawn("inner"))
+    upload(_event(transcript, "PostToolUse"))
+    if missing == "legacy":
+        assert len(sent) == 2
+        upload(_event(transcript, "SessionEnd"))
+    [first] = [b for route, b in sent if route == "batches" and b["session"] == "child"]
+    assert first["parent_session"] == (
+        transcript.stem if missing == "legacy" else "parent"
+    )
+    if missing == "legacy":
+        assert [s["message"] for s in first["steps"]] == ["child", "finished"]
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        b"o",
+        b"",
+        b"\xff",
+        b"{}",
+        b'{"boundaries":null}',
+        b'{"boundaries":[1, false]}',
+        b'{"boundaries":[3,2]}',
+        b'{"boundaries":[1,NaN]}',
+        b'{"boundaries":"12"}',
+    ],
+)
+def test_damaged_history_stays_off(transcript, sent, raw):
+    """Malformed history must never reclassify potentially private bytes as public."""
+    from typer.testing import CliRunner
+
+    from ge_cli._workflow_upload import upload
+    from ge_cli.main import app
+
+    marker = state.marker(Path.cwd())
+    marker.parent.mkdir(parents=True)
+    marker.write_bytes(raw)
+    transcript.write_text(_dated(_line("user", "private"), 3))
+    runner = CliRunner()
+    status = runner.invoke(app, ["workflow", "status"])
+    upload(_event(transcript, "SessionEnd"))
+    blocked = runner.invoke(
+        app, ["workflow", "connect", WORKFLOW, "--key-stdin"], input=KEY
+    )
+    disabled = runner.invoke(app, ["workflow", "off"])
+    assert disabled.exit_code == 0, disabled.exception
+    assert status.exit_code == 0 and "Sending: off" in status.output
+    reconnect = runner.invoke(
+        app, ["workflow", "connect", WORKFLOW, "--key-stdin"], input=KEY
+    )
+    assert "se workflow off" in status.output and "connect" in status.output
+    assert blocked.exit_code == 1 and "history" in blocked.output
+    assert reconnect.exit_code == 0
+    upload(_event(transcript, "SessionEnd"))
+    assert not sent
+
+
+def test_backward_clock_cannot_expose_a_private_turn(transcript, sent, monkeypatch):
+    """Rolling back behind a prior reconnect makes future intervals uncertain."""
+    from ge_cli._workflow_upload import upload
+
+    _switch(monkeypatch, 2, off=True)
+    _switch(monkeypatch, 8, off=False)
+    _switch(monkeypatch, 1, off=True)
+    _switch(monkeypatch, 4, off=False)
+    transcript.write_text(
+        _dated(_line("user", "private"), 1)
+        + _dated(_line("user", "uncertain"), 7)
+        + _dated(_line("user", "public"), 9)
+    )
+    upload(_event(transcript, "SessionEnd"))
+    assert [s["message"] for s in sent[0][1]["steps"]] == ["public"]
+
+
+def test_reset_history_discards_pending_retry(transcript, sent, monkeypatch):
+    """An older retry cannot bypass the repaired project's off interval."""
+    from ge_cli._workflow_upload import upload
+
+    def lose(request):
+        """Make the first request fail before receiving a receipt."""
+        raise httpx.ReadError("offline")
+
+    transcript.write_text(_dated(_line("user", "unconfirmed"), 1))
+    with monkeypatch.context() as offline:
+        offline.setattr(
+            _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(lose))
+        )
+        upload(_event(transcript, "PostToolUse"))
+    _switch(monkeypatch, 2, off=True)
+    _switch(monkeypatch, 1, off=False)
+    with transcript.open("a") as stream:
+        stream.write(_dated(_line("user", "public"), 3))
+    upload(_event(transcript, "SessionEnd"))
+    assert [s["message"] for _, b in sent for s in b.get("steps", [])] == ["public"]
+
+
+def test_blank_run_and_lane_use_implicit_run(transcript, sent, monkeypatch):
+    """Blank overrides leave the default session run and whole-run end intact."""
+    from typer.testing import CliRunner
+
+    from ge_cli._workflow_upload import upload
+    from ge_cli.main import app
+
+    monkeypatch.setenv("SE_WORKFLOW_RUN", "  ")
+    monkeypatch.setenv("SE_WORKFLOW_LANE", " \t")
+    transcript.write_text(_line("user", "start"))
+    upload(_event(transcript, "SessionEnd"))
+    assert CliRunner().invoke(app, ["workflow", "done"]).exit_code == 0
+    assert sent[0][1]["run"] == transcript.stem and "lane" not in sent[0][1]
+    assert sent[1:] == [("end", {"run": transcript.stem})] * 2

@@ -130,10 +130,13 @@ def status() -> None:
         key = state.key_path(workflow_id).read_text().strip()
     except OSError:
         key = ""
-    sending = "off" if state.off_periods(project).off else "on"
+    periods = state.off_periods(project)
+    sending = "off" if periods.off else "on"
     if not key:
         sending = "off (no key)"
     typer.echo(f"Sending: {sending}")
+    if periods.damaged:
+        typer.echo(state.HISTORY_REPAIR)
     rows = state.sessions(project, workflow_id)
     sent = max(
         rows, key=lambda row: str(row[1].get("last_sent_at") or ""), default=None
@@ -163,11 +166,11 @@ def done() -> None:
         rows = state.sessions(project, workflow_id)
         sent = [row for row in rows if row[1].get("last_sent_at") and row[1].get("run")]
         latest = max(sent, key=lambda row: str(row[1]["last_sent_at"]), default=None)
-        named_run = os.environ.get("SE_WORKFLOW_RUN")
+        named_run = state.run_name()
         run = named_run or (latest[1]["run"] if latest else None)
         if not run:
             raise _push.PushRefused("no run to end")
-        lane = os.environ.get("SE_WORKFLOW_LANE") or (
+        lane = state.lane_name() or (
             latest[1].get("lane") if latest and not named_run else None
         )
         body = {"run": run}

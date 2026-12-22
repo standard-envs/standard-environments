@@ -78,7 +78,7 @@ def _calls(data: bytes) -> set[str]:
     return calls
 
 
-def _parent(session: Session, calls: dict[str, str], lead: str) -> str:
+def _parent(session: Session, calls: dict[str, str]) -> str | None:
     """Link a sidechain to its spawner even when their files are siblings."""
     from ge_cli_core.harbor.safe_read import read_confined_text
 
@@ -90,7 +90,7 @@ def _parent(session: Session, calls: dict[str, str], lead: str) -> str:
         )
         return calls[meta["toolUseId"]]
     except (OSError, KeyError, ValueError, TypeError):
-        return lead
+        return None
 
 
 def _read_group(lead: Session, target: Destination) -> list[tuple[Session, bytes]]:
@@ -127,39 +127,65 @@ def _read_group(lead: Session, target: Destination) -> list[tuple[Session, bytes
             session.row["spawned"] = sorted(spawned)
             calls.update(dict.fromkeys(spawned, name))
 
-    for child, _ in group[1:]:
-        if not child.row["last_batch"]:
-            child.row["parent_session"] = _parent(child, calls, lead.row["session"])
-    return group
+    resolved = group[:1]
+    for child, data in group[1:]:
+        if not child.started:
+            parent = _parent(child, calls)
+            if parent is None:
+                if (
+                    not lead.row.get("ending")
+                    and child.row["session"] not in lead.row["stopped"]
+                ):
+                    continue
+                parent = lead.row["session"]
+            child.row["parent_session"] = parent
+        resolved.append((child, data))
+    return resolved
 
 
 def _flush(lead: Session, target: Destination) -> None:
     """Flush every file before ending the lead's session or implicit run."""
+    from ge_cli import _workflow_state as state
     from ge_cli._workflow_batches import UploadFailed
 
     row = lead.row
     force = row.get("ending", False)
-    stopped = set(row.get("stopped", []))
-    named = bool(os.environ.get("SE_WORKFLOW_RUN"))
+    named = bool(state.run_name())
     group = _read_group(lead, target)
+    stopped = dict(row["stopped"])
+    # Snapshot after the wait. Later hooks can complete this turn or start another.
+    for active, data in group:
+        name = active.row["session"]
+        if name in stopped and stopped[name] is None:
+            stopped[name] = active.row["offset"] + len(data)
+    if stopped != row["stopped"]:
+        lead.save(stopped=stopped.copy())
+
     try:
         for active, data in group:
-            final = active.row["session"] in stopped
+            name = active.row["session"]
+            boundary = stopped.get(name)
+            finished = False
             with active.record_refusal():
-                active.send(target, data, final=final, force=force)
-            if active is not lead and active.started and (final or (force and named)):
+                active.send(target, data, final_at=boundary, force=force)
+                finished = boundary is not None and active.row["offset"] >= boundary
+            if (
+                active is not lead
+                and active.started
+                and (finished or (force and named))
+            ):
                 with active.record_refusal():
                     active.end(target)
+            if finished:
+                stopped.pop(name)
         if force and (lead.started or (not named and any(s.started for s, _ in group))):
             with lead.record_refusal():
                 lead.end(target, whole_run=not named)
                 lead.save(ended=True, ending=False)
     except UploadFailed:
         return
-    if force or stopped:
-        # A stop may precede the creation of its transcript.
-        stopped.difference_update(session.row["session"] for session, _ in group)
-        lead.save(ending=False, stopped=sorted(stopped))
+    if force or stopped != row["stopped"]:
+        lead.save(ending=False, stopped=stopped)
 
 
 def _take_wakes(folder: Path, lead: Session) -> bool:
@@ -169,7 +195,8 @@ def _take_wakes(folder: Path, lead: Session) -> bool:
         return False
     # Give later wakes a full second too. Claude can write after Stop.
     time.sleep(1)
-    stopped = set(lead.row.get("stopped", []))
+    saved = lead.row.get("stopped", {})
+    stopped = dict.fromkeys(saved) if isinstance(saved, list) else saved.copy()
     for wake in wakes:
         event = json.loads(wake.read_text())
         kind = event["kind"]
@@ -180,10 +207,10 @@ def _take_wakes(folder: Path, lead: Session) -> bool:
         elif kind == "SessionEnd":
             lead.row["ending"] = True
         elif kind == "Stop":
-            stopped.add(lead.row["session"])
+            stopped[lead.row["session"]] = None
         elif kind == "SubagentStop" and isinstance(event["agent"], str):
-            stopped.add(event["agent"])
-    lead.save(stopped=sorted(stopped))
+            stopped[event["agent"]] = None
+    lead.save(stopped=stopped)
     for wake in wakes:
         wake.unlink()
     return True
@@ -279,9 +306,9 @@ def upload(event: dict[str, Any]) -> None:
         or path.name != f"{name}.jsonl"
     ):
         return
-    run = {"run": (os.environ.get("SE_WORKFLOW_RUN") or name).strip()}
-    if lane := os.environ.get("SE_WORKFLOW_LANE"):
-        run["lane"] = lane.strip()
+    run = {"run": state.run_name() or name}
+    if lane := state.lane_name():
+        run["lane"] = lane
     lead = _session(root, path, project, workflow, run, name)
     _enqueue(lead, event, run)
 

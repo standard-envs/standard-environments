@@ -126,10 +126,28 @@ class Session:
             self.save(last_error=None)
 
     def send(
-        self, target: Destination, data: bytes, *, final: bool, force: bool
+        self, target: Destination, data: bytes, *, final_at: int | None, force: bool
     ) -> None:
         """Replay an outstanding request before processing bytes appended since it."""
         row = self.row
+        reset = state.reset_time(target.periods)
+        if reset is not None and row.get("reset") != reset:
+            # A lost reply might already have advanced the server. Ask with no text.
+            if row.get("pending"):
+                body = dict(
+                    target.run,
+                    cli=row["cli"],
+                    session=row["session"],
+                    parent_session=row.get("parent_session"),
+                    seat=row["seat"],
+                    batch=row["last_batch"] + 1,
+                    steps=[],
+                )
+                batch, step, _ = self._receipt(target.post("batches", body), body)
+                row.update(last_batch=batch, last_step_id=step)
+            self.save(
+                reset=reset, interval=1, pending=None, base_step=row["last_step_id"]
+            )
         while True:
             pending = row.get("pending")
             length = pending["length"] if pending else len(data)
@@ -141,11 +159,14 @@ class Session:
                 periods = TracingPeriods(
                     periods.boundaries[: pending.get("switches", 0)]
                 )
+            final = final_at is not None
+            limit = final_at - row["offset"] if final_at is not None else None
             piece = project_claude_session(
                 data[:length],
                 next_step_id=row["base_step"] + 1,
                 subagent=bool(row.get("parent_session")),
                 final=pending["final"] if pending else final,
+                final_before=pending.get("final_before") if pending else limit,
                 force=pending["force"] if pending else force,
                 periods=periods,
                 previous=row.get("interval"),
@@ -169,6 +190,7 @@ class Session:
                 length=length,
                 switches=len(periods.boundaries),
                 final=final,
+                final_before=limit,
                 force=force,
                 reopen=row.get("reopen", False),
                 count=len(steps),

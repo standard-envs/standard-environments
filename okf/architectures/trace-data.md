@@ -89,15 +89,22 @@ linked `.se` directories and workflow files are refused on reads and writes.
 Workflow commands and connection lookup are refused where the platform cannot
 open relative to a directory fd; the fast hook still exits quietly.
 `se workflow off` starts a private interval in the user's config for that project.
-Repeating it keeps the first start. A successful `connect` closes the interval.
+With a steady clock, repeating it keeps the first start. A successful
+`connect` closes the interval. The old plain `off` marker uses its modification
+time. New histories are replaced atomically. Unreadable or invalid histories
+disable uploads. `status` explains how to repair one with `se workflow off`
+then `se workflow connect`. Repair discards unsent history.
+If a switch finds the clock behind the last switch, the uploader discards
+unsent turns before that boundary. A reconnect takes effect at the later of
+the current time and that switch.
 The uploader checks the switch history again before sending. While off, it
-records a lead's `SessionEnd` locally. For an already uploaded session, a later
-hook for the same lead after reconnect sends the end. Without another hook,
-the run stays open until its owner ends it on the page.
+records a lead's `SessionEnd` locally. For an already uploaded lead, the next
+hook for that lead after reconnect sends the end unless a resume supersedes it.
+Without another hook, the owner can end the run on the page.
 
 `status` shows sending off during an open interval or if the user's workflow
-key is absent. It reads the connected
-workflow and its saved session batch and error state. `done` ends the run named
+key is absent. It reads the connected workflow and its saved session
+batch and error state. `done` ends the run named
 by `SE_WORKFLOW_RUN`, or the most recently sent session's run for that project.
 It sends `SE_WORKFLOW_LANE` when set, or the selected session's lane when
 ending that session's run. It sends the workflow key to the URL from `se auth`;
@@ -107,7 +114,7 @@ its original stdin and inherited environment, with `-P` preventing the project
 directory from being prepended to the module search path; that uploader owns
 session state.
 
-For Claude Code, each child records the hook event before trying the lead's
+For Claude Code, each worker records the hook event before trying the lead's
 waiter lock. One waiter can block on the send lock. It releases the waiter
 lock before collecting the events, so a hook arriving during an upload can
 start the next send. The worker lists pending events, waits one second for
@@ -116,11 +123,14 @@ during the wait gets another full second before its final read. If the waiter
 dies, its pending event stays on disk for the next hook. Each send
 reads the lead file and `agent-*.jsonl` under both `<session>/subagents/`
 and its `workflows/wf_*/` directories. A sidecar's `toolUseId` identifies
-the spawning Agent or Task call. Without a match the parent is the lead.
+the spawning Agent or Task call. A child can upload as soon as both the sidecar
+and the call are present. Without a match, it appears under the lead at its
+own `SubagentStop` or at the lead's `SessionEnd`.
 
 The worker resolves the configured Claude home once and accepts paths under
-either spelling. It refuses links below that root. Without a saved login,
-status tells the user to run `se auth`.
+either spelling. It refuses links below that root. When an enabled hook
+finds no saved login it records an error asking the user to run `se auth`.
+`status` displays that saved error without checking the login itself.
 
 The uploader masks known credential shapes and uses the same login key,
 provider environment values and nested tokens as `se traces push`, plus
@@ -136,13 +146,16 @@ the error on that session and lets other sessions and end requests proceed.
 A transport failure, 401, 403 or server error stops the group and preserves
 the stop and end events for the next hook.
 
-`Stop` and `SubagentStop` flush a completed turn. `SessionEnd` flushes
-remaining turns before ending the implicit run or just its sessions when
-`SE_WORKFLOW_RUN` names a shared run. `SessionStart` with source `resume`
-requests reopening until a new batch is stored. After the uploader ends the lead,
-its next `UserPromptSubmit` also requests reopening if the resume hook was lost.
-Late tool and stop events leave it ended. Ending on the page sets no local flag.
-`SE_WORKFLOW_LANE` selects
+`Stop` and `SubagentStop` record the end of the file as read after the wait.
+An incomplete turn keeps its stop until the cursor reaches that position.
+Later hooks can send the missing result without treating a newer turn as
+stopped. `SessionEnd` flushes remaining turns before ending the implicit run
+or just its sessions when `SE_WORKFLOW_RUN` names a shared run.
+`SessionStart` with source `resume` requests reopening until a new batch is stored.
+After the uploader ends the lead, its next `UserPromptSubmit` also requests reopening
+if the resume hook was lost. Late tool and stop events leave it ended.
+Ending on the page sets no local flag.
+Blank run and lane values count as unset. `SE_WORKFLOW_LANE` selects
 the lane for both writes and ends, and `SE_WORKFLOW_SEAT` labels the session.
 
 ## Routes and access
@@ -302,14 +315,17 @@ that offset and `next_step_id`, and a file fed in pieces gives the same steps as
 - The worker checks lead and child timestamps against the project's off periods,
   including the start and excluding the end. Undated lines follow the previous
   dated line across reads. Leading undated lines take the first date. With switch
-  history and no date yet, the uploader waits.
+  history and no date yet, the uploader waits. After a history reset it treats
+  undated lines as private until a new timestamp establishes their interval.
 - A message and its tool results are omitted together if any part falls in an
   off period or they span a switch. Omitted bytes consume no step numbers or
   tokens. A wholly private session sends neither batches nor an end. Retries
-  use the switch history of the original request.
+  use the original switch history unless it was reset. After a reset, a retry
+  with no steps recovers the server counters without resending old text.
 - A turn is returned once a later line closes it.
 - With `final=True` (a turn-stop hook) the newest turn is returned too, if its last assistant
-  line has a terminal `stop_reason` and a `text` block. A thinking line of the same message
+  line has a terminal `stop_reason` and a `text` block and the turn began before
+  the stop's byte boundary when one was supplied. A thinking line of the same message
   already carries that `stop_reason`, so it alone does not count. In a subagent's
   own file, a last assistant line with `stop_reason: tool_use` and pending calls
   also qualifies. A subagent must have a result for every call. A null stop

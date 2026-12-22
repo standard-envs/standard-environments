@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
+import sys
 import tempfile
 import time
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -84,21 +87,48 @@ def marker(project: Path) -> Path:
     return home() / "off" / digest
 
 
+def run_name() -> str:
+    """Treat an empty run override like an unset one on both routes."""
+    return os.environ.get("SE_WORKFLOW_RUN", "").strip()
+
+
+def lane_name() -> str:
+    """Strip lane overrides before selecting the default lane."""
+    return os.environ.get("SE_WORKFLOW_LANE", "").strip()
+
+
+# A finite JSON boundary earlier than any representable transcript timestamp.
+_ALL_PAST = -sys.float_info.max
+HISTORY_REPAIR = (
+    "Invalid tracing history. Run se workflow off, then se workflow connect."
+)
+
+
 def off_periods(project: Path) -> TracingPeriods:
-    """Read the private switch history, including the original plain off marker."""
+    """Read ordered switch times or disable tracing until the history is repaired."""
     path = marker(project)
     try:
         with path.open() as stream:
             raw = stream.read().strip()
-            if raw in ("", "off"):
+            if raw == "off":
                 return TracingPeriods((os.fstat(stream.fileno()).st_mtime,))
+        values = json.loads(raw)["boundaries"]
+        if (
+            isinstance(values, list)
+            and values
+            and all(type(v) in (int, float) and math.isfinite(v) for v in values)
+            and all(a <= b for a, b in pairwise(values))
+        ):
+            return TracingPeriods(tuple(values))
     except FileNotFoundError:
         return TracingPeriods()
-    return TracingPeriods(tuple(json.loads(raw)["boundaries"]))
+    except (OSError, ValueError, KeyError, TypeError, OverflowError, RecursionError):
+        pass
+    return TracingPeriods((_ALL_PAST,), damaged=True)
 
 
 def set_off(project: Path, *, off: bool) -> None:
-    """Serialize changes so a repeated command cannot replace an earlier boundary."""
+    """Serialize changes and discard uncertain intervals after clock rollback."""
     import fcntl
 
     path = marker(project)
@@ -106,8 +136,25 @@ def set_off(project: Path, *, off: bool) -> None:
     with path.with_suffix(".lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         periods = off_periods(project)
-        if periods.off != off:
-            write_state(path, {"boundaries": [*periods.boundaries, time.time()]})
+        times = periods.boundaries
+        now = time.time()
+        if periods.damaged and not off:
+            raise _push.PushRefused(HISTORY_REPAIR)
+        if periods.damaged or (times and now < times[-1]):
+            # Keep the latest known time through a second switch on the slower clock.
+            until = max(now, times[-1])
+            times = (_ALL_PAST, until, until) if off else (_ALL_PAST, until)
+        elif periods.off != off:
+            times = (*times, now)
+        else:
+            return
+        write_state(path, {"boundaries": times})
+
+
+def reset_time(periods: TracingPeriods) -> float | None:
+    """Return the end of a discarded history, if there was one."""
+    times = periods.boundaries
+    return times[1] if len(times) > 1 and times[0] == _ALL_PAST else None
 
 
 def key_path(workflow_id: str) -> Path:
