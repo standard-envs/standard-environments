@@ -1,0 +1,35 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1232-one-tool-count"
+  at: "2026-12-22T04:22:43.806618Z"
+  kind: reread
+  status: pass
+  method: "Read the BOARD_SECTIONS sentence, the tool_names bullet, the start-up correction paragraph and the two 'Rules that hide' bullets after editing them, against _server_spellings, tool_names, BOARD_SECTIONS and backfill_board_sections in analyze_stats.py, _backfill_call_counts in board_inputs.py, called_tools, _tool_calls and _invoked in metric_registry.py, reports_mcp_servers in trace_tool_metrics.py, and mixesHarnesses, SHELL_READS and the b-mix card in board-model.ts and board-cards.tsx. The rest of the note was not re-read."
+  details: "Tool calls and MCP calls count the calls Tools called lists; one MCP server is one name; the start-up pass corrects stored counts; a mixed-harness board leaves out four shell-read measures and keeps Tool mix in lineup order."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-1232-one-tool-count"
+  at: "2026-12-22T04:22:52.303843Z"
+  kind: reread
+  status: pass
+  method: "Read the MCP tool names paragraph after editing it, against CODE_MODE_MCP and reports_mcp_servers in trace_tool_metrics.py and called_tools and _invoked in metric_registry.py. The rest of the note was not re-read."
+  details: "Codex tool_calls and mcp_calls count each call a script writes once."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1232-one-tool-count"
+  at: "2026-12-22T04:22:59.001446Z"
+  kind: reread
+  status: pass
+  method: "Read the lines on what the Analyze guide covers, with the line this change adds, against analyze-behaviour-p in docs_seed/analyze.json. The rest of the note was not re-read."
+  details: "Names the guide's new text on Tool calls, MCP calls and boards that mix harnesses."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1232-one-tool-count"
+  at: "2026-12-22T04:23:05.458154Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for tool_calls, mcp, tool mix, tools called, read share and behaviour: no line names what this change edits. Neither note was read through."
+  details: "Named only because analyze-board.md and metric_registry.py changed."
+- note: "okf/adrs/adr-0035-gateway-ttft-read-time-attribution.md"
+  by: "claude/sta-1232-one-tool-count"
+  at: "2026-12-22T04:23:05.458154Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for tool_calls, mcp, tool mix, tools called, read share and behaviour: no line names what this change edits. Neither note was read through."
+  details: "Named only because analyze-board.md and metric_registry.py changed."
