@@ -38634,6 +38634,17 @@
             ],
             "title": "Ended At"
           },
+          "estimated_cost_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Cost Usd"
+          },
           "folder": {
             "title": "Folder",
             "type": "string"
@@ -38736,6 +38747,17 @@
               }
             ],
             "title": "Ended At"
+          },
+          "estimated_cost_usd": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Estimated Cost Usd"
           },
           "folder": {
             "title": "Folder",

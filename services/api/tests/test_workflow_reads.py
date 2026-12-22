@@ -163,12 +163,22 @@ class _FakeWorkflowDb:
             rows = []
             for rid, items in by_run.items():
                 tokens = [s.total_tokens for s in items if s.total_tokens is not None]
+                costs = [
+                    s.estimated_cost_usd
+                    for s in items
+                    if s.estimated_cost_usd is not None
+                ]
                 rows.append(
                     (
                         rid,
                         len(items),
                         sum(s.step_count for s in items),
                         sum(tokens) if tokens else None,
+                        sum(costs) if costs else None,
+                        any(
+                            s.last_batch > 0 and s.estimated_cost_usd is None
+                            for s in items
+                        ),
                     )
                 )
             return SimpleNamespace(all=lambda: rows)
@@ -284,7 +294,7 @@ async def _write_batch(
         steps=[{"step_id": i, "source": "agent", "message": text} for i in step_ids],
         total_tokens=total_tokens,
     )
-    record, body = trace_ingest._stored_form(batch, session.step_count)
+    record, body, _priced = trace_ingest._stored_form(batch, session.step_count)
     name = workflow_batch_name(
         db.owner_id,
         run.workflow_id,
@@ -919,6 +929,13 @@ async def test_list_runs_orders_newest_first_paginates_filters_lane_and_sums_cou
             runs1[0]["step_count"],
             runs1[0]["total_tokens"],
         ) == (2, 10, 350)
+        db.sessions[UUID(int=301)].estimated_cost_usd = 0.02
+        db.sessions[UUID(int=302)].last_batch = 1
+        mixed = await client.get(f"/workflows/{WORKFLOW}/runs?lane=mac&limit=2")
+        assert mixed.json()["runs"][0]["estimated_cost_usd"] is None
+        db.sessions[UUID(int=302)].estimated_cost_usd = 0.03
+        both = await client.get(f"/workflows/{WORKFLOW}/runs?lane=mac&limit=2")
+        assert both.json()["runs"][0]["estimated_cost_usd"] == pytest.approx(0.05)
         assert (
             runs1[1]["session_count"],
             runs1[1]["step_count"],
@@ -1004,12 +1021,24 @@ async def test_get_run_orders_sessions_oldest_first_resolves_parent_no_key_prefi
         resp = await client.get(f"/workflows/{WORKFLOW}/runs/{run.run_id}")
         assert resp.status_code == 200
         body = resp.json()
-
-    assert (body["session_count"], body["step_count"], body["total_tokens"]) == (
-        4,
-        9,
-        420,
-    )
+        assert (
+            body["session_count"],
+            body["step_count"],
+            body["total_tokens"],
+            body["estimated_cost_usd"],
+        ) == (4, 9, 420, 0.02)
+        child.estimated_cost_usd = None
+        child.last_batch = 1
+        resp2 = await client.get(f"/workflows/{WORKFLOW}/runs/{run.run_id}")
+        assert resp2.status_code == 200
+        assert resp2.json()["estimated_cost_usd"] is None
+        child.estimated_cost_usd = 0.02
+        child.last_batch = 0
+        lead.last_batch = 0
+        orphan.last_batch = 0
+        self_parent.last_batch = 0
+        resp3 = await client.get(f"/workflows/{WORKFLOW}/runs/{run.run_id}")
+        assert resp3.json()["estimated_cost_usd"] == pytest.approx(0.02)
     sessions = body["sessions"]
     assert [s["session_id"] for s in sessions] == [
         str(child.session_id),

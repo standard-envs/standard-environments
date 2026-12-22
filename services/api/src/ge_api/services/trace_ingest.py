@@ -28,6 +28,7 @@ from ge_api.services.live_changes import notify_trace_run
 from ge_api.services.local_transfer import LocalTransfer, record_upload
 from ge_cli_core.scrubber import scrub, scrub_structure
 from ge_core.gcp_batch.objects import CreateOnlyObjectStore, NamedObjectMissing
+from ge_core.live.cost import estimate_live_cost
 from ge_core.live_relay import MAX_BATCH_NUMBER, workflow_batch_name
 from ge_core.live_trajectory import MAX_LIVE_STREAM_BYTES, LiveStepBatch, LiveTailCursor
 from ge_core.models.self_hosted import MODEL_ID_MAX_BYTES
@@ -253,7 +254,7 @@ async def add_batch(
         raise BatchRefused("batch_gap", last_batch, last_step)
     if batch.steps and batch.steps[0]["step_id"] != last_step + 1:
         raise BatchRefused("step_gap", last_batch, last_step)
-    record, body = await asyncio.to_thread(_stored_form, batch, last_step)
+    record, body, priced = await asyncio.to_thread(_stored_form, batch, last_step)
     # Masking can lengthen a step, and the reader stops for good at a larger object.
     if len(body) > MAX_LIVE_STREAM_BYTES:
         raise BatchTooLarge
@@ -284,10 +285,17 @@ async def add_batch(
                 body = await store.read_prefix(name, MAX_LIVE_STREAM_BYTES)
             except NamedObjectMissing as exc:
                 raise WorkflowGone from exc
-        record = await asyncio.to_thread(LiveStepBatch.model_validate_json, body)
+        record, priced = await asyncio.to_thread(_recovered, body)
     try:
         return await _record(
-            sessions, workflow_id, place, batch, record, n_bytes=n_bytes, wrote=wrote
+            sessions,
+            workflow_id,
+            place,
+            batch,
+            record,
+            n_bytes=n_bytes,
+            wrote=wrote,
+            priced=priced,
         )
     except WorkflowGone:
         try:
@@ -477,8 +485,53 @@ async def _make_place(
         return await _place(db, workflow_id, batch)
 
 
-def _stored_form(batch: SessionBatch, last_step: int) -> tuple[LiveStepBatch, bytes]:
-    """The masked batch in the shape `LiveRelayReader` reads, and its bytes."""
+def _step_cost(step: dict[str, Any]) -> float | None:
+    """The price of one agent step, or ``None`` when its model or usage is unpriced."""
+    if step.get("source") != "agent":
+        return 0.0
+    metrics = step.get("metrics")
+    if not isinstance(metrics, dict):
+        return None
+    extra = metrics.get("extra")
+    if not isinstance(extra, dict):
+        return None
+    creation = extra.get("cache_creation")
+    hour = (
+        creation.get("ephemeral_1h_input_tokens", 0)
+        if isinstance(creation, dict)
+        else 0
+    )
+    usage = {
+        "input_tokens": metrics.get("prompt_tokens"),
+        "output_tokens": metrics.get("completion_tokens"),
+        "cached_input_tokens": metrics.get("cached_tokens"),
+        "cache_write_input_tokens": extra.get("cache_creation_input_tokens", 0),
+        "cache_write_1h_input_tokens": hour,
+    }
+    return estimate_live_cost(step.get("model_name"), usage)
+
+
+def _recovered(body: bytes) -> tuple[LiveStepBatch, float | None]:
+    """The stored batch and its price, read back off the event loop."""
+    record = LiveStepBatch.model_validate_json(body)
+    return record, _price_steps(record.steps)
+
+
+def _price_steps(steps: list[dict[str, Any]]) -> float | None:
+    """The sum of the steps' prices, or ``None`` when one agent step has none."""
+    total = 0.0
+    for step in steps:
+        cost = _step_cost(step)
+        if cost is None:
+            return None
+        total += cost
+    return total
+
+
+def _stored_form(
+    batch: SessionBatch, last_step: int
+) -> tuple[LiveStepBatch, bytes, float | None]:
+    """The masked batch in the shape `LiveRelayReader` reads, its bytes and price."""
     record = LiveStepBatch(
         cursor=_NO_CURSOR,
         steps=scrub_structure(batch.steps, scrub),
@@ -488,7 +541,7 @@ def _stored_form(batch: SessionBatch, last_step: int) -> tuple[LiveStepBatch, by
         estimated_cost_usd=batch.estimated_cost_usd,
         total_tokens=batch.total_tokens,
     )
-    return record, record.model_dump_json().encode() + b"\n"
+    return record, record.model_dump_json().encode() + b"\n", _price_steps(record.steps)
 
 
 async def _record(
@@ -500,6 +553,7 @@ async def _record(
     *,
     n_bytes: int,
     wrote: bool,
+    priced: float | None,
 ) -> BatchReceipt:
     """Move the session on to the stored batch and wake its readers in one short
     transaction, locking the run before its session as `end_run` does."""
@@ -535,6 +589,11 @@ async def _record(
                 row.total_tokens = record.total_tokens
             if record.estimated_cost_usd is not None:
                 row.estimated_cost_usd = record.estimated_cost_usd
+            elif priced is None or (batch.batch > 1 and row.estimated_cost_usd is None):
+                # A session that stored batches before it had a figure stays empty.
+                row.estimated_cost_usd = None
+            else:
+                row.estimated_cost_usd = (row.estimated_cost_usd or 0.0) + priced
             if record.model_name is not None:
                 row.model_name = record.model_name
             reopened = batch.reopen and run.ended_at is not None

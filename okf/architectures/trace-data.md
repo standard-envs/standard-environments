@@ -471,6 +471,21 @@ and explicit sharees and answering 404 to everyone else (and for missing or cros
 `(started_at DESC, run_id ASC)` using `ix_trace_runs_workflow_id_started_at`, returns empty when
 `before` does not match a run in the workflow (and lane, when filtered), and sums `session_count`,
 `step_count` and `total_tokens` (null when no session reported tokens) across each run's sessions.
+
+**Cost (STA-1147).** The server prices a batch that names no cost of its own, in the
+off-loop step, and adds it to the session's `estimated_cost_usd` under the lock that
+advances the batch, so a batch stored twice adds nothing. Each agent step is priced by
+its own model from LiteLLM's bundled list, then from a small table in `ge_core/live/cost.py`
+for the current Claude models that list lacks: Sonnet 5.6, Opus 5.6 and Fable 5.2, read
+2026-12-22 from Anthropic's pricing page and LiteLLM's published list, which agree. The
+`us.`, `eu.`, `apac.`, `au.`, `jp.`, `ca.` and `in.` Bedrock forms are 1.1x and `global.`
+and the plain `anthropic.` form are 1x, as the bundled list prices Sonnet 5.5 and Haiku
+5.5. AWS's Bedrock offer file of that day lists no Claude 5 model, so the Bedrock rows
+rest on those two sources. A user step costs nothing. One step whose model or usage has
+no price clears the session's figure, and a session that stored a batch while it had no
+figure stays empty. A run has no total while any session has stored a batch and has no
+figure; a session with no batch yet does not blank it. A cost the client sends is stored
+as sent.
 `GET /workflows/{workflow_id}/runs/{run_id}` orders sessions by `(started_at ASC, session_id ASC)`,
 resolves `parent_session_id` from `(cli, parent_cli_session_id)` in the same run (ignoring self-links
 and leaving it null when the parent has not arrived), and omits `se_key_prefix`.

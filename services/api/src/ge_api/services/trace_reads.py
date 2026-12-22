@@ -31,6 +31,7 @@ class WorkflowRunRead(BaseModel):
     session_count: int
     step_count: int
     total_tokens: int | None
+    estimated_cost_usd: float | None = None
 
 
 class WorkflowRunsRead(BaseModel):
@@ -85,7 +86,11 @@ class ResolvedWorkflowSessionStream:
 
 
 def _run_read(
-    run: TraceRun, session_count: int, step_count: int, total_tokens: int | None
+    run: TraceRun,
+    session_count: int,
+    step_count: int,
+    total_tokens: int | None,
+    estimated_cost_usd: float | None = None,
 ) -> WorkflowRunRead:
     """Project one `TraceRun` row and its summed session counts into wire shape."""
     return WorkflowRunRead(
@@ -101,6 +106,7 @@ def _run_read(
         session_count=session_count,
         step_count=step_count,
         total_tokens=total_tokens,
+        estimated_cost_usd=estimated_cost_usd,
     )
 
 
@@ -190,6 +196,13 @@ async def list_workflow_runs(
                 sa.func.count(TraceSession.session_id),
                 sa.func.coalesce(sa.func.sum(TraceSession.step_count), 0),
                 sa.func.sum(TraceSession.total_tokens),
+                sa.func.sum(TraceSession.estimated_cost_usd),
+                sa.func.bool_or(
+                    sa.and_(
+                        TraceSession.last_batch > 0,
+                        TraceSession.estimated_cost_usd.is_(None),
+                    )
+                ),
             )
             .where(TraceSession.run_id.in_(run_ids))
             .group_by(TraceSession.run_id)
@@ -200,10 +213,11 @@ async def list_workflow_runs(
             int(sessions),
             int(steps),
             int(tokens) if tokens is not None else None,
+            None if unpriced else float(cost) if cost is not None else None,
         )
-        for run_id, sessions, steps, tokens in grouped
+        for run_id, sessions, steps, tokens, cost, unpriced in grouped
     }
-    return [_run_read(run, *counts.get(run.run_id, (0, 0, None))) for run in runs]
+    return [_run_read(run, *counts.get(run.run_id, (0, 0, None, None))) for run in runs]
 
 
 async def read_workflow_run(
@@ -242,8 +256,17 @@ async def read_workflow_run(
     step_count = sum(row.step_count for row in rows)
     token_values = [row.total_tokens for row in rows if row.total_tokens is not None]
     total_tokens = sum(token_values) if token_values else None
+    unpriced = any(
+        row.last_batch > 0 and row.estimated_cost_usd is None for row in rows
+    )
+    costs = [
+        row.estimated_cost_usd for row in rows if row.estimated_cost_usd is not None
+    ]
+    estimated_cost = None if unpriced or not costs else sum(costs)
     return WorkflowRunDetailRead(
-        **_run_read(run, len(rows), step_count, total_tokens).model_dump(),
+        **_run_read(
+            run, len(rows), step_count, total_tokens, estimated_cost
+        ).model_dump(),
         sessions=sessions,
     )
 
