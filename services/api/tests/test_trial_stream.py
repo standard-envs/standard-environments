@@ -1188,6 +1188,7 @@ async def test_local_trial_stream_rechecks_sign_in_on_wake_and_folder_gone(
     fresh = Principal(user_id=VIEWER.user_id, role=Role.ADMIN)
     auth_mode = ["ok"]
     seen_headers: list[dict[str, str]] = []
+    auth_principals: list[Principal] = []
     shipped_principals: list[Principal] = []
 
     async def _auth(headers: dict[str, str]) -> Principal | None:
@@ -1201,8 +1202,9 @@ async def test_local_trial_stream_rechecks_sign_in_on_wake_and_folder_gone(
             raise IdentityUnavailable("down")
         return fresh
 
-    async def _may_continue(_session: Any, _who: Principal, _res: Any) -> bool:
-        """Allow trial access so only identity decides closure."""
+    async def _may_continue(_session: Any, who: Principal, _res: Any) -> bool:
+        """Record the principal passed to access checks and allow access."""
+        auth_principals.append(who)
         return True
 
     async def _subjects(_session: Any, who: Principal, _res: Any) -> set[str]:
@@ -1280,6 +1282,7 @@ async def test_local_trial_stream_rechecks_sign_in_on_wake_and_folder_gone(
             shutdown.set()
             rest = await asyncio.wait_for(waiting, 1.0)
             assert any("event: step" in frame for frame in rest)
+            assert auth_principals[-1] is fresh
         else:
             await asyncio.sleep(0.05)
             shutdown.set()
