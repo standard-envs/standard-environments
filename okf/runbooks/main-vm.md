@@ -634,6 +634,8 @@ This identifies a checkout. When a pair is set, Build passes it to
 `runtime` and `plugin-run` stay public-only); when no pair is set, every image
 builds standalone from public HEAD. The record does not establish what was
 deployed.
+A paired Build fails if it cannot upload this record, because Migrate reads the
+hosted SHA from it. Without a pair, a failed upload does not fail Build.
 
 Each lookup reads the pages of unexpired `hosted-image-build` Actions artifacts
 in order of creation, newest first. A no-op Build has no artifact and does not

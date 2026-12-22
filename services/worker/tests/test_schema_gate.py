@@ -72,6 +72,61 @@ async def test_startup_refuses_when_the_schema_revision_cannot_be_read() -> None
         await assert_database_schema_current(factory)
 
 
+@pytest.mark.parametrize(
+    ("expected", "db_rows", "should_pass"),
+    [
+        (("a2", "b2"), ["b2", "a2"], True),
+        (("b2",), ["b2"], True),
+        (("a2", "b2"), ["a2"], False),
+        (("a2", "b2"), ["b2"], False),
+        (("b2",), ["a2", "b2"], False),
+        (("a2", "b2"), [], False),
+        (("a2", "b2"), ["a2", "b2", "c3"], False),
+    ],
+)
+async def test_schema_gate_compares_effective_head_sets(
+    monkeypatch: pytest.MonkeyPatch,
+    expected: tuple[str, ...],
+    db_rows: list[str],
+    should_pass: bool,
+) -> None:
+    """Schema gate accepts exact effective-head-set matches regardless of row count."""
+    from ge_worker import schema_gate
+
+    class _Session:
+        """Session returning fixed alembic_version rows."""
+
+        async def __aenter__(self) -> _Session:
+            """Return self as async context manager."""
+            return self
+
+        async def __aexit__(self, *_exc: object) -> None:
+            """No-op exit."""
+            return None
+
+        async def scalars(self, _statement: object) -> list[str]:
+            """Return the mocked alembic_version values."""
+            return list(db_rows)
+
+    class _Sessionmaker:
+        """Factory yielding _Session instances."""
+
+        def __call__(self) -> _Session:
+            """Create a fake session."""
+            return _Session()
+
+    monkeypatch.setattr(schema_gate, "alembic_heads", lambda: expected)
+    factory = cast(async_sessionmaker[AsyncSession], _Sessionmaker())
+    if should_pass:
+        await assert_database_schema_current(factory)
+    else:
+        with pytest.raises(DatabaseSchemaMismatch) as exc_info:
+            await assert_database_schema_current(factory)
+        assert exc_info.value.code_revisions == expected
+        assert exc_info.value.database_revisions == tuple(sorted(db_rows))
+        assert f"code={', '.join(expected)}" in str(exc_info.value)
+
+
 def test_entrypoint_logs_one_fail_fast_line_and_exits(monkeypatch, caplog) -> None:
     """Non-schema faults still stop instead of entering automatic recovery."""
 

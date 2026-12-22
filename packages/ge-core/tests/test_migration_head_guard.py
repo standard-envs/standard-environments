@@ -159,3 +159,75 @@ def test_a_run_is_refused_unless_it_holds_mains_migrations(
     tmp_path: Path, github: dict[str, object], name: str
 ) -> None:
     assert _guard(_github(tmp_path, **github), name).returncode != 0  # type: ignore[arg-type]
+
+
+def test_paired_guard_accepts_an_older_checked_pair_and_refuses_diverged_history(
+    tmp_path: Path,
+) -> None:
+    """Build keeps the last checked private revision; main's tip may add migrations."""
+    hosted_repo = "repos/standard-envs/standard-environments-cloud"
+    hosted_sha = "c" * 40
+    hosted_main = "d" * 40
+    github = _github(tmp_path)
+    api = github / "api"
+
+    def write_hosted(
+        *,
+        status: str = "ahead",
+        files: list[str] | None = None,
+    ) -> None:
+        """Write hosted repo API fixtures into the fake gh API directory."""
+        bodies: dict[str, object] = {
+            f"{hosted_repo}/git/ref/heads/main": {"object": {"sha": hosted_main}},
+            f"{hosted_repo}/compare/{hosted_sha}...{hosted_main}": {
+                "status": status,
+                "files": [{"filename": name} for name in (files or [])],
+            },
+        }
+        for url, body in bodies.items():
+            (api / f"{_key(url)}.json").write_text(json.dumps(body))
+
+    def run_paired() -> subprocess.CompletedProcess[str]:
+        """Run the guard with paired hosted env vars."""
+        workspace = github / "workspace"
+        guard = workspace / ".migration-guard" / SCRIPT
+        guard.parent.mkdir(parents=True, exist_ok=True)
+        if not guard.exists():
+            guard.symlink_to(ROOT / SCRIPT)
+        helper = workspace / ".migration-guard" / "scripts" / "retry_network.sh"
+        helper.parent.mkdir(parents=True, exist_ok=True)
+        if not helper.exists():
+            helper.symlink_to(ROOT / "scripts" / "retry_network.sh")
+        return subprocess.run(
+            ["bash", str(guard)],
+            cwd=workspace,
+            env={
+                **os.environ,
+                "PATH": f"{github / 'bin'}:{os.environ['PATH']}",
+                "FAKE_API": str(api),
+                "GITHUB_REPOSITORY": "davidbzyk/general-environments",
+                "GITHUB_WORKSPACE": str(workspace),
+                "MIGRATION_SHA": TESTED,
+                "HOSTED_MIGRATION_SHA": hosted_sha,
+                "HOSTED_REPOSITORY": "standard-envs/standard-environments-cloud",
+                "HOSTED_GH_TOKEN": "tok-hosted",
+            },
+            capture_output=True,
+            text=True,
+        )
+
+    for files in (
+        ["hosted_web/features/sandbox/web/styles.css"],
+        ["migrations/versions/20261222_new.py"],
+        ["ge_hosted/features.toml"],
+        ["hosted_web/features/sandbox/zero/publication.ts"],
+        [f"docs/f{i}.md" for i in range(300)],
+    ):
+        write_hosted(files=files)
+        done = run_paired()
+        assert done.returncode == 0, (files[0], done.stderr)
+    for status in ("diverged", "behind"):
+        write_hosted(status=status)
+        done = run_paired()
+        assert done.returncode != 0
+        assert f"is not behind main ({hosted_main}): {status}" in done.stderr

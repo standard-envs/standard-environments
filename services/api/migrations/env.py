@@ -71,12 +71,23 @@ def run_migrations_offline() -> None:
 
 
 def _targets_head() -> bool:
-    """Use revision transactions for the release runner's fixed head target."""
+    """Use revision transactions for the release runner's fixed head(s) target."""
+    # Review (PR 4384), shown invalid: get_revision_argument() never returns "heads".
+    # Alembic 1.19.1 resolves it to the tuple of head ids (script/base.py:289-304),
+    # the same call get_head_revisions() makes, so `upgrade heads` compares equal here.
     try:
         destination = context.get_revision_argument()
     except KeyError:
         return False
-    return isinstance(destination, str) and destination == context.get_head_revision()
+    raw_heads = context.get_head_revisions()
+    if not raw_heads:
+        return False
+    heads = frozenset((raw_heads,) if isinstance(raw_heads, str) else raw_heads)
+    if isinstance(destination, str):
+        return {destination} == heads
+    if isinstance(destination, tuple):
+        return frozenset(destination) == heads
+    return False
 
 
 def run_migrations_online() -> None:

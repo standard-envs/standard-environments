@@ -1,5 +1,5 @@
-"""The schema revision this code expects: the single head of the Alembic scripts it
-ships with, read from them (never run); `migrations/HEAD` repeats it so PRs conflict."""
+"""The schema heads this code expects: effective heads of its Alembic scripts,
+read as literals (never run); `migrations/HEAD` repeats them."""
 
 from __future__ import annotations
 
@@ -10,7 +10,7 @@ from functools import cache
 from pathlib import Path
 from typing import Any
 
-from alembic.script.revision import MultipleHeads, Revision, RevisionMap
+from alembic.script.revision import Revision, RevisionError, RevisionMap
 from alembic.util import CommandError
 
 from ge_core.enclosing import enclosing
@@ -55,9 +55,8 @@ def _revisions(versions: Path) -> Iterator[Revision]:
 
 
 @cache
-def alembic_head(migrations: Path | None = None) -> str:
-    """The single head of the scripts at `migrations`, by default those beside this
-    code (the checkout, else the image's `/app`); several heads, or none, raise."""
+def alembic_heads(migrations: Path | None = None) -> tuple[str, ...]:
+    """Sorted effective heads at `migrations`, matching `alembic upgrade heads`."""
     directory = migrations or enclosing(
         MIGRATIONS, Path(__file__).resolve(), Path.cwd()
     )
@@ -65,13 +64,19 @@ def alembic_head(migrations: Path | None = None) -> str:
         raise RuntimeError(f"no {MIGRATIONS} beside this code or under {Path.cwd()}")
     versions = directory / "versions"
     try:
-        head = RevisionMap(lambda: _revisions(versions)).get_current_head()
-    except MultipleHeads as exc:
+        # Review (PR 4384), shown invalid: in Alembic 1.19.1 (revision.py:762-769),
+        # get_revisions("heads") resolves to _real_heads (effective heads after
+        # depends_on), matching ScriptDirectory.get_heads(consider_depends_on=True).
+        revisions = RevisionMap(lambda: _revisions(versions)).get_revisions("heads")
+    except RevisionError as exc:
         raise CommandError(str(exc)) from exc
-    if head is None:
+    heads = tuple(
+        sorted(rev.revision for rev in revisions if isinstance(rev, Revision))
+    )
+    if not heads:
         raise RuntimeError(f"{directory} holds no migrations")
-    return head
+    return heads
 
 
 if __name__ == "__main__":
-    print(alembic_head(Path(sys.argv[1]) if len(sys.argv) > 1 else None))
+    print(",".join(alembic_heads(Path(sys.argv[1]) if len(sys.argv) > 1 else None)))

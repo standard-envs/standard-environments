@@ -125,9 +125,27 @@ after success, with its own schema check. Failed or unknown schema records
 still hold deployment, including manual rollbacks.
 
 The job exchanges GitHub's OIDC token for the dedicated Cloud SQL
-migrator identity. The job starts the pinned Cloud SQL Auth Proxy, installs the
-locked API environment, runs `scripts/migrate.py`, and requires
-`migrations_report.py` to report the repository head with zero pending
+migrator identity. When `pending` selects a paired hosted SHA from Build's
+`hosted-image-build` record (and checks private `migrations/versions/`,
+`ge_hosted/features.toml`, or `hosted_web/**/zero/**` changes alongside public
+changes via `require-migration-head.sh --hosted-changed`), the `migrate` job
+mints a read-only GitHub App token (`actions/create-github-app-token`), checks
+out `.hosted` with `persist-credentials: false`, verifies roots and revisions
+with `scripts/hosted_checkout.py verify`, runs `require-migration-head.sh`
+against both repositories (public behind-main plus CI; hosted main or a commit
+behind it, without a duplicate CI query since Build already qualified the pair,
+and without refusing one that lacks hosted main's newer migrations, because Build
+keeps the last checked hosted revision while the tip is unchecked), records
+`{public_commit, private_commit}` on the `task=database-migration` Deployment payload, and stages the two-chain tree via `.hosted/scripts/assemble_migrations.py`
+before upgrading (and removes `.hosted` under `always()`). A pair older than the
+hosted head already in the database stops at `Can't locate revision` and applies
+nothing. Migrate's Deployment is already open by then, so that failure holds
+releases until a later run migrates. When no hosted pair
+is recorded, the workflow runs public-only as before. The job starts the pinned
+Cloud SQL Auth Proxy, installs the locked API environment, runs `scripts/migrate.py`
+(`alembic upgrade heads`, with `env.py`'s `_targets_head()` matching
+`context.get_head_revisions()`), and requires `migrations_report.py` to report
+the effective head(s) (`head <rev>` or `heads <r1>,<r2>`) with zero pending
 migrations. After Alembic, `scripts/migrate.py` also converges Zero's publication to `services/zero/publication.json` (`ge_api.db.zero_publication`); that step is skipped when the publication does not exist, and any failure prints a `::warning` annotation and never fails the job, so the next migrate run retries. The `migrate` job queues alone (`production-migrate`) and an in-progress
 migration is never cancelled; a newer migration replacing a waiting one covers it. It no
 longer shares Deploy's queue, where a Deploy joining could cancel the newer release's waiting
@@ -186,8 +204,9 @@ starts again on a fresh connection (`ge_api.db.migration_retry`, called from `mi
   literal values into migrate logs. If the lookup itself fails, the line says
   "lock holder unknown" and the retry goes ahead.
 
-The release runner targets `head`, so each completed revision commits with its Alembic
-stamp. A retry reads the stored head and resumes with the first unapplied revision.
+The release runner targets `heads` (matching `context.get_head_revisions()`), so each
+completed revision commits with its Alembic stamp. A retry reads the stored heads and
+resumes with the first unapplied revision.
 Older and relative targets keep one outer transaction, so a refused downgrade rolls
 back its earlier steps. Standalone version-table setup commits in its outer transaction.
 If an autocommit block already committed part of the failed revision,
