@@ -1,0 +1,21 @@
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1146-seat-vars"
+  at: "2026-12-22T12:28:57.705998Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:158-182 and adr-0079:116-130 against launch_hook and _in_own_terminal in _entry.py, the row fields in _workflow_cli.py, and the run, lane and seat uses in _workflow_upload.py. The rest of each note was not read."
+  details: "A Codex hook keeps the SE_WORKFLOW_ variables only when its own process in a terminal called it."
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "claude/sta-1146-seat-vars"
+  at: "2026-12-22T12:28:57.705998Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:158-182 and adr-0079:116-130 against launch_hook and _in_own_terminal in _entry.py, the row fields in _workflow_cli.py, and the run, lane and seat uses in _workflow_upload.py. The rest of each note was not read."
+  details: "A Codex hook keeps the SE_WORKFLOW_ variables only when its own process in a terminal called it."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1146-seat-vars"
+  at: "2026-12-22T12:29:46.263552Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because docs_seed/cli.json changed inside one paragraph, cli-workflow-codex. Searched the note for SE_WORKFLOW, cli-workflow, no-daemon and codex: no hit describes that paragraph. The note was not read in full."
+  details: "No change: one guide paragraph."

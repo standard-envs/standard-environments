@@ -79,8 +79,6 @@ class WorkflowCli:
         [Session, Destination, SessionLoader], list[tuple[Session, bytes]]
     ]
     project_session: SessionProjector
-    #: Whether a hook sees the variables of the terminal its session runs in.
-    terminal_settings: bool = True
     #: Returns the user's hook file and its new content, for `connect --cli`.
     add_hooks: Callable[[], tuple[Path, str]] | None = None
     approval: str = ""
@@ -392,10 +390,6 @@ CODEX = WorkflowCli(
     accept_hook=_codex_accept_hook,
     read_group=_codex_read_group,
     project_session=project_codex_session,
-    # Codex runs hooks in one background process shared by every terminal, with the
-    # variables of whichever terminal started it. Review #4352 (5018645374): its tools
-    # run there too, so a variable only another terminal has never reaches their output.
-    terminal_settings=False,
     add_hooks=_codex_add_hooks,
     approval=(
         "Codex sends nothing until you approve the hooks: open Codex in this project "

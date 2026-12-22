@@ -357,15 +357,17 @@ earlier message ends the run until your next prompt, keeps the steps already sen
 adds the new ones after them. The end can arrive about a minute after you quit. If a run
 stays open after `/clear`, end it on the run page.
 
-`SE_WORKFLOW_ID`, `SE_WORKFLOW_RUN`, `SE_WORKFLOW_LANE` and `SE_WORKFLOW_SEAT` have no
-effect on Codex sessions, because Codex runs every terminal's hooks in one background
-process that keeps the settings of the terminal that started it. The project comes from
-`.se/workflow.json`, and each lead session is its own run. `se workflow status` does
-read `SE_WORKFLOW_ID`, and `se workflow done` reads the ID, run and lane, so unset those
-before you check or end a Codex run. For the same reason, exact masking covers only what
-that process has: its provider keys, and the values of environment variables whose names
-end in KEY, SECRET, TOKEN or PASSWORD. Known credential shapes and your login and
-workflow keys are masked too. Exact masking skips values too short or repetitive to
-replace safely, and may miss a value that a tool has re-encoded, for example as base64.
-The worker reads only the session files Codex names, under `sessions` in that Codex
-folder.
+Plain `codex` runs every terminal's hooks in one background process that keeps the
+settings of the terminal that started it. Hooks from that process ignore
+`SE_WORKFLOW_ID`, `SE_WORKFLOW_RUN`, `SE_WORKFLOW_LANE` and `SE_WORKFLOW_SEAT`: the
+project comes from `.se/workflow.json`, and each lead session is its own run. To join a
+named run, set them and start `codex --no-daemon`. A named Codex run needs a terminal,
+so `codex exec` in a script or CI is its own run. `se workflow status` does read
+`SE_WORKFLOW_ID`, and `se workflow done` reads the ID, run and lane, so unset those
+before you check or end a run that ignored them. In the background process, exact
+masking covers only what it started with: its provider keys, and the values of
+environment variables whose names end in KEY, SECRET, TOKEN or PASSWORD. Known
+credential shapes and your login and workflow keys are masked too. Exact masking skips
+values too short or repetitive to replace safely, and may miss a value that a tool has
+re-encoded, for example as base64. The worker reads only the session files Codex names,
+under `sessions` in that Codex folder.
