@@ -407,6 +407,10 @@ that offset and `next_step_id`, and a file fed in pieces gives the same steps as
   with no steps recovers the server counters. The uploader skips the pending
   batch's completed turns even if dated after the reset boundary. It keeps
   the start of an unfinished turn for the next read.
+- A Claude Code reply takes the earliest nonempty timestamp string on its assistant
+  blocks for that message ID, in the same string order Harbor uses for dated logs.
+  Tool results do not set the time. Without a timestamp the projector leaves it null.
+  The platform's native tail still stamps undated steps on arrival.
 - A turn is returned once a later line closes it.
 - With `final=True` (a turn-stop hook) the newest turn is returned too, if its last assistant
   line has a terminal `stop_reason` and a `text` block and the turn began before

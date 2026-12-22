@@ -63,6 +63,7 @@ class IncrementalClaudeCodeProjector:
         self.total_usage: dict[str, Any] | None = None
         self.total_cost_usd: float | None = None
         self.pending_id: str | None = None
+        self.pending_timestamp: str | None = None
         self.pending_model: str | None = None
         self.pending_thinking: list[str] = []
         self.pending_text: list[str] = []
@@ -111,7 +112,7 @@ class IncrementalClaudeCodeProjector:
         elif kind == "assistant":
             message = event.get("message")
             if isinstance(message, dict):
-                self._consume_assistant(message, steps)
+                self._consume_assistant(message, event.get("timestamp"), steps)
         elif kind == "user":
             message = event.get("message")
             if isinstance(message, dict):
@@ -143,8 +144,9 @@ class IncrementalClaudeCodeProjector:
             self.agent_version = version
 
     def _consume_assistant(
-        self, message: dict[str, Any], steps: list[dict[str, Any]]
+        self, message: dict[str, Any], timestamp: object, steps: list[dict[str, Any]]
     ) -> None:
+        """Group blocks by message ID and keep the earliest log time, as Harbor does."""
         msg_id = message.get("id")
         content = message.get("content")
         if not isinstance(msg_id, str) or not isinstance(content, list):
@@ -152,6 +154,12 @@ class IncrementalClaudeCodeProjector:
         if self.pending_id is not None and self.pending_id != msg_id:
             self._flush_pending(steps)
         self.pending_id = msg_id
+        if (
+            isinstance(timestamp, str)
+            and timestamp
+            and (self.pending_timestamp is None or timestamp < self.pending_timestamp)
+        ):
+            self.pending_timestamp = timestamp
         model = message.get("model")
         if isinstance(model, str) and model:
             self.pending_model = model
@@ -274,7 +282,7 @@ class IncrementalClaudeCodeProjector:
             self._emit(
                 steps,
                 source="agent",
-                timestamp=None,
+                timestamp=self.pending_timestamp,
                 message="\n\n".join(self.pending_text),
                 reasoning="\n\n".join(self.pending_thinking) or None,
                 model_name=self.pending_model or self.model_name,
@@ -283,6 +291,7 @@ class IncrementalClaudeCodeProjector:
                 metrics=self._step_metrics(),
             )
         self.pending_id = None
+        self.pending_timestamp = None
         self.pending_model = None
         self.pending_thinking.clear()
         self.pending_text.clear()
@@ -358,7 +367,9 @@ class ClaudeSessionProjector(IncrementalClaudeCodeProjector):
         content = message.get("content")
         if event.get("type") == "assistant" and isinstance(content, list):
             # Hold this ID until the next turn so a later fragment cannot escape.
-            self._consume_assistant({"id": message.get("id"), "content": []}, steps)
+            self._consume_assistant(
+                {"id": message.get("id"), "content": []}, None, steps
+            )
         elif (
             event.get("type") == "user"
             and not event.get("isMeta")
@@ -412,13 +423,13 @@ class ClaudeSessionProjector(IncrementalClaudeCodeProjector):
             )
 
     def _consume_assistant(
-        self, message: dict[str, Any], steps: list[dict[str, Any]]
+        self, message: dict[str, Any], timestamp: object, steps: list[dict[str, Any]]
     ) -> None:
         """An API error's `<synthetic>` model never names the session's model."""
         # The step itself keeps `<synthetic>`: Harbor's saved trace and the stream
         # view label it so, and the live view must match them.
         named = self.model_name
-        super()._consume_assistant(message, steps)
+        super()._consume_assistant(message, timestamp, steps)
         if message.get("model") == "<synthetic>":
             self.model_name = named
 
