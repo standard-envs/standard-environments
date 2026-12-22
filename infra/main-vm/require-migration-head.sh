@@ -13,7 +13,11 @@ HOSTED_SCHEMA_FILTER='[(.files // [])[].filename | select(startswith("migrations
 
 hosted_compare_has_schema_change() {
   local compare_json="$1"
-  local file_count changed
+  local status file_count changed
+  status="$(jq -r '.status // empty' <<< "$compare_json")"
+  if [ "$status" != ahead ] && [ "$status" != identical ]; then
+    return 0
+  fi
   file_count="$(jq -r '(.files // []) | length' <<< "$compare_json")"
   if [ "$file_count" -ge 300 ]; then
     return 0

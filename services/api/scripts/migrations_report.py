@@ -50,6 +50,9 @@ def chain(scripts: ScriptDirectory) -> list[Migration]:
     heads = scripts.get_heads()
     if not heads:
         raise ValueError("expected one head, found 0: none")
+    # Review (PR 4384), shown invalid: two unlabelled tips mean the public chain
+    # forked (forbidden by Dependencies rule 3); hosted revisions carry their
+    # branch label propagated by Alembic, so failing loudly here is intended.
     by_branch: dict[frozenset[str], list[str]] = {}
     for head in heads:
         rev = scripts.get_revision(head)

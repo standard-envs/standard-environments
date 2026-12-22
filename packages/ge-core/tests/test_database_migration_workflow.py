@@ -835,10 +835,15 @@ def test_hosted_only_migration_triggers_migrate_while_hosted_docs_skip(
         s for s in workflow()["jobs"]["pending"]["steps"] if s.get("id") == "check"
     ]
 
-    def run_check(hosted_files: list[str]) -> str:
-        """Run pending check with stubbed hosted compare files."""
+    def run_check(hosted_files: list[str], *, status: str = "ahead") -> str:
+        """Run pending check with stubbed hosted compare files and status."""
         (api / hosted_compare).write_text(
-            json.dumps({"files": [{"filename": f} for f in hosted_files]})
+            json.dumps(
+                {
+                    "status": status,
+                    "files": [{"filename": f} for f in hosted_files],
+                }
+            )
         )
         output = tmp_path / "output"
         output.write_text("")
@@ -863,6 +868,9 @@ def test_hosted_only_migration_triggers_migrate_while_hosted_docs_skip(
         return output.read_text().strip()
 
     assert run_check(["docs/migrations.md"]) == "migrate=false"
+    assert run_check(["docs/migrations.md"], status="identical") == "migrate=false"
+    assert run_check(["docs/migrations.md"], status="diverged") == "migrate=true"
+    assert run_check(["docs/migrations.md"], status="behind") == "migrate=true"
     assert run_check(["hosted_web/features/sandbox/web/styles.css"]) == "migrate=false"
     assert run_check(["migrations/versions/20261222_new.py"]) == "migrate=true"
     assert run_check(["hosted_web/features/x/zero/publication.ts"]) == "migrate=true"
