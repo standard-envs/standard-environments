@@ -1,11 +1,11 @@
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 import * as runsApi from "@/data/workflow-runs-client";
 import type { WorkflowRun } from "@/data/workflow-runs-client";
 import * as identityStore from "@/lib/identity-store";
-import { installFakeEventSource, liveWrapper } from "@/lib/live-events.test-support";
+import { emitChange, installFakeEventSource, liveWrapper } from "@/lib/live-events.test-support";
 
 import { WorkflowRuns } from "./workflow-runs";
 
@@ -68,7 +68,7 @@ it("groups runs by lane, newest first, and hides End run from someone the workfl
   expect(screen.queryByRole("button", { name: "End run" })).not.toBeInTheDocument();
 });
 
-it("refreshes a run past the first page from its own page, not the first", async () => {
+it("loads the next page on Show more and drops the button when that page is short", async () => {
   const first = Array.from({ length: 50 }, (_, index) =>
     run({ run_id: `r-${index}`, name: `run-${index}`, started_at: `2026-12-22T0${Math.floor(index / 10)}:00:00Z` }),
   );
@@ -80,7 +80,41 @@ it("refreshes a run past the first page from its own page, not the first", async
   renderList(false);
   await userEvent.click(await screen.findByRole("button", { name: "Show more" }));
   expect(await screen.findByRole("link", { name: "later-run" })).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "run-0" })).toBeInTheDocument();
   expect(fetch).toHaveBeenCalledWith(WORKFLOW, "r-49", expect.anything());
+  expect(screen.queryByRole("button", { name: "Show more" })).not.toBeInTheDocument();
+});
+
+it("shows a new run on a folder notice, one list read per page, and a run notice reads only that run", async () => {
+  const open = run({ run_id: "r-open", name: "open-run" });
+  const ended = run({ run_id: "r-done", name: "done-run", ended_at: "2026-12-22T00:03:00Z" });
+  const list = vi.spyOn(runsApi, "fetchWorkflowRuns").mockResolvedValue([open, ended]);
+  const one = vi.spyOn(runsApi, "fetchWorkflowRun");
+
+  renderList(true);
+  expect(await screen.findByRole("link", { name: "open-run" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "End run" })).toBeInTheDocument();
+  expect(within(screen.getByRole("listitem", { name: "done-run" })).queryByRole("button", { name: "End run" }))
+    .not.toBeInTheDocument();
+  expect(one).not.toHaveBeenCalled();
+
+  const added = run({ run_id: "r-new", name: "new-run", started_at: "2026-12-22T04:00:00Z" });
+  list.mockResolvedValue([added, open, ended]);
+  act(() => emitChange([`trace_folder:${WORKFLOW}`]));
+  expect(await screen.findByRole("link", { name: "new-run" })).toBeInTheDocument();
+  expect(list).toHaveBeenCalledTimes(2);
+
+  one.mockResolvedValue({ ...open, session_count: 5, sessions: [] });
+  act(() => emitChange([`trace_run:${open.run_id}`]));
+  await waitFor(() => expect(one).toHaveBeenCalledTimes(1));
+  expect(one).toHaveBeenCalledWith(WORKFLOW, open.run_id, expect.anything());
+  expect(await screen.findByText(/5 sessions/)).toBeInTheDocument();
+  expect(list).toHaveBeenCalledTimes(2);
+
+  act(() => emitChange([`trace_run:${ended.run_id}`]));
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  expect(one).toHaveBeenCalledTimes(1);
+  expect(list).toHaveBeenCalledTimes(2);
 });
 
 it("asks before ending a run and shows it ended once the server accepts", async () => {
@@ -98,4 +132,16 @@ it("asks before ending a run and shows it ended once the server accepts", async 
 
   await userEvent.click(within(row).getAllByRole("button", { name: "End run" })[0]!);
   await waitFor(() => expect(end).toHaveBeenCalledWith(WORKFLOW, "mac", "nightly"));
+});
+
+it("keeps the choice open and says so when ending a run fails", async () => {
+  vi.spyOn(runsApi, "fetchWorkflowRuns").mockResolvedValue([run({ name: "nightly" })]);
+  vi.spyOn(runsApi, "endWorkflowRun").mockRejectedValue(new Error("down"));
+
+  renderList(true);
+  const row = await screen.findByRole("listitem", { name: "nightly" });
+  await userEvent.click(within(row).getByRole("button", { name: "End run" }));
+  await userEvent.click(within(row).getAllByRole("button", { name: "End run" })[0]!);
+  expect(await within(row).findByRole("alert")).toHaveTextContent("Could not end this run.");
+  expect(within(row).getByRole("button", { name: "Cancel" })).toBeInTheDocument();
 });

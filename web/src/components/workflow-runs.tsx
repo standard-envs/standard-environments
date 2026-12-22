@@ -1,12 +1,13 @@
 "use client";
 
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery, type QueryObserverResult } from "@tanstack/react-query";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 
 import { Chip } from "@/components/ui/chip";
 import {
   endWorkflowRun,
+  fetchWorkflowRun,
   fetchWorkflowRuns,
   workflowKeys,
   type WorkflowRun,
@@ -31,25 +32,18 @@ export function WorkflowRuns({
   onRuns?: (count: number) => void;
 }) {
   const key = workflowKeys.runs(userId, workflowId);
-  const queryClient = useQueryClient();
-  const [pages, setPages] = useState(1);
-  const list = useQuery({
+  const list = useInfiniteQuery({
     queryKey: key,
-    queryFn: ({ signal }) => fetchWorkflowRuns(workflowId, undefined, signal),
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam, signal }) => fetchWorkflowRuns(workflowId, pageParam, signal),
+    getNextPageParam: (page) =>
+      page.length === PAGE_LIMIT ? page[page.length - 1]?.run_id : undefined,
   });
   useLiveSubjects([liveSubject.traceFolder(workflowId)], key);
-  const count = list.data?.length;
+  const count = list.data?.pages[0]?.length;
   useEffect(() => {
     if (count !== undefined) onRuns?.(count);
   }, [count, onRuns]);
-
-  /** Re-read every page now shown, so a run ending past the first page leaves "running". */
-  const rereadShown = () => {
-    void queryClient.invalidateQueries({ queryKey: key });
-    for (let index = 1; index < pages; index += 1) {
-      void queryClient.invalidateQueries({ queryKey: [...key, index] });
-    }
-  };
 
   if (list.isError && !list.data) {
     return (
@@ -62,7 +56,8 @@ export function WorkflowRuns({
     );
   }
   if (!list.data) return <p className="font-mono text-[11px] text-faint">Loading runs…</p>;
-  if (list.data.length === 0) {
+  const runs = list.data.pages.flat();
+  if (runs.length === 0) {
     return (
       <p className="font-mono text-[11px] text-faint">
         No runs yet. {owned ? "Setup above shows how a run starts." : ""}
@@ -79,16 +74,29 @@ export function WorkflowRuns({
           </button>
         </p>
       ) : null}
-      <WorkflowRunPages
-        workflowId={workflowId}
-        userId={userId}
-        owned={owned}
-        firstPage={list.data}
-        pages={pages}
-        onEnded={rereadShown}
-      />
-      {list.data.length === PAGE_LIMIT ? (
-        <button type="button" className="button-secondary" onClick={() => setPages((shown) => shown + 1)}>
+      {lanesOf(runs).map((lane) => (
+        <section key={lane.name} aria-label={`${lane.name} lane`}>
+          <h4 className="font-mono text-[10.5px] text-muted">{lane.name}</h4>
+          <ul className="space-y-1">
+            {lane.runs.map((run) => (
+              <WorkflowRunRow
+                key={run.run_id}
+                run={run}
+                userId={userId}
+                owned={owned}
+                seededAt={list.dataUpdatedAt}
+              />
+            ))}
+          </ul>
+        </section>
+      ))}
+      {list.hasNextPage ? (
+        <button
+          type="button"
+          className="button-secondary"
+          disabled={list.isFetchingNextPage}
+          onClick={() => void list.fetchNextPage()}
+        >
           Show more
         </button>
       ) : null}
@@ -96,138 +104,46 @@ export function WorkflowRuns({
   );
 }
 
-/** The first page plus each page Show more asked for, grouped into lanes. */
-function WorkflowRunPages({
-  workflowId,
-  userId,
-  owned,
-  firstPage,
-  pages,
-  onEnded,
-}: {
-  workflowId: string;
-  userId: string;
-  owned: boolean;
-  firstPage: WorkflowRun[];
-  pages: number;
-  onEnded: () => void;
-}) {
-  const key = workflowKeys.runs(userId, workflowId);
-  const rest = useQuery({
-    queryKey: [...key, pages],
-    queryFn: ({ signal }) => loadPages(workflowId, firstPage, pages, signal),
-    enabled: pages > 1,
-  });
-  return (
-    <>
-      {lanesOf(pagesOf(firstPage, rest.data ?? [])).map((lane) => (
-        <section key={lane.name} aria-label={`${lane.name} lane`}>
-          <h4 className="font-mono text-[10.5px] text-muted">{lane.name}</h4>
-          <ul className="space-y-1">
-            {lane.runs.map(({ run, before }) => (
-              <WorkflowRunRow
-                key={run.run_id}
-                run={run}
-                userId={userId}
-                before={before}
-                owned={owned}
-                onEnded={onEnded}
-              />
-            ))}
-          </ul>
-        </section>
-      ))}
-      {rest.isError ? (
-        <p className="flex flex-wrap items-center gap-2 font-mono text-[11.5px] text-err">
-          Could not load more runs.
-          <button type="button" className="button-secondary" onClick={() => void rest.refetch()}>
-            Retry
-          </button>
-        </p>
-      ) : null}
-    </>
-  );
-}
-
-/** The pages after the first, each starting after the last run of the one before it. */
-async function loadPages(
-  workflowId: string,
-  firstPage: readonly WorkflowRun[],
-  pages: number,
-  signal?: AbortSignal,
-): Promise<WorkflowRun[]> {
-  const loaded: WorkflowRun[] = [];
-  let before = firstPage[firstPage.length - 1]?.run_id;
-  for (let index = 1; index < pages && before; index += 1) {
-    const page = await fetchWorkflowRuns(workflowId, before, signal);
-    loaded.push(...page);
-    if (page.length < PAGE_LIMIT) break;
-    before = page[page.length - 1]?.run_id;
-  }
-  return loaded;
-}
-
-/** Each run with the cursor of the page it was loaded from, so a refresh asks for that page. */
-function pagesOf(
-  firstPage: readonly WorkflowRun[],
-  rest: readonly WorkflowRun[],
-): { run: WorkflowRun; before?: string }[] {
-  const placed: { run: WorkflowRun; before?: string }[] = firstPage.map((run) => ({ run }));
-  let cursor = firstPage[firstPage.length - 1]?.run_id;
-  let counted = 0;
-  for (const run of rest) {
-    placed.push({ run, before: cursor });
-    counted += 1;
-    if (counted === PAGE_LIMIT) {
-      cursor = run.run_id;
-      counted = 0;
-    }
-  }
-  return placed;
-}
-
 /** One lane and its runs, lanes ordered by their newest run. */
-function lanesOf(
-  placed: readonly { run: WorkflowRun; before?: string }[],
-): { name: string; runs: { run: WorkflowRun; before?: string }[] }[] {
-  const byLane = new Map<string, { run: WorkflowRun; before?: string }[]>();
-  for (const entry of placed) {
-    const lane = byLane.get(entry.run.lane) ?? [];
-    lane.push(entry);
-    byLane.set(entry.run.lane, lane);
+function lanesOf(runs: readonly WorkflowRun[]): { name: string; runs: WorkflowRun[] }[] {
+  const byLane = new Map<string, WorkflowRun[]>();
+  for (const run of runs) {
+    const lane = byLane.get(run.lane) ?? [];
+    lane.push(run);
+    byLane.set(run.lane, lane);
   }
   return [...byLane.entries()]
     .map(([name, laneRuns]) => ({
       name,
-      runs: [...laneRuns].sort((a, b) => b.run.started_at.localeCompare(a.run.started_at)),
+      runs: [...laneRuns].sort((a, b) => b.started_at.localeCompare(a.started_at)),
     }))
-    .sort((a, b) => (b.runs[0]?.run.started_at ?? "").localeCompare(a.runs[0]?.run.started_at ?? ""));
+    .sort((a, b) => (b.runs[0]?.started_at ?? "").localeCompare(a.runs[0]?.started_at ?? ""));
 }
 
 /** One run: its name, state, sessions, tokens, last event and, for the owner, End run. */
 function WorkflowRunRow({
   run,
   userId,
-  before,
   owned,
-  onEnded,
+  seededAt,
 }: {
   run: WorkflowRun;
   userId: string;
-  before?: string;
   owned: boolean;
-  onEnded: () => void;
+  seededAt: number;
 }) {
-  const key = [...workflowKeys.runs(userId, run.workflow_id), "row", run.run_id];
+  // A separate root from the list, so a list re-read does not refetch every open run.
+  const key = ["workflow-run-row", userId, run.workflow_id, run.run_id];
   const detail = useQuery({
     queryKey: key,
-    queryFn: ({ signal }) => fetchWorkflowRuns(run.workflow_id, before, signal)
-      .then((runs) => runs.find((row) => row.run_id === run.run_id) ?? null),
+    queryFn: ({ signal }) => fetchWorkflowRun(run.workflow_id, run.run_id, signal),
     initialData: run,
+    initialDataUpdatedAt: seededAt,
+    staleTime: Infinity,
   });
-  // An ended run drops its subscription; a reopen arrives as trace_folder and re-reads the list.
-  useLiveSubjects(detail.data?.ended_at === null ? [liveSubject.traceRun(run.run_id)] : [], key);
-  const shown = detail.data ?? run;
+  const open = detail.data?.ended_at === null;
+  useLiveSubjects(open ? [liveSubject.traceRun(run.run_id)] : [], key);
+  const shown = newer(run, seededAt, detail) ?? run;
   return (
     <li aria-label={shown.name} className="flex flex-wrap items-center gap-2">
       <Link
@@ -242,14 +158,25 @@ function WorkflowRunRow({
         {shown.total_tokens !== null ? ` · ${shown.total_tokens.toLocaleString()} tokens` : ""}
         {` · ${formatRelative(shown.last_event_at)}`}
       </span>
-      {owned ? (
-        <EndRun workflowId={run.workflow_id} lane={run.lane} name={run.name} onEnded={onEnded} />
+      {owned && shown.ended_at === null ? (
+        <EndRun workflowId={run.workflow_id} lane={run.lane} name={run.name} />
       ) : null}
     </li>
   );
 }
 
-/** Close a run here. It does not stop the agent, and a session that keeps sending reopens it. */
+/** The list row or the single-run read, whichever was written later. */
+function newer(
+  run: WorkflowRun,
+  seededAt: number,
+  detail: QueryObserverResult<WorkflowRun>,
+): WorkflowRun | undefined {
+  if (detail.data === undefined) return run;
+  return detail.dataUpdatedAt >= seededAt ? detail.data : run;
+}
+
+/** Close a run here. It does not stop the agent: steps it still sends are saved,
+ * and resuming the session opens the run again. */
 export function EndRun({
   workflowId,
   lane,
@@ -290,7 +217,8 @@ export function EndRun({
   return (
     <span className="ml-auto flex flex-wrap items-center gap-2">
       <span className="text-[11px] text-muted">
-        This closes the run here. It does not stop the agent, and a session that keeps sending opens it again.
+        This closes the run here. It does not stop the agent: steps it still sends are saved,
+        and resuming the session opens the run again.
       </span>
       <button type="button" className="button-secondary" disabled={busy} onClick={() => setConfirming(false)}>
         Cancel

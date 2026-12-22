@@ -512,16 +512,18 @@ keeps its place and drops that subscription. Nothing refetches on a timer.
 
 **End run** is on each open row for the owner, and on the run page for the owner. It posts
 `{ "lane", "run" }` to `POST /workflows/{id}/end`. A sharee sees the runs and no button. The
-confirmation says it closes the run here and does not stop the agent. A session that keeps
-sending reopens it: `add_batch` clears `ended_at` on the session and the run when the batch
-carries `reopen: true`. Ending a run that already ended returns the first time, so it shows no
-error.
+confirmation says it closes the run here and does not stop the agent: steps a session
+still sends are saved, and resuming the session opens the run again. `add_batch` clears
+`ended_at` only when a batch carries `reopen: true`, which the uploader sends after a resume,
+so a session that keeps sending without resuming leaves the run ended. Ending a run that
+already ended returns the first time, so it shows no error.
 
 **Where a run starts and stops.** The CLI reads three settings. `SE_WORKFLOW_RUN` names the
 run; unset, the CLI ends the run when its lead session ends, so one session is one run.
 `SE_WORKFLOW_SEAT` names the seat, and `SE_WORKFLOW_LANE` names the lane, which is `default`
 when unset. `se workflow done` ends the named run, posting the lane when one is set. A run
-name joins the run that already has it, so a new run needs a new name. Rex sets the run and
+name joins the run that already has it, even one that has ended, and that run stays ended
+until a session resumes, so a new run needs a new name. Rex sets the run and
 the lane and ends the run with `se workflow done`.
 
 `notify_trace_folder(session, folder_id)` queues `trace_folder:<id>` and one
