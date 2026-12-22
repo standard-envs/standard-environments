@@ -226,7 +226,7 @@ probe_lock() {
 if [ "$1" = login ]; then
   # Drain the piped token: under pipefail a writer sees a broken pipe when login exits unread.
   cat >/dev/null
-  [ -f "$TEST_STATE/signal-login" ] && echo "HOOK_LOGIN"
+  if [ -f "$TEST_STATE/signal-login" ]; then echo "HOOK_LOGIN"; fi
 fi
 case "$service" in
   zero-blue) image="\${GE_ZERO_BLUE_IMAGE-\$(sed -n 's/^GE_ZERO_BLUE_IMAGE=//p' "\$GE_ZERO_CONFIG_DIR/.env" 2>/dev/null | head -n 1)}" ;;
