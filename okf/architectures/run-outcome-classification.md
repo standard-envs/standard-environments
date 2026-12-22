@@ -1687,7 +1687,9 @@ when one is recorded, and its provenance block reads `licence: not recorded`
 when the stored value is `UNKNOWN`; the benchmark-library card still shows a
 licence chip only for a recorded one. This is publication metadata
 (`okf/architectures/dataset-loading-pipeline.md`): completed-grade selection
-and run projections are unchanged.
+and run projections are unchanged. Since STA-1293 (2026-12-22) a long unbroken value in that
+block wraps and the task table scrolls sideways in its own frame, so neither widens the page on a
+phone.
 
 The benchmark page's **Leaderboard** tab (`benchmark-leaderboard.tsx`, moved off the library card
 2026-12-02, STA-290) renders only the strict community leaderboard, which admits complete-publication rounds with a

@@ -1666,6 +1666,8 @@ owner is not an admin). STA-107 deleted `test_follow_origin.py`, which covered e
   holds the row and announces "Moved {name} to position {n} of {total}." in a screen-reader-only
   status line. Moves and removals stay local until "Save order". `TaskSetTable` takes `rowProps`
   for the drag, which `/tasks` and the catalog benchmark page do not pass, so they have no drag.
+  Since STA-1293 (2026-12-22) the member table, here and on the catalog benchmark page, sits in a
+  keyboard-reachable frame that scrolls sideways so the page does not, and a long tag wraps.
   The page also holds the launcher over the selection, the Runs tab and Archive.
   Submission confirms that the group was saved, before any execution lane starts
   its trials; the launcher caches the returned group so its Runs link can show
