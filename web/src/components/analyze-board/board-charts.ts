@@ -71,6 +71,8 @@ function tip(v: View, id: string, lines: [string, string][], key?: string): stri
   return `<div style="font-weight:600;margin-bottom:2px">${esc(v.m.label[id])}</div><div style="color:${v.T.muted};font-size:11.5px;margin-bottom:6px">${esc(harnessOf(v, id))}</div>`
     + lines.map(([k, x]) => `<div style="display:flex;justify-content:space-between;gap:18px"><span style="color:${v.T.muted}">${esc(k)}</span><span style="font-family:${v.T.mono}">${esc(x)}</span></div>`).join("") + tipNote(v, key);
 }
+// Review finding (PR 4345, a figure drops the measure's What/Why) does not hold: the same card's heading (i) shows both
+// for `card.info ?? metric`, and the figure would print that text a second time, always visible.
 /** Run group *id*'s figure, which stands in for a chart of one bar or dot: the first *large* of its hover *lines* in large type. */
 const figure = (v: View, id: string, lines: [string, string][], large = 1): Built => ({ h: 0, opt: {},
   figure: { config: id, name: v.m.label[id], under: harnessOf(v, id).trim(), color: v.colorOf(id), values: lines.slice(0, large), lines: lines.slice(large) } });

@@ -10,3 +10,9 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only because of a dependency. Searched main-vm.md and campaigns.md for public-benchmark, analysis.ts, analysis-more, benchmarks.css, DESIGN.md, public-analysis, SECTOR_HUES, sector, the ring, analyze-board, board-theme and slot; read main-vm.md lines 374-380 and campaigns.md lines 60-64, the passages on the public page and on benchmarks. Nothing there states ring colours, slot widths, bar labels or chart axes. The rest of both notes was not read."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1234-analyze-readable"
+  at: "2026-12-22T12:05:48.100400Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Dependency-only, for the frontier scatters' reward axis and phone layout: searched campaigns.md for scatter, frontier, reward axis, reward against, 480px, 480 px, namesUnder and Cost per 0.1, with no match. The rest of the note was not re-read."
