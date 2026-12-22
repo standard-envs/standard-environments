@@ -1,0 +1,21 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1225-tested-sector-leader"
+  at: "2026-12-22T06:57:05.484283Z"
+  kind: reread
+  status: pass
+  method: "After the rebase onto 076606c80, re-read the two passages this PR edits (lines 1015-1016 and 1556-1567) against _axis and _leaders in analyze_sectors.py, pair and family_p in analyze_statistics.py, BOARD_SECTIONS and _document in analyze_stats.py, and SectorRanks in board-sectors.tsx. The RandomBench count of 0 of 26 was run again on the rebased code; the shuffle counts are from the scripts run before the rebase on the saved board of 2026-12-22T01:38Z. The rest of the note was not re-read."
+  details: "STA-1225: a sector's different leader is tested, leaders is stored, and boards without tested_leaders rebuild once."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1225-tested-sector-leader"
+  at: "2026-12-22T06:57:08.493571Z"
+  kind: reread
+  status: pass
+  method: "Checked the clause this PR adds on line 188 against the analyze-sectors-order-p paragraph in docs_seed/analyze.json, after resolving a rebase conflict on that line by keeping main's text and this clause. The rest of the note was not checked."
+  details: "STA-1225: names the paragraph on when a sector's leader counts as different."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1225-tested-sector-leader"
+  at: "2026-12-22T06:57:28.112779Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for sector, leader differs, reversal, tested_leaders, Benjamini, BOARD_SECTIONS and analyze_sectors (no hit) and for analyze-board (two: its source path on line 12, and a link on line 63 to that note's passage on Standard saved groups). The note was not re-read."
+  details: "STA-1225 changes the Analyze board's sector leaders, which this note does not state."

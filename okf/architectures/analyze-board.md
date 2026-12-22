@@ -1011,7 +1011,9 @@ rebuilt once), and asks its owner's rebuild, in one commit
 `full_rounds`, written into `BOARD_PART` so pre-STA-867 group, dataset, and model setup
 boards rebuild once. Since 2026-12-22 (STA-1224) the same query also marks a board whose stored
 `metrics` rows do not call every `MEDIAN_KEYS` measure a median: it holds that measure's mean
-as `value`, and no `value` on its sector cells. A rebuilt board names them all, so it is marked once. The
+as `value`, and no `value` on its sector cells. A rebuilt board names them all, so it is marked once.
+Since 2026-12-22 (STA-1225) `BOARD_SECTIONS` includes `tested_leaders`, so a board whose sector
+leaders were never tested rebuilds once. The
 control worker's own start, not this step, asks the refresh (kind `listing`) of each public
 listing missing a part's digest or stored under an older shape of the public models, figure precision, complete-rounds rule (`full_rounds` in `public_benchmarks._SHAPE_DIGEST`) or run cell wording (`LABELS_VERSION`)
 (`ask_unsourced_listings`; `okf/datasets/custom-benchmarks.md`), so no older release's
@@ -1553,8 +1555,16 @@ The board build adds three sections to the document, and the status read adds on
   - strong or weak marks against the configuration's own other tasks, Benjamini-Hochberg over
     its non-thin terms, q below 0.10;
   - the compared configurations' order per term on the tasks they all ran, with Kendall tau-b
-    over their reward values against their overall ones (a tie counts as a tie), and the
-    leader differs only when no overall leader shares the term's top value;
+    over their reward values against their overall ones (a tie counts as a tie). `leaders`
+    names the ones sharing the term's top value. `reversal` (the web's "Leader differs") is
+    true only when none of them leads overall and each is really ahead of every overall leader
+    on those tasks (STA-1225, 2026-12-22): `analyze_statistics.pair`'s paired t p, or its sign
+    test p when every difference is equal, the largest of the pairs on a tie, then
+    Benjamini-Hochberg over the axis's terms with another leader, q below 0.10. Any other lead
+    shows an empty cell. With RandomBench's rewards shuffled between groups 400 times, so no
+    lead was real, this said yes on 9% of the boards and a paired bootstrap on 83%. On the real
+    board it says yes in 0 of 26 terms, where the untested rule said 21. The web shows a dash
+    for a row without `leaders`, stored before the test;
   - the sector-balanced score beside the task-weighted one.
 
   The overall order and the task-weighted score are taken over the board's shared tasks

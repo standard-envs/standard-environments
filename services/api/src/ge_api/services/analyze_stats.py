@@ -843,6 +843,7 @@ async def _document(
         "metrics": [_described(m) for m in STORED_METRICS],
         "full_rounds": True,
         "matched_intervals": True,
+        "tested_leaders": True,
     }
     runs = chosen["runs"] if source.runs else []
     changes = (SCORED.get() or {}).get(board) if board is not None else None
@@ -2446,6 +2447,7 @@ BOARD_SECTIONS = (
     "tool_names",
     "full_rounds",
     "matched_intervals",
+    "tested_leaders",
 )
 #: The fields the current build writes into every usage round, held to the same rule: a
 #: round without `retried` summed its retried attempts into its total.
