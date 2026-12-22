@@ -7,7 +7,7 @@ import hashlib
 import hmac
 import logging
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
@@ -128,20 +128,59 @@ class _Admission:
     folder: str
 
 
+@dataclass(frozen=True)
+class _MadeFor:
+    """Everything in the app's own rows a token is made from (the table in ADR-0089),
+    as plain values: *source* is the row itself, which a second look reads again."""
+
+    owner_id: str
+    source_id: UUID
+    installation_id: int
+    github_repo_id: int
+    github_user_id: int
+    source: RepoSource = field(compare=False)
+
+
+def _made_for(owner_id: str, source: RepoSource) -> _MadeFor:
+    """What a token for *owner_id* over the connection *source* is made from."""
+    return _MadeFor(
+        owner_id=owner_id,
+        source_id=source.source_id,
+        installation_id=source.installation_id,
+        github_repo_id=source.github_repo_id,
+        github_user_id=source.github_user_id,
+        source=source,
+    )
+
+
+def _check_unchanged(first: _MadeFor, second: _MadeFor) -> None:
+    """Refuse a token made from anything but what is stored now."""
+    if first != second:
+        raise RefinementRefused(
+            "disconnected",
+            "the repository's connection changed while GitHub answered; ask again",
+        )
+
+
 async def _look_ask_look[Seen, Answer](
     session: AsyncSession,
     github: GithubApp,
     asked_for: str,
     look: Callable[[], Awaitable[Seen]],
     ask: Callable[[Seen], Awaitable[tuple[str, Answer]]],
+    compare: Callable[[Seen, Seen], None] = lambda _first, _second: None,
 ) -> tuple[Seen, Answer]:
     """What *look* reads and GitHub answers to *ask*, with the token *ask* got. Rows
-    change while GitHub answers, so a second look decides; refused, the token ends."""
-    token, answer = await ask(await look())
+    change while GitHub answers, so a second look decides, and *compare* may refuse what
+    differs from the first; refused, the token ends."""
+    first = await look()
+    token, answer = await ask(first)
     try:
         # A session gives back a row it read before for as long as anything holds it.
         session.expire_all()
-        return await look(), answer
+        second = await look()
+        compare(first, second)
+        return second, answer
     except Exception:
         try:
             await github.revoke_installation_token(token)
@@ -367,7 +406,7 @@ async def job_token(
     """A new token for the repository the job was admitted for, while it runs and its
     owner may still read, or for `write` push to, that repository on GitHub."""
 
-    async def look() -> RepoSource:
+    async def look() -> _MadeFor:
         """The job's repository, while the job and its owner may still use it."""
         known = await _job_for(session, job_id, key)
         _check_running(known.job)
@@ -376,7 +415,7 @@ async def job_token(
         if not await parties_active(session, known.round.user_id):
             raise RefinementRefused("user_inactive", "this account is not active")
         source, _ = await _kept(session, known.round)
-        return source
+        return _made_for(known.round.user_id, source)
 
     return await _fresh_token(session, github, f"job {job_id}", look, access)
 
@@ -387,12 +426,15 @@ async def workflow_read_token(
     """A read token for a workflow's linked repository, with no job: the service uses it
     to see the repository's visibility and whether the last round was merged."""
 
-    async def look() -> RepoSource:
-        """The linked repository, while its owner's account is active."""
+    async def look() -> _MadeFor:
+        """The linked repository, while the workflow's owner is active."""
         source, _ = await _linked(session, workflow_id)
-        if not await parties_active(session, source.owner_id):
+        owner_id = await session.scalar(
+            sa.select(TraceFolder.owner_id).where(TraceFolder.folder_id == workflow_id)
+        )
+        if owner_id is None or not await parties_active(session, owner_id):
             raise RefinementRefused("user_inactive", "this account is not active")
-        return source
+        return _made_for(owner_id, source)
 
     return await _fresh_token(session, github, f"workflow {workflow_id}", look, "read")
 
@@ -401,18 +443,20 @@ async def _fresh_token(
     session: AsyncSession,
     github: GithubApp,
     asked_for: str,
-    look: Callable[[], Awaitable[RepoSource]],
+    look: Callable[[], Awaitable[_MadeFor]],
     access: Literal["read", "write"],
 ) -> RepositoryToken:
-    """A new token for the repository *look* finds, given out only when it still does
+    """A new token made from what *look* finds, given out only when it finds the same
     after GitHub answered."""
 
-    async def ask(source: RepoSource) -> tuple[str, RepositoryToken]:
+    async def ask(seen: _MadeFor) -> tuple[str, RepositoryToken]:
         """GitHub's token, and the answer that carries it."""
-        made = await _token(source, github, access)
+        made = await _token(seen.source, github, access)
         return made.token, made
 
-    _, made = await _look_ask_look(session, github, asked_for, look, ask)
+    _, made = await _look_ask_look(
+        session, github, asked_for, look, ask, _check_unchanged
+    )
     return made
 
 

@@ -79,20 +79,46 @@ another: every job's machine runs as the same Google account.
 6. **Tokens are for one repository and never stored.** A job says whether it will read or
    write, and gets no more than that. A job admitted only to read never gets a token that
    can push, and no job does once the workflow is deleted; reading goes on until the job
-   ends. Each request checks again that the job runs, that the account is active and still
-   connects the repository, and that GitHub lets that person read it, or push to it for a
-   write token. Wherever the app waits for GitHub, for a job or a token, it reads its own
-   rows before and again after the answer; the second look decides, and when it refuses,
-   the app asks GitHub to end the token it just made.
+   ends. Wherever the app waits for GitHub, for a job or a token, it reads its own rows
+   before and again after the answer; the second look decides, and when it refuses, the
+   app asks GitHub to end the token it just made. A token goes out only when the second
+   look finds everything it was made from unchanged:
+
+   | What a token rests on | First look | Second look |
+   | -- | -- | -- |
+   | The account it is for | active | active, and the same account |
+   | The job, on a job's route | admitted, not ended, its key fits | the same checks |
+   | The right to push, for a write token | admitted to write, workflow not deleted | the same checks |
+   | The workflow's link, on the workflow's route | there | there, to the same repository |
+   | The repository's connection | there; for a job, the one its round fixed | the same one, for the same repository |
+   | The App's installation the token is made through | read from the connection | the same one |
+   | The GitHub user whose access is asked about | read from the connection | the same one |
+
+   Between the looks GitHub says whether the App is installed and whether that user may
+   read the repository, or push to it for a write token. A caller refused because the
+   connection changed hears `disconnected` and may ask again. A change that lands after
+   the second look, or on GitHub after its answer, does not reach the token on its way:
+   nothing in the app ends it, and GitHub does an hour after it was made. A token made
+   after its caller left reaches nobody, is neither logged nor stored, and ends the same
+   way.
 7. **A job that ends gets no more tokens.** The service says when a job has ended, also
    when its machine died. A job may say it itself. The first end stands. A token already
    given still works until GitHub ends it, an hour after it was made.
 8. **These routes face the internet.** The API listens only inside its own machine, so the
-   web app passes on these four routes and no other. No session guards them. The check of
-   the Google identity is the only door: Google's signature, its expiry, the app's own
-   address as the audience, and one of the two account names. A token that does not name
-   them is refused without a call to Google. With an account's setting empty, the routes
-   answer 404.
+   web app passes on these four routes and no other. It stops waiting when its caller
+   leaves, and sets no deadline of its own, since the API may ask GitHub up to eight times
+   in one call. No session guards the routes. The check of the Google identity is the only
+   door: Google's signature, its expiry, the app's own address as the audience, and one of
+   the two account names. With an account's setting empty, the routes answer 404.
+9. **Google's keys are kept as long as Google says.** Google changes the keys it signs
+   with, and [asks its readers](https://developers.google.com/identity/gsi/web/guides/verify-google-id-token)
+   to use the answer's `Cache-Control` header to know when to fetch them again. The API
+   keeps them until then and no longer, and callers who arrive during a fetch share it. A
+   token that does not name one of the two accounts never causes a fetch. One that names a
+   key missing from the kept list is refused without a new one. When a fetch fails, its
+   callers get a 503, nothing is kept, and the next caller fetches again. These are public keys and no data of the
+   app's, so keeping them in memory does not go against the rule that a stored row owns
+   its data.
 
 ## Alternatives considered
 

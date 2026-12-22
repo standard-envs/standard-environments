@@ -538,6 +538,14 @@ async def test_a_deleted_workflow_ends_push_tokens_and_unlinking_does_not(
     assert (await call(path, {"access": "read"}, **ask)).status_code == 200
 
 
+def _rewrite(store: Store, entity: type, **values: Any) -> None:
+    """Commit new *values* to the first row of *entity*; a request that read the old row
+    still holds that one."""
+    old = store.of(entity)[0]
+    kept = {c.key: getattr(old, c.key) for c in sa.inspect(entity).column_attrs}
+    store.rows[store.rows.index(old)] = entity(**{**kept, **values})
+
+
 def _suspended(_store: Store, inactive: set[str]) -> None:
     """An admin suspends the owner."""
     inactive.add(OWNER)
@@ -577,6 +585,47 @@ def _ended(store: Store, _inactive: set[str]) -> None:
     store.of(RefinementJob)[0].ended_at = NOW
 
 
+def _relinked(store: Store, _inactive: set[str]) -> None:
+    """The owner links the workflow to another repository."""
+    _rewrite(store, WorkflowRepository, source_id=OTHER_SOURCE)
+
+
+def _relinked_and_disconnected(store: Store, inactive: set[str]) -> None:
+    """The owner links the workflow elsewhere, then disconnects the first one."""
+    _relinked(store, inactive)
+    store.rows.remove(store.of(RepoSource)[0])
+
+
+def _reinstalled(store: Store, _inactive: set[str]) -> None:
+    """The owner connects the repository again, through another installation."""
+    _rewrite(store, RepoSource, installation_id=INSTALLATION + 1)
+
+
+def _other_github_account(store: Store, _inactive: set[str]) -> None:
+    """The owner connects the repository again as another GitHub user."""
+    _rewrite(store, RepoSource, github_user_id=1)
+
+
+def _another_repository(store: Store, _inactive: set[str]) -> None:
+    """The connection names another repository; nothing in the app does this."""
+    _rewrite(store, RepoSource, github_repo_id=5)
+
+
+def _handed_over(store: Store, _inactive: set[str]) -> None:
+    """The workflow has another owner; nothing in the app does this."""
+    _rewrite(store, TraceFolder, owner_id=STRANGER)
+
+
+def _only_reads(store: Store, _inactive: set[str]) -> None:
+    """The job may no longer push; nothing in the app does this."""
+    _rewrite(store, RefinementJob, may_write=False)
+
+
+def _other_key(store: Store, _inactive: set[str]) -> None:
+    """The job has another key; nothing in the app does this."""
+    _rewrite(store, RefinementJob, key_sha256=_sha256(OTHER_KEY))
+
+
 SECOND_JOB = _asked(job_id=str(SECOND), key_sha256=_sha256(OTHER_KEY))
 JOB_TOKEN, FLOW_TOKEN = (
     f"/jobs/{FIRST}/github-token",
@@ -604,6 +653,20 @@ READ, WRITE = {"access": "read"}, {"access": "write"}
         (FLOW_TOKEN, None, _suspended, (403, "user_inactive")),
         (FLOW_TOKEN, None, _unlinked, (409, "no_repository")),
         (FLOW_TOKEN, None, _disconnected, (409, "no_repository")),
+        (FLOW_TOKEN, None, _deleted, (409, "no_repository")),
+        (FLOW_TOKEN, None, _relinked, (409, "disconnected")),
+        (FLOW_TOKEN, None, _relinked_and_disconnected, (409, "disconnected")),
+        (FLOW_TOKEN, None, _reinstalled, (409, "disconnected")),
+        (FLOW_TOKEN, None, _other_github_account, (409, "disconnected")),
+        (FLOW_TOKEN, None, _another_repository, (409, "disconnected")),
+        (FLOW_TOKEN, None, _handed_over, (409, "disconnected")),
+        (JOB_TOKEN, READ, _reinstalled, (409, "disconnected")),
+        (JOB_TOKEN, READ, _other_github_account, (409, "disconnected")),
+        (JOB_TOKEN, READ, _another_repository, (409, "disconnected")),
+        (JOB_TOKEN, WRITE, _reinstalled, (409, "disconnected")),
+        (JOB_TOKEN, WRITE, _other_github_account, (409, "disconnected")),
+        (JOB_TOKEN, WRITE, _another_repository, (409, "disconnected")),
+        (JOB_TOKEN, WRITE, _only_reads, (403, "read_only")),
     ],
 )
 async def test_what_changes_while_github_answers_decides(
@@ -619,6 +682,29 @@ async def test_what_changes_while_github_answers_decides(
     assert len(store.of(RefinementJob)) == jobs
     made = "ghs_write" if body == WRITE else READ_TOKEN
     assert github.revoked == [f"Bearer {made}"]
+
+
+async def test_a_key_that_no_longer_fits_while_github_answers_gets_nothing(
+    store, github, inactive, call
+):
+    """The second look asks for the job's own key as the first one did."""
+    await call("/jobs", _asked())
+    github.meanwhile = lambda: _other_key(store, inactive)
+    refused = await call(JOB_TOKEN, READ, account=JOB, key=KEY)
+    assert (refused.status_code, refused.json()["detail"]) == (404, "no such job")
+    assert github.revoked == [f"Bearer {READ_TOKEN}"]
+
+
+@pytest.mark.parametrize("change", [_relinked, _unlinked])
+async def test_a_jobs_token_does_not_rest_on_its_workflows_link(
+    store, github, inactive, call, change
+):
+    """The round fixed the repository, so a link changed meanwhile ends no token."""
+    await call("/jobs", _asked())
+    github.meanwhile = lambda: change(store, inactive)
+    answer = await call(JOB_TOKEN, WRITE, account=JOB, key=KEY)
+    assert answer.json()["token"] == "ghs_write"
+    assert github.revoked == []
 
 
 async def test_a_token_github_does_not_take_back_is_still_not_given(
@@ -639,15 +725,10 @@ async def test_a_token_github_does_not_take_back_is_still_not_given(
 
 
 async def test_linking_elsewhere_while_github_answers_changes_the_next_round(
-    store, github, call
+    store, github, inactive, call
 ):
     """The round starts on the repository GitHub was asked about."""
-
-    def relink() -> None:
-        """The owner picks another repository."""
-        store.of(WorkflowRepository)[0].source_id = OTHER_SOURCE
-
-    github.meanwhile = relink
+    github.meanwhile = lambda: _relinked(store, inactive)
     assert (await call("/jobs", _asked())).status_code == 200
     assert store.of(RefinementRound)[0].source_id == SOURCE
     assert github.revoked == []
