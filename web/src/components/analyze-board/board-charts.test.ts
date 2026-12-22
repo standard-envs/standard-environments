@@ -7,6 +7,7 @@ import { CARDS, SECTORS } from "./board-cards";
 import { coverBars, frontierScatter, outliers, passBars, referenceJudgeBars, spread, taskBars, taskDifficulty, taskGaps, stacked, headToHead, judgeCases, judgeDumbbell, metricRows, outcomes, rankChart, ranked, taskQuality, tick } from "./board-charts";
 import { overallScores, termScores } from "./board-sector-charts";
 import { contrast, PALETTE } from "./board-theme";
+import * as echarts from "echarts";
 import { rowFit, type Option, type View } from "./chart-primitives";
 import stored from "./fixtures/stored-board.json";
 import { rewardMetricBoard } from "./fixtures/reward-metric-board";
@@ -464,6 +465,30 @@ it("counts an unscored attempt in the outcome stack as its own segment", () => {
   const series = outcomes(v, "all").opt.series as { name: string; data: (number | null | { value: number | null })[] }[];
   const unscored = series.find((s) => s.name === "Unscored");
   expect(unscored).toBeDefined();
+});
+
+it("draws a failure while grading as its own outcome segment, not the agent's", () => {
+  const [first] = stored.configurations;
+  const failed = (fclass: string, trials: number) => ({ config: first.key, outcome_class: "failed", fclass, no_answer: false, trials, tasks: 1 });
+  const series = outcomes(patched({ outcomes: [failed("agent", 1), failed("grader", 5), failed("system", 2)] }), "all").opt.series as { name: string; data: { value: number }[] }[];
+  expect(series.map((s) => [s.name, s.data[0].value])).toEqual([["Failed (agent)", 1], ["Failed (grading)", 5], ["Failed (system)", 2]]);
+});
+
+it("starts the outcome bars under every row its legend wraps to", () => {
+  const [first] = stored.configurations;
+  const row = (outcome_class: string, over = {}) => ({ config: first.key, outcome_class, fclass: null, no_answer: false, refusal: false, trials: 1, tasks: 1, ...over });
+  const { h, opt } = outcomes(patched({ outcomes: [row("scored"), row("scored", { no_answer: true }), row("scored", { refusal: true }),
+    ...["agent", "grader", "system"].map((fclass) => row("failed", { fclass })), row("unscored"), row("void")] }), "all");
+  /** Where ECharts puts the top of the bars in a card *width* pixels wide. */
+  const top = (width: number) => {
+    const chart = echarts.init(null, null, { renderer: "svg", ssr: true, width, height: h });
+    chart.setOption(opt);
+    const { y } = (chart as unknown as { getModel(): { getComponent(name: string): { coordinateSystem: { getRect(): { y: number } } } } }).getModel().getComponent("grid").coordinateSystem.getRect();
+    chart.dispose();
+    return Math.round(y);
+  };
+  // A phone's card is 326 px wide inside and wraps the eight names to three rows of 20 px.
+  expect([top(1000), top(326)]).toEqual([34, 74]);
 });
 
 /** A stored pairing of two graders, `recall` and `review`, over the given row ids and cases. */
@@ -1258,7 +1283,7 @@ it("splits a trial's wall time into setup and agent work and puts grading after 
 it("divides the attempt-level agent failure rate by counted attempts only, as the stored measure does", () => {
   const scored = stored.outcomes.find((o) => o.outcome_class === "scored")!;
   const row = (outcome_class: string, fclass: string | null) => ({ ...scored, config: "c0", outcome_class, fclass, trials: 1, tasks: 1 });
-  const v = patched({ outcomes: [row("scored", null), row("failed", "agent_error"), row("failed", "system"), row("void", null)] });
+  const v = patched({ outcomes: [row("scored", null), row("failed", "agent"), row("failed", "system"), row("failed", "grader"), row("void", null)] });
   const html = tooltipHtml(CARDS.find((c) => c.id === "r-fail")!.upright!(v, { scope: "all", metric: "agent_failure", tau: "0.5" }, wide).opt);
   expect(html).toContain("(1 of 2 attempts)");
 });

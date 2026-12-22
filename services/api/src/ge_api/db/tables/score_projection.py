@@ -22,7 +22,9 @@ class TrialOutcome(Base):
             "outcome_class IN ('failed','void','scored','unscored')",
             name="outcome_class",
         ),
-        sa.CheckConstraint("failure_class IN ('system','agent')", name="failure_class"),
+        sa.CheckConstraint(
+            "failure_class IN ('system','agent','grader')", name="failure_class"
+        ),
         sa.Index("ix_trial_outcomes_family", "task_org", "task_name"),
         sa.Index("ix_trial_outcomes_job", "job_id"),
         sa.Index("ix_trial_outcomes_root_trial_id", "root_trial_id"),
@@ -47,7 +49,7 @@ class TrialOutcome(Base):
     authoritative: Mapped[bool] = mapped_column(sa.Boolean)
     eligible: Mapped[bool] = mapped_column(sa.Boolean)
     outcome_class: Mapped[str] = mapped_column(sa.Text)
-    #: Of a failed trial only: `system` when the job's failure reason is the platform's.
+    #: Of a failed trial only: whose failure it was, by `board_inputs.class_of_failure`.
     failure_class: Mapped[str | None] = mapped_column(sa.Text)
     no_answer: Mapped[bool] = mapped_column(sa.Boolean)
     refusal: Mapped[bool] = mapped_column(

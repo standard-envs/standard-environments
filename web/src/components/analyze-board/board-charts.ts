@@ -318,6 +318,19 @@ export function spread(v: View, key: string, scope: string, fit: Fit): Built {
   return ranked(v, rows, key, { upright: fit, label: "Median" });
 }
 
+/** The first legend row's height with its gap to the bars, and what each further row adds, in pixels. */
+const LEGEND_TOP = 34, LEGEND_ROW = 20;
+/** ECharts width rules that start the bars under every row a legend naming *labels* wraps to on a narrow card. */
+function belowLegend(labels: string[]): Option[] {
+  // A mark, its gap to the name and the gap to the next entry take 23 px beside the name.
+  const widths = labels.map((l) => l.length * CHAR_PX + 23);
+  /** How many rows the entries wrap to in *width* pixels. */
+  const rows = (width: number) => widths.reduce(([n, x], w) => (x && x + w > width ? [n + 1, w] : [n, x + w]), [1, 0])[0];
+  const widest = new Map<number, number>();
+  for (let w = Math.ceil(widths.reduce((a, b) => a + b, 0)); w >= Math.max(...widths); w -= 1) if (rows(w) > 1 && !widest.has(rows(w))) widest.set(rows(w), w);
+  return [{ option: { grid: { top: LEGEND_TOP } } }, ...[...widest].map(([n, maxWidth]) => ({ query: { maxWidth }, option: { grid: { top: LEGEND_TOP + (n - 1) * LEGEND_ROW } } }))];
+}
+
 /** One segment of a stacked bar: a stored metric's mean, or values a caller supplies. */
 export interface Part { key: string; label: string; color: string; get?: (id: string) => number | null }
 /** Parts of a whole per run group; `share` draws each part as its share of the row's total, which prints at the bar's end. `after` is a span that follows the whole, outside it: named at the bar's end and in its tooltip, never in the shares. */
@@ -365,7 +378,8 @@ export function stacked(v: View, parts: Part[], o: { scope: string; sortKey?: st
   // The margin holds the longest end label: a fixed 150 px cut "10.6 min  then 75 s grading" (2026-11-03).
   const right = o.share ? Math.max(0, ...ids.map((id) => endLabel(id).length)) * CHAR_PX + 16 : 30;
   return { h: rowsHeight(ids.length) + 20, missing, thin, note: note || undefined, opt: { ...base(v),
-    grid: { left: 18, right, top: 34, bottom: 28, containLabel: true },
+    grid: { left: 18, right, top: LEGEND_TOP, bottom: 28, containLabel: true },
+    media: belowLegend(parts.map((p) => p.label)),
     legend: { top: 0, left: 0, itemWidth: 10, itemHeight: 10, icon: "roundRect", textStyle: { color: v.T.ink, fontSize: 12 } },
     // Quarter steps end on 100%; four automatic splits put 90% against it.
     xAxis: o.share ? { ...valueAxis(v, "fraction", { min: 0, max: 1, fmt: pct }), interval: 0.25 } : valueAxis(v, o.unit, { min: 0, max: o.unit === "fraction" ? 1 : undefined, splitNumber: 4 }),
@@ -640,6 +654,7 @@ export function outcomes(v: View, scope: string): Built {
     { label: "Scored, no answer", color: "#d6a53a", test: (o) => o.outcome_class === "scored" && o.no_answer },
     { label: "Scored, refusal", color: "#c96b6b", test: (o) => o.outcome_class === "scored" && o.refusal },
     { label: "Failed (agent)", color: "#f68079", test: (o) => failedBy(o) === "agent" },
+    { label: "Failed (grading)", color: "#7b61c4", test: (o) => failedBy(o) === "grader" },
     { label: "Failed (system)", color: "#9aa4b0", test: (o) => failedBy(o) === "system" },
     { label: "Unscored", color: "#b9a7d6", test: (o) => o.outcome_class === "unscored" },
     { label: "Void", color: "#d7dce2", test: (o) => o.outcome_class === "void" },

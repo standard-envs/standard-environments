@@ -1,0 +1,73 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1222-grader-failure-class"
+  at: "2026-12-22T02:05:44.344600Z"
+  kind: reread
+  status: pass
+  method: "Read the stored-inputs passage, the 'A failed attempt changes only the failure figures' rule, the Trial outcomes and attempt-level rate sentences against board_inputs.py, the RAW query in analyze_queries.py, queue_failure_classes and _project_queued in score_projection.py, board-charts.ts outcomes and board-cards.tsx withAttemptRate. The rest of the note was not re-read."
+  details: "Failure classes are agent, grader and system by the recorded phase, code and regrade link; only agent raises the rate; the start-up pass that corrects stored rows is described."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1222-grader-failure-class"
+  at: "2026-12-22T02:05:47.438314Z"
+  kind: reread
+  status: pass
+  method: "Read the classification table (failed attempt rows) against attempt_outcome.py's codes and phases and class_of_failure in board_inputs.py. The rest of the note was not re-read."
+  details: "Points to the Analyze board's split of failed attempts; ingest classification is unchanged."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1222-grader-failure-class"
+  at: "2026-12-22T02:05:50.007525Z"
+  kind: reread
+  status: pass
+  method: "Read the lines on what the Analyze guide covers against the two edited paragraphs of docs_seed/analyze.json. The rest of the note was not re-read."
+  details: "Names the guide's failure rate and Trial outcomes text."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1222-grader-failure-class"
+  at: "2026-12-22T02:05:52.574878Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md or db/tables/score_projection.py changed (a wider failure_class CHECK). Searched each note for failure class, agent failure, grading failure, payer, trial_outcomes and outcome_class; no passage states the failure class. The notes were not re-read."
+- note: "okf/adrs/adr-0034-analytics-label-sources.md"
+  by: "claude/sta-1222-grader-failure-class"
+  at: "2026-12-22T02:05:52.574878Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md or db/tables/score_projection.py changed (a wider failure_class CHECK). Searched each note for failure class, agent failure, grading failure, payer, trial_outcomes and outcome_class; no passage states the failure class. The notes were not re-read."
+- note: "okf/adrs/adr-0067-run-facts-and-grade-facts.md"
+  by: "claude/sta-1222-grader-failure-class"
+  at: "2026-12-22T02:05:52.574878Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because analyze-board.md or db/tables/score_projection.py changed (a wider failure_class CHECK). Searched each note for failure class, agent failure, grading failure, payer, trial_outcomes and outcome_class; no passage states the failure class. The notes were not re-read."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1222-grader-failure-class"
+  at: "2026-12-22T02:30:36.465729Z"
+  kind: reread
+  status: pass
+  method: "Read the Trial outcomes and stacked legend sentences against outcomes, belowLegend and stacked in board-charts.ts. The rest of the note was not re-read."
+  details: "Stacked cards start their bars under every wrapped legend row."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1222-grader-failure-class"
+  at: "2026-12-22T03:14:32.712391Z"
+  kind: reread
+  status: pass
+  method: "Read the stored-inputs paragraph and the five-rule list under 'A failed attempt changes only the failure figures' against IMAGE_FAILURES, agent_wrote_nothing, class_of_failure and misclassed_families in board_inputs.py, compute_family and queue_failure_classes in score_projection.py. The rest of the note was not re-read."
+  details: "Adds the rule that an agent which never started or recorded 0 output tokens is a system failure, lists the order of all five rules, and restates the corrected rows as 1,530 in 469 families."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1222-grader-failure-class"
+  at: "2026-12-22T03:14:35.402864Z"
+  kind: reread
+  status: pass
+  method: "Read the Analyze board paragraph under the classification table against class_of_failure in board_inputs.py. The rest of the note was not re-read."
+  details: "Names the job's failure reason first and the agent's start and recorded output last."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1222-grader-failure-class"
+  at: "2026-12-22T06:38:57.775177Z"
+  kind: reread
+  status: pass
+  method: "Read the start-up pass passage (queue_failure_classes, lines 2174-2181) against misclassed_families and _selected_evidence in board_inputs.py. The rest of the note was not re-read."
+  details: "The pass selects four facts from each failed payload instead of loading the payload."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-1222-grader-failure-class"
+  at: "2026-12-22T06:39:00.338369Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because agent_receipts.py now shares its agent-started JSON path as AGENT_STARTED; the _AGENT_RAN path it builds is the same test. Searched the note for agent_receipts, agent start, agent_execution, step_results and observed trajectories, and read lines 2559-2570, which still hold. The rest was not re-read."

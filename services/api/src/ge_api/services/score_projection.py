@@ -43,6 +43,7 @@ from ge_api.services.board_inputs import (
     backfill_stored_inputs,
     class_of_failure,
     input_rows,
+    misclassed_families,
 )
 from ge_api.services.dataset_leaderboard import RoundScope, family_round_rows
 from ge_api.services.gateway_ttft import trial_ttft
@@ -93,7 +94,11 @@ from ge_api.services.trial_policy import (
     trial_runtime_seconds,
 )
 from ge_api.services.visibility import job_evidence_allowed
-from ge_core.harbor.attempt_outcome import NO_ANSWER, REFUSAL, SCORE_REASON_KEY
+from ge_core.harbor.attempt_outcome import (
+    NO_ANSWER,
+    REFUSAL,
+    SCORE_REASON_KEY,
+)
 from ge_core.models.trial import RewardStatus
 from ge_core.process_logging import info_line
 from ge_core.reward_map import sentinel_scores
@@ -601,7 +606,11 @@ async def compute_family(
             "ungraded": trial.trial_id in ungraded,
             "outcome_class": trial.outcome_class,
             "failure_class": class_of_failure(
-                trial.outcome_class, trial.failure_reason
+                trial.outcome_class,
+                trial.failure_reason,
+                trial.harbor_payload,
+                trial.n_output_tokens,
+                regrade=trial.retry_of_trial_id is not None,
             ),
             "no_answer": (trial.harbor_payload or {}).get(SCORE_REASON_KEY)
             == NO_ANSWER,
@@ -1790,6 +1799,13 @@ async def _queue_families(
     returns how many."""
     async with sessions() as session:
         families = (await session.execute(stale)).all()
+    return await _queue_each(sessions, families)
+
+
+async def _queue_each(
+    sessions: async_sessionmaker[AsyncSession], families: Sequence[Any]
+) -> int:
+    """Queue each (org, name) of *families*, one per commit; returns how many."""
     for org, name in families:
         # A whole-family row projects inside its commit (`_removes`): one family each.
         async with sessions() as session, session.begin():
@@ -1838,6 +1854,16 @@ async def queue_refusal_labels(sessions: async_sessionmaker[AsyncSession]) -> in
         .distinct()
     )
     return await _queue_families(sessions, stale)
+
+
+async def queue_failure_classes(sessions: async_sessionmaker[AsyncSession]) -> int:
+    """Queue each family whose stored failure classes predate `class_of_failure`, so its
+    projection corrects them and marks its boards; returns how many."""
+    # Read-only on production (2026-12-22): 1,530 of 1,996 failures, 469 families; a
+    # re-projected family no longer matches, so each is queued once.
+    async with sessions() as session:
+        families = await misclassed_families(session)
+    return await _queue_each(sessions, families)
 
 
 async def queue_unstarted_receipts(sessions: async_sessionmaker[AsyncSession]) -> int:
@@ -2219,6 +2245,9 @@ async def _project_queued(sessions: async_sessionmaker[AsyncSession]) -> int:
     with startup_pass(_drain_line, "queue_refusal_labels"):
         refusals = await queue_refusal_labels(sessions)
     logger.info("queued refusal label families families=%d", refusals)
+    with startup_pass(_drain_line, "queue_failure_classes"):
+        misclassed = await queue_failure_classes(sessions)
+    logger.info("queued failure class families families=%d", misclassed)
     with startup_pass(_drain_line, "queue_lineage_retained"):
         retained = await queue_lineage_retained(sessions)
     logger.info("queued lineage retained families families=%d", retained)

@@ -22,6 +22,7 @@ export interface WorthRow {
   /** The tasks furthest under the field median, worst first: their score, the median and their open issues. */
   tasks: { task: string; mean: number; median: number; issues: number }[];
   agent: number;
+  grader: number;
   system: number;
 }
 
@@ -39,13 +40,14 @@ export function worthRows(m: Model, fresh: ReadonlySet<string>, issues: readonly
         : [];
     });
     /** How many of this run group's trials failed by *who*. */
-    const count = (who: "agent" | "system") => m.d.outcomes
+    const count = (who: "agent" | "grader" | "system") => m.d.outcomes
       .filter((row) => row.config === id && failedBy(row) === who)
       .reduce((sum, row) => sum + row.trials, 0);
     return [{
       id, fresh: held,
       tasks: under.sort((a, b) => a.mean - a.median - (b.mean - b.median)).slice(0, SHOWN_TASKS),
       agent: count("agent"),
+      grader: count("grader"),
       system: count("system"),
     }];
   }).sort((a, b) => b.fresh - a.fresh);
@@ -60,7 +62,7 @@ function apart(mean: number, median: number): [string, string] {
 
 /** One run group's line: its new trials, its worst tasks and its failures. */
 function WorthLine({ m, row }: { m: Model; row: WorthRow }) {
-  const failures = [row.agent ? `${row.agent} agent` : "", row.system ? `${row.system} system` : ""].filter(Boolean).join(", ");
+  const failures = [row.agent ? `${row.agent} agent` : "", row.grader ? `${row.grader} grading` : "", row.system ? `${row.system} system` : ""].filter(Boolean).join(", ");
   return <li>
     <span className="font-medium">{m.label[row.id]}</span>
     <span className="text-muted"> · {row.fresh} new{failures ? ` · failed: ${failures}` : ""}</span>

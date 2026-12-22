@@ -24,7 +24,9 @@ export const INFO: Record<string, [label: string | null, what: string | null, wh
   reward: ["Mean reward","The grader's 0 to 1 score, averaged over attempts on a task and then over tasks.", "The headline: how much of each task the run group gets right."],
   agent_quality_metrics: ["Agent precision, recall and F1", "The verifier's selected native reward dimension, averaged over recorded attempts on each task and then over measured tasks. Recall may be weighted by the verifier. Missing dimensions are not inferred.", "Compare agents on the verifier's answer-quality measures, not agreement between judges. Hover a bar for recorded task and trial counts."],
   invented_claims: ["Model-judged hallucination (invented-claim) rate", "Of the scored attempts an SE Analyze report you can read assessed, the share its analyst model judged to assert something the recorded run contradicts or does not support. Each attempt counts once, by its newest assessment; attempts with none, or a null one, are left out.", "An analyst model's judgment on analyzed attempts only, not a rate over all agent trials. Hover a bar for its counts."],
-  agent_failure: ["Agent failure rate", "Each task's share of counted trials that failed for a reason attributed to the agent, not the platform, averaged over tasks. The tooltip also gives the attempt-level rate, over every counted attempt.", "A run group that crashes or times out wastes the whole trial, whatever it would have scored."],
+  // Review finding (this text names exclusions the stored rate does not make) does not hold: the rate counts only failures stored as
+  // `agent`, and `class_of_failure` (`board_inputs.py`) stores each of the named ones as `grader` or `system`.
+  agent_failure: ["Agent failure rate", "Each task's share of counted trials the agent itself failed, averaged over tasks. Left out: failures while grading, failures the platform caused, and any where the agent never started or recorded 0 output tokens. The tooltip also gives the attempt-level rate, over every counted attempt.", "A run group that crashes or times out wastes the whole trial, whatever it would have scored."],
   tool_errors: [null, null, "Errors cost turns and tokens; a high count usually means the agent misuses its tools."],
   tool_error_rate: [null, null, "Errors relative to calls, so long and short runs compare fairly."],
   truncated_turns: [null, null, "Turns cut by an output or context limit lose work and often derail the run."],
@@ -70,7 +72,7 @@ export const INFO: Record<string, [label: string | null, what: string | null, wh
   cost_frontier: ["Reward against cost", "Each run group's mean reward against its mean cost per trial, on a log scale. The dashed step joins the complete run groups no cheaper complete run group outscores; a hollow point covered fewer tasks and is not ranked.", "Names the run groups worth considering at each budget; a point under the step is beaten on both."],
   time_frontier: ["Reward against waiting time", "Each run group's mean reward against its median task wall time, on a log scale. The dashed step joins the complete run groups no faster complete run group outscores; a hollow point covered fewer tasks and is not ranked.", "Names the run groups worth considering when waiting is the constraint."],
   time_split: ["Where the time goes, mean per trial", "Mean time per trial in environment setup, agent setup, the agent working and grading, drawn as shares of the first three; grading runs after the agent finishes, outside wall time, and is shown as its own span.", "Separates the agent's own working time from the platform's overhead."],
-  trial_outcomes: ["Trial outcomes", "Counted attempts, including those a retry replaced, by how they ended: scored, scored with no answer, failed by the agent or by the system, unscored, or void.", "A failed or void trial is wasted whatever it would have scored; who failed says whether to fix the agent or the platform."],
+  trial_outcomes: ["Trial outcomes", "Counted attempts, including those a retry replaced, by how they ended: scored, scored with no answer, failed by the agent, while grading or by the system, unscored, or void.", "A failed or void trial is wasted whatever it would have scored; who failed says whether to fix the agent, the grading or the platform."],
   tool_mix: ["Tool mix", "Each run group's tool calls split into reading, searching, editing, running and the rest, averaged per trial.", "Shows how a run group works: how much it reads before editing, and whether it runs code to check itself."],
   tools_called: ["Tools called", "Each tool and MCP server by mean calls per trial whose trace was read; calls inside a code-mode script count as the script's own calls (Codex counts call sites, so a call in a loop counts once).", "Names the tools behind the mix, so a run group's reads, searches and MCP calls can be told apart."],
   sector_marks: ["Strong and weak sectors", "Sectors where a run group's reward differs from its own other tasks, past a Benjamini-Hochberg correction over the sectors it was tested on.", "Says what a run group is good and bad at, beyond its overall score."],
@@ -134,9 +136,9 @@ function effortName(effort: string | null, shown?: string | null): string {
 }
 
 /** Who an outcome row's failure falls to, or null when the row did not fail. */
-export function failedBy(row: Board["outcomes"][number]): "agent" | "system" | null {
+export function failedBy(row: Board["outcomes"][number]): "agent" | "grader" | "system" | null {
   if (row.outcome_class !== "failed") return null;
-  return row.fclass === "system" ? "system" : "agent";
+  return row.fclass === "system" || row.fclass === "grader" ? row.fclass : "agent";
 }
 
 /** Every lookup the charts make, as indexes over the stored document's rows. */

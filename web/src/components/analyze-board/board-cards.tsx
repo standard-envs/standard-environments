@@ -87,8 +87,8 @@ const BEHAV = (v: View) => registry(v, "Behaviour");
 const dropped = (v: View, k: string) => v.m.flat(k);
 /** An agent-failure row with the attempt-level rate beside its task-averaged one: failed attempts over every counted attempt, retried ones included. */
 function withAttemptRate(v: View, row: ReturnType<typeof metricRows>[number]): ReturnType<typeof metricRows>[number] {
-  // Counted as the stored measure counts them (analyze_queries.py): void and system failures are out.
-  const mine = v.m.d.outcomes.filter((o) => o.config === row.config && ["scored", "failed"].includes(o.outcome_class) && failedBy(o) !== "system");
+  // Counted as the stored measure counts them (analyze_queries.py): void, grading and system failures are out.
+  const mine = v.m.d.outcomes.filter((o) => o.config === row.config && (o.outcome_class === "scored" || failedBy(o) === "agent"));
   const all = mine.reduce((s, o) => s + o.trials, 0);
   const failed = mine.filter((o) => failedBy(o) === "agent").reduce((s, o) => s + o.trials, 0);
   return all ? { ...row, extra: [...(row.extra ?? []), ["Attempt-level rate", `${fmt("percent", failed / all)} (${failed} of ${all} attempts)`]] } : row;

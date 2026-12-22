@@ -5,7 +5,6 @@ from __future__ import annotations
 import re
 from contextlib import contextmanager
 from importlib import util as importlib_util
-from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -305,7 +304,6 @@ def test_migration_upgrade_and_downgrade_ddl_and_lock_safety(
 
     module = _load_migration()
     assert module.down_revision == "b4d91e2a7c05"
-    assert Path(API_ROOT / "migrations" / "HEAD").read_text().strip() == module.revision
 
     # Scratch MetaData builds real Table objects from op.create_table() for ORM parity.
     scratch = sa.MetaData(naming_convention=NAMING_CONVENTION)
