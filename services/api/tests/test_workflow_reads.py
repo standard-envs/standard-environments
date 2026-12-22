@@ -1071,3 +1071,68 @@ async def test_read_workflow_session_resolves_parent_session_id() -> None:
         cast(Any, db), OWNER, WORKFLOW, child.session_id
     )
     assert after is not None and after.parent_session_id == lead.session_id
+
+
+async def test_stream_wakes_on_trace_run_for_late_arriving_parent(
+    tmp_path: Path,
+) -> None:
+    """A late-arriving parent emitting `trace_run:<run_id>` updates child `state`."""
+    db = _FakeWorkflowDb()
+    store = _SpyStore(tmp_path)
+    run = _make_run(UUID(int=610))
+    child = _make_session(
+        UUID(int=611),
+        run.run_id,
+        cli="claude-code",
+        cli_session_id="sub-late",
+        parent_cli_session_id="lead-late",
+    )
+    db.runs[run.run_id] = run
+    db.sessions[child.session_id] = child
+    shutdown = asyncio.Event()
+
+    resp = await workflows.stream_workflow_session(
+        WORKFLOW,
+        child.session_id,
+        _stream_request(db, shutdown=shutdown),
+        OWNER,
+        cast(Any, db),
+        _services(OWNER),
+        store,
+    )
+    it = aiter(resp.body_iterator)
+    try:
+        initial = await _next_frames(it, 1)
+        assert initial[0][1] == "state"
+        assert initial[0][2]["parent_session_id"] is None
+        assert initial[0][2]["parent_cli_session_id"] == "lead-late"
+
+        # Park the idle child stream, then insert parent and emit `trace_run:<run_id>`.
+        waiting = asyncio.create_task(_next_frames(it, 1))
+        await asyncio.sleep(0)
+        lead = _make_session(
+            UUID(int=612),
+            run.run_id,
+            cli="claude-code",
+            cli_session_id="lead-late",
+        )
+        db.sessions[lead.session_id] = lead
+        worker_wakes.receive(None, 0, "ge_live_changes", f"trace_run:{run.run_id}")
+
+        updated = await asyncio.wait_for(waiting, timeout=1.0)
+        assert updated[0][1] == "state"
+        assert updated[0][2]["parent_session_id"] == str(lead.session_id)
+
+        # Unrelated sibling `trace_run` notices emit no duplicate `state` frame.
+        next_task = asyncio.create_task(_next_frames(it, 2))
+        await asyncio.sleep(0)
+        worker_wakes.receive(None, 0, "ge_live_changes", f"trace_run:{run.run_id}")
+        await asyncio.sleep(0)
+        await _write_batch(store, db, run, child, 1, 1)
+        next_two = await asyncio.wait_for(next_task, timeout=1.0)
+        assert [frame[1] for frame in next_two] == ["step", "state"]
+        assert next_two[0][2]["step_id"] == 1
+        assert next_two[1][2]["parent_session_id"] == str(lead.session_id)
+    finally:
+        shutdown.set()
+        await _drain_closed(it)

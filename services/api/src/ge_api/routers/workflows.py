@@ -326,6 +326,7 @@ async def stream_workflow_session(
         reader = LiveRelayReader(store, prefix=resolved.live_prefix())
         subjects = (
             f"trace_session:{session_id}",
+            f"trace_run:{resolved.run_id}",
             f"trace_folder:{workflow_id}",
         )
         with open_trial_stream_wakes(request, subjects) as wakes:

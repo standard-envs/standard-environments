@@ -165,8 +165,9 @@ and trace-to-skill without slowing the single-process API.
      Pages group by workflow, then its lanes, then each lane's runs newest first.
    - The stream reads the stored batches through `LiveRelayReader` under the run's `live/`
      prefix (`workflow_run_prefix(...) + "live/"`) and wakes on database `LIVE_CHANNEL`
-     notifications (`trace_session:<session_id>` inside the server; `trace_run:<run_id>`
-     in `LIVE_KINDS` for open run pages and open rows in the runs list;
+     notifications (`trace_session:<session_id>`, `trace_run:<run_id>` for late-arriving
+     parents, and `trace_folder:<workflow_id>` for share revocation inside the server;
+     `trace_run:<run_id>` in `LIVE_KINDS` for open run pages and open rows in the runs list;
      `trace_folder:<workflow_id>` for run start/end on the runs list). Because step ids
      never restart within a workflow session, the stream ignores `LiveRelayReader`'s
      `restarted` flag (including after an empty batch 1).

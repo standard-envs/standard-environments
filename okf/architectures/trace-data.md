@@ -389,7 +389,8 @@ and leaving it null when the parent has not arrived), and omits `se_key_prefix`.
 
 `GET /workflows/{workflow_id}/sessions/{session_id}/stream` returns 503 when the shared database
 listener is disconnected, closes the request's database session before streaming, and subscribes
-via `open_trial_stream_wakes` to `trace_session:<session_id>` and `trace_folder:<workflow_id>`
+via `open_trial_stream_wakes` to `trace_session:<session_id>`, `trace_run:<run_id>` (so
+late-arriving parent sessions resolve `parent_session_id`), and `trace_folder:<workflow_id>`
 (plus `user:<user_id>` auth hints on OIDC) before its first read. It reads stored batches through
 `LiveRelayReader` under `workflow_run_prefix(...) + "live/"` without closing the shared
 `WorkflowTraceStore`, loops across pages until caught up (stopping on `stalled_at` so an
