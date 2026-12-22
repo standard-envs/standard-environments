@@ -1,6 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+
+import { DropdownRow, useDropdownList } from "@/components/agent-dropdown";
 
 import type { AgentCatalogModel, AgentRosterEntry, ModelEndpoint } from "@/contracts";
 import {
@@ -174,6 +176,8 @@ export interface OpenRouterModelComboboxProps {
   readonly searchOnDemand?: boolean;
   /** The picked key does not list `value`, which the card keeps for Run to name (PR 2688 r3). */
   readonly notOffered?: boolean;
+  /** A drop-down's own rows, shown above the models in the same scrolling list. */
+  readonly lead?: ReactNode;
 }
 
 function SelectedModelName({ value, currentName }: {
@@ -209,6 +213,7 @@ export function OpenRouterModelCombobox({
   debounceMs = 250,
   searchOnDemand = false,
   notOffered = false,
+  lead,
 }: OpenRouterModelComboboxProps) {
   const listboxId = `${id}-listbox`;
   const fetcher = useMemo<SearchOpenRouterModels | undefined>(
@@ -223,7 +228,12 @@ export function OpenRouterModelCombobox({
 
   // A fully local, always-browsable filter: never mirrors `value`, so it
   // never starts pre-filtered to just the selected row (ticket 169 §5).
-  const [query, setQuery] = useState("");
+  const [ownQuery, setQuery] = useState("");
+  // Inside a drop-down the search box and the selection are the drop-down's.
+  const host = useDropdownList();
+  const hosted = host !== null;
+  const hostQuery = host?.query;
+  const query = hostQuery ?? ownQuery;
   const [freeOnly, setFreeOnly] = useState(false);
   // The active row is keyed by source: a new source is a new list and starts
   // over, with no effect writing state back (Codex P2, PR 413 r7).
@@ -255,10 +265,12 @@ export function OpenRouterModelCombobox({
   const [loadMoreError, setLoadMoreError] = useState(false);
   // Review finding declined (STA-866): `searchAsked` is not reset per agent, as the typed `query`
   // is not; a failed search does reset it, so Show more asks again.
-  const [searchAsked, setSearchAsked] = useState(!searchOnDemand);
+  const [searchAsked, setSearchAsked] = useState(!searchOnDemand || Boolean(hostQuery));
   // Searching starts true whenever a live transport exists, false on demand: render-time
   // state, not a setState in the effect, says so from the very first run.
-  const [isSearching, setIsSearching] = useState(() => Boolean(fetcher) && !searchOnDemand);
+  const [isSearching, setIsSearching] = useState(
+    () => Boolean(fetcher) && (!searchOnDemand || Boolean(hostQuery)),
+  );
   const [focusNonce, setFocusNonce] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const requestId = useRef(0);
@@ -273,6 +285,17 @@ export function OpenRouterModelCombobox({
     setLastLiveKey(currentLiveKey);
     if (isLoadingMore) setIsLoadingMore(false);
     if (loadMoreError) setLoadMoreError(false);
+  }
+
+  // The host's typing asks for the search as typing in the picker's own box does.
+  const [heardQuery, setHeardQuery] = useState(hostQuery);
+  if (heardQuery !== hostQuery) {
+    setHeardQuery(hostQuery);
+    setActive(0);
+    if (hostQuery) {
+      setSearchAsked(true);
+      if (fetcher) setIsSearching(true);
+    }
   }
 
   useEffect(() => {
@@ -490,9 +513,10 @@ export function OpenRouterModelCombobox({
     ...idOnlyOption(value, liveRoute),
     provider: OWNER_KEYS_PROVIDER,
   });
+  // Without a live search a drop-down holds no rebuilt pin: its kept row shows the pick.
   const pinnedOpenRouter =
     pinnedFromMerged ??
-    (!namedKey && !pinnedFromSelfHosted && value
+    (!namedKey && !pinnedFromSelfHosted && value && (!hosted || fetcher)
       ? liveDirectBlocked
         ? {
             ...livePin(),
@@ -604,6 +628,12 @@ export function OpenRouterModelCombobox({
       : []
     : sectionize(rows);
   const selectedOption = pinnedFromSelfHosted ?? pinnedFromMerged;
+  /** True for the row holding the card's own pick. */
+  const holdsPick = (option: OpenRouterModelOption) =>
+    option.providerModelId === value &&
+    (credentialId ? option.credentialId === credentialId : option.credentialId === undefined);
+  // A drop-down shows no selection box, so a saved pick its list lacks stays as a row that cannot be retaken.
+  const keptPick = hosted && value !== "" && !rows.some(holdsPick);
   // Rows kept only to show the current pick never count as matches
   // (Codex, PR 412: "OpenRouter · 3 of 2").
   const pinnedOnly = new Set<OpenRouterModelOption>(
@@ -622,14 +652,16 @@ export function OpenRouterModelCombobox({
     if (focusNonce > 0) inputRef.current?.focus();
   }, [focusNonce]);
 
-  const select = useCallback(
-    (option: OpenRouterModelOption) => {
-      onSelect(option);
-      setQuery("");
-      setFocusNonce((nonce) => nonce + 1);
-    },
-    [onSelect],
-  );
+  /** Takes a row: a drop-down closes, and the picker's own box is emptied and refocused. */
+  function select(option: OpenRouterModelOption) {
+    onSelect(option);
+    if (host) {
+      host.close();
+      return;
+    }
+    setQuery("");
+    setFocusNonce((nonce) => nonce + 1);
+  }
 
   function selectableAt(index: number): boolean {
     const option = rows[index];
@@ -708,6 +740,7 @@ export function OpenRouterModelCombobox({
 
   return (
     <div className="grid min-w-0 gap-1">
+      {hosted ? null : (
       <div
         role="status"
         aria-label={`${label} selection`}
@@ -729,10 +762,14 @@ export function OpenRouterModelCombobox({
           />
         ) : null}
       </div>
+      )}
+      {hosted ? null : (
       <label htmlFor={id} className="sr-only">
         {label}
       </label>
+      )}
       <div className="flex items-center gap-2">
+        {hosted ? null : (
         <input
           ref={inputRef}
           id={id}
@@ -770,6 +807,7 @@ export function OpenRouterModelCombobox({
             }
           }}
         />
+        )}
         <label className="flex items-center gap-1 font-mono text-[10px] text-faint">
           <input
             type="checkbox"
@@ -795,11 +833,16 @@ export function OpenRouterModelCombobox({
           : ""}
       </p>
       <div
-        id={listboxId}
+        // A drop-down has no box pointing at these ids, and each role's list would repeat them.
+        id={hosted ? undefined : listboxId}
         role="listbox"
         aria-label={`${label} results`}
-        className="grid max-h-56 min-w-0 gap-0.5 overflow-y-auto"
+        className={cn("grid min-w-0 gap-0.5 overflow-y-auto", hosted ? "max-h-[50vh]" : "max-h-56")}
       >
+        {lead}
+        {keptPick ? (
+          <DropdownRow label={value} detail={notOffered ? "not offered" : undefined} selected disabled />
+        ) : null}
         {liveUnavailable ? (
           <p role="status" className="px-1 py-1 font-mono text-[10.5px] text-warn">
             {effectiveReasonLabel ?? "Catalog unavailable."}
@@ -835,17 +878,14 @@ export function OpenRouterModelCombobox({
                         ? "openrouter"
                         : agent.credentialProvider,
                     ) ?? reason);
-                const isCurrent =
-                  option.providerModelId === value &&
-                  (credentialId
-                    ? option.credentialId === credentialId
-                    : option.credentialId === undefined);
+                const isCurrent = holdsPick(option);
                 return (
                   <button
                     key={`${isSelfHosted ? "self-hosted" : "model"}-${modelOptionKey(option)}`}
                     type="button"
-                    id={`${id}-option-${index}`}
+                    id={hosted ? undefined : `${id}-option-${index}`}
                     role="option"
+                    tabIndex={hosted ? -1 : undefined}
                     aria-label={optionAccessibleName({ ...option, available: enabled, availabilityReason: reasonLabel }, agent, endpoints)}
                     aria-selected={isCurrent}
                     disabled={!enabled}
@@ -857,7 +897,7 @@ export function OpenRouterModelCombobox({
                     className={cn(
                       "flex min-w-0 items-start gap-2 rounded-sm border px-1.5 py-1 text-left font-mono text-[11px] text-muted disabled:opacity-50",
                       isCurrent ? "border-accent bg-accent-dim text-accent" : "border-transparent",
-                      index === activeIndex && !isCurrent && "border-border bg-elev",
+                      !hosted && index === activeIndex && !isCurrent && "border-border bg-elev",
                     )}
                   >
                     <span className="grid min-w-0 flex-1 gap-0.5">
@@ -867,6 +907,7 @@ export function OpenRouterModelCombobox({
                         {[optionSummary(option, agent), option.routes.map((route) => routeLabel(route, agent, option, endpoints)).join(" + ")].filter(Boolean).join(" · ")}
                       </span>
                       {reasonLabel ? <span className="text-[10px] text-warn">{reasonLabel}</span> : null}
+                      {hosted && isCurrent && notOffered ? <span className="text-[10px] text-warn">not offered</span> : null}
                     </span>
                     {isCurrent ? <span aria-hidden="true" className="shrink-0 font-semibold">✓ Selected</span> : null}
                   </button>

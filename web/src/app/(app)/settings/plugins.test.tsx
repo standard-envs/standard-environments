@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-import type { AgentCatalogModel, AgentRosterEntry, Credential } from "@/contracts";
+import type { AgentCatalogModel, AgentModelCatalog, AgentRosterEntry, Credential } from "@/contracts";
 import * as api from "@/data/client";
 import * as namesApi from "@/data/person-names-client";
 import { answerNames } from "@/data/person-names.test-support";
@@ -375,15 +375,13 @@ it.each([
   );
   const first = renderPlugins();
 
-  const harness = await screen.findByRole("combobox", { name: "Harness" });
-  expect(await within(harness).findByRole("option", { name: "antigravity-cli" })).toBeInTheDocument();
-  const modelSelect = screen.getByRole("combobox", { name: "antigravity-cli model" });
-  expect(within(modelSelect).getByRole("option", { name: /Gemini 3.8 Flash/ })).toBeInTheDocument();
-  expect(modelSelect).toHaveValue(AGY_MODEL.providerModelId);
-  const route = screen.getByRole("combobox", { name: "antigravity-cli route" });
-  expect(within(route).getByRole("option", { name: /AGY work sign-in/ })).toBeInTheDocument();
-  expect(route).toHaveValue(CREDENTIAL_ID);
-  await user.selectOptions(route, AGY_SECOND_CREDENTIAL_ID);
+  const { button, choices } = await openPicker(user);
+  expect(await choices.findByRole("option", { name: "antigravity-cli" })).toBeInTheDocument();
+  expect(await choices.findByRole("option", { name: /Gemini 3.8 Flash/ })).toHaveAttribute("aria-selected", "true");
+  expect(button).toHaveAccessibleName(naming("· AGY sign-in ·"));
+  await user.click(choices.getByRole("option", { name: /AGY work sign-in/ }));
+  await waitFor(() => expect(button).toHaveAccessibleName(naming("· AGY work sign-in ·")));
+  await user.keyboard("{Escape}");
   const effort = screen.getByRole("combobox", { name: "antigravity-cli reasoning effort" });
   expect(effort).toHaveValue("medium");
   await user.selectOptions(effort, "low");
@@ -402,10 +400,311 @@ it.each([
 
   first.unmount();
   renderPlugins();
-  expect(await screen.findByRole("combobox", { name: "antigravity-cli model" })).toHaveValue(AGY_MODEL.providerModelId);
-  expect(screen.getByRole("combobox", { name: "antigravity-cli route" })).toHaveValue(AGY_SECOND_CREDENTIAL_ID);
+  expect(await screen.findByRole("button", { name: "Agent: antigravity-cli · AGY work sign-in · Gemini 3.8 Flash" })).toBeInTheDocument();
   expect(screen.getByRole("combobox", { name: "antigravity-cli reasoning effort" })).toHaveValue("low");
   expect(readSettings).toHaveBeenCalled();
+});
+
+const AGY_PRO: AgentCatalogModel = {
+  ...AGY_MODEL,
+  providerModelId: "gemini-3.8-pro",
+  harborModelName: "antigravity/gemini-3.8-pro",
+  displayName: "Gemini 3.8 Pro",
+};
+
+/** A sign-in's own fresh list of these models. */
+const listedModels = (models: AgentCatalogModel[]): AgentModelCatalog => ({
+  state: "credential_derived", choices: models.map((model) => model.providerModelId), freshness: "fresh", models,
+});
+
+/** antigravity-cli with a list on each of its two sign-ins. */
+const agyListing = (first: AgentModelCatalog, second: AgentModelCatalog = first): AgentRosterEntry => ({
+  ...AGY_ROSTER,
+  modelCatalog: first,
+  credentialChoices: [
+    { ...AGY_ROSTER.credentialChoices![0]!, modelCatalog: first },
+    { ...AGY_ROSTER.credentialChoices![1]!, modelCatalog: second },
+  ],
+});
+
+/** Opens the drop-down found within `scope`; returns its button and the choices in it. */
+async function openPicker(
+  user: ReturnType<typeof userEvent.setup>,
+  scope: Pick<typeof screen, "findByRole" | "getByRole"> = screen,
+) {
+  const button = await scope.findByRole("button", { name: /^Agent: / });
+  await waitFor(() => expect(button).toBeEnabled());
+  await user.click(button);
+  return { button, choices: within(scope.getByRole("dialog", { name: "Agent choices" })) };
+}
+
+/** Matches a picker button whose name holds `text`. */
+const naming = (text: string) => expect.stringContaining(text) as unknown as string;
+
+/** Render the settings page on a fresh client, as a reload does. */
+const renderPage = () => render(
+  <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <Plugins />
+  </QueryClientProvider>,
+);
+
+it("picks the CLI, credential and model from one drop-down, with effort beside it", async () => {
+  const user = userEvent.setup();
+  let stored: pluginsApi.PluginSettings[] = [{ ...UNSET, launch: "admins", clis: ["antigravity-cli"] }];
+  vi.spyOn(pluginsApi, "fetchPluginSettings").mockImplementation(async () => stored);
+  const save = vi.spyOn(pluginsApi, "savePluginSettings").mockImplementation(async (_name, write) => {
+    stored = [{ ...stored[0]!, ...write } as pluginsApi.PluginSettings];
+    return stored[0]!;
+  });
+  vi.spyOn(api, "fetchCredentials").mockResolvedValue([AGY_CREDENTIAL, AGY_SECOND_CREDENTIAL]);
+  stubAgentRoster({ items: [agyListing(listedModels([AGY_MODEL, AGY_PRO]))] });
+  const first = renderPage();
+
+  const button = await screen.findByRole("button", { name: "Agent: Choose a CLI, credential and model" });
+  expect(screen.queryByRole("combobox", { name: "Harness" })).not.toBeInTheDocument();
+  await user.click(button);
+  const choices = within(screen.getByRole("dialog", { name: "Agent choices" }));
+  await user.click(await choices.findByRole("option", { name: "antigravity-cli" }));
+  await user.click(await choices.findByRole("option", { name: /AGY work sign-in/ }));
+  await user.click(await choices.findByRole("option", { name: /Gemini 3\.8 Pro/ }));
+  expect(button).toHaveAttribute("aria-expanded", "false");
+  expect(screen.queryByRole("combobox", { name: /antigravity-cli (route|model)/ })).not.toBeInTheDocument();
+  await user.selectOptions(screen.getByRole("combobox", { name: "antigravity-cli reasoning effort" }), "low");
+  await user.click(screen.getByRole("button", { name: "Save" }));
+
+  expect(save).toHaveBeenCalledWith("run-analysis", {
+    launch: "admins",
+    agent: "antigravity-cli",
+    model: AGY_PRO.harborModelName,
+    credentialId: AGY_SECOND_CREDENTIAL_ID,
+    agentOptions: { reasoning_effort: "low" },
+    pickedModel: AGY_PRO.providerModelId,
+  });
+  expect(await screen.findByText("Saved.")).toBeInTheDocument();
+
+  first.unmount();
+  renderPage();
+  expect(await screen.findByRole("button", { name: "Agent: antigravity-cli · AGY work sign-in · Gemini 3.8 Pro" })).toBeInTheDocument();
+  expect(screen.getByRole("combobox", { name: "antigravity-cli reasoning effort" })).toHaveValue("low");
+});
+
+it("sends no request when the drop-down opens", async () => {
+  const user = userEvent.setup();
+  vi.spyOn(pluginsApi, "fetchPluginSettings").mockResolvedValue([{
+    ...UNSET, clis: ["antigravity-cli"], agent: "antigravity-cli", model: AGY_MODEL.harborModelName,
+    credentialId: CREDENTIAL_ID, agentOptions: { reasoning_effort: "medium" }, pickedModel: AGY_MODEL.providerModelId,
+  }]);
+  vi.spyOn(api, "fetchCredentials").mockResolvedValue([AGY_CREDENTIAL, AGY_SECOND_CREDENTIAL]);
+  const listing = vi.spyOn(api, "fetchCredentialModels");
+  const search = vi.spyOn(api, "fetchOpenRouterModelSearch");
+  const roster = stubAgentRoster({ items: [agyListing(listedModels([AGY_MODEL, AGY_PRO]))] });
+  renderPage();
+
+  const button = await screen.findByRole("button", { name: "Agent: antigravity-cli · AGY sign-in · Gemini 3.8 Flash" });
+  const before = [roster.verdicts.mock.calls.length, roster.models.mock.calls.length];
+  const fetches = vi.spyOn(globalThis, "fetch");
+  await user.click(button);
+
+  const choices = within(screen.getByRole("dialog", { name: "Agent choices" }));
+  expect(choices.getByRole("option", { name: /Gemini 3\.8 Flash/ })).toHaveAttribute("aria-selected", "true");
+  expect([roster.verdicts.mock.calls.length, roster.models.mock.calls.length]).toEqual(before);
+  expect(listing).not.toHaveBeenCalled();
+  expect(search).not.toHaveBeenCalled();
+  expect(fetches).not.toHaveBeenCalled();
+});
+
+it("says what is missing when the drop-down closes on a sign-in with no model picked", async () => {
+  const user = userEvent.setup();
+  vi.spyOn(pluginsApi, "fetchPluginSettings").mockResolvedValue([{
+    ...UNSET, clis: ["antigravity-cli"], agent: "antigravity-cli", model: AGY_MODEL.harborModelName,
+    credentialId: CREDENTIAL_ID, agentOptions: { reasoning_effort: "medium" }, pickedModel: AGY_MODEL.providerModelId,
+  }]);
+  const save = vi.spyOn(pluginsApi, "savePluginSettings");
+  vi.spyOn(api, "fetchCredentials").mockResolvedValue([AGY_CREDENTIAL, AGY_SECOND_CREDENTIAL]);
+  stubAgentRoster({ items: [agyListing(listedModels([AGY_MODEL]), {
+    state: "credential_derived", choices: [], models: [], freshness: "unavailable", reason: "provider_timeout",
+  })] });
+  renderPage();
+
+  const button = await screen.findByRole("button", { name: "Agent: antigravity-cli · AGY sign-in · Gemini 3.8 Flash" });
+  await user.click(button);
+  const choices = within(screen.getByRole("dialog", { name: "Agent choices" }));
+  await user.click(choices.getByRole("option", { name: /AGY work sign-in/ }));
+  await waitFor(() => expect(button).toHaveAccessibleName("Agent: antigravity-cli · AGY work sign-in · choose a model"));
+  await user.keyboard("{Escape}");
+
+  expect(button).toHaveAttribute("aria-expanded", "false");
+  expect(button).toHaveFocus();
+  expect(button).toHaveAccessibleName("Agent: antigravity-cli · AGY work sign-in · choose a model");
+  expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+  expect(save).not.toHaveBeenCalled();
+  await user.click(button);
+  expect(screen.getByRole("option", { name: /AGY work sign-in/ })).toHaveAttribute("aria-selected", "true");
+});
+
+it("says why a CLI pick was refused above the open list, which covers what follows it", async () => {
+  const user = userEvent.setup();
+  vi.spyOn(pluginsApi, "fetchPluginSettings").mockResolvedValue([{ ...UNSET, clis: ["antigravity-cli"] }]);
+  vi.spyOn(api, "fetchCredentials").mockResolvedValue([AGY_CREDENTIAL]);
+  stubAgentRoster({ items: [agyListing(listedModels([AGY_MODEL]))] }).models
+    .mockRejectedValue(new Error("the roster read failed"));
+  renderPage();
+
+  const { choices } = await openPicker(user);
+  await user.click(await choices.findByRole("option", { name: "antigravity-cli" }));
+
+  const refusal = await screen.findByRole("alert");
+  expect(refusal).toHaveTextContent("antigravity-cli: the roster read failed");
+  const list = screen.getByRole("dialog", { name: "Agent choices" });
+  expect(refusal.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
+it("tabs from the search box past the rows, which the arrows walk", async () => {
+  const user = userEvent.setup();
+  renderSavedAgyPick(AGY_MODEL, CREDENTIAL_ID);
+  const { button, choices } = await openPicker(user);
+  expect(choices.getByRole("searchbox")).toHaveFocus();
+
+  await user.tab();
+  expect(choices.getByRole("checkbox", { name: "Free only" })).toHaveFocus();
+  await user.tab();
+
+  expect(screen.getByRole("combobox", { name: "antigravity-cli reasoning effort" })).toHaveFocus();
+  expect(button).toHaveAttribute("aria-expanded", "false");
+});
+
+it("keeps a saved effort the model no longer offers, beside the drop-down", async () => {
+  vi.spyOn(pluginsApi, "fetchPluginSettings").mockResolvedValue([{
+    ...UNSET, clis: ["antigravity-cli"], agent: "antigravity-cli", model: AGY_MODEL.harborModelName,
+    credentialId: CREDENTIAL_ID, agentOptions: { reasoning_effort: "ultra" }, pickedModel: AGY_MODEL.providerModelId,
+  }]);
+  vi.spyOn(api, "fetchCredentials").mockResolvedValue([AGY_CREDENTIAL, AGY_SECOND_CREDENTIAL]);
+  stubAgentRoster({ items: [agyListing(listedModels([AGY_MODEL]))] });
+  renderPage();
+
+  const effort = await screen.findByRole("combobox", { name: "antigravity-cli reasoning effort" });
+  expect(effort).toHaveValue("ultra");
+  expect(within(effort).getByRole("option", { name: "ultra (no longer offered)" })).toBeDisabled();
+});
+
+/** A run-analysis page whose saved pick is `model` on `credentialId`, both sign-ins listing Flash and Pro. */
+function renderSavedAgyPick(model: AgentCatalogModel, credentialId: string, userListed = false) {
+  const saved: pluginsApi.PluginSettings = {
+    ...UNSET, clis: ["antigravity-cli"], agent: "antigravity-cli", model: model.harborModelName,
+    credentialId, agentOptions: { reasoning_effort: "medium" }, pickedModel: model.providerModelId,
+  };
+  vi.spyOn(pluginsApi, "fetchPluginSettings").mockResolvedValue([saved]);
+  const save = vi.spyOn(pluginsApi, "savePluginSettings").mockResolvedValue(saved);
+  vi.spyOn(api, "fetchCredentials").mockResolvedValue([AGY_CREDENTIAL, AGY_SECOND_CREDENTIAL]);
+  stubAgentRoster({ items: [agyListing({ ...listedModels([AGY_MODEL, AGY_PRO]), userListed })] });
+  renderPage();
+  return save;
+}
+
+it("opens, searches and picks from the drop-down by keyboard, with no request", async () => {
+  const user = userEvent.setup();
+  renderSavedAgyPick(AGY_MODEL, CREDENTIAL_ID);
+  const button = await screen.findByRole("button", { name: "Agent: antigravity-cli · AGY sign-in · Gemini 3.8 Flash" });
+  // Safari's Tab skips a button that states no tab index, and the selects this replaced were reachable.
+  expect(button).toHaveAttribute("tabindex", "0");
+  const fetches = vi.spyOn(globalThis, "fetch");
+
+  button.focus();
+  await user.keyboard("{Enter}");
+  const search = screen.getByRole("searchbox", { name: "Search CLI, credential or model" });
+  expect(search).toHaveFocus();
+  await user.keyboard("{ArrowDown}");
+  expect(screen.getByRole("option", { name: "antigravity-cli" })).toHaveFocus();
+  await user.keyboard("{ArrowDown}");
+  expect(screen.getByRole("option", { name: /^AGY sign-in/ })).toHaveFocus();
+  // A letter typed on a row lands in the search box, which narrows every group.
+  await user.keyboard("pro");
+  expect(search).toHaveValue("pro");
+  const choices = within(screen.getByRole("dialog", { name: "Agent choices" }));
+  // The current model stays listed above the match, and Enter passes it over.
+  expect(choices.getAllByRole("option").map((option) => option.textContent)).toEqual([
+    expect.stringContaining("Gemini 3.8 Flash"), expect.stringContaining("Gemini 3.8 Pro"),
+  ]);
+  await user.keyboard("{Enter}");
+
+  expect(button).toHaveAccessibleName("Agent: antigravity-cli · AGY sign-in · Gemini 3.8 Pro");
+  expect(button).toHaveAttribute("aria-expanded", "false");
+  expect(button).toHaveFocus();
+  await user.keyboard("{ArrowDown}");
+  expect(screen.getByRole("searchbox", { name: "Search CLI, credential or model" })).toHaveValue("");
+  await user.keyboard("{Escape}");
+  expect(button).toHaveAttribute("aria-expanded", "false");
+  expect(button).toHaveFocus();
+  expect(fetches).not.toHaveBeenCalled();
+});
+
+it.each([
+  [true, " — not offered"],
+  [false, ""],
+])("keeps a saved model the list lacks, and changes nothing, account list=%s", async (userListed, flag) => {
+  const user = userEvent.setup();
+  const gone = { ...AGY_MODEL, providerModelId: "gemini-2.5-gone", harborModelName: "antigravity/gemini-2.5-gone" };
+  const save = renderSavedAgyPick(gone, CREDENTIAL_ID, userListed);
+  const name = `Agent: antigravity-cli · AGY sign-in · gemini-2.5-gone${flag}`;
+  const button = await screen.findByRole("button", { name });
+
+  await user.click(button);
+  const kept = within(screen.getByRole("dialog", { name: "Agent choices" })).getByRole("option", { name: /gemini-2\.5-gone/ });
+  expect(kept.textContent?.includes("not offered")).toBe(userListed);
+  expect(kept).toHaveAttribute("aria-selected", "true");
+  expect(kept).toBeDisabled();
+  await user.keyboard("{Escape}");
+
+  expect(button).toHaveAccessibleName(name);
+  expect(save).not.toHaveBeenCalled();
+});
+
+it("changes nothing when the CLI, sign-in or model already picked is picked again", async () => {
+  const user = userEvent.setup();
+  const save = renderSavedAgyPick(AGY_PRO, AGY_SECOND_CREDENTIAL_ID);
+  const name = "Agent: antigravity-cli · AGY work sign-in · Gemini 3.8 Pro";
+  const button = await screen.findByRole("button", { name });
+  await user.click(button);
+  const choices = within(screen.getByRole("dialog", { name: "Agent choices" }));
+
+  for (const row of [/^antigravity-cli/, /AGY work sign-in/, /Gemini 3\.8 Pro/]) {
+    await user.click(choices.getByRole("option", { name: row }));
+    await act(async () => {});
+    expect(button).toHaveAccessibleName(name);
+  }
+  await user.click(screen.getByRole("button", { name: "Save" }));
+
+  expect(save).toHaveBeenCalledWith("run-analysis", expect.objectContaining({
+    model: AGY_PRO.harborModelName, credentialId: AGY_SECOND_CREDENTIAL_ID, pickedModel: AGY_PRO.providerModelId,
+  }));
+});
+
+/** Where picking the current row again would rebuild a different pick: the drop-down, like a
+ *  select, does nothing. */
+it.each([
+  ["the route, before the vault answers", CREDENTIAL_ID, () => new Promise<Credential[]>(() => {}), "Credential / route"],
+  ["the model, on a pick saved with no sign-in", null, async () => [AGY_CREDENTIAL, AGY_SECOND_CREDENTIAL], "Antigravity"],
+])("keeps the pick when the current row is clicked: %s", async (_case, credentialId, vault, group) => {
+  const user = userEvent.setup();
+  vi.spyOn(pluginsApi, "fetchPluginSettings").mockResolvedValue([{
+    ...UNSET, clis: ["antigravity-cli"], agent: "antigravity-cli", model: AGY_PRO.harborModelName,
+    credentialId, agentOptions: { reasoning_effort: "medium" }, pickedModel: AGY_PRO.providerModelId,
+  }]);
+  vi.spyOn(api, "fetchCredentials").mockImplementation(vault);
+  stubAgentRoster({ items: [agyListing(listedModels([AGY_MODEL, AGY_PRO]))] });
+  renderPage();
+
+  const button = await screen.findByRole("button", { name: /^Agent: antigravity-cli · .* · Gemini 3\.8 Pro$/ });
+  if (credentialId === null) await screen.findByRole("button", { name: /· choose a credential ·/ });
+  const name = button.getAttribute("aria-label")!;
+  await user.click(button);
+  const rows = within(screen.getByRole("group", { name: new RegExp(group) }));
+  await user.click(group === "Antigravity"
+    ? rows.getByRole("option", { name: /Gemini 3\.8 Pro/ })
+    : rows.getByRole("option", { selected: true }));
+  await act(async () => {});
+
+  expect(button).toHaveAccessibleName(name);
 });
 
 /** A plugin that declares roles shows one picker per role and saves each role's pick. */
@@ -444,9 +743,11 @@ it("saves a separate pick for each role a plugin declares", async () => {
   const graph = await screen.findByRole("group", { name: "How the graph role runs" });
   const executor = screen.getByRole("group", { name: "How the executor role runs" });
   expect(screen.queryByRole("group", { name: "How its runs are made" })).not.toBeInTheDocument();
-  expect(await within(executor).findByRole("combobox", { name: "antigravity-cli route" })).toHaveValue(CREDENTIAL_ID);
-  await user.selectOptions(within(executor).getByRole("combobox", { name: "antigravity-cli route" }), AGY_SECOND_CREDENTIAL_ID);
-  expect(within(graph).getByRole("combobox", { name: "antigravity-cli route" })).toHaveValue(CREDENTIAL_ID);
+  const picker = await openPicker(user, within(executor));
+  expect(picker.button).toHaveAccessibleName(naming("· AGY sign-in ·"));
+  await user.click(await picker.choices.findByRole("option", { name: /AGY work sign-in/ }));
+  await waitFor(() => expect(picker.button).toHaveAccessibleName(naming("· AGY work sign-in ·")));
+  expect(within(graph).getByRole("button", { name: /^Agent: / })).toHaveAccessibleName(naming("· AGY sign-in ·"));
   await user.click(screen.getByRole("button", { name: "Save" }));
 
   expect(save).toHaveBeenCalledWith("alert-triage", {
@@ -577,8 +878,8 @@ it.each([
   nav.go(`/settings?section=plugins&plugin=${plugin}`);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const { container } = render(<QueryClientProvider client={client}><Plugins /></QueryClientProvider>);
-  const route = await appears(() => container.querySelector("select[aria-label='langgraph route']"));
-  expect(route).toHaveValue(`byok:${key.id}`);
+  const picker = await appears(() => container.querySelector<HTMLButtonElement>(
+    'button[aria-label^="Agent: langgraph · "][aria-label*="OR-fixture"]'));
   const save = container.querySelector<HTMLButtonElement>('form button[type="submit"]')!;
   if (rank !== 200 && saved === BARE) expect(save).toBeDisabled();
   await act(async () => { response.resolve({ items, total: items.length, freshness: "fresh", liveAccountCatalog: false }); });
@@ -596,12 +897,16 @@ it.each([
   }
   expect(boundary).toBeEnabled();
   expect(boundary).toHaveAccessibleName(expect.stringContaining(`Boundary Model (${expected})`));
-  if (action === "click") fireEvent.click(boundary!);
-  expect(container.querySelectorAll('button[role="option"][aria-selected="true"]')).toHaveLength(1);
-  expect(container.querySelector('button[role="option"][aria-selected="true"]')).toHaveAccessibleName(
+  if (action === "click") {
+    fireEvent.click(picker);
+    fireEvent.click(boundary!);
+  }
+  // Model rows alone carry an `aria-label`; the harness and route rows are named by their text.
+  expect(container.querySelectorAll('button[role="option"][aria-label][aria-selected="true"]')).toHaveLength(1);
+  expect(container.querySelector('button[role="option"][aria-label][aria-selected="true"]')).toHaveAccessibleName(
     expect.stringContaining(`Boundary Model (${expected})`),
   );
-  expect(container.querySelector('[aria-label="langgraph model selection"]')).toHaveTextContent(`✓ Selected modelBoundary Model${expected}`);
+  expect(picker).toHaveAccessibleName(naming("· Boundary Model"));
   expect(screen.queryByRole("alert")).toBeNull();
   expect(save).toBeEnabled();
   fireEvent.click(save);
@@ -652,14 +957,15 @@ it("picks a graph harness on an API key the gateway can call", async () => {
   );
 
   const saved = await screen.findByRole("group", { name: "How the triage role runs" });
-  expect(await within(saved).findByRole("combobox", { name: "langgraph route" })).toHaveValue(`byok:${ANTHROPIC_KEY_ID}`);
-  expect(await within(saved).findByRole("option", { name: /Claude Haiku 5\.5/, selected: true })).toBeInTheDocument();
+  const triagePicker = await openPicker(user, within(saved));
+  expect(await triagePicker.choices.findByRole("option", { name: /Claude Haiku 5\.5/, selected: true })).toBeInTheDocument();
+  expect(triagePicker.button).toHaveAccessibleName(naming("anthropic_api_key_main"));
+  await user.keyboard("{Escape}");
   const reviewer = screen.getByRole("group", { name: "How the reviewer role runs" });
-  const reviewerHarness = within(reviewer).getByRole("combobox", { name: "Harness" });
-  await within(reviewerHarness).findByRole("option", { name: "langgraph" });
-  await user.selectOptions(reviewerHarness, "langgraph");
-  expect(await within(reviewer).findByRole("combobox", { name: "langgraph route" })).toHaveValue(`byok:${ANTHROPIC_KEY_ID}`);
-  await user.click(await within(reviewer).findByRole("option", { name: /Claude Sonnet 5\.5/ }));
+  const picker = await openPicker(user, within(reviewer));
+  await user.click(await picker.choices.findByRole("option", { name: "langgraph" }));
+  await waitFor(() => expect(picker.button).toHaveAccessibleName(naming("anthropic_api_key_main")));
+  await user.click(await picker.choices.findByRole("option", { name: /Claude Sonnet 5\.5/ }));
   await user.click(screen.getByRole("button", { name: "Save" }));
 
   expect(save).toHaveBeenCalledWith("alert-triage", {
@@ -772,7 +1078,8 @@ it("reads only the saved pick's key on open and sends no catalog search", async 
   );
 
   const saved = await screen.findByRole("group", { name: "How the triage role runs" });
-  expect(await within(saved).findByRole("option", { name: /Claude Haiku 5\.5/, selected: true })).toBeInTheDocument();
+  const { choices } = await openPicker(userEvent.setup(), within(saved));
+  expect(await choices.findByRole("option", { name: /Claude Haiku 5\.5/, selected: true })).toBeInTheDocument();
   // Past the combobox's own 250 ms debounce, which is when an on-open search would go out.
   await act(async () => { await new Promise((resolve) => setTimeout(resolve, 400)); });
 
@@ -835,6 +1142,9 @@ it("keeps opposite saved spellings on two roles sharing one whole key list", asy
     expect(option).toHaveAccessibleName(expect.stringContaining(`(${id})`));
     expect(within(group).queryByRole("alert")).toBeNull();
   }
+  // A repeated id points one role's label or control at another role's list.
+  const ids = [...document.querySelectorAll("[id]")].map((element) => element.id);
+  expect(ids).toEqual([...new Set(ids)]);
   expect(listings).not.toHaveBeenCalled();
   expect(roster.models).not.toHaveBeenCalled();
 });
@@ -884,6 +1194,7 @@ it("opens two roles on a card's whole key list with no listing read", async () =
   );
 
   const saved = await appears(() => screen.queryByRole("group", { name: "How the triage role runs" }));
+  fireEvent.click(await appears(() => within(saved).queryByRole("button", { name: /^Agent: / })));
   expect(await appears(() => within(saved).queryByRole("option", { name: /Claude Haiku 5\.5/, selected: true }))).toBeInTheDocument();
   const unavailable = screen.getByRole("group", { name: "How the reviewer role runs" });
   expect(
@@ -936,7 +1247,7 @@ it.each([false, true])("loads a saved plugin model with external=%s", async (ext
     </QueryClientProvider>,
   );
 
-  const input = await screen.findByRole("combobox", { name: "codex model" });
+  const button = await screen.findByRole("button", { name: /^Agent: codex · / });
   await act(async () => { await vi.advanceTimersByTimeAsync(250); });
   if (external) {
     expect(search).toHaveBeenCalledTimes(1);
@@ -945,7 +1256,8 @@ it.each([false, true])("loads a saved plugin model with external=%s", async (ext
   }
   expect(search).not.toHaveBeenCalled();
 
-  fireEvent.change(input, { target: { value: "acme" } });
+  fireEvent.click(button);
+  fireEvent.change(screen.getByRole("searchbox", { name: "Search CLI, credential or model" }), { target: { value: "acme" } });
   await act(async () => { await vi.advanceTimersByTimeAsync(250); });
   expect(search).toHaveBeenCalledTimes(1);
   expect(search).toHaveBeenCalledWith(
@@ -993,8 +1305,9 @@ async function switchOntoUnreadSpareKey(spareProvider: "anthropic" | "openai", l
     </QueryClientProvider>,
   );
   const saved = await screen.findByRole("group", { name: "How the triage role runs" });
-  await within(saved).findByRole("option", { name: /Claude Haiku 5\.5/, selected: true });
-  await user.selectOptions(within(saved).getByRole("combobox", { name: /route/ }), `byok:${SPARE_KEY_ID}`);
+  const { choices } = await openPicker(user, within(saved));
+  await choices.findByRole("option", { name: /Claude Haiku 5\.5/, selected: true });
+  await user.click(choices.getByRole("option", { name: new RegExp(label) }));
   return { saved, label };
 }
 
@@ -1092,15 +1405,14 @@ it("offers a plugin pick no platform-key route", async () => {
     </QueryClientProvider>,
   );
 
-  const harness = await screen.findByRole("combobox", { name: "Harness" });
-  expect(within(harness).getByRole("option", { name: "loading harnesses…" })).toBeInTheDocument();
-  const codexOption = within(harness).findByRole("option", { name: "codex" });
-  await act(/** Let the roster populate the select. */ async () => releaseRoster());
-  await codexOption;
-  await user.selectOptions(harness, "codex");
-  const route = await screen.findByRole("combobox", { name: "codex route" });
-  expect(within(route).getByRole("option", { name: /anthropic_api_key_main/ })).toBeInTheDocument();
-  expect(within(route).queryByRole("option", { name: /owner's key/ })).not.toBeInTheDocument();
+  const button = await screen.findByRole("button", { name: "Agent: loading harnesses…" });
+  expect(button).toBeDisabled();
+  await act(/** Let the roster fill the list. */ async () => releaseRoster());
+  const { choices } = await openPicker(user);
+  await user.click(await choices.findByRole("option", { name: "codex" }));
+  const route = within(await choices.findByRole("group", { name: "Credential / route" }));
+  expect(await route.findByRole("option", { name: /anthropic_api_key_main/ })).toBeInTheDocument();
+  expect(route.queryByRole("option", { name: /owner's key/ })).not.toBeInTheDocument();
 });
 
 it("lists a plugin's recent runs and downloads a kept trace", async () => {
@@ -1509,15 +1821,15 @@ it("shows the new person's Harbor checks pick after the signed-in person changes
     </QueryClientProvider>,
   );
   const form = await screen.findByRole("form", { name: "Harbor checks settings" });
-  expect(await within(form).findByRole("combobox", { name: "antigravity-cli route" })).toHaveValue(CREDENTIAL_ID);
+  expect(await within(form).findByRole("button", { name: /· AGY sign-in ·/ })).toBeInTheDocument();
 
   act(() => identityStore.setIdentity(identityStore.PRESETS.admin));
 
-  const route = () => within(screen.getByRole("form", { name: "Harbor checks settings" })).getByRole("combobox", { name: "antigravity-cli route" });
-  await waitFor(() => expect(route()).toHaveValue(AGY_SECOND_CREDENTIAL_ID));
+  const button = () => within(screen.getByRole("form", { name: "Harbor checks settings" })).getByRole("button", { name: /^Agent: / });
+  await waitFor(() => expect(button()).toHaveAccessibleName(naming("· AGY work sign-in ·")));
   // Back to a person whose pick is cached: the data swaps in place, with no load between.
   act(() => identityStore.setIdentity(identityStore.PRESETS.contributor));
-  await waitFor(() => expect(route()).toHaveValue(CREDENTIAL_ID));
+  await waitFor(() => expect(button()).toHaveAccessibleName(naming("· AGY sign-in ·")));
 });
 
 it("saves a person's own Harbor checks pick from the Plugins page", async () => {
@@ -1550,9 +1862,10 @@ it("saves a person's own Harbor checks pick from the Plugins page", async () => 
   act(() => nav.go(tile.getAttribute("href") ?? ""));
   expect(nav.search().get("plugin")).toBe("harbor-checks");
   const form = await screen.findByRole("form", { name: "Harbor checks settings" });
-  const route = await within(form).findByRole("combobox", { name: "antigravity-cli route" });
-  expect(route).toHaveValue(CREDENTIAL_ID);
-  await user.selectOptions(route, AGY_SECOND_CREDENTIAL_ID);
+  const picker = await openPicker(user, within(form));
+  expect(picker.button).toHaveAccessibleName(naming("· AGY sign-in ·"));
+  await user.click(await picker.choices.findByRole("option", { name: /AGY work sign-in/ }));
+  await waitFor(() => expect(picker.button).toHaveAccessibleName(naming("· AGY work sign-in ·")));
   await user.click(within(form).getByRole("button", { name: "Save" }));
 
   expect(save).toHaveBeenCalledWith({
@@ -1681,7 +1994,7 @@ it("lets an admin switch who may press Harbor checks, saving the switch with the
   );
 
   const form = await screen.findByRole("form", { name: "Harbor checks settings" });
-  await waitFor(() => expect(within(form).getByRole("combobox", { name: "antigravity-cli route" })).toHaveValue(CREDENTIAL_ID));
+  expect(await within(form).findByRole("button", { name: /· AGY sign-in ·/ })).toBeInTheDocument();
   await user.selectOptions(within(form).getByLabelText("Who can press Harbor checks"), "admins");
   await user.click(within(form).getByRole("button", { name: "Save" }));
 

@@ -50,6 +50,7 @@ covers:
   - "services/api/src/ge_api/routers/agents.py"
   - "services/api/src/ge_api/services/model_catalogs.py"
   - "services/api/src/ge_api/services/agents.py"
+  - "web/src/components/agent-dropdown.tsx"
   - "web/src/components/agent-selector.tsx"
   - "web/src/components/credential-switch.ts"
   - "web/src/components/harness-version-picker.tsx"
@@ -463,6 +464,7 @@ continues to show the actual target, including a paid target hidden by Free only
 Unavailable harness names stay compact in the native dropdown; the adjacent
 **Harness compatibility** disclosure retains the server's full refusal and route
 facts. These display changes do not change launch admission or credential routing.
+The Plugins page's drop-down (below) shows each full refusal on its row and has no disclosure.
 
 Model route labels use the roster provider name. Unpriced native API-key models
 say **metered by the provider**; other unpriced options say **pricing unavailable**
@@ -936,6 +938,8 @@ Source selection (2026-09-16 follow-on, PR 413): the Credential / route dropdown
 Campaigns (2026-10-31): `ownRoutesOnly` narrows this dropdown to the caller's own credentials and gateway keys, keeps a refused one listed with its reason, and links to Settings when there are none. `targetLocked` holds a join's card to the campaign's setup: the harness select and remove button go, the version and options are disabled, and the model shows as text, because a joiner's catalog may not list it. Since 2026-11-14 (#1784) a route switch's refusal shows where the harness select would be, since a join has none.
 
 Plugin picks (2026-11-12): Settings → Plugins passes `ownRoutesOnly` for every plugin pick, Harbor checks included (PR 1803), because no plugin runs on the owner's keys ([run-analysis plugin](run-analysis-plugin.md), Whose credential a run uses). A saved target on a platform route is held on the same disabled "choose your API key or sign-in…" entry, and under `ownRoutesOnly` the platform-provider entries are not counted toward showing the dropdown either.
+
+Plugins drop-down (STA-1357, 2026-12-22): Settings → Plugins also passes `dropdown`, so each pick is one button naming the CLI, credential and model (`agent-dropdown.tsx`), with `reasoning_effort` beside it and the other launch options below. The button opens one search box over one scrolling list of CLI, Credential / route and model rows; the models are `openrouter-model-combobox.tsx`'s, which searches live only where it already did. Rows build targets with the same functions as the selects, and picking the current row does nothing. A saved model the list lacks stays as a disabled selected row, marked "not offered" where the selects would mark it. A pick with no credential of the caller's own reads "choose your API key or sign-in" on the button. Run setup, team seats and the benchmark launcher keep the selects.
 
 ## Harness versions — 2026-09-23
 

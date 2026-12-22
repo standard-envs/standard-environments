@@ -1,0 +1,27 @@
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/sta-1357-agent-picker"
+  at: "2026-12-22T18:30:33.193074Z"
+  kind: reread
+  status: pass
+  method: "Re-read the passages this PR touches against agent-selector.tsx, agent-dropdown.tsx and openrouter-model-combobox.tsx: the dropdown-display paragraph, the Plugin picks paragraph and the new Plugins drop-down paragraph. The rest of the note was not re-read."
+  details: "STA-1357: Settings > Plugins picks the CLI, credential and model from one drop-down."
+- note: "okf/architectures/run-analysis-plugin.md"
+  by: "claude/sta-1357-agent-picker"
+  at: "2026-12-22T18:30:33.193074Z"
+  kind: reread
+  status: pass
+  method: "Re-read the passages this PR touches against agent-selector.tsx, agent-dropdown.tsx and openrouter-model-combobox.tsx: the dropdown-display paragraph, the Plugin picks paragraph and the new Plugins drop-down paragraph. The rest of the note was not re-read."
+  details: "STA-1357: Settings > Plugins picks the CLI, credential and model from one drop-down."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1357-agent-picker"
+  at: "2026-12-22T18:30:34.463304Z"
+  kind: reread
+  status: pass
+  method: "Re-read the Plugins guide sentences of the note against the edited settings-plugins.json. The rest of the note was not re-read."
+  details: "STA-1357: the Plugins guide names one drop-down."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1357-agent-picker"
+  at: "2026-12-22T18:30:35.748621Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for AgentSelector, PickSelector, agent-selector, settings/plugins and Settings \u2192 Plugins: plugins.tsx is only a source there, and its Plugins mentions are of kept traces and plugin cards. The diff adds one prop to plugins.tsx. Not re-read."

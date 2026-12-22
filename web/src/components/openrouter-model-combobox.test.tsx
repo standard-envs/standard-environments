@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentRosterEntry, ModelEndpoint } from "@/contracts";
 import type { OpenRouterModelSearchResult } from "@/data/client";
 
+import { AgentDropdown } from "./agent-dropdown";
 import { OpenRouterModelCombobox } from "./openrouter-model-combobox";
 
 // A test that times out mid-body never reaches its own `useRealTimers()`
@@ -472,6 +473,36 @@ describe("OpenRouterModelCombobox", () => {
     fireEvent.change(input, { target: { value: "ling" } });
     expect(searchModels).not.toHaveBeenCalled();
 
+    await vi.advanceTimersByTimeAsync(200);
+
+    expect(searchModels).toHaveBeenCalledTimes(1);
+    expect(searchModels).toHaveBeenCalledWith(
+      { q: "ling", freeOnly: false, limit: 20, offset: 0 },
+      expect.anything(),
+    );
+  });
+
+  it("searches once after a word typed in a drop-down's box, and not when it only opens", async () => {
+    vi.useFakeTimers();
+    const searchModels = vi.fn().mockResolvedValue({
+      items: [], total: 0, limit: 20, offset: 0, providerTotal: 0,
+    });
+    render(
+      <AgentDropdown summary="none">
+        <OpenRouterModelCombobox id="target-0-model" label="aider model" agent={agent()} value=""
+          onSelect={vi.fn()} searchModels={searchModels} debounceMs={200} searchOnDemand />
+      </AgentDropdown>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Agent: none" }));
+    await vi.advanceTimersByTimeAsync(200);
+    expect(searchModels).not.toHaveBeenCalled();
+
+    // Keys closer together than the pause the search waits for.
+    for (const value of ["l", "li", "lin", "ling"]) {
+      fireEvent.change(screen.getByRole("searchbox"), { target: { value } });
+      await vi.advanceTimersByTimeAsync(50);
+    }
+    expect(searchModels).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(200);
 
     expect(searchModels).toHaveBeenCalledTimes(1);
