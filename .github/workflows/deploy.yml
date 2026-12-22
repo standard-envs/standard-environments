@@ -905,8 +905,6 @@ jobs:
       TF_VAR_developers: ${{ secrets.TF_VAR_DEVELOPERS }}
       TF_VAR_batch_worker_token_creators: ${{ secrets.TF_VAR_BATCH_WORKER_TOKEN_CREATORS }}
       TF_VAR_launcher_token_creators: ${{ secrets.TF_VAR_LAUNCHER_TOKEN_CREATORS }}
-      TF_VAR_refinement_repository: ${{ secrets.TF_VAR_REFINEMENT_REPOSITORY }}
-      TF_VAR_refinement_repository_id: ${{ secrets.TF_VAR_REFINEMENT_REPOSITORY_ID }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -982,8 +980,12 @@ jobs:
           gh api "repos/${GITHUB_REPOSITORY}/deployments/$id/statuses" -f state=in_progress >/dev/null
 
       # The script mints beast's gcloud token before each stage, and reads no stdin.
+      # The job's other TF_VAR_* sit on the job because the masking step reads them too.
       - name: Plan, apply and re-plan each root
         if: env.SUPERSEDED != 'true'
+        env:
+          TF_VAR_refinement_repository: ${{ secrets.TF_VAR_REFINEMENT_REPOSITORY }}
+          TF_VAR_refinement_repository_id: ${{ secrets.TF_VAR_REFINEMENT_REPOSITORY_ID }}
         run: |
           set -euo pipefail
           uv run python scripts/terraform_roots.py deploy > "$RUNNER_TEMP/terraform-roots.txt"

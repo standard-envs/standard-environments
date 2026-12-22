@@ -61,3 +61,10 @@
   status: pass
   method: "Read only the TB6 and TB14 rows against infra/refinement/main.tf, database.tf and job_events.tf. The rest was not re-read."
   details: "TB6 says the refinement jobs share one account, which is granted no bucket, database or secret."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/sta-1363-service-infra"
+  at: "2026-12-22T21:03:10.818112Z"
+  kind: reread
+  status: pass
+  method: "Read the Refinement service section again against grant_refinement.sql, check_roles.sql and README.md after the grant script began to compare the whole state of its roles. The rest was not re-read."
+  details: "No change to the note: the section still says who reaches the database, and the README says what the script accepts."

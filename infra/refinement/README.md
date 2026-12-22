@@ -41,8 +41,20 @@ psql "host=127.0.0.1 port=55432 user=<migrator_database_user> dbname=refinement 
 
 It stops before changing anything if that user cannot create roles, if Terraform has not made the
 service's login, or if that login could connect to another database. It names those databases. Close
-each one, or, once that is agreed, pass it in `-v left_open=<name>,<name>`. It also undoes itself if
-any other role was granted the database, or could open people's schemas, and names that role.
+each one, or, once that is agreed, pass it in `-v left_open=<name>,<name>`.
+
+It accepts two starting states only: a new database, or exactly what an earlier run made.
+`check_roles.sql` lists that state: what each role may do, every membership to and from it, who owns
+the database, its schemas and the function, and every grant on them. On any difference the script
+changes nothing and names each line that is unexpected or missing. Undo those lines and run it
+again. If roles with these names are left from something else, remove them all first. After its own
+changes it compares once more, and undoes them if anything differs.
+
+A person's role, `t2s_<32 hex digits>`, is part of that state only if `t2s_maker` made it, which
+Postgres records itself, and only with the memberships and the schema that `make_owner` gives it.
+
+The comparison can't see whether a role has a password, since only a superuser can. The script takes
+any password away from its two roles, and neither can log in.
 
 The script lets the service call `t2s_shared.make_owner('t2s_<32 hex digits>')`, which makes one
 person's role and schema. The service then switches to that role, which can reach no other person's
