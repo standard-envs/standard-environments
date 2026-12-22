@@ -470,6 +470,7 @@ the shared initiate-login URL with one developer's localhost address.
    live keys only. Since 2026-12-22 (STA-1138, ADR-0079), `POST /settings/api-keys`
    also accepts an optional `workflow_id` for a `trace_folders.folder_id` owned by
    the caller (404 otherwise), and `ApiKeyRead` returns `workflow_id`.
+   Only a key made for a workflow may send live steps to it (403 otherwise, STA-1139).
    Every create and revoke, here or by the operator CLI, writes an
    `api_key_events` row (`owner` or `operator`).
 

@@ -177,7 +177,8 @@ date for priced egress and NAT, independent of the compute policy.
 
 STA-958 records local upload and download traffic in that book. The owner transfer
 reconciliation includes zero-cost ingress for accepted task, harness, skill overlay and
-trace uploads. `LocalTransfer` assigns the stored feature and subject pair before the
+trace uploads, and for each live workflow session when it first ends (STA-1139), under
+the same `TRACE_PUSH` member as a trace upload. `LocalTransfer` assigns the stored feature and subject pair before the
 recorder writes each event. User-visible Charges includes the paid download features.
 
 `TRANSFER_SKU` classifies the documented Cloud Storage within-zone and cross-zone

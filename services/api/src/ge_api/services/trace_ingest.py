@@ -29,7 +29,8 @@ from ge_core.models.self_hosted import MODEL_ID_MAX_BYTES
 
 #: A Postgres btree row's text budget, measured where the constant is defined.
 NAME_MAX_BYTES = MODEL_ID_MAX_BYTES
-#: The longest folder name a file system takes, and the lane is a folder there.
+#: A GCS object name stops at 1,024 bytes, and the lane shares it with the owner, the
+#: run folder and the longest log path saved in that folder.
 LANE_MAX_BYTES = 255
 DEFAULT_LANE = "default"
 _PLAIN_ID = re.compile(r"[A-Za-z0-9-]+")

@@ -395,8 +395,8 @@ A run stays ended when a late batch arrives; the batch is still stored. A batch 
 
 Names must be printable text. A lane and run name together, or a CLI and session id
 together, are at most 2,600 bytes, the measured index limit `MODEL_ID_MAX_BYTES`. A lane is
-one folder of the stored path: no `/` or `\`, not `.` or `..`, and at most 255 bytes, the
-longest folder name a file system takes. Any other name is a 422. A body over 64 MiB is a 413, since the
+one folder of the stored path: no `/` or `\`, not `.` or `..`, and at most 255 bytes, since a
+GCS object name stops at 1,024 bytes and the rest of the run's path shares it. Any other name is a 422. A body over 64 MiB is a 413, since the
 live reader takes no larger batch (`MAX_LIVE_STREAM_BYTES`).
 
 **Storage.** Each run has one folder in the CAS bucket, placed as rex-agent-teams saves a

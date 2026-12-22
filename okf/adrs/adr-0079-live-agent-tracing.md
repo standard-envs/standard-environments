@@ -15,6 +15,9 @@ sources:
   - "services/api/src/ge_api/db/tables/identity.py"
   - "services/api/src/ge_api/services/api_keys.py"
   - "services/api/src/ge_api/routers/settings.py"
+  - "services/api/src/ge_api/routers/workflows.py"
+  - "services/api/src/ge_api/services/trace_ingest.py"
+  - "packages/ge-core/src/ge_core/live_relay.py"
   - "services/api/src/ge_api/schemas.py"
   - "services/zero/src/schema.ts"
 related:
@@ -33,10 +36,10 @@ links:
 ## Status
 
 Accepted (2026-12-21; amended 2026-12-22). Built across the STA-1104 ticket sequence:
-only the `api_keys.workflow_id` mapping and Zero/Settings read exposure land in STA-1138; the
-remaining components described below are decided design to be implemented and updated
-here by their tickets (STA-1136, STA-1137, STA-1139, STA-1140 through STA-1148,
-STA-1206 through STA-1209).
+the `api_keys.workflow_id` mapping and its Zero and Settings reads landed in STA-1138, and the
+run and session tables, both write routes and batch storage in STA-1139. The remaining
+components described below are decided design to be implemented and updated here by their
+tickets (STA-1136, STA-1137, STA-1140 through STA-1148, STA-1206 through STA-1209).
 
 ## Context
 
@@ -74,7 +77,7 @@ and trace-to-skill without slowing the single-process API.
    - `ApiKeyRead` (REST `GET /settings/api-keys` and `POST /settings/api-keys`) and
      Zero's `api_keys` publication expose `workflow_id`; workflow views filter the
      owner's live keys by `workflow_id` instead of adding a per-folder key route.
-3. **Runs and sessions (decided for STA-1139).** Live runs cannot use `trace_groups`
+3. **Runs and sessions (implemented in STA-1139).** Live runs cannot use `trace_groups`
    (which allows one lead per group and requires a finished upload digest). Two tables
    hold live runs:
    - `trace_runs`: `run_id`, `workflow_id` (`ON DELETE CASCADE`), `lane` (not null,
@@ -82,8 +85,8 @@ and trace-to-skill without slowing the single-process API.
      path segment — no `/`, `\`, `.`, `..`, or control characters), `name` (unique with
      `(workflow_id, lane)`), `folder` (not null, unique with `(workflow_id, lane)`,
      generated once on creation as `<YYYY-MM-DD-HHMMSS>-<id8>` in UTC from the first 8
-     characters of the lead session id, or `run_id` when non-alphanumeric/`-` or started
-     by a service caller), nullable `source_url` (`http://` or `https://` check
+     characters of the lead session id, or `run_id` when non-alphanumeric/`-`, started
+     by a service caller, or already taken in the lane by another run), nullable `source_url` (`http://` or `https://` check
      constraint), `started_at`, `last_event_at`, `ended_at`.
    - `trace_sessions`: `session_id`, `run_id` (`ON DELETE CASCADE`), `cli` (open text,
      no fixed enum), `cli_session_id` (unique per `(run_id, cli)`), nullable
@@ -115,8 +118,9 @@ and trace-to-skill without slowing the single-process API.
      a run or session ended still stores and displays it without changing `ended_at`,
      unless the batch carries `reopen: true` (for resumed CLI sessions), which clears
      `ended_at` on the session and its run and emits start notices.
-6. **Live ingest, placement, storage, and transfer metering (decided for STA-1139,
-   STA-1144, STA-1206, STA-1207).**
+6. **Live ingest, placement, storage, and transfer metering (ingest, `live/` batches and
+   metering implemented in STA-1139; the rest decided for STA-1144, STA-1206,
+   STA-1207).**
    - `POST /workflows/{workflow_id}/batches` and `POST /workflows/{workflow_id}/end`
      accept an SE key whose `api_keys.workflow_id` equals the path `workflow_id` (any
      other key gets 403; `end` also accepts the workflow owner's browser session). The

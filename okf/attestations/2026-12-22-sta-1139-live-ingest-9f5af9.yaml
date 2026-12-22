@@ -1,0 +1,49 @@
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "claude/sta-1139-live-ingest"
+  at: "2026-12-22T01:12:50.007347Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body, frontmatter left out, for require_session, presented, trace folder/group/run/session, named object, api_keys, deps.py, LocalTransfer, /traces and users/, and read every matching line. No line matched. The rest of each note was not read."
+  details: "STA-1139 adds the trace_runs and trace_sessions tables, two workflow write routes with their store in deps.py, presented_api_key (which require_session now calls, with the same answers), and key_opens_workflow in api_keys.py."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "claude/sta-1139-live-ingest"
+  at: "2026-12-22T01:12:50.007347Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body, frontmatter left out, for require_session, presented, trace folder/group/run/session, named object, api_keys, deps.py, LocalTransfer, /traces and users/, and read every matching line. No line matched. The rest of each note was not read."
+  details: "STA-1139 adds the trace_runs and trace_sessions tables, two workflow write routes with their store in deps.py, presented_api_key (which require_session now calls, with the same answers), and key_opens_workflow in api_keys.py."
+- note: "okf/architectures/harbor-harness-matrix.md"
+  by: "claude/sta-1139-live-ingest"
+  at: "2026-12-22T01:12:50.007347Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body, frontmatter left out, for require_session, presented, trace folder/group/run/session, named object, api_keys, deps.py, LocalTransfer, /traces and users/, and read every matching line. No line matched. The rest of each note was not read."
+  details: "STA-1139 adds the trace_runs and trace_sessions tables, two workflow write routes with their store in deps.py, presented_api_key (which require_session now calls, with the same answers), and key_opens_workflow in api_keys.py."
+- note: "okf/adrs/adr-0010-invite-only-hosted-dev.md"
+  by: "claude/sta-1139-live-ingest"
+  at: "2026-12-22T01:12:50.007347Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body, frontmatter left out, for require_session, presented, trace folder/group/run/session, named object, api_keys, deps.py, LocalTransfer, /traces and users/, and read every matching line. No line matched. The rest of each note was not read."
+  details: "STA-1139 adds the trace_runs and trace_sessions tables, two workflow write routes with their store in deps.py, presented_api_key (which require_session now calls, with the same answers), and key_opens_workflow in api_keys.py."
+- note: "okf/runbooks/workos-identity-lifecycle.md"
+  by: "claude/sta-1139-live-ingest"
+  at: "2026-12-22T01:12:50.007347Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body, frontmatter left out, for require_session, presented, trace folder/group/run/session, named object, api_keys, deps.py, LocalTransfer, /traces and users/, and read every matching line. No line matched. The rest of each note was not read."
+  details: "STA-1139 adds the trace_runs and trace_sessions tables, two workflow write routes with their store in deps.py, presented_api_key (which require_session now calls, with the same answers), and key_opens_workflow in api_keys.py."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1139-live-ingest"
+  at: "2026-12-22T01:12:52.534926Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body, frontmatter left out, for require_session, presented, trace folder/group/run/session, named object, api_keys, deps.py, LocalTransfer, /traces and users/, and read every matching line. The matches describe Task QA trace files, key storage, workflow key creation, profile and draft-author rules, none of which this changes. The rest of each note was not read."
+  details: "STA-1139 adds the trace_runs and trace_sessions tables, two workflow write routes with their store in deps.py, presented_api_key (which require_session now calls, with the same answers), and key_opens_workflow in api_keys.py."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/sta-1139-live-ingest"
+  at: "2026-12-22T01:12:57.839664Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body, frontmatter left out, for require_session, presented, trace folder/group/run/session, named object, api_keys, deps.py, LocalTransfer, /traces and users/, and read every matching line. No line matched. Also read its Live subjects section: docs and docs_drafts are untouched by the new trace_run kind. The rest was not read."
+  details: "STA-1139 adds the trace_runs and trace_sessions tables, two workflow write routes with their store in deps.py, presented_api_key (which require_session now calls, with the same answers), and key_opens_workflow in api_keys.py."
