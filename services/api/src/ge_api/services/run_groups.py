@@ -1235,6 +1235,8 @@ async def _team_snapshot(
     n_attempts: int,
 ) -> ExecutionSnapshot:
     """One team job's snapshot widened to its group: every lineup and every round."""
+    # Review finding shown invalid: every key here has a row; the jobs' seat keys were
+    # written first, and their foreign key holds each credential until the commit.
     keys = {seat.credential_id for target in targets for seat in target.seats}
     rows = await session.execute(
         sa.select(UserCredential.credential_id, UserCredential.provider).where(
@@ -1478,7 +1480,9 @@ async def finalize_run_group(
                 harness=harness,
                 model_name=model,
                 harness_version=frozen_versions.get(harness),
-                lineup_digest=snapshot.lineups[ordinal] if snapshot.lineups else None,
+                lineup_digest=(
+                    team_targets[ordinal].lineup_digest if team_targets else None
+                ),
             )
             for ordinal, (harness, model) in enumerate(snapshot.targets)
         ]

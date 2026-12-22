@@ -234,6 +234,8 @@ async def plan_group(
             targets, teams[selected.task.task_id] = await asyncio.to_thread(
                 plan_lineups, files["task.toml"], run, harness_versions
             )
+        # Review finding shown invalid: a malformed member is a ValidationError below,
+        # so a KeyError here is only a bundle with no task.toml.
         except (FileNotFoundError, LegacyTarballBundle, KeyError) as exc:
             raise RunGroupRefused(f"task {name} has no readable task.toml") from exc
         except ValidationError as exc:

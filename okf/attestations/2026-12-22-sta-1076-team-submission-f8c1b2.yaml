@@ -192,3 +192,10 @@
   status: pass
   method: "Re-read the implementation boundary section. authored_workflow is called by team_contract.team_execution_contracts and team_submission.plan_lineups. add_team_jobs writes the lineups and seat keys; EXECUTION_LANES sets supports_team_harness on neither lane, and team_lane_refusal reads it. The rest of the body was read at the first record; its sizing, wire format and runtime claims were not checked."
   details: "Admission checks the stored task.toml and stores lineups and seat keys; it creates no contract."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1076-team-submission"
+  at: "2026-12-22T09:47:51.796380Z"
+  kind: reread
+  status: pass
+  method: "Re-read the team section from profile_credentials to its end. The first record passed the target digest sentence while finalize_run_group stored the cohort digest there; the local review found it. Now checked against finalize_run_group, add_team_jobs and _team_snapshot; test_a_target_names_the_lineup_its_jobs_ran failed before the fix and passes."
+  details: "One paragraph rewrapped; no claim changed."

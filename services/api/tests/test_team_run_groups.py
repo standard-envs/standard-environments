@@ -333,6 +333,21 @@ async def test_a_cohort_ignores_whose_key_and_compaction(
     assert one.lineup_digest != other.lineup_digest
 
 
+async def test_a_target_names_the_lineup_its_jobs_ran() -> None:
+    """A seat's own key and compaction are in its jobs' lineup digest, so the target
+    row holds that digest and not the cohort's."""
+    seat = {
+        "harness": "codex",
+        "provider_model_id": "openai/sol",
+        "credential_id": str(LEAD_KEY),
+        "compaction": True,
+    }
+    session = Recorder()
+    await _launch(session, _body({"seats": {"lead": seat}}))
+    [target], [job] = session.of(RunGroupTarget), session.of(JobTeamLineup)
+    assert target.lineup_digest == job.lineup_digest
+
+
 async def test_a_key_follows_the_runtime_a_seat_takes(grid: Any) -> None:
     """The luna profile's key reaches both workers only in the lineups that run luna,
     and no key moves a lineup's digest."""
