@@ -118,9 +118,10 @@ it("shows a new run on a folder notice, one list read per page, and a run notice
 });
 
 it("asks before ending a run and shows it ended once the server accepts", async () => {
-  vi.spyOn(runsApi, "fetchWorkflowRuns").mockResolvedValue([run({ name: "nightly" })]);
+  const open = run({ name: "nightly" });
+  const list = vi.spyOn(runsApi, "fetchWorkflowRuns").mockResolvedValue([open]);
   const end = vi.spyOn(runsApi, "endWorkflowRun").mockResolvedValue({
-    run_id: "22222222-2222-4222-8222-222222222222",
+    run_id: open.run_id,
     ended_at: "2026-12-22T01:00:00Z",
   });
 
@@ -130,8 +131,13 @@ it("asks before ending a run and shows it ended once the server accepts", async 
   expect(within(row).getByText(/does not stop the agent/)).toBeInTheDocument();
   expect(end).not.toHaveBeenCalled();
 
+  list.mockResolvedValue([{ ...open, ended_at: "2026-12-22T01:00:00Z" }]);
   await userEvent.click(within(row).getAllByRole("button", { name: "End run" })[0]!);
   await waitFor(() => expect(end).toHaveBeenCalledWith(WORKFLOW, "mac", "nightly"));
+
+  act(() => emitChange([`trace_folder:${WORKFLOW}`]));
+  await waitFor(() => expect(within(row).getByText("ended")).toBeInTheDocument());
+  expect(within(row).queryByRole("button", { name: "End run" })).not.toBeInTheDocument();
 });
 
 it("updates a run again after a folder notice reopens it", async () => {
@@ -156,7 +162,7 @@ it("updates a run again after a folder notice reopens it", async () => {
   expect(one).toHaveBeenCalledTimes(2);
 });
 
-it("keeps the choice open and says so when ending a run fails", async () => {
+it("keeps the choice open and says so when ending a run fails, and clears the error on Cancel", async () => {
   vi.spyOn(runsApi, "fetchWorkflowRuns").mockResolvedValue([run({ name: "nightly" })]);
   vi.spyOn(runsApi, "endWorkflowRun").mockRejectedValue(new Error("down"));
 
@@ -165,5 +171,47 @@ it("keeps the choice open and says so when ending a run fails", async () => {
   await userEvent.click(within(row).getByRole("button", { name: "End run" }));
   await userEvent.click(within(row).getAllByRole("button", { name: "End run" })[0]!);
   expect(await within(row).findByRole("alert")).toHaveTextContent("Could not end this run.");
-  expect(within(row).getByRole("button", { name: "Cancel" })).toBeInTheDocument();
+  await userEvent.click(within(row).getByRole("button", { name: "Cancel" }));
+  await userEvent.click(within(row).getByRole("button", { name: "End run" }));
+  expect(within(row).queryByRole("alert")).not.toBeInTheDocument();
+});
+
+it("keeps a row's newer single-run update when Show more loads the next page", async () => {
+  const first = Array.from({ length: 50 }, (_, index) =>
+    run({ run_id: `r-${index}`, name: `run-${index}`, started_at: `2026-12-22T0${Math.floor(index / 10)}:00:00Z` }),
+  );
+  const later = run({ run_id: "r-later", name: "later-run", started_at: "2026-12-21T00:00:00Z" });
+  vi.spyOn(runsApi, "fetchWorkflowRuns").mockImplementation(async (_id, before) => {
+    if (before) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      return [later];
+    }
+    return first;
+  });
+  vi.spyOn(runsApi, "fetchWorkflowRun").mockImplementation(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    return { ...first[0]!, session_count: 5, sessions: [] };
+  });
+
+  renderList(false);
+  const firstRow = await screen.findByRole("listitem", { name: "run-0" });
+  act(() => emitChange([`trace_run:${first[0]!.run_id}`]));
+  await waitFor(() => expect(within(firstRow).getByText(/5 sessions/)).toBeInTheDocument());
+
+  await userEvent.click(screen.getByRole("button", { name: "Show more" }));
+  expect(await screen.findByRole("link", { name: "later-run" })).toBeInTheDocument();
+  expect(within(firstRow).getByText(/5 sessions/)).toBeInTheDocument();
+});
+
+it("shows the refresh error and Retry when an empty list fails to refresh", async () => {
+  const list = vi.spyOn(runsApi, "fetchWorkflowRuns").mockResolvedValue([]);
+
+  renderList(false);
+  expect(await screen.findByText("No runs yet.")).toBeInTheDocument();
+
+  list.mockRejectedValueOnce(new Error("down"));
+  act(() => emitChange([`trace_folder:${WORKFLOW}`]));
+  await waitFor(() => expect(screen.getByText(/Could not refresh this workflow's runs\./)).toBeInTheDocument());
+  expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+  expect(screen.queryByText("No runs yet.")).not.toBeInTheDocument();
 });

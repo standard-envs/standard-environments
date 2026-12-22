@@ -35,12 +35,15 @@ export function WorkflowRuns({
   const list = useInfiniteQuery({
     queryKey: key,
     initialPageParam: undefined as string | undefined,
-    queryFn: ({ pageParam, signal }) => fetchWorkflowRuns(workflowId, pageParam, signal),
+    queryFn: async ({ pageParam, signal }) => ({
+      runs: await fetchWorkflowRuns(workflowId, pageParam, signal),
+      readAt: Date.now(),
+    }),
     getNextPageParam: (page) =>
-      page.length === PAGE_LIMIT ? page[page.length - 1]?.run_id : undefined,
+      page.runs.length === PAGE_LIMIT ? page.runs[page.runs.length - 1]?.run_id : undefined,
   });
   useLiveSubjects([liveSubject.traceFolder(workflowId)], key);
-  const count = list.data?.pages[0]?.length;
+  const count = list.data?.pages[0]?.runs.length;
   useEffect(() => {
     if (count !== undefined) onRuns?.(count);
   }, [count, onRuns]);
@@ -56,8 +59,14 @@ export function WorkflowRuns({
     );
   }
   if (!list.data) return <p className="font-mono text-[11px] text-faint">Loading runs…</p>;
-  const runs = list.data.pages.flat();
-  if (runs.length === 0) {
+  const runs = list.data.pages.flatMap((page) => page.runs);
+  const readAtByRun = new Map<string, number>();
+  for (const page of list.data.pages) {
+    for (const run of page.runs) {
+      readAtByRun.set(run.run_id, Math.max(readAtByRun.get(run.run_id) ?? 0, page.readAt));
+    }
+  }
+  if (runs.length === 0 && !list.isError) {
     return <p className="font-mono text-[11px] text-faint">No runs yet.</p>;
   }
   return (
@@ -80,7 +89,7 @@ export function WorkflowRuns({
                 run={run}
                 userId={userId}
                 owned={owned}
-                seededAt={list.dataUpdatedAt}
+                seededAt={readAtByRun.get(run.run_id) ?? list.dataUpdatedAt}
               />
             ))}
           </ul>
@@ -215,7 +224,15 @@ export function EndRun({
       <span className="text-[11px] text-muted">
         This closes the run here. It does not stop the agent: steps it still sends are saved.
       </span>
-      <button type="button" className="button-secondary" disabled={busy} onClick={() => setConfirming(false)}>
+      <button
+        type="button"
+        className="button-secondary"
+        disabled={busy}
+        onClick={() => {
+          setConfirming(false);
+          setFailed(false);
+        }}
+      >
         Cancel
       </button>
       <button type="button" className="button-danger" disabled={busy} onClick={() => void confirm()}>

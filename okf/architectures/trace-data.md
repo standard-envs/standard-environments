@@ -523,9 +523,10 @@ still sends are saved, and the run stays ended. `add_batch` clears
 `reopen: true` leaves the run ended. Ending a run that already ended returns the first time,
 so it shows no error.
 
-**Where a run starts and stops.** `se workflow done` ends the run named by `SE_WORKFLOW_RUN`,
-or the most recently sent session's run for that project when unset, posting
-`SE_WORKFLOW_LANE` when set (or the selected session's lane when `SE_WORKFLOW_RUN` is unset).
+**Where a run starts and stops.** With `SE_WORKFLOW_RUN` set, `se workflow done` ends that
+run in the lane `SE_WORKFLOW_LANE` names, or in `default` when `SE_WORKFLOW_LANE` is unset, so
+a named run in another lane needs both. With `SE_WORKFLOW_RUN` unset, it ends the most
+recently sent session's run, in that session's lane unless `SE_WORKFLOW_LANE` is set.
 A run name joins the run that already has it, even one that has ended, and that run stays ended
 until a batch with `reopen: true` arrives, so a new run needs a new name.
 
