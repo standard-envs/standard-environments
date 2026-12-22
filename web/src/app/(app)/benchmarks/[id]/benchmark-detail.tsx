@@ -296,6 +296,8 @@ function BenchmarkDetailForDataset({
       return count === undefined ? countsTruncated : count > 0;
     })
     .map((task) => task.id) ?? [];
+  // The batch and replica already list ungraded imports through listed_graded_run.
+  // Enabling includeHistory here would fetch the same attempts a second time.
   const graded = useGradedRunExpansion(
     identity.userId, pageGradedTaskIds, rows.map(({ task }) => task.id), tasksVisible,
   );

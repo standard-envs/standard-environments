@@ -117,7 +117,7 @@ import {
   selectionButton,
   task,
 } from "./benchmark-detail.test-support";
-import { emitChange, installFakeEventSource, LiveQueryProvider } from "@/lib/live-events.test-support";
+import { emitChange, installFakeEventSource, LiveQueryProvider, markReady } from "@/lib/live-events.test-support";
 import { revealInApp } from "@/lib/docs-reveal.test-support";
 import { useZeroCanonicalMemberPage, useZeroRunsByFamily } from "@/lib/zero-reads";
 
@@ -1356,6 +1356,25 @@ describe("BenchmarkDetail", () => {
     expect(screen.getAllByRole("table", { name: "Graded runs" })).toHaveLength(1);
     expect(screen.getByRole("columnheader", { name: "Graded trials" })).toBeInTheDocument();
     expect(names).not.toHaveBeenCalled();
+  });
+
+  it("shows an ungraded import from the ordinary batch when its zero is opened", async () => {
+    const item = task(1);
+    vi.spyOn(datasetApi, "fetchDataset").mockResolvedValue(undefined);
+    vi.spyOn(datasetApi, "fetchCorpusTaskPage").mockResolvedValue({
+      items: [{ ...item, memberCounts: { runCount: 1, gradedTrialCount: 0 } }], total: 1, limit: 50, offset: 0,
+    });
+    const history = vi.spyOn(runsApi, "fetchImportedAttempts").mockResolvedValue([]);
+    const attempt = run({ taskId: item.id, imported: { version: null }, reward: null, costUsd: null });
+    vi.spyOn(runsApi, "fetchTaskRunBatch").mockResolvedValue(new Map([[item.id, {
+      items: [attempt], ...NO_RUN_TOTALS, hasMore: false, limit: 20, offset: 0,
+    }]]));
+    renderDetail(APEX_AGENTS_ID);
+    await userEvent.setup().click(await screen.findByRole("button", { name: "0 graded trials" }));
+    const table = await screen.findByRole("table", { name: "Graded runs" });
+    expect(within(table).getByText("Version unknown")).toBeVisible();
+    await act(async () => { markReady(); });
+    expect(history).not.toHaveBeenCalled();
   });
 
   it("reads graded counts on a late canonical page without a membership walk", async () => {
