@@ -134,6 +134,10 @@ case " $* " in
         fi ;;
       web-*) echo " ✓ Ready in 312ms" ;;
     esac
+    # A follow kept open after its line, as `docker logs --follow` is,
+    # its pid added to FAKE_FOLLOW_HOLDS.
+    [[ -z "${FAKE_FOLLOW_HOLDS:-}" ]] \\
+      || { echo "$$" >>"$FAKE_FOLLOW_HOLDS"; exec sleep 30; }
     exit 0 ;;
   " inspect "*)
     service="${*: -1}" count=0
@@ -187,6 +191,12 @@ proc = subprocess.Popen(args, start_new_session=not foreground)
 def _expire(_signum, _frame):
     raise TimeoutError()
 signal.signal(signal.SIGALRM, _expire)
+def _forward(signum, _frame):
+    # GNU timeout passes a TERM on to its command, then exits with its status.
+    os.kill(proc.pid, signum) if foreground else os.killpg(proc.pid, signum)
+    proc.wait()
+    raise SystemExit(128 + signum)
+signal.signal(signal.SIGTERM, _forward)
 signal.setitimer(signal.ITIMER_REAL, budget)
 try:
     rc = proc.wait()
@@ -1542,6 +1552,21 @@ def test_a_new_api_without_its_running_line_or_pids_keeps_the_old_one(
     assert "stop api-old" not in watcher.docker_calls()
     assert "rm api-old" not in watcher.docker_calls()
     assert "the new api did not serve :18001; recreating it instead" in done.stderr
+
+
+def test_a_log_follower_still_open_after_its_ready_line_is_stopped(
+    watcher: Watcher, tmp_path: Path
+) -> None:
+    """A follow still open after the ready line is stopped by the agent."""
+    followers = tmp_path / "followers"
+    watcher.env["FAKE_FOLLOW_HOLDS"] = str(followers)
+    watcher.state.release = json.dumps(RELEASE)
+
+    watcher.once()
+
+    pids = [int(pid) for pid in followers.read_text().split()]
+    assert pids
+    assert [pid for pid in pids if Path(f"/proc/{pid}").exists()] == []
 
 
 def test_a_running_api_that_neither_answers_nor_logs_it_serves_fails_the_release(

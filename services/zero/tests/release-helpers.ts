@@ -300,11 +300,15 @@ case "$verb" in
     exit 0 ;;
   events) [ -f "$TEST_STATE/never-starts-$service" ] || echo "container start $service"; exit 0 ;;
   logs)
-    # The readiness stream: zero-cache's listening line, unless the test made it unready; a drained slot
-    # logged that line at its start (StartedAt) and has stopped accepting since, so a later --since misses it.
+    # The readiness stream: zero-cache's listening line, unless the test made it unready. A drained or listened-early
+    # slot logged that line at its start (StartedAt), so only a follow from then sees it; a drained one stopped accepting.
     if [[ " $* " == *" --follow "* ]]; then
       prev=; for a in "$@"; do [ "$prev" = --since ] && since="$a"; prev="$a"; done
-      if [ -f "$TEST_STATE/drained-$service" ] && [[ "$since" != 2026-12-17T10:* ]]; then echo "zero log of $service, draining"; exit 0; fi
+      if [ -f "$TEST_STATE/drained-$service" ] || [ -f "$TEST_STATE/listened-early-$service" ]; then
+        [ -f "$TEST_STATE/drained-$service" ] || touch "$TEST_STATE/listening-$(port_of "$service")"
+        [[ "$since" != 2026-12-17T10:* ]] || echo "zero-dispatcher listening at http://[::]:4848"
+        exit 0
+      fi
       [ -f "$TEST_STATE/unhealthy-$service" ] && { echo "zero log of $service, never listening"; exit 0; }
       # zero-cache logs the line once it listens, so its port answers /keepalive first, unless
       # drains-<service> has it drain just after the line.
