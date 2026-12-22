@@ -11,6 +11,7 @@ import { leaderboardPageKey } from "@/lib/comparison-query-keys";
 import { groupChangedAt, hiddenResult, pageReadResult, useLeaderboardRestEnabled, useReadRefusedAgain, useRefreshComparisonMetadata, useRestFollowsStoredRow, useZeroLeaderboardPage } from "@/lib/zero-leaderboard-page";
 import { useLeaderboardGroupSelection } from "@/lib/leaderboard-group-selection";
 import { LeaderboardGroupEditor, newComparisonGroup } from "@/components/leaderboard-groups";
+import { DANGER, SECONDARY } from "@/components/leaderboard-model-group-editor";
 import { LeaderboardSettingsPanel } from "@/components/leaderboard-settings";
 import { qaEvidenceChoicesKey } from "@/data/task-qa-client";
 import { analyzeBoardKey } from "@/data/analyze-board";
@@ -319,15 +320,15 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
       {groupSettings.groups.length === 0 && <p role="status">No run group yet.{showEditing && " Create one from runs that have already finished to see this benchmark's statistics."}</p>}
       <div className="flex flex-wrap items-center gap-4">{groupSettings.groups.length > 0 && <label>Leaderboard group <select aria-label="Leaderboard group" value={groupId ?? groupSettings.groups[0]?.group_id} onChange={/** Select a group and reset its partition and page. */ (e) => chooseComparison(e.target.value)}>{groupSettings.groups.map(/** Render each saved group as a selector option, naming a dataset group's audience. */ (group) => <option key={group.group_id} value={group.group_id}>{group.name}{group.kind ? ` · ${group.kind === "public" ? "public" : "yours"}` : ""}</option>)}</select></label>}
         {showEditing && <>
-          <button disabled={!canEdit || groupSettings.archived || editorLoading} onClick={/** Load choices for a new group. */ () => void prepareEditor("create")}>Create group</button>
-          {onCreateModelGroup && canEdit && !groupSettings.archived && <button disabled={editorLoading} onClick={onCreateModelGroup}>Create model group</button>}
-          <button disabled={!canEdit || !selectedGroup || selectedGroup.editable === false || editorLoading} onClick={/** Load choices for the selected group. */ () => void prepareEditor("edit", selectedGroup)}>Edit group</button>
-          <button disabled={!canEdit || groupSettings.archived || !selectedGroup || editorLoading} onClick={/** Load choices for a copy of the selected group. */ () => void prepareEditor("duplicate", selectedGroup)}>Duplicate group</button>
-          {owner.remove && <button disabled={!canEdit || !selectedGroup || selectedGroup.editable === false || editorLoading || deleteBusy} onClick={/** Ask to confirm removing the selected group. */ () => setConfirmDelete(selectedGroup?.group_id)}>Delete group</button>}
+          <button className={SECONDARY} disabled={!canEdit || groupSettings.archived || editorLoading} onClick={/** Load choices for a new group. */ () => void prepareEditor("create")}>Create group</button>
+          {onCreateModelGroup && canEdit && !groupSettings.archived && <button className={SECONDARY} disabled={editorLoading} onClick={onCreateModelGroup}>Create model group</button>}
+          <button className={SECONDARY} disabled={!canEdit || !selectedGroup || selectedGroup.editable === false || editorLoading} onClick={/** Load choices for the selected group. */ () => void prepareEditor("edit", selectedGroup)}>Edit group</button>
+          <button className={SECONDARY} disabled={!canEdit || groupSettings.archived || !selectedGroup || editorLoading} onClick={/** Load choices for a copy of the selected group. */ () => void prepareEditor("duplicate", selectedGroup)}>Duplicate group</button>
+          {owner.remove && <button className={DANGER} disabled={!canEdit || !selectedGroup || selectedGroup.editable === false || editorLoading || deleteBusy} onClick={/** Ask to confirm removing the selected group. */ () => setConfirmDelete(selectedGroup?.group_id)}>Delete group</button>}
         </>}
       </div>
       {showEditing && <>
-        {selectedGroup && confirmDelete === selectedGroup.group_id && <p role="status">Delete this group and its stored board? <button disabled={deleteBusy} onClick={/** Remove the confirmed group. */ () => void removeGroup(selectedGroup)}>Delete “{selectedGroup.name}”</button> <button onClick={/** Keep the group. */ () => setConfirmDelete(undefined)}>Cancel</button></p>}
+        {selectedGroup && confirmDelete === selectedGroup.group_id && <p role="status">Delete this group and its stored board? <button className={DANGER} disabled={deleteBusy} onClick={/** Remove the confirmed group. */ () => void removeGroup(selectedGroup)}>Delete “{selectedGroup.name}”</button> <button className={SECONDARY} onClick={/** Keep the group. */ () => setConfirmDelete(undefined)}>Cancel</button></p>}
         {/* The removed watch toggle was never in an in-app guide (analyze.json's only "watch" is "swatch"), so its removal changes no guide. */}
         {editorLoading && <p role="status">Loading editor choices…</p>}
         {editorError && <p role="alert">{editorError}</p>}
@@ -340,7 +341,7 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
     </>}
     {showEditing && !owner.groupRequired && (!selectedGroup || selectedGroup.legacy) && <>
 
-    <button disabled={!canEdit} onClick={/** Toggle the task settings editor. */ () => setSettingsOpen(!settingsOpen)} aria-expanded={settingsOpen}>Leaderboard settings</button>
+    <button className={SECONDARY} disabled={!canEdit} onClick={/** Toggle the task settings editor. */ () => setSettingsOpen(!settingsOpen)} aria-expanded={settingsOpen}>Leaderboard settings</button>
     {settingsOpen && <LeaderboardSettingsPanel benchmarkId={benchmarkId} devUserId={devUserId} canEdit={canEdit} onClose={/** Dismiss the editor without saving. */ () => setSettingsOpen(false)} onSaved={/** Discard stale reads and refresh the current leaderboard after saving. */ async () => {
       await queryClient.cancelQueries({ queryKey: ownerKey });
       setRevision(null); setOffset(0); setSettingsOpen(false);

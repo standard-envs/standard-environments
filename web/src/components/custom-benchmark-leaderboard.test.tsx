@@ -1102,3 +1102,12 @@ it.each([
   await screen.findByRole("button", { name: "Create group" });
   expect(screen.queryByRole("button", { name: "Create model group" })).not.toBeInTheDocument();
 });
+
+it("draws every action of the group bar as an outlined button", async () => {
+  // A legacy group also keeps Leaderboard settings on the bar.
+  mount(noModelGroups({}, { groups: [{ ...groupSettings().groups[0], legacy: true }] }));
+  await screen.findByRole("button", { name: "Create group" });
+  for (const name of ["Create group", "Create model group", "Edit group", "Duplicate group", "Leaderboard settings"]) {
+    expect(screen.getByRole("button", { name })).toHaveClass("border", "border-border", "disabled:opacity-45");
+  }
+});
