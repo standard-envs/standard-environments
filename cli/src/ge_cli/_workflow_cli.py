@@ -85,11 +85,17 @@ class WorkflowCli:
 
 
 def hook_command(cli: str) -> str:
-    """The command a CLI runs at each event, by full path: a CLI looks a bare name up
-    on PATH, outside its sandbox, and a project can put its own `se` there."""
-    se = Path(sys.executable).with_name("se")
-    program = shlex.quote(str(se)) if se.is_file() else "se"
-    return f"{program} workflow hook {cli}"
+    """The command a CLI runs at each event: this installation's `se` by full path, as
+    a project can put its own `se` on PATH and hooks run outside the CLI's sandbox."""
+    # Review #4352 (5017042063, 5018185236): an `se` inside the project is not refused,
+    # though whoever can write there can change it. The README tells users, and Code
+    # rule 14 reserves that new refusal for the principal.
+    started = Path(sys.argv[0]).absolute()
+    places = [path.with_name("se") for path in (Path(sys.executable), started)]
+    for se in places:
+        if se.is_file():
+            return f"{shlex.quote(str(se))} workflow hook {cli}"
+    raise ValueError(f"no `se` found at {places[0]} or {places[1]}")
 
 
 def is_hook_command(command: Any, cli: str) -> bool:

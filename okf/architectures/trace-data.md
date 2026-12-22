@@ -118,8 +118,10 @@ The hooks go last: if only they fail, `connect` says so, exits 1 and leaves the
 project connected.
 Each hook names the full path of the `se` that ran `connect` (`hook_command`), because a
 CLI looks a bare name up on PATH, outside its sandbox, and a project can put its own `se`
-there. With no `se` beside the interpreter the name stays bare. Connecting again from
-another installation updates our own entry in its place.
+there. It takes the `se` beside the interpreter, or else the one beside the program that
+was started, since `pip install --user` keeps the two apart. With neither, `connect` says
+where it looked and changes nothing. Connecting again from another installation updates
+our own entry in its place.
 A nonempty `SE_WORKFLOW_ID` overrides
 the project file and must be a UUID.
 The project's file contains no key or server URL. A clone naming a workflow

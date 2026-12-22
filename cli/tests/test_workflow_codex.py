@@ -607,14 +607,38 @@ def test_hooks_name_the_full_path_of_the_se_that_connected(
     assert group == {"hooks": [{"type": "command", "command": command}]}
 
 
-def test_hooks_keep_the_bare_name_when_no_se_is_beside_the_interpreter(
+def test_hooks_name_the_se_that_was_started_when_python_is_elsewhere(
     codex: Codex, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A path to nothing would stop every hook."""
-    _install(monkeypatch, tmp_path / "bare", se=False)
+    """`pip install --user` puts `se` in a folder of its own, away from Python's."""
+    _install(monkeypatch, tmp_path / "python", se=False)
+    (tmp_path / "local").mkdir()
+    (tmp_path / "local" / "se").touch()
+    # Started as the older `ge`, by a path relative to the project.
+    monkeypatch.setattr(sys, "argv", ["../local/ge", "workflow", "connect"])
     assert _connect("--cli", "codex").exit_code == 0
     [group] = _stop_hooks(codex)
-    assert group["hooks"][0]["command"] == "se workflow hook codex"
+    program, *rest = group["hooks"][0]["command"].split()
+    assert rest == ["workflow", "hook", "codex"]
+    assert Path(program).is_absolute()
+    assert Path(program).samefile(tmp_path / "local" / "se")
+
+
+def test_connect_changes_nothing_when_it_cannot_find_its_own_se(
+    codex: Codex, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A bare name would only ever start somebody else's program."""
+    _install(monkeypatch, tmp_path / "python", se=False)
+    monkeypatch.setattr(sys, "argv", [str(tmp_path / "local" / "ge")])
+    project = Path(".se/workflow.json")
+    project.write_text(json.dumps({"workflow_id": OTHER}))
+    result = _connect("--cli", "codex")
+    assert result.exit_code == 1
+    shown = result.output.replace("\n", "")
+    assert f"{tmp_path}/python/se" in shown
+    assert f"{tmp_path}/local/se" in shown
+    assert json.loads(project.read_text()) == {"workflow_id": OTHER}
+    assert not codex.home.exists()
 
 
 @pytest.mark.parametrize(

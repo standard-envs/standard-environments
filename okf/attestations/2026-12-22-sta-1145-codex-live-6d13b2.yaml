@@ -68,3 +68,10 @@
   status: pass
   method: "After the rebase onto f51af58ea, read trace-data.md:88-185 against connect, _workflow_endpoint and _verify_workflow in _workflow.py. The rest was not read again."
   details: "The server check comes before the key, the project and the hooks, and the hooks stay last."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1145-codex-live"
+  at: "2026-12-22T14:04:38.683516Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:112-127 against hook_command and _codex_add_hooks in _workflow_cli.py and connect in _workflow.py. The rest was not read again."
+  details: "The hooks name the se beside the interpreter or beside the program that was started, never a bare name."
