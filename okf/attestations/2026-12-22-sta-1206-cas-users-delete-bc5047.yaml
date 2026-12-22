@@ -22,3 +22,45 @@
   kind: reread
   status: pass
   method: "Read the edited grant sentences against main_vm.tf main_vm_workflow_batch_cleanup and main_vm_plugin_run_cleanup: two bindings of gePluginRunApiCleanup, runtime plus developer accounts, condition startsWith objects/users/ and extract of /objects/users/{owner}/workflows/ non-empty. The rest of each note was not re-read."
+- note: "okf/architectures/capacity-model.md"
+  by: "agent8/sta-1206"
+  at: "2026-12-22T00:57:16.028825Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for users/, workflow batches and plugin-runs delete grants. capacity-model, compute-usage-metering, campaigns, human-review-artifacts, task-qa and temporal-orchestration: no hit, so nothing in them describes the grant. worker-loop line 1691 names the worker's own plugin-runs cleanup grant, which this change does not touch. None of the notes was read beyond that search."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "agent8/sta-1206"
+  at: "2026-12-22T00:57:16.028825Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for users/, workflow batches and plugin-runs delete grants. capacity-model, compute-usage-metering, campaigns, human-review-artifacts, task-qa and temporal-orchestration: no hit, so nothing in them describes the grant. worker-loop line 1691 names the worker's own plugin-runs cleanup grant, which this change does not touch. None of the notes was read beyond that search."
+- note: "okf/architectures/campaigns.md"
+  by: "agent8/sta-1206"
+  at: "2026-12-22T00:57:16.028825Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for users/, workflow batches and plugin-runs delete grants. capacity-model, compute-usage-metering, campaigns, human-review-artifacts, task-qa and temporal-orchestration: no hit, so nothing in them describes the grant. worker-loop line 1691 names the worker's own plugin-runs cleanup grant, which this change does not touch. None of the notes was read beyond that search."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "agent8/sta-1206"
+  at: "2026-12-22T00:57:16.028825Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for users/, workflow batches and plugin-runs delete grants. capacity-model, compute-usage-metering, campaigns, human-review-artifacts, task-qa and temporal-orchestration: no hit, so nothing in them describes the grant. worker-loop line 1691 names the worker's own plugin-runs cleanup grant, which this change does not touch. None of the notes was read beyond that search."
+- note: "okf/architectures/task-qa.md"
+  by: "agent8/sta-1206"
+  at: "2026-12-22T00:57:16.028825Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for users/, workflow batches and plugin-runs delete grants. capacity-model, compute-usage-metering, campaigns, human-review-artifacts, task-qa and temporal-orchestration: no hit, so nothing in them describes the grant. worker-loop line 1691 names the worker's own plugin-runs cleanup grant, which this change does not touch. None of the notes was read beyond that search."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agent8/sta-1206"
+  at: "2026-12-22T00:57:16.028825Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for users/, workflow batches and plugin-runs delete grants. capacity-model, compute-usage-metering, campaigns, human-review-artifacts, task-qa and temporal-orchestration: no hit, so nothing in them describes the grant. worker-loop line 1691 names the worker's own plugin-runs cleanup grant, which this change does not touch. None of the notes was read beyond that search."
+- note: "okf/runbooks/worker-loop.md"
+  by: "agent8/sta-1206"
+  at: "2026-12-22T00:57:16.028825Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched each note for users/, workflow batches and plugin-runs delete grants. capacity-model, compute-usage-metering, campaigns, human-review-artifacts, task-qa and temporal-orchestration: no hit, so nothing in them describes the grant. worker-loop line 1691 names the worker's own plugin-runs cleanup grant, which this change does not touch. None of the notes was read beyond that search."
