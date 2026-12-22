@@ -2,9 +2,9 @@
   by: "agent9/sta-1075-team-persistence-schema"
   at: "2026-12-22T03:44:47.505459Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "read okf/adrs/adr-0063-team-evaluations.md in full and updated schema boundary and sources against STA-1075A migration and ORM tables"
-  details: "Added normalized team lineup, seat credential, trial member evidence, and rubric revision schema boundary"
+  details: "Added normalized team lineup, seat credential, trial member evidence, and rubric revision schema boundary\nRetraction: retracted prior reread stamp because sed output was redirected to /dev/null\nRetracted unverified 03:44 reread entry"
 - note: "okf/architectures/compute-usage-metering.md"
   by: "agent9/sta-1075-team-persistence-schema"
   at: "2026-12-22T03:44:50.080369Z"
@@ -65,6 +65,13 @@
   by: "agent9/sta-1075-team-persistence-schema"
   at: "2026-12-22T03:56:51.890038Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "re-read okf/adrs/adr-0063-team-evaluations.md in full after fixing per-table column scope and Zero publication qualification"
-  details: "Listed exact added nullable columns per table and clarified Zero publication scope"
+  details: "Listed exact added nullable columns per table and clarified Zero publication scope\nRetraction: retracted prior reread stamp because sed output was redirected to /dev/null\nRetracted unverified 03:56 reread entry"
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "agent9/sta-1075-team-persistence-schema"
+  at: "2026-12-22T03:59:04.600899Z"
+  kind: reread
+  status: pass
+  method: "read okf/adrs/adr-0063-team-evaluations.md lines 1-96 in full (output shown) and checked every table/column claim against STA-1075A migration and ORM models"
+  details: "Verified ADR-0063 schema boundary matches 5 new tables and exact per-table nullable columns"
