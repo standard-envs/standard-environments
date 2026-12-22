@@ -231,8 +231,13 @@ class ApiSettings(BaseSettings):
     #: How often the deletion reconcile runs; People calls the sync stale after three.
     identity_sync_interval_seconds: int = Field(default=300, gt=0)
     #: The refinement service's address (ADR-0086); empty, a workflow shows no
-    #: refinement and the routes that link one to a repository answer 404 (ADR-0088).
+    #: refinement, and its records and the link to a repository (ADR-0088) answer 404.
     refinement_service_url: str = ""
+    #: The audience Google's token for that service is made for; empty sends no token,
+    #: which is how a local service runs.
+    refinement_service_audience: str = ""
+    #: The Ed25519 PEM key the app signs each call's claim with (`refinement_claim`).
+    refinement_claim_private_key: SecretStr | None = Field(default=None, exclude=True)
     #: The billing export table (`project.dataset.table`) a month close totals the
     #: invoice from; empty refuses closes saying so.
     billing_export_table: str = ""
@@ -244,7 +249,10 @@ class ApiSettings(BaseSettings):
     )
 
     @field_validator(
-        "github_app_private_key", "review_runners_private_key", mode="before"
+        "github_app_private_key",
+        "refinement_claim_private_key",
+        "review_runners_private_key",
+        mode="before",
     )
     @classmethod
     def _unescape_pem(cls, value: object) -> object:

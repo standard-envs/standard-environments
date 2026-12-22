@@ -34,6 +34,8 @@ sources:
   - resource: "services/api/src/ge_api/routers/uploads.py"
   - resource: "services/api/src/ge_api/services/traces.py"
   - resource: "services/api/src/ge_api/routers/workflows.py"
+  - resource: "services/api/src/ge_api/routers/refinement.py"
+  - resource: "services/api/src/ge_api/services/refinement_service.py"
   - resource: "services/api/src/ge_api/services/trace_ingest.py"
   - resource: "services/api/src/ge_api/services/trace_reads.py"
   - resource: "services/api/migrations/versions/20261222_workflow_deletion.py"
@@ -316,6 +318,19 @@ repository the caller connected, and an admin gets no exception. It locks the
 workflow, then the source `FOR KEY SHARE`, so a source being removed at that moment is
 not found. `workflow_repositories` keeps one row per workflow and cascades from both
 `trace_folders` and `repo_sources`.
+
+The app passes on what the refinement service knows (STA-1380,
+[ADR-0086](../adrs/adr-0086-refinement-service.md)) through three routes of its own:
+`GET /refinement/workflows` for every workflow the caller may read,
+`GET /refinement/workflows/{id}` for one, and `GET /refinement/workflows/{id}/events` for
+its events, a page at a time. `_read_access` decides first, so a workflow the caller can't
+read answers 404 and the service is never asked. Each call carries a signed claim with the
+caller, the owner and the workflows; only the owner's says they may act. The list makes one
+call for each owner and each 200 of their workflows, and answers with the service's
+documents as they came. If the service fails, is slow or refuses, all three answer 503 with
+one sentence, and the reason goes to the log. They answer 404 while
+`GE_API_REFINEMENT_SERVICE_URL` is empty. No page calls them yet. The settings and the key
+are in [the runbook](../runbooks/refinement-service.md).
 
 Creation and rename trim surrounding whitespace and reject an empty name.
 Sharing returns an empty 204 for an eligible recipient or an unknown account.

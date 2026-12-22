@@ -26,7 +26,8 @@ no new service, and to [ADR-0083](adr-0083-combined-hosted-release.md), which ke
 every deployment in this repository. Both also describe one production database; that
 stays true of the app. Everything else in both stands.
 
-This records the target design. Nothing here is built yet.
+This records the target design. The app's side of decision 3 is built for reads
+([runbook](../runbooks/refinement-service.md)); nothing else here is built yet.
 
 ## Context
 
@@ -50,9 +51,9 @@ processes that serve every page.
    ([ADR-0046](adr-0046-prepaid-launch-gate.md)). The app then hands over only what that
    one job may use.
 3. **App to service.** Each call carries the app's Google identity and a short-lived
-   claim signed by the app. The claim names the person looking, the workflow, its owner,
-   and whether that person may act. The service holds only the public key, so it cannot
-   make a claim.
+   claim signed by the app. The claim names the person looking, the workflows it is about,
+   all of one owner, that owner, and whether that person may act. The service holds only
+   the public key, so it cannot make a claim.
 4. **Service to app.** Each call carries a Google identity. Internal routes accept only
    the accounts of the service and its jobs. No shared token is used in either direction.
 5. **The record format is public.** The app's pages read it, so this repository keeps a
@@ -76,6 +77,5 @@ processes that serve every page.
 ## Consequences
 
 - A change to the record format reaches the reader first, then the writer.
-- The app needs code it lacks today: signing a claim, and checking a Google identity on
-  an incoming call.
+- The app needs code it lacks today: checking a Google identity on an incoming call.
 - Public files, pull requests and logs describe only the app's side.

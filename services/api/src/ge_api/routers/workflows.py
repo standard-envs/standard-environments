@@ -19,13 +19,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.db.session import get_sessionmaker
 from ge_api.db.tables import TraceFolder
 from ge_api.deps import (
-    ApiConfig,
     CoreServices,
     CurrentUser,
     DbSession,
     WorkflowTraceStore,
     get_services,
     presented_api_key,
+    require_refinement,
 )
 from ge_api.services import trace_ingest, trace_reads
 from ge_api.services.api_keys import key_opens_workflow
@@ -256,16 +256,10 @@ async def end_workflow_run(
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Run not found") from exc
 
 
-def _require_refinement(config: ApiConfig) -> None:
-    """Answer as an unknown route where the refinement service is not set up."""
-    if not config.refinement_service_url:
-        raise HTTPException(status.HTTP_404_NOT_FOUND)
-
-
 @router.put(
     "/{workflow_id}/repository",
     response_model=WorkflowRepositoryRead,
-    dependencies=[Depends(_require_refinement)],
+    dependencies=[Depends(require_refinement)],
     responses={404: {"description": "Not the caller's workflow or repository"}},
     summary="Link the caller's workflow to a repository they connected, and a folder",
 )
@@ -290,7 +284,7 @@ async def put_workflow_repository(
 @router.delete(
     "/{workflow_id}/repository",
     status_code=status.HTTP_204_NO_CONTENT,
-    dependencies=[Depends(_require_refinement)],
+    dependencies=[Depends(require_refinement)],
     responses={404: {"description": "Not the caller's workflow"}},
     summary="Unlink the caller's workflow from its repository",
 )

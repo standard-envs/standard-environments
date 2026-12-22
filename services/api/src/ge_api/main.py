@@ -81,6 +81,7 @@ from ge_api.routers import (
     plugin_slack,
     plugin_sources,
     prompt_workspaces,
+    refinement,
     repo_sources,
     review,
     review_runners,
@@ -174,6 +175,7 @@ from ge_api.services.live_changes import (
 from ge_api.services.platform_catalogs import stored_platform_catalogs
 from ge_api.services.plugin_cards import publish_plugin_cards
 from ge_api.services.plugin_sources import publish_plugin_sources
+from ge_api.services.refinement_service import RefinementService
 from ge_api.services.round_registry_ask import (
     ask_marked_beside,
     set_round_registry_starter,
@@ -264,6 +266,7 @@ async def _ports_lifespan(
 
     app.state.api_settings = api_settings
     app.state.stream_shutdown = asyncio.Event()
+    app.state.refinement_service = RefinementService(api_settings)
     app.state.sessionmaker = get_sessionmaker(api_settings)
     app.state.workos_users = None
     oidc_factory: OidcFactory | None = getattr(app.state, "oidc_factory", None)
@@ -856,6 +859,7 @@ def create_app(
     app.include_router(trials.router)
     app.include_router(traces.router)
     app.include_router(workflows.router)
+    app.include_router(refinement.router)
     app.include_router(observability.router)
     app.include_router(jobs.router)
     app.include_router(judges.router)
