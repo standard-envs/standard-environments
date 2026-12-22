@@ -1062,13 +1062,16 @@ it("prints axis ticks to their own precision, so 0.010 and 0.015 never both read
   expect([0.01, 0.015].map(axis.axisLabel.formatter)).toEqual(["0.01", "0.015"]);
 });
 
-it("names every point on the cost frontier, over a backing the dashed step cannot run through", () => {
+it("names every point on the cost frontier, in a column right of the plot the dashed step cannot run through", () => {
   const v = { ...patched({}), lineup: [] };
-  const points = (frontierScatter(v, "cost", "cost_frontier", { scope: "all", unit: "usd", xName: "Cost" }).opt.series as Option[]).filter((s) => s.type === "scatter");
+  const { opt } = frontierScatter(v, "cost", "cost_frontier", { scope: "all", unit: "usd", xName: "Cost" });
+  const points = (opt.series as Option[]).filter((s) => s.type === "scatter");
   expect(points.map((s) => (s.label as { show: boolean }).show)).toEqual([true, true]);
-  expect(points.map((s) => (s.label as { backgroundColor: string }).backgroundColor)).toEqual([T.panel, T.panel]);
-  // A fixed width is the box ECharts judges overlap on, so a short name takes none and hides no neighbour.
-  expect(points.map((s) => (s.label as { width?: number }).width)).toEqual([undefined, undefined]);
+  expect(points.map((s) => (s.labelLayout as { x: string }).x)).toEqual(["100%", "100%"]);
+  // On a wide chart the plot stops short of the column, and a short name takes no fixed width.
+  const { option } = (opt.media as { query?: unknown; option: { grid: { right: number }; series: { labelLayout: { dx: number }; label: { width?: number } }[] } }[]).find((m) => !m.query)!;
+  expect(option.series.every((s) => option.grid.right > -s.labelLayout.dx)).toBe(true);
+  expect(option.series.map((s) => s.label.width)).toEqual([undefined, undefined]);
 });
 
 it("says a tied rank is tied, and that its chance of first counts the ties", () => {

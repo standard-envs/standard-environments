@@ -874,6 +874,20 @@ it("keeps a card whose every measure holds one value, naming them instead of dro
   expect(count.closest("details")!.textContent).toContain("Agent failure rate (0.00)");
 });
 
+it("spans the row with a wide card whose every measure holds one value, as when it draws a chart", async () => {
+  const flat = { key: "flat_count", label: "Flat count", unit: "count", direction: "neutral" as const, group: "Behaviour", method: "One value everywhere.", config_aggregate: "mean" as const };
+  const like = stored.configs.find((r) => r.key === "cost_usd")!;
+  serve({ board: { ...stored, metrics: [...stored.metrics.filter((r) => r.group !== "Behaviour"), flat],
+    configs: [...stored.configs, ...stored.configurations.map((c) => ({ ...like, config: c.key, key: flat.key, value: 3, mean: 3 }))],
+    cells: [...stored.cells, ...stored.configurations.flatMap((c) => stored.tasks.map((t) => ({ config: c.key, task: t.task, key: flat.key, mean: 3, n: 1, lo: 3, hi: 3, sd: null })))] } });
+  mount([row(A)]);
+  const behaviour = await screen.findByRole("region", { name: "Behaviour" });
+  /** The Behaviour card titled *name*, which draws no chart here. */
+  const card = (name: RegExp) => { const el = within(behaviour).getByRole("heading", { name }).closest("article")!; expect(within(el).queryByRole("img")).toBeNull(); return el; };
+  expect(card(/^By task/)).toHaveClass("xl:col-span-2");
+  expect(card(/^Ranked/)).not.toHaveClass("xl:col-span-2");
+});
+
 it("explains a grader-pair card in its (i), since the pair it shows has no description of its own", async () => {
   const [first] = stored.configurations;
   serve({ judge: { pairs: [{ a: "recall", b: "review", configs: [{ config: first.id, a: 0.8, b: 0.7 }], cases: [[0.8, 0.7]], config_level: null, case_level: null }] } });

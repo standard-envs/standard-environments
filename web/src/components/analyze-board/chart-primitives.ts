@@ -50,7 +50,7 @@ export const empty = (v: View, text: string, h = 160): Built => {
 };
 
 /** *text* as an ECharts rich-text span in *style*, escaping braces and line breaks. */
-const richSpan = (style: string, text: string) => `{${style}|${text.replaceAll("{", "\uFF5B").replaceAll("}", "\uFF5D").replaceAll("\n", " ")}}`;
+export const richSpan = (style: string, text: string) => `{${style}|${text.replaceAll("{", "\uFF5B").replaceAll("}", "\uFF5D").replaceAll("\n", " ")}}`;
 /** Rich-text styles for two-line upright labels: model name above muted harness and reasoning. */
 function uprightRich(v: View): Option {
   return {
@@ -72,8 +72,8 @@ const FIGURES = [3, 2, 1].map((digits) => ({
   count: new Intl.NumberFormat("en-US", { notation: "compact", maximumSignificantDigits: digits }),
 }));
 let cachedPen: { fn: unknown; ctx: CanvasRenderingContext2D | null } | undefined;
-/** A shared 2D canvas context for measuring upright bar text, or null when canvas is unavailable. */
-function measurePen(): CanvasRenderingContext2D | null {
+/** A shared 2D canvas context for measuring chart text, or null when canvas is unavailable. */
+export function measurePen(): CanvasRenderingContext2D | null {
   if (typeof document === "undefined" || typeof HTMLCanvasElement === "undefined") return null;
   const fn = HTMLCanvasElement.prototype.getContext;
   if (cachedPen?.fn === fn) return cachedPen.ctx;

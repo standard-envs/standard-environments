@@ -205,14 +205,14 @@ export const CARDS: Card[] = [
     // names the task (16 of 84 earlier attempts on production, 2026-11-02).
     show: (v) => usageKeys(v).some((k) => v.m.ids.some((id) => (v.m.round(k, id)?.retried_tasks ?? 0) > 0)),
     upright: (v, c, fit) => retriedTotals(v, c.metric, c.scope, fit) },
-  { sector: "cost", id: "c-frontier", wide: true, scope: true, info: "cost_frontier", title: "Reward against cost",
+  { sector: "cost", id: "c-frontier", scope: true, info: "cost_frontier", title: "Reward against cost",
     build: (v, c) => frontierScatter(v, "cost", "cost_frontier", { scope: c.scope, unit: "usd", xName: "Mean cost per trial (log)" }) },
   { sector: "cost", id: "c-tenth", scope: true, info: "cost_per_tenth", title: "Cost per 0.1 reward",
     // Review finding (PR 1175, a zero-reward run group drops out here) does not apply: no stored
     // frontier row has a cost and a reward of exactly 0 (2026-10-26).
     upright: (v, c, fit) => ranked(v, scopeIds(v, c.scope).map((id) => ({ config: id, value: v.m.frontier(id)?.cost_per_tenth ?? null })), "cost_per_tenth", { upright: fit, unit: "usd", dir: "lower", label: "Cost per 0.1 reward" }) },
 
-  { sector: "time", id: "t-frontier", wide: true, scope: true, info: "time_frontier", title: "Reward against waiting time",
+  { sector: "time", id: "t-frontier", scope: true, info: "time_frontier", title: "Reward against waiting time",
     build: (v, c) => frontierScatter(v, "wall", "time_frontier", { scope: c.scope, unit: "seconds", xName: "Median task wall time (log)" }) },
   { sector: "time", id: "t-spread", scope: true, info: "wall_seconds", title: "Wall time per trial",
     detail: () => "Each bar is the median task wall time across tasks; hover a bar for the quartiles and the fastest and slowest tasks.",
@@ -221,7 +221,7 @@ export const CARDS: Card[] = [
     build: (v, c) => stacked(v, [{ key: "setup_seconds", label: "Environment setup", color: "#d7dce2" }, { key: "agent_setup_seconds", label: "Agent setup", color: "#a9b4c2" },
       { key: "agent_execution_seconds", label: "Agent working", color: "#3fa7d6" }], { scope: c.scope, sortKey: "wall_seconds", unit: "seconds", infoKey: "time_split", share: true,
       after: { key: "verifier_seconds", label: "Grading", color: "#8f7be0" } }) },
-  { sector: "time", id: "t-first-token", wide: true, scope: true, showSingleMetric: true, title: "Time to first token by configuration",
+  { sector: "time", id: "t-first-token", scope: true, showSingleMetric: true, title: "Time to first token by configuration",
     ...ranking(firstToken),
     detail: () => `Each bar shows the median of the task means for that configuration. ${TASK_PERCENTILE}`,
     upright: (v, c, fit) => ranked(v, metricRows(v, c.metric, c.scope), c.metric, { upright: fit }) },
