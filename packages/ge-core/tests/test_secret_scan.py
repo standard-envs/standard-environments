@@ -498,3 +498,14 @@ def test_a_credential_directly_after_a_letter_byte_is_found(secret: bytes) -> No
     scan = LeakScan("blob.bin", PLATFORM)
     scan.feed(b"\xfe" + secret + b"\n")
     assert scan.close() is True
+
+
+def test_se_api_key_in_file_is_reported_once() -> None:
+    """Having se-api-key in both policy shapes and platform_key emits one finding."""
+    key = "".join(("ge", "-", "sk", "-", "0123456789ab", ".", "aB3_-" * 8, "xyz"))
+    payload = f"SE_API_KEY={key}\n".encode()
+    findings: list[str] = []
+    secret_scan.scan_file(
+        io.BytesIO(payload), "notes.txt", len(payload), 0, PLATFORM, findings
+    )
+    assert findings == ["notes.txt: looks like a credential"]

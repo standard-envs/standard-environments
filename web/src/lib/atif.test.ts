@@ -645,6 +645,31 @@ describe("credential redaction (SPEC §8.4j)", () => {
     }
   });
 
+  it("redacts se-api-key across placements while keeping safe prefixes readable", () => {
+    const key = ["ge", "sk", "0123456789ab"].join("-") + "." + "aB3_-".repeat(8) + "xyz";
+    const placements: readonly [string, string][] = [
+      [key, "«redacted:se-api-key»"],
+      [`found ${key} in notes`, "found «redacted:se-api-key» in notes"],
+      [`SE_API_KEY=${key}`, "SE_API_KEY=«redacted:se-api-key»"],
+      [`     1\u2192${key}`, "     1\u2192«redacted:se-api-key»"],
+    ];
+    for (const [raw, expected] of placements) {
+      const out = redactSecrets(raw);
+      expect(out.includes(key)).toBe(false);
+      expect(out === expected).toBe(true);
+    }
+    expect(containsSecret(key)).toBe(true);
+    for (const safe of [
+      "ge-sk-0123456789ab",
+      "ge-sk-anthropic",
+      "ge-sk-cred-1",
+      "ge-sk-cred-0123456789ab",
+    ]) {
+      expect(redactSecrets(safe)).toBe(safe);
+      expect(containsSecret(safe)).toBe(false);
+    }
+  });
+
   it("redacts a credential out of tool-call arguments, however deeply nested", () => {
     const secret = `sk-ant-api03-${"Z".repeat(40)}`;
     const run = deriveRun(

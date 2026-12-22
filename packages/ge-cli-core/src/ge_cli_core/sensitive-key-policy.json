@@ -63,6 +63,10 @@
       "pattern": "\\bsk-ant-[A-Za-z0-9_-]{16,}"
     },
     {
+      "name": "se-api-key",
+      "pattern": "\\bge-sk-[0-9a-f]{12}\\.[A-Za-z0-9_-]{20,}"
+    },
+    {
       "name": "openai-api-key",
       "pattern": "\\bsk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{20,}"
     },
