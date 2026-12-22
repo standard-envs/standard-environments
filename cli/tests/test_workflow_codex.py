@@ -550,7 +550,8 @@ def test_connect_adds_hooks_after_the_ones_already_there(codex: Codex) -> None:
         "SubagentStart",
         "SubagentStop",
     }
-    assert {hook["command"] for hook in ours.values()} == {"se workflow hook codex"}
+    se = Path(sys.executable).with_name("se")
+    assert {hook["command"] for hook in ours.values()} == {f"{se} workflow hook codex"}
     waits = {
         event: hook["timeout"] for event, hook in ours.items() if "timeout" in hook
     }
@@ -561,6 +562,94 @@ def test_connect_adds_hooks_after_the_ones_already_there(codex: Codex) -> None:
     before = path.read_bytes()
     assert _connect("--cli", "codex").exit_code == 0
     assert path.read_bytes() == before
+
+
+def _stop_hooks(codex: Codex) -> list[Any]:
+    """The groups of one event as Codex would read them."""
+    return json.loads((codex.home / "hooks.json").read_text())["hooks"]["Stop"]
+
+
+def _install(monkeypatch: pytest.MonkeyPatch, folder: Path, *, se: bool = True) -> None:
+    """Run as an installation whose programs are in *folder*."""
+    folder.mkdir(parents=True)
+    if se:
+        (folder / "se").touch()
+    monkeypatch.setattr(sys, "executable", str(folder / "python"))
+
+
+def test_hooks_name_the_full_path_of_the_se_that_connected(
+    codex: Codex, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Codex looks a bare name up on PATH, where a project can put its own `se`."""
+    _install(monkeypatch, tmp_path / "my tools")
+    assert _connect("--cli", "codex").exit_code == 0
+    [group] = _stop_hooks(codex)
+    command = f"'{tmp_path}/my tools/se' workflow hook codex"
+    assert group == {"hooks": [{"type": "command", "command": command}]}
+
+
+def test_hooks_keep_the_bare_name_when_no_se_is_beside_the_interpreter(
+    codex: Codex, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A path to nothing would stop every hook."""
+    _install(monkeypatch, tmp_path / "bare", se=False)
+    assert _connect("--cli", "codex").exit_code == 0
+    [group] = _stop_hooks(codex)
+    assert group["hooks"][0]["command"] == "se workflow hook codex"
+
+
+@pytest.mark.parametrize(
+    "earlier",
+    [
+        ["se workflow hook codex"],
+        ["'/old tools/se' workflow hook codex"],
+        ["se workflow hook codex", "/old/se workflow hook codex"],
+    ],
+    ids=["bare", "other path", "two"],
+)
+def test_connecting_again_replaces_our_own_entry_in_its_place(
+    codex: Codex, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, earlier: list[str]
+) -> None:
+    """One entry is left, and the user's keep the places their approval is tied to."""
+    _install(monkeypatch, tmp_path / "new")
+    before, after = ({"type": "command", "command": name} for name in ("a", "b"))
+    ours = [
+        {"type": "command", "command": command, "timeout": 9} for command in earlier
+    ]
+    groups = [{"hooks": [before]}, {"hooks": [ours[0], after]}]
+    groups += [{"hooks": [extra]} for extra in ours[1:]] + [{"hooks": [after]}]
+    codex.home.mkdir()
+    (codex.home / "hooks.json").write_text(json.dumps({"hooks": {"Stop": groups}}))
+    assert _connect("--cli", "codex").exit_code == 0
+    new = {**ours[0], "command": f"{tmp_path}/new/se workflow hook codex"}
+    assert _stop_hooks(codex) == [
+        {"hooks": [before]},
+        {"hooks": [new, after]},
+        *[{"hooks": []} for _ in ours[1:]],
+        {"hooks": [after]},
+    ]
+
+
+def test_connect_leaves_commands_that_only_look_like_ours(codex: Codex) -> None:
+    """A wrapper, another command and an unreadable one all belong to the user."""
+    theirs = [
+        {"type": "command", "command": command}
+        for command in (
+            "my-se workflow hook codex",
+            "log se workflow hook codex",
+            "se workflow hook codex --mine",
+            "se workflow hook",
+            "se workflow hook 'codex",
+        )
+    ]
+    codex.home.mkdir()
+    (codex.home / "hooks.json").write_text(
+        json.dumps({"hooks": {"Stop": [{"hooks": [*theirs, {"type": "prompt"}]}]}})
+    )
+    assert _connect("--cli", "codex").exit_code == 0
+    kept, ours = _stop_hooks(codex)
+    assert kept == {"hooks": [*theirs, {"type": "prompt"}]}
+    assert len(ours["hooks"]) == 1
 
 
 def test_connect_keeps_a_linked_hooks_file_linked(codex: Codex, tmp_path: Path) -> None:

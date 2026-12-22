@@ -54,3 +54,10 @@
   status: pass
   method: "Read trace-data.md:90-98 and 152-174 against connect and _replace_settings in _workflow.py, status and done there, Session.send in _workflow_batches.py, _codex_parent in _workflow_cli.py and _metrics in codex_session.py. The rest was not read again."
   details: "Hooks are written last; usage with no step is sent; a missing count is unknown; status and done read different variables."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1145-codex-live"
+  at: "2026-12-22T12:48:32.983117Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:90-106 against hook_command, is_hook_command and _codex_add_hooks in _workflow_cli.py and connect in _workflow.py. The rest was not read again."
+  details: "Hooks name the full path of the se that connected."

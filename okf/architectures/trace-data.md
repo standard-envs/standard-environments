@@ -116,6 +116,10 @@ and saves that key in the user's `se` config folder with owner-only permissions;
 that CLI's own settings file, after the user's; without it no CLI setting changes.
 The hooks go last: if only they fail, `connect` says so, exits 1 and leaves the
 project connected.
+Each hook names the full path of the `se` that ran `connect` (`hook_command`), because a
+CLI looks a bare name up on PATH, outside its sandbox, and a project can put its own `se`
+there. With no `se` beside the interpreter the name stays bare. Connecting again from
+another installation updates our own entry in its place.
 A nonempty `SE_WORKFLOW_ID` overrides
 the project file and must be a UUID.
 The project's file contains no key or server URL. A clone naming a workflow

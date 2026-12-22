@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
+import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -80,6 +82,23 @@ class WorkflowCli:
     #: Returns the user's hook file and its new content, for `connect --cli`.
     add_hooks: Callable[[], tuple[Path, str]] | None = None
     approval: str = ""
+
+
+def hook_command(cli: str) -> str:
+    """The command a CLI runs at each event, by full path: a CLI looks a bare name up
+    on PATH, outside its sandbox, and a project can put its own `se` there."""
+    se = Path(sys.executable).with_name("se")
+    program = shlex.quote(str(se)) if se.is_file() else "se"
+    return f"{program} workflow hook {cli}"
+
+
+def is_hook_command(command: Any, cli: str) -> bool:
+    """Whether *command* is one `hook_command` wrote, from any installation."""
+    try:
+        program, *arguments = shlex.split(command)
+    except (AttributeError, TypeError, ValueError):
+        return False
+    return Path(program).name == "se" and arguments == ["workflow", "hook", cli]
 
 
 def _claude_accept_hook(event: dict[str, Any]) -> AcceptedHook | None:
@@ -218,7 +237,6 @@ CLAUDE_CODE = WorkflowCli(
 )
 
 
-CODEX_COMMAND = "se workflow hook codex"
 #: Seconds Codex waits for each hook. The two with a number get one unless told, and
 #: at most three.
 _CODEX_HOOKS: dict[str, int | None] = {
@@ -323,8 +341,9 @@ def _codex_read_group(
 
 
 def _codex_add_hooks() -> tuple[Path, str]:
-    """Add our handler after the user's own: Codex ties approval to list position."""
-    path = _codex_home() / "hooks.json"
+    """Add our handler after the user's own, or update ours in its place: Codex ties
+    approval to list position."""
+    path, command = _codex_home() / "hooks.json", hook_command("codex")
     try:
         settings = json.loads(path.read_text())
     except FileNotFoundError:
@@ -338,19 +357,22 @@ def _codex_add_hooks() -> tuple[Path, str]:
         groups = hooks.setdefault(event, [])
         if not isinstance(groups, list):
             raise ValueError(f"{path} does not hold a list for {event}")
-        handler: dict[str, Any] = {"type": "command", "command": CODEX_COMMAND}
+        ours = [
+            (group["hooks"], hook)
+            for group in groups
+            if isinstance(group, dict) and isinstance(group.get("hooks"), list)
+            for hook in group["hooks"]
+            if isinstance(hook, dict) and is_hook_command(hook.get("command"), "codex")
+        ]
+        if ours:
+            ours[0][1]["command"] = command
+            for hooks_of_group, extra in ours[1:]:
+                hooks_of_group.remove(extra)
+            continue
+        handler: dict[str, Any] = {"type": "command", "command": command}
         if timeout is not None:
             handler["timeout"] = timeout
-        if not any(
-            isinstance(group, dict)
-            and isinstance(group.get("hooks"), list)
-            and any(
-                isinstance(hook, dict) and hook.get("command") == CODEX_COMMAND
-                for hook in group["hooks"]
-            )
-            for group in groups
-        ):
-            groups.append({"hooks": [handler]})
+        groups.append({"hooks": [handler]})
     return path, json.dumps(settings, indent=2, ensure_ascii=False) + "\n"
 
 
@@ -365,8 +387,8 @@ CODEX = WorkflowCli(
     add_hooks=_codex_add_hooks,
     approval=(
         "Codex sends nothing until you approve the hooks: open Codex in this project "
-        "and, when it asks or under /hooks, trust each one that runs "
-        "`se workflow hook codex`."
+        "and, when it asks or under /hooks, trust each one that ends "
+        "in `workflow hook codex`."
     ),
 )
 
