@@ -1,0 +1,70 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "agent10/sta-1174"
+  at: "2026-12-22T22:49:32.802718Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for mcp, mcp==2.3.0 and ge-api; no matches. The note was not read."
+  details: "Added direct mcp==2.3.0 to services/api/pyproject.toml; uv.lock adds only the ge-api -> mcp declaration edge and mcp stays at 2.3.0."
+- note: "okf/architectures/harbor-fork-pin-history.md"
+  by: "agent10/sta-1174"
+  at: "2026-12-22T22:49:34.453402Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for mcp, mcp==2.3.0 and ge-api; the only mcp hits are historical Harbor/agy/fastmcp pin lines (mcp<2.0, mcp==1.12.2), not the API declaration. The note was not read."
+  details: "Added direct mcp==2.3.0 to services/api/pyproject.toml; uv.lock adds only the ge-api -> mcp declaration edge and mcp stays at 2.3.0."
+- note: "okf/research/aikido-2026-10-05.md"
+  by: "agent10/sta-1174"
+  at: "2026-12-22T22:49:36.185957Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for mcp, mcp==2.3.0 and ge-api; no matches. The note was not read."
+  details: "Added direct mcp==2.3.0 to services/api/pyproject.toml; uv.lock adds only the ge-api -> mcp declaration edge and mcp stays at 2.3.0."
+- note: "okf/research/aikido-2026-10-23.md"
+  by: "agent10/sta-1174"
+  at: "2026-12-22T22:49:37.856477Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for mcp, mcp==2.3.0 and ge-api; the only hit is a uv sync --package ge-api example, with no mcp mention. The note was not read."
+  details: "Added direct mcp==2.3.0 to services/api/pyproject.toml; uv.lock adds only the ge-api -> mcp declaration edge and mcp stays at 2.3.0."
+- note: "okf/research/aikido-2026-10-25.md"
+  by: "agent10/sta-1174"
+  at: "2026-12-22T22:49:39.712475Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for mcp, mcp==2.3.0 and ge-api; no matches. The note was not read."
+  details: "Added direct mcp==2.3.0 to services/api/pyproject.toml; uv.lock adds only the ge-api -> mcp declaration edge and mcp stays at 2.3.0."
+- note: "okf/research/aikido-grpcio-2026-12-06.md"
+  by: "agent10/sta-1174"
+  at: "2026-12-22T22:49:41.627293Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for mcp, mcp==2.3.0 and ge-api; no matches. The note was not read."
+  details: "Added direct mcp==2.3.0 to services/api/pyproject.toml; uv.lock adds only the ge-api -> mcp declaration edge and mcp stays at 2.3.0."
+- note: "okf/research/dependabot-2026-12-22.md"
+  by: "agent10/sta-1174"
+  at: "2026-12-22T22:49:43.528486Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for mcp, mcp==2.3.0 and ge-api; no matches. The note was not read."
+  details: "Added direct mcp==2.3.0 to services/api/pyproject.toml; uv.lock adds only the ge-api -> mcp declaration edge and mcp stays at 2.3.0."
+- note: "okf/research/pydantic-2142-cves-2026-12-06.md"
+  by: "agent10/sta-1174"
+  at: "2026-12-22T22:49:45.435831Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for mcp, mcp==2.3.0 and ge-api; hits are the benchmark-builder eval worlds pins, not the API dependency declaration. The note was not read."
+  details: "Added direct mcp==2.3.0 to services/api/pyproject.toml; uv.lock adds only the ge-api -> mcp declaration edge and mcp stays at 2.3.0."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "agent10/sta-1174"
+  at: "2026-12-22T22:49:47.270587Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for mcp, mcp==2.3.0 and ge-api; no matches. The note was not read."
+  details: "Added direct mcp==2.3.0 to services/api/pyproject.toml; uv.lock adds only the ge-api -> mcp declaration edge and mcp stays at 2.3.0."
+- note: "okf/runbooks/pants-pilot.md"
+  by: "agent10/sta-1174"
+  at: "2026-12-22T22:49:49.066777Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for mcp, mcp==2.3.0 and ge-api; no matches. The note was not read."
+  details: "Added direct mcp==2.3.0 to services/api/pyproject.toml; uv.lock adds only the ge-api -> mcp declaration edge and mcp stays at 2.3.0."

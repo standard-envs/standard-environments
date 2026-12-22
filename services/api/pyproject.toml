@@ -11,6 +11,8 @@ dependencies = [
     # anthropic-usage is the Agent SDK this service's usage check imports.
     # langgraph-runner is what a LangGraph plugin's graph imports in the plugin-run image.
     "ge-core[anthropic-usage,langgraph-runner]",
+    # Direct MCP SDK pin (ADR-0090).
+    "mcp==2.3.0",
     "fastapi==0.163.2",
     "uvicorn[standard]==0.52.3",
     "sqlalchemy[asyncio]==2.0.52",
