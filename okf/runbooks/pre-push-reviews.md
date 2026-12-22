@@ -328,6 +328,17 @@ them together and rejects blank instructions on new runs and receipts while
 retaining compatibility with legacy receipts that omit the field.
 Check the transcript for the plugin reads before claiming a toolkit review.
 
+Before editing a function, look up its references and follow aliases, wrappers
+and registered callbacks to the callers. Check how each caller uses the result,
+handles exceptions and depends on side effects. After the edit, verify each
+distinct use, including callers that should behave as before. Repeat this
+when a review fix changes another function (Code rules 15 and 16).
+
+For example, if a regrade should omit the original agent’s cost, check where
+the cost reader gets its inputs. A test that only inspects the top-level field
+misses costs in individual steps. Pass both an original run and its regrade
+through the reader and check that only the original retains that spend.
+
 Verification covers changed files and directly affected behavior, plus relevant
 shared contracts and static checks. Package ownership alone does not authorize
 running every API, worker or web test. Push through the hook. Before any test runs it
@@ -1049,6 +1060,10 @@ Run only one watcher per state file, retain the state when resuming, and use
 Wait for process output through the host's event notification or process-wait tool;
 repeated agent turns that merely ask for status defeat the cost saving.
 After handling an event, re-run the same command with the same state file.
+
+After each push, wait for reviews of the new commit and read the comments
+before merging. Group related fixes and check their callers together before
+pushing again. Using `--no-verify` skips local checks only (Git rule 15).
 
 A submitted Codex review or a completed Codex check must name the current head;
 structured Codex summaries retain their lane-specific status and commit scope.
