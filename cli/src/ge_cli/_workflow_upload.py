@@ -130,6 +130,8 @@ def _flush(lead: Session, target: Destination, batches: list[list[str]]) -> None
             with lead.record_refusal():
                 lead.end(target, whole_run=not named)
                 lead.save(ended=True, ending=False)
+        elif force and target.cli.on_ended is not None:
+            target.cli.on_ended(lead)
     except UploadFailed:
         return
     if force or stopped != row["stopped"]:
@@ -141,6 +143,7 @@ def _take_wakes(
 ) -> list[list[str]] | None:
     """Coalesce the burst and save lifecycle changes before removing its wakes.
     Return the calls of each finished reply, or None when nothing is to be sent."""
+    from ge_cli._workflow_cli import record_wake_marks
     wakes = sorted(folder.glob("*.wake"))
     if not wakes:
         return None
@@ -164,6 +167,9 @@ def _take_wakes(
             files = lead.row.setdefault("files", {}).setdefault(name, [])
             if file not in files:
                 files.append(file)
+        if "ts" in event:
+            record_wake_marks(lead.row, lead.root, event)
+            lead.row["last_wake_ts"] = float(event["ts"])
         if (kind == "SessionStart" and event["resume"]) or (
             kind == "UserPromptSubmit" and lead.row.get("ended")
         ):
@@ -254,6 +260,23 @@ def _enqueue(
             _flush(lead, target, batches)
 
 
+def _hook_scrubber(workflow: str) -> Any:
+    """Build a scrubber covering known shapes, provider env vars, and saved keys."""
+    from ge_cli import _push
+    from ge_cli import _workflow_state as state
+    from ge_cli._traces import credential_materials
+    from ge_cli_core.harbor.safe_read import read_confined_text
+    from ge_cli_core.scrubber import Scrubber, has_credential_shape
+
+    key = read_confined_text(state.key_path(workflow), root=state.home()).strip()
+    try:
+        login_key = _push.load_login().key
+    except _push.PushRefused:
+        login_key = ""
+    materials = credential_materials(login_key, key)
+    return Scrubber(value for value in materials if has_credential_shape(value))
+
+
 def upload(event: dict[str, Any], *, cli: str | None = None) -> None:
     """Accept a hook payload for a registered CLI and connected project."""
     from ge_cli import _workflow_cli as registry
@@ -301,6 +324,8 @@ def upload(event: dict[str, Any], *, cli: str | None = None) -> None:
         return
     if off and kind == "SessionStart" and not lead.started:
         return
+    if not off and adapter.record_hook is not None:
+        adapter.record_hook(lead, event, _hook_scrubber(workflow))
     _enqueue(adapter, lead, accepted.wake, run, local=off)
 
 

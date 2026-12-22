@@ -24,8 +24,12 @@ sources:
   - resource: "packages/ge-cli-core/src/ge_cli_core/trace_layout.py"
   - resource: "packages/ge-cli-core/src/ge_cli_core/claude_code_projection.py"
   - resource: "packages/ge-cli-core/src/ge_cli_core/codex_session.py"
+<<<<<<< HEAD
   - resource: "packages/ge-cli-core/src/ge_cli_core/antigravity_session.py"
   - resource: "packages/ge-cli-core/src/ge_cli_core/pi_session.py"
+=======
+  - resource: "packages/ge-cli-core/src/ge_cli_core/grok_session.py"
+>>>>>>> af8a03c7e (Trace Grok terminal sessions live from its own hooks (STA-1145))
   - resource: "services/api/src/ge_api/db/session.py"
   - resource: "services/api/src/ge_api/db/tables/traces.py"
   - resource: "services/api/src/ge_api/db/tables/uploads.py"
@@ -62,11 +66,19 @@ covers:
   - "cli/tests/test_workflow_cli_rows.py"
   - "cli/tests/test_workflow_upload.py"
   - "cli/tests/test_workflow_codex.py"
+<<<<<<< HEAD
   - "cli/tests/test_workflow_pi.py"
   - "packages/ge-core/tests/test_trace_layout.py"
   - "packages/ge-cli-core/tests/test_claude_session_projection.py"
   - "packages/ge-cli-core/tests/test_codex_session_projection.py"
   - "packages/ge-cli-core/tests/test_pi_session_projection.py"
+=======
+  - "cli/tests/test_workflow_grok.py"
+  - "packages/ge-core/tests/test_trace_layout.py"
+  - "packages/ge-cli-core/tests/test_claude_session_projection.py"
+  - "packages/ge-cli-core/tests/test_codex_session_projection.py"
+  - "packages/ge-cli-core/tests/test_grok_session_projection.py"
+>>>>>>> af8a03c7e (Trace Grok terminal sessions live from its own hooks (STA-1145))
   - "services/api/tests/test_traces.py"
   - "services/api/tests/test_trace_ingest.py"
   - "services/api/tests/test_workflow_reads.py"
@@ -122,7 +134,7 @@ again to correct the address.
 The command stores the UUID in `.se/workflow.json` at the
 Git root, or the current directory outside Git. It prompts for the workflow key
 and saves that key in the user's `se` config folder with owner-only permissions;
-`--key-stdin` reads it from standard input. `--cli codex` also adds our hooks to
+`--key-stdin` reads it from standard input. `--cli codex` or `--cli grok` also adds our hooks to
 that CLI's own settings file, after the user's; without it no CLI setting changes.
 The hooks go last: if only they fail, `connect` says so, exits 1 and leaves the
 project connected.
@@ -173,8 +185,8 @@ its original stdin and inherited environment, with `-PE` as above for every CLI,
 package reached only through `PYTHONPATH` sends nothing; that uploader owns
 session state and dispatches per-CLI hook validation, child discovery and
 session projection through `ge_cli._workflow_cli.WORKFLOW_CLIS` (the
-`claude-code`, `codex`, `antigravity` and `pi` rows). `se workflow hook <cli>` names
-the row and no name means `claude-code`; the fast entry does not import that registry.
+`claude-code`, `codex`, `antigravity`, `pi` and `grok` rows). `se workflow hook <cli>`
+names the row and no name means `claude-code`; the fast entry does not import that registry.
 
 For Claude Code, each worker records the hook event before trying the lead's
 waiter lock. One waiter can block on the send lock. It releases the waiter
@@ -280,6 +292,21 @@ sent in the metric names the server prices, with reasoning tokens under
 `extra.reasoning_tokens` (already inside `output`), the one-hour cache-write
 subset under `extra.cache_creation`, and positive finite `usage.cost.total`
 under `metrics.cost_usd` (leaving zero or missing costs to server estimation).
+
+For Grok terminal 2.0.25, `se workflow connect <id> --cli grok` merges nine hooks into
+`~/.grok/hooks/standardenvs.json` (or `$GROK_HOME/hooks/standardenvs.json`) without
+modifying other hook files. Hooks inherit their terminal's `SE_WORKFLOW_` variables
+and require folder trust before running. Grok's
+transcript under `agent-host/projects/<project>/agent-transcripts/<session>/<session>.jsonl`
+holds prompts, assistant text and tool calls without tool results or timestamps, and
+rewrites the trailing assistant record in place. The `grok` row masks each
+`PostToolUse` / `PostToolUseFailure` result before writing it privately (mode `0600`)
+under the session's state folder, joins it by `toolUseId` once a later record follows
+(with all calls answered) or at `Stop` (`end_turn`), `StopCancelled`, `StopFailure` or
+`SessionEnd`, deletes each result file once the server confirms its step (and deletes
+any unjoined results when session end is confirmed), and excludes turns in or crossing
+off periods using numeric prompt and file-size marks recorded by the hooks. Sub-agents
+were not observed and are not tracked.
 
 The worker resolves the configured Claude home once and accepts paths under
 either spelling. It refuses links below that root. When an enabled hook

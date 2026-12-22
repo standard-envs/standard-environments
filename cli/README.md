@@ -445,3 +445,32 @@ these Pi limits: a `--session-dir` passed only on the command line, or a
 instead), a killed session stays open until
 you end it on the run page, `!` shell commands are not shown, and tokens spent on
 compaction are not counted.
+
+#### Grok
+
+Run `se workflow connect <workflow-id> --cli grok` to connect the project and add nine
+hooks to `~/.grok/hooks/standardenvs.json` (or `$GROK_HOME/hooks/standardenvs.json`).
+Your other hook files under `hooks/` and any existing entries in `standardenvs.json`
+stay as they are. Without `--cli`, `connect` leaves your Grok settings alone. Grok holds
+back even personal hooks until you trust the folder: open Grok in the project and accept
+the folder trust prompt, run `/hooks-trust`, or start Grok with `--trust`.
+
+The hooks run at session start, at each prompt, before and after each tool call (and on
+tool dispatch or MCP failures), at turn stop (including cancelled and failed turns), and
+at session end. Grok's transcript holds prompts, assistant text and tool calls, never
+tool results, and rewrites the active assistant record in place as calls are added. The
+worker therefore holds the trailing assistant record until `Stop` (`end_turn`) or until
+a later record follows it with all of its tool results received, and keeps each tool
+result on your disk under `se`'s private config folder, masked before writing, until it
+is joined by `toolUseId` and confirmed by the server, then deletes it (and cleans up any
+unjoined results when session end is confirmed). `toolResultTruncated` can be true with
+nothing missing, so results are kept whole and never labelled cut on that flag.
+
+Grok hooks inherit the terminal's `SE_WORKFLOW_ID`, `SE_WORKFLOW_RUN`,
+`SE_WORKFLOW_LANE` and `SE_WORKFLOW_SEAT` variables. `--continue` resumes with the same
+session ID and reopens the run. The worker reads only the transcript Grok names under
+`agent-host/projects/<project>/agent-transcripts/<session>/<session>.jsonl` inside your
+Grok home, never through a link. Grok's transcript lines carry no timestamps, token
+counts, model name or CLI version: token counts are omitted, and `se workflow off`
+relies on the installed hooks observing turns to exclude work done while off or crossing
+a switch. Sub-agents were not observed in Grok 2.0.25 and are not tracked.

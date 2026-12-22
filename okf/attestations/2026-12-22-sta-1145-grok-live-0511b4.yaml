@@ -1,0 +1,21 @@
+- note: "okf/architectures/trace-data.md"
+  by: "antigravity/sta-1145-grok-live"
+  at: "2026-12-22T11:39:13.578725Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:85-180 and adr-0079:95-140 against _workflow_cli.py, _workflow_upload.py, _workflow_batches.py and grok_session.py. The rest of each note was not read again."
+  details: "Grok terminal 2.0.25 hook install, terminal_settings=True, masked on-disk tool results joined by toolUseId and deleted on confirmation/end, and off-period mark exclusion."
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "antigravity/sta-1145-grok-live"
+  at: "2026-12-22T11:39:13.578725Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:85-180 and adr-0079:95-140 against _workflow_cli.py, _workflow_upload.py, _workflow_batches.py and grok_session.py. The rest of each note was not read again."
+  details: "Grok terminal 2.0.25 hook install, terminal_settings=True, masked on-disk tool results joined by toolUseId and deleted on confirmation/end, and off-period mark exclusion."
+- note: "okf/architectures/docs-authoring.md"
+  by: "antigravity/sta-1145-grok-live"
+  at: "2026-12-22T11:39:16.381925Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because docs_seed/cli.json gained one paragraph, cli-workflow-grok. Searched the note for cli-workflow, se workflow, GROK_HOME, grok and standardenvs.json: the only hits are lines 379 and 381 (Grok sign-in table), which this PR does not touch. The note was not read in full."
+  details: "No change: one guide paragraph."

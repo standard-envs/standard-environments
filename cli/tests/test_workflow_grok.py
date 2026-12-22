@@ -1,0 +1,652 @@
+"""Grok terminal sessions reach their workflow live, from made-up logs and hooks."""
+
+from __future__ import annotations
+
+import json
+import sys
+import time
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+import httpx
+import pytest
+from typer.testing import CliRunner
+
+from ge_cli import _entry, _push
+from ge_cli import _workflow_state as state
+from ge_cli.main import app
+from ge_cli_core.models.credential import PROVIDER_CREDENTIAL_ENV_NAMES
+
+WORKFLOW = "12345678-1234-4234-8234-123456789abc"
+OTHER = "87654321-4321-4321-8321-cba987654321"
+KEY = "mapped-workflow-fixture-key"
+SID = "66749dd3-84e3-4016-aa8f-c48cfe8ab500"
+OTHER_SID = "bb5c187c-ca0b-482f-8144-6909d0e43ad1"
+
+
+class Grok:
+    """A scratch Grok home whose transcripts and hooks match grok 2.0.25 shapes."""
+
+    def __init__(self, home: Path) -> None:
+        """Use *home* as GROK_HOME."""
+        self.home = home
+        self.lines: dict[Path, list[bytes]] = {}
+        self.now = 1_766_400_000.0
+
+    def file(self, sid: str = SID, slug: str = "scratch-proj") -> Path:
+        """The transcript path grok 2.0.25 uses for *sid*."""
+        return (
+            self.home
+            / "agent-host"
+            / "projects"
+            / slug
+            / "agent-transcripts"
+            / sid
+            / f"{sid}.jsonl"
+        )
+
+    def _flush_file(self, path: Path) -> None:
+        """Write the current record list to *path*."""
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"".join(self.lines[path]))
+
+    def user(self, path: Path, text: str) -> None:
+        """Append one user record."""
+        rec = {"role": "user", "message": {"content": [{"type": "text", "text": text}]}}
+        self.lines.setdefault(path, []).append(json.dumps(rec).encode() + b"\n")
+        self._flush_file(path)
+
+    def assistant(self, path: Path, *blocks: dict[str, Any]) -> None:
+        """Append one assistant record."""
+        rec = {"role": "assistant", "message": {"content": list(blocks)}}
+        self.lines.setdefault(path, []).append(json.dumps(rec).encode() + b"\n")
+        self._flush_file(path)
+
+    def rewrite_last(self, path: Path, *blocks: dict[str, Any]) -> None:
+        """Rewrite the last assistant record in place, as grok 2.0.25 does."""
+        rec = {"role": "assistant", "message": {"content": list(blocks)}}
+        self.lines[path][-1] = json.dumps(rec).encode() + b"\n"
+        self._flush_file(path)
+
+    def hook(
+        self,
+        event_name: str,
+        path: Path | None,
+        *,
+        sid: str = SID,
+        ts: float | None = None,
+        **extra: Any,
+    ) -> None:
+        """Deliver one Grok hook payload with both camelCase and snake_case keys."""
+        from ge_cli._workflow_upload import upload
+
+        if ts is None:
+            self.now += 1.0
+            ts = self.now
+        stamp = datetime.fromtimestamp(ts, tz=UTC).isoformat().replace("+00:00", "Z")
+        pascal = "".join(part.capitalize() for part in event_name.split("_"))
+        event: dict[str, Any] = {
+            "hookEventName": event_name,
+            "hook_event_name": pascal,
+            "sessionId": sid,
+            "session_id": sid,
+            "timestamp": stamp,
+            "cwd": str(Path.cwd()),
+            "workspaceRoot": str(Path.cwd()),
+            "permissionMode": "bypassPermissions",
+            "permission_mode": "bypassPermissions",
+            **extra,
+        }
+        if path is not None:
+            event["transcriptPath"] = str(path)
+            event["transcript_path"] = str(path)
+        upload(event, cli="grok")
+
+
+def _text(value: str) -> dict[str, Any]:
+    """One text block."""
+    return {"type": "text", "text": value}
+
+
+def _call(call_id: str, name: str, **args: Any) -> dict[str, Any]:
+    """One tool_use block."""
+    return {"type": "tool_use", "id": call_id, "name": name, "input": args}
+
+
+def _result_files(project: Path, workflow: str = WORKFLOW) -> list[Path]:
+    """Every pending Grok tool-result file on disk for *project* and *workflow*."""
+    found: list[Path] = []
+    for session_path, _ in state.sessions(project, workflow):
+        folder = session_path.with_suffix("") / "results"
+        if folder.is_dir():
+            found.extend(sorted(folder.glob("*.json")))
+    return found
+
+
+@pytest.fixture
+def grok(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Grok:
+    """Connect a scratch project and give it an isolated GROK_HOME."""
+    project = tmp_path / "project"
+    (project / ".se").mkdir(parents=True)
+    (project / ".se" / "workflow.json").write_text(
+        json.dumps({"workflow_id": WORKFLOW})
+    )
+    monkeypatch.chdir(project)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("SE_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setenv("GROK_HOME", str(tmp_path / "grok"))
+    for name in (
+        *PROVIDER_CREDENTIAL_ENV_NAMES,
+        "SE_WORKFLOW_ID",
+        "SE_WORKFLOW_RUN",
+        "SE_WORKFLOW_LANE",
+        "SE_WORKFLOW_SEAT",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    _push.save_login(_push.Login(url="https://example.test/api", key="login-key"))
+    for workflow in (WORKFLOW, OTHER):
+        key = state.key_path(workflow)
+        key.parent.mkdir(parents=True, exist_ok=True)
+        key.write_text(KEY)
+    monkeypatch.setattr(time, "sleep", lambda seconds: None)
+    return Grok(tmp_path / "grok")
+
+
+@pytest.fixture
+def sent(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, dict[str, Any]]]:
+    """Capture requests behind a stand-in server enforcing contiguous step ids."""
+    requests: list[tuple[str, dict[str, Any]]] = []
+    counts: dict[str, int] = {}
+
+    def accept(request: httpx.Request) -> httpx.Response:
+        """Accept batches and ends as the platform does."""
+        body = json.loads(request.content)
+        route = request.url.path.split("/")[-1]
+        requests.append((route, body))
+        if route == "end":
+            return httpx.Response(200, json={"run_id": str(uuid4()), "ended_at": "now"})
+        for step in body["steps"]:
+            assert step["step_id"] == counts.get(body["session"], 0) + 1
+            counts[body["session"]] = step["step_id"]
+        return httpx.Response(
+            200,
+            json=dict(
+                stored=True,
+                last_batch=body["batch"],
+                last_step_id=counts.get(body["session"], 0),
+            ),
+        )
+
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(accept))
+    )
+    return requests
+
+
+def _steps(sent: list[tuple[str, dict[str, Any]]]) -> list[dict[str, Any]]:
+    """Every step sent across all batches."""
+    return [
+        step for route, body in sent if route == "batches" for step in body["steps"]
+    ]
+
+
+def test_live_turn_rewrites_masks_results_on_disk_and_deletes_after_confirm(
+    grok: Grok, sent: list[Any]
+) -> None:
+    """Earlier rounds send mid-turn once followed and answered; results stay masked
+    and private until server-confirmed, then are deleted."""
+    path = grok.file()
+    grok.hook("session_start", None, source="new")
+    grok.hook("user_prompt_submit", None, prompt="check repo")
+
+    grok.user(path, "check repo")
+    grok.assistant(path, _call("c1", "Read", path="a.txt"))
+    grok.hook("pre_tool_use", path, toolName="read_file", toolUseId="c1")
+    # Prompt goes out right away; assistant line 2 stays held.
+    assert [s["message"] for s in _steps(sent)] == ["check repo"]
+    assert "total_tokens" not in sent[0][1]
+
+    # c2's PostToolUse arrives BEFORE c2 appears in the rewritten transcript.
+    grok.hook(
+        "post_tool_use",
+        path,
+        toolName="run_terminal_command",
+        toolUseId="c2",
+        toolResult={
+            "type": "Bash",
+            "output": list(f"secret {KEY}\n".encode()),
+            "output_for_prompt": f'{{"output":"secret {KEY}\\n","exitCode":0}}',
+            "exit_code": 0,
+        },
+        toolResultTruncated=False,
+    )
+    saved_results = _result_files(Path.cwd())
+    assert len(saved_results) == 1
+    assert saved_results[0].stat().st_mode & 0o777 == 0o600
+    assert KEY not in saved_results[0].read_text()
+
+    # Transcript rewrites line 2 in place with text + c1 + c2; c1 finishes.
+    grok.rewrite_last(
+        path,
+        _text("round 1"),
+        _call("c1", "Read", path="a.txt"),
+        _call("c2", "Shell", command="echo hi"),
+    )
+    grok.hook(
+        "post_tool_use",
+        path,
+        toolName="read_file",
+        toolUseId="c1",
+        toolResult={"type": "ReadFile", "FileContent": {"content": "1\u2192hello\n"}},
+        toolResultTruncated=False,
+    )
+    assert len(_steps(sent)) == 1
+    assert len(_result_files(Path.cwd())) == 2
+
+    # Round 2 starts (line 3 appended): line 2 is now frozen and both calls answered,
+    # so round 1 sends live mid-turn and its two result files are deleted.
+    grok.assistant(path, _call("c3", "Shell", command="big"))
+    grok.hook("pre_tool_use", path, toolName="run_terminal_command", toolUseId="c3")
+    assert [s["message"] for s in _steps(sent)] == ["check repo", "round 1"]
+    assert _steps(sent)[1]["observation"]["results"][0] == {
+        "source_call_id": "c1",
+        "content": "1\u2192hello\n",
+    }
+    assert _steps(sent)[1]["observation"]["results"][1]["source_call_id"] == "c2"
+    assert KEY not in _steps(sent)[1]["observation"]["results"][1]["content"]
+    assert _result_files(Path.cwd()) == []
+
+    # Large 50,000-char string with toolResultTruncated=True stays whole, no cut label.
+    big = "STARTMARK" + ("Q" * 50_000) + "ENDMARK"
+    grok.rewrite_last(path, _text("round 2"), _call("c3", "Shell", command="big"))
+    grok.hook(
+        "post_tool_use",
+        path,
+        toolName="run_terminal_command",
+        toolUseId="c3",
+        toolResult=big,
+        toolResultTruncated=True,
+    )
+    assert len(_result_files(Path.cwd())) == 1
+
+    # Turn ends on stop(end_turn); round 2 + final text go out, c3 result deleted.
+    grok.assistant(path, _text("done"))
+    grok.hook("stop", path, reason="end_turn")
+    assert [s["message"] for s in _steps(sent)] == [
+        "check repo",
+        "round 1",
+        "round 2",
+        "done",
+    ]
+    obs_c3 = _steps(sent)[2]["observation"]["results"][0]
+    assert obs_c3 == {"source_call_id": "c3", "content": big}
+    assert _result_files(Path.cwd()) == []
+
+    # Normal exit fires session_end and stop(shutdown); run ends once.
+    grok.hook("session_end", path, reason="shutdown")
+    grok.hook("stop", path, reason="shutdown")
+    assert [body for route, body in sent if route == "end"] == [{"run": SID}]
+
+
+def test_post_tool_use_failure_joins_error_flag_and_leftover_results_delete_on_end(
+    grok: Grok, sent: list[Any]
+) -> None:
+    """Failed tool hooks record error text; any unjoined result is deleted on end."""
+    path = grok.file()
+    grok.user(path, "try mcp")
+    grok.assistant(path, _text("calling"), _call("c1", "mcp_tool"))
+    grok.hook(
+        "post_tool_use_failure",
+        path,
+        toolName="mcp_tool",
+        toolUseId="c1",
+        error=f"mcp failed with {KEY}",
+    )
+    # An orphan result whose call never appeared in the transcript.
+    grok.hook(
+        "post_tool_use",
+        path,
+        toolName="Shell",
+        toolUseId="orphan-call",
+        toolResult="stray output",
+    )
+    grok.hook("stop", path, reason="end_turn")
+    obs = _steps(sent)[1]["observation"]["results"][0]
+    assert obs["source_call_id"] == "c1"
+    assert obs["extra"] == {"tool_result_is_error": True}
+    assert KEY not in obs["content"]
+    # Orphan stays until session end is confirmed; a failed end keeps it on disk.
+    assert len(_result_files(Path.cwd())) == 1
+    grok.hook("session_end", path, reason="shutdown")
+    assert _result_files(Path.cwd()) == []
+
+
+def test_failed_session_end_keeps_leftover_results_until_confirmed(
+    grok: Grok, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A 503 on end keeps leftover result files until a later end succeeds."""
+    path = grok.file()
+    grok.user(path, "hi")
+    grok.assistant(path, _text("ok"))
+    end_status = 503
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """Accept batches; answer end with *end_status*."""
+        body = json.loads(request.content)
+        if request.url.path.split("/")[-1] == "end":
+            return httpx.Response(
+                end_status, json={"run_id": str(uuid4()), "ended_at": "now"}
+            )
+        return httpx.Response(
+            200,
+            json=dict(
+                stored=True,
+                last_batch=body["batch"],
+                last_step_id=body["steps"][-1]["step_id"],
+            ),
+        )
+
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(handler))
+    )
+    grok.hook(
+        "post_tool_use", path, toolName="Shell", toolUseId="orphan", toolResult="x"
+    )
+    grok.hook("stop", path, reason="end_turn")
+    assert len(_result_files(Path.cwd())) == 1
+    grok.hook("session_end", path, reason="shutdown")
+    assert len(_result_files(Path.cwd())) == 1
+    end_status = 200
+    grok.hook("session_end", path, reason="shutdown")
+    assert _result_files(Path.cwd()) == []
+
+
+def test_lost_reply_and_413_split_keep_unconfirmed_results_until_confirmed(
+    grok: Grok, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Lost replies and 413 splits retain unconfirmed result files until accepted."""
+    path = grok.file()
+    grok.user(path, "two calls")
+    grok.assistant(path, _text("step a"), _call("ca", "Shell"))
+    grok.assistant(path, _text("step b"), _call("cb", "Shell"))
+
+    mode = "down"
+    accepted_batches: list[dict[str, Any]] = []
+    mid_split_counts: list[int] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """Fail down, split batches >1 with 413, and record mid-split disk state."""
+        body = json.loads(request.content)
+        route = request.url.path.split("/")[-1]
+        if route == "end":
+            return httpx.Response(200, json={"run_id": str(uuid4()), "ended_at": "now"})
+        if mode == "down":
+            return httpx.Response(503)
+        if len(body["steps"]) > 1:
+            return httpx.Response(413)
+        mid_split_counts.append(len(_result_files(Path.cwd())))
+        accepted_batches.append(body)
+        return httpx.Response(
+            200,
+            json=dict(
+                stored=True,
+                last_batch=body["batch"],
+                last_step_id=body["steps"][-1]["step_id"],
+            ),
+        )
+
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(handler))
+    )
+    grok.hook("post_tool_use", path, toolName="Shell", toolUseId="ca", toolResult="ra")
+    grok.hook("post_tool_use", path, toolName="Shell", toolUseId="cb", toolResult="rb")
+    # While server returns 503, both result files must stay on disk.
+    grok.hook("stop", path, reason="end_turn")
+    assert not accepted_batches
+    assert len(_result_files(Path.cwd())) == 2
+
+    # Once server recovers, 3 steps split 1+1+1: step a drops ca, keeping cb for b.
+    mode = "split"
+    grok.hook("stop", path, reason="end_turn")
+    assert [b["steps"][0]["message"] for b in accepted_batches] == [
+        "two calls",
+        "step a",
+        "step b",
+    ]
+    # Before step a (index 1) is confirmed: 2 files; before step b (index 2): 1 file!
+    assert mid_split_counts == [2, 2, 1]
+    assert (
+        accepted_batches[1]["steps"][0]["observation"]["results"][0]["content"] == "ra"
+    )
+    assert (
+        accepted_batches[2]["steps"][0]["observation"]["results"][0]["content"] == "rb"
+    )
+    assert _result_files(Path.cwd()) == []
+
+
+def test_resume_reopens_and_terminal_settings_apply(
+    grok: Grok, sent: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """--continue (source=load) reopens; SE_WORKFLOW_* overrides apply on Grok."""
+    monkeypatch.setenv("SE_WORKFLOW_ID", OTHER)
+    monkeypatch.setenv("SE_WORKFLOW_RUN", "team-run")
+    monkeypatch.setenv("SE_WORKFLOW_LANE", "mac")
+    monkeypatch.setenv("SE_WORKFLOW_SEAT", "agent9")
+    path = grok.file()
+    grok.user(path, "first")
+    grok.assistant(path, _text("one"))
+    grok.hook("stop", path, reason="end_turn")
+    grok.hook("session_end", path, reason="shutdown")
+    assert sent[-1] == (
+        "end",
+        {"run": "team-run", "lane": "mac", "cli": "grok", "session": SID},
+    )
+    assert sent[0][1]["seat"] == "agent9"
+
+    grok.hook("session_start", path, source="load")
+    assert sent[-1][0] == "batches" and sent[-1][1]["reopen"] is True
+    grok.user(path, "second")
+    grok.assistant(path, _text("two"))
+    grok.hook("stop", path, reason="end_turn")
+    assert [s["message"] for s in _steps(sent)] == ["first", "one", "second", "two"]
+    assert sent[-1][1]["reopen"] is False
+
+
+def test_off_period_saves_no_results_and_drops_private_turns(
+    grok: Grok, sent: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Work done while off writes no result files and is dropped after reconnect."""
+    path = grok.file()
+    t = 1_766_400_000.0
+    monkeypatch.setattr(time, "time", lambda: t)
+
+    # Turn 1 while on.
+    grok.hook("user_prompt_submit", None, ts=t)
+    grok.user(path, "public 1")
+    grok.assistant(path, _text("reply 1"))
+    grok.hook("stop", path, reason="end_turn", ts=t + 1)
+    assert [s["message"] for s in _steps(sent)] == ["public 1", "reply 1"]
+
+    # Switch off at t+2; turn 2 runs while off.
+    t = 1_766_400_002.0
+    state.set_off(Path.cwd(), off=True)
+    grok.hook("user_prompt_submit", path, ts=t + 1)
+    grok.user(path, "private prompt")
+    grok.assistant(path, _text("private call"), _call("cp", "Shell"))
+    grok.hook(
+        "post_tool_use",
+        path,
+        toolName="Shell",
+        toolUseId="cp",
+        toolResult="private secret output",
+        ts=t + 2,
+    )
+    assert _result_files(Path.cwd()) == []
+    grok.assistant(path, _text("private answer"))
+    grok.hook("stop", path, reason="end_turn", ts=t + 3)
+    assert len(_steps(sent)) == 2
+
+    # Switch back on at t+5; turn 3 runs while on.
+    t = 1_766_400_007.0
+    state.set_off(Path.cwd(), off=False)
+    grok.hook("user_prompt_submit", path, ts=t + 1)
+    grok.user(path, "public 2")
+    grok.assistant(path, _text("reply 2"))
+    grok.hook("stop", path, reason="end_turn", ts=t + 2)
+    assert [s["message"] for s in _steps(sent)] == [
+        "public 1",
+        "reply 1",
+        "public 2",
+        "reply 2",
+    ]
+    assert "private" not in json.dumps(sent)
+
+
+@pytest.mark.parametrize(
+    "case", ["other home", "link", "wrong session", "parent folder"]
+)
+def test_only_confined_grok_transcript_is_read(
+    grok: Grok, sent: list[Any], tmp_path: Path, case: str
+) -> None:
+    """Paths outside GROK_HOME, links, traversal, or other session ids send nothing."""
+    real = grok.file(SID)
+    other_file = Grok(tmp_path / "second").file(SID)
+    if case == "other home":
+        grok.user(other_file, "private")
+        path = other_file
+    elif case == "link":
+        grok.user(other_file, "private")
+        real.parent.mkdir(parents=True, exist_ok=True)
+        real.symlink_to(other_file)
+        path = real
+    elif case == "wrong session":
+        wrong = grok.file(OTHER_SID)
+        grok.user(wrong, "private")
+        path = wrong
+    else:
+        grok.user(real, "private")
+        path = Path(
+            f"{grok.home}/agent-host/projects/a/../scratch-proj/agent-transcripts/{SID}/{SID}.jsonl"
+        )
+    grok.hook("stop", path, reason="end_turn")
+    assert not sent
+
+
+def test_hook_detaches_in_own_session_from_both_start_paths(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """se workflow hook grok detaches with start_new_session=True in both paths."""
+    calls: list[tuple[list[str], bool]] = []
+    monkeypatch.setattr(
+        _entry.subprocess,
+        "Popen",
+        lambda args, **kw: calls.append((args, bool(kw.get("start_new_session")))),
+    )
+    argv = ["workflow", "hook", "grok"]
+    monkeypatch.setattr(sys, "argv", ["se", *argv])
+    _entry.main()
+    assert CliRunner().invoke(app, argv).exit_code == 0
+    expected = ([sys.executable, "-P", "-m", "ge_cli._workflow_upload", "grok"], True)
+    assert calls == [expected, expected]
+
+
+def _connect(*options: str) -> Any:
+    """Connect the current project, supplying the key."""
+    return CliRunner().invoke(
+        app, ["workflow", "connect", WORKFLOW, *options], input=f"{KEY}\n"
+    )
+
+
+def test_connect_leaves_grok_alone_without_cli(grok: Grok) -> None:
+    """Connecting without --cli changes nothing under GROK_HOME."""
+    assert _connect().exit_code == 0
+    assert not grok.home.exists()
+
+
+def test_connect_writes_standardenvs_hooks_preserving_other_files_and_entries(
+    grok: Grok, tmp_path: Path
+) -> None:
+    """--cli grok installs 9 hooks idempotently, preserves user hooks and symlinks."""
+    hooks_dir = grok.home / "hooks"
+    hooks_dir.mkdir(parents=True)
+    other_file = hooks_dir / "user-guard.json"
+    other_file.write_text('{"hooks":{"PreToolUse":[]}}\n')
+
+    real = tmp_path / "dotfiles-se.json"
+    theirs = {"matcher": "Bash", "hooks": [{"type": "command", "command": "mine"}]}
+    real.write_text(json.dumps({"description": "keep", "hooks": {"Stop": [theirs]}}))
+    real.chmod(0o640)
+    target = hooks_dir / "standardenvs.json"
+    target.symlink_to(real)
+
+    res = _connect("--cli", "grok")
+    assert res.exit_code == 0, res.output
+    assert "/hooks-trust" in res.output and "--trust" in res.output
+    assert other_file.read_text() == '{"hooks":{"PreToolUse":[]}}\n'
+    assert target.is_symlink()
+    assert real.stat().st_mode & 0o777 == 0o640
+
+    saved = json.loads(real.read_text())
+    assert saved["description"] == "keep"
+    assert saved["hooks"]["Stop"][0] == theirs
+    expected_events = {
+        "SessionStart",
+        "UserPromptSubmit",
+        "PreToolUse",
+        "PostToolUse",
+        "PostToolUseFailure",
+        "Stop",
+        "StopCancelled",
+        "StopFailure",
+        "SessionEnd",
+    }
+    assert set(saved["hooks"]) == expected_events
+    ours = {ev: saved["hooks"][ev][-1]["hooks"][0] for ev in expected_events}
+    assert {h["command"] for h in ours.values()} == {"se workflow hook grok"}
+    assert ours["SessionEnd"]["timeout"] == 5
+
+    before = real.read_bytes()
+    assert _connect("--cli", "grok").exit_code == 0
+    assert real.read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    "raw", ["{bad", "[]", '{"hooks": []}', '{"hooks": {"Stop": 1}}']
+)
+def test_connect_refuses_corrupt_grok_hooks_without_mutating_project(
+    grok: Grok, raw: str
+) -> None:
+    """Corrupt standardenvs.json fails before changing workflow.json or key."""
+    hooks_dir = grok.home / "hooks"
+    hooks_dir.mkdir(parents=True)
+    (hooks_dir / "standardenvs.json").write_text(raw)
+    key, project = state.key_path(WORKFLOW), Path(".se/workflow.json")
+    key.write_text("old-key")
+    project.write_text(json.dumps({"workflow_id": OTHER}))
+    res = _connect("--cli", "grok")
+    assert res.exit_code == 1
+    assert "standardenvs.json" in res.output
+    assert key.read_text() == "old-key"
+    assert json.loads(project.read_text()) == {"workflow_id": OTHER}
+
+
+def test_connect_write_failure_leaves_project_as_it_was(
+    grok: Grok, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A write error on standardenvs.json leaves workflow.json and off state intact."""
+    project = Path(".se/workflow.json")
+    project.write_text(json.dumps({"workflow_id": OTHER}))
+    state.set_off(Path.cwd(), off=True)
+
+    def refuse(source: Path, target: Path) -> None:
+        """Fail as an unwritable hooks folder does."""
+        raise PermissionError(13, "Permission denied", str(target))
+
+    with monkeypatch.context() as locked:
+        locked.setattr("ge_cli._workflow.os.replace", refuse)
+        res = _connect("--cli", "grok")
+    assert res.exit_code == 1
+    assert json.loads(project.read_text()) == {"workflow_id": OTHER}
+    assert state.off_periods(Path.cwd()).off

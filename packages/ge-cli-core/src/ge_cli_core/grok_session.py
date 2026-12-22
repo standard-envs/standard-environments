@@ -1,0 +1,357 @@
+"""Fold a Grok terminal transcript and hook tool results into finished ATIF steps."""
+
+from __future__ import annotations
+
+import json
+from bisect import bisect_right
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any
+
+from ge_cli_core.claude_code_projection import (
+    MISSING_RESULT_KEY,
+    SessionPiece,
+    TracingPeriods,
+)
+
+_FALLBACK_RESULT = "[no output recorded]"
+
+
+@dataclass(frozen=True, slots=True)
+class GrokToolResult:
+    """One masked tool result kept on disk until joined and confirmed."""
+
+    content: str
+    is_error: bool = False
+
+
+@dataclass(slots=True)
+class _Record:
+    """One parsed Grok JSONL record and its byte span inside the current slice."""
+
+    role: str
+    message: dict[str, Any]
+    start: int
+    stop: int
+
+
+@dataclass(slots=True)
+class _Turn:
+    """One prompt and its assistant records, or a mid-turn assistant continuation."""
+
+    starts_with_user: bool
+    records: list[_Record]
+
+
+def format_grok_tool_result(tool_result: Any, *, error: Any = None) -> tuple[str, bool]:
+    """Render a Grok hook `toolResult` or failure `error` as `(text, is_error)`."""
+    if error is not None:
+        text = (
+            error if isinstance(error, str) else json.dumps(error, ensure_ascii=False)
+        )
+        return text or _FALLBACK_RESULT, True
+    if isinstance(tool_result, str):
+        return tool_result, False
+    if isinstance(tool_result, dict):
+        kind = tool_result.get("type")
+        if kind == "Bash":
+            code = tool_result.get("exit_code")
+            is_err = type(code) is int and code != 0
+            if isinstance(pf := tool_result.get("pre_formatted"), str) and pf:
+                return pf, is_err
+            raw = tool_result.get("output")
+            if isinstance(raw, list) and all(
+                type(b) is int and 0 <= b <= 255 for b in raw
+            ):
+                out = bytes(raw).decode("utf-8", "replace").rstrip("\n")
+                if is_err:
+                    out = f"{out}\n[exit_code] {code}" if out else f"[exit_code] {code}"
+                return out or _FALLBACK_RESULT, is_err
+            if isinstance(op := tool_result.get("output_for_prompt"), str) and op:
+                return op, is_err
+            return json.dumps(tool_result, ensure_ascii=False), is_err
+        if kind == "ReadFile":
+            fc = tool_result.get("FileContent")
+            if isinstance(fc, dict) and isinstance(fc.get("content"), str):
+                return fc["content"], False
+        return json.dumps(tool_result, ensure_ascii=False), False
+    if tool_result is None:
+        return _FALLBACK_RESULT, False
+    return json.dumps(tool_result, ensure_ascii=False), False
+
+
+def _parse_records(data: bytes, *, force: bool) -> tuple[list[_Record], int, bool]:
+    """Parse complete JSONL records; return `(records, complete_end, has_partial)`."""
+    records: list[_Record] = []
+    start = 0
+    while start < len(data):
+        newline = data.find(b"\n", start)
+        if newline < 0 and not force:
+            return records, start, True
+        stop = len(data) if newline < 0 else newline + 1
+        try:
+            obj = json.loads(data[start:stop].decode("utf-8", "replace"))
+        except ValueError:
+            if newline < 0:
+                return records, start, True
+            start = stop
+            continue
+        if (
+            isinstance(obj, dict)
+            and obj.get("role") in ("user", "assistant")
+            and isinstance(obj.get("message"), dict)
+        ):
+            records.append(_Record(obj["role"], obj["message"], start, stop))
+        start = stop
+    return records, start, False
+
+
+def _tool_call_ids(message: dict[str, Any]) -> list[str]:
+    """Return every tool_use id carried by an assistant record."""
+    content = message.get("content")
+    if not isinstance(content, list):
+        return []
+    return [
+        b["id"]
+        for b in content
+        if isinstance(b, dict)
+        and b.get("type") == "tool_use"
+        and isinstance(b.get("id"), str)
+        and isinstance(b.get("name"), str)
+    ]
+
+
+def _turn_visibility(
+    turn: _Turn,
+    *,
+    periods: TracingPeriods,
+    previous: int | None,
+    prompts: Sequence[tuple[int, float]],
+    marks: Sequence[tuple[int, float]],
+    base_offset: int,
+    open_turn: bool,
+) -> tuple[bool, int | None]:
+    """Decide turn visibility by one rule: wholly in one even interval and marked."""
+    if not periods.boundaries:
+        return True, 0
+    abs_start = base_offset + turn.records[0].start
+    abs_end = base_offset + turn.records[-1].stop
+    intervals: set[int] = set()
+    if turn.starts_with_user:
+        p_times = [ts for pos, ts in prompts if abs_start <= pos < abs_end]
+        if not p_times:
+            return False, None
+        intervals.update(bisect_right(periods.boundaries, ts) for ts in p_times)
+    elif previous is None:
+        return False, None
+    else:
+        intervals.add(previous)
+    cover = next((ts for pos, ts in marks if pos >= abs_end), None)
+    if cover is None:
+        return False, None
+    m_times = [ts for pos, ts in marks if abs_start < pos <= abs_end]
+    m_times.append(cover)
+    intervals.update(bisect_right(periods.boundaries, ts) for ts in m_times)
+    if open_turn:
+        intervals.add(len(periods.boundaries))
+    if len(intervals) != 1:
+        return False, None
+    sole = next(iter(intervals))
+    return (sole % 2 == 0), (sole if sole % 2 == 0 else None)
+
+
+def _step_from_record(
+    record: _Record, *, step_id: int, results: Mapping[str, GrokToolResult]
+) -> dict[str, Any] | None:
+    """Convert one Grok user or assistant record into an ATIF step dict."""
+    content = record.message.get("content")
+    if record.role == "user":
+        if isinstance(content, str):
+            text = content
+        elif isinstance(content, list):
+            text = "\n\n".join(
+                b["text"]
+                for b in content
+                if isinstance(b, dict)
+                and b.get("type") == "text"
+                and isinstance(b.get("text"), str)
+            )
+        else:
+            return None
+        return {
+            "step_id": step_id,
+            "timestamp": None,
+            "source": "user",
+            "message": text,
+        }
+
+    texts = [content] if isinstance(content, str) and content else []
+    thinking: list[str] = []
+    calls: list[dict[str, Any]] = []
+    for block in content if isinstance(content, list) else ():
+        if not isinstance(block, dict):
+            continue
+        kind = block.get("type")
+        if kind == "text" and isinstance(block.get("text"), str) and block["text"]:
+            texts.append(block["text"])
+        elif (
+            kind == "thinking"
+            and isinstance(block.get("thinking"), str)
+            and block["thinking"]
+        ):
+            thinking.append(block["thinking"])
+        elif (
+            kind == "tool_use"
+            and isinstance(block.get("id"), str)
+            and isinstance(block.get("name"), str)
+        ):
+            args = block.get("input")
+            calls.append(
+                {
+                    "tool_call_id": block["id"],
+                    "function_name": block["name"],
+                    "arguments": args if isinstance(args, dict) else {},
+                }
+            )
+    if not (texts or thinking or calls):
+        return None
+    step: dict[str, Any] = {
+        "step_id": step_id,
+        "timestamp": None,
+        "source": "agent",
+        "message": "\n\n".join(texts),
+        "llm_call_count": 1,
+    }
+    if thinking:
+        step["reasoning_content"] = "\n\n".join(thinking)
+    if calls:
+        step["tool_calls"] = calls
+        obs_list: list[dict[str, Any]] = []
+        for call in calls:
+            cid = call["tool_call_id"]
+            if (found := results.get(cid)) is not None:
+                obs: dict[str, Any] = {"source_call_id": cid, "content": found.content}
+                if found.is_error:
+                    obs["extra"] = {"tool_result_is_error": True}
+            else:
+                obs = {
+                    "source_call_id": cid,
+                    "content": _FALLBACK_RESULT,
+                    "extra": {MISSING_RESULT_KEY: True},
+                }
+            obs_list.append(obs)
+        step["observation"] = {"results": obs_list}
+    return step
+
+
+def extract_grok_call_ids(data: bytes) -> set[str]:
+    """Return every `tool_use` call id present in complete JSONL lines of *data*."""
+    records, _, _ = _parse_records(data, force=True)
+    return {
+        cid
+        for rec in records
+        if rec.role == "assistant"
+        for cid in _tool_call_ids(rec.message)
+    }
+
+
+def project_grok_session(
+    data: bytes,
+    *,
+    next_step_id: int = 1,
+    subagent: bool = False,
+    final: bool = False,
+    final_before: int | None = None,
+    force: bool = False,
+    periods: TracingPeriods | None = None,
+    previous: int | None = None,
+    results: Mapping[str, GrokToolResult] | None = None,
+    prompts: Sequence[tuple[int, float]] = (),
+    marks: Sequence[tuple[int, float]] = (),
+    base_offset: int = 0,
+) -> SessionPiece:
+    """Project unread Grok JSONL bytes, holding only the mutable trailing assistant
+    record until a later record follows with results or `stop` / `force` arrives."""
+    del subagent
+    periods, joined = periods or TracingPeriods(), results or {}
+    records, complete_end, has_partial = _parse_records(data, force=force)
+    turns: list[_Turn] = []
+    for rec in records:
+        if rec.role == "user":
+            turns.append(_Turn(True, [rec]))
+        elif turns:
+            turns[-1].records.append(rec)
+        else:
+            turns.append(_Turn(False, [rec]))
+
+    steps: list[dict[str, Any]] = []
+    step_id, consumed, interval = next_step_id, 0, previous
+    whole, all_ready = not has_partial, True
+
+    for t_idx, turn in enumerate(turns):
+        is_last = t_idx == len(turns) - 1
+        if not is_last or force:
+            ready = len(turn.records)
+        else:
+            ready = 0
+            for idx, rec in enumerate(turn.records):
+                if rec.role == "user":
+                    ready = idx + 1
+                    continue
+                stopped = (
+                    final
+                    and whole
+                    and (final_before is None or rec.start < final_before)
+                )
+                if idx < len(turn.records) - 1:
+                    if stopped or all(
+                        cid in joined for cid in _tool_call_ids(rec.message)
+                    ):
+                        ready = idx + 1
+                        continue
+                    break
+                if stopped:
+                    ready = idx + 1
+                break
+
+        closed = (
+            not is_last
+            or force
+            or (
+                final
+                and whole
+                and (final_before is None or turn.records[-1].start < final_before)
+            )
+        )
+        visible, next_iv = _turn_visibility(
+            turn,
+            periods=periods,
+            previous=interval,
+            prompts=prompts,
+            marks=marks,
+            base_offset=base_offset,
+            open_turn=not closed,
+        )
+        if ready > 0:
+            if visible:
+                for rec in turn.records[:ready]:
+                    if step := _step_from_record(rec, step_id=step_id, results=joined):
+                        steps.append(step)
+                        step_id += 1
+            consumed, interval = turn.records[ready - 1].stop, next_iv
+        if ready < len(turn.records):
+            all_ready = False
+            break
+
+    if all_ready and complete_end > consumed:
+        consumed = complete_end
+
+    return SessionPiece(
+        steps=steps,
+        consumed=consumed,
+        next_step_id=step_id,
+        total_tokens=None,
+        model_name=None,
+        agent_version=None,
+        interval=interval,
+    )
