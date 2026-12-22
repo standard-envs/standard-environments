@@ -269,10 +269,10 @@ function WorkflowRunBody({
       {sessions.length === 0 ? (
         <StatusLine text="No sessions yet." />
       ) : (
-        <div className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[19rem_minmax(0,1fr)]">
+        <div className="flex min-h-0 flex-1 flex-col lg:grid lg:grid-cols-[19rem_minmax(0,1fr)]">
           <nav
             aria-label="Sessions"
-            className="min-h-0 overflow-y-auto border-b border-border p-3 lg:border-b-0 lg:border-r"
+            className="max-h-[40dvh] shrink-0 overflow-y-auto border-b border-border p-3 lg:max-h-none lg:min-h-0 lg:border-b-0 lg:border-r"
           >
             <ul className="space-y-1">
               {rows.map(({ session, level }) => (
