@@ -13,7 +13,7 @@ storage="${GE_STORAGE_URL:-https://storage.googleapis.com}"
 pubsub="${GE_PUBSUB_URL:-https://pubsub.googleapis.com}"
 # Seconds before a pass that did not finish, or a failed pull, is tried again (the interval the agent once polled at).
 retry="${GE_ZERO_RELEASE_RETRY_SECONDS:-30}"
-# One-shot deadline for a slot to log that it listens: the start_period its healthcheck gave it.
+# One-shot deadline for a slot to start and listen (slot_ready): the start_period its healthcheck gave it.
 ready_seconds="${GE_ZERO_READY_SECONDS:-600}"
 # One-shot deadlines for each request, and for a held pull, meant to outlast the server's own hold (unmeasured).
 request_seconds=30 pull_seconds=120
@@ -47,8 +47,8 @@ access_token() { request "$request_seconds" -fsS -H 'Metadata-Flavor: Google' "$
 # The token as a header line for curl's -H @<(...), so it stays out of the process list.
 bearer() { printf 'Authorization: Bearer %s\n' "$1"; }
 
-# Publish rollout status where Deploy waits for it (release_events.tf); a report that did not go out
-# arms the retry pass, which reports the running image again.
+# Publish rollout status where Deploy waits for it (release_events.tf); one that did not go out arms the retry pass,
+# which reports a running image again but skips a failed digest silently, as Deploy waits only for `running`.
 report() {
   local topic="" token message
   echo "ge-zero-release: $1"
@@ -347,28 +347,32 @@ compose_with_images() {
   GE_ZERO_BLUE_IMAGE="$blue_img" GE_ZERO_GREEN_IMAGE="$green_img" compose "$@"
 }
 
-# Wait until a slot's zero-cache answers, else logs that it listens (its stream ends if the container exits, moby monitor.go
-# Reset); a slot not running first waits for Docker's next start of it, both within one ready_seconds deadline.
+# Wait until a slot's zero-cache answers, else logs from then on that it listens (its stream ends if the container
+# exits, moby monitor.go Reset); a slot not running first waits for Docker's next start, all in one ready_seconds.
 slot_ready() {
-  local name since started rc=1 fd end left
+  local name since read_at rc=1 fd end left
   name="$(slot_container "$1")"
+  # Review note (PR 4210, 2026-12-22), shown invalid: end is set before the start-event wait, so the log wait
+  # below gets only what that wait left (the 600/100 harness test); the event wait is the first, so it has it all.
   since="$(date +%s.%N)" end=$(($(date +%s) + ready_seconds))
   if [ "$(docker inspect -f '{{.State.Status}}' "$name" 2>/dev/null)" != running ]; then
     read -r _ < <(exec timeout "$ready_seconds" docker events --since "$since" --filter "container=$name" --filter event=start) || rc=2
     kill "$!" 2>/dev/null
     [ "$rc" -ne 2 ] || return 1
   fi
-  started="$(docker inspect -f '{{.Id}} {{.State.StartedAt}}' "$name" 2>/dev/null)" || return 1
   # The slot's own port answers only once it listens, which its log, rotated since, may no longer say.
   # Review note (local review, 2026-12-19), shown invalid: the 5 s read is a one-shot deadline (CLAUDE.md
   # Code 11), not a cap; it bounds one read under the swap lock, as serves and REQUEST_SECONDS do in ge-release.sh.
+  # Taken before that read, so the log is followed from it: a line logged earlier came from a listener that has
+  # since stopped accepting (zero-cache's stopAccepting), as the read's failure shows.
+  read_at="$(date +%s.%N)"
   request 5 -fsS -o /dev/null "http://127.0.0.1:$(slot_port "$1")/keepalive" 2>/dev/null && return 0
   # What the start and that read left of the deadline, at least 1 s, since timeout 0 never ends.
   left=$((end - $(date +%s))); [ "$left" -gt 0 ] || left=1
   # Opened by exec so $! names the stream, which grep leaves running once it has the line.
   # Review note (PR 4210, 2026-12-21), shown invalid: the pinned @rocicorp/zero 1.12.0 logs this line,
   # `${this.id} listening at` (http-service.js:52) with id `zero-dispatcher` (zero-dispatcher.js:11).
-  exec {fd}< <(exec timeout "$left" docker logs --follow --since "${started#* }" "$name" 2>&1)
+  exec {fd}< <(exec timeout "$left" docker logs --follow --since "$read_at" "$name" 2>&1)
   grep -qF 'zero-dispatcher listening' <&"$fd" && rc=0
   exec {fd}<&-
   kill "$!" 2>/dev/null

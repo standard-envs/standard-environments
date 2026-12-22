@@ -28,7 +28,7 @@ resource "google_storage_notification" "release_objects" {
 }
 
 locals {
-  # Which VM reads which object: the main VM's release.json, and zero.json for the Zero VM.
+  # Which VM reads which object: the main VM's release.json, and zero.json for the Zero VM while the Zero pilot is on.
   release_readers = merge(
     { for name in local.main_vm : "main" => { object = "release.json", member = local.runtime_sa_member } },
     { for name in local.zero_pilot : "zero" => { object = "zero.json", member = "serviceAccount:${google_service_account.zero[name].email}" } if length(local.main_vm) > 0 },
@@ -48,8 +48,8 @@ resource "google_pubsub_subscription" "release_changes" {
   }
 }
 
-# The VM's containers share this identity and can take a wake. set-release.sh and set-zero-release.sh
-# restart the agent after each write, so a taken wake holds a release back only when their SSH failed.
+# The VM's containers share this identity and can take a wake. set-release.sh and set-zero-release.sh restart the
+# agent after each write, so a taken wake holds a release back only when their stop failed or waited out the lock.
 resource "google_pubsub_subscription_iam_member" "vm_reads_release_changes" {
   for_each     = local.release_readers
   subscription = google_pubsub_subscription.release_changes[each.key].name
