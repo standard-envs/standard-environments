@@ -54,3 +54,17 @@
   status: unknown
   method: "Dependency-only: Searched lines 30-150 for build_hosted_image; nightly dump workflow and restore steps do not touch paired candidate image flags."
   details: "Attestation only: nightly database dump procedures unchanged."
+- note: "okf/runbooks/main-vm.md"
+  by: "agent9/separation/07-combined-candidate"
+  at: "2026-12-22T20:09:20.149050Z"
+  kind: reread
+  status: pass
+  method: "Re-read updated lines 120-128 and 620-635 against scripts/build_hosted_image.py, images/control-plane/Dockerfile and .github/workflows/build-images.yml; 10 paired tests in test_build_hosted_image_paired.py pass; real U+H staging against private main a1d2c80 and 4-image beast Docker builds pass; rest of runbook not re-read."
+  details: "Updated paired image build documentation and removed stale public-HEAD-only wording at lines 628-632."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "agent9/separation/07-combined-candidate"
+  at: "2026-12-22T20:09:22.751791Z"
+  kind: reread
+  status: pass
+  method: "Re-read updated lines 308-317 against .githooks/pre-push, scripts/test_hosted_pair.py and CLAUDE.md Git rule 17; 4 tests in test_hosted_pair_script.py and real .hosted pair check pass; rest of runbook not re-read."
+  details: "Confirmed .githooks/pre-push handoff to scripts/test_hosted_pair.py."

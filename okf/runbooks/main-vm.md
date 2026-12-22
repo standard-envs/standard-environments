@@ -627,8 +627,11 @@ Git roots and revisions, and removes `.hosted/` after the image step. When no
 pair is set, the checkout and the verify step read an empty JSON object, so a
 skipped step still parses. The optional `pair` field records each repository,
 SHA and CI workflow run ID plus the Build run ID and attempt as `release_id`.
-This identifies a checkout. The image builder still archives public HEAD, and
-the record does not establish what was deployed.
+This identifies a checkout. When a pair is set, Build passes it to
+`scripts/build_hosted_image.py` for `control-plane`, `web` and `zero` (while
+`runtime` and `plugin-run` stay public-only); when no pair is set, every image
+builds standalone from public HEAD. The record does not establish what was
+deployed.
 
 Each lookup reads the pages of unexpired `hosted-image-build` Actions artifacts
 in order of creation, newest first. A no-op Build has no artifact and does not
