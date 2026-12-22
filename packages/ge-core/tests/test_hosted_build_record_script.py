@@ -534,7 +534,7 @@ def test_workflow_checks_out_only_the_selected_pair_with_scoped_reader():
     assert inner["with"]["path"] == ".hosted"
     assert (
         inner["with"]["ref"]
-        == "${{ fromJSON(needs.pending.outputs.pair).private.sha }}"
+        == "${{ fromJSON(needs.pending.outputs.pair || '{}').private.sha }}"
     )
     assert inner["with"]["token"] == "${{ steps.reader.outputs.token }}"
     verify = next(s for s in steps if "hosted_checkout.py verify" in s.get("run", ""))
@@ -547,6 +547,44 @@ def test_workflow_checks_out_only_the_selected_pair_with_scoped_reader():
     )
     assert steps.index(cleanup) > steps.index(images)
     assert "always()" in cleanup["if"]
+
+
+def test_omitted_pair_still_parses_and_a_real_pair_keeps_its_revisions():
+    """An empty pair parses; a nested pair still names both revisions."""
+    steps = _jobs()["build"]["steps"]
+    hosted = next(s for s in steps if s.get("id") == "hosted_checkout")
+    verify = next(s for s in steps if "hosted_checkout.py verify" in s.get("run", ""))
+    expressions = [
+        hosted["with"]["repository"],
+        hosted["with"]["ref"],
+        verify["env"]["PUBLIC_SHA"],
+        verify["env"]["PRIVATE_SHA"],
+    ]
+    paths = (
+        ("private", "repository"),
+        ("private", "sha"),
+        ("public", "sha"),
+        ("private", "sha"),
+    )
+    pair = {
+        "public": {"repository": "owner/ge", "sha": "a" * 40},
+        "private": {
+            "repository": "standard-envs/standard-environments-cloud",
+            "sha": "b" * 40,
+        },
+    }
+
+    def read(expression, raw):
+        body = expression.removeprefix("${{ ").removesuffix(" }}")
+        prefix = "fromJSON(needs.pending.outputs.pair || '{}')."
+        assert body.startswith(prefix)
+        side, field = body.removeprefix(prefix).split(".")
+        return json.loads(raw or "{}")[side][field]
+
+    for expression, (side, field) in zip(expressions, paths, strict=True):
+        with pytest.raises(KeyError):
+            read(expression, "")
+        assert read(expression, json.dumps(pair)) == pair[side][field]
 
 
 def test_private_only_change_skips_public_diff_and_builds(tmp_path):
