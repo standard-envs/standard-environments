@@ -59,9 +59,11 @@ share was removed or reduced, and the benchmark's detail page follows it.
 
 Each open page that shows the group list reads it once per change. Each open stream
 that asked for the subject costs one credential check and one run of the read rule per
-change. On 2026-12-22 one such list read, timed read-only on production's 18 live
-custom benchmarks, took 207 ms on the median benchmark and 693 ms on the slowest. 50
-open readers therefore ask for 50 of those reads within about two seconds of a save.
+change. A save therefore makes every open reader read the list within about two
+seconds, so `read_groups` answers the list without building the score evidence
+query, which it used to build and drop. On 2026-12-22 that took one read from about
+130 ms to 23 ms of the API's CPU on a small benchmark. Over production's 18 live custom
+benchmarks, timed read-only, the median read then took 156 to 188 ms.
 
 A public dataset needs no such subject: its public groups already use the
 open dataset form, and only its creator reads a personal group.
