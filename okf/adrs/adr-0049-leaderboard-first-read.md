@@ -17,7 +17,7 @@ sources:
 related:
   - "okf/architectures/live-events.md"
   - "okf/architectures/zero-display-sync.md"
-  - "okf/adrs/adr-0080-benchmark-group-notice-readers.md"
+  - "okf/adrs/adr-0081-benchmark-group-notice-readers.md"
 links:
   - "https://linear.app/standard-environments/issue/STA-901"
   - "https://linear.app/standard-environments/issue/STA-860"
@@ -45,7 +45,7 @@ Definitions and editor choices retain their own reads and subscriptions.
 Three more cold first reads now wait the same way: the Standard group summary,
 the Model group summary and Analyze's model rows. On a custom benchmark the
 summaries wait on `benchmark_groups:<benchmark id>`
-([ADR-0080](adr-0080-benchmark-group-notice-readers.md), 2026-12-22), on a dataset
+([ADR-0081](adr-0081-benchmark-group-notice-readers.md), 2026-12-22), on a dataset
 on its comparison definition subject, and the rows wait on the leaderboard subject.
 A reader whose benchmark page already has a stream open waits for the one that
 adds this subject, within the same one-second deadline.

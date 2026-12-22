@@ -237,7 +237,7 @@ one LISTEN connection per replica, and the SSE response shape of the Task QA str
 - A stream carries only subject names ("this changed"), never data. Resource access is
   checked when the tab subscribes, with the read rules Zero and REST use (`sync_reads`).
   `benchmark_groups` is checked again before each delivery
-  ([ADR-0080](../adrs/adr-0080-benchmark-group-notice-readers.md)).
+  ([ADR-0081](../adrs/adr-0081-benchmark-group-notice-readers.md)).
   Operator subjects also revalidate before ready, changed batches and reconnect resyncs;
   demotion removes them from the open stream. An operator-bearing stream whose identity
   becomes inactive, deleted or tombstoned loses all subscriptions. The re-check

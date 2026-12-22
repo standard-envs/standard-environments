@@ -1,6 +1,6 @@
 ---
 type: adr
-title: "ADR-0080: Tell every reader of a benchmark that its groups changed"
+title: "ADR-0081: Tell every reader of a benchmark that its groups changed"
 description: "One subject per custom benchmark names a group or member change. The benchmark's read rule decides who may subscribe, and decides again before each delivery."
 resource: "services/api/src/ge_api/services/live_changes.py"
 tags: [adr, live-events, leaderboard, analyze, authorization]
@@ -19,7 +19,7 @@ links:
   - "https://linear.app/standard-environments/issue/STA-970"
 ---
 
-# ADR-0080: Tell every reader of a benchmark that its groups changed
+# ADR-0081: Tell every reader of a benchmark that its groups changed
 
 A group save told the benchmark's owner and the accounts holding a share. An
 operator without a share, a member of the benchmark's organization and a reader of a
@@ -57,5 +57,9 @@ share was removed or reduced, and the benchmark's detail page follows it.
 
 Each open page that shows the group list reads it once per change. Each open stream
 that asked for the subject costs one credential check and one run of the read rule per
-change. A public dataset needs no such subject: its public groups already use the
+change. On 2026-12-22 one such list read, timed read-only on production's 18 live
+custom benchmarks, took 207 ms on the median benchmark and 693 ms on the slowest. 50
+open readers therefore ask for 50 of those reads within about two seconds of a save.
+
+A public dataset needs no such subject: its public groups already use the
 open dataset form, and only its creator reads a personal group.

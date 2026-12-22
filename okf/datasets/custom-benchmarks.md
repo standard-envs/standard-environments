@@ -1861,7 +1861,7 @@ client, `pageReadResult` withholds the placeholder rows so no pre-revocation RES
 shows; the loading section then replaces the table, Next unmounts and focus still drops.
 STA-140 leaves that route unfixed.
 A saved comparison wakes every account that may read the benchmark, on
-`benchmark_groups:<benchmark id>` ([ADR-0080](../adrs/adr-0080-benchmark-group-notice-readers.md)).
+`benchmark_groups:<benchmark id>` ([ADR-0081](../adrs/adr-0081-benchmark-group-notice-readers.md)).
 The owner and current explicit recipients also hear their own notice. Removing a share
 wakes its old recipient so a denied read clears the comparison. An Edit-to-View change
 wakes the same reader. Standard reloads the benchmark detail to disable its editing
