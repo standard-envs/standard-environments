@@ -537,19 +537,42 @@ def test_only_confined_grok_transcript_is_read(
 def test_hook_detaches_in_own_session_from_both_start_paths(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """se workflow hook grok detaches with start_new_session=True in both paths."""
-    calls: list[tuple[list[str], bool]] = []
-    monkeypatch.setattr(
-        _entry.subprocess,
-        "Popen",
-        lambda args, **kw: calls.append((args, bool(kw.get("start_new_session")))),
-    )
-    argv = ["workflow", "hook", "grok"]
-    monkeypatch.setattr(sys, "argv", ["se", *argv])
-    _entry.main()
-    assert CliRunner().invoke(app, argv).exit_code == 0
-    expected = ([sys.executable, "-P", "-m", "ge_cli._workflow_upload", "grok"], True)
-    assert calls == [expected, expected]
+    """In-turn hooks detach without waiting; --wait waits for the detached child."""
+    calls: list[tuple[list[str], bool, bool]] = []
+
+    class _FakeProc:
+        """Record whether the launcher waited for the detached child."""
+
+        def __init__(self, idx: int) -> None:
+            """Bind to entry *idx* in *calls*."""
+            self.idx = idx
+
+        def wait(self) -> int:
+            """Mark that wait() was called."""
+            args, new_sess, _ = calls[self.idx]
+            calls[self.idx] = (args, new_sess, True)
+            return 0
+
+    def fake_popen(args: list[str], **kw: Any) -> _FakeProc:
+        """Capture argv and start_new_session."""
+        calls.append((args, bool(kw.get("start_new_session")), False))
+        return _FakeProc(len(calls) - 1)
+
+    monkeypatch.setattr(_entry.subprocess, "Popen", fake_popen)
+    for argv, waited in (
+        (["workflow", "hook", "grok"], False),
+        (["workflow", "hook", "grok", "--wait"], True),
+    ):
+        calls.clear()
+        monkeypatch.setattr(sys, "argv", ["se", *argv])
+        _entry.main()
+        assert CliRunner().invoke(app, argv).exit_code == 0
+        expected = (
+            [sys.executable, "-P", "-m", "ge_cli._workflow_upload", "grok"],
+            True,
+            waited,
+        )
+        assert calls == [expected, expected]
 
 
 def _connect(*options: str) -> Any:
@@ -604,7 +627,10 @@ def test_connect_writes_standardenvs_hooks_preserving_other_files_and_entries(
     }
     assert set(saved["hooks"]) == expected_events
     ours = {ev: saved["hooks"][ev][-1]["hooks"][0] for ev in expected_events}
-    assert {h["command"] for h in ours.values()} == {"se workflow hook grok"}
+    assert {h["command"] for ev, h in ours.items() if ev != "SessionEnd"} == {
+        "se workflow hook grok"
+    }
+    assert ours["SessionEnd"]["command"] == "se workflow hook grok --wait"
     assert ours["SessionEnd"]["timeout"] == 5
 
     before = real.read_bytes()

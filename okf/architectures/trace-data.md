@@ -295,9 +295,11 @@ under `metrics.cost_usd` (leaving zero or missing costs to server estimation).
 
 For Grok terminal 2.0.25, `se workflow connect <id> --cli grok` merges nine hooks into
 `~/.grok/hooks/standardenvs.json` (or `$GROK_HOME/hooks/standardenvs.json`) without
-modifying other hook files. Hooks inherit their terminal's `SE_WORKFLOW_` variables
-and require folder trust before running. Grok's
-transcript under `agent-host/projects/<project>/agent-transcripts/<session>/<session>.jsonl`
+modifying other hook files. In-turn hooks call `se workflow hook grok` and detach at
+once; `SessionEnd` calls `se workflow hook grok --wait` (bounded by `timeout: 5`)
+because Grok's daemon reaps subreaper descendants as soon as `SessionEnd` exits. Hooks
+inherit their terminal's `SE_WORKFLOW_` variables and require folder trust before
+running. Grok's transcript under `agent-host/projects/<project>/agent-transcripts/<session>/<session>.jsonl`
 holds prompts, assistant text and tool calls without tool results or timestamps, and
 rewrites the trailing assistant record in place. The `grok` row masks each
 `PostToolUse` / `PostToolUseFailure` result before writing it privately (mode `0600`)

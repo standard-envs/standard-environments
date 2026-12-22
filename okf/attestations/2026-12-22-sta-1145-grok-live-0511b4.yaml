@@ -19,3 +19,17 @@
   status: unknown
   method: "Dependency-only: Named only because docs_seed/cli.json gained one paragraph, cli-workflow-grok. Searched the note for cli-workflow, se workflow, GROK_HOME, grok and standardenvs.json: the only hits are lines 379 and 381 (Grok sign-in table), which this PR does not touch. The note was not read in full."
   details: "No change: one guide paragraph."
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "antigravity/sta-1145-grok-live"
+  at: "2026-12-22T11:53:57.691970Z"
+  kind: reread
+  status: pass
+  method: "Read adr-0030:80-96 and trace-data.md:155-180 against _entry.py, _workflow.py hook and _workflow_cli.py _grok_add_hooks. The rest of each note was not read again."
+  details: "Added --wait to se workflow hook for Grok SessionEnd (timeout: 5) so Grok daemon teardown does not reap the final flush."
+- note: "okf/architectures/trace-data.md"
+  by: "antigravity/sta-1145-grok-live"
+  at: "2026-12-22T11:53:57.691970Z"
+  kind: reread
+  status: pass
+  method: "Read adr-0030:80-96 and trace-data.md:155-180 against _entry.py, _workflow.py hook and _workflow_cli.py _grok_add_hooks. The rest of each note was not read again."
+  details: "Added --wait to se workflow hook for Grok SessionEnd (timeout: 5) so Grok daemon teardown does not reap the final flush."

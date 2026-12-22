@@ -40,7 +40,7 @@ def _in_own_terminal(server: str) -> bool:
     return not tty.startswith("?") and arguments[:1] != [server]
 
 
-def launch_hook(cli: str | None = None) -> None:
+def launch_hook(cli: str | None = None, *, wait: bool = False) -> None:
     """Detach the uploader for *cli* with the original hook input and no output."""
     with suppress(Exception):
         server = SHARED_SERVERS.get(cli or "")
@@ -48,7 +48,7 @@ def launch_hook(cli: str | None = None) -> None:
             for name in list(os.environ):
                 if name.startswith("SE_WORKFLOW_"):
                     del os.environ[name]
-        subprocess.Popen(
+        proc = subprocess.Popen(
             [
                 sys.executable,
                 "-PE",
@@ -61,6 +61,8 @@ def launch_hook(cli: str | None = None) -> None:
             stderr=subprocess.DEVNULL,
             start_new_session=True,
         )
+        if wait:
+            proc.wait()
 
 
 def main() -> None:
@@ -70,6 +72,8 @@ def main() -> None:
             return launch_hook()
         case ["workflow", "hook", cli] if not cli.startswith("-"):
             return launch_hook(cli)
+        case ["workflow", "hook", cli, "--wait"] if not cli.startswith("-"):
+            return launch_hook(cli, wait=True)
     from ge_cli.main import app
 
     app()

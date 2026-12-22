@@ -329,8 +329,13 @@ def hook(
     cli: Annotated[
         str | None, typer.Argument(help=f"The CLI calling: {', '.join(WORKFLOW_CLIS)}.")
     ] = None,
+    wait: bool = typer.Option(
+        False,
+        "--wait",
+        help="Wait for the detached uploader to finish before exiting.",
+    ),
 ) -> None:
     """Pass an agent hook payload to the detached uploader."""
     from ge_cli._entry import launch_hook
 
-    launch_hook(cli)
+    launch_hook(cli, wait=wait)

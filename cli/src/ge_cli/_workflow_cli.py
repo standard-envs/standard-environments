@@ -391,7 +391,12 @@ def _codex_read_group(
 
 
 def _merge_command_hooks(
-    path: Path, command: str, events: dict[str, int | None], label: str
+    path: Path,
+    command: str,
+    events: dict[str, int | None],
+    label: str,
+    *,
+    commands: dict[str, str] | None = None,
 ) -> tuple[Path, str]:
     """Append our command handler after existing entries without touching other keys."""
     try:
@@ -407,14 +412,15 @@ def _merge_command_hooks(
         groups = hooks.setdefault(event, [])
         if not isinstance(groups, list):
             raise ValueError(f"{path} does not hold a list for {event}")
-        handler: dict[str, Any] = {"type": "command", "command": command}
+        event_command = (commands or {}).get(event, command)
+        handler: dict[str, Any] = {"type": "command", "command": event_command}
         if timeout is not None:
             handler["timeout"] = timeout
         if not any(
             isinstance(group, dict)
             and isinstance(group.get("hooks"), list)
             and any(
-                isinstance(hook, dict) and hook.get("command") == command
+                isinstance(hook, dict) and hook.get("command") == event_command
                 for hook in group["hooks"]
             )
             for group in groups
@@ -872,6 +878,7 @@ PI = WorkflowCli(
 )
 
 GROK_COMMAND = "se workflow hook grok"
+GROK_END_COMMAND = "se workflow hook grok --wait"
 _GROK_HOOKS: dict[str, int | None] = {
     **dict.fromkeys(
         (
@@ -1169,8 +1176,14 @@ def _grok_cleanup_results(session: Session) -> None:
 
 def _grok_add_hooks() -> tuple[Path, str]:
     """Add our handlers to `$GROK_HOME/hooks/standardenvs.json` cleanly."""
+    # Grok's daemon reaps subreaper descendants as soon as SessionEnd exits, so
+    # SessionEnd waits (bounded by timeout: 5) while in-turn hooks detach at once.
     return _merge_command_hooks(
-        _grok_home() / "hooks" / "standardenvs.json", GROK_COMMAND, _GROK_HOOKS, "Grok"
+        _grok_home() / "hooks" / "standardenvs.json",
+        GROK_COMMAND,
+        _GROK_HOOKS,
+        "Grok",
+        commands={"SessionEnd": GROK_END_COMMAND},
     )
 
 
