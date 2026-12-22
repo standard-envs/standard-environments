@@ -79,6 +79,8 @@ _TEAM_V1_PROTOCOL_OPERATIONS: Mapping[str, frozenset[str]] = {
 _GEMINI_NATIVE_ACTIONS = frozenset(
     {"generateContent", "streamGenerateContent", "countTokens"}
 )
+_GEMINI_ALLOWED_QUERY_KEYS = frozenset({"alt"})
+_CREDENTIAL_QUERY_KEYS = frozenset({"key", "api_key", "access_token"})
 _ENCODED_PATH_TRICKS = ("%2f", "%5c", "%2e", "%3f", "%23", "%3a")
 _FORWARDED_HEADERS = frozenset(
     {
@@ -141,6 +143,24 @@ def _parse_gemini_action(request: Request, model_action: str) -> tuple[str, str]
     return model, action
 
 
+def _token_claims_team(token: str) -> bool:
+    """Pre-filter unverified JWT shape so junk tokens never read public secrets."""
+    try:
+        claims = jwt.decode(
+            token,
+            options={
+                "verify_signature": False,
+                "verify_aud": False,
+                "verify_iss": False,
+                "verify_exp": False,
+            },
+        )
+        raw = json.loads(claims.get("sub", ""))
+    except (jwt.PyJWTError, ValueError, TypeError):
+        return False
+    return isinstance(raw, dict) and raw.get("kind") == "team"
+
+
 @router.post("/{credential_id}/v1/{operation:path}")
 async def cli_tailnet(
     request: Request,
@@ -165,7 +185,9 @@ async def cli_gemini(
     model_action: str,
 ) -> Response:
     """Relay one native Gemini model action for an authorized team proxy grant."""
-    if any(name.lower() == "key" for name in request.query_params):
+    if any(
+        name.lower() not in _GEMINI_ALLOWED_QUERY_KEYS for name in request.query_params
+    ):
         raise HTTPException(403)
     model, action = _parse_gemini_action(request, model_action)
     key = _extract_token(request, accept_goog=True)
@@ -579,6 +601,8 @@ async def _relay_request(
     row = await session.scalar(credential)
     if not row or not row.proxy_url:
         raise HTTPException(403)
+    if not row.tailnet_id and not _token_claims_team(signature):
+        raise HTTPException(403)
     stack = AsyncExitStack()
     try:
         key = await services.secrets.get(row.secret_ref)
@@ -609,6 +633,10 @@ async def _relay_request(
             url_model=url_model,
         )
         if model not in grant.models:
+            raise HTTPException(403)
+        if grant.team and any(
+            name.lower() in _CREDENTIAL_QUERY_KEYS for name in request.query_params
+        ):
             raise HTTPException(403)
         url, network, owner = current.proxy_url, current.tailnet_id, current.user_id
         auth = None

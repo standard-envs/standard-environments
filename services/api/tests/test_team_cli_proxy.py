@@ -788,8 +788,13 @@ async def test_team_relay_native_gemini_refuses_bad_urls_query_keys_and_cross_su
         seat_credentials={(job.job_id, "agy-seat"): seat_row},
     )
 
-    # Query-string key rejected with 403.
-    for qs in (b"key=abc", b"KEY=abc&alt=sse"):
+    # Query-string credentials and non-alt params rejected with 403.
+    for qs in (
+        b"key=abc",
+        b"KEY=abc&alt=sse",
+        b"access_token=abc",
+        b"api_key=abc&alt=sse",
+    ):
         with pytest.raises(HTTPException) as exc:
             await cli_proxy.cli_gemini(
                 _request(
@@ -1039,7 +1044,9 @@ async def test_public_team_target_rejects_private_dns_and_ordinary_public_calls(
     assert exc.value.status_code == 502
     dial.assert_not_called()
 
-    # Ordinary non-team grant signed against a public credential is still refused (403).
+    # Ordinary non-team grant or junk token on a public credential is refused
+    # (403) before reading the secret store.
+    services.secrets.get.reset_mock()
     forged_ordinary = signed_tokens.mint_without_expiry(
         json.dumps(
             {
@@ -1053,18 +1060,40 @@ async def test_public_team_target_rejects_private_dns_and_ordinary_public_calls(
         api_proxy.proxy_signing_key(cred, "public-client-key"),
         {},
     )
-    with pytest.raises(HTTPException) as exc:
-        await cli_proxy.cli_tailnet(
-            _request(
-                headers=[(b"authorization", f"Bearer {forged_ordinary}".encode())],
-                body=b'{"model":"gpt-6-luna"}',
-            ),
-            session,
-            services,
-            cred.credential_id,
-            "responses",
-        )
-    assert exc.value.status_code == 403
+    for bad_token in (forged_ordinary, "not-even-a-jwt"):
+        with pytest.raises(HTTPException) as exc:
+            await cli_proxy.cli_tailnet(
+                _request(
+                    headers=[(b"authorization", f"Bearer {bad_token}".encode())],
+                    body=b'{"model":"gpt-6-luna"}',
+                ),
+                session,
+                services,
+                cred.credential_id,
+                "responses",
+            )
+        assert exc.value.status_code == 403
+    services.secrets.get.assert_not_awaited()
+
+    # Credential-bearing query params are refused on mediated v1 team requests too.
+    monkeypatch.setattr(
+        api_proxy.SystemResolver, "resolve", AsyncMock(return_value=["1.1.1.1"])
+    )
+    for qs in (b"access_token=bad", b"api_key=bad", b"key=bad"):
+        with pytest.raises(HTTPException) as exc:
+            await cli_proxy.cli_tailnet(
+                _request(
+                    headers=[(b"authorization", f"Bearer {token}".encode())],
+                    body=b'{"model":"gpt-6-luna"}',
+                    query_string=qs,
+                ),
+                session,
+                services,
+                cred.credential_id,
+                "responses",
+            )
+        assert exc.value.status_code == 403
+    dial.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -1528,3 +1557,60 @@ def test_ordinary_proxy_use_and_inert_team_lane_boundary_preserved():
         "generation",
     }
     assert not any(lane.supports_team_harness for lane in EXECUTION_LANES)
+
+
+async def test_resolve_job_credentials_keeps_non_proxy_team_judges_working(
+    monkeypatch,
+):
+    """resolve_job_credentials evaluates ProxyUse.job lazily only for API_PROXY."""
+    from datetime import UTC, datetime
+
+    from ge_api.services import credentials
+
+    team_job = _job(
+        env=[
+            SimpleNamespace(name="REWARDKIT_JUDGE", value="claude-code"),
+            SimpleNamespace(name="REWARDKIT_MODEL", value="claude-haiku-5-5"),
+        ]
+    )
+    api_key_row = SimpleNamespace(
+        credential_id=uuid4(),
+        user_id="owner",
+        provider=CredentialProvider.ANTHROPIC,
+        kind=CredentialKind.API_KEY,
+        label="anth-key",
+    )
+    monkeypatch.setattr(
+        credentials,
+        "_runnable_secret",
+        AsyncMock(return_value=(api_key_row, "sk-ant-valid-key", datetime.now(UTC))),
+    )
+    monkeypatch.setattr(credentials, "record_credential_use", AsyncMock())
+    resolved = await credentials.resolve_job_credentials(
+        AsyncMock(),
+        MagicMock(),
+        bindings={CredentialRole.JUDGE: api_key_row.credential_id},
+        user_id="owner",
+        job=team_job,
+    )
+    assert resolved[CredentialRole.JUDGE].env["ANTHROPIC_API_KEY"] == "sk-ant-valid-key"
+
+    # An API_PROXY judge through legacy resolve_job_credentials fails with
+    # CredentialUnusable (caught by the worker) rather than leaking a raw key.
+    proxy_row = _credential(
+        provider=CredentialProvider.ANTHROPIC, tailnet_id=None, proxy_url=PUBLIC_URL
+    )
+    proxy_row.label = "anth-proxy"
+    monkeypatch.setattr(
+        credentials,
+        "_runnable_secret",
+        AsyncMock(return_value=(proxy_row, "public-proxy-key", datetime.now(UTC))),
+    )
+    with pytest.raises(credentials.CredentialUnusable, match="team proxy grant"):
+        await credentials.resolve_job_credentials(
+            AsyncMock(),
+            MagicMock(),
+            bindings={CredentialRole.JUDGE: proxy_row.credential_id},
+            user_id="owner",
+            job=team_job,
+        )

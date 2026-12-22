@@ -40,3 +40,73 @@
   status: unknown
   method: "Dependency-only: searched all three notes for cli-proxy and v1beta (0 matches); flagged only via web/src/proxy.ts and web/src/proxy.test.ts matcher addition for /api/cli-proxy/<uuid>/v1beta/models/<model>:<action>. The bodies were not re-read."
   details: "Added exact native Gemini cli-proxy exclusion to web/src/proxy.ts and web/src/lib/proxy-matcher.ts."
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "agy/sta-1073e-cli-proxy-team-scope"
+  at: "2026-12-22T15:09:47.939171Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 8 notes for ProxyUse.job and proxy_use (0 matches); flagged only because resolve_job_credentials and resolve_for_run in credentials.py now evaluate ProxyUse.job lazily for API_PROXY credentials and map CredentialShapeRejected to CredentialUnusable. The bodies were not re-read."
+  details: "Made ProxyUse.job evaluation lazy inside resolve_for_run for API_PROXY credentials only."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "agy/sta-1073e-cli-proxy-team-scope"
+  at: "2026-12-22T15:09:47.939171Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 8 notes for ProxyUse.job and proxy_use (0 matches); flagged only because resolve_job_credentials and resolve_for_run in credentials.py now evaluate ProxyUse.job lazily for API_PROXY credentials and map CredentialShapeRejected to CredentialUnusable. The bodies were not re-read."
+  details: "Made ProxyUse.job evaluation lazy inside resolve_for_run for API_PROXY credentials only."
+- note: "okf/adrs/adr-0066-grader-credential-boundary.md"
+  by: "agy/sta-1073e-cli-proxy-team-scope"
+  at: "2026-12-22T15:09:47.939171Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 8 notes for ProxyUse.job and proxy_use (0 matches); flagged only because resolve_job_credentials and resolve_for_run in credentials.py now evaluate ProxyUse.job lazily for API_PROXY credentials and map CredentialShapeRejected to CredentialUnusable. The bodies were not re-read."
+  details: "Made ProxyUse.job evaluation lazy inside resolve_for_run for API_PROXY credentials only."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "agy/sta-1073e-cli-proxy-team-scope"
+  at: "2026-12-22T15:09:47.939171Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 8 notes for ProxyUse.job and proxy_use (0 matches); flagged only because resolve_job_credentials and resolve_for_run in credentials.py now evaluate ProxyUse.job lazily for API_PROXY credentials and map CredentialShapeRejected to CredentialUnusable. The bodies were not re-read."
+  details: "Made ProxyUse.job evaluation lazy inside resolve_for_run for API_PROXY credentials only."
+- note: "okf/architectures/auth-byok-spec-review.md"
+  by: "agy/sta-1073e-cli-proxy-team-scope"
+  at: "2026-12-22T15:09:47.939171Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 8 notes for ProxyUse.job and proxy_use (0 matches); flagged only because resolve_job_credentials and resolve_for_run in credentials.py now evaluate ProxyUse.job lazily for API_PROXY credentials and map CredentialShapeRejected to CredentialUnusable. The bodies were not re-read."
+  details: "Made ProxyUse.job evaluation lazy inside resolve_for_run for API_PROXY credentials only."
+- note: "okf/architectures/auth-byok-user-flows.md"
+  by: "agy/sta-1073e-cli-proxy-team-scope"
+  at: "2026-12-22T15:09:47.939171Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 8 notes for ProxyUse.job and proxy_use (0 matches); flagged only because resolve_job_credentials and resolve_for_run in credentials.py now evaluate ProxyUse.job lazily for API_PROXY credentials and map CredentialShapeRejected to CredentialUnusable. The bodies were not re-read."
+  details: "Made ProxyUse.job evaluation lazy inside resolve_for_run for API_PROXY credentials only."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "agy/sta-1073e-cli-proxy-team-scope"
+  at: "2026-12-22T15:09:47.939171Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 8 notes for ProxyUse.job and proxy_use (0 matches); flagged only because resolve_job_credentials and resolve_for_run in credentials.py now evaluate ProxyUse.job lazily for API_PROXY credentials and map CredentialShapeRejected to CredentialUnusable. The bodies were not re-read."
+  details: "Made ProxyUse.job evaluation lazy inside resolve_for_run for API_PROXY credentials only."
+- note: "okf/architectures/run-submission.md"
+  by: "agy/sta-1073e-cli-proxy-team-scope"
+  at: "2026-12-22T15:09:47.939171Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 8 notes for ProxyUse.job and proxy_use (0 matches); flagged only because resolve_job_credentials and resolve_for_run in credentials.py now evaluate ProxyUse.job lazily for API_PROXY credentials and map CredentialShapeRejected to CredentialUnusable. The bodies were not re-read."
+  details: "Made ProxyUse.job evaluation lazy inside resolve_for_run for API_PROXY credentials only."
+- note: "okf/adrs/adr-0040-cli-api-proxy.md"
+  by: "agy/sta-1073e-cli-proxy-team-scope"
+  at: "2026-12-22T15:09:50.732073Z"
+  kind: reread
+  status: pass
+  method: "Read the edited Hosted team proxy launch scope section of ADR-0040 (lines 85-121) against post-edit cli_proxy.py (lines 60-170, 575-655), forward.ts (lines 1-78), and v1beta/models/[modelAction]/route.ts (lines 1-15) after local-review fixes. Earlier sections were read in this session and unchanged."
+  details: "Documented pre-secret-store team JWT pre-filter on public proxy rows, team query-credential refusal, and Gemini alt-only query allowlist."
+- note: "okf/architectures/platform-gateway.md"
+  by: "agy/sta-1073e-cli-proxy-team-scope"
+  at: "2026-12-22T15:09:53.504210Z"
+  kind: reread
+  status: pass
+  method: "Read the edited hosted team proxy paragraph in platform-gateway.md (lines 210-235) against post-edit cli_proxy.py (lines 60-170, 575-655), forward.ts (lines 1-78), and v1beta/models/[modelAction]/route.ts (lines 1-15) after local-review fixes. The rest of the note was not re-read for this record."
+  details: "Documented pre-secret-store team JWT pre-filter on public proxy rows, team query-credential refusal, and Gemini alt-only query allowlist."

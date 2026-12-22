@@ -43,11 +43,13 @@ it("rejects query-string key credentials and unsupported actions before upstream
   vi.stubEnv("GE_API_INTERNAL_URL", "http://127.0.0.1:8001");
   const send = vi.fn();
   vi.stubGlobal("fetch", send);
-  const queryKey = await POST(new Request(
-    "https://app.example/api/cli-proxy/abcd1234-1234-1234-1234-123456789abc/v1beta/models/gemini-3.8-flash:generateContent?key=leaked",
-    { method: "POST", body: '{"contents":[]}' },
-  ));
-  expect(queryKey.status).toBe(403);
+  for (const query of ["?key=leaked", "?access_token=leaked", "?api_key=leaked"]) {
+    const queryKey = await POST(new Request(
+      `https://app.example/api/cli-proxy/abcd1234-1234-1234-1234-123456789abc/v1beta/models/gemini-3.8-flash:generateContent${query}`,
+      { method: "POST", body: '{"contents":[]}' },
+    ));
+    expect(queryKey.status).toBe(403);
+  }
   const badAction = await POST(new Request(
     "https://app.example/api/cli-proxy/abcd1234-1234-1234-1234-123456789abc/v1beta/models/gemini-3.8-flash:embedContent",
     { method: "POST", body: '{"contents":[]}' },

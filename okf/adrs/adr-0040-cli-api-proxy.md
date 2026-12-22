@@ -97,10 +97,11 @@ a credential's full saved model list.
 
 Team grants keep public proxy client keys inside mediation: `proxy_material`
 uses `proxy_address(..., mediated=True)` and signs a JWT through `proxy_key`
-even when `tailnet_id` is unset. At `/cli-proxy`, private proxies keep
-`peer_transport` leasing while public team proxies resolve DNS with
-`public_address`, refuse non-public or mixed answers, and pin the checked IP
-with `Host` and TLS SNI (`public_transport`).
+even when `tailnet_id` is unset. At `/cli-proxy`, public proxy rows pre-reject
+tokens whose unverified payload does not claim `kind="team"` before reading the
+secret store; private proxies keep `peer_transport` leasing while public team
+proxies resolve DNS with `public_address`, refuse non-public or mixed answers,
+and pin the checked IP with `Host` and TLS SNI (`public_transport`).
 
 Before and after spooling each request body, `/cli-proxy` checks that the
 credential is live and unrotated, the job is `RUNNING` with matching
@@ -108,11 +109,13 @@ credential is live and unrotated, the job is `RUNNING` with matching
 `JobSeatCredential.binding` (for `agent`) or `JobCredential(JUDGE)` plus
 `JobEnv` `REWARDKIT_JUDGE`/`REWARDKIT_MODEL` (for `judge`) matches the grant's
 credential, exact model, channel, and protocol with no empty-list fallback and
-no prefix stripping, and the HTTP path matches the signed protocol:
-`/v1/messages` and `/v1/messages/count_tokens` (`messages`), `/v1/responses`
-and `/v1/responses/compact` (`responses`), `/v1/chat/completions`
-(`chat_completions`, `openai`), or `POST /v1beta/models/{model}:{action}` for
-`generateContent`, `streamGenerateContent`, and `countTokens` (`gemini`,
-authenticating upstream with `x-goog-api-key` and refusing `?key=` query
-parameters). Ordinary single-agent, chat, analysis, and review callers keep
-their existing proxy scope and direct-public behavior.
+no prefix stripping, refuses credential-bearing query parameters (`key`,
+`api_key`, `access_token`) on team grants, and verifies the HTTP path matches
+the signed protocol: `/v1/messages` and `/v1/messages/count_tokens`
+(`messages`), `/v1/responses` and `/v1/responses/compact` (`responses`),
+`/v1/chat/completions` (`chat_completions`, `openai`), or `POST
+/v1beta/models/{model}:{action}` for `generateContent`,
+`streamGenerateContent`, and `countTokens` (`gemini`, authenticating upstream
+with `x-goog-api-key` and allowing only the `alt` query parameter). Ordinary
+single-agent, chat, analysis, and review callers keep their existing proxy
+scope and direct-public behavior.

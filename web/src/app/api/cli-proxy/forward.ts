@@ -21,7 +21,7 @@ const BASE_FORWARDED_HEADERS = [
 interface ForwardOptions {
   readonly pattern: RegExp;
   readonly extraHeaders?: readonly string[];
-  readonly rejectQueryKeys?: readonly string[];
+  readonly allowedQueryKeys?: readonly string[];
 }
 
 /** Stream one validated CLI proxy request to the API without browser cookies. */
@@ -34,10 +34,10 @@ export async function forwardCliProxyRequest(
   if (pathname.includes("..") || !options.pattern.test(pathname)) {
     return new Response(null, { status: 404 });
   }
-  if (options.rejectQueryKeys?.length) {
-    const blocked = new Set(options.rejectQueryKeys.map((key) => key.toLowerCase()));
+  if (options.allowedQueryKeys) {
+    const allowedKeys = new Set(options.allowedQueryKeys.map((key) => key.toLowerCase()));
     for (const key of parsed.searchParams.keys()) {
-      if (blocked.has(key.toLowerCase())) {
+      if (!allowedKeys.has(key.toLowerCase())) {
         return new Response(null, { status: 403 });
       }
     }

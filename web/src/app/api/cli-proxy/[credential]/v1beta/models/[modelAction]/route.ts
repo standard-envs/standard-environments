@@ -10,6 +10,6 @@ export async function POST(request: Request): Promise<Response> {
   return forwardCliProxyRequest(request, {
     pattern: GEMINI_PROXY_PATTERN,
     extraHeaders: ["x-goog-api-key"],
-    rejectQueryKeys: ["key"],
+    allowedQueryKeys: ["alt"],
   });
 }
