@@ -45,7 +45,8 @@ A cold workspace read can prepare and store content from the original bundle.
 
 On same-origin task and trial links with a UUID, moving the pointer over a link,
 focusing it or touching it warms the viewer’s reads. Scrolling rows past a still
-pointer does not. Touch movement alone starts no read. A task warms the workspace,
+pointer does not. A swipe that begins on a link warms it at `touchstart`.
+Moving a finger across links starts no further reads. A task warms the workspace,
 a trial warms detail and root trajectory metadata, and both preload their display
 when Zero is available (STA-1294).
 

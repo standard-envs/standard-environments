@@ -22,15 +22,22 @@ export function ReadIntentPrefetch() {
   useEffect(() => {
     const cleanups = new Map<string, () => void>();
     let hovered: Element | null = null;
-    /** Let a pointer returning from outside the document warm the link again. */
+    let lastTarget: EventTarget | null = null;
+    /** Keep the same hover when crossing between children of a link. */
     const leave = (event: PointerEvent) => {
-      if (!event.relatedTarget) hovered = null;
+      lastTarget = null;
+      if (!(event.relatedTarget instanceof Node) || !hovered?.contains(event.relatedTarget)) hovered = null;
     };
     /** Limit intent prefetch to real same-origin resource links and metadata. */
     const prefetch = (event: Event) => {
+      const moving = event.type === "pointermove";
+      if (moving) {
+        if (event.target === lastTarget || ("pointerType" in event && event.pointerType === "touch")) return;
+        lastTarget = event.target;
+      }
       const anchor = event.target instanceof Element ? event.target.closest("a[href]") : null;
-      if (event.type === "pointermove") {
-        if (anchor === hovered || ("pointerType" in event && event.pointerType === "touch")) return;
+      if (moving) {
+        if (anchor === hovered) return;
         hovered = anchor;
       }
       if (!(anchor instanceof HTMLAnchorElement) || anchor.origin !== location.origin) return;

@@ -422,9 +422,13 @@ it("warms a link once on movement and still handles keyboard and touch without m
     fireEvent(title, new PointerEvent("pointermove", { bubbles: true, pointerType: "touch" }));
     expect(reads).not.toHaveBeenCalled();
 
+    const lookup = vi.spyOn(title, "closest");
     fireEvent.pointerMove(title);
     fireEvent.pointerMove(title);
-    fireEvent.pointerMove(screen.getByText("Task icon"));
+    expect(lookup).toHaveBeenCalledTimes(1);
+    const icon = screen.getByText("Task icon");
+    fireEvent.pointerOut(title, { relatedTarget: icon });
+    fireEvent.pointerMove(icon);
     fireEvent.pointerMove(trial);
     fireEvent.pointerMove(trial);
     expect(reads.mock.calls.map(([options]) => options.queryKey)).toEqual([
