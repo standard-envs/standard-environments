@@ -47,3 +47,24 @@
   status: unknown
   method: "Dependency-only: searched these notes for api_keys, apiKeys, workflow_id, trace-folders and settings-api-keys and read matching lines; rest of each note not read."
   details: "STA-1138 added api_keys.workflow_id, GET /trace-folders/{folder_id}/api-keys, Zero api_keys.workflow_id publication, and one sentence in settings-api-keys.json; none of these notes describes api_keys workflow mapping or trace-folder API key routes."
+- note: "okf/adrs/adr-0032-gateway-call-record-deletion-status.md"
+  by: "agent9/sta-1138-workflow-api-key"
+  at: "2026-12-22T01:21:25.251616Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched adr-0032-gateway-call-record-deletion-status.md for api-keys-hooks, api_keys and workflow_id and read matching lines; verified gateway-call deletion hooks in web/src/data/api-keys-hooks.ts were unchanged; rest of note not read."
+  details: "STA-1138 changed only apiKeyFromZero and useCreateApiKey in web/src/data/api-keys-hooks.ts to carry optional workflowId; gateway call deletion hooks are untouched."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "agent9/sta-1138-workflow-api-key"
+  at: "2026-12-22T01:21:27.967092Z"
+  kind: reread
+  status: pass
+  method: "Read decision 8 (lines 123-131) of adr-0013-self-service-api-keys.md against services/api/src/ge_api/services/api_keys.py, routers/settings.py, routers/traces.py, schemas.py, and test_api_key_workflows.py at bbcde41a7; earlier decisions 1-7 not re-read."
+  details: "Added decision 8 for optional workflow_id on POST /settings/api-keys, ON DELETE SET NULL, and browser-session owner-only GET /trace-folders/{folder_id}/api-keys."
+- note: "okf/adrs/adr-0078-live-agent-tracing.md"
+  by: "agent9/sta-1138-workflow-api-key"
+  at: "2026-12-22T01:21:30.586765Z"
+  kind: reread
+  status: pass
+  method: "Read adr-0078-live-agent-tracing.md in full (lines 1-188) against plans/issues/PLAN.md, plans/contract.md (sections 1-13), and STA-1138 implementation at bbcde41a7 (identity.py, api_keys.py, settings.py, traces.py, schemas.py, zero/src/schema.ts, migration 20261222_api_key_workflow_id.py)."
+  details: "New ADR recording the decided live agent tracing architecture and the STA-1138 workflow_id key mapping implemented in this PR."
