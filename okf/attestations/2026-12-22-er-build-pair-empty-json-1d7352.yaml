@@ -1,7 +1,7 @@
 - note: "okf/runbooks/main-vm.md"
   by: "grok/er-build-pair-empty-json"
-  at: "2026-12-22T18:47:07.106462Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: Searched the body for the checkout paragraph (lines 620-625) and read that paragraph against build-images.yml lines 122, 135, 138, 139, 144, 146, 147. The rest of the runbook was not read."
+  at: "2026-12-22T18:49:55.553983Z"
+  kind: reread
+  status: pass
+  method: "Read the checkout paragraph at main-vm.md lines 620-627 against build-images.yml: the three if lines 122, 135 and 144 stay needs.pending.outputs.pair != ''; lines 138, 139, 146 and 147 read fromJSON(needs.pending.outputs.pair || '{}') then .private.repository, .private.sha, .public.sha and .private.sha. The rest of the runbook was not read."
   details: "An omitted pair reads fromJSON(needs.pending.outputs.pair || '{}') so a skipped checkout still parses."
