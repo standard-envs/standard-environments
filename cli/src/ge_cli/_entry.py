@@ -55,6 +55,7 @@ def launch_hook(cli: str | None = None, *, wait: bool = False) -> None:
                 "-m",
                 "ge_cli._workflow_upload",
                 *([cli] if cli else []),
+                *(["--wait"] if wait else []),
             ],
             stdin=None,
             stdout=subprocess.DEVNULL,

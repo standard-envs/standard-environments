@@ -9,6 +9,7 @@ from typing import Any
 from ge_cli_core.claude_code_projection import MISSING_RESULT_KEY, TracingPeriods
 from ge_cli_core.grok_session import (
     GrokToolResult,
+    GrokTurnEntry,
     format_grok_tool_result,
     project_grok_session,
 )
@@ -229,98 +230,96 @@ def test_format_grok_tool_result_preserves_large_strings_and_decodes_bash_bytes(
     )
 
 
-def _expected_from_sequence(ops: list[str], wake_after: set[int]) -> list[str]:
-    """Compute expected messages directly from *ops* and *wake_after*, independently."""
-    off = False
-    turn_idx = 0
-    turn_active = False
-    turn_tainted = False
-    # Records written in current turn: (msg, kind, has_result)
-    written: list[tuple[str, str, bool]] = []
-    emitted: set[str] = set()
-    expected: list[str] = []
+def test_prompt_mark_at_user_end_twins_and_unmarked_records() -> None:
+    """Prompt entry matches start..end of user line; any private twin hides it."""
+    periods = TracingPeriods((5.0, 10.0))
+    log = GrokLog().user("hello")
+    user_end = len(log.data)
 
-    def flush(final: bool) -> None:
-        """Emit ready records from *written* if this turn has seen no off/on switch."""
-        if off or turn_tainted or not written:
-            return
-        for idx, (msg, kind, answered) in enumerate(written):
-            if msg in emitted:
-                continue
-            is_last = idx == len(written) - 1
-            if kind == "user":
-                ready = True
-            elif not is_last:
-                ready = answered or final
-            else:
-                ready = final
-            if not ready:
-                break
-            emitted.add(msg)
-            expected.append(msg)
+    # Finding 1: prompt entry at pos == user_end (line written before hook stat).
+    piece = project_grok_session(
+        log.data,
+        periods=periods,
+        turns=[GrokTurnEntry(user_end, 12.0, None)],
+    )
+    assert _texts(piece.steps) == ["hello"]
+    assert piece.consumed == user_end
 
-    for step_i, op in enumerate(ops):
-        final = False
-        if op == "off":
-            if not off:
-                off = True
-                if turn_active:
-                    turn_tainted = True
-        elif op == "on":
-            if off:
-                off = False
-                if turn_active:
-                    turn_tainted = True
-        elif op == "prompt":
-            if turn_active:
-                flush(final=True)
-            turn_idx += 1
-            turn_active = True
-            turn_tainted = off
-            written = [(f"u{turn_idx}", "user", True)]
-        elif op == "call":
-            written.append((f"a{turn_idx}_{len(written)}", "assistant", False))
-        elif op == "result":
-            if not off and written and written[-1][1] == "assistant":
-                msg, kind, _ = written[-1]
-                written[-1] = (msg, kind, True)
-        elif op == "stop":
-            written.append((f"d{turn_idx}", "assistant", True))
-            final = True
-            if not off:
-                flush(final=True)
-            turn_active = False
-            written = []
+    # Assistant continuation reuses the entry covering offset.
+    log.assistant(_text("reply"))
+    cont = project_grok_session(
+        log.data[user_end:],
+        next_step_id=2,
+        final=True,
+        periods=periods,
+        turns=[GrokTurnEntry(user_end, 12.0, False)],
+        base_offset=user_end,
+    )
+    assert _texts(cont.steps) == ["reply"]
 
-        if step_i in wake_after and not off and turn_active:
-            flush(final=final)
+    # Two entries fitting one user record: private if either is private.
+    twin = project_grok_session(
+        log.data[:user_end],
+        periods=periods,
+        turns=[
+            GrokTurnEntry(0, 7.0, True),
+            GrokTurnEntry(user_end, 12.0, None),
+        ],
+    )
+    assert twin.steps == []
 
-    if not off and turn_active:
-        flush(final=True)
-    return expected
+    # One private entry at the boundary of two adjacent user records hides both.
+    adj = GrokLog().user("u1").user("u2")
+    mid = len(adj.lines[0])
+    both = project_grok_session(
+        adj.data,
+        periods=periods,
+        turns=[GrokTurnEntry(mid, 7.0, True)],
+    )
+    assert both.steps == []
+
+    # User record with no entry: private if ever switched, sent if never switched.
+    assert project_grok_session(log.data, final=True, periods=periods).steps == []
+    assert _texts(project_grok_session(log.data, final=True).steps) == [
+        "hello",
+        "reply",
+    ]
 
 
-def test_off_on_every_short_sequence_and_wake_cut() -> None:
-    """One rule for off/on: a turn is sent iff wholly in one on interval and marked."""
+def test_every_order_up_to_length_six_against_single_plain_rule() -> None:
+    """Every order of prompt, assistant, result, Stop, off and on up to length 6:
+    a step is sent iff tracing was on without a switch from its prompt to Stop/send."""
+    from bisect import bisect_right
 
-    def run_sequence(ops: list[str], wake_after: set[int]) -> list[str]:
-        """Simulate *ops* with wakes at *wake_after* through project_grok_session."""
+    ops_pool = ("prompt", "assistant", "result", "stop", "off", "on")
+
+    def run_and_check(seq: tuple[str, ...]) -> None:
+        """Execute *seq* step by step and assert against the independent plain rule."""
         log = GrokLog()
         boundaries: list[float] = []
         off = False
-        prompts: list[tuple[int, float]] = []
-        marks: list[tuple[int, float]] = []
+        turns: list[GrokTurnEntry] = []
         results: dict[str, GrokToolResult] = {}
         offset = 0
         next_step = 1
-        previous: int | None = None
         sent: list[str] = []
-        turn_idx = 0
-        call_seq = 0
-        stop_boundary: int | None = None
-        t = 1.0
 
-        for step_i, op in enumerate(ops):
+        turn_num = 0
+        call_num = 0
+        open_prompt_t: float | None = None
+        open_records: list[tuple[str, bool, bool]] = []
+        emitted: set[str] = set()
+        expected: list[str] = []
+        pending_stop_at: int | None = None
+        t = 0.0
+
+        def on_without_switch(start_t: float, end_t: float) -> bool:
+            """True iff tracing was on at start_t with no switch in [start_t, end_t]."""
+            i0 = bisect_right(boundaries, start_t)
+            i1 = bisect_right(boundaries, end_t)
+            return i0 == i1 and i0 % 2 == 0
+
+        for op in seq:
             t += 1.0
             if op == "off":
                 if not off:
@@ -331,91 +330,98 @@ def test_off_on_every_short_sequence_and_wake_cut() -> None:
                     off = False
                     boundaries.append(t)
             elif op == "prompt":
-                turn_idx += 1
-                call_seq = 0
-                prompts.append((len(log.data), t))
-                log.user(f"u{turn_idx}")
-                marks.append((len(log.data), t))
-            elif op == "call":
-                call_seq += 1
-                cid = f"c{turn_idx}_{call_seq}"
+                if (
+                    open_prompt_t is not None
+                    and open_records
+                    and not off
+                    and on_without_switch(open_prompt_t, t)
+                ):
+                    for msg, _, _ in open_records:
+                        if msg not in emitted:
+                            emitted.add(msg)
+                            expected.append(msg)
+                turn_num += 1
+                call_num = 0
+                open_prompt_t = t
+                pos = len(log.data)
+                p_iv = bisect_right(boundaries, t)
+                turns.append(GrokTurnEntry(pos, t, True if p_iv % 2 == 1 else None))
+                log.user(f"u{turn_num}")
+                open_records = [(f"u{turn_num}", True, True)]
+            elif op == "assistant":
+                if open_prompt_t is None:
+                    continue
+                call_num += 1
+                cid = f"c{turn_num}_{call_num}"
                 log.assistant(
-                    _text(f"a{turn_idx}_{call_seq}"), _call(cid, "Shell", command="x")
+                    _text(f"a{turn_num}_{call_num}"), _call(cid, "Shell", command="x")
                 )
-                marks.append((len(log.data), t))
+                open_records.append((f"a{turn_num}_{call_num}", False, False))
             elif op == "result":
-                cid = f"c{turn_idx}_{call_seq}"
+                if open_prompt_t is None or call_num == 0:
+                    continue
+                cid = f"c{turn_num}_{call_num}"
                 if not off:
-                    results[cid] = GrokToolResult(f"r{turn_idx}_{call_seq}")
-                marks.append((len(log.data), t))
+                    results[cid] = GrokToolResult(f"r{turn_num}_{call_num}")
+                    for i, (m, is_u, _) in enumerate(open_records):
+                        if m == f"a{turn_num}_{call_num}":
+                            open_records[i] = (m, is_u, True)
             elif op == "stop":
-                log.assistant(_text(f"d{turn_idx}"))
-                marks.append((len(log.data), t))
+                if open_prompt_t is None:
+                    continue
+                if turns and turns[-1].private is None:
+                    p_iv = bisect_right(boundaries, turns[-1].prompt_ts)
+                    s_iv = bisect_right(boundaries, t)
+                    turns[-1] = GrokTurnEntry(
+                        turns[-1].pos,
+                        turns[-1].prompt_ts,
+                        not (p_iv == s_iv and p_iv % 2 == 0),
+                    )
                 if not off:
-                    stop_boundary = len(log.data)
+                    pending_stop_at = len(log.data)
+                    if on_without_switch(open_prompt_t, t):
+                        for msg, _, _ in open_records:
+                            if msg not in emitted:
+                                emitted.add(msg)
+                                expected.append(msg)
+                open_prompt_t = None
+                open_records = []
 
-            if step_i in wake_after and not off:
-                final = stop_boundary is not None
-                limit = stop_boundary - offset if stop_boundary is not None else None
+            if not off and log.data[offset:]:
+                final = pending_stop_at is not None
+                limit = (
+                    pending_stop_at - offset if pending_stop_at is not None else None
+                )
                 piece = project_grok_session(
                     log.data[offset:],
                     next_step_id=next_step,
                     final=final,
                     final_before=limit,
                     periods=TracingPeriods(tuple(boundaries)),
-                    previous=previous,
                     results=results,
-                    prompts=prompts,
-                    marks=marks,
+                    turns=turns,
                     base_offset=offset,
                 )
                 sent.extend(st["message"] for st in piece.steps)
                 offset += piece.consumed
                 next_step = piece.next_step_id
-                previous = piece.interval
-                if stop_boundary is not None and offset >= stop_boundary:
-                    stop_boundary = None
+                if pending_stop_at is not None and offset >= pending_stop_at:
+                    pending_stop_at = None
+                if open_prompt_t is not None and on_without_switch(open_prompt_t, t):
+                    for idx, (msg, is_u, answered) in enumerate(open_records):
+                        if msg in emitted:
+                            continue
+                        is_last = idx == len(open_records) - 1
+                        if is_u or (not is_last and answered):
+                            emitted.add(msg)
+                            expected.append(msg)
+                        else:
+                            break
 
-        if not off:
-            piece = project_grok_session(
-                log.data[offset:],
-                next_step_id=next_step,
-                final=True,
-                periods=TracingPeriods(tuple(boundaries)),
-                previous=previous,
-                results=results,
-                prompts=prompts,
-                marks=marks,
-                base_offset=offset,
-            )
-            sent.extend(st["message"] for st in piece.steps)
-        return sent
+        assert sent == expected, f"seq={seq}: got={sent} expected={expected}"
 
-    # Every (off, on) pair around a 1-round turn and a 2-round turn, cut at every point.
-    for base_turn in (
-        ["prompt", "call", "result", "stop"],
-        ["prompt", "call", "result", "call", "result", "stop"],
-    ):
-        for off_pos, on_pos in itertools.combinations(range(len(base_turn) + 2), 2):
-            seq = list(base_turn)
-            seq.insert(off_pos, "off")
-            seq.insert(on_pos, "on")
-            seq.extend(["prompt", "call", "result", "stop"])
-            wake_sets = [set(), set(range(len(seq)))] + [{i} for i in range(len(seq))]
-            for wakes in wake_sets:
-                got = run_sequence(seq, wakes)
-                expected = _expected_from_sequence(seq, wakes)
-                assert got == expected, (
-                    f"seq={seq} wakes={wakes}: got={got} exp={expected}"
-                )
-
-    # Unmarked bytes (no prompt mark) when switch history exists are never sent.
-    log = GrokLog().user("unmarked").assistant(_text("hidden"))
-    piece = project_grok_session(
-        log.data,
-        final=True,
-        periods=TracingPeriods((5.0, 10.0)),
-        marks=[(len(log.data), 12.0)],
-    )
-    assert piece.steps == []
-    assert piece.consumed == len(log.data)
+    for length in range(1, 7):
+        for seq in itertools.product(ops_pool, repeat=length):
+            if "prompt" not in seq:
+                continue
+            run_and_check(seq)

@@ -469,28 +469,33 @@ def test_off_period_saves_no_results_and_drops_private_turns(
     grok.hook("stop", path, reason="end_turn", ts=t + 1)
     assert [s["message"] for s in _steps(sent)] == ["public 1", "reply 1"]
 
-    # Switch off at t+2; turn 2 runs while off.
+    # Switch off at t+2; turn 2 runs while off with many tool hooks (still 1 entry).
     t = 1_766_400_002.0
-    state.set_off(Path.cwd(), off=True)
+    with state.tracing_switch(Path.cwd(), off=True):
+        pass
     grok.hook("user_prompt_submit", path, ts=t + 1)
     grok.user(path, "private prompt")
     grok.assistant(path, _text("private call"), _call("cp", "Shell"))
-    grok.hook(
-        "post_tool_use",
-        path,
-        toolName="Shell",
-        toolUseId="cp",
-        toolResult="private secret output",
-        ts=t + 2,
-    )
+    for i in range(10):
+        grok.hook(
+            "post_tool_use",
+            path,
+            toolName="Shell",
+            toolUseId=f"cp-{i}",
+            toolResult="private secret output",
+            ts=t + 2 + i * 0.01,
+        )
     assert _result_files(Path.cwd()) == []
+    [(_, saved_off)] = state.sessions(Path.cwd(), WORKFLOW)
+    assert len(saved_off["turns"]) == 2  # turn 1 anchor + 1 entry for turn 2
     grok.assistant(path, _text("private answer"))
     grok.hook("stop", path, reason="end_turn", ts=t + 3)
     assert len(_steps(sent)) == 2
 
     # Switch back on at t+5; turn 3 runs while on.
     t = 1_766_400_007.0
-    state.set_off(Path.cwd(), off=False)
+    with state.tracing_switch(Path.cwd(), off=False):
+        pass
     grok.hook("user_prompt_submit", path, ts=t + 1)
     grok.user(path, "public 2")
     grok.assistant(path, _text("reply 2"))
@@ -502,6 +507,38 @@ def test_off_period_saves_no_results_and_drops_private_turns(
         "reply 2",
     ]
     assert "private" not in json.dumps(sent)
+
+
+def test_session_end_wait_delivers_end_even_when_next_lock_is_held(
+    grok: Grok, sent: list[Any]
+) -> None:
+    """SessionEnd with wait=True waits on send lock even when next is held."""
+    import fcntl
+
+    from ge_cli._workflow_upload import upload
+
+    path = grok.file()
+    grok.user(path, "hello")
+    grok.assistant(path, _text("hi"))
+    grok.hook("stop", path, reason="end_turn")
+    [(session_path, _)] = state.sessions(Path.cwd(), WORKFLOW)
+    next_lock = session_path.with_suffix("") / "next"
+    with next_lock.open("a") as held:
+        fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        # Simulates concurrent Stop(shutdown) holding `next` while SessionEnd runs.
+        upload(
+            {
+                "hookEventName": "session_end",
+                "hook_event_name": "SessionEnd",
+                "sessionId": SID,
+                "session_id": SID,
+                "transcriptPath": str(path),
+                "reason": "shutdown",
+            },
+            cli="grok",
+            wait=True,
+        )
+    assert sent[-1] == ("end", {"run": SID})
 
 
 @pytest.mark.parametrize(
@@ -568,7 +605,14 @@ def test_hook_detaches_in_own_session_from_both_start_paths(
         _entry.main()
         assert CliRunner().invoke(app, argv).exit_code == 0
         expected = (
-            [sys.executable, "-P", "-m", "ge_cli._workflow_upload", "grok"],
+            [
+                sys.executable,
+                "-P",
+                "-m",
+                "ge_cli._workflow_upload",
+                "grok",
+                *(["--wait"] if waited else []),
+            ],
             True,
             waited,
         )
@@ -658,21 +702,25 @@ def test_connect_refuses_corrupt_grok_hooks_without_mutating_project(
     assert json.loads(project.read_text()) == {"workflow_id": OTHER}
 
 
-def test_connect_write_failure_leaves_project_as_it_was(
+def test_connect_write_failure_and_damaged_history(
     grok: Grok, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A write error on standardenvs.json leaves workflow.json and off state intact."""
-    project = Path(".se/workflow.json")
-    project.write_text(json.dumps({"workflow_id": OTHER}))
-    state.set_off(Path.cwd(), off=True)
+    """Damaged history fails before writing hooks; a hooks write error says so."""
+    marker = state.marker(Path.cwd())
+    marker.parent.mkdir(parents=True, exist_ok=True)
+    marker.write_text("{damaged")
+    bad = _connect("--cli", "grok")
+    assert bad.exit_code == 1
+    assert not (grok.home / "hooks" / "standardenvs.json").exists()
 
-    def refuse(source: Path, target: Path) -> None:
+    marker.unlink()
+
+    def refuse(path: Path, content: str, *, mode: int = 0o600) -> None:
         """Fail as an unwritable hooks folder does."""
-        raise PermissionError(13, "Permission denied", str(target))
+        raise PermissionError(13, "Permission denied", str(path))
 
     with monkeypatch.context() as locked:
-        locked.setattr("ge_cli._workflow.os.replace", refuse)
+        locked.setattr("ge_cli._workflow.state.replace_file", refuse)
         res = _connect("--cli", "grok")
     assert res.exit_code == 1
-    assert json.loads(project.read_text()) == {"workflow_id": OTHER}
-    assert state.off_periods(Path.cwd()).off
+    assert "the project is connected, but the grok hooks were not added" in res.output

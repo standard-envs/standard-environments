@@ -307,7 +307,8 @@ under the session's state folder, joins it by `toolUseId` once a later record fo
 (with all calls answered) or at `Stop` (`end_turn`), `StopCancelled`, `StopFailure` or
 `SessionEnd`, deletes each result file once the server confirms its step (and deletes
 any unjoined results when session end is confirmed), and excludes turns in or crossing
-off periods using numeric prompt and file-size marks recorded by the hooks. Sub-agents
+off periods using one `[pos, prompt_ts, private]` entry per `UserPromptSubmit`, closed
+at `Stop` (open turns recheck switches after reading the transcript). Sub-agents
 were not observed and are not tracked.
 
 The worker resolves the configured Claude home once and accepts paths under

@@ -10,6 +10,7 @@ import shlex
 import site
 import sys
 import time
+from bisect import bisect_right
 from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
@@ -30,6 +31,7 @@ from ge_cli_core.claude_code_projection import (
 from ge_cli_core.codex_session import project_codex_session
 from ge_cli_core.grok_session import (
     GrokToolResult,
+    GrokTurnEntry,
     extract_grok_call_ids,
     format_grok_tool_result,
     project_grok_session,
@@ -895,16 +897,6 @@ _GROK_HOOKS: dict[str, int | None] = {
     "SessionEnd": 5,
 }
 _GROK_EVENTS = {name.lower(): name for name in _GROK_HOOKS}
-_GROK_TURN_EVENTS = frozenset(
-    {
-        "PreToolUse",
-        "PostToolUse",
-        "PostToolUseFailure",
-        "Stop",
-        "StopCancelled",
-        "StopFailure",
-    }
-)
 
 
 def _grok_event_name(event: dict[str, Any]) -> str:
@@ -979,7 +971,11 @@ def _grok_accept_hook(event: dict[str, Any]) -> AcceptedHook | None:
         wake_kind = canonical
     else:
         wake_kind = "Activity"
-    turn_event = canonical in _GROK_TURN_EVENTS and (canonical != "Stop" or end_turn)
+    pos = (
+        _grok_file_size(root, files.get(name))
+        if wake_kind == "UserPromptSubmit"
+        else None
+    )
     return AcceptedHook(
         root=root,
         file=root / files.get(name, ""),
@@ -990,8 +986,7 @@ def _grok_accept_hook(event: dict[str, Any]) -> AcceptedHook | None:
             "agent": None,
             "files": files,
             "ts": _grok_event_ts(event),
-            "pos": _grok_file_size(root, files.get(name)),
-            "turn_event": turn_event,
+            "pos": pos,
         },
     )
 
@@ -1024,33 +1019,40 @@ def _grok_record_hook(lead: Session, event: dict[str, Any], scrubber: Scrubber) 
     )
 
 
-def record_wake_marks(row: dict[str, Any], root: Path, wake: dict[str, Any]) -> bool:
-    """Append a numeric prompt or file-size mark from *wake*; return True if changed."""
+def record_turn_event(
+    row: dict[str, Any], root: Path, wake: dict[str, Any], periods: TracingPeriods
+) -> bool:
+    """Record one `[pos, prompt_ts, private]` entry per prompt and close it at Stop."""
     ts = wake.get("ts")
     if not isinstance(ts, (int, float)):
         return False
-    changed = False
-    logs = row.get("files", {}).get(row["session"], [])
-    pos = wake.get("pos")
-    if pos is None and logs:
-        pos = _grok_file_size(root, logs[-1])
-    if wake.get("kind") == "UserPromptSubmit":
-        entry = [0 if pos is None else int(pos), float(ts)]
-        prompts = row.setdefault("prompts", [])
-        if not prompts or prompts[-1] != entry:
-            prompts.append(entry)
-            changed = True
-    if pos is not None and pos > 0:
-        marks = row.setdefault("marks", [])
-        if int(pos) > (marks[-1][0] if marks else -1) or wake.get("turn_event"):
-            marks.append([int(pos), float(ts)])
-            changed = True
-    return changed
+    kind = wake.get("kind")
+    if kind == "UserPromptSubmit":
+        logs = row.get("files", {}).get(row["session"], [])
+        pos = wake.get("pos")
+        if pos is None and logs:
+            pos = _grok_file_size(root, logs[-1])
+        p_iv = bisect_right(periods.boundaries, float(ts))
+        private: bool | None = True if p_iv % 2 == 1 else None
+        row.setdefault("turns", []).append(
+            [0 if pos is None else int(pos), float(ts), private]
+        )
+        return True
+    if kind == "Stop":
+        turns = row.get("turns")
+        if isinstance(turns, list) and turns and turns[-1][2] is None:
+            p_iv = bisect_right(periods.boundaries, float(turns[-1][1]))
+            s_iv = bisect_right(periods.boundaries, float(ts))
+            turns[-1][2] = not (p_iv == s_iv and p_iv % 2 == 0)
+            return True
+    return False
 
 
 def _grok_record_off_hook(lead: Session, accepted: AcceptedHook) -> None:
-    """Record only numeric byte boundaries while tracing is off (no text or HTTP)."""
+    """Record only prompt/Stop turn boundaries while tracing is off (no text/HTTP)."""
     import fcntl
+
+    from ge_cli import _workflow_state as state
 
     folder = lead.path.with_suffix("")
     folder.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -1064,7 +1066,11 @@ def _grok_record_off_hook(lead: Session, accepted: AcceptedHook) -> None:
             if rel not in files:
                 files.append(rel)
                 changed = True
-        if record_wake_marks(lead.row, accepted.root, accepted.wake) or changed:
+        periods = state.off_periods(Path(lead.row["project"]))
+        if (
+            record_turn_event(lead.row, accepted.root, accepted.wake, periods)
+            or changed
+        ):
             lead.save()
 
 
@@ -1088,20 +1094,22 @@ def _grok_load_results(session: Session) -> dict[str, GrokToolResult]:
     return loaded
 
 
-def _grok_pairs(raw: Any) -> list[tuple[int, float]]:
-    """Decode stored `[offset, timestamp]` pairs from session state."""
-    return (
-        [(int(p[0]), float(p[1])) for p in raw if isinstance(p, list) and len(p) == 2]
-        if isinstance(raw, list)
-        else []
-    )
+def _grok_turns(raw: Any) -> list[GrokTurnEntry]:
+    """Decode stored `[pos, prompt_ts, private]` entries from session state."""
+    if not isinstance(raw, list):
+        return []
+    return [
+        GrokTurnEntry(int(item[0]), float(item[1]), item[2])
+        for item in raw
+        if isinstance(item, list) and len(item) == 3 and item[2] in (None, False, True)
+    ]
 
 
 def _grok_read_group(
     lead: Session, target: Destination, load_session: SessionLoader
 ) -> list[tuple[Session, bytes]]:
-    """Read the lead's confined Grok transcript and attach pending masked results."""
-    del target, load_session
+    """Read the file first, recheck switches, and attach pending masked results."""
+    del load_session
     logs = lead.row.get("files", {}).get(lead.row["session"], [])
     if not logs:
         return []
@@ -1110,20 +1118,13 @@ def _grok_read_group(
         data = lead.read()
     except (FileNotFoundError, ConfinedReadRefusedError, NotADirectoryError):
         return []
-    file_end = lead.row["offset"] + len(data)
+    target.check_periods()
 
     def kwargs() -> dict[str, Any]:
         """Build fresh projection inputs for each retry or post-pending pass."""
-        marks = _grok_pairs(lead.row.get("marks"))
-        last_ts = lead.row.get("last_wake_ts")
-        if isinstance(last_ts, (int, float)) and file_end > (
-            marks[-1][0] if marks else -1
-        ):
-            marks.append((file_end, float(last_ts)))
         return {
             "results": _grok_load_results(lead),
-            "prompts": _grok_pairs(lead.row.get("prompts")),
-            "marks": marks,
+            "turns": _grok_turns(lead.row.get("turns")),
             "base_offset": lead.row["offset"],
         }
 
@@ -1134,7 +1135,7 @@ def _grok_read_group(
 def _grok_confirm_steps(
     session: Session, confirmed_steps: list[dict[str, Any]], consumed_bytes: bytes
 ) -> None:
-    """Delete confirmed or dropped tool-result files and prune consumed marks."""
+    """Delete confirmed or dropped tool-result files and prune older turn entries."""
     call_ids = {
         entry["source_call_id"]
         for step in confirmed_steps
@@ -1150,17 +1151,21 @@ def _grok_confirm_steps(
         call_ids.update(extract_grok_call_ids(consumed_bytes))
     for call_id in call_ids:
         _grok_result_path(session, call_id).unlink(missing_ok=True)
-    if consumed_bytes:
+    if consumed_bytes and isinstance(turns := session.row.get("turns"), list):
         offset = session.row["offset"]
-        changed = False
-        for key in ("prompts", "marks"):
-            old = session.row.get(key)
-            if isinstance(old, list):
-                kept = [p for p in old if isinstance(p, list) and p[0] >= offset]
-                if kept != old:
-                    session.row[key], changed = kept, True
-        if changed:
-            session.save()
+        anchor = max(
+            (
+                e[0]
+                for e in turns
+                if isinstance(e, list) and len(e) == 3 and e[0] <= offset
+            ),
+            default=offset,
+        )
+        kept = [
+            e for e in turns if isinstance(e, list) and len(e) == 3 and e[0] >= anchor
+        ]
+        if kept != turns:
+            session.save(turns=kept)
 
 
 def _grok_cleanup_results(session: Session) -> None:

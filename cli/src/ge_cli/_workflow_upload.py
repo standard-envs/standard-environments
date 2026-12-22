@@ -139,11 +139,12 @@ def _flush(lead: Session, target: Destination, batches: list[list[str]]) -> None
 
 
 def _take_wakes(
-    folder: Path, lead: Session, adapter: WorkflowCli
+    folder: Path, lead: Session, adapter: WorkflowCli, project: Path
 ) -> list[list[str]] | None:
     """Coalesce the burst and save lifecycle changes before removing its wakes.
     Return the calls of each finished reply, or None when nothing is to be sent."""
-    from ge_cli._workflow_cli import record_wake_marks
+    from ge_cli import _workflow_state as state
+    from ge_cli._workflow_cli import record_turn_event
     wakes = sorted(folder.glob("*.wake"))
     if not wakes:
         return None
@@ -155,6 +156,7 @@ def _take_wakes(
     # wait. It stays for the next sender; its calls count only with their results.
     events = (json.loads(wake.read_text()) for wake in folder.glob("*.wake"))
     batches = [event["calls"] for event in events if event.get("calls")]
+    periods = state.off_periods(project)
     stopped = lead.row.get("stopped", {}).copy()
     send = False
     for wake in wakes:
@@ -168,8 +170,7 @@ def _take_wakes(
             if file not in files:
                 files.append(file)
         if "ts" in event:
-            record_wake_marks(lead.row, lead.root, event)
-            lead.row["last_wake_ts"] = float(event["ts"])
+            record_turn_event(lead.row, lead.root, event, periods)
         if (kind == "SessionStart" and event["resume"]) or (
             kind == "UserPromptSubmit" and lead.row.get("ended")
         ):
@@ -193,6 +194,7 @@ def _enqueue(
     run: dict[str, str],
     *,
     local: bool,
+    wait: bool = False,
 ) -> None:
     """Leave a wake before electing one sender and at most one waiter per lead."""
     import fcntl
@@ -208,12 +210,15 @@ def _enqueue(
     wake = folder / f"{time.time_ns()}-{uuid4()}.wake"
     state.write_state(wake, {**wake_payload, "local": local})
     with (folder / "send").open("a") as sender:
-        with (folder / "next").open("a") as waiter:
-            try:
-                fcntl.flock(waiter, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                return
+        if wait:
             fcntl.flock(sender, fcntl.LOCK_EX)
+        else:
+            with (folder / "next").open("a") as waiter:
+                try:
+                    fcntl.flock(waiter, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    return
+                fcntl.flock(sender, fcntl.LOCK_EX)
         # Reload after acquiring the lock: another holder may have just sent a batch.
         project = Path.cwd()
         resolved, workflow = state.connection(project)
@@ -228,7 +233,7 @@ def _enqueue(
             run,
             lead.row["session"],
         )
-        batches = _take_wakes(folder, lead, adapter)
+        batches = _take_wakes(folder, lead, adapter, resolved)
         if batches is None:
             return
         key = read_confined_text(state.key_path(workflow), root=state.home()).strip()
@@ -277,7 +282,9 @@ def _hook_scrubber(workflow: str) -> Any:
     return Scrubber(value for value in materials if has_credential_shape(value))
 
 
-def upload(event: dict[str, Any], *, cli: str | None = None) -> None:
+def upload(
+    event: dict[str, Any], *, cli: str | None = None, wait: bool = False
+) -> None:
     """Accept a hook payload for a registered CLI and connected project."""
     from ge_cli import _workflow_cli as registry
     from ge_cli import _workflow_state as state
@@ -326,19 +333,22 @@ def upload(event: dict[str, Any], *, cli: str | None = None) -> None:
         return
     if not off and adapter.record_hook is not None:
         adapter.record_hook(lead, event, _hook_scrubber(workflow))
-    _enqueue(adapter, lead, accepted.wake, run, local=off)
+    _enqueue(adapter, lead, accepted.wake, run, local=off, wait=wait)
 
 
-def main(cli: str | None = None) -> None:
+def main(cli: str | None = None, *, wait: bool = False) -> None:
     """Drain the inherited stdin before loading the CLI and ignore unusable hooks."""
     try:
         event = json.load(sys.stdin)
         if not isinstance(event, dict):
             return
-        upload(event, cli=cli)
+        upload(event, cli=cli, wait=wait)
     except (OSError, ValueError, TypeError, KeyError):
         return
 
 
 if __name__ == "__main__":
-    main(*sys.argv[1:2])
+    argv = sys.argv[1:]
+    wait_flag = "--wait" in argv
+    positional = [arg for arg in argv if arg != "--wait"]
+    main(positional[0] if positional else None, wait=wait_flag)

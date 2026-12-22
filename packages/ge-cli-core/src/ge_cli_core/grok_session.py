@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from bisect import bisect_right
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -15,6 +16,7 @@ from ge_cli_core.claude_code_projection import (
 )
 
 _FALLBACK_RESULT = "[no output recorded]"
+_ALL_PAST = -sys.float_info.max
 
 
 @dataclass(frozen=True, slots=True)
@@ -23,6 +25,15 @@ class GrokToolResult:
 
     content: str
     is_error: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class GrokTurnEntry:
+    """One prompt entry `[pos, prompt_ts, private]` (`None` while open)."""
+
+    pos: int
+    prompt_ts: float
+    private: bool | None
 
 
 @dataclass(slots=True)
@@ -121,43 +132,39 @@ def _tool_call_ids(message: dict[str, Any]) -> list[str]:
     ]
 
 
-def _turn_visibility(
+def _entry_private(entry: GrokTurnEntry, periods: TracingPeriods) -> bool:
+    """Return True when *entry* is private under *periods*."""
+    if entry.private is True:
+        return True
+    if entry.private is False:
+        if len(periods.boundaries) > 1 and periods.boundaries[0] == _ALL_PAST:
+            return entry.prompt_ts < periods.boundaries[1]
+        return False
+    if not periods.boundaries:
+        return False
+    if periods.off:
+        return True
+    return bisect_right(periods.boundaries, entry.prompt_ts) != len(periods.boundaries)
+
+
+def _turn_visible(
     turn: _Turn,
     *,
     periods: TracingPeriods,
-    previous: int | None,
-    prompts: Sequence[tuple[int, float]],
-    marks: Sequence[tuple[int, float]],
+    turns: Sequence[GrokTurnEntry],
     base_offset: int,
-    open_turn: bool,
-) -> tuple[bool, int | None]:
-    """Decide turn visibility by one rule: wholly in one even interval and marked."""
-    if not periods.boundaries:
-        return True, 0
-    abs_start = base_offset + turn.records[0].start
-    abs_end = base_offset + turn.records[-1].stop
-    intervals: set[int] = set()
+) -> bool:
+    """Match *turn* to its prompt entry (or entries) and return whether it may send."""
     if turn.starts_with_user:
-        p_times = [ts for pos, ts in prompts if abs_start <= pos < abs_end]
-        if not p_times:
-            return False, None
-        intervals.update(bisect_right(periods.boundaries, ts) for ts in p_times)
-    elif previous is None:
-        return False, None
+        abs_start = base_offset + turn.records[0].start
+        abs_end = base_offset + turn.records[0].stop
+        matched = [e for e in turns if abs_start <= e.pos <= abs_end]
     else:
-        intervals.add(previous)
-    cover = next((ts for pos, ts in marks if pos >= abs_end), None)
-    if cover is None:
-        return False, None
-    m_times = [ts for pos, ts in marks if abs_start < pos <= abs_end]
-    m_times.append(cover)
-    intervals.update(bisect_right(periods.boundaries, ts) for ts in m_times)
-    if open_turn:
-        intervals.add(len(periods.boundaries))
-    if len(intervals) != 1:
-        return False, None
-    sole = next(iter(intervals))
-    return (sole % 2 == 0), (sole if sole % 2 == 0 else None)
+        anchor = max((e.pos for e in turns if e.pos <= base_offset), default=None)
+        matched = [e for e in turns if e.pos == anchor] if anchor is not None else []
+    if not matched:
+        return not bool(periods.boundaries)
+    return not any(_entry_private(e, periods) for e in matched)
 
 
 def _step_from_record(
@@ -266,30 +273,29 @@ def project_grok_session(
     periods: TracingPeriods | None = None,
     previous: int | None = None,
     results: Mapping[str, GrokToolResult] | None = None,
-    prompts: Sequence[tuple[int, float]] = (),
-    marks: Sequence[tuple[int, float]] = (),
+    turns: Sequence[GrokTurnEntry] = (),
     base_offset: int = 0,
 ) -> SessionPiece:
     """Project unread Grok JSONL bytes, holding only the mutable trailing assistant
     record until a later record follows with results or `stop` / `force` arrives."""
-    del subagent
+    del subagent, previous
     periods, joined = periods or TracingPeriods(), results or {}
     records, complete_end, has_partial = _parse_records(data, force=force)
-    turns: list[_Turn] = []
+    groups: list[_Turn] = []
     for rec in records:
         if rec.role == "user":
-            turns.append(_Turn(True, [rec]))
-        elif turns:
-            turns[-1].records.append(rec)
+            groups.append(_Turn(True, [rec]))
+        elif groups:
+            groups[-1].records.append(rec)
         else:
-            turns.append(_Turn(False, [rec]))
+            groups.append(_Turn(False, [rec]))
 
     steps: list[dict[str, Any]] = []
-    step_id, consumed, interval = next_step_id, 0, previous
+    step_id, consumed = next_step_id, 0
     whole, all_ready = not has_partial, True
 
-    for t_idx, turn in enumerate(turns):
-        is_last = t_idx == len(turns) - 1
+    for t_idx, turn in enumerate(groups):
+        is_last = t_idx == len(groups) - 1
         if not is_last or force:
             ready = len(turn.records)
         else:
@@ -314,23 +320,8 @@ def project_grok_session(
                     ready = idx + 1
                 break
 
-        closed = (
-            not is_last
-            or force
-            or (
-                final
-                and whole
-                and (final_before is None or turn.records[-1].start < final_before)
-            )
-        )
-        visible, next_iv = _turn_visibility(
-            turn,
-            periods=periods,
-            previous=interval,
-            prompts=prompts,
-            marks=marks,
-            base_offset=base_offset,
-            open_turn=not closed,
+        visible = _turn_visible(
+            turn, periods=periods, turns=turns, base_offset=base_offset
         )
         if ready > 0:
             if visible:
@@ -338,7 +329,7 @@ def project_grok_session(
                     if step := _step_from_record(rec, step_id=step_id, results=joined):
                         steps.append(step)
                         step_id += 1
-            consumed, interval = turn.records[ready - 1].stop, next_iv
+            consumed = turn.records[ready - 1].stop
         if ready < len(turn.records):
             all_ready = False
             break
@@ -353,5 +344,5 @@ def project_grok_session(
         total_tokens=None,
         model_name=None,
         agent_version=None,
-        interval=interval,
+        interval=None,
     )
