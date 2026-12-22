@@ -201,8 +201,8 @@ answer formatting do not replace the subject.
 The thirteenth domain, `robotics`, joined `v1` on 2026-12-22 (STA-1079,
 `okf/adrs/adr-0084-robotics-domain.md`): robot manipulation, locomotion, navigation, control and
 embodied agents, real or simulated, while designing the machine itself stays `engineering`. Tasks
-labelled before it keep their labels until they are published again or corrected by name
-(`okf/runbooks/controlled-taxonomy-rollout.md`).
+labelled before it keep their labels until they are published again or an operator runs the
+correction command with their `--task-id` (`okf/runbooks/controlled-taxonomy-rollout.md`).
 
 A user's custom benchmark takes its labels from `BENCHMARK_TAXONOMY_REGISTRY`:
 `TAXONOMY_REGISTRY` plus the benchmark-only domain `multiple`, with a capability cap of all 16

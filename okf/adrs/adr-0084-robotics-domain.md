@@ -1,7 +1,7 @@
 ---
 type: adr
 title: "ADR-0084: Add the robotics domain inside taxonomy v1"
-description: "Robotics & Embodied AI is a thirteenth domain of version v1. The classifier version advances, so each dataset's next publish classifies all its tasks once more; a correction by name asks the published robotics tasks sooner."
+description: "Robotics & Embodied AI is a thirteenth domain of version v1. The classifier version advances, so each dataset's next publish classifies all its tasks once more. Asking the published robotics tasks sooner is a separate paid step that this change does not run."
 resource: "packages/ge-core/src/ge_core/task_taxonomy.py"
 tags: [adr, taxonomy, datasets, publication]
 status: stable
@@ -38,9 +38,10 @@ A migration inserts the one row, and the web's registry file is exported again.
 offered could not have chosen it, so stored reports and cached answers from v2 are
 not reused.
 
-Tasks already published keep their labels until their dataset is published again. The
-robotics ones do not wait for that: they are asked again by name with the correction
-command in the [rollout runbook](../runbooks/controlled-taxonomy-rollout.md).
+Tasks already published keep their labels until their dataset is published again. Asking
+the published robotics tasks sooner is a separate paid step that this change does not run:
+the correction command in the [rollout runbook](../runbooks/controlled-taxonomy-rollout.md),
+with one `--task-id` for each task.
 
 ## Alternatives
 
