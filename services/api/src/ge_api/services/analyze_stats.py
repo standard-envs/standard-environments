@@ -802,6 +802,8 @@ def _frontier_points(
     """Each run group's point on one frontier card, over the tasks every ranked group
     has both figures for or else its own; None where its measure covers under half."""
     key, average = FRONTIER_MEASURES[field]
+    # Review finding (KeyError for a group with no cost or reward) does not hold: its
+    # one caller, `frontier_rows`, builds each group's map as a defaultdict.
     both = {
         config: of["reward"].keys() & of[key].keys() for config, of in means.items()
     }

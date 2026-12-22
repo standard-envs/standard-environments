@@ -54,3 +54,15 @@
   status: pass
   method: "After the rebase onto eb4074a10: read the moved analyze-behaviour-p sentence (line 140) against that paragraph of docs_seed/analyze.json. The rest of the note was not re-read."
   details: "The sentence moved beside the analyze-metrics-export one and names its paragraph."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1232-one-tool-count"
+  at: "2026-12-22T11:57:12.253924Z"
+  kind: reread
+  status: pass
+  method: "After the rebase onto 7851ca0d1: read the two bullets on what Tool calls and MCP calls count and on boards that mix harnesses (lines 3668 to 3686), which now stand before the STA-1223 frontier bullets, against SHELL_READS, BEHAV and the b-rank, b-mix and b-task cards in board-cards.tsx and mixesHarnesses in board-model.ts. The rest of the note was not re-read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1232-one-tool-count"
+  at: "2026-12-22T11:57:14.770198Z"
+  kind: reread
+  status: pass
+  method: "After the rebase onto 7851ca0d1: read the analyze-behaviour-p sentence (line 145) against that paragraph of docs_seed/analyze.json, which now holds main's sentences on measures left out for equal bars before this branch's. The rest of the note was not re-read."
