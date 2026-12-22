@@ -1,0 +1,264 @@
+mock_provider "google" {}
+
+variables {
+  sandbox_project_id  = "sandboxes-test"
+  project_id          = "app-test"
+  api_service_account = "api@app-test.iam.gserviceaccount.com"
+}
+
+override_resource {
+  target          = google_service_account.launcher
+  override_during = plan
+  values = {
+    email = "se-sandbox-launcher@sandboxes-test.iam.gserviceaccount.com"
+    name  = "projects/sandboxes-test/serviceAccounts/se-sandbox-launcher@sandboxes-test.iam.gserviceaccount.com"
+  }
+}
+
+override_resource {
+  target          = google_service_account.gateway
+  override_during = plan
+  values          = { email = "se-sandbox-gateway@sandboxes-test.iam.gserviceaccount.com" }
+}
+
+override_resource {
+  target          = google_project_iam_custom_role.launcher
+  override_during = plan
+  values          = { id = "projects/sandboxes-test/roles/custom" }
+}
+
+override_resource {
+  target          = google_kms_crypto_key.ssh_ca
+  override_during = plan
+  values          = { id = "projects/app-test/locations/us-east1/keyRings/se-sandboxes/cryptoKeys/ssh-ca" }
+}
+
+# Every rule that lets anything in, so one opened to the internet or to another port fails.
+run "only_the_gateway_subnet_reaches_a_sandbox_and_only_on_ssh" {
+  command = plan
+
+  assert {
+    condition = toset([
+      for name, rule in google_compute_firewall.rule :
+      "${name}: ${join(" ", sort(rule.source_ranges))} to ${try(join(" ", sort(rule.target_tags)), "every machine")}, ${join(" ", [for a in rule.allow : "${a.protocol} ${try(join(" ", a.ports), "every port")}"])}"
+      if rule.direction == "INGRESS" && length(rule.allow) > 0
+      ]) == toset([
+      "gateway-to-sandbox-ssh: 10.125.16.0/24 to sandbox, tcp 22",
+      "sandbox-to-gateway: 10.125.0.0/20 to sandbox-gateway, tcp 8443",
+      "load-balancer-to-gateway: 130.211.0.0/22 35.191.0.0/16 to sandbox-gateway, tcp 8080",
+      "admin-ssh-to-gateway: 35.235.240.0/20 to sandbox-gateway, tcp 22",
+    ])
+    error_message = "Inbound: SSH to a sandbox from the gateway subnet only, and the gateway's three ports from their own sources."
+  }
+
+  assert {
+    condition = (
+      google_compute_firewall.rule["deny-ingress"].priority == 1000
+      && google_compute_firewall.rule["deny-ingress"].target_tags == null
+      && google_compute_firewall.rule["deny-ingress"].source_ranges == toset(["0.0.0.0/0"])
+      && one(google_compute_firewall.rule["deny-ingress"].deny).protocol == "all"
+      && alltrue([for rule in google_compute_firewall.rule : rule.priority < 1000 if length(rule.allow) > 0])
+    )
+    error_message = "Everything else inbound is denied, on every machine in the network."
+  }
+}
+
+run "a_sandbox_reaches_the_gateway_and_no_other_private_address" {
+  command = plan
+
+  assert {
+    condition = toset([
+      for name, rule in google_compute_firewall.rule :
+      "${rule.priority} ${name}: ${try(join(" ", sort(rule.target_tags)), "every machine")} to ${join(" ", sort(rule.destination_ranges))}, ${join(" ", concat([for a in rule.allow : "allow ${a.protocol}"], [for d in rule.deny : "deny ${d.protocol}"]))}"
+      if rule.direction == "EGRESS"
+      ]) == toset([
+      "900 sandbox-to-gateway-subnet: sandbox to 10.125.16.0/24, allow all",
+      "950 gateway-only: sandbox-gateway-only to 0.0.0.0/0, deny all",
+      "960 private-ranges: sandbox to 10.0.0.0/8 172.16.0.0/12 192.168.0.0/16, deny all",
+    ])
+    error_message = "Outbound: the gateway first, then nothing for a gateway-only sandbox, then no private range."
+  }
+}
+
+run "the_network_has_two_subnets_with_no_ipv6" {
+  command = plan
+
+  assert {
+    condition = (
+      google_compute_network.sandboxes.auto_create_subnetworks == false
+      && google_compute_subnetwork.vms.ip_cidr_range == "10.125.0.0/20"
+      && google_compute_subnetwork.gateway.ip_cidr_range == "10.125.16.0/24"
+      && google_compute_subnetwork.vms.stack_type == "IPV4_ONLY"
+      && google_compute_subnetwork.gateway.stack_type == "IPV4_ONLY"
+      && google_compute_subnetwork.gateway.private_ip_google_access == true
+    )
+    error_message = "Both subnets are IPv4 only: the firewall table lists no IPv6 rule."
+  }
+}
+
+# The whole condition is compared, so a broader one that still names the prefix fails.
+run "the_launcher_writes_only_to_its_own_names" {
+  command = plan
+
+  assert {
+    condition = google_project_iam_member.launcher_writes.condition[0].expression == join(" || ", [
+      "(resource.type == \"compute.googleapis.com/Disk\" && resource.name.extract(\"/disks/{name}\").startsWith(\"se-sbx-\"))",
+      "(resource.type == \"compute.googleapis.com/Image\" && resource.name.extract(\"/images/{name}\").startsWith(\"se-sbx-\"))",
+      "(resource.type == \"compute.googleapis.com/Instance\" && resource.name.extract(\"/instances/{name}\").startsWith(\"se-sbx-\"))",
+    ])
+    error_message = "The write role holds only on instances, disks and images named se-sbx-."
+  }
+
+  assert {
+    condition = google_project_iam_custom_role.launcher["write"].permissions == toset([
+      "compute.disks.create",
+      "compute.disks.use",
+      "compute.disks.useReadOnly",
+      "compute.images.create",
+      "compute.images.delete",
+      "compute.instances.attachDisk",
+      "compute.instances.create",
+      "compute.instances.delete",
+      "compute.instances.getGuestAttributes",
+      "compute.instances.setLabels",
+      "compute.instances.setMetadata",
+      "compute.instances.setTags",
+      "compute.instances.stop",
+    ])
+    error_message = "The write role has exactly these rights, and never compute.instances.setServiceAccount."
+  }
+}
+
+# These two roles are bound with no name condition, so a right to change anything fails here.
+run "the_launcher_only_reads_and_uses_the_vm_subnet_elsewhere" {
+  command = plan
+
+  assert {
+    condition = google_project_iam_custom_role.launcher["read"].permissions == toset([
+      "compute.disks.get",
+      "compute.globalOperations.get",
+      "compute.images.get",
+      "compute.images.getFromFamily",
+      "compute.images.list",
+      "compute.images.useReadOnly",
+      "compute.instances.get",
+      "compute.instances.list",
+      "compute.zoneOperations.get",
+    ])
+    error_message = "Project wide, the launcher reads and uses images, and changes nothing."
+  }
+
+  assert {
+    condition = (
+      google_project_iam_custom_role.launcher["network"].permissions == toset(["compute.subnetworks.use", "compute.subnetworks.useExternalIp"])
+      && google_compute_subnetwork_iam_member.launcher_network.subnetwork == "se-sandboxes-vms"
+    )
+    error_message = "The launcher may place a machine on the VM subnet and no other."
+  }
+}
+
+run "only_the_api_and_named_people_act_as_the_launcher" {
+  command = plan
+
+  assert {
+    condition = (
+      toset([for grant in google_service_account_iam_member.launcher_token_creators : grant.member])
+      == toset(["serviceAccount:api@app-test.iam.gserviceaccount.com", "user:operator@example.com"])
+      && alltrue([for grant in google_service_account_iam_member.launcher_token_creators : grant.role == "roles/iam.serviceAccountTokenCreator"])
+    )
+    error_message = "The API's account and launcher_token_creators, and no one else, may mint the launcher's tokens."
+  }
+}
+
+run "the_gateway_writes_telemetry_and_pulls_its_own_image_only" {
+  command = plan
+
+  assert {
+    condition = (
+      toset([for grant in google_project_iam_member.gateway : grant.role]) == toset(["roles/logging.logWriter", "roles/monitoring.metricWriter"])
+      && google_artifact_registry_repository_iam_member.gateway_pull.role == "roles/artifactregistry.reader"
+      && google_artifact_registry_repository_iam_member.gateway_pull.repository == "sandbox-gateway"
+      && google_artifact_registry_repository_iam_member.gateway_pull.member == "serviceAccount:se-sandbox-gateway@sandboxes-test.iam.gserviceaccount.com"
+    )
+    error_message = "The internet-facing machine holds three roles, and reads no image repository but its own."
+  }
+}
+
+run "the_ssh_key_only_signs_and_only_the_api_signs_with_it" {
+  command = plan
+
+  assert {
+    condition = (
+      google_kms_crypto_key.ssh_ca.purpose == "ASYMMETRIC_SIGN"
+      && google_kms_crypto_key.ssh_ca.version_template[0].algorithm == "EC_SIGN_P384_SHA384"
+      && google_kms_crypto_key_iam_member.api_signs.role == "roles/cloudkms.signerVerifier"
+      && google_kms_crypto_key_iam_member.api_signs.member == "serviceAccount:api@app-test.iam.gserviceaccount.com"
+    )
+    error_message = "ssh-ca is a P-384 signing key that the API's account alone may use."
+  }
+
+  assert {
+    condition     = output.ssh_ca_key_version == "projects/app-test/locations/us-east1/keyRings/se-sandboxes/cryptoKeys/ssh-ca/cryptoKeyVersions/1"
+    error_message = "The output names the key's version, which signing calls need, not the key."
+  }
+}
+
+run "saved_outputs_are_private_and_never_expire" {
+  command = plan
+
+  assert {
+    condition = (
+      google_storage_bucket.outputs.uniform_bucket_level_access == true
+      && google_storage_bucket.outputs.public_access_prevention == "enforced"
+      && length(google_storage_bucket.outputs.lifecycle_rule) == 0
+      && google_storage_bucket_iam_member.launcher_outputs.role == "roles/storage.objectAdmin"
+      && google_storage_bucket_iam_member.launcher_outputs.member == "serviceAccount:se-sandbox-launcher@sandboxes-test.iam.gserviceaccount.com"
+    )
+    error_message = "A customer's saved files are never public and never deleted by age."
+  }
+}
+
+run "what_must_outlive_the_sandbox_project_is_in_the_apps" {
+  command = plan
+
+  assert {
+    condition = (
+      google_kms_key_ring.sandboxes.project == "app-test"
+      && google_storage_bucket.outputs.project == "app-test"
+      && google_storage_bucket.outputs.name == "app-test-sandbox-outputs"
+      && google_artifact_registry_repository.gateway.project == "app-test"
+      && google_artifact_registry_repository_iam_member.gateway_pull.project == "app-test"
+    )
+    error_message = "The key, the saved outputs and the gateway's images stay when the sandbox project is suspended."
+  }
+
+  assert {
+    condition = (
+      google_project_iam_member.launcher_reads.project == "sandboxes-test"
+      && google_project_iam_member.launcher_writes.project == "sandboxes-test"
+      && alltrue([for grant in google_project_iam_member.gateway : grant.project == "sandboxes-test"])
+    )
+    error_message = "Neither sandbox account holds a project-wide role in the app's project."
+  }
+}
+
+run "one_project_for_both_plans_each_service_once" {
+  command = plan
+
+  variables {
+    sandbox_project_id = "app-test"
+  }
+
+  assert {
+    condition = toset([for api in google_project_service.apis : api.service]) == toset([
+      "artifactregistry.googleapis.com",
+      "cloudkms.googleapis.com",
+      "compute.googleapis.com",
+      "iam.googleapis.com",
+      "iamcredentials.googleapis.com",
+      "logging.googleapis.com",
+      "storage.googleapis.com",
+    ]) && length(google_project_service.apis) == 7
+    error_message = "With one project for both, no service is enabled twice."
+  }
+}

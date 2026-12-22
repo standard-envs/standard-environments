@@ -88,8 +88,12 @@ def test_this_repository_registers_every_root_it_has() -> None:
 
 
 def test_deploy_applies_the_live_roots_in_registry_order() -> None:
-    """Deploy's terraform job gets control-plane/dev, then gcpbatch."""
-    assert _roots().deployed(ROOT) == ["infra/control-plane/dev", "infra/gcpbatch"]
+    """Deploy's terraform job gets control-plane/dev, then gcpbatch, then sandboxes."""
+    assert _roots().deployed(ROOT) == [
+        "infra/control-plane/dev",
+        "infra/gcpbatch",
+        "infra/sandboxes",
+    ]
 
 
 def test_deploy_lists_the_roots_each_job_takes() -> None:
