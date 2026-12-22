@@ -10,11 +10,11 @@ import json
 import re
 import unicodedata
 from collections.abc import Collection, Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import PurePosixPath
-from typing import Any, TypeIs, cast
+from typing import TYPE_CHECKING, Any, TypeIs, cast
 from uuid import UUID, uuid4
 
 import sqlalchemy as sa
@@ -52,6 +52,7 @@ from ge_api.db.tables import (
     RunGroupTarget,
     RunGroupTask,
     RunGroupTaskRevision,
+    RunGroupTeamTargetSeat,
     Task,
     TaskDraft,
     TaskEnvironmentImage,
@@ -73,6 +74,7 @@ from ge_api.schemas import (
     RunGroupProgressRead,
     RunGroupQuotaPacedRead,
     RunGroupRead,
+    RunGroupSeatRead,
     RunGroupStockoutMarkRead,
     RunGroupStockoutRead,
     RunGroupSubmitRequest,
@@ -119,6 +121,7 @@ from ge_api.services.run_group_failures import (
     failed_execution,
     failure_trials,
 )
+from ge_api.services.run_group_lanes import team_lane_refusal
 from ge_api.services.run_group_settlement import unsettled
 from ge_api.services.run_group_visibility import (
     _contributing_trial_ids,
@@ -132,6 +135,7 @@ from ge_api.services.run_group_visibility import (
 from ge_api.services.runs import (
     retained_trial_cost_totals,
     skill_overlay_read,
+    slot_agent_index,
 )
 from ge_api.services.sandbox_stage import (
     SandboxPhase,
@@ -151,6 +155,7 @@ from ge_api.services.visibility import runnable_to, visible_to
 from ge_api.services.zone_stockouts import recent_zone_stockouts
 from ge_cli_core.human_review import MachineResultRole
 from ge_cli_core.models.model_shapes import is_self_hosted_model
+from ge_cli_core.team import TEAM_HARNESS
 from ge_core.bundle import bundle_entries, skill_reference_digests
 from ge_core.comparison_fingerprint import (
     AttemptPolicy,
@@ -197,6 +202,10 @@ from ge_core.models.market import CredentialSource
 from ge_core.ports.identity import Principal
 from ge_core.ports.runner import RunStatus
 from ge_core.ports.storage import ObjectStorage
+
+# `team_submission` builds its targets on this module's launch types.
+if TYPE_CHECKING:
+    from ge_api.services.team_submission import TeamTarget
 
 _TERMINAL = {RunStatus.SUCCEEDED, RunStatus.FAILED, RunStatus.CANCELLED}
 
@@ -342,6 +351,10 @@ class ExecutionSnapshot:
     model_build: tuple[tuple[str, str | int | tuple[str, ...]], ...] = ()
     #: The injected skill overlay's manifest digest; None runs the image's skills.
     skill_overlay: str | None = None
+    #: A team group's lineup digest per target, and each lineup's seat key providers;
+    #: empty for every other group, so those fingerprints are unchanged.
+    lineups: tuple[str, ...] = ()
+    seat_providers: tuple[tuple[tuple[str, str], ...], ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -420,6 +433,10 @@ def _canonical_run_intent(body: RunGroupSubmitRequest) -> dict[str, Any]:
     sandbox = run.get("sandbox")
     if isinstance(sandbox, dict) and sandbox.get("disk_gb") is None:
         sandbox.pop("disk_gb", None)  # 415: an unset disk is not intent
+    if body.run.team_lineup is None:
+        run.pop("team_lineup", None)  # a launch with no team keeps older digests
+    if not body.run.profile_credentials:
+        run.pop("profile_credentials", None)
     if body.run.max_concurrency is None:
         run.pop("max_concurrency", None)  # 429: an unset cap keeps older digests
     if not body.run.harness_versions:
@@ -519,16 +536,23 @@ def _group_comparison_fingerprint(
     if prepared.source_digest is None:
         raise RunGroupRefused("comparison fingerprint requires a frozen task source")
     targets = [
-        {"ordinal": ordinal, "harness": harness, "model": model}
+        {
+            "ordinal": ordinal,
+            "harness": harness,
+            "model": model,
+            **({"lineup": snapshot.lineups[ordinal]} if snapshot.lineups else {}),
+        }
         for ordinal, (harness, model) in enumerate(snapshot.targets)
     ]
-    providers = [
+    providers: list[CanonicalValue] = [
         credential_providers.get(
             CredentialRole.AGENT,
             "none" if model is None else model.partition("/")[0],
         )
         for _, model in snapshot.targets
     ]
+    if snapshot.seat_providers:
+        providers = [dict(seats) for seats in snapshot.seat_providers]
     environment = _canonical_environment(snapshot, task_images, dataset_images)
     task_digests = [
         {"task_digest": row.ran.digest, "archive_digest": row.ran.archive_digest}
@@ -633,8 +657,9 @@ def _legacy_default_retry_digest(body: RunGroupSubmitRequest) -> str | None:
     return canonical_run_group_digest(intent)
 
 
-def execution_snapshot(job: JobSubmission) -> ExecutionSnapshot:
-    """Normalize the execution identity that was actually persisted on a job."""
+def execution_snapshot(job: JobSubmission, *, team: bool = False) -> ExecutionSnapshot:
+    """Normalize the execution identity that was actually persisted on a job; only a
+    *team* caller reads a team job, whose models live on its lineup rows."""
     entries = job.harbor_job_config.get("agents") or []
     targets = tuple((entry["name"], entry.get("model_name")) for entry in entries)
     if not targets or any(not isinstance(name, str) for name, _ in targets):
@@ -643,7 +668,9 @@ def execution_snapshot(job: JobSubmission) -> ExecutionSnapshot:
         (
             harness
             for harness, model_name in targets
-            if model_name is None and not harness_is_credentialless(harness)
+            if model_name is None
+            and not harness_is_credentialless(harness)
+            and not (team and harness == TEAM_HARNESS)
         ),
         None,
     )
@@ -1175,6 +1202,15 @@ async def prepare_run_group(
     )
 
 
+def require_team_lane(run: RunGroupLaunchRequest) -> None:
+    """Refuse a team launch on a lane that cannot run one, before it writes, prices
+    or probes anything."""
+    if run.team_lineup is not None and (
+        refusal := team_lane_refusal(run.sandbox.provider)
+    ):
+        raise RunGroupRefused(refusal)
+
+
 async def can_price_run_groups(
     session: AsyncSession, principal: Principal, bodies: Sequence[RunGroupSubmitRequest]
 ) -> bool:
@@ -1185,9 +1221,53 @@ async def can_price_run_groups(
     )
     if await session.scalar(sa.select(existing)):
         return False
+    for body in bodies:
+        require_team_lane(body.run)
     # Comparison arms share the source and selection. Preparation rechecks both.
     await select_tasks(session, principal, bodies[0], for_share=False)
     return True
+
+
+async def _team_snapshot(
+    session: AsyncSession,
+    snapshot: ExecutionSnapshot,
+    targets: Sequence[TeamTarget],
+    n_attempts: int,
+) -> ExecutionSnapshot:
+    """One team job's snapshot widened to its group: every lineup and every round."""
+    keys = {seat.credential_id for target in targets for seat in target.seats}
+    rows = await session.execute(
+        sa.select(UserCredential.credential_id, UserCredential.provider).where(
+            UserCredential.credential_id.in_(keys - {None})
+        )
+    )
+    providers = {key: provider.value for key, provider in rows.tuples().all()}
+    return replace(
+        snapshot,
+        targets=((TEAM_HARNESS, None),) * len(targets),
+        n_attempts=n_attempts,
+        harness_versions=tuple(
+            sorted(
+                {
+                    (seat.cli, seat.harness_version)
+                    for target in targets
+                    for seat in target.seats
+                    if seat.harness_version is not None
+                }
+            )
+        ),
+        lineups=tuple(target.lineup_digest for target in targets),
+        seat_providers=tuple(
+            tuple(
+                (
+                    seat.seat_name,
+                    providers[seat.credential_id] if seat.credential_id else "none",
+                )
+                for seat in target.seats
+            )
+            for target in targets
+        ),
+    )
 
 
 async def finalize_run_group(
@@ -1200,28 +1280,41 @@ async def finalize_run_group(
     comparison_id: UUID | None = None,
     campaign_id: UUID | None = None,
     organization_id: UUID | None = None,
+    team_targets: Sequence[TeamTarget] = (),
 ) -> RunGroup:
-    """Persist one group only after every child agrees on resolved identity."""
+    """Persist one group only after every child agrees on resolved identity. A team
+    group's jobs come one per slot, ordered by task, target and sample."""
     if prepared.replayed or prepared.source_digest is None:
         raise RunGroupRefused("an existing run group cannot be finalized again")
     if not jobs:
         raise RunGroupRefused("run-group fan-out created no child jobs")
     from ge_api.services.visibility import private_job
 
-    snapshots = tuple(execution_snapshot(job) for job in jobs)
+    snapshots = tuple(execution_snapshot(job, team=bool(team_targets)) for job in jobs)
     snapshot = snapshots[0]
     selected_by_id = {row.task.task_id: row for row in prepared.tasks}
-    if len(jobs) != len(prepared.tasks):
+    jobs_per_task = len(team_targets) * body.run.n_attempts if team_targets else 1
+    if len(jobs) != len(prepared.tasks) * jobs_per_task:
         raise RunGroupRefused("run-group fan-out did not create every child job")
     if any(candidate != snapshot for candidate in snapshots[1:]):
         raise RunGroupRefused("child jobs resolved to different execution plans")
-    if tuple(job.task_id for job in jobs) != tuple(selected_by_id):
+    if tuple(job.task_id for job in jobs[::jobs_per_task]) != tuple(selected_by_id):
         raise RunGroupRefused("child jobs do not match the frozen task selection")
-    assignments = [
-        (selected, job, target, sample)
-        for selected, job in zip(prepared.tasks, jobs, strict=True)
+    if team_targets:
+        snapshot = await _team_snapshot(
+            session, snapshot, team_targets, body.run.n_attempts
+        )
+    slot_keys = [
+        (selected, target, sample)
+        for selected in prepared.tasks
         for target in range(len(snapshot.targets))
         for sample in range(snapshot.n_attempts)
+    ]
+    # Every slot of an ordinary task shares its one job; a team slot has its own.
+    slots_on_job = len(slot_keys) // len(jobs)
+    assignments = [
+        (selected, jobs[index // slots_on_job], target, sample)
+        for index, (selected, target, sample) in enumerate(slot_keys)
     ]
 
     task_set_digest = canonical_run_group_digest(
@@ -1250,7 +1343,7 @@ async def finalize_run_group(
                 for row in sorted(job.sandbox_images, key=lambda image: image.reference)
             },
         }
-        for job in jobs
+        for job in jobs[::jobs_per_task]
     ]
     selected_task_ids = [row.task.task_id for row in prepared.tasks]
     linked_to_any_task = sa.exists(
@@ -1385,6 +1478,7 @@ async def finalize_run_group(
                 harness=harness,
                 model_name=model,
                 harness_version=frozen_versions.get(harness),
+                lineup_digest=snapshot.lineups[ordinal] if snapshot.lineups else None,
             )
             for ordinal, (harness, model) in enumerate(snapshot.targets)
         ]
@@ -1394,6 +1488,13 @@ async def finalize_run_group(
         ]
     )
     await session.flush()
+    session.add_all(
+        RunGroupTeamTargetSeat(
+            group_id=group.group_id, target_ordinal=ordinal, **asdict(seat)
+        )
+        for ordinal, target in enumerate(team_targets)
+        for seat in target.seats
+    )
     session.add_all(
         RunGroupTaskRevision(
             group_id=group.group_id,
@@ -2309,6 +2410,7 @@ async def _calculated_reads(
                 RunGroupTarget.harness,
                 RunGroupTarget.model_name,
                 RunGroupTarget.harness_version,
+                RunGroupTarget.lineup_digest,
                 JobSubmission.job_id,
                 JobSubmission.harbor_job_config,
                 JobSubmission.credential_source,
@@ -2340,6 +2442,18 @@ async def _calculated_reads(
         for row in target_rows
         if row.job_id is not None
     }
+    team_group_ids = {row.group_id for row in target_rows if row.lineup_digest}
+    seats_by_target: dict[tuple[UUID, int], list[RunGroupSeatRead]] = {}
+    if team_group_ids:
+        seat = RunGroupTeamTargetSeat
+        for seat_row in await session.scalars(
+            sa.select(seat)
+            .where(seat.group_id.in_(team_group_ids))
+            .order_by(seat.group_id, seat.target_ordinal, seat.seat_name)
+        ):
+            seats_by_target.setdefault(
+                (seat_row.group_id, seat_row.target_ordinal), []
+            ).append(RunGroupSeatRead.model_validate(seat_row))
     judge_by_job_id: dict[UUID, JudgeSelectorsRead] = await judge_selectors_for_jobs(
         session, (job_id for job_id, _, _ in launch_snapshot_by_target.values())
     )
@@ -2743,6 +2857,8 @@ async def _calculated_reads(
                 model_provider=model_name.partition("/")[0] if model_name else None,
                 credential_source=credential_source,
                 judge=judge_by_job_id.get(job_id) if job_id is not None else None,
+                lineup_digest=target.lineup_digest,
+                seat_summary=seats_by_target.get((group_id, ordinal), []),
             )
         )
     retained_job_rows = retained_jobs.all()
@@ -3261,7 +3377,7 @@ def _target_reasoning_effort(
     """The target's own child job's effort kwarg (430); a one-agent child (a retry)
     carries only this target, a matrix child carries every target in order."""
     entries = harbor_job_config.get("agents") or []
-    index = 0 if len(entries) == 1 else ordinal
+    index = slot_agent_index(entries, ordinal, 0)
     if index >= len(entries) or not isinstance(entries[index], dict):
         return None
     entry = entries[index]

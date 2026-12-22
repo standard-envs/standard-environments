@@ -185,6 +185,9 @@ class ExecutionLane:
     accepts_drafts: bool = True
     #: True when the lane boots a VM disk a launch may size (`sandbox.disk_gb`, 415).
     sizes_boot_disk: bool = False
+    #: True once the lane can run a `team-harness` job; a team launch elsewhere is
+    #: refused before any row is written (STA-1072, STA-1073 turn it on).
+    supports_team_harness: bool = False
     #: Sandbox kwargs admission derives per task, so a group's children may differ.
     per_task_kwargs: frozenset[str] = frozenset({"images", "resources"})
 
@@ -236,6 +239,16 @@ async def remote_lane_reasons(
 
 def lane_providers() -> tuple[str, ...]:
     return tuple(lane.provider for lane in EXECUTION_LANES)
+
+
+def team_lane_refusal(provider: str) -> str | None:
+    """Why a team launch cannot use this lane; one with no row runs no team."""
+    if any(
+        lane.provider == provider and lane.supports_team_harness
+        for lane in EXECUTION_LANES
+    ):
+        return None
+    return f"the {provider} lane cannot run team lineups yet"
 
 
 def lane_for(provider: str) -> ExecutionLane:

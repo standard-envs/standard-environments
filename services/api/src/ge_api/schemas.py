@@ -99,6 +99,7 @@ from ge_cli_core.models.model_shapes import (
 from ge_cli_core.repo_manifest import MAX_MANIFEST_PATH, manifest_path
 from ge_cli_core.scrubber import without_stray_whitespace
 from ge_cli_core.secret_scan import MAX_ALLOW_GLOB_CHARS, MAX_ALLOW_GLOBS
+from ge_cli_core.team import LineupChoices
 from ge_core.credentials.usage import MAX_STATED_BALANCE, UsageStatus
 from ge_core.harbor.harness_releases import VersionCheck
 from ge_core.harbor.launch_options import GATEWAY_OPTION_PROVIDERS
@@ -987,6 +988,8 @@ class RunGroupAllSelection(BaseModel):
 
 #: The most tasks one run group's subset may name; round completion splits by it.
 RUN_GROUP_SUBSET_LIMIT = 500
+#: The targets one group holds, as exact models or as team lineups.
+RUN_GROUP_TARGET_LIMIT = 32
 
 
 class RunGroupSubsetSelection(BaseModel):
@@ -1413,7 +1416,14 @@ class RunGroupLaunchRequest(BaseModel):
     keeps_default_effort: bool = False
     #: Same as `JobSubmitRequest`, applied to every child job.
     compaction: CompactionChoices = Field(default_factory=dict, max_length=32)
-    targets: list[ModelTargetRequest] | None = Field(default=None, max_length=32)
+    targets: list[ModelTargetRequest] | None = Field(
+        default=None, max_length=RUN_GROUP_TARGET_LIMIT
+    )
+    #: Each task's own team in these lineups, one target per distinct lineup;
+    #: `n_attempts` is its rounds and `env` its judge.
+    team_lineup: LineupChoices | None = None
+    #: Seat or profile name -> the caller's saved key for every seat it runs.
+    profile_credentials: dict[str, UUID] = Field(default_factory=dict)
     gateway: Literal["litellm"] | None = None
     n_attempts: int = Field(default=1, ge=1, le=8)
     automatic_retry: RunGroupAutomaticRetryPolicy = Field(
@@ -1441,6 +1451,11 @@ class RunGroupLaunchRequest(BaseModel):
     @model_validator(mode="after")
     def exact_target_matrix_or_legacy_fanout(self) -> RunGroupLaunchRequest:
         """Validate target selection and the shared launch-option routing policy."""
+        if self.team_lineup is not None:
+            self._team_names_its_own_runtimes(self.team_lineup)
+            return self
+        if self.profile_credentials:
+            raise ValueError("profile_credentials needs a team_lineup")
         if self.targets:
             if self.agents or self.models:
                 raise ValueError("targets cannot be combined with agents or models")
@@ -1450,6 +1465,35 @@ class RunGroupLaunchRequest(BaseModel):
             raise ValueError("a run group needs agents or an exact target matrix")
         require_valid_launch_options(self)
         return self
+
+    def _team_names_its_own_runtimes(self, lineup: LineupChoices) -> None:
+        """Refuse a single-agent field beside a team, whose seats name their own."""
+        if self.profile_credentials and lineup.seats:
+            raise ValueError("a seat selection names its own credential_id")
+        single_agent = {
+            "agents",
+            "models",
+            "targets",
+            "gateway",
+            "credential_id",
+            "agent_options",
+            "model_effort",
+            "keeps_default_effort",
+            "compaction",
+            "skill_overlay_id",
+            "use_active_skill",
+            "task_drafts",
+            "estimated_usd",
+        }
+        if named := sorted(name for name in single_agent if getattr(self, name)):
+            raise ValueError(f"team_lineup cannot be combined with {', '.join(named)}")
+
+    @property
+    def seat_credential_ids(self) -> list[UUID]:
+        """Every saved key this launch names for a team seat."""
+        seats = self.team_lineup.seats.values() if self.team_lineup else ()
+        named = [*self.profile_credentials.values(), *(s.credential_id for s in seats)]
+        return list(dict.fromkeys(key for key in named if key is not None))
 
 
 def require_valid_launch_options(
@@ -1781,8 +1825,12 @@ class RunGroupComparisonSubmitRequest(BaseModel):
 
     @model_validator(mode="after")
     def _one_task_source(self) -> Self:
-        """Refuses a request naming both sources or neither."""
+        """Refuses a request naming both sources or neither, or a team lineup."""
         require_one_task_source(self.dataset_id, self.custom_benchmark_id)
+        if any(run.team_lineup is not None for run in self.runs):
+            raise ValueError(
+                "a comparison cannot hold team lineups; one run group compares them"
+            )
         return self
 
     @field_validator("idempotency_key")
@@ -1800,6 +1848,8 @@ class RunGroupLaneRead(BaseModel):
     description: str
     accepts_drafts: bool
     sizes_boot_disk: bool = False
+    #: False when the lane refuses a launch with a `team_lineup`.
+    supports_team_harness: bool = False
     ready: bool
     can_prepare: bool = False
     reason: str | None = None
@@ -1947,6 +1997,21 @@ class JudgeSelectorsRead(BaseModel):
     effort: str | None = None
 
 
+class RunGroupSeatRead(BaseModel):
+    """One seat of a team target, without its command, prompt or credential."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    seat_name: str
+    role: str | None = None
+    cli: str
+    model: str | None = None
+    reasoning: str | None = None
+    harness_version: str | None = None
+    gateway: str | None = None
+    is_scripted: bool = False
+
+
 class RunGroupTargetRead(BaseModel):
     harness: str
     model_name: str | None
@@ -1962,6 +2027,9 @@ class RunGroupTargetRead(BaseModel):
     #: target in the group today -- one credential funds the whole run (430).
     credential_source: CredentialSource | None = None
     judge: JudgeSelectorsRead | None = None
+    #: The frozen team lineup this target runs; None for a single-agent target.
+    lineup_digest: str | None = None
+    seat_summary: list[RunGroupSeatRead] = Field(default_factory=list)
 
 
 class RunGroupAttemptsRead(BaseModel):

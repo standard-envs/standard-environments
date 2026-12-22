@@ -71,6 +71,7 @@ from ge_api.services.harness_releases import (
     freeze_launch_versions,
     refresh_missing_picks,
     selected_launch_picks,
+    target_harnesses,
 )
 from ge_api.services.jobs import (
     JobSubmissionRefused,
@@ -118,6 +119,7 @@ from ge_api.services.run_groups import (
     read_run_group,
     read_run_group_cohort,
     read_run_groups,
+    require_team_lane,
     resume_run_group,
     with_task_drafts,
 )
@@ -134,8 +136,14 @@ from ge_api.services.skill_overlays import (
     SkillOverlayNotFound,
     launch_overlay_record,
 )
+from ge_api.services.team_submission import (
+    ChildSandbox,
+    TeamLaunch,
+    submit_team_jobs,
+)
 from ge_api.services.visibility import workbench_targets
 from ge_api.settings import ApiSettings
+from ge_cli_core.team import TEAM_HARNESS
 from ge_core.adapters.factory import Services
 from ge_core.adapters.model_catalogs import ModelCatalogService
 from ge_core.config import RunnerEnvironment
@@ -214,6 +222,7 @@ async def read_run_group_lane_readiness(
                 description=status.lane.description,
                 accepts_drafts=status.lane.accepts_drafts,
                 sizes_boot_disk=status.lane.sizes_boot_disk,
+                supports_team_harness=status.lane.supports_team_harness,
                 ready=status.ready,
                 can_prepare=status.can_prepare,
                 reason="; ".join(status.reasons) or None,
@@ -325,7 +334,11 @@ async def _check_launch(
     overlay record it would freeze, None for the image's own skills."""
     if run.gateway == "litellm" and services.gateway_route_lifecycle is None:
         raise JobSubmissionRefused("LiteLLM gateway is not configured")
-    for credential_id in (run.credential_id, run.judge_credential_id):
+    for credential_id in (
+        run.credential_id,
+        run.judge_credential_id,
+        *run.seat_credential_ids,
+    ):
         if credential_id is not None:
             await read_credential(
                 session, credential_id=credential_id, user_id=principal.user_id
@@ -407,8 +420,9 @@ async def _cover_longest_run(
                     continuations[selected.ran.archive_digest]
                     for selected in entry.tasks
                 ),
-                n_attempts=run.n_attempts,
-                agents=run.agents,
+                # A team's rounds are separate jobs, so each covers one trial.
+                n_attempts=1 if run.team_lineup else run.n_attempts,
+                agents=[TEAM_HARNESS] if run.team_lineup else run.agents,
                 models=run.models,
                 targets=[
                     ModelTarget(target.harness, target.provider_model_id)
@@ -419,6 +433,23 @@ async def _cover_longest_run(
         )
     )
     return continuations
+
+
+def _child_sandbox(resolved: ResolvedSandbox) -> ChildSandbox:
+    """One task's resolved sandbox and the wait its jobs start under."""
+    if isinstance(resolved, ImagePublishPending):
+        return ChildSandbox(
+            resolved.environment,
+            resolved.environment_kwargs,
+            image_publish_workflow_id=resolved.workflow_id,
+        )
+    if isinstance(resolved, SandboxPreflightPending):
+        return ChildSandbox(
+            RunnerEnvironment.GCPBATCH.value,
+            resolved.environment_kwargs,
+            preflight_pending=True,
+        )
+    return ChildSandbox(*resolved)
 
 
 async def _fan_out_group(
@@ -442,6 +473,35 @@ async def _fan_out_group(
 ) -> tuple[RunGroup, list[JobSubmission]]:
     """Create one prepared group's child jobs and persist the group."""
     launch = body.run
+    if launch.team_lineup is not None:
+        jobs, team_targets = await submit_team_jobs(
+            TeamLaunch(
+                session,
+                principal,
+                services,
+                settings,
+                catalogs,
+                harness_registry,
+                model_admission,
+            ),
+            launch,
+            prepared,
+            frozen_versions,
+            [_child_sandbox(resolved) for resolved in resolved_sandboxes],
+            continuations,
+            organization_id,
+        )
+        group = await finalize_run_group(
+            session,
+            principal,
+            body,
+            prepared,
+            jobs,
+            campaign_id=campaign_id,
+            organization_id=organization_id,
+            team_targets=team_targets,
+        )
+        return group, jobs
     skill_overlay = await launch_overlay_record(
         session, principal, launch.skill_overlay_id
     )
@@ -454,18 +514,7 @@ async def _fan_out_group(
     ]
     jobs = []
     for selected, resolved in zip(prepared.tasks, resolved_sandboxes, strict=True):
-        pending: ImagePublishPending | None = None
-        preflight_pending = False
-        if isinstance(resolved, ImagePublishPending):
-            pending = resolved
-            child_environment = resolved.environment
-            child_kwargs = resolved.environment_kwargs
-        elif isinstance(resolved, SandboxPreflightPending):
-            preflight_pending = True
-            child_environment = RunnerEnvironment.GCPBATCH.value
-            child_kwargs = resolved.environment_kwargs
-        else:
-            child_environment, child_kwargs = resolved
+        sandbox = _child_sandbox(resolved)
         job = await submit_task_job(
             session,
             selected.ran,
@@ -488,7 +537,7 @@ async def _fan_out_group(
             gateway_lifecycle=gateway_when_reachable(
                 services.gateway_route_lifecycle,
                 services.settings.meter,
-                child_environment,
+                sandbox.environment,
             ),
             harness_registry=harness_registry,
             catalogs=catalogs,
@@ -513,16 +562,14 @@ async def _fan_out_group(
             blended_usd_per_million_tokens=(
                 settings.job_blended_usd_per_million_tokens
             ),
-            environment=child_environment,
-            environment_kwargs=child_kwargs,
+            environment=sandbox.environment,
+            environment_kwargs=sandbox.environment_kwargs,
             run_group_id=prepared.group_id,
             cheaperinference_byok_enabled=(
                 services.settings.cheaperinference_byok_enabled
             ),
-            image_publish_workflow_id=(
-                pending.workflow_id if pending is not None else None
-            ),
-            sandbox_preflight_pending=preflight_pending,
+            image_publish_workflow_id=sandbox.image_publish_workflow_id,
+            sandbox_preflight_pending=sandbox.preflight_pending,
             harness_versions=frozen_versions,
             task_continuation=continuations[selected.ran.archive_digest],
             compaction=launch.compaction,
@@ -619,6 +666,7 @@ async def submit_group(
     )
     if prepared.replayed:
         return await read_run_group(session, prepared.group_id, principal)
+    require_team_lane(body.run)
     # Filed under the organization read, so a switch mid-request cannot move the bill.
     organization_id = await admit_launch(
         session, user_id=principal.user_id, organization_id=organization_id
@@ -629,7 +677,7 @@ async def submit_group(
     # One launch freezes one release per harness, so every child runs the same.
     frozen_versions = await freeze_launch_versions(
         session,
-        targets=[target.harness for target in body.run.targets or ()],
+        targets=target_harnesses(body.run),
         agents=body.run.agents,
         requested=body.run.harness_versions,
         enabled=services.settings.harness_versions_enabled,
@@ -649,7 +697,13 @@ async def submit_group(
     continuations = await _cover_longest_run(
         services, credential_preflight, [(body.run, prepared)]
     )
-    await credential_preflight([body.run.credential_id, body.run.judge_credential_id])
+    await credential_preflight(
+        [
+            body.run.credential_id,
+            body.run.judge_credential_id,
+            *body.run.seat_credential_ids,
+        ]
+    )
     resolved = await _resolve_sandboxes(
         session=session,
         principal=principal,

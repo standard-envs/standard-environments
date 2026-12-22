@@ -151,6 +151,13 @@ class TeamExecutionContract(TeamExecutionIdentity):
         )
 
 
+def authored_workflow(team: dict[str, Any]) -> dict[str, Any]:
+    """The task's team once its fields pass the hosted check, so a submission and its
+    execution contract hash one roster."""
+    # Runtime key presence matters to the CLI digest, including explicit nulls.
+    return _Workflow.model_validate(team).model_dump(mode="json", exclude_unset=True)
+
+
 def is_team_harness_contract(value: object) -> bool:
     """Recognize typed operator data separately from Harbor job configuration."""
     return isinstance(value, TeamExecutionContract | TeamExecutionDescriptor)
@@ -167,9 +174,7 @@ def team_execution_contracts(
 ) -> Iterator[TeamExecutionContract]:
     """Freeze the planner's distinct targets without expanding rounds or the grid."""
     workflow = _Workflow.model_validate(team)
-    # Runtime key presence matters to the CLI digest, including explicit nulls.
-    authored = workflow.model_dump(mode="json", exclude_unset=True)
-    plan = LineupPlan(authored, experiment.model_copy(deep=True))
+    plan = LineupPlan(authored_workflow(team), experiment.model_copy(deep=True))
     required = {member.name for member in workflow.members}
     for digest, effective in plan.targets():
         seats = {

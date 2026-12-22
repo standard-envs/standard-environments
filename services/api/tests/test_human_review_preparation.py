@@ -270,6 +270,18 @@ async def test_a_first_attempt_runs_its_targets_entry_and_a_retry_the_first(
     assert found.trial_id == world.trials[0].trial_id
 
 
+async def test_a_one_agent_first_job_runs_entry_zero_for_any_target(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A team slot's first job holds one agent, whatever target the slot is of."""
+    world = _World(monkeypatch, ordinal=1, ran=(0,))
+    world.job.harbor_job_config = {
+        **world.job.harbor_job_config,
+        "agents": world.job.harbor_job_config["agents"][:1],
+    }
+    assert isinstance(await world.match(), subject._SlotCandidate)
+
+
 async def test_a_trial_of_another_job_is_not_this_slots_output(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

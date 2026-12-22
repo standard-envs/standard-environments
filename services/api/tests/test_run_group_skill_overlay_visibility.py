@@ -81,6 +81,7 @@ def _calc_session(group_id, overlay_record: dict[str, object]) -> AsyncMock:
         harness="codex",
         model_name="openai/gpt-5.4-mini",
         harness_version="0.162.1",
+        lineup_digest=None,
         job_id=uuid4(),
         harbor_job_config={
             "agents": [{"name": "codex"}],
@@ -365,6 +366,7 @@ async def test_list_run_groups_missing_summary_fallback_gates_skill_overlay(
                         harness="codex",
                         model_name="openai/gpt-5.4-mini",
                         harness_version="0.162.1",
+                        lineup_digest=None,
                         job_id=uuid4(),
                         harbor_job_config={
                             "agents": [{"name": "codex"}],
