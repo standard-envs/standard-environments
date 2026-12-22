@@ -451,9 +451,12 @@ compaction are not counted.
 Run `se workflow connect <workflow-id> --cli grok` to connect the project and add nine
 hooks to `~/.grok/hooks/standardenvs.json` (or `$GROK_HOME/hooks/standardenvs.json`).
 Your other hook files under `hooks/` and any existing entries in `standardenvs.json`
-stay as they are. Without `--cli`, `connect` leaves your Grok settings alone. Grok holds
-back even personal hooks until you trust the folder: open Grok in the project and accept
-the folder trust prompt, run `/hooks-trust`, or start Grok with `--trust`.
+stay as they are. Without `--cli`, `connect` leaves your Grok settings alone. The
+installed hooks name the full path of the `se` that ran `connect`; run `connect` again
+to update them in place after moving installations. Anyone who can write to a project
+can change an `se` installed inside it. Grok holds back even personal hooks until you
+trust the folder: open Grok in the project and accept the folder trust prompt, run
+`/hooks-trust`, or start Grok with `--trust`.
 
 The hooks run at session start, at each prompt, before and after each tool call (and on
 tool dispatch or MCP failures), at turn stop (including cancelled and failed turns), and

@@ -82,3 +82,31 @@
   status: pass
   method: "Read trace-data.md:173-195 in full without truncation against _workflow_cli.py, _workflow_upload.py, _workflow_batches.py and grok_session.py. The rest of the note was not read again."
   details: "Updated Grok paragraph for [pos, prompt_ts, stop_ts] turn entries, holding unmarked trailing user records, cursor-advance cleanup, and shared note_wake/project_stateful hooks."
+- note: "okf/architectures/trace-data.md"
+  by: "antigravity/sta-1145-grok-live"
+  at: "2026-12-22T15:00:55.687568Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:120-145 and 240-275, adr-0079:115-135, and adr-0030:82-92 in full without truncation against _workflow_cli.py, _workflow_upload.py, _workflow_batches.py, _entry.py, and _workflow.py after rebasing onto 4abc937db. The rest of each note was not read again."
+  details: "Adapted Grok hooks to hook_command/is_hook_command (with optional --wait), dropped terminal_settings and connection(override=), merged Antigravity/Pi paragraphs cleanly, and documented per-PID Grok agent-host (not in SHARED_SERVERS)."
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "antigravity/sta-1145-grok-live"
+  at: "2026-12-22T15:00:55.687568Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:120-145 and 240-275, adr-0079:115-135, and adr-0030:82-92 in full without truncation against _workflow_cli.py, _workflow_upload.py, _workflow_batches.py, _entry.py, and _workflow.py after rebasing onto 4abc937db. The rest of each note was not read again."
+  details: "Adapted Grok hooks to hook_command/is_hook_command (with optional --wait), dropped terminal_settings and connection(override=), merged Antigravity/Pi paragraphs cleanly, and documented per-PID Grok agent-host (not in SHARED_SERVERS)."
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "antigravity/sta-1145-grok-live"
+  at: "2026-12-22T15:00:55.687568Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:120-145 and 240-275, adr-0079:115-135, and adr-0030:82-92 in full without truncation against _workflow_cli.py, _workflow_upload.py, _workflow_batches.py, _entry.py, and _workflow.py after rebasing onto 4abc937db. The rest of each note was not read again."
+  details: "Adapted Grok hooks to hook_command/is_hook_command (with optional --wait), dropped terminal_settings and connection(override=), merged Antigravity/Pi paragraphs cleanly, and documented per-PID Grok agent-host (not in SHARED_SERVERS)."
+- note: "okf/architectures/trace-data.md"
+  by: "antigravity/sta-1145-grok-live"
+  at: "2026-12-22T15:03:13.672343Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:240-265 in full without truncation against _workflow_cli.py (_is_our_hook, _merge_command_hooks, _grok_add_hooks) after keeping is_hook_command unchanged. The rest of the note was not read again."
+  details: "Updated Grok hook matching description: _is_our_hook strips trailing --wait on SessionEnd before delegating to is_hook_command."

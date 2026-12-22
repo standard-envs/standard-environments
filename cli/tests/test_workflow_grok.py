@@ -125,6 +125,24 @@ def _result_files(project: Path, workflow: str = WORKFLOW) -> list[Path]:
     return found
 
 
+def _answer_check(
+    monkeypatch: pytest.MonkeyPatch, status: int, body: dict[str, Any]
+) -> None:
+    """Stand in for the server that `connect` asks about the workflow and its key."""
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        """Reply to the workflow verification check."""
+        assert (request.method, request.url.path) == (
+            "GET",
+            f"/api/workflows/{WORKFLOW}",
+        )
+        return httpx.Response(status, json=body)
+
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(answer))
+    )
+
+
 @pytest.fixture
 def grok(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Grok:
     """Connect a scratch project and give it an isolated GROK_HOME."""
@@ -151,6 +169,7 @@ def grok(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Grok:
         key.parent.mkdir(parents=True, exist_ok=True)
         key.write_text(KEY)
     monkeypatch.setattr(time, "sleep", lambda seconds: None)
+    _answer_check(monkeypatch, 200, {"workflow_id": WORKFLOW, "name": "Research"})
     return Grok(tmp_path / "grok")
 
 
@@ -896,9 +915,11 @@ def test_connect_leaves_grok_alone_without_cli(grok: Grok) -> None:
 
 
 def test_connect_writes_standardenvs_hooks_preserving_other_files_and_entries(
-    grok: Grok, tmp_path: Path
+    grok: Grok, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """--cli grok installs 9 hooks idempotently, preserves user hooks and symlinks."""
+    install = tmp_path / "tools"
+    _install(monkeypatch, install)
     hooks_dir = grok.home / "hooks"
     hooks_dir.mkdir(parents=True)
     other_file = hooks_dir / "user-guard.json"
@@ -933,11 +954,12 @@ def test_connect_writes_standardenvs_hooks_preserving_other_files_and_entries(
         "SessionEnd",
     }
     assert set(saved["hooks"]) == expected_events
+    from ge_cli import _workflow_cli
+
     ours = {ev: saved["hooks"][ev][-1]["hooks"][0] for ev in expected_events}
-    assert {h["command"] for ev, h in ours.items() if ev != "SessionEnd"} == {
-        "se workflow hook grok"
-    }
-    assert ours["SessionEnd"]["command"] == "se workflow hook grok --wait"
+    command = _workflow_cli.hook_command("grok")
+    assert {h["command"] for ev, h in ours.items() if ev != "SessionEnd"} == {command}
+    assert ours["SessionEnd"]["command"] == f"{command} --wait"
     assert ours["SessionEnd"]["timeout"] == 5
 
     before = real.read_bytes()
@@ -963,6 +985,110 @@ def test_connect_refuses_corrupt_grok_hooks_without_mutating_project(
     assert "standardenvs.json" in res.output
     assert key.read_text() == "old-key"
     assert json.loads(project.read_text()) == {"workflow_id": OTHER}
+
+
+def _install(monkeypatch: pytest.MonkeyPatch, folder: Path, *, se: bool = True) -> None:
+    """Run as an installation in *folder*, pinning both sys.argv and sys.executable."""
+    folder.mkdir(parents=True)
+    (folder / "python").touch()
+    if se:
+        (folder / "se").touch()
+    monkeypatch.setattr(sys, "executable", str(folder / "python"))
+    monkeypatch.setattr(sys, "argv", [str(folder / "se"), "workflow", "connect"])
+
+
+def test_hooks_name_the_full_path_of_the_se_that_connected(
+    grok: Grok, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Grok hooks run through a shell, so each entry uses `hook_command("grok")`."""
+    from ge_cli import _workflow_cli
+
+    install = tmp_path / "my tools"
+    _install(monkeypatch, install)
+    res = _connect("--cli", "grok")
+    assert res.exit_code == 0, res.output
+    saved = json.loads((grok.home / "hooks" / "standardenvs.json").read_text())
+    expected = _workflow_cli.hook_command("grok")
+    assert str(install) in expected and expected.endswith("workflow hook grok")
+    assert saved["hooks"]["Stop"] == [
+        {"hooks": [{"type": "command", "command": expected}]}
+    ]
+    assert saved["hooks"]["SessionEnd"] == [
+        {"hooks": [{"type": "command", "command": f"{expected} --wait", "timeout": 5}]}
+    ]
+
+
+@pytest.mark.parametrize(
+    "earlier",
+    [
+        ["se workflow hook grok"],
+        ["'/old tools/se' workflow hook grok"],
+        ["se workflow hook grok", "/old/se workflow hook grok"],
+    ],
+    ids=["bare", "other path", "two"],
+)
+def test_connecting_again_replaces_our_own_entry_in_its_place(
+    grok: Grok, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, earlier: list[str]
+) -> None:
+    """Reconnecting updates our entry in place (including SessionEnd --wait)."""
+    from ge_cli import _workflow_cli
+
+    install = tmp_path / "new tools"
+    _install(monkeypatch, install)
+    before = {"hooks": [{"type": "command", "command": "user-before"}]}
+    after = {"hooks": [{"type": "command", "command": "user-after"}]}
+    hooks_dir = grok.home / "hooks"
+    hooks_dir.mkdir(parents=True)
+    (hooks_dir / "standardenvs.json").write_text(
+        json.dumps(
+            {
+                "hooks": {
+                    "Stop": [
+                        before,
+                        *[
+                            {"hooks": [{"type": "command", "command": cmd}]}
+                            for cmd in earlier
+                        ],
+                        after,
+                    ],
+                    "SessionEnd": [
+                        before,
+                        *[
+                            {
+                                "hooks": [
+                                    {
+                                        "type": "command",
+                                        "command": f"{cmd} --wait",
+                                        "timeout": 5,
+                                    }
+                                ]
+                            }
+                            for cmd in earlier
+                        ],
+                        after,
+                    ],
+                }
+            }
+        )
+    )
+    res = _connect("--cli", "grok")
+    assert res.exit_code == 0, res.output
+    saved = json.loads((hooks_dir / "standardenvs.json").read_text())
+    expected = _workflow_cli.hook_command("grok")
+    stop_hooks = [hook for group in saved["hooks"]["Stop"] for hook in group["hooks"]]
+    assert stop_hooks == [
+        {"type": "command", "command": "user-before"},
+        {"type": "command", "command": expected},
+        {"type": "command", "command": "user-after"},
+    ]
+    end_hooks = [
+        hook for group in saved["hooks"]["SessionEnd"] for hook in group["hooks"]
+    ]
+    assert end_hooks == [
+        {"type": "command", "command": "user-before"},
+        {"type": "command", "command": f"{expected} --wait", "timeout": 5},
+        {"type": "command", "command": "user-after"},
+    ]
 
 
 def test_connect_write_failure_and_damaged_history(

@@ -24,12 +24,9 @@ sources:
   - resource: "packages/ge-cli-core/src/ge_cli_core/trace_layout.py"
   - resource: "packages/ge-cli-core/src/ge_cli_core/claude_code_projection.py"
   - resource: "packages/ge-cli-core/src/ge_cli_core/codex_session.py"
-<<<<<<< HEAD
   - resource: "packages/ge-cli-core/src/ge_cli_core/antigravity_session.py"
   - resource: "packages/ge-cli-core/src/ge_cli_core/pi_session.py"
-=======
   - resource: "packages/ge-cli-core/src/ge_cli_core/grok_session.py"
->>>>>>> af8a03c7e (Trace Grok terminal sessions live from its own hooks (STA-1145))
   - resource: "services/api/src/ge_api/db/session.py"
   - resource: "services/api/src/ge_api/db/tables/traces.py"
   - resource: "services/api/src/ge_api/db/tables/uploads.py"
@@ -66,19 +63,13 @@ covers:
   - "cli/tests/test_workflow_cli_rows.py"
   - "cli/tests/test_workflow_upload.py"
   - "cli/tests/test_workflow_codex.py"
-<<<<<<< HEAD
   - "cli/tests/test_workflow_pi.py"
-  - "packages/ge-core/tests/test_trace_layout.py"
-  - "packages/ge-cli-core/tests/test_claude_session_projection.py"
-  - "packages/ge-cli-core/tests/test_codex_session_projection.py"
-  - "packages/ge-cli-core/tests/test_pi_session_projection.py"
-=======
   - "cli/tests/test_workflow_grok.py"
   - "packages/ge-core/tests/test_trace_layout.py"
   - "packages/ge-cli-core/tests/test_claude_session_projection.py"
   - "packages/ge-cli-core/tests/test_codex_session_projection.py"
+  - "packages/ge-cli-core/tests/test_pi_session_projection.py"
   - "packages/ge-cli-core/tests/test_grok_session_projection.py"
->>>>>>> af8a03c7e (Trace Grok terminal sessions live from its own hooks (STA-1145))
   - "services/api/tests/test_traces.py"
   - "services/api/tests/test_trace_ingest.py"
   - "services/api/tests/test_workflow_reads.py"
@@ -134,8 +125,9 @@ again to correct the address.
 The command stores the UUID in `.se/workflow.json` at the
 Git root, or the current directory outside Git. It prompts for the workflow key
 and saves that key in the user's `se` config folder with owner-only permissions;
-`--key-stdin` reads it from standard input. `--cli codex` or `--cli grok` also adds our hooks to
-that CLI's own settings file, after the user's; without it no CLI setting changes.
+`--key-stdin` reads it from standard input. `--cli codex`, `--cli antigravity`,
+`--cli pi` or `--cli grok` also adds our hooks or extension to that CLI's own
+settings, after the user's; without it no CLI setting changes.
 The hooks go last: if only they fail, `connect` says so, exits 1 and leaves the
 project connected.
 Each hook runs the Python and package that ran `connect` (`hook_command`), because a CLI
@@ -295,11 +287,14 @@ under `metrics.cost_usd` (leaving zero or missing costs to server estimation).
 
 For Grok terminal 2.0.25, `se workflow connect <id> --cli grok` merges nine hooks into
 `~/.grok/hooks/standardenvs.json` (or `$GROK_HOME/hooks/standardenvs.json`) without
-modifying other hook files. In-turn hooks call `se workflow hook grok` and detach at
-once; `SessionEnd` calls `se workflow hook grok --wait` (bounded by `timeout: 5`)
-because Grok's daemon reaps subreaper descendants as soon as `SessionEnd` exits. Hooks
-inherit their terminal's `SE_WORKFLOW_` variables and require folder trust before
-running. Grok's transcript under `agent-host/projects/<project>/agent-transcripts/<session>/<session>.jsonl`
+modifying other hook files. Installed hooks invoke the connected `se` by full path
+(`hook_command("grok")`), and reconnecting updates existing entries in place via
+`is_hook_command(command, "grok")` (stripping a trailing `--wait` on `SessionEnd`
+before matching). In-turn hooks detach at once; `SessionEnd` adds `--wait` (bounded by `timeout: 5`) because
+Grok's daemon reaps subreaper descendants as soon as `SessionEnd` exits. Each Grok
+terminal runs its own per-PID agent-host process, so Grok is not in `SHARED_SERVERS`,
+hooks inherit their terminal's `SE_WORKFLOW_` variables, and folder trust is required
+before hooks run. Grok's transcript under `agent-host/projects/<project>/agent-transcripts/<session>/<session>.jsonl`
 holds prompts, assistant text and tool calls without tool results or timestamps, and
 rewrites the trailing assistant record in place. The `grok` row masks each
 `PostToolUse` / `PostToolUseFailure` result before writing it privately (mode `0600`)

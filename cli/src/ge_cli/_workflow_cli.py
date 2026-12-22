@@ -398,15 +398,28 @@ def _codex_read_group(
     return group
 
 
+def _is_our_hook(command: Any, cli: str, *, allow_wait: bool) -> bool:
+    """Whether *command* is our hook entry, including an optional trailing `--wait`."""
+    if is_hook_command(command, cli):
+        return True
+    return (
+        allow_wait
+        and isinstance(command, str)
+        and command.endswith(" --wait")
+        and is_hook_command(command.removesuffix(" --wait"), cli)
+    )
+
+
 def _merge_command_hooks(
     path: Path,
-    command: str,
+    cli: str,
     events: dict[str, int | None],
     label: str,
     *,
-    commands: dict[str, str] | None = None,
+    wait_events: frozenset[str] = frozenset(),
 ) -> tuple[Path, str]:
-    """Append our command handler after existing entries without touching other keys."""
+    """Add our handler after existing entries, or update ours in place."""
+    command = hook_command(cli)
     try:
         settings = json.loads(path.read_text())
     except FileNotFoundError:
@@ -420,57 +433,36 @@ def _merge_command_hooks(
         groups = hooks.setdefault(event, [])
         if not isinstance(groups, list):
             raise ValueError(f"{path} does not hold a list for {event}")
-        event_command = (commands or {}).get(event, command)
+        wait = event in wait_events
+        event_command = f"{command} --wait" if wait else command
+        ours = [
+            (group["hooks"], hook)
+            for group in groups
+            if isinstance(group, dict) and isinstance(group.get("hooks"), list)
+            for hook in group["hooks"]
+            if isinstance(hook, dict)
+            and _is_our_hook(hook.get("command"), cli, allow_wait=wait)
+        ]
+        if ours:
+            ours[0][1]["command"] = event_command
+            if event in wait_events and timeout is not None:
+                ours[0][1].setdefault("timeout", timeout)
+            for hooks_of_group, extra in ours[1:]:
+                hooks_of_group.remove(extra)
+            continue
         handler: dict[str, Any] = {"type": "command", "command": event_command}
         if timeout is not None:
             handler["timeout"] = timeout
-        if not any(
-            isinstance(group, dict)
-            and isinstance(group.get("hooks"), list)
-            and any(
-                isinstance(hook, dict) and hook.get("command") == event_command
-                for hook in group["hooks"]
-            )
-            for group in groups
-        ):
-            groups.append({"hooks": [handler]})
+        groups.append({"hooks": [handler]})
     return path, json.dumps(settings, indent=2, ensure_ascii=False) + "\n"
 
 
 def _codex_add_hooks() -> tuple[Path, str]:
     """Add our handler after the user's own, or update ours in its place: Codex ties
     approval to list position."""
-    path, command = _codex_home() / "hooks.json", hook_command("codex")
-    try:
-        settings = json.loads(path.read_text())
-    except FileNotFoundError:
-        settings = {}
-    except ValueError as exc:
-        raise ValueError(f"{path} is not valid JSON") from exc
-    hooks = settings.setdefault("hooks", {}) if isinstance(settings, dict) else None
-    if not isinstance(hooks, dict):
-        raise ValueError(f"{path} does not hold Codex hooks")
-    for event, timeout in _CODEX_HOOKS.items():
-        groups = hooks.setdefault(event, [])
-        if not isinstance(groups, list):
-            raise ValueError(f"{path} does not hold a list for {event}")
-        ours = [
-            (group["hooks"], hook)
-            for group in groups
-            if isinstance(group, dict) and isinstance(group.get("hooks"), list)
-            for hook in group["hooks"]
-            if isinstance(hook, dict) and is_hook_command(hook.get("command"), "codex")
-        ]
-        if ours:
-            ours[0][1]["command"] = command
-            for hooks_of_group, extra in ours[1:]:
-                hooks_of_group.remove(extra)
-            continue
-        handler: dict[str, Any] = {"type": "command", "command": command}
-        if timeout is not None:
-            handler["timeout"] = timeout
-        groups.append({"hooks": [handler]})
-    return path, json.dumps(settings, indent=2, ensure_ascii=False) + "\n"
+    return _merge_command_hooks(
+        _codex_home() / "hooks.json", "codex", _CODEX_HOOKS, "Codex"
+    )
 
 
 CODEX = WorkflowCli(
@@ -885,8 +877,6 @@ PI = WorkflowCli(
     ),
 )
 
-GROK_COMMAND = "se workflow hook grok"
-GROK_END_COMMAND = "se workflow hook grok --wait"
 _GROK_HOOKS: dict[str, int | None] = {
     **dict.fromkeys(
         (
@@ -1163,10 +1153,10 @@ def _grok_add_hooks() -> tuple[Path, str]:
     # SessionEnd waits (bounded by timeout: 5) while in-turn hooks detach at once.
     return _merge_command_hooks(
         _grok_home() / "hooks" / "standardenvs.json",
-        GROK_COMMAND,
+        "grok",
         _GROK_HOOKS,
         "Grok",
-        commands={"SessionEnd": GROK_END_COMMAND},
+        wait_events=frozenset({"SessionEnd"}),
     )
 
 
