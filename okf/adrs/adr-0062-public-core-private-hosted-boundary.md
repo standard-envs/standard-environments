@@ -43,6 +43,10 @@ checkout layout, infrastructure ownership, release-transfer ownership and single
 assembled migration head. The registration interfaces, public artifact rules and
 separate Harbor pin below stand.
 
+On 2026-12-22, [ADR-0086](adr-0086-refinement-service.md) allows one separate private
+service with its own build, deploy and database, outside the composition, database and
+release rules below.
+
 ## Context
 
 This repository is public under Apache 2.0. It holds the evaluation engine and also the
@@ -113,7 +117,8 @@ running product or its data.
    through explicit registrations for routes, activities, settings, queries and UI. Each
    private feature owns its behavior, tests, migrations and internal docs. A public
    interface is added only where a reusable contract is missing. There is no permanent
-   source fork, no code downloaded at runtime and no new service.
+   source fork, no code downloaded at runtime and no new service, except the one
+   [ADR-0086](adr-0086-refinement-service.md) allows.
 
    STA-1045 adds the public Python interfaces. The application calls
    `ge_api.main.create_app(settings, oidc_factory=...)`, attaches routers with

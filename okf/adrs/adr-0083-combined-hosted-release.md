@@ -24,6 +24,8 @@ The public repository keeps the production pipeline. This supersedes the checkou
 layout, infrastructure ownership, release transfer and single assembled head in
 [ADR-0062](adr-0062-public-core-private-hosted-boundary.md). Its registration
 interfaces, public artifact rules and separate Harbor pin stand.
+[ADR-0086](adr-0086-refinement-service.md) exempts one separate private service, with
+its own database, from this release.
 
 This records the target design. [ADR-0028](adr-0028-deploys-ship-on-a-release.md)
 describes the release path during the transition.
@@ -43,7 +45,8 @@ describes the release path during the transition.
 5. Hosted attack surfaces (sign-up, authentication, invitations, account and
    organization administration) and code that reveals how we charge (usage,
    metering, pricing, markup, cost classes and Stripe) stay private, while
-   infrastructure and deployments stay public.
+   infrastructure and deployments stay public, except the image build and deploy of
+   the one service [ADR-0086](adr-0086-refinement-service.md) allows.
 
 ## Checkout and tests
 

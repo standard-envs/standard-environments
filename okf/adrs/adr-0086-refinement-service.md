@@ -1,0 +1,81 @@
+---
+type: adr
+title: "ADR-0086: One separate private service refines workflows"
+description: "One private service with its own build and deploy may run beside the app. The app keeps the pages, access, keys, balance and GitHub access, and each side proves who it is on every call to the other."
+tags: [adr, hosting, workflows, authorization]
+timestamp: "2026-12-22"
+status: stable
+related:
+  - "okf/adrs/adr-0062-public-core-private-hosted-boundary.md"
+  - "okf/adrs/adr-0083-combined-hosted-release.md"
+  - "okf/adrs/adr-0046-prepaid-launch-gate.md"
+  - "okf/adrs/adr-0028-deploys-ship-on-a-release.md"
+links:
+  - "https://linear.app/standard-environments/issue/STA-1356"
+  - "https://linear.app/standard-environments/issue/STA-1241"
+---
+
+# ADR-0086: One separate private service refines workflows
+
+## Status
+
+Accepted on 2026-12-22 for [STA-1356](https://linear.app/standard-environments/issue/STA-1356),
+part of [STA-1241](https://linear.app/standard-environments/issue/STA-1241). It makes one
+exception to [ADR-0062](adr-0062-public-core-private-hosted-boundary.md), which allowed
+no new service, and to [ADR-0083](adr-0083-combined-hosted-release.md), which keeps
+every deployment in this repository. Both also describe one production database; that
+stays true of the app. Everything else in both stands.
+
+This records the target design. Nothing here is built yet.
+
+## Context
+
+The app will let people refine the skills a workflow uses, from the workflow's own
+finished runs. That work runs for a long time, in private code. ADR-0062 brings private
+code into the app by building it into the app's images. Doing that here would ship each
+change to this code only with a release of the app, and would put the code in the
+processes that serve every page.
+
+## Decision
+
+1. **One service.** One private service, the refinement service, and the jobs it starts
+   run beside the app. A private repository builds and deploys its image. It has its own
+   database, so the app's database keeps its two migration chains and never holds the
+   service's tables. Its cloud resources stay in this repository's Terraform, which
+   carries their names only and never what the code does. Another service needs its own
+   ADR.
+2. **What the app holds.** The pages, a thin layer that forwards their requests, the
+   access check, people's saved keys and sign-ins, the balance, and GitHub access. Before
+   a job starts, the service asks the app, which runs its usual launch check
+   ([ADR-0046](adr-0046-prepaid-launch-gate.md)). The app then hands over only what that
+   one job may use.
+3. **App to service.** Each call carries the app's Google identity and a short-lived
+   claim signed by the app. The claim names the person looking, the workflow, its owner,
+   and whether that person may act. The service holds only the public key, so it cannot
+   make a claim.
+4. **Service to app.** Each call carries a Google identity. Internal routes accept only
+   the accounts of the service and its jobs. No shared token is used in either direction.
+5. **The record format is public.** The app's pages read it, so this repository keeps a
+   copy of its definition for each version it accepts. Each side accepts the current
+   version and the previous one. The format holds nothing about how the service works.
+6. **Separate releases.** Neither release waits for the other. The app's own release path
+   ([ADR-0028](adr-0028-deploys-ship-on-a-release.md)) does not change.
+7. **Deletion.** Deleting a workflow or an account in the app also deletes what the
+   service holds for it.
+8. **Without the service.** A copy of the app with no service address shows none of this:
+   no page, no button, no error.
+
+## Alternatives
+
+- **Build it into the app through `.hosted/`,** as ADR-0062 does for other private code.
+  Its changes would then ship only with the app's releases, and its long work would share
+  the app's processes.
+- **A shared token between the two,** as the gateway's internal routes use today. Whoever
+  holds it can speak for any person.
+
+## Consequences
+
+- A change to the record format reaches the reader first, then the writer.
+- The app needs code it lacks today: signing a claim, and checking a Google identity on
+  an incoming call.
+- Public files, pull requests and logs describe only the app's side.
