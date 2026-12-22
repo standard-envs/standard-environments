@@ -126,21 +126,31 @@ def test_an_invalid_compose_changes_nothing(monkeypatch) -> None:
     assert not any("scp" in call for call in calls)
 
 
-def _run_remote(tmp_path: Path, *, systemctl: str = "exit 0", cp: str | None = None):
+def _run_remote(
+    tmp_path: Path,
+    *,
+    systemctl: str = "exit 0",
+    cp: str | None = None,
+    compose: tuple[str, str] = ("old-compose", "new-compose"),
+    release: tuple[str, str] = ("old-release", "new-release"),
+    log_systemctl: bool = False,
+):
     """Prepare the sandbox and run the generated remote command."""
     module = _module()
     opt = tmp_path / "opt" / "ge"
     binary = tmp_path / "bin"
     opt.mkdir(parents=True)
     binary.mkdir()
-    (opt / "compose.yaml").write_text("old-compose")
-    (binary / "ge-release").write_text("old-release")
-    (tmp_path / "ge-compose.new").write_text("new-compose")
-    (tmp_path / "ge-release.new").write_text("new-release")
+    (opt / "compose.yaml").write_text(compose[0])
+    (binary / "ge-release").write_text(release[0])
+    (tmp_path / "ge-compose.new").write_text(compose[1])
+    (tmp_path / "ge-release.new").write_text(release[1])
     stub = tmp_path / "stub"
     stub.mkdir()
+    log = tmp_path / "systemctl.log"
+    record = f'echo "$*" >> "{log}"\n' if log_systemctl else ""
     (stub / "sudo").write_text('#!/bin/bash\nexec "$@"\n')
-    (stub / "systemctl").write_text(f"#!/bin/bash\n{systemctl}\n")
+    (stub / "systemctl").write_text(f"#!/bin/bash\n{record}{systemctl}\n")
     for name in ("sudo", "systemctl"):
         (stub / name).chmod(0o755)
     if cp is not None:
@@ -160,12 +170,12 @@ def _run_remote(tmp_path: Path, *, systemctl: str = "exit 0", cp: str | None = N
         capture_output=True,
         text=True,
     )
-    return done, opt, binary
+    return done, opt, binary, log
 
 
 def test_the_remote_command_restores_after_a_failed_restart(tmp_path: Path) -> None:
     """Execute the generated shell with stubbed sudo/systemctl and check files."""
-    done, opt, binary = _run_remote(
+    done, opt, binary, _ = _run_remote(
         tmp_path, systemctl='[ "$1" = restart ] && exit 1; exit 0'
     )
     assert done.returncode == 1
@@ -175,15 +185,72 @@ def test_the_remote_command_restores_after_a_failed_restart(tmp_path: Path) -> N
 
 def test_the_remote_command_installs_both_files_and_restarts(tmp_path: Path) -> None:
     """Execute the generated shell with stubs and check the successful path."""
-    done, opt, binary = _run_remote(tmp_path)
+    done, opt, binary, log = _run_remote(tmp_path, log_systemctl=True)
     assert done.returncode == 0, done.stderr
     assert (opt / "compose.yaml").read_text() == "new-compose"
     assert (binary / "ge-release").read_text() == "new-release"
+    assert log.read_text().splitlines() == [
+        "restart ge-release",
+        "is-active --quiet ge-release",
+    ]
+
+
+def test_unchanged_runtime_leaves_active_watcher_running(tmp_path: Path) -> None:
+    """Identical metadata files must not restart an active ge-release watcher."""
+    done, _, _, log = _run_remote(
+        tmp_path,
+        compose=("same-compose", "same-compose"),
+        release=("true\n", "true\n"),
+        log_systemctl=True,
+    )
+    assert done.returncode == 0, done.stderr
+    assert "main-vm runtime already current" in done.stdout
+    assert log.read_text().splitlines() == ["is-active --quiet ge-release"]
+
+
+def test_unchanged_runtime_starts_an_inactive_watcher(tmp_path: Path) -> None:
+    """Identical metadata files still start ge-release when it is not active."""
+    state = tmp_path / "active"
+    done, _, _, log = _run_remote(
+        tmp_path,
+        compose=("same-compose", "same-compose"),
+        release=("true\n", "true\n"),
+        systemctl=(
+            f'if [ "$1" = is-active ]; then [ -e "{state}" ]; exit $?; fi; '
+            f'if [ "$1" = start ]; then touch "{state}"; exit 0; fi; exit 1'
+        ),
+        log_systemctl=True,
+    )
+    assert done.returncode == 0, done.stderr
+    assert "main-vm runtime already current" in done.stdout
+    assert log.read_text().splitlines() == [
+        "is-active --quiet ge-release",
+        "start ge-release",
+        "is-active --quiet ge-release",
+    ]
+
+
+def test_unchanged_runtime_fails_when_inactive_watcher_cannot_start(
+    tmp_path: Path,
+) -> None:
+    """Exit nonzero if an inactive watcher fails to start on an unchanged runtime."""
+    done, _, _, log = _run_remote(
+        tmp_path,
+        compose=("same-compose", "same-compose"),
+        release=("true\n", "true\n"),
+        systemctl="exit 1",
+        log_systemctl=True,
+    )
+    assert done.returncode == 1
+    assert log.read_text().splitlines() == [
+        "is-active --quiet ge-release",
+        "start ge-release",
+    ]
 
 
 def test_a_failed_backup_copy_leaves_the_live_pair_unchanged(tmp_path: Path) -> None:
     """If the old watcher cannot be backed up, neither live file is replaced."""
-    done, opt, binary = _run_remote(
+    done, opt, binary, _ = _run_remote(
         tmp_path,
         cp='case "$*" in *runtime.previous.new/watcher*) exit 1;; esac',
     )

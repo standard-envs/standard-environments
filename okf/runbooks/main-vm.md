@@ -536,7 +536,7 @@ logged nothing.
 
    | What changed | VM step | What restarts |
    |---|---|---|
-   | `compose.yaml` or `ge-release.sh` | Deploy installs it from metadata on a forward release; rollback dispatch skips it | The containers whose compose entry changed |
+   | `compose.yaml` or `ge-release.sh` | Deploy installs it from metadata on a forward release; rollback dispatch skips it | If either file changed, `ge-release` restarts (resetting `generation=0`) and containers whose compose entry changed are recreated. If both match, an active `ge-release` stays running (started only if inactive) |
    | A new `ge-main-control-plane-env` version | Rewrite `/etc/ge/control-plane.env` (below) | Every container that loads it (`api`, `worker`, `score-worker`, `finish-worker`). The API is down until its new container serves. `web` and the tunnel stay up |
    | A new `ge-main-web-env` version | Rewrite `/etc/ge/web.env` from it the same way | `web` only |
    | `startup.sh`, a `release.conf` value, runner trust, the tunnel token or the `cloudflared` pin | Rerun the boot script (above) | What changed. The rerun also rewrites both env files from their latest secret versions, so a container that loads a changed one is recreated too. `cloudflared` restarts only for a new token, unit or package (including one a failed earlier run wrote), or when it is not running |
@@ -544,7 +544,9 @@ logged nothing.
    The API and worker read Temporal client pairs only when they start, so rotating the pairs
    ends in a VM restart (temporal-server runbook), not in either step here.
    The installer removes `runtime.previous` after a successful restart; it exists only to
-   restore both files if an install fails, and the previous script remains in git.
+   restore both files if an install fails, and the previous script remains in git. When both
+   files already match, `install_main_vm_runtime.py` leaves an active `ge-release` running
+   without restarting it, so it does not reset `generation=0` and re-apply the previous release.
 
 Copy the compose file, show its diff, and let `ge-release` apply it:
 
@@ -776,7 +778,8 @@ through the API. [Zero 1.12 release notes](https://zero.rocicorp.dev/docs/releas
 `set-release.sh` keeps its response and token files in a private folder under
 `~/.cache/ge-ops/`, removed on exit (a killed run's files are cleared by the next run: by the owner pid in their names, or once they are a day old), and writes `release.json` only if its generation is still the one it read,
 so a Mac release and a merge's never overwrite each other (the loser exits with
-"another release was written"). It waits until the guest attribute
+"another release was written"). It waits up to `GE_RELEASE_TIMEOUT_SECONDS` (default 900 s,
+raised from 600 s after STA-1345 on 2026-12-22) until the guest attribute
 `ge/release-generation` names the generation it wrote, then prints `ge/release`:
 
 - `<commit> healthy`: within 120 s the API's `/health/ready` (Postgres and object storage) and the
