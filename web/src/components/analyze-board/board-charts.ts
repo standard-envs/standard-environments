@@ -685,15 +685,15 @@ export function taskQuality(v: View): Built {
   const rows = v.m.d.stats.tasks.filter((t) => !bad(t.discrimination)).sort((a, b) => a.discrimination! - b.discrimination!);
   // A task with no discrimination is named, not dropped: saturated, scored alike, or ranked against a flat rest.
   const noDiscrimination = v.m.d.stats.tasks.filter((t) => bad(t.discrimination)).map((t) => v.m.taskName(t.task));
-  const groups = v.m.d.stats.omnibus?.configs ?? v.m.compared.length;
+  const groups = `${v.m.d.stats.omnibus?.configs ?? v.m.compared.length} ${setName(v.m, "run groups")}`;
   if (!rows.length) return empty(v, noDiscrimination.length ? `Every task is saturated, scored alike by every ${setName(v.m, "compared run group", true)}, or ranked against other tasks that do not vary, so no task discriminates` : `Needs three or more ${setName(v.m, "run groups")} sharing two or more tasks`);
   return { h: rowsHeight(Math.min(rows.length, TASK_WINDOW)), listed: noDiscrimination.length ? { summary: `${noDiscrimination.length} task${noDiscrimination.length === 1 ? "" : "s"} with no discrimination: saturated, scored alike by every ${setName(v.m, "compared run group", true)}, or ranked against other tasks that do not vary`, items: noDiscrimination } : undefined, opt: { ...base(v),
     // The right margin holds a bar's "-0.75  saturated" label, about 106 px, and the slider beside it.
     grid: { left: 18, right: rows.length > TASK_WINDOW ? 130 : 110, top: 8, bottom: 30, containLabel: true }, dataZoom: taskSlider(v, rows.length, "y"),
-    xAxis: valueAxis(v, "plain", { min: -1, max: 1, fmt: (n) => n.toFixed(1), name: rows.some((r) => !significant(r)) ? `Item-rest correlation (grey: not significant for ${groups} run groups)` : "Item-rest correlation", nameGap: 26 }),
+    xAxis: valueAxis(v, "plain", { min: -1, max: 1, fmt: (n) => n.toFixed(1), name: rows.some((r) => !significant(r)) ? `Item-rest correlation (grey: not significant for ${groups})` : "Item-rest correlation", nameGap: 26 }),
     yAxis: { type: "category", inverse: true, data: rows.map((r) => v.m.taskShort(r.task)), ...taskNames, axisLabel: { ...taskNames.axisLabel, color: v.T.muted, fontFamily: v.T.mono, fontSize: 11 }, axisLine: { lineStyle: { color: v.T.rule } }, axisTick: { show: false } },
     tooltip: tooltip(v, { formatter: (p: Params) => { const r = rows[p.dataIndex];
-      return `<b style="font-family:${v.T.mono}">${esc(v.m.taskName(r.task))}</b><br>Discrimination ${fmt("fraction", r.discrimination)}${significant(r) ? "" : ` · not significant for ${groups} run groups`}<br>Field mean ${fmt("fraction", r.field_mean)} · spread ${fmt("p", r.spread)}`
+      return `<b style="font-family:${v.T.mono}">${esc(v.m.taskName(r.task))}</b><br>Discrimination ${fmt("fraction", r.discrimination)}${significant(r) ? "" : ` · not significant for ${groups}`}<br>Field mean ${fmt("fraction", r.field_mean)} · spread ${fmt("p", r.spread)}`
         + (r.snr ? `<br>Signal-to-noise ${r.snr.toFixed(2)}` : "") + (r.saturated ? "<br><b>Saturated</b>" : "") + tipNote(v, "discrimination"); } }),
     series: [{ type: "bar", barWidth: "58%", data: rows.map((r) => ({ value: r.discrimination, itemStyle: { color: !significant(r) ? NOT_SIGNIFICANT : r.saturated ? "#d6a53a" : r.discrimination! < 0.2 ? "#ef9a5f" : "#3fa7d6", borderRadius: 3 } })),
       label: { show: true, position: "right", color: v.T.ink, fontFamily: v.T.mono, fontSize: 11, formatter: (p: Params) => (p.value as number).toFixed(2) + (rows[p.dataIndex].saturated ? "  saturated" : "") } }] } };

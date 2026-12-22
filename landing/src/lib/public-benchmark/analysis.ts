@@ -364,9 +364,9 @@ function pieOption(analysis: PublicAnalysis, axis: Axis, t: Tokens, pick: string
     passed += sector.tasks;
     if (fits(name) && stacked[side] + lines.length * 12 <= size - 2) {
       stacked[side] += lines.length * 12;
-      // The lines go in broken: left to wrap them, zrender can give a space a line of its own, past the height counted.
+      // The lines go in broken and are left alone: zrender's wrap adds blank lines, and its default cuts one 1 px short of the room.
       return { ...slice, labelLine: { show: true },
-        label: { position: "outside", ...(narrow ? { alignTo: "edge", edgeDistance: 0, bleedMargin: 0 } : {}), color: t.fg, width: room,
+        label: { position: "outside", ...(narrow ? { alignTo: "edge", edgeDistance: 0, bleedMargin: 0 } : {}), color: t.fg, width: room, overflow: "none",
           formatter: () => lines.join("\n") } };
     }
     // A share on its slice takes the theme's darkest or lightest token, whichever reads better on it.

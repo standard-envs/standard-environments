@@ -124,6 +124,20 @@ it("prints every capability's name whole beside the ring a 1440 px page draws wi
     if (a !== b && (a.x < 249) === (b.x < 249) && a.y + a.dy[0] <= b.y + b.dy[0]) expect(a.y + a.dy.at(-1)! + 11, `${named(a)} over ${named(b)}`).toBeLessThanOrEqual(b.y + b.dy[0] + 1);
 });
 
+it("prints every line of a ring name whole, though the chart measures it wider than the pen did", () => {
+  // The names are wrapped by a 4.5 px a character pen, then drawn by a chart that measures them wider.
+  const spy = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ font: "", measureText: (text: string) => ({ width: text.length * 4.5 }) } as unknown as CanvasRenderingContext2D);
+  const built = sectorPie(view(), capabilities(), 385, undefined, 498);
+  spy.mockReturnValue(null);
+  const chart = echarts.init(null, null, { renderer: "svg", ssr: true, width: 498, height: built.h });
+  chart.setOption({ ...built.opt, animation: false });
+  const svg = chart.renderToSVGString();
+  chart.dispose();
+  spy.mockRestore();
+  expect(svg).toContain("Coding");
+  expect(svg).not.toContain("...");
+});
+
 it("never breaks a word on a phone: a slice whose name does not fit keeps its share alone", () => {
   const words = new Set(CAPABILITIES.flatMap(([name]) => name.split(" ")));
   const printed = ringLabels(326, 326).map(named).filter(Boolean);

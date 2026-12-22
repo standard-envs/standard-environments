@@ -991,11 +991,12 @@ test("drawn through the real chart module, a ring with too many slices drops the
   assert.ok(shown > 0 && shown < slices.length, `${shown} of ${slices.length} shares drawn`);
 });
 
-/** Whether each slice of the Capability ring on a *width* px row draws its label, through the real chart module, and the ring's box. */
-async function ringDrawn(width, content) {
+/** Whether each slice of the Capability ring on a *width* px row draws its label, through the real chart module, the ring's box
+ *  and its drawing; the pen reads *share* of what the chart draws, 1 as a browser's does. */
+async function ringDrawn(width, content, share = 1) {
   // The pen measures as the chart draws, so the names that fit here are the ones a browser would print.
   const { platformApi } = createRequire(import.meta.resolve("echarts/core"))("zrender/lib/core/platform.js");
-  const pen = { font: "", measureText: /** *text* at the set font. */ text => platformApi.measureText(text, pen.font) };
+  const pen = { font: "", measureText: /** *text* at the set font. */ text => ({ width: share * platformApi.measureText(text, pen.font).width }) };
   const { root, charts } = await capabilityRing(width, pen, content);
   // A picked term draws a bar per analysis model group, as All does on a page whose leaderboard lists them.
   biggest(root);
@@ -1012,8 +1013,9 @@ async function ringDrawn(width, content) {
   chart._chartsViews[0].group.traverse(/** Note whether a slice draws its label. */ el => {
     if (el.type === "sector") labelled.push(Boolean(el.getTextContent()) && !el.getTextContent().ignore);
   });
+  const svg = chart.renderToSVGString();
   chart.dispose();
-  return { labelled, box };
+  return { labelled, box, svg };
 }
 
 /** The fixture with its capability sectors cut to *tasks*, by key and in that order. */
@@ -1042,6 +1044,12 @@ test("drawn through the real chart module, a desktop's ring leaves no slice wide
   assert.equal(labelled.length, 16);
   // The five slices of 26 tasks or more are each over 28px of arc.
   assert.deepEqual(labelled.slice(0, 5), [true, true, true, true, true]);
+});
+
+test("drawn through the real chart module, a ring prints every line of a name whole, though the chart measures it wider than the pen did", /** Fails if the chart cuts a line short with dots. */ async () => {
+  const { svg } = await ringDrawn(ROW[390], fixture("public-analysis-part.json"), 0.8);
+  assert.match(svg, />Coding/);
+  assert.doesNotMatch(svg, /\.\.\.</);
 });
 
 test("the row's column gap comes from the layout, not a second copy in the stylesheet", async () => {

@@ -1205,6 +1205,15 @@ it("names a legacy model board's compared set truthfully (with and without d.com
 const modelBoard = (configurations: Record<string, unknown>[] = stored.configurations.map((c, i) => ({ ...c, name: `Model group ${i + 1}`, complete: false, compared: true }))) =>
   patched({ group: { ...stored.group, kind: "model" }, configurations });
 
+it("says in the board's own word how many groups a task's discrimination is not significant for", () => {
+  for (const [v, groups] of [[patched({}), "2 run groups"], [modelBoard(), "2 model groups with attempts"]] as const) {
+    const tasks = v.m.tasks.map((task, i) => ({ task, field_mean: 0.5, spread: 0.1, discrimination: (i + 1) / 10, discrimination_significant: false, saturated: false }));
+    const { opt } = taskQuality({ ...v, m: buildModel({ ...v.m.d, stats: { ...v.m.d.stats, tasks } }) });
+    expect((opt.xAxis as { name: string }).name).toBe(`Item-rest correlation (grey: not significant for ${groups})`);
+    expect(tooltipHtml(opt)).toContain(`not significant for ${groups}<br>`);
+  }
+});
+
 it("names a model board's rows by model and effort, and by saved name only between groups of one model", () => {
   expect(modelBoard().m.ids.map((id) => modelBoard().m.label[id])).toEqual(["Model a high", "Model b high"]);
   const [a, b] = stored.configurations;

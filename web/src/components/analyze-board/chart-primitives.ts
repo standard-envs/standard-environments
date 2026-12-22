@@ -424,9 +424,9 @@ export function sectorPie(v: View, axis: SectorAxis, size: number, definitions?:
     const slice = { name: s.name, value: s.tasks, definition: s.definition, itemStyle: { color: s.color } };
     if (fits(s.name) && stacked[side] + lines.length * 12 <= size - 2) {
       stacked[side] += lines.length * 12;
-      // The lines go in broken: left to wrap them, zrender can give a space a line of its own, past the height counted.
+      // The lines go in broken and are left alone: zrender's wrap adds blank lines, and its default cuts one 1 px short of the room.
       return { ...slice, labelLine: { show: true },
-        label: { position: "outside", ...(narrow ? { alignTo: "edge", edgeDistance: 0, bleedMargin: 0 } : {}), color: v.T.ink, width: room,
+        label: { position: "outside", ...(narrow ? { alignTo: "edge", edgeDistance: 0, bleedMargin: 0 } : {}), color: v.T.ink, width: room, overflow: "none",
           formatter: () => lines.join("\n") } };
     }
     return { ...slice, label: { show: (s.tasks / total) * 360 >= least, color: inkOn(s.color, [darkest([v.T.panel, v.T.bg]), v.T.ink], v.T.panel) },
