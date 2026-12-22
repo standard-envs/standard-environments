@@ -1308,6 +1308,16 @@ class RepoSourceRead(BaseModel):
     current_import_id: UUID | None = None
 
 
+class RepoSourceTreeRead(BaseModel):
+    """The files of a connected repository at its default branch's newest commit."""
+
+    commit: str
+    #: Whether GitHub cut the list short; then no file is listed.
+    truncated: bool
+    paths: list[str]
+    sizes: dict[str, int]
+
+
 class RepoImportCreate(BaseModel):
     """Which eval set to import; it may be left out when the repository has one."""
 

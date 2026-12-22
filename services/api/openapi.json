@@ -25789,6 +25789,41 @@
         "title": "RepoSourceRead",
         "type": "object"
       },
+      "RepoSourceTreeRead": {
+        "description": "The files of a connected repository at its default branch's newest commit.",
+        "properties": {
+          "commit": {
+            "title": "Commit",
+            "type": "string"
+          },
+          "paths": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Paths",
+            "type": "array"
+          },
+          "sizes": {
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "title": "Sizes",
+            "type": "object"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "commit",
+          "truncated",
+          "paths",
+          "sizes"
+        ],
+        "title": "RepoSourceTreeRead",
+        "type": "object"
+      },
       "RepositoryImport": {
         "description": "A user-selected connected repository and immutable-or-branch reference.",
         "properties": {
@@ -33990,6 +34025,16 @@
           "owner_id": {
             "title": "Owner Id",
             "type": "string"
+          },
+          "refinement": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkflowRefinementRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -33997,7 +34042,8 @@
           "owner_id",
           "name",
           "created_at",
-          "groups"
+          "groups",
+          "refinement"
         ],
         "title": "TraceFolderDetailRead",
         "type": "object"
@@ -38846,6 +38892,85 @@
           "name"
         ],
         "title": "WorkflowConnectionRead",
+        "type": "object"
+      },
+      "WorkflowRefinementRead": {
+        "description": "What refinement knows of a workflow; `repository` is None until one is linked.",
+        "properties": {
+          "repository": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WorkflowRepositoryRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "repository"
+        ],
+        "title": "WorkflowRefinementRead",
+        "type": "object"
+      },
+      "WorkflowRepositoryRead": {
+        "description": "A workflow's linked repository and folder; `folder` is empty for all of it.",
+        "properties": {
+          "folder": {
+            "title": "Folder",
+            "type": "string"
+          },
+          "full_name": {
+            "title": "Full Name",
+            "type": "string"
+          },
+          "linked_at": {
+            "format": "date-time",
+            "title": "Linked At",
+            "type": "string"
+          },
+          "source_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Id"
+          }
+        },
+        "required": [
+          "full_name",
+          "folder",
+          "linked_at",
+          "source_id"
+        ],
+        "title": "WorkflowRepositoryRead",
+        "type": "object"
+      },
+      "WorkflowRepositoryWrite": {
+        "additionalProperties": false,
+        "description": "The connected repository and folder to link.",
+        "properties": {
+          "folder": {
+            "title": "Folder",
+            "type": "string"
+          },
+          "source_id": {
+            "format": "uuid",
+            "title": "Source Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source_id",
+          "folder"
+        ],
+        "title": "WorkflowRepositoryWrite",
         "type": "object"
       },
       "WorkflowRunDetailRead": {
@@ -56465,6 +56590,50 @@
         ]
       }
     },
+    "/repo-sources/{source_id}/tree": {
+      "get": {
+        "description": "Its owner only; 409 when the App or its owner can no longer read it, or it has\nno commit.",
+        "operationId": "readSourceTree",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "source_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Source Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RepoSourceTreeRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "The files of the caller's repository, to pick a folder from",
+        "tags": [
+          "repo-sources"
+        ]
+      }
+    },
     "/review/queue": {
       "get": {
         "description": "Throughput-optimized triage.\n\nOldest first, deliberately: a queue ordered newest-first grows a permanent\ntail of submissions nobody ever reaches.",
@@ -68790,6 +68959,101 @@
           }
         },
         "summary": "End a live run, or one session of it",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
+    "/workflows/{workflow_id}/repository": {
+      "delete": {
+        "description": "The repository stays connected; a workflow with no link answers the same.",
+        "operationId": "deleteWorkflowRepository",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workflow_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Workflow Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Not the caller's workflow"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Unlink the caller's workflow from its repository",
+        "tags": [
+          "workflows"
+        ]
+      },
+      "put": {
+        "description": "Replaces an earlier link. GitHub is not asked, so a folder that is not there is\nfound when a refinement round starts.",
+        "operationId": "putWorkflowRepository",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workflow_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Workflow Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkflowRepositoryWrite"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowRepositoryRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Not the caller's workflow or repository"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Link the caller's workflow to a repository they connected, and a folder",
         "tags": [
           "workflows"
         ]

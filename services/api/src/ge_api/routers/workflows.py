@@ -10,7 +10,7 @@ from typing import Annotated, Any
 from uuid import UUID
 
 import sqlalchemy as sa
-from fastapi import APIRouter, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, ValidationError
@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ge_api.db.session import get_sessionmaker
 from ge_api.db.tables import TraceFolder
 from ge_api.deps import (
+    ApiConfig,
     CoreServices,
     CurrentUser,
     DbSession,
@@ -28,6 +29,7 @@ from ge_api.deps import (
 )
 from ge_api.services import trace_ingest, trace_reads
 from ge_api.services.api_keys import key_opens_workflow
+from ge_api.services.repo_sources import RepoSourceNotFound
 from ge_api.services.task_qa_commands import command_listener_available
 from ge_api.services.trace_ingest import (
     BatchReceipt,
@@ -45,6 +47,12 @@ from ge_api.services.traces import TraceNotFound
 from ge_api.services.trial_stream import (
     open_trial_stream_wakes,
     reauthenticate_stream,
+)
+from ge_api.services.workflow_repositories import (
+    WorkflowRepositoryRead,
+    WorkflowRepositoryWrite,
+    link_workflow_repository,
+    unlink_workflow_repository,
 )
 from ge_core.live_relay import LiveRelayReader
 from ge_core.live_trajectory import MAX_LIVE_STREAM_BYTES
@@ -246,6 +254,55 @@ async def end_workflow_run(
         )
     except trace_ingest.RunNotFound as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Run not found") from exc
+
+
+def _require_refinement(config: ApiConfig) -> None:
+    """Answer as an unknown route where the refinement service is not set up."""
+    if not config.refinement_service_url:
+        raise HTTPException(status.HTTP_404_NOT_FOUND)
+
+
+@router.put(
+    "/{workflow_id}/repository",
+    response_model=WorkflowRepositoryRead,
+    dependencies=[Depends(_require_refinement)],
+    responses={404: {"description": "Not the caller's workflow or repository"}},
+    summary="Link the caller's workflow to a repository they connected, and a folder",
+)
+async def put_workflow_repository(
+    workflow_id: UUID,
+    body: WorkflowRepositoryWrite,
+    principal: CurrentUser,
+    session: DbSession,
+) -> WorkflowRepositoryRead:
+    """Replaces an earlier link. GitHub is not asked, so a folder that is not there is
+    found when a refinement round starts."""
+    try:
+        link = await link_workflow_repository(session, principal, workflow_id, body)
+    except TraceNotFound as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Workflow not found") from exc
+    except RepoSourceNotFound as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, str(exc)) from exc
+    await session.commit()
+    return link
+
+
+@router.delete(
+    "/{workflow_id}/repository",
+    status_code=status.HTTP_204_NO_CONTENT,
+    dependencies=[Depends(_require_refinement)],
+    responses={404: {"description": "Not the caller's workflow"}},
+    summary="Unlink the caller's workflow from its repository",
+)
+async def delete_workflow_repository(
+    workflow_id: UUID, principal: CurrentUser, session: DbSession
+) -> None:
+    """The repository stays connected; a workflow with no link answers the same."""
+    try:
+        await unlink_workflow_repository(session, principal, workflow_id)
+    except TraceNotFound as exc:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Workflow not found") from exc
+    await session.commit()
 
 
 class _WorkflowEventStreamResponse(StreamingResponse):

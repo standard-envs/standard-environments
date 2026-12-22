@@ -12,8 +12,12 @@ from fastapi import APIRouter, HTTPException, Response, status
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from ge_api.db.tables import TraceGroupStatus, TraceLane, TraceSource
-from ge_api.deps import CurrentUser, DbSession, Storage
+from ge_api.deps import ApiConfig, CurrentUser, DbSession, Storage
 from ge_api.services import traces as trace_service
+from ge_api.services.workflow_repositories import (
+    WorkflowRefinementRead,
+    read_workflow_refinement,
+)
 
 router = APIRouter(tags=["traces"])
 
@@ -64,6 +68,8 @@ class TraceFolderDetailRead(TraceFolderRead):
     """A folder and its uploaded group summaries."""
 
     groups: list[TraceGroupRead]
+    #: None where the refinement service is not set up, and then pages show nothing.
+    refinement: WorkflowRefinementRead | None
 
 
 class TraceGroupDetailRead(TraceGroupRead):
@@ -213,7 +219,7 @@ async def list_trace_folders(
 
 @router.get("/trace-folders/{folder_id}", response_model=TraceFolderDetailRead)
 async def get_trace_folder(
-    principal: CurrentUser, session: DbSession, folder_id: UUID
+    principal: CurrentUser, session: DbSession, config: ApiConfig, folder_id: UUID
 ) -> TraceFolderDetailRead:
     """Return an authorized folder and its group summaries."""
     try:
@@ -225,6 +231,11 @@ async def get_trace_folder(
     return TraceFolderDetailRead(
         **TraceFolderRead.model_validate(folder).model_dump(),
         groups=[TraceGroupRead.model_validate(group) for group in groups],
+        refinement=(
+            await read_workflow_refinement(session, principal, folder)
+            if config.refinement_service_url
+            else None
+        ),
     )
 
 

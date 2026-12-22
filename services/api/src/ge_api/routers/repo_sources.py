@@ -34,6 +34,7 @@ from ge_api.schemas import (
     RepoSetRead,
     RepoSourceCreate,
     RepoSourceRead,
+    RepoSourceTreeRead,
 )
 from ge_api.services.custom_benchmarks import (
     CustomBenchmarkConflict,
@@ -55,17 +56,21 @@ from ge_api.services.repo_imports import (
 from ge_api.services.repo_sources import (
     RepoSourceNotFound,
     RepoSourceRefused,
+    SourceUnavailable,
     add_repo_source,
     connect_github,
+    default_branch_tree,
     delete_repo_source,
     headline_of,
     list_repo_sources,
+    load_own_repo_source,
     load_repo_source,
     read_sets,
 )
 from ge_cli_core.repo_manifest import RepoManifest, canonical_manifest_path
 from ge_core.github_app import (
     GithubAuthorizationFailed,
+    GithubFileMissing,
     GithubInstallationGone,
     GithubRepositoryUnavailable,
     authorize_url,
@@ -328,6 +333,32 @@ async def read_source_manifest(
         sets=sets,
         full_name=source.full_name,
         default_branch=source.default_branch,
+    )
+
+
+@router.get(
+    "/{source_id}/tree",
+    response_model=RepoSourceTreeRead,
+    summary="The files of the caller's repository, to pick a folder from",
+)
+async def read_source_tree(
+    principal: CurrentUser, session: DbSession, github: Github, source_id: UUID
+) -> RepoSourceTreeRead:
+    """Its owner only; 409 when the App or its owner can no longer read it, or it has
+    no commit."""
+    try:
+        source = await load_own_repo_source(session, principal, source_id)
+        commit, tree = await default_branch_tree(session, source, github)
+    except RepoSourceNotFound as exc:
+        raise _not_found(exc) from exc
+    except (SourceUnavailable, GithubFileMissing) as exc:
+        raise HTTPException(status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    except httpx.HTTPError as exc:
+        raise _github_failed(exc) from exc
+    await session.commit()
+    sizes = {entry.path: entry.size for entry in tree or () if entry.kind == "blob"}
+    return RepoSourceTreeRead(
+        commit=commit, truncated=tree is None, paths=list(sizes), sizes=sizes
     )
 
 
