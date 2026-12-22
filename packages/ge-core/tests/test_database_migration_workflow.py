@@ -940,8 +940,36 @@ def test_pair_step_distinguishes_absent_artifact_from_download_failure(
     assert run_pair(absent) == (0, "hosted_sha=")
 
     present = json.dumps({"artifacts": [{"id": 7, "expired": False}]})
+    public_only = json.dumps({"run_attempt": 1, "images": []})
+    assert run_pair(present, record=public_only) == (0, "hosted_sha=")
+
     hosted_sha = "f" * 40
-    paired = json.dumps({"pair": {"private": {"sha": hosted_sha}}})
+    paired = json.dumps(
+        {
+            "run_attempt": 1,
+            "images": [
+                {
+                    "image": "control-plane",
+                    "tag": "r/control-plane:content-1",
+                    "ref": f"r/control-plane@sha256:{'a' * 64}",
+                    "commit": "c" * 40,
+                }
+            ],
+            "pair": {
+                "release_id": "101-1",
+                "public": {
+                    "repository": "standard-envs/standard-environments",
+                    "sha": "c" * 40,
+                    "check_run_id": 1001,
+                },
+                "private": {
+                    "repository": "standard-envs/standard-environments-cloud",
+                    "sha": hosted_sha,
+                    "check_run_id": 2002,
+                },
+            },
+        }
+    )
     assert run_pair(present, record=paired) == (0, f"hosted_sha={hosted_sha}")
     rc, _ = run_pair(present, fail_download=True)
     assert rc != 0
