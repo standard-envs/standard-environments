@@ -12,8 +12,7 @@ from uuid import NAMESPACE_URL, UUID, uuid5
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import JobSubmission, Task, Trial, TrialOutcome
-from ge_api.schemas import ImportedAttemptRead
+from ge_api.db.tables import JobSubmission, Task, Trial
 from ge_api.services.cli_run_import import (
     _one_trial_job_payload,
     _set_one_trial_stats,
@@ -22,13 +21,6 @@ from ge_api.services.cli_run_import import (
 )
 from ge_api.services.evaluation_config import public_evaluation_configuration_digest
 from ge_api.services.history_score import history_score
-from ge_api.services.imported_runs import (
-    import_comparison,
-    import_label,
-    import_models,
-    scored_import,
-)
-from ge_api.services.leaderboard_scoring import binary_pass_at_k
 from ge_api.services.results import _TrialCandidate, _TrialEvidence, ingest_job_result
 from ge_api.services.runs import HARBOR_RUN_KIND
 from ge_cli_core.job_history import job_trials
@@ -453,87 +445,3 @@ async def import_history(
     for job, name in deferred:
         await process(job, name, defer_grades=False)
     return counts
-
-
-async def history_rows(
-    session: AsyncSession, principal: Principal, task_id: UUID
-) -> list[ImportedAttemptRead]:
-    """Read owner summaries without fetching payloads, logs or storage manifests."""
-    task = await session.get(Task, task_id)
-    if task is None or task.contributor_id != principal.user_id:
-        return []
-    rows = await session.execute(
-        sa.select(
-            Trial.trial_id,
-            Trial.job_id,
-            Trial.agent_name,
-            Trial.model_name,
-            Trial.started_at,
-            Trial.cost_usd,
-            Trial.evaluation_config_digest,
-            JobSubmission.status,
-            JobSubmission.imported_history,
-            JobSubmission.retry_of_trial_id,
-            TrialOutcome.authoritative,
-            TrialOutcome.outcome_class,
-            TrialOutcome.score_reward,
-            TrialOutcome.solved,
-        )
-        .select_from(Task)
-        .join(Trial, Trial.task_id == Task.task_id)
-        .join(JobSubmission, JobSubmission.job_id == Trial.job_id)
-        .outerjoin(TrialOutcome, TrialOutcome.trial_id == Trial.trial_id)
-        .where(
-            Task.org == task.org,
-            Task.name == task.name,
-            Task.contributor_id == principal.user_id,
-            JobSubmission.submitted_by == principal.user_id,
-            JobSubmission.imported_history.is_not(None),
-            JobSubmission.purged_at.is_(None),
-        )
-        .order_by(Trial.started_at.desc().nulls_last(), Trial.trial_id)
-    )
-    attempts = []
-    samples: dict[str, list[bool]] = {}
-    for row in rows:
-        meta = row.imported_history
-        comparison = (
-            import_comparison(meta, row.evaluation_config_digest)
-            if scored_import(row)
-            else None
-        )
-        if comparison:
-            samples.setdefault(comparison, []).append(row.solved)
-        label = import_label(
-            meta, regrade=row.retry_of_trial_id is not None, status=row.status
-        )
-        usage = meta["usage"]
-        attempts.append(
-            ImportedAttemptRead(
-                trial_id=row.trial_id,
-                job_id=row.job_id,
-                source_trial_id=row.retry_of_trial_id,
-                version=meta["version"],
-                executed=meta["executed"],
-                grader=meta["grader"],
-                revision=meta["revision"],
-                status=label or row.status.value,
-                agent=row.agent_name or "unknown",
-                models=import_models(meta, row.model_name),
-                started_at=row.started_at,
-                earned=meta["earned"],
-                available=meta["available"],
-                cost_usd=row.cost_usd if row.cost_usd is not None else usage.get("usd"),
-                unpriced=usage.get("unpriced"),
-                comparison=comparison,
-                pass_at_k={},
-            )
-        )
-    totals = {
-        key: binary_pass_at_k([values], include_pass_at_1=True)
-        for key, values in samples.items()
-    }
-    for item in attempts:
-        if item.comparison:
-            item.pass_at_k = totals[item.comparison]
-    return attempts
