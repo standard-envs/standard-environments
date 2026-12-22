@@ -21,9 +21,10 @@ def _in_own_terminal(server: str) -> bool:
     pid, program = str(os.getppid()), "sh"
     try:
         while os.path.basename(program).lstrip("-") in _SHELLS:
-            # Codex waits for this hook, and allows three seconds at its exit.
+            # By full path, as PATH can put a project's folder first. The wait is short
+            # because Codex waits for this hook, at its exit for three seconds at most.
             found = subprocess.run(
-                ["ps", "-ww", "-o", "ppid=,tty=,args=", "-p", pid],
+                ["/bin/ps", "-ww", "-o", "ppid=,tty=,args=", "-p", pid],
                 stdin=subprocess.DEVNULL,
                 capture_output=True,
                 text=True,

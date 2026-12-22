@@ -201,7 +201,7 @@ no step left to send, it goes in a batch with no steps.
 Usage without an input or output count is left out rather than read as zero.
 Only files under `sessions` in the hook's own Codex home are read, never through a link.
 Plain `codex` runs every terminal's hooks in one shared process with the variables of the
-terminal that started it. So before the uploader is detached, `_entry.py` asks `ps` about
+terminal that started it. So before the uploader is detached, `_entry.py` asks `/bin/ps` about
 the first caller that is not a shell, for each CLI in its `SHARED_SERVERS` table (`codex`).
 It drops every `SE_WORKFLOW_` variable if that caller has no terminal, is the shared server
 or cannot be read, and the session is then its own run in the project file's workflow. A

@@ -115,6 +115,13 @@ def test_the_check_leaves_the_payload_and_waits_half_a_second(hook: Hook) -> Non
     assert options["timeout"] == 0.5
 
 
+def test_ps_is_the_systems_own(hook: Hook) -> None:
+    """A hook runs outside the sandbox, and PATH can put a project's folder first."""
+    hook.callers = [f"12 pts/5 {SEAT}\n"]
+    _entry.launch_hook("codex")
+    assert hook.asked[0][0][0] == "/bin/ps"
+
+
 def test_real_ps_answers_the_question_asked(monkeypatch: pytest.MonkeyPatch) -> None:
     """This machine's own `ps` takes these options and prints the fields expected."""
     printed: list[str] = []
