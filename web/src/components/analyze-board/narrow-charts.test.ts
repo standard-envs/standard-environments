@@ -173,9 +173,16 @@ it("breaks a long axis title into lines the card holds, since ECharts runs it of
 });
 
 it("starts a wrapped legend's rows above the first name", () => {
-  const { texts } = drawn(narrowed(card("r-outcomes", view()), 200), 200);
-  const legend = texts.filter((t) => ["Scored", "Failed (agent)"].includes(t.text)), first = card("r-outcomes", view());
-  expect(Math.max(...legend.map((t) => t.y))).toBeLessThan(Math.min(...texts.filter((t) => names(first).includes(t.text)).map((t) => t.y)) - 10);
+  const v = view(), one = v.m.d.outcomes[0];
+  // Every fixture trial scored, a one-entry legend that cannot wrap, so the other outcome classes join it.
+  v.m.d.outcomes.push(...[{ no_answer: true }, { refusal: true }, ...["agent", "grader", "system"].map((fclass) => ({ outcome_class: "failed", fclass })),
+    { outcome_class: "unscored" }, { outcome_class: "void" }].map((kind) => ({ ...one, ...kind })));
+  const desktop = card("r-outcomes", v), entries = (desktop.opt.series as { name: string }[]).map((s) => s.name);
+  const { texts } = drawn(narrowed(desktop, 200), 200), legend = texts.filter((t) => entries.includes(t.text));
+  expect(legend).toHaveLength(8);
+  // Three rows at least: a second row still fits in the margin a one-row legend is given.
+  expect(new Set(legend.map((t) => t.y)).size).toBeGreaterThanOrEqual(3);
+  expect(Math.max(...legend.map((t) => t.y))).toBeLessThan(Math.min(...texts.filter((t) => names(desktop).includes(t.text)).map((t) => t.y)) - 10);
 });
 
 it("draws the gap matrix in cells wide enough to read, scrolling in its card, with no name cut", () => {

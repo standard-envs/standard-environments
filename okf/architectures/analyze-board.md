@@ -3142,7 +3142,8 @@ a stacked chart's `belowLegend` width rules, which would reset it. A figure wide
 spaces and a longer axis title at its spaces; a name wider than that is cut and shows whole on hover. Where two rows share a name no figure moves: end
 labels stay at their bars, and a chart with a right-hand column is drawn unchanged. The gap matrix makes each cell as
 wide as its longest line plus 12 px, wraps its names in a 100 px column, and scrolls sideways in its card when wider
-than it. Below 640 px a card's (i) box spans the card's header. Upright bars, rings and scatters are drawn as before.
+than it. Below 640 px a card's (i) box spans the card's header. Upright bars, rings and scatters with a value on both
+axes (reward against cost or time, difficulty against discrimination) are drawn as before.
 
 ## Rules that hide or relabel results
 
