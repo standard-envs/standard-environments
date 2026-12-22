@@ -168,11 +168,14 @@ def family_p(row: Mapping[str, Any]) -> float:
 
 
 def _match_holm(row: dict[str, Any], family: int) -> None:
-    """Restate a family pair's interval and detectable gap at the level its Holm p was
-    judged at, so the interval excludes zero exactly when that p is under 0.05."""
+    """Restate a pair's interval and detectable gap at the level its Holm p was judged
+    at, so the interval excludes zero exactly when that p is under 0.05."""
     if row["p_t"] is None:
         # Equal differences are judged by the sign test and have no t interval.
         row["ci_low"] = row["ci_high"] = row["mde"] = None
+        return
+    if "p_holm" not in row:
+        # Outside the family, a pair keeps its 95% interval beside its raw p.
         return
     # The final adjusted p, not the pair's rank: an earlier pair can hold it back. A p
     # that underflowed to 0 has no ratio and takes the family's largest multiplier.
@@ -578,8 +581,8 @@ def group_statistics(
     for (a, b), adjusted in zip(family, adjusted_p, strict=True):
         lookup[(a, b)]["p_holm"] = adjusted
         lookup[(b, a)]["p_holm"] = adjusted
-        _match_holm(lookup[(a, b)], len(family))
-        _match_holm(lookup[(b, a)], len(family))
+    for row in pairs:
+        _match_holm(row, len(family))
     field = _field(members, shared, means, lookup, len(family), rng)
     tasks = _task_quality(members, shared, means, by_key["reward"])
     rated = [c for c in ids if means[c]]

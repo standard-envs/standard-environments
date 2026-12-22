@@ -1201,8 +1201,8 @@ it("says how the two intervals are drawn, and keeps the old wording until a boar
   expect(whatWhy(rebuilt.m, "ability").what).toMatch(/distance from the average/);
   expect(whatWhy(rebuilt.m, "gap").what).toMatch(/exact sign test when every difference is equal.*widened for the number of comparisons/);
   expect(detail({ ...rebuilt, lineup: ["c0"] }, "", "0.5")).not.toMatch(/95%/);
-  // A pair outside the compared set has no Holm p and keeps its plain interval, so the note says which rows it means.
-  expect(detail({ ...rebuilt, lineup: ["c0"] }, "", "0.5")).toMatch(/widened for the number of comparisons on rows with a Holm p/);
+  // The caption names the marks; how they are widened is the (i)'s to say.
+  expect(detail({ ...rebuilt, lineup: ["c0"] }, "", "0.5")).not.toMatch(/widened/);
   expect(whatWhy(old.m, "ability").what).not.toMatch(/average of all/);
   expect(whatWhy(old.m, "gap").what).toMatch(/95% paired t interval/);
   expect(detail({ ...old, lineup: ["c0"] }, "", "0.5")).toMatch(/95% paired t interval/);

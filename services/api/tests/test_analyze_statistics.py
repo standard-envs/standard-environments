@@ -532,6 +532,26 @@ def test_a_pair_of_equal_differences_stores_no_t_p_and_joins_holm_by_its_sign_te
     assert next(p for p in same["pairs"])["p_t"] == 1.0
 
 
+def test_equal_differences_outside_the_compared_set_store_no_interval_either():
+    """c4 skipped a task, so its pairs have no Holm p. It trails c0 by the same 0.2 on
+    every task they share: no interval. Its other pairs keep their 95% interval."""
+    tasks = [f"t{i}" for i in range(8)]
+    scores = {**STEPPED, "c4": [v - 0.2 for v in STEPPED["c0"][:7]]}
+    means = {c: dict(zip(tasks, v, strict=False)) for c, v in scores.items()}
+    values = [
+        TrialValue(c, t, "reward", v, f"{c}-{t}")
+        for c, by_task in means.items()
+        for t, v in by_task.items()
+    ]
+    out = group_statistics(values, list(scores), list(STEPPED))
+    rows = {(p["a"], p["b"]): p for p in out["pairs"]}
+    for flat in (rows["c0", "c4"], rows["c4", "c0"]):
+        assert flat["p_t"] is None and "p_holm" not in flat
+        assert flat["ci_low"] is flat["ci_high"] is flat["mde"] is None
+    for other in ("c1", "c2", "c3"):
+        assert rows[other, "c4"] == pair(other, "c4", means)
+
+
 def test_a_group_behind_the_leader_by_a_constant_gap_is_its_own_tier():
     """c1 trails c0 by 0.5 on all ten tasks: its sign test (2 / 2**10) separates it from
     the leader, where leaving it out of the Holm family read it as no different."""

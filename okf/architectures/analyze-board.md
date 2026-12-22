@@ -1107,8 +1107,8 @@ Gap intervals and the smallest detectable gap use the paired t distribution. `pa
 at 95%, and `_match_holm` restates them for a pair in the Holm family (STA-1231, 2026-12-22): at 5%
 divided by `p_holm / p_t`, the multiplier behind the pair's final adjusted p, so the interval excludes
 zero exactly when `p_holm` is under 0.05. The pair's own rank would not do, since Holm can hold a pair back
-behind an earlier one. A family pair with no `p_t` (equal non-zero differences) stores no interval and no
-detectable gap. A pair outside the family keeps its 95% interval. The run comparison verdicts call
+behind an earlier one. A pair with no `p_t` (equal non-zero differences) stores no interval and no
+detectable gap, in the family or not. Any other pair outside the family keeps its 95% interval. The run comparison verdicts call
 `pair` themselves and keep the 95% interval (`comparison_verdicts.py`; STA-1236). On
 RandomBench's 16-group board of 2026-12-22, 21 of 120 pairs had a 95% interval excluding zero beside a
 Holm p of 0.05 or more. The document's `matched_intervals: true` marks a board built
@@ -3422,7 +3422,7 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   group count is drawn grey, never hidden, as are the difficulty dots.
 - **Pairs and ranks say what they rest on (2026-11-03).** A paired test of equal non-zero
   differences shows "all differences equal" instead of a p and, on a board with `matched_intervals`, draws no
-  interval when the pair is in the Holm family, a gap on fewer than five tasks shows its
+  interval, a gap on fewer than five tasks shows its
   n, a Rasch ability placed on fewer than five tasks shows "(n = k)" the same way, Trial outcomes counts attempts including those a retry replaced, and
   Failure signals add the attempt-level agent-failure rate beside the task average, over the attempts the stored
   measure counts (void and system failures left out, `analyze_queries.py`).
