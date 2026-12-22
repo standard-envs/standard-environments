@@ -16,3 +16,17 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Named only through custom-benchmarks.md, whose STA-1293 sentence says the member table sits in a sideways-scrolling frame and a long tag wraps. Searched the three notes for sideways, task table, member table, TaskSetTable, tags, 390, on a phone, phone width, scroll frame and overflow. Hits: frontmatter tag lines, a PR number containing 390, a PostgreSQL stack overflow, and Analyze-board card and task-table layout; none is about the benchmark pages' member table or field list. The notes were not read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1293-dataset-page-wraps"
+  at: "2026-12-22T11:55:04.458646Z"
+  kind: reread
+  status: pass
+  method: "Reread the added STA-1293 sentence against benchmarks/[id]/benchmark-detail.tsx at 73951f0e2: the provenance list carries overflow-wrap:anywhere and TaskSetTable sits in an overflow-x-auto region. The recorded browser run on that commit measured the page 390 px wide in 390. The rest of the note was not read."
+  details: "STA-1293: one sentence added on the benchmark detail page: provenance values wrap and the task table scrolls in its own frame."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-1293-dataset-page-wraps"
+  at: "2026-12-22T11:55:06.997322Z"
+  kind: reread
+  status: pass
+  method: "Reread the added STA-1293 sentence against custom-benchmark-detail.tsx (region with tabIndex 0 and overflow-x-auto around TaskSetTable, overflow-wrap:anywhere on the field list, whitespace-normal on the tag chip) and benchmark-detail.tsx (same region) at 73951f0e2; the recorded browser run on that commit scrolled both frames from the keyboard and showed a 128-character tag at 390 px in 390. The rest of the note was not read."
+  details: "STA-1293: one sentence added: the member table on both benchmark pages scrolls in its own frame and a long tag wraps."
