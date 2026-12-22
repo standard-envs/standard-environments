@@ -530,7 +530,7 @@ entry deleted under a live key falls through; the run's own release asks for the
 then deletes the entry. Each refused key version keeps its own retry deadline. A route
 counts only on the entry's own gateway: the alias omits the gateway, and
 until 2026-11-19 an unreleased route on a retired gateway held a replaced key's current entry.
-The revoke asks each job whose agent route or live judge route spends the login to cancel, and
+The revoke asks each job whose agent route, or live judge or [seat](#hosted-team-seat-keys) route, spends the login to cancel, and
 launch takes the credential's shared admission lock before any credential row lock (`claim_and_launch`)
 and locks the job row before the secret registry in
 `_capture_log_redaction_context`, so a concurrent revoke's snapshot waits for a judge route to
@@ -2093,10 +2093,41 @@ and asks for cleanup if the route ID, gateway, key alias and secret reference
 still match, the token is absent or the same, and the route is neither ended
 nor released. Cleanup revokes by alias when the token never committed.
 A newer token stays untouched. If the cleanup write also fails, the worker
-logs the job ID and a key can remain live until alias recovery or expiry.
+logs the job ID and a key can remain live until alias recovery, the end of the
+job or expiry.
 
-Hosted launch does not call this method yet. Terminal usage, job completion
-cleanup and delivery of seat secrets remain outside this path.
+Hosted launch does not call this method yet. Delivery of seat secrets remains
+outside this path.
+
+Seat keys end with their job. `job_owned_role` in
+`gateway_cleanup_predicates.py` names the roles a job owns: `judge` and any
+role under `seat/`. When the job settles, the worker marks each of these routes
+ended, then tries to revoke each key on its own. A route with no recorded token
+is released by its alias, which covers a key minted just before a commit was
+lost. A refused revoke logs a warning and leaves the route unreleased. The
+release step then retries every unreleased judge and seat route, with or without
+a recorded token. With no gateway manager it counts only routes with a minted
+key. From the sixth try it logs one ERROR naming the roles still unreleased
+(`escalate_stuck_release`). The
+[cleanup pass](temporal-orchestration.md#gateway-cleanup) ends the routes of a
+finished job whose finish step never ran. Both updates lock the rows by run and
+role, the order activation uses. While the job runs, a seat's key goes only if
+its activation fails or it expires.
+
+A team launch or agent retry holds the admission lock of each saved key its
+BYOK seats use, in ID order and before its first write, and refuses a key that
+is no longer usable. Revoking the key later asks the active job to cancel.
+The other seats' keys and the judge's stay live until the job settles.
+
+At settlement `_terminal_usage` adds up the seat keys' spend logs. The sum fills
+the cost and tokens a trial's result left empty, and names the job's serving
+providers. It is taken only when every seat that runs a model has a gateway
+route and every log was read. Otherwise the agent reading is unknown, because
+the gateway sees only part of the team's calls: a partial sum would read as the
+full cost, and zero gateway calls as a team that never called a model. The
+result's own figures still count. A mixed team that writes no result therefore
+loses the spend its BYOK seats made. The judge's spend stays in
+`judge_cost_usd`.
 
 ## Multi-agent team gateway bridge (2026-12-08, STA-571)
 

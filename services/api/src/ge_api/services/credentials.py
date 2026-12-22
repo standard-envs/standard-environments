@@ -76,6 +76,7 @@ from ge_api.services.gateway_cleanup import (
     request_gateway_cleanup,
     start_gateway_cleanup,
 )
+from ge_api.services.gateway_cleanup_predicates import job_owned_role
 from ge_api.services.last_used import stamp_last_used
 from ge_api.services.tailnets import check_tailnet
 from ge_api.services.user_cli_models import (
@@ -2219,10 +2220,10 @@ async def revoke_credential(
         JobGatewayRoute.credential_id == credential_id,
         JobGatewayRoute.released_at.is_(None),
     )
-    # A grader's live judge route spends the login too, so its job is asked to cancel.
-    judge_route_jobs = sa.select(PluginRunGatewayRoute.run_id).where(
+    # A live judge or seat route spends the login too, so its job is asked to cancel.
+    role_route_jobs = sa.select(PluginRunGatewayRoute.run_id).where(
         PluginRunGatewayRoute.credential_id == credential_id,
-        PluginRunGatewayRoute.role == JUDGE_ROLE,
+        job_owned_role(),
         PluginRunGatewayRoute.released_at.is_(None),
     )
     active_jobs = list(
@@ -2231,7 +2232,7 @@ async def revoke_credential(
             .where(
                 sa.or_(
                     JobSubmission.job_id.in_(active_route_jobs),
-                    JobSubmission.job_id.in_(judge_route_jobs),
+                    JobSubmission.job_id.in_(role_route_jobs),
                 ),
                 JobSubmission.status.in_((RunStatus.PENDING, RunStatus.RUNNING)),
             )
