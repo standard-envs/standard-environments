@@ -114,6 +114,8 @@ Git root, or the current directory outside Git. It prompts for the workflow key
 and saves that key in the user's `se` config folder with owner-only permissions;
 `--key-stdin` reads it from standard input. `--cli codex` also adds our hooks to
 that CLI's own settings file, after the user's; without it no CLI setting changes.
+The hooks go last: if only they fail, `connect` says so, exits 1 and leaves the
+project connected.
 A nonempty `SE_WORKFLOW_ID` overrides
 the project file and must be a UUID.
 The project's file contains no key or server URL. A clone naming a workflow
@@ -176,13 +178,17 @@ history ends; the copy is skipped. A rewind gives the session a new file holding
 later records. The uploader reads a session's files in the order hooks named them, as
 one log, so turns the first still held go out before the new ones. If an earlier file is
 deleted, or Codex compresses it (off by default in 0.179.0), that session sends nothing
-more. A reply is sent whole, with the usage Codex recorded for it. Only files under
-`sessions` in the hook's own Codex home are read, never through a link.
+more. A reply is sent whole, with the usage Codex recorded for it.
+Usage that belongs to no step, such as a compaction's, counts in the session's total. With
+no step left to send, it goes in a batch with no steps.
+Usage without an input or output count is left out rather than read as zero.
+Only files under `sessions` in the hook's own Codex home are read, never through a link.
 Codex runs every terminal's hooks in one background process with the variables of the
 terminal that started it. The `codex` row therefore sets `terminal_settings` false: its
 uploads ignore `SE_WORKFLOW_ID`, `SE_WORKFLOW_RUN`, `SE_WORKFLOW_LANE` and
 `SE_WORKFLOW_SEAT` and use the project file, with one run per lead session.
-`se workflow status` and `done` run in the user's own terminal and still read them.
+`status` and `done` run in the user's own terminal: of these, `status` reads
+only `SE_WORKFLOW_ID`, and `done` reads the ID, run and lane.
 
 The worker resolves the configured Claude home once and accepts paths under
 either spelling. It refuses links below that root. When an enabled hook

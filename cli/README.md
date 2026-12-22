@@ -332,29 +332,31 @@ Reusing a run name joins the existing run, so choose a new name for each run.
 
 #### Codex
 
-Run `se workflow connect <workflow-id> --cli codex` to connect the project and add
-eight hooks to `~/.codex/hooks.json` (or `$CODEX_HOME/hooks.json`). Your own hooks
-stay as they are and ours go after them. Without `--cli`, `connect` leaves your Codex
-settings alone. Codex runs a new hook only after you approve it: open Codex in the
-project and, when it asks or under `/hooks`, trust the eight that run
-`se workflow hook codex`. Approving during a session, or resuming an older one, sends
-that session from its start. Codex ties approval to a hook's place in the list, so
-approve again if you add or remove a hook above ours.
+Run `se workflow connect <workflow-id> --cli codex` to connect the project and add nine
+hooks to `~/.codex/hooks.json` (or `$CODEX_HOME/hooks.json`). Your own hooks stay as
+they are and ours go after them. Without `--cli`, `connect` leaves your Codex settings
+alone. If only the hooks cannot be written, `connect` says so and the project stays
+connected. Codex runs a new hook only after you approve it: open Codex in the project
+and, when it asks or under `/hooks`, trust the nine that run `se workflow hook codex`.
+Approving during a session, or resuming an older one, sends that session from its start.
+Codex ties approval to a hook's place in the list, so approve again if you add or remove
+a hook above ours.
 
 The hooks run at session start, at each prompt, after each tool result and model reply,
-at each stop, when a sub-agent starts or stops, and at session end. Finished replies
-reach the run page about a second later. Sub-agents show under the agent that started
-them while they work. A long command shows once it finishes. After an interrupt, the
-last reply is sent at your next prompt or when you quit. Going back to an earlier
-message ends the run until your next prompt, keeps the steps already sent and adds the
-new ones after them. The end can arrive about a minute after you quit. If a run stays
-open after `/clear`, end it on the run page.
+at each stop or interrupt, when a sub-agent starts or stops, and at session end.
+Finished replies reach the run page about a second later. Sub-agents show under the
+agent that started them while they work. A long command shows once it finishes. Going
+back to an earlier message ends the run until your next prompt, keeps the steps already
+sent and adds the new ones after them. The end can arrive about a minute after you quit.
+If a run stays open after `/clear`, end it on the run page.
 
 `SE_WORKFLOW_ID`, `SE_WORKFLOW_RUN`, `SE_WORKFLOW_LANE` and `SE_WORKFLOW_SEAT` have no
 effect on Codex sessions, because Codex runs every terminal's hooks in one background
 process that keeps the settings of the terminal that started it. The project comes from
-`.se/workflow.json`, and each session is its own run. `se workflow status` and
-`se workflow done` do read them, so unset them before you check or end a Codex run. For
-the same reason, exact masking covers only the provider keys that process has. Known
-credential shapes and your login and workflow keys are always masked. The worker reads
-only the session files Codex names, under `sessions` in that Codex folder.
+`.se/workflow.json`, and each lead session is its own run. `se workflow status` does
+read `SE_WORKFLOW_ID`, and `se workflow done` reads the ID, run and lane, so unset those
+before you check or end a Codex run. For the same reason, exact masking covers only the
+provider keys that process has. Known credential shapes and your login and workflow keys
+are masked too. Exact masking skips values too short or repetitive to replace safely.
+The worker reads only the session files Codex names, under `sessions` in that Codex
+folder.

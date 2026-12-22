@@ -92,8 +92,9 @@ def _metrics(usage: Any) -> dict[str, int] | None:
     if not isinstance(usage, dict):
         return None
     counts = [
-        usage.get(name, 0)
-        for name in ("input_tokens", "output_tokens", "cached_input_tokens")
+        usage.get("input_tokens"),
+        usage.get("output_tokens"),
+        usage.get("cached_input_tokens", 0),
     ]
     if any(type(count) is not int or count < 0 for count in counts):
         return None

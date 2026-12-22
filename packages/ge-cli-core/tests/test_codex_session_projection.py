@@ -190,6 +190,19 @@ def test_usage_without_a_step_still_counts() -> None:
     assert (piece.steps, piece.total_tokens) == ([], 44)
 
 
+@pytest.mark.parametrize("missing", ["input_tokens", "output_tokens"])
+def test_usage_without_a_main_count_is_unknown_not_zero(missing: str) -> None:
+    """A partial record gives no metrics rather than a number that is too low."""
+    usage = {"input_tokens": 30, "output_tokens": 6}
+    del usage[missing]
+    log = Log().meta().prompt("one").message("assistant", "two")
+    piece = project_codex_session(
+        log.add("token_usage_record", usage=usage).close().data
+    )
+    assert "metrics" not in piece.steps[1]
+    assert piece.total_tokens is None
+
+
 def test_older_logs_take_usage_from_the_closing_record() -> None:
     """Before usage records existed only the closing record had a reply's usage."""
     usage = {"input_tokens": 30, "cached_input_tokens": 4, "output_tokens": 6}

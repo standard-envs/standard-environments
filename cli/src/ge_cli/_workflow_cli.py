@@ -21,6 +21,7 @@ from ge_cli_core.harbor.safe_read import (
     read_confined_text,
     resolve_chosen_root,
 )
+from ge_cli_core.trace_layout import _raw_codex_parent
 
 if TYPE_CHECKING:
     from ge_cli._workflow_batches import Destination, Session
@@ -218,13 +219,15 @@ CLAUDE_CODE = WorkflowCli(
 
 
 CODEX_COMMAND = "se workflow hook codex"
-#: Seconds Codex waits for each hook; it gives SessionEnd one unless told, at most 3.
+#: Seconds Codex waits for each hook. The two with a number get one unless told, and
+#: at most three.
 _CODEX_HOOKS: dict[str, int | None] = {
     "SessionStart": None,
     "UserPromptSubmit": None,
     "PostToolUse": None,
     "PostModelRequest": None,
     "Stop": None,
+    "Interrupt": 3,
     "SubagentStart": None,
     "SubagentStop": None,
     "SessionEnd": 3,
@@ -287,7 +290,7 @@ def _codex_parent(data: bytes) -> str | None:
     if not newline:
         return None
     try:
-        parent = json.loads(line)["payload"].get("parent_thread_id")
+        parent = _raw_codex_parent(json.loads(line)["payload"])
     except (ValueError, KeyError, TypeError, AttributeError):
         return ""
     return parent if isinstance(parent, str) else ""

@@ -71,7 +71,7 @@ def _refused(route: str, status: int) -> UploadFailed:
 
 
 def _tokens(steps: list[dict[str, Any]]) -> int:
-    """Count tokens through the accepted part of a split batch."""
+    """Count the tokens of the steps a split batch leaves for later."""
     return sum(
         metrics["prompt_tokens"] + (metrics["completion_tokens"] or 0)
         for step in steps
@@ -155,10 +155,10 @@ class Session:
             batch=row["last_batch"] + 1,
             steps=[],
         )
-        batch, step, _ = self._receipt(target.post("batches", body), body)
+        batch, step, stored = self._receipt(target.post("batches", body), body)
         # The read can include an unfinished turn beyond the discarded piece.
         consumed = pending["consumed"]
-        if step > row["last_step_id"]:
+        if not stored and batch >= body["batch"]:
             row["base_tokens"] = pending.get("total_tokens", row["base_tokens"])
         row.update(last_batch=batch, last_step_id=step, offset=row["offset"] + consumed)
         return data[consumed:]
@@ -200,8 +200,15 @@ class Session:
             )
             skip = row["last_step_id"] - row["base_step"]
             steps = piece.steps[skip:]
+            # Usage with no step of its own still has to reach the server.
+            unsent = (
+                row["last_batch"]
+                and skip == len(piece.steps)
+                and (piece.total_tokens or 0) > _tokens(piece.steps)
+            )
             if (
                 not steps
+                and not unsent
                 and (
                     (row["last_batch"] and not row.get("reopen"))
                     or (target.periods.boundaries and not self.started)
@@ -242,7 +249,7 @@ class Session:
                 body.update(metadata)
                 tokens = piece.total_tokens
                 if tokens is not None and skip + count < len(piece.steps):
-                    tokens = _tokens(piece.steps[: skip + count])
+                    tokens -= _tokens(piece.steps[skip + count :])
                 if tokens is not None or row["base_tokens"]:
                     body["total_tokens"] = row["base_tokens"] + (tokens or 0)
                     request["total_tokens"] = body["total_tokens"]

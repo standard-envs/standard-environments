@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import errno
 import json
 import os
 from pathlib import Path
@@ -119,15 +118,8 @@ def _replace_settings(path: Path, content: str) -> None:
     before = path.read_text() if path.exists() else None
     if content == before:
         return
-    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    temporary = path.with_name(f".{path.name}.{os.getpid()}")
-    try:
-        _private_write(temporary, content)
-        if before is not None:
-            temporary.chmod(path.stat().st_mode & 0o777)
-        os.replace(temporary, path)
-    finally:
-        temporary.unlink(missing_ok=True)
+    mode = 0o600 if before is None else path.stat().st_mode & 0o777
+    state.replace_file(path, content, mode=mode)
 
 
 @app.command()
@@ -170,7 +162,7 @@ def connect(
     path = project / ".se" / "workflow.json"
     try:
         # Read every settings file before changing anything.
-        changes = [_INSTALLERS[name]() for name in chosen]
+        changes = {name: _INSTALLERS[name]() for name in chosen}
         for relative in (".se", ".se/workflow.json"):
             if linked_path(project, relative):
                 raise _push.PushRefused(f"{project / relative} is a symlink")
@@ -179,9 +171,6 @@ def connect(
             raise _push.PushRefused(f"{key_path} is a symlink")
         workflow_name = _verify_workflow(url, address, workflow_id, key)
         with state.tracing_switch(project, off=False):
-            # Hooks go first: without a connected project they send nothing.
-            for settings, content in changes:
-                _replace_settings(settings, content)
             path.parent.mkdir(parents=True, exist_ok=True)
             dir_fd = _open_dir_nofollow(path.parent, path=path, label=str(path.parent))
             try:
@@ -196,13 +185,21 @@ def connect(
                 json.dump({"workflow_id": workflow_id}, handle)
                 handle.write("\n")
     except (_push.PushRefused, OSError, ValueError) as exc:
-        message = str(exc)
-        if isinstance(exc, OSError) and exc.errno == errno.ELOOP:
-            message = f"{path} is a symlink"
-        typer.secho(f"error: {message}", fg=typer.colors.RED, err=True)
+        typer.secho(f"error: {exc}", fg=typer.colors.RED, err=True)
         raise typer.Exit(1) from exc
     typer.echo(f"Connected workflow {workflow_name} ({workflow_id}) at {address}")
-    for name in chosen:
+    # Hooks go last, so a connection that fails never leaves them behind.
+    for name, (settings, content) in changes.items():
+        try:
+            _replace_settings(settings, content)
+        except OSError as exc:
+            typer.secho(
+                f"error: the project is connected, but the {name} hooks were not "
+                f"added: {exc}",
+                fg=typer.colors.RED,
+                err=True,
+            )
+            raise typer.Exit(1) from exc
         typer.echo(WORKFLOW_CLIS[name].approval)
 
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sys
 import time
 from datetime import datetime
@@ -126,6 +127,7 @@ def sent(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, dict[str, Any]]]:
     """Capture requests behind a server that keeps each session's step count."""
     requests: list[tuple[str, dict[str, Any]]] = []
     counts: dict[str, int] = {}
+    batches: dict[str, int] = {}
 
     def accept(request: httpx.Request) -> httpx.Response:
         """Accept batches and ends as the platform does."""
@@ -135,14 +137,16 @@ def sent(monkeypatch: pytest.MonkeyPatch) -> list[tuple[str, dict[str, Any]]]:
         requests.append((route, body))
         if route == "end":
             return httpx.Response(200, json={"run_id": str(uuid4()), "ended_at": "now"})
-        for step in body["steps"]:
+        stored = body["batch"] > batches.get(body["session"], 0)
+        batches[body["session"]] = max(body["batch"], batches.get(body["session"], 0))
+        for step in body["steps"] if stored else ():
             assert step["step_id"] == counts.get(body["session"], 0) + 1
             counts[body["session"]] = step["step_id"]
         return httpx.Response(
             200,
             json=dict(
-                stored=True,
-                last_batch=body["batch"],
+                stored=stored,
+                last_batch=batches[body["session"]],
                 last_step_id=counts.get(body["session"], 0),
             ),
         )
@@ -245,6 +249,19 @@ def test_grandchild_with_private_work_first_keeps_its_parent(
     assert sent[0][1]["parent_session"] == CHILD
 
 
+def test_grandchild_of_an_older_codex_keeps_its_parent(
+    codex: Codex, sent: list[Any]
+) -> None:
+    """An older log names the parent only inside its `source`."""
+    grand = codex.file(GRANDCHILD)
+    source = {"subagent": {"thread_spawn": {"parent_thread_id": CHILD, "depth": 2}}}
+    meta = dict(id=GRANDCHILD, source=source)
+    codex.write(grand, ("session_meta", meta))
+    codex.turn(grand, "ask", "answer")
+    codex.hook("SubagentStart", grand, GRANDCHILD)
+    assert sent[0][1]["parent_session"] == CHILD
+
+
 def test_child_is_sent_before_the_lead_file_is_known(
     codex: Codex, sent: list[Any]
 ) -> None:
@@ -311,6 +328,91 @@ def test_rewind_sends_what_the_first_file_still_held(
     expected = ["first", "one", "second", "interrupted", "again", "two"]
     assert _shown(sent, LEAD) == [*expected, "more", "three"]
     assert sent[-1][1]["total_tokens"] == 45
+
+
+def _compact(codex: Codex, path: Path) -> None:
+    """Write a compaction: 44 tokens and nothing to show."""
+    usage = {"input_tokens": 40, "output_tokens": 4, "cached_input_tokens": 0}
+    codex.write(path, ("compacted", {}), ("token_usage_record", {"usage": usage}))
+    codex.write(path, ("event_msg", {"type": "context_compacted"}))
+
+
+@pytest.mark.parametrize("lost", [False, True])
+def test_tokens_of_a_compaction_before_the_exit_reach_the_run(
+    codex: Codex, sent: list[Any], monkeypatch: pytest.MonkeyPatch, lost: bool
+) -> None:
+    """Usage with no step after it is sent, once, before the end."""
+    path = codex.file(LEAD)
+    codex.open(path, LEAD)
+    codex.turn(path, "ask", "answer")
+    codex.hook("Stop", path)
+    _compact(codex, path)
+    if lost:
+        with monkeypatch.context() as broken:
+            down = httpx.MockTransport(lambda request: httpx.Response(503))
+            broken.setattr(_push, "client", lambda: httpx.Client(transport=down))
+            codex.hook("PostModelRequest", path)
+    codex.hook("SessionEnd", path)
+    [_, (route, body), end] = sent
+    assert (route, body["batch"], body["steps"]) == ("batches", 2, [])
+    assert body["total_tokens"] == 59
+    assert end == ("end", {"run": LEAD})
+
+
+def test_split_batch_counts_usage_that_has_no_step(
+    codex: Codex, sent: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """If the rest of a split batch never arrives, the page must not lack tokens."""
+    path = codex.file(LEAD)
+    codex.open(path, LEAD)
+    _compact(codex, path)
+    codex.turn(path, "ask", "answer")
+    client = _push.client
+
+    def split() -> httpx.Client:
+        """Refuse more than one step at a time for size."""
+        accept = client()._transport.handle_request
+        return httpx.Client(
+            transport=httpx.MockTransport(
+                lambda request: (
+                    httpx.Response(413)
+                    if len(json.loads(request.content).get("steps", [])) > 1
+                    else accept(request)
+                )
+            )
+        )
+
+    monkeypatch.setattr(_push, "client", split)
+    codex.hook("Stop", path)
+    assert [body["total_tokens"] for _, body in sent] == [44, 59]
+
+
+def test_reset_keeps_the_tokens_of_a_stored_compaction(
+    codex: Codex, sent: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The server stored a batch with no steps, but its reply was lost."""
+    path = codex.file(LEAD)
+    codex.open(path, LEAD)
+    codex.turn(path, "ask", "answer")
+    codex.hook("Stop", path)
+    _compact(codex, path)
+    client = _push.client
+
+    def lose(request: httpx.Request) -> httpx.Response:
+        """Deliver the batch and drop the reply."""
+        client()._transport.handle_request(request)
+        raise httpx.ReadError("reply lost")
+
+    with monkeypatch.context() as broken:
+        dropped = httpx.MockTransport(lose)
+        broken.setattr(_push, "client", lambda: httpx.Client(transport=dropped))
+        codex.hook("PostModelRequest", path)
+    periods = TracingPeriods((-sys.float_info.max, 1.0))
+    monkeypatch.setattr(state, "off_periods", lambda project: periods)
+    codex.turn(path, "more", "done")
+    codex.hook("Stop", path)
+    assert _shown(sent, LEAD) == ["ask", "answer", "more", "done"]
+    assert sent[-1][1]["total_tokens"] == 74
 
 
 def test_clear_starts_its_own_run_and_a_late_end_closes_only_the_old_one(
@@ -443,12 +545,16 @@ def test_connect_adds_hooks_after_the_ones_already_there(codex: Codex) -> None:
         "PostToolUse",
         "PostModelRequest",
         "Stop",
+        "Interrupt",
         "SessionEnd",
         "SubagentStart",
         "SubagentStop",
     }
     assert {hook["command"] for hook in ours.values()} == {"se workflow hook codex"}
-    assert ours["SessionEnd"]["timeout"] == 3
+    waits = {
+        event: hook["timeout"] for event, hook in ours.items() if "timeout" in hook
+    }
+    assert waits == {"Interrupt": 3, "SessionEnd": 3}
     assert path.stat().st_mode & 0o777 == 0o640
     assert not (codex.home / "config.toml").exists()
 
@@ -465,7 +571,7 @@ def test_connect_keeps_a_linked_hooks_file_linked(codex: Codex, tmp_path: Path) 
     (codex.home / "hooks.json").symlink_to(real)
     assert _connect("--cli", "codex").exit_code == 0
     assert (codex.home / "hooks.json").is_symlink()
-    assert len(json.loads(real.read_text())["hooks"]) == 8
+    assert len(json.loads(real.read_text())["hooks"]) == 9
 
 
 @pytest.mark.parametrize(
@@ -488,26 +594,61 @@ def test_connect_changes_nothing_when_the_hooks_file_is_unreadable(
     assert json.loads(project.read_text()) == {"workflow_id": OTHER}
 
 
-def test_connect_that_cannot_write_the_hooks_leaves_the_project_as_it_was(
+def test_connect_says_when_only_the_hooks_failed(
     codex: Codex, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A refusal must not leave the project sending without the hooks asked for."""
+    """The project is connected and the hooks are not, and the message says both."""
     project = Path(".se/workflow.json")
     project.write_text(json.dumps({"workflow_id": OTHER}))
-    with state.tracing_switch(Path.cwd(), off=True):
-        pass
+    replace = os.replace
 
-    def refuse(source: Path, target: Path) -> None:
+    def refuse(source: str, target: Path) -> None:
         """Fail as a folder the user cannot write to does."""
-        raise PermissionError(13, "Permission denied", str(target))
+        if Path(target).name == "hooks.json":
+            raise PermissionError(13, "Permission denied", str(target))
+        replace(source, target)
 
     with monkeypatch.context() as locked:
-        locked.setattr("ge_cli._workflow.os.replace", refuse)
+        locked.setattr(os, "replace", refuse)
         result = _connect("--cli", "codex")
     assert result.exit_code == 1
-    assert json.loads(project.read_text()) == {"workflow_id": OTHER}
-    assert state.off_periods(Path.cwd()).off
+    assert f"Connected workflow {WORKFLOW}" in result.output
+    assert "codex hooks were not added" in result.output
+    assert "trust each one" not in result.output
+    assert json.loads(project.read_text()) == {"workflow_id": WORKFLOW}
     assert not list(codex.home.iterdir())
+
+
+def test_connect_that_cannot_write_the_project_adds_no_hooks(codex: Codex) -> None:
+    """Hooks go last, so a failed connection never leaves them behind."""
+    project = Path(".se/workflow.json")
+    project.unlink()
+    project.mkdir()
+    assert _connect("--cli", "codex").exit_code == 1
+    assert not codex.home.exists()
+
+
+def test_connect_leaves_a_file_with_an_earlier_temporary_name_alone(
+    codex: Codex,
+) -> None:
+    """A name built from the process number can already be someone's file."""
+    codex.home.mkdir()
+    other = codex.home / f".hooks.json.{os.getpid()}"
+    other.write_text("theirs")
+    assert _connect("--cli", "codex").exit_code == 0
+    assert other.read_text() == "theirs"
+    assert len(list(codex.home.iterdir())) == 2
+
+
+def test_connect_names_the_hooks_file_when_its_link_loops(codex: Codex) -> None:
+    """A loop in the Codex folder is not a fault of the project's own file."""
+    codex.home.mkdir()
+    hooks = codex.home / "hooks.json"
+    hooks.symlink_to(hooks)
+    result = _connect("--cli", "codex")
+    assert result.exit_code == 1
+    assert str(hooks) in result.output.replace("\n", "")
+    assert "workflow.json" not in result.output
 
 
 def test_connect_refuses_a_cli_it_cannot_set_up(codex: Codex) -> None:

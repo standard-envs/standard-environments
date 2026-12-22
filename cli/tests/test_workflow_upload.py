@@ -638,6 +638,13 @@ def test_resume_does_not_reset_tokens_while_file_catches_up(transcript, monkeypa
     assert [b["batch"] for b in sent] == [1, 3]
     assert sent[1]["steps"] == [] and sent[1]["reopen"]
     assert "total_tokens" not in sent[1]
+    # The answer the platform already had arrives, and nothing is sent twice.
+    with transcript.open("a") as stream:
+        stream.write(_answer("done"))
+    upload(_event(transcript, "Stop"))
+    [(_, row)] = state.sessions(Path.cwd(), WORKFLOW)
+    assert [b["steps"] for b in sent] == [sent[0]["steps"], []]
+    assert row["base_tokens"] == 5
 
 
 def test_tool_result_masks_available_credentials(transcript, sent, monkeypatch):
