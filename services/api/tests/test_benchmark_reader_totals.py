@@ -28,9 +28,11 @@ from ge_api.services.benchmark_reader_totals import (
     ReaderState,
     covered,
     family_replacement,
+    first_coverage_writes,
     reader_writes,
 )
 from ge_api.services.leaderboard_totals import TOTALS_COLUMNS, WRITER_VERSION
+from ge_api.services.lock_order import LockOrderError
 
 BENCHMARK = uuid4()
 #: The owner's stored key, and the ordinary readers' rows of the same benchmark.
@@ -313,12 +315,26 @@ class _Store:
         *,
         gone: bool = False,
         fail: str | None = None,
+        reader_pages: set[UUID] = frozenset(),  # type: ignore[assignment]
     ) -> None:
         """Hold the rows each read answers; a write *fail* names, as its table or as its
         kind and table (`"insert leaderboard_totals_audiences"`), raises."""
         self.base, self.reader, self.audiences = base, reader, list(audiences)
         self.gone, self.fail = gone, fail
+        self.reader_pages = set(reader_pages)
+        self.scalar_sql: list[str] = []
         self.writes: list[tuple[str, str, Any]] = []
+
+    async def scalars(self, statement: Any) -> list[UUID]:
+        """Record the batched reader-page query and return seeded reader-page owners."""
+        self.scalar_sql.append(
+            str(
+                statement.compile(
+                    dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+                )
+            )
+        )
+        return sorted(self.reader_pages)
 
     async def get(self, entity: Any, key: Any) -> Any:
         """The benchmark row, unless it is gone."""
@@ -489,7 +505,7 @@ async def test_a_holder_never_read_and_never_written_is_uncovered_and_no_other()
     did not write is marked uncovered, and one it wrote keeps its fresh manifest."""
     other = uuid4()
     session = _Store(base=[], reader=[], audiences=[])
-    stored = AsyncMock()
+    stored = AsyncMock(return_value=True)
 
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(benchmark_reader_totals, "store_reader_totals", stored)
@@ -501,6 +517,145 @@ async def test_a_holder_never_read_and_never_written_is_uncovered_and_no_other()
     ((kind, table, statement),) = session.writes
     assert (kind, table) == ("update", "leaderboard_totals_audiences")
     assert _uncovered(statement) == ([other], -1)
+
+
+def test_first_coverage_writes_distinguishes_uncovered_unread_and_covered():
+    """Uncovered and unread whole writes are eligible; covered empty owners are not."""
+    cov = ReaderState(_manifest(), 0, {"org/h": 1}, stale_owner=False)
+    uncov = ReaderState(_manifest(base=-1), 0, {"org/h": 1}, stale_owner=False)
+    missing = ReaderState(None, 0, {}, stale_owner=False)
+    b_missing, b_uncov, b_unread, b_empty_cov, b_narrow = (uuid4() for _ in range(5))
+
+    found = first_coverage_writes(
+        {
+            b_missing: missing,
+            b_uncov: uncov,
+            # b_unread absent (e.g. states_before failed -> conservative ask on whole).
+            b_empty_cov: cov,
+            b_narrow: cov,
+        },
+        {
+            b_missing: None,
+            b_uncov: None,
+            b_unread: None,
+            b_empty_cov: None,
+            b_narrow: {H},
+        },
+    )
+
+    assert found == {b_missing, b_uncov, b_unread}
+
+
+async def test_store_readers_batches_exists_asks_first_coverage_and_skips_orphans(
+    monkeypatch,
+):
+    """Live writes ask on first coverage or stored pages; orphans and failures skip."""
+    b_first, b_stored, b_plain, b_gone, b_fail = sorted(uuid4() for _ in range(5))
+    session = _Store(base=[], reader=[], audiences=[], reader_pages={b_stored})
+    asks = Mock()
+
+    async def fake_store(_s: Any, benchmark_id: UUID, _fams: Any) -> bool:
+        """Simulate live writes, deleted orphan returning False, and a failing write."""
+        if benchmark_id == b_fail:
+            raise RuntimeError("boom")
+        return benchmark_id != b_gone
+
+    monkeypatch.setattr(benchmark_reader_totals, "store_reader_totals", fake_store)
+    monkeypatch.setattr(benchmark_reader_totals, "request_rebuilds", asks)
+
+    await benchmark_reader_totals.store_readers(
+        session,
+        {
+            b_first: None,
+            b_stored: {H},
+            b_plain: {H},
+            b_gone: None,
+            b_fail: None,
+        },
+        first_coverage={b_first, b_gone, b_fail},
+    )
+
+    # Failed write is marked uncovered; deleted orphan is neither uncovered nor asked.
+    ((kind, table, statement),) = session.writes
+    assert (kind, table) == ("update", "leaderboard_totals_audiences")
+    assert _uncovered(statement) == ([b_fail], -1)
+    # One batched UNION checks Model and Standard reader tables for remaining writes.
+    assert len(session.scalar_sql) == 1
+    sql = session.scalar_sql[0]
+    assert "analyze_reader_model_stats" in sql
+    assert "analyze_reader_group_stats" in sql
+    assert str(b_stored) in sql and str(b_plain) in sql
+    assert str(b_first) not in sql and str(b_gone) not in sql and str(b_fail) not in sql
+    asks.assert_called_once_with(
+        session,
+        [("benchmark", bid) for bid in sorted([b_first, b_stored])],
+        cause="reader_totals",
+    )
+
+
+async def test_store_reader_gap_skips_ask_when_benchmark_is_gone(monkeypatch):
+    """Deleted-benchmark orphan cleanup during backfill emits no rebuild ask."""
+    asks = Mock()
+    uncov = ReaderState(_manifest(base=-1), 0, {}, stale_owner=False)
+    monkeypatch.setattr(
+        benchmark_reader_totals,
+        "reader_states",
+        AsyncMock(return_value={BENCHMARK: uncov}),
+    )
+    monkeypatch.setattr(
+        benchmark_reader_totals, "store_reader_totals", AsyncMock(return_value=False)
+    )
+    monkeypatch.setattr(benchmark_reader_totals, "request_rebuilds", asks)
+    session = SimpleNamespace()
+
+    assert (
+        await benchmark_reader_totals._store_reader_gap(
+            session, ("benchmark", BENCHMARK, ORDINARY_AUDIENCE)
+        )
+        is True
+    )
+    asks.assert_not_called()
+
+
+async def test_store_readers_isolates_lookup_failure_and_falls_back_conservatively(
+    monkeypatch, caplog
+):
+    """A reader-page lookup error rolls back its savepoint and asks all remaining."""
+    b_first, b_other = sorted(uuid4() for _ in range(2))
+    session = _Store(base=[], reader=[], audiences=[])
+    session.scalars = AsyncMock(side_effect=RuntimeError("lookup failed"))  # type: ignore[method-assign]
+    asks = Mock()
+    monkeypatch.setattr(
+        benchmark_reader_totals, "store_reader_totals", AsyncMock(return_value=True)
+    )
+    monkeypatch.setattr(benchmark_reader_totals, "request_rebuilds", asks)
+
+    with caplog.at_level(logging.WARNING, logger=benchmark_reader_totals.logger.name):
+        await benchmark_reader_totals.store_readers(
+            session, {b_first: None, b_other: {H}}, first_coverage={b_first}
+        )
+
+    assert (
+        "leaderboard reader totals failed reader_pages "
+        "type=RuntimeError error=lookup failed"
+    ) in caplog.messages
+    asks.assert_called_once_with(
+        session,
+        [("benchmark", bid) for bid in sorted([b_first, b_other])],
+        cause="reader_totals",
+    )
+
+
+async def test_store_readers_propagates_lock_order_error_from_lookup(monkeypatch):
+    """A LockOrderError inside the reader-page lookup is never swallowed."""
+    session = _Store(base=[], reader=[], audiences=[])
+    session.scalars = AsyncMock(side_effect=LockOrderError("bad order"))  # type: ignore[method-assign]
+    monkeypatch.setattr(
+        benchmark_reader_totals, "store_reader_totals", AsyncMock(return_value=True)
+    )
+
+    with pytest.raises(LockOrderError, match="bad order"):
+        await benchmark_reader_totals.store_readers(session, {BENCHMARK: {H}})
 
 
 @pytest.mark.parametrize(
@@ -671,13 +826,16 @@ async def test_the_start_pass_stores_each_uncovered_benchmark_in_its_own_commit(
         if benchmark_id == first:
             raise RuntimeError("boom")
         log["stored"].append(benchmark_id)
+        return True
 
     async def lock(session, owners):
         """Record the owner lock."""
         log["locked"].extend(owners)
 
+    asks = Mock()
     monkeypatch.setattr(benchmark_reader_totals, "reader_states", states)
     monkeypatch.setattr(benchmark_reader_totals, "store_reader_totals", store)
+    monkeypatch.setattr(benchmark_reader_totals, "request_rebuilds", asks)
     monkeypatch.setattr(benchmark_reader_totals.leaderboard_totals, "lock_owners", lock)
 
     with (
@@ -691,6 +849,9 @@ async def test_the_start_pass_stores_each_uncovered_benchmark_in_its_own_commit(
         "commits": [2, 3],
         "stored": [third],
     }
+    asks.assert_called_once()
+    assert asks.call_args.args[1] == [("benchmark", third)]
+    assert asks.call_args.kwargs == {"cause": "reader_backfill"}
     assert (
         f"leaderboard totals reader_backfill failed kind=benchmark owner={first} "
         f"creator={ORDINARY_AUDIENCE} type=RuntimeError error=boom"

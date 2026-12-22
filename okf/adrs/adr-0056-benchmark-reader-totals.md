@@ -116,10 +116,18 @@ record holds the parts later PRs build on.
    unwritten because its state could not be read. That stamp is outside any reader savepoint,
    so a failed stamp fails the drain's step for that family: the step's savepoint rolls back its
    owner and reader writes together, and the family's queue rows are kept for the next change.
-   The next drain that rewrites the owner rebuilds them whole; otherwise the start pass does. The
-   start pass,
+   The next drain that rewrites the owner rebuilds them whole; otherwise the start pass does.
+   In `store_readers`, each live write whose whole store moves a benchmark from uncovered (or
+   unread after `states_before` fails) to covered (`first_coverage_writes`), or whose benchmark
+   holds a stored `analyze_reader_model_stats` or `analyze_reader_group_stats` row (one batched
+   `UNION` lookup inside `_isolated` under `lock_owners`, falling back to asking all remaining
+   live writes if that lookup fails so the drain's owner writes still commit), calls
+   `request_rebuilds` (`cause="reader_totals"`), while failed savepoints and deleted-benchmark
+   orphan cleanups ask nothing. The start pass,
    `backfill_reader_totals` after `backfill_task_totals`, stores each uncovered benchmark whole,
-   each under its owner lock and in its own commit. It covers every custom benchmark and every
+   each under its owner lock and in its own commit, and calls `request_rebuilds`
+   (`cause="reader_backfill"`) for each live benchmark it stores (skipping already-covered rows
+   and deleted-benchmark orphan cleanups). It covers every custom benchmark and every
    id with an audience row, logs `leaderboard reader totals backfill benchmarks=<n> stored=<n>
    ms=<n>`, and fails the pass after the rest are stored, so the pass is retried.
 9. **A change the drain never sees is routed as debt (STA-878c).**
@@ -215,9 +223,16 @@ record holds the parts later PRs build on.
     goes to `analyze_reader_model_stats`, which Zero does not publish, so its evidence parts stay
     in the row. Its page id is derived with audience `audience:ordinary`; owner page ids are
     unchanged. The row is stamped with the manifest generation, base generation and owner page
-    build it used; under the setup lock a build whose stamp disappeared or turned unfresh is
+    build it used; its write transaction takes `_share_benchmark`, `lock_owners`, then `lock_setup`
+    in that order (exiting cleanly with `RebuildPass()` when `_share_benchmark` finds the benchmark
+    gone), serializing against both reader-totals writers (`lock_owners`) and external setup builds
+    (`lock_setup`). Under those locks a build whose stamp disappeared or turned unfresh is
     dropped (`RebuildPass()`), and one whose fresh stamp moved is dropped with
-    `RebuildPass(again=True)`. A row with no page
+    `RebuildPass(again=True)`. External setup stores outside `rebuild_benchmark`
+    (`store_model_group_settings`, opting in via `ask_reader_rebuild=True`) check under `lock_setup`
+    and ask a benchmark rebuild (`cause="model_setup"`) when a benchmark `AnalyzeModelStats` row's
+    stamp moved or was deleted and a stored reader setup row (or, on a page write, an ordinary
+    manifest) exists; `rebuild_model_group_settings` and `store_reader_debt` keep no self-ask. A row with no page
     (no saved group, or a setup the readers' read refuses with `BenchmarkRevisionNotFound`) means
     readers have no stored page and are scored live; it never means an empty leaderboard.
 

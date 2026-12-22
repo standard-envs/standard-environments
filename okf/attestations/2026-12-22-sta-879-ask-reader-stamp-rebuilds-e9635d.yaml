@@ -1,0 +1,60 @@
+- note: "okf/adrs/adr-0056-benchmark-reader-totals.md"
+  by: "antigravity/sta-879-ask-reader-stamp-rebuilds"
+  at: "2026-12-22T13:40:20.656541Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0056 lines 95-145 and 210-245 and analyze-board.md lines 1460-1525 against updated analyze_stats.py (store_reader_model_pages, build_model_setup, _ask_reader_setup_rebuild), benchmark_reader_totals.py (store_reader_totals, first_coverage_writes, _reader_page_benchmarks, store_readers, _store_reader_gap), leaderboard_totals.py (store_task_totals) and leaderboard_model_groups.py (store_model_group_settings, build_model_group_settings); unrelated sections not re-read."
+- note: "okf/architectures/analyze-board.md"
+  by: "antigravity/sta-879-ask-reader-stamp-rebuilds"
+  at: "2026-12-22T13:40:20.656541Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0056 lines 95-145 and 210-245 and analyze-board.md lines 1460-1525 against updated analyze_stats.py (store_reader_model_pages, build_model_setup, _ask_reader_setup_rebuild), benchmark_reader_totals.py (store_reader_totals, first_coverage_writes, _reader_page_benchmarks, store_readers, _store_reader_gap), leaderboard_totals.py (store_task_totals) and leaderboard_model_groups.py (store_model_group_settings, build_model_group_settings); unrelated sections not re-read."
+- note: "okf/adrs/adr-0053-stored-dataset-rounds-withdrawal.md"
+  by: "antigravity/sta-879-ask-reader-stamp-rebuilds"
+  at: "2026-12-22T13:40:23.552670Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 7 notes for store_reader_model_pages, store_reader_group_pages, store_readers, store_reader_totals, backfill_reader_totals, store_model_group_settings, build_model_group_settings, build_model_setup, first_coverage_writes, analyze_reader_model_stats, analyze_reader_group_stats, lock_setup; 0 matches in 5 notes; read zero-display-sync.md lines 445-465 (build_model_setup empty-setup drop unchanged) and custom-benchmarks.md lines 2530-2550 (analyze_reader_group_stats unchanged); full notes not read."
+- note: "okf/adrs/adr-0058-custom-benchmark-rounds-freshness.md"
+  by: "antigravity/sta-879-ask-reader-stamp-rebuilds"
+  at: "2026-12-22T13:40:23.552670Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 7 notes for store_reader_model_pages, store_reader_group_pages, store_readers, store_reader_totals, backfill_reader_totals, store_model_group_settings, build_model_group_settings, build_model_setup, first_coverage_writes, analyze_reader_model_stats, analyze_reader_group_stats, lock_setup; 0 matches in 5 notes; read zero-display-sync.md lines 445-465 (build_model_setup empty-setup drop unchanged) and custom-benchmarks.md lines 2530-2550 (analyze_reader_group_stats unchanged); full notes not read."
+- note: "okf/adrs/adr-0061-public-analyze-boards.md"
+  by: "antigravity/sta-879-ask-reader-stamp-rebuilds"
+  at: "2026-12-22T13:40:23.552670Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 7 notes for store_reader_model_pages, store_reader_group_pages, store_readers, store_reader_totals, backfill_reader_totals, store_model_group_settings, build_model_group_settings, build_model_setup, first_coverage_writes, analyze_reader_model_stats, analyze_reader_group_stats, lock_setup; 0 matches in 5 notes; read zero-display-sync.md lines 445-465 (build_model_setup empty-setup drop unchanged) and custom-benchmarks.md lines 2530-2550 (analyze_reader_group_stats unchanged); full notes not read."
+- note: "okf/architectures/live-events.md"
+  by: "antigravity/sta-879-ask-reader-stamp-rebuilds"
+  at: "2026-12-22T13:40:23.552670Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 7 notes for store_reader_model_pages, store_reader_group_pages, store_readers, store_reader_totals, backfill_reader_totals, store_model_group_settings, build_model_group_settings, build_model_setup, first_coverage_writes, analyze_reader_model_stats, analyze_reader_group_stats, lock_setup; 0 matches in 5 notes; read zero-display-sync.md lines 445-465 (build_model_setup empty-setup drop unchanged) and custom-benchmarks.md lines 2530-2550 (analyze_reader_group_stats unchanged); full notes not read."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "antigravity/sta-879-ask-reader-stamp-rebuilds"
+  at: "2026-12-22T13:40:23.552670Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 7 notes for store_reader_model_pages, store_reader_group_pages, store_readers, store_reader_totals, backfill_reader_totals, store_model_group_settings, build_model_group_settings, build_model_setup, first_coverage_writes, analyze_reader_model_stats, analyze_reader_group_stats, lock_setup; 0 matches in 5 notes; read zero-display-sync.md lines 445-465 (build_model_setup empty-setup drop unchanged) and custom-benchmarks.md lines 2530-2550 (analyze_reader_group_stats unchanged); full notes not read."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "antigravity/sta-879-ask-reader-stamp-rebuilds"
+  at: "2026-12-22T13:40:23.552670Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 7 notes for store_reader_model_pages, store_reader_group_pages, store_readers, store_reader_totals, backfill_reader_totals, store_model_group_settings, build_model_group_settings, build_model_setup, first_coverage_writes, analyze_reader_model_stats, analyze_reader_group_stats, lock_setup; 0 matches in 5 notes; read zero-display-sync.md lines 445-465 (build_model_setup empty-setup drop unchanged) and custom-benchmarks.md lines 2530-2550 (analyze_reader_group_stats unchanged); full notes not read."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "antigravity/sta-879-ask-reader-stamp-rebuilds"
+  at: "2026-12-22T13:40:23.552670Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 7 notes for store_reader_model_pages, store_reader_group_pages, store_readers, store_reader_totals, backfill_reader_totals, store_model_group_settings, build_model_group_settings, build_model_setup, first_coverage_writes, analyze_reader_model_stats, analyze_reader_group_stats, lock_setup; 0 matches in 5 notes; read zero-display-sync.md lines 445-465 (build_model_setup empty-setup drop unchanged) and custom-benchmarks.md lines 2530-2550 (analyze_reader_group_stats unchanged); full notes not read."
+- note: "okf/architectures/campaigns.md"
+  by: "antigravity/sta-879-ask-reader-stamp-rebuilds"
+  at: "2026-12-22T13:42:06.402433Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched okf/architectures/campaigns.md for store_reader_model_pages, store_reader_group_pages, store_readers, store_reader_totals, backfill_reader_totals, store_model_group_settings, build_model_group_settings, build_model_setup, first_coverage_writes, analyze_reader_model_stats, analyze_reader_group_stats, lock_setup; 0 matches; full note not read."

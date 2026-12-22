@@ -191,11 +191,13 @@ async def test_a_membership_move_dirties_both_ends(
     assert failing.statements(sa.Delete) == []
     assert ("rollback", None, None) in failing.log
 
-    stored = AsyncMock()
+    rebuilds.reset_mock()
+    stored = AsyncMock(return_value=True)
     monkeypatch.setattr(reader_changes, "store_reader_totals", stored)
     done = Recording({"reader_change_debts": [(1, None, None)]})
     assert await store_reader_debt(_factory(done), B) == RebuildPass()
     stored.assert_awaited_once_with(done, B, None)
+    rebuilds.assert_not_called()
     [(delete, _)] = done.statements(sa.Delete)
     assert _target(delete) == "reader_change_debts"
     assert sorted(map(str, _binds(delete).values())) == sorted([str(B), "[1]"])

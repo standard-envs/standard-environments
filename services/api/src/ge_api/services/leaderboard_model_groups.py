@@ -964,11 +964,16 @@ async def store_model_group_settings(
     session: AsyncSession, settings_row: LeaderboardModelSettings
 ) -> bool:
     """Build and store a setup's page and board on one session, outside a rebuild."""
-    return await (await build_model_group_settings(session, settings_row))(session)
+    return await (
+        await build_model_group_settings(session, settings_row, ask_reader_rebuild=True)
+    )(session)
 
 
 async def build_model_group_settings(
-    session: AsyncSession, settings_row: LeaderboardModelSettings
+    session: AsyncSession,
+    settings_row: LeaderboardModelSettings,
+    *,
+    ask_reader_rebuild: bool = False,
 ) -> Callable[[AsyncSession], Awaitable[bool]]:
     """Build a setup's page and board as its viewer sees them; the result stores them,
     and a setup with no viewer or revision keeps no row."""
@@ -1056,4 +1061,5 @@ async def build_model_group_settings(
         compared,
         windows=windows,
         snapshot=snapshot,
+        ask_reader_rebuild=ask_reader_rebuild,
     )

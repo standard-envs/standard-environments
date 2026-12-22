@@ -486,15 +486,19 @@ async def test_the_readers_are_judged_before_their_owners_move_and_written_after
         """Record an owner write."""
         order.append(owner)
 
-    async def written(session: Any, wanted: dict, unread: Any = ()) -> None:
+    async def written(
+        session: Any, wanted: dict, unread: Any = (), *, first_coverage: Any = ()
+    ) -> None:
         """Record the readers written after the owner writes."""
         order.append("written")
 
     judge = AsyncMock(side_effect=judged)
     plan = Mock(return_value=writes)
+    first_cov = Mock(return_value={BENCHMARK})
     write = AsyncMock(side_effect=written)
     monkeypatch.setattr(benchmark_reader_totals, "states_before", judge)
     monkeypatch.setattr(benchmark_reader_totals, "reader_writes", plan)
+    monkeypatch.setattr(benchmark_reader_totals, "first_coverage_writes", first_cov)
     monkeypatch.setattr(benchmark_reader_totals, "store_readers", write)
     monkeypatch.setattr(
         leaderboard_totals, "store_owner_totals", AsyncMock(side_effect=stored)
@@ -512,8 +516,14 @@ async def test_the_readers_are_judged_before_their_owners_move_and_written_after
     plan.assert_called_once_with(
         before, holders, {BENCHMARK: False, SIBLING_OWNER[1]: True}
     )
+    first_cov.assert_called_once_with(before, writes)
     # The fake states named only BENCHMARK, so the other two count as never read.
-    write.assert_awaited_once_with(session, writes, unread={SIBLING_OWNER[1], rowless})
+    write.assert_awaited_once_with(
+        session,
+        writes,
+        unread={SIBLING_OWNER[1], rowless},
+        first_coverage={BENCHMARK},
+    )
 
 
 async def test_a_creators_own_run_rewrites_their_pool_with_no_board_marked(monkeypatch):

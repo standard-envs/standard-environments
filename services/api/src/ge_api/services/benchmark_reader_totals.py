@@ -16,6 +16,8 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.base import text_array, uuid_array
 from ge_api.db.tables import (
+    AnalyzeReaderGroupStats,
+    AnalyzeReaderModelStats,
     CustomBenchmark,
     CustomBenchmarkTask,
     LeaderboardTaskTotals,
@@ -25,6 +27,7 @@ from ge_api.db.tables import (
     Task,
 )
 from ge_api.services import leaderboard_totals
+from ge_api.services.analyze_rebuild import request_rebuilds
 from ge_api.services.analyze_stats import Family, returned_pairs
 from ge_api.services.leaderboard_groups import reader_group_scope
 from ge_api.services.leaderboard_totals import (
@@ -265,9 +268,9 @@ async def _reader_write(session: AsyncSession, statement: Any, *args: Any) -> No
 
 async def store_reader_totals(
     session: AsyncSession, benchmark_id: UUID, families: Collection[Family] | None
-) -> None:
+) -> bool:
     """Rewrite the ordinary readers' rows of *families* (every family when None) where
-    they differ from the owner's, and stamp their manifest on the owner's generation."""
+    they differ from the owner's, returning False when the benchmark is gone."""
     totals, audiences = LeaderboardTaskTotals, LeaderboardTotalsAudience
     mine = [
         totals.owner_kind == "benchmark",
@@ -279,7 +282,7 @@ async def store_reader_totals(
         await _reader_write(
             session, sa.delete(audiences).where(audiences.benchmark_id == benchmark_id)
         )
-        return
+        return False
     stamps = {
         row["audience"]: row
         for row in (
@@ -331,6 +334,7 @@ async def store_reader_totals(
             },
         ),
     )
+    return True
 
 
 async def _isolated(
@@ -385,12 +389,44 @@ def reader_writes(
     return writes
 
 
+def first_coverage_writes(
+    before: Mapping[UUID, ReaderState],
+    writes: Mapping[UUID, Collection[Family] | None],
+) -> set[UUID]:
+    """Whole writes known uncovered before, or unread after `states_before` failed;
+    known-covered empty owners are excluded so they never emit redundant asks."""
+    return {
+        benchmark_id
+        for benchmark_id, families in writes.items()
+        if families is None
+        and (benchmark_id not in before or not covered(before[benchmark_id]))
+    }
+
+
+async def _reader_page_benchmarks(
+    session: AsyncSession, benchmark_ids: Collection[UUID]
+) -> set[UUID]:
+    """Those of *benchmark_ids* holding a stored Model or Standard reader row."""
+    ids = sorted(set(benchmark_ids))
+    if not ids:
+        return set()
+    named = sa.any_(uuid_array(ids))
+    stored = sa.union(
+        sa.select(AnalyzeReaderModelStats.benchmark_id).where(
+            AnalyzeReaderModelStats.benchmark_id == named
+        ),
+        sa.select(AnalyzeReaderGroupStats.benchmark_id).where(
+            AnalyzeReaderGroupStats.benchmark_id == named
+        ),
+    )
+    return set(await session.scalars(stored))
+
+
 async def _written(
     session: AsyncSession, benchmark_id: UUID, families: Collection[Family] | None
 ) -> bool:
-    """`store_reader_totals`, then True, so `_isolated`'s None tells a failure."""
-    await store_reader_totals(session, benchmark_id, families)
-    return True
+    """`store_reader_totals` result; None from `_isolated` signals a failure."""
+    return await store_reader_totals(session, benchmark_id, families)
 
 
 def _uncovered(benchmark_ids: Collection[UUID]) -> sa.Update:
@@ -411,29 +447,54 @@ async def store_readers(
     session: AsyncSession,
     writes: Mapping[UUID, Collection[Family] | None],
     unread: Collection[UUID] = (),
+    *,
+    first_coverage: Collection[UUID] = (),
 ) -> None:
-    """Run each benchmark's reader write in its own savepoint; one that fails, and each
-    *unread* holder left unwritten, is marked uncovered outside any savepoint."""
+    """Write each benchmark's readers in its own savepoint, mark failed/unread ones
+    uncovered, and ask rebuilds for live stored or first-covered stamp moves."""
     stale = set(unread) - set(writes)
+    written: set[UUID] = set()
     for benchmark_id, families in sorted(writes.items()):
-        if not await _isolated(
+        outcome = await _isolated(
             session,
             f"benchmark={benchmark_id}",
             partial(_written, session, benchmark_id, families),
-        ):
+        )
+        if outcome is None:
             stale.add(benchmark_id)
+        elif outcome:
+            written.add(benchmark_id)
     if stale:
         # A failed mark propagates, so no commit keeps a manifest that still covers.
         await session.execute(_uncovered(stale))
+    if written:
+        ask = written & set(first_coverage)
+        if remaining := written - ask:
+            # Isolated so a lookup failure never aborts the drain; fallback asks all.
+            found = await _isolated(
+                session,
+                "reader_pages",
+                partial(_reader_page_benchmarks, session, remaining),
+            )
+            ask |= remaining if found is None else found
+        if ask:
+            request_rebuilds(
+                session,
+                [("benchmark", benchmark_id) for benchmark_id in sorted(ask)],
+                cause="reader_totals",
+            )
 
 
 async def _store_reader_gap(session: AsyncSession, owner: Owner) -> bool:
     """Under the caller's owner lock, store the readers' answer whole unless it is
-    covered; returns whether it was written."""
+    covered; asks a benchmark rebuild on each live backfill."""
     benchmark_id = owner[1]
     if covered((await reader_states(session, [benchmark_id]))[benchmark_id]):
         return False
-    await store_reader_totals(session, benchmark_id, None)
+    if await store_reader_totals(session, benchmark_id, None):
+        request_rebuilds(
+            session, [("benchmark", benchmark_id)], cause="reader_backfill"
+        )
     return True
 
 

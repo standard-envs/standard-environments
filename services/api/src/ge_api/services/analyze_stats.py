@@ -2132,6 +2132,33 @@ async def _refresh_dataset_group(
     return Computed(lock, store)
 
 
+async def _ask_reader_setup_rebuild(
+    session: AsyncSession,
+    benchmark_id: UUID,
+    settings_id: UUID,
+    *,
+    deleted: bool,
+) -> None:
+    """Under `lock_setup`, ask a rebuild when an external setup change moves a
+    stored reader row's stamp or adds an owner page beside an ordinary manifest."""
+    from ge_api.services.benchmark_reader_totals import ORDINARY_AUDIENCE
+
+    has_reader = sa.exists().where(AnalyzeReaderModelStats.settings_id == settings_id)
+    predicate = (
+        has_reader
+        if deleted
+        else sa.or_(
+            has_reader,
+            sa.exists().where(
+                LeaderboardTotalsAudience.benchmark_id == benchmark_id,
+                LeaderboardTotalsAudience.audience == ORDINARY_AUDIENCE,
+            ),
+        )
+    )
+    if await session.scalar(sa.select(predicate)):
+        request_rebuilds(session, [("benchmark", benchmark_id)], cause="model_setup")
+
+
 async def build_model_setup(
     session: AsyncSession,
     settings: LeaderboardModelSettings,
@@ -2141,6 +2168,7 @@ async def build_model_setup(
     *,
     windows: Mapping[UUID, tuple[int, int]],
     snapshot: SetupBuildSnapshot,
+    ask_reader_rebuild: bool = False,
 ) -> Callable[[AsyncSession], Awaitable[bool]]:
     """Compute a setup's board lock-free; the result locks and stores it if its
     pre-compute snapshot still matches, and no page drops the row and its parts."""
@@ -2213,9 +2241,15 @@ async def build_model_setup(
             options=undeferred_page(table),
             populate_existing=True,
         )
+        previous = kept.computed_at if kept is not None else None
+        had_page = kept is not None and kept.page is not None
         if page is None:
             if kept is not None:
                 await writer.delete(kept)
+                if ask_reader_rebuild and kind == "benchmark":
+                    await _ask_reader_setup_rebuild(
+                        writer, owner_id, settings.id, deleted=True
+                    )
             return True
         row = kept or table(settings_id=settings.id)
         setattr(row, column, owner_id)
@@ -2225,6 +2259,14 @@ async def build_model_setup(
         await _store_board(
             writer, row, trials, runs if source.runs else [], document, inputs
         )
+        if (
+            ask_reader_rebuild
+            and kind == "benchmark"
+            and (not had_page or row.computed_at != previous)
+        ):
+            await _ask_reader_setup_rebuild(
+                writer, owner_id, settings.id, deleted=False
+            )
         return True
 
     return store
@@ -3429,6 +3471,9 @@ async def store_reader_model_pages(
             covered, runs = _carried((), built.page.items if built.page else [])
             tasks = sorted({*await _trial_tasks(read, covered), *built.compared})
         async with sessions() as session, session.begin():
+            if not await _share_benchmark(session, benchmark_id):
+                return RebuildPass()
+            await lock_owners(session, [benchmark_id])
             await lock_setup(session, settings_id)
             current = (await session.execute(stamp_of)).first()
             if current is None:

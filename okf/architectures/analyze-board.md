@@ -1468,10 +1468,23 @@ to a covered reader (STA-880, below). The Standard read path is unchanged.
   stay in the row's `evidence_parts`, not in `analyze_board_parts`.
 - **Stamp.** The row keeps the manifest generation, base generation and the owner page's
   `computed_at` it was built on (`reader_page_stamp`, no row unless `reader_fresh` holds). A pass
-  whose stamp matches skips. Under the setup lock the stamp is read again: if `reader_page_stamp`
+  whose stamp matches skips. The write transaction takes `_share_benchmark`, `lock_owners`, then
+  `lock_setup` (exiting with `RebuildPass()` if `_share_benchmark` returns false), matching the
+  benchmark-then-owner lock order of `store_reader_group_pages` while keeping `lock_setup` against
+  concurrent setup stores. Under those locks the stamp is read again: if `reader_page_stamp`
   returns no row (benchmark gone or `reader_fresh` false) the build is dropped with
   `RebuildPass()`, and if a newer fresh stamp committed the build is dropped with
-  `RebuildPass(again=True)` so the workflow retries even when that writer asked no pass. When the
+  `RebuildPass(again=True)` so the workflow retries even when that writer asked no pass. Live
+  writes that move a fresh stamp outside `rebuild_benchmark` also ask a benchmark rebuild under
+  their existing locks: `store_readers` on uncovered-or-unread-to-covered whole writes
+  (`first_coverage_writes`) or benchmarks with a stored `analyze_reader_model_stats` /
+  `analyze_reader_group_stats` row (one savepoint-isolated batched `UNION` lookup under
+  `lock_owners`, falling back to asking remaining live writes if the lookup fails so the drain's
+  owner writes still commit), `_store_reader_gap` on live `backfill_reader_totals`
+  writes (skipping orphan cleanups), and `store_model_group_settings` (`ask_reader_rebuild=True` in
+  `build_model_setup` under `lock_setup` when `AnalyzeModelStats.computed_at` moved or the row was
+  deleted beside a reader row or ordinary manifest); `rebuild_model_group_settings` and
+  `store_reader_debt` emit no self-ask. When the
   readers get no page (no saved group, or a setup their live read refuses with
   `BenchmarkRevisionNotFound`), the row keeps its stamp with no page, empty coverage and both score
   flags false: readers are then scored live, never shown an empty board.
