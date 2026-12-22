@@ -32,9 +32,13 @@ function pageEntries(paths: string[], sizes: Record<string, number>): ManifestEn
   return [...entries.values()];
 }
 
-/** The folders that directly hold *paths*, each once. */
+/** Every folder above *paths*, each once. */
 function foldersOf(paths: readonly string[]): string[] {
-  return [...new Set(paths.flatMap(/** The file's own folder; a top-level file has none. */ (path) => path.includes("/") ? [path.slice(0, path.lastIndexOf("/"))] : []))];
+  const folders = new Set<string>();
+  for (const path of paths) {
+    for (let cut = path.indexOf("/"); cut !== -1; cut = path.indexOf("/", cut + 1)) folders.add(path.slice(0, cut));
+  }
+  return [...folders];
 }
 
 /** Search all paths while constructing and displaying only the current page; files open with

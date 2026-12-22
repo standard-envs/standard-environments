@@ -27,12 +27,14 @@ const TREE = {
   sizes: { "README.md": 10, "evals/web/task.toml": 20, "evals/cli/task.toml": 30 },
 };
 
-/** Mount the workflow list over an API whose one workflow answers *refinement*, returning its writes. */
-function renderWorkflow({ refinement, owner = USER, sources = [source(EVALS, "acme/evals"), source(TOOLS, "acme/tools")], tree = [200, TREE] }: {
+/** Mount the workflow list over an API whose one workflow answers *refinement*, returning its writes.
+ *  *answer* stands in for the API's answer to a write. */
+function renderWorkflow({ refinement, owner = USER, sources = [source(EVALS, "acme/evals"), source(TOOLS, "acme/tools")], tree = [200, TREE], answer }: {
   refinement?: unknown;
   owner?: string;
   sources?: unknown[];
   tree?: [number, unknown];
+  answer?: () => Promise<Response>;
 }) {
   const folder = { folder_id: WORKFLOW, owner_id: owner, name: "Nightly", created_at: "2026-12-04T10:00:00Z" };
   const writes: [string, string, unknown][] = [];
@@ -49,6 +51,7 @@ function renderWorkflow({ refinement, owner = USER, sources = [source(EVALS, "ac
     if (init.method && init.method !== "GET") {
       const link = init.body ? JSON.parse(String(init.body)) : null;
       writes.push([init.method, path, link]);
+      if (answer) return answer();
       const repository = link && { ...LINK, ...link, full_name: link.source_id === TOOLS ? "acme/tools" : "acme/evals" };
       reads[`/trace-folders/${WORKFLOW}`] = [200, { ...folder, groups: [], refinement: { repository } }];
       return repository ? Response.json(repository) : new Response(null, { status: 204 });
@@ -113,6 +116,41 @@ it("offers the folder, not the file, when folders are nested too deeply for a tr
   await user.click(await workflow.findByRole("button", { name: "Change" }));
   await user.click(await workflow.findByTitle(folder));
   await waitFor(() => expect(writes).toEqual([["PUT", `/workflows/${WORKFLOW}/repository`, { source_id: EVALS, folder }]]));
+});
+
+it("offers the folders above a deeply nested one too", async () => {
+  const user = userEvent.setup();
+  const paths = Array.from({ length: 500 }, (_, n) => `evals/set${n}/a/b/c/task.toml`);
+  const { writes, row } = renderWorkflow({ refinement: { repository: LINK }, tree: [200, { ...TREE, paths, sizes: {} }] });
+  const workflow = within(await row());
+  await user.click(await workflow.findByRole("button", { name: "Change" }));
+  await workflow.findByText(/Showing full paths/);
+  await user.click(workflow.getByTitle("evals"));
+  await waitFor(() => expect(writes).toEqual([["PUT", `/workflows/${WORKFLOW}/repository`, { source_id: EVALS, folder: "evals" }]]));
+});
+
+it("keeps the folder list as it is while a link is being saved, and sends it once", async () => {
+  const user = userEvent.setup();
+  const { writes, row } = renderWorkflow({ refinement: { repository: LINK }, answer: () => new Promise(() => {}) });
+  const workflow = within(await row());
+  await user.click(await workflow.findByRole("button", { name: "Change" }));
+  await user.click(await workflow.findByRole("button", { name: "Use folder evals" }));
+  await waitFor(() => expect(workflow.getByRole("button", { name: "Unlink" })).toBeDisabled());
+  await user.click(workflow.getByRole("button", { name: "Use folder evals" }));
+  expect(writes).toHaveLength(1);
+});
+
+it("drops a failed save's message when the picker is closed", async () => {
+  const user = userEvent.setup();
+  const { row } = renderWorkflow({
+    refinement: { repository: LINK }, answer: async () => Response.json({ detail: "repository not found" }, { status: 404 }),
+  });
+  const workflow = within(await row());
+  await user.click(await workflow.findByRole("button", { name: "Change" }));
+  await user.click(await workflow.findByRole("button", { name: "Use the whole repository" }));
+  expect(await workflow.findByRole("alert")).toHaveTextContent("repository not found");
+  await user.click(workflow.getByRole("button", { name: "Cancel" }));
+  expect(workflow.queryByRole("alert")).toBeNull();
 });
 
 it("shows why GitHub cannot be read", async () => {

@@ -33,6 +33,11 @@ export function WorkflowRepository({ workflowId, userId, repository, owned }: {
       return client.invalidateQueries({ queryKey: traceKeys.folder(userId, workflowId) });
     },
   });
+  /** Open or close the picker, dropping what a failed save said. */
+  const togglePicker = () => {
+    setPicking(!picking);
+    if (change.isError) change.reset();
+  };
   return (
     <div className="mb-2 space-y-2">
       <div className="flex flex-wrap items-center gap-2 text-[12px]">
@@ -45,7 +50,7 @@ export function WorkflowRepository({ workflowId, userId, repository, owned }: {
           <span className="font-mono text-[11px] text-faint">None linked.</span>
         )}
         {owned ? (
-          <button type="button" className="button-secondary" aria-expanded={picking} onClick={() => setPicking(!picking)}>
+          <button type="button" className="button-secondary" aria-expanded={picking} onClick={togglePicker}>
             {picking ? "Cancel" : repository ? "Change" : "Link a repository"}
           </button>
         ) : null}
@@ -129,7 +134,7 @@ function RepositoryPicker({ userId, linkedSourceId, saving, onPick }: {
           GitHub lists only part of a repository this large, so no folder can be picked. You can use the whole repository.
         </p>
       ) : tree.data ? (
-        <SourcePaths key={sourceId} tree={tree.data} onSelectFolder={saving ? undefined : (folder) => onPick({ sourceId, folder })} />
+        <SourcePaths key={sourceId} tree={tree.data} onSelectFolder={(folder) => saving || onPick({ sourceId, folder })} />
       ) : null}
     </div>
   );
