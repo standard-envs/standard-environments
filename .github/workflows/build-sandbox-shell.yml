@@ -53,7 +53,7 @@ jobs:
             --tag "$tag" \
             --push \
             .
-          digest="$(DOCKER_CONFIG="$auth_config" docker buildx imagetools inspect --format '{{json .Manifest}}' "$tag" | jq -er '.digest')"
+          digest="$(DOCKER_CONFIG="$auth_config" docker buildx imagetools inspect --format '{{.Manifest.Digest}}' "$tag")"
           [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || {
             echo "unexpected manifest digest: $digest" >&2
             exit 1

@@ -149,6 +149,7 @@ def test_build_sandbox_shell_workflow_is_manual_readonly_and_verifies_pull() -> 
     assert 'auth_config="$RUNNER_TEMP/' in build_run
     assert "trap 'rm -rf -- \"$auth_config\"' EXIT" in build_run
     assert "org.opencontainers.image.source=" in build_run
+    assert "--format '{{.Manifest.Digest}}'" in build_run
 
     script = "\n".join(step.get("run", "") for step in steps)
     assert REGISTRY_IMAGE in script
