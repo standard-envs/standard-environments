@@ -38333,6 +38333,26 @@
         "title": "WorkbenchTargets",
         "type": "object"
       },
+      "WorkflowConnectionRead": {
+        "description": "The workflow a key belongs to, proved before `se workflow connect` saves.",
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "workflow_id": {
+            "format": "uuid",
+            "title": "Workflow Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "workflow_id",
+          "name"
+        ],
+        "title": "WorkflowConnectionRead",
+        "type": "object"
+      },
       "WorkflowRunDetailRead": {
         "description": "One workflow run with its sessions ordered oldest start first.",
         "properties": {
@@ -67959,6 +67979,53 @@
         "summary": "Where to send the upload's missing files",
         "tags": [
           "bundles"
+        ]
+      }
+    },
+    "/workflows/{workflow_id}": {
+      "get": {
+        "description": "Prove the request's SE key belongs to this workflow and return its name.",
+        "operationId": "checkWorkflowConnection",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workflow_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Workflow Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkflowConnectionRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "The key belongs to no workflow, or to another one"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Verify a workflow API key and return its workflow's id and name",
+        "tags": [
+          "workflows"
         ]
       }
     },

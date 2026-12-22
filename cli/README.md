@@ -262,12 +262,22 @@ unsafe.
 
 ### Workflow tracing
 
-Run `se auth` first, then `se workflow connect <workflow-id>` from the project and
-enter its workflow key at the prompt, or use `--key-stdin` to read it from
-standard input. The project stores the workflow ID in
-`.se/workflow.json`. The key stays in your user configuration. Workflow tracing
-is not supported on Windows yet. `se workflow status` shows the connection,
-last sent batch and last uploader error. A project without a saved workflow
+Sign in with `se auth --url https://<site>/api/ge`. In your project, run
+`se workflow connect <workflow-id>` and enter the workflow key at the prompt,
+or add `--key-stdin` to read it from standard input. Before saving, the CLI
+checks the key and workflow ID at the saved API address. On success it prints
+the workflow name, ID and address. The project file `.se/workflow.json`
+stores the ID. The key stays in your user configuration.
+
+If you are signed out, the address is unreachable, the server is incompatible
+or too old, or the key check fails, the command exits 1 and leaves the
+previous connection unchanged. For a rejected key (401), check whether it
+expired or was revoked. For a missing workflow or mismatched key (403),
+copy both the ID and key again from the workflow page.
+
+Workflow tracing is not supported on Windows yet. `se workflow status`
+shows the connection, API address (or `not signed in`), last sent batch
+and last uploader error. A project without a saved workflow
 key is off. Set `SE_WORKFLOW_ID` to a nonempty UUID to override the project
 file or supply the ID without one. If a project's file names a workflow you
 have a saved key for, the project sends sessions there unless you run
@@ -299,8 +309,8 @@ and provider keys set in your environment. Exact masking skips values
 too short or repetitive to replace safely.
 
 If the API is unavailable, the next hook retries the outstanding batch.
-Check `se workflow status` for the last error. A missing login appears
-there after a hook detects it. Run `se auth` to sign in. A batch refused for size
+Check `se workflow status` for the last error. A hook that finds no saved
+login also records an error there. Run `se auth` to sign in. A batch refused for size
 splits between steps. If one step is too large, status gives its ID and size.
 A malformed batch or oversized step pauses that session.
 Other sessions can still upload and the run can end.

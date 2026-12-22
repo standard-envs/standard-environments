@@ -166,6 +166,18 @@ def key_path(workflow_id: str) -> Path:
     return home() / "keys" / workflow_id
 
 
+def workflow_url(base_url: str, workflow_id: str) -> str:
+    """Validate *base_url* and return the workflow endpoint URL."""
+    address = base_url.rstrip("/")
+    _push.check_url(address)
+    return f"{address}/workflows/{workflow_id}"
+
+
+def workflow_headers(key: str) -> dict[str, str]:
+    """Return the bearer authorization header for a workflow API key."""
+    return {"Authorization": f"Bearer {key}"}
+
+
 def sessions(project: Path, workflow_id: str) -> list[tuple[Path, dict[str, Any]]]:
     """Read this project's persisted sessions for the connected workflow."""
     result = []

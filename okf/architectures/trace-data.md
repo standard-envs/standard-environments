@@ -83,7 +83,18 @@ derives each child's depth from its parent when writing lanes.
 
 ## CLI workflow connection
 
-`se workflow connect <workflow-id>` stores the UUID in `.se/workflow.json` at the
+`se workflow connect <workflow-id>` (STA-1243) reads the address saved by
+`se auth` before prompting for the key. After the local link checks it calls
+`GET /workflows/{workflow_id}` with the workflow key. It shares the URL and
+bearer header helpers in `_workflow_state` with `done` and the uploader.
+A 200 must include the matching ID and a nonblank name. An invalid reply,
+a redirect, 404 or 405 indicates an incompatible or outdated API. The CLI
+distinguishes a missing login, an unreachable address, a rejected key (401)
+and a missing workflow or mismatched key (403). Other HTTP errors include
+the status code. These failures exit 1 without changing the project, key
+or tracing history. Success prints the workflow name, ID and address.
+
+The command stores the UUID in `.se/workflow.json` at the
 Git root, or the current directory outside Git. It prompts for the workflow key
 and saves that key in the user's `se` config folder with owner-only permissions;
 `--key-stdin` reads it from standard input. A nonempty `SE_WORKFLOW_ID` overrides
@@ -112,7 +123,8 @@ next hook for that lead after reconnect sends the end for an uploaded session
 unless a resume supersedes it.
 Without another hook, the owner can end the run on the page.
 
-`status` shows sending off during an open interval or if the user's workflow
+`status` shows the saved API address or `not signed in` without a network request.
+It shows sending off during an open interval or if the user's workflow
 key is absent. It reads the connected workflow and its saved session
 batch and error state. `done` ends the run named
 by `SE_WORKFLOW_RUN`, or the most recently sent session's run for that project.
@@ -140,7 +152,7 @@ own `SubagentStop` or at the lead's `SessionEnd`.
 The worker resolves the configured Claude home once and accepts paths under
 either spelling. It refuses links below that root. When an enabled hook
 finds no saved login it records an error asking the user to run `se auth`.
-`status` displays that saved error without checking the login itself.
+`status` displays that saved error separately from the current login address.
 
 The uploader masks known credential shapes and uses the same login key,
 provider environment values and nested tokens as `se traces push`, plus
@@ -450,17 +462,20 @@ session saved as an ordinary trace; nothing writes it yet.
 
 | Route | Does |
 | -- | -- |
+| `GET /workflows/{workflow_id}` | checks the workflow key and returns `{workflow_id, name}` |
 | `POST /workflows/{workflow_id}/batches` | stores one numbered batch of steps |
 | `POST /workflows/{workflow_id}/end` | ends a run and its open sessions, or one session |
 | `GET /workflows/{workflow_id}/runs` | lists runs newest start first (`limit`, `before`, `lane`) |
 | `GET /workflows/{workflow_id}/runs/{run_id}` | reads one run and its sessions, oldest start first |
 | `GET /workflows/{workflow_id}/sessions/{session_id}/stream` | streams `step` and `state` SSE frames without polling |
 
-**Who may call them.** The two write routes take an SE key whose `api_keys.workflow_id` is the
-workflow in the path. Any other key gets the same 403 whether or not the workflow exists, and on
-the batch route before the body is read. `end` also takes the workflow owner's browser session.
-A sharee or stranger signed in gets 404. Batches skip the prepaid credit check. The three read
-routes (`trace_reads.py`) authorize through `readable_trace_folders`, allowing the workflow owner
+**Who may call them.** The connection check and both writes use `_require_workflow_key`
+to match the authenticated key's `api_keys.workflow_id` to the path. A different
+or unmapped key gets the same 403 whether or not the workflow exists, and on
+the batch route before the body is read. A browser session without a key gets 403 on
+the connection check and batch route. `end` also takes the workflow owner's browser session.
+A sharee or stranger signed in gets 404. Batches skip the prepaid credit check. The three run and session
+reads (`trace_reads.py`) authorize through `readable_trace_folders`, allowing the workflow owner
 and explicit sharees and answering 404 to everyone else (and for missing or cross-workflow ids).
 
 **Reading and streaming (STA-1209).** `GET /workflows/{workflow_id}/runs` pages by

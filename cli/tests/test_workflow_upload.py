@@ -62,6 +62,14 @@ def transcript(tmp_path, monkeypatch):
     path = tmp_path / ".claude" / "projects" / "-project" / f"{uuid4()}.jsonl"
     path.parent.mkdir(parents=True)
     monkeypatch.setattr(time, "sleep", lambda seconds: None)
+
+    def verify(client, url, *, headers):
+        """Let the real reconnect command verify either fixture workflow."""
+        return httpx.Response(
+            200, json={"workflow_id": url.rsplit("/", 1)[-1], "name": "Research"}
+        )
+
+    monkeypatch.setattr(httpx.Client, "get", verify)
     return path
 
 

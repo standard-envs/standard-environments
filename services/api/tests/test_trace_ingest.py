@@ -769,7 +769,7 @@ def test_a_batch_the_database_or_reader_cannot_take_is_invalid(change: dict) -> 
 def client(
     database: Database, store: LocalNamedObjectStore, monkeypatch: pytest.MonkeyPatch
 ) -> httpx.AsyncClient:
-    """The two routes, signed in as the owner, whose key opens only WORKFLOW."""
+    """The workflow routes, signed in as the owner, whose key opens only WORKFLOW."""
     app = FastAPI()
     app.include_router(workflows.router)
     app.add_exception_handler(RequestValidationError, _validation_error_without_echo)
@@ -796,6 +796,30 @@ def client(
     app.dependency_overrides[deps.get_session] = session
     transport = httpx.ASGITransport(app=app)
     return httpx.AsyncClient(transport=transport, base_url="http://api")
+
+
+async def test_workflow_connection_check_returns_id_and_name_and_refuses_other_keys(
+    client: httpx.AsyncClient, database: Database
+) -> None:
+    """Only a mapped key may read the name, and a missing folder looks forbidden."""
+    other_id = UUID(int=2)
+    folders = database.rows["trace_folders"]
+    folders[:] = [
+        TraceFolder(folder_id=other_id, owner_id=OWNER, name="Other"),
+        TraceFolder(folder_id=WORKFLOW, owner_id=OWNER, name="My Research"),
+    ]
+    headers = {"Authorization": f"Bearer {KEY}"}
+    good = await client.get(f"/workflows/{WORKFLOW}", headers=headers)
+    other = await client.get(f"/workflows/{other_id}", headers=headers)
+    browser = await client.get(f"/workflows/{WORKFLOW}")
+    folders.pop()
+    gone = await client.get(f"/workflows/{WORKFLOW}", headers=headers)
+
+    assert good.status_code == 200
+    assert good.json() == {"workflow_id": str(WORKFLOW), "name": "My Research"}
+    assert (other.status_code, browser.status_code, gone.status_code) == (403, 403, 403)
+    assert other.json() == browser.json() == gone.json()
+    assert other.json() == {"detail": workflows._NOT_THIS_WORKFLOW}
 
 
 async def test_another_workflows_key_is_refused_before_the_body_is_read(

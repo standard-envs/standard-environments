@@ -11,7 +11,7 @@ from uuid import UUID
 import httpx
 import typer
 
-from ge_cli import _push
+from ge_cli import COMMAND, _push
 from ge_cli import _workflow_state as state
 from ge_cli_core.harbor.safe_read import _open_dir_nofollow
 from ge_cli_core.scrubber import scrub
@@ -50,6 +50,66 @@ def _private_write(path: Path, content: str) -> None:
         handle.write(content)
 
 
+def _require_address() -> str:
+    """Return the saved `se auth` base URL, or refuse with the auth command to run."""
+    try:
+        login = _push.load_login()
+    except _push.PushRefused as exc:
+        raise _push.PushRefused(
+            f"Sign in first with `{COMMAND} auth --url https://<site>/api/ge`."
+        ) from exc
+    address = login.url.rstrip("/")
+    _push.check_url(address)
+    return address
+
+
+def _display_name(name: str) -> str:
+    """Replace unprintable characters before printing a server workflow name."""
+    return "".join(ch if ch.isprintable() else " " for ch in name.strip())
+
+
+def _verify_workflow(address: str, workflow_id: str, key: str) -> str:
+    """Verify the address, key and workflow with the server and return its name."""
+    url = state.workflow_url(address, workflow_id)
+    try:
+        with _push.client() as client:
+            response = client.get(url, headers=state.workflow_headers(key))
+    except (httpx.HTTPError, httpx.InvalidURL) as exc:
+        raise _push.PushRefused(f"Could not reach {address}.") from exc
+
+    status = response.status_code
+    if status == 401:
+        raise _push.PushRefused(
+            "The workflow API key was not accepted and may be invalid, revoked "
+            "or expired."
+        )
+    if status == 403:
+        raise _push.PushRefused(
+            "The workflow is missing or the key does not match it, so copy both "
+            "the workflow ID and key again from the workflow's page."
+        )
+    not_our_api = (
+        f"{address} is not a Standard Environments API, or the server is too old "
+        "to verify workflow connections."
+    )
+    if status in (404, 405) or 300 <= status < 400:
+        raise _push.PushRefused(not_our_api)
+    if status != 200:
+        raise _push.PushRefused(
+            f"{address} failed to verify this workflow (HTTP {status})."
+        )
+    try:
+        payload = response.json()
+    except ValueError as exc:
+        raise _push.PushRefused(not_our_api) from exc
+    if not isinstance(payload, dict) or payload.get("workflow_id") != workflow_id:
+        raise _push.PushRefused(not_our_api)
+    name = payload.get("name")
+    if not isinstance(name, str) or not name.strip():
+        raise _push.PushRefused(not_our_api)
+    return _display_name(name.replace(key, "[redacted]"))
+
+
 @app.command()
 def connect(
     workflow_id: str,
@@ -62,6 +122,11 @@ def connect(
         workflow_id = str(UUID(workflow_id))
     except ValueError as exc:
         raise typer.BadParameter("give a workflow UUID") from exc
+    try:
+        address = _require_address()
+    except _push.PushRefused as exc:
+        typer.secho(f"error: {exc}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(1) from exc
     key = (
         typer.get_text_stream("stdin").read().strip()
         if key_stdin
@@ -78,6 +143,7 @@ def connect(
         key_path = state.key_path(workflow_id)
         if key_path.is_symlink():
             raise _push.PushRefused(f"{key_path} is a symlink")
+        workflow_name = _verify_workflow(address, workflow_id, key)
         with state.tracing_switch(project, off=False):
             path.parent.mkdir(parents=True, exist_ok=True)
             dir_fd = _open_dir_nofollow(path.parent, path=path, label=str(path.parent))
@@ -96,13 +162,9 @@ def connect(
         message = str(exc)
         if isinstance(exc, OSError) and exc.errno == errno.ELOOP:
             message = f"{path} is a symlink"
-        typer.secho(
-            f"error: cannot connect workflow: {message}",
-            fg=typer.colors.RED,
-            err=True,
-        )
+        typer.secho(f"error: {message}", fg=typer.colors.RED, err=True)
         raise typer.Exit(1) from exc
-    typer.echo(f"Connected workflow {workflow_id}")
+    typer.echo(f"Connected workflow {workflow_name} ({workflow_id}) at {address}")
 
 
 @app.command()
@@ -127,6 +189,11 @@ def status() -> None:
         typer.secho(f"error: {exc}", fg=typer.colors.RED, err=True)
         raise typer.Exit(1) from exc
     typer.echo(f"Workflow: {workflow_id}")
+    try:
+        address = _push.load_login().url.rstrip("/")
+    except _push.PushRefused:
+        address = "not signed in"
+    typer.echo(f"Address: {address}")
     try:
         key = state.key_path(workflow_id).read_text().strip()
     except OSError:
@@ -181,8 +248,8 @@ def done() -> None:
         login = _push.load_login()
         with _push.client() as client:
             response = client.post(
-                f"{login.url}/workflows/{workflow_id}/end",
-                headers={"Authorization": f"Bearer {key}"},
+                f"{state.workflow_url(login.url, workflow_id)}/end",
+                headers=state.workflow_headers(key),
                 json=body,
             )
         if response.status_code == 404:
@@ -191,7 +258,7 @@ def done() -> None:
         if response.status_code != 200:
             message = f"platform refused end ({response.status_code})"
             raise _push.PushRefused(message)
-    except (_push.PushRefused, OSError, httpx.HTTPError) as exc:
+    except (_push.PushRefused, OSError, httpx.HTTPError, httpx.InvalidURL) as exc:
         typer.secho(f"error: {exc}", fg=typer.colors.RED, err=True)
         raise typer.Exit(1) from exc
     typer.echo(f"Ended run {run}")
