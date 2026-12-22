@@ -39,9 +39,10 @@ locals {
         "compute.zoneOperations.get",
       ]
     }
-    # Review (pre-push), shown invalid: no start or disk-delete right is missing. The launcher
-    # stops a VM only to save its disk as an image, disks are set to go with their VM, and the
-    # suspend and resume rights come with the change that uses them (STA-1186).
+    # Review (pre-push): no start right is missing, because a builder VM is stopped to save its
+    # disk as an image (STA-1155) and STA-1186 adds suspend and resume. Open: whether a disk set
+    # to go with its VM needs compute.disks.delete. Google's pages do not say, and STA-1159's
+    # proof decides.
     write = {
       id    = "seSandboxLauncherWrite"
       title = "Sandbox launcher: write its own names"
