@@ -107,7 +107,8 @@ available for CLI identity lookup. This applies to existing keys as well as new 
    every streaming upload route (bundles, skill overlays and analyses; Skill2Env sources
    until that route was removed on 2026-11-21),
    whatever key or session the user presents. The harness and MCP catalogue pushes are the
-   exception: they take no slot since STA-489 (2026-12-12, no recorded incident). The web
+   exception: they take no slot since STA-489 (2026-12-12, no recorded incident). Live
+   workflow batches (STA-1139) take none either, since one user's sessions send at once. The web
    bridge does not add a concurrency count or a body-duration deadline in front of the slot
    (STA-499, 2026-12-12). The count lives in the API process, so it is service-wide only
    while the API runs as one process.

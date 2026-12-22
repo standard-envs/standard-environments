@@ -47,3 +47,10 @@
   status: unknown
   method: "Dependency-only: searched the body, frontmatter left out, for require_session, presented, trace folder/group/run/session, named object, api_keys, deps.py, LocalTransfer, /traces and users/, and read every matching line. No line matched. Also read its Live subjects section: docs and docs_drafts are untouched by the new trace_run kind. The rest was not read."
   details: "STA-1139 adds the trace_runs and trace_sessions tables, two workflow write routes with their store in deps.py, presented_api_key (which require_session now calls, with the same answers), and key_opens_workflow in api_keys.py."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/sta-1139-live-ingest"
+  at: "2026-12-22T01:27:16.309401Z"
+  kind: reread
+  status: pass
+  method: "Read the whole note. Checked decisions 1 to 6 and 8 against deps.require_session, deps.upload_slot and _hold_slot, ApiKeyCreate, create_api_key, issue_own_key and key_opens_workflow. Decision 7 (gateway use), the profile-completion paragraph, the web page and the alternatives were read but not checked against code."
+  details: "Decision 6 now says live workflow batches take no upload slot; decision 8 says the live write routes accept only a key mapped to their workflow."
