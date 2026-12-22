@@ -69,9 +69,9 @@ def test_tools_and_results_remain_independent_complete_steps() -> None:
     assert len(result.steps[1]["tool_calls"]) == 2
     assert "observation" not in result.steps[1]
     assert result.steps[2]["extra"]["status"] == "RUNNING"
-    assert result.steps[1]["metrics"]["prompt_tokens"] == 12
+    assert result.steps[1]["metrics"]["prompt_tokens"] == 15
     assert result.steps[1]["metrics"]["completion_tokens"] == 7
-    assert result.total_tokens == 19
+    assert result.total_tokens == 22
     assert result.consumed == len(log)
 
 
@@ -396,3 +396,49 @@ def test_sequence_switches_inside_following_record_second(first: str) -> None:
                     on = True
                 elif event != "idle" and not on:
                     assert f"{event}-{index}" not in actual, (sequence, cuts)
+
+
+def test_cached_input_is_included_in_prompt_and_session_totals() -> None:
+    """Cache reads add to the fresh input count in the captured log shape."""
+    log = record(
+        "PLANNER_RESPONSE",
+        "answer",
+        model="claude-sonnet-5-6",
+        input_tokens=2152,
+        output_tokens=29,
+        cache_read_tokens=14314,
+    )
+    piece = project_antigravity_session(log)
+    assert piece.steps[0]["metrics"] == {
+        "prompt_tokens": 16466,
+        "completion_tokens": 29,
+        "cached_tokens": 14314,
+        "extra": {},
+    }
+    assert piece.total_tokens == 16495
+
+
+def test_made_up_model_change_uses_each_reply_model() -> None:
+    """A made-up session uses each reply's model after a model change."""
+    log = record(
+        "PLANNER_RESPONSE",
+        "first",
+        model="first-model",
+        input_tokens=12,
+        output_tokens=7,
+        cache_read_tokens=3,
+    ) + record(
+        "PLANNER_RESPONSE",
+        "second",
+        model="second-model",
+        input_tokens=16,
+        output_tokens=8,
+        cache_read_tokens=4,
+    )
+    piece = project_antigravity_session(log)
+    assert [step["model_name"] for step in piece.steps] == [
+        "first-model",
+        "second-model",
+    ]
+    assert [step["metrics"]["prompt_tokens"] for step in piece.steps] == [15, 20]
+    assert piece.total_tokens == 50

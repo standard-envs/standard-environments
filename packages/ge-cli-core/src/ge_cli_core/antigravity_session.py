@@ -146,12 +146,16 @@ def project_antigravity_session(
             counts = (event.get("input_tokens"), event.get("output_tokens"))
             if all(type(count) is int and count >= 0 for count in counts):
                 prompt, completion = counts
+                cached = event.get("cache_read_tokens")
+                # Six scratch sessions showed input excludes cache: adding the two
+                # kept each prompt above the previous prompt plus its output.
+                if type(cached) is int and cached >= 0:
+                    prompt += cached
                 metrics = {
                     "prompt_tokens": prompt,
                     "completion_tokens": completion,
                     "extra": {},
                 }
-                cached = event.get("cache_read_tokens")
                 if type(cached) is int and cached >= 0:
                     metrics["cached_tokens"] = cached
                 step["metrics"] = metrics

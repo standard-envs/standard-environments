@@ -379,7 +379,8 @@ under `sessions` in that Codex folder.
 Run `se workflow connect <workflow-id> --cli antigravity` to add workflow hooks to
 `~/.gemini/config/hooks.json`, keeping your existing hooks. Trust the project in
 Antigravity, then work in `agy`. The worker reads only the named transcript in the
-Antigravity folder. Tool results with no recorded call link appear separately, and
+Antigravity folder. Token totals include cached input when the log reports it.
+Tool results with no recorded call link appear separately, and
 subagents show under the session you started. Without a named run, `/clear` starts a
 new run; resume continues the existing session. A Stop does not end the run: use
 `se workflow done` or **End run** on the page. If work spans a tracing switch,
