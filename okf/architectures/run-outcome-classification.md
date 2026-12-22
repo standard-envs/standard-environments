@@ -1715,7 +1715,9 @@ has no Next/Previous controls and no loaded-rows label, and the browser folds
 every row's eligible outcome parts into the per-configuration totals and grade
 counts the batch route computed, pass@k from Harbor's ladder included
 (`web/src/data/run-family-totals.ts`). An expanded visible task stays open if
-its graded count drops to zero: the read no longer depends on that count. Where
+its graded count drops to zero: the read no longer depends on that count.
+Since 2026-12-22 (STA-1077) a task opens when it has a graded trial or a listed run
+(`opensGradedRuns`), so an owner's ungraded import can be reached. Where
 no replica will answer (signed out, or absent or silent past its deadline), the
 expansion falls back to `POST /runs/by-tasks` for that task and keeps the
 route's shape there: the same visibility and completed-grade
@@ -2931,7 +2933,8 @@ rankings, even if the task becomes public. Hosted jobs keep their existing
 eligibility rules.
 
 The common REST and Zero run reader takes the execution version from
-`imported.version` when present. A missing match displays Version unknown.
+`imported.version` when present. A missing match displays the start of the execution
+digest, or Version unknown when the import recorded none.
 The task used to store the evidence cannot supply its execution version.
 
 Since 2026-12-22 (STA-1077) an owner's graded lists and counts include their imports.
@@ -2960,8 +2963,16 @@ and its regrade are two listed runs with at most one graded trial between them.
 
 `services/imported_runs.py` states the label (control, partial, regrade, ungraded, in that
 order), the models and the comparison key for both `RunRead.imported` and
-`GET /runs/imported/{task_id}`. On a run row `comparison` is set whenever the import is
+`GET /runs/imported/{task_id}`, which the web app no longer calls. On a run row `comparison` is set whenever the import is
 comparable and has a configuration, a superseded original included. The history route
 sets it only on an attempt that counts (`scored_import`). `task_run_totals` adds a total
 for each task version and comparison on the page over the viewer's unpurged imports that
 count, and sends no statement for it when the page holds no comparable import.
+
+In the web app a run row's own `imported` record decides how an import shows
+([private job history](../datasets/custom-benchmarks.md#private-job-history)). The task table groups by
+task version and `comparison`, and only attempts that pass the `scored_import` rule join a
+group. `familyTotals` folds the same totals from the owner's Zero rows. `outcome_class` is not
+published, and the web app needs none: a comparable import that succeeded with a reward is always
+`scored`. `runDestination` opens a superseded original through `imported.trial_id`, since its
+`trial_ids` are empty.

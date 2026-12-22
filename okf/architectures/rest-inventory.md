@@ -99,9 +99,9 @@ STA-1070 marks `POST /tasks/team-plans` as a read. It takes versions, lineup
 choices and an optional judge in the request body. The caller in `web/src/data/team-plans-client.ts`
 makes it a page read.
 
-STA-1070 adds `GET /runs/imported/{task_id}` as a page read from
-`web/src/data/runs-client.ts`. Expanding a benchmark member reads the
-owner’s imported attempts across versions without fetching the raw traces.
+STA-1070 added `GET /runs/imported/{task_id}`, the owner’s imported attempts across
+versions. Since STA-1077 (2026-12-22) the run rows carry them and no web file calls the
+route, so it is an `api-read` with no `files`.
 
 STA-1132-A adds `GET /task-qa/benchmarks/{benchmark_id}/evidence-groups` for
 Stage 1 comparison group metadata. The inventory classifies it as `page-read`

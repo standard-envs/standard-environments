@@ -14,7 +14,7 @@ import {
   TaskSetTable,
   type TaskSetColumn,
 } from "@/components/task-set-table";
-import { GradedRunsToggle, useGradedRunExpansion } from "@/components/task-graded-runs";
+import { GradedRunsToggle, opensGradedRuns, useGradedRunExpansion } from "@/components/task-graded-runs";
 import { UnavailablePanel } from "@/components/unavailable-panel";
 import { Button } from "@/components/ui/button";
 import { RowMenu } from "@/components/ui/row-menu";
@@ -292,12 +292,10 @@ function BenchmarkDetailForDataset({
   const pageTaskIds = rows.filter(({ task }) => isSelectable(task)).map(({ task }) => task.id);
   const pageGradedTaskIds = page?.items
     .filter((task) => {
-      const count = gradedTrialCounts.get(task.id)?.gradedTrialCount;
-      return count === undefined ? countsTruncated : count > 0;
+      const counts = gradedTrialCounts.get(task.id);
+      return counts === undefined ? countsTruncated : opensGradedRuns(counts.gradedTrialCount, counts.runCount);
     })
     .map((task) => task.id) ?? [];
-  // The batch and replica already list ungraded imports through listed_graded_run.
-  // Enabling includeHistory here would fetch the same attempts a second time.
   const graded = useGradedRunExpansion(
     identity.userId, pageGradedTaskIds, rows.map(({ task }) => task.id), tasksVisible,
   );

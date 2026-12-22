@@ -1,11 +1,11 @@
 ---
 type: adr
 title: "ADR-0049: Subscribe before the first cold leaderboard fallback"
-description: "Visible cold reads can wait up to one second for live subscriptions. This covers leaderboard pages missing from Zero, comparison summaries, Analyze model rows, Run scores and imported task history."
+description: "Visible cold reads can wait up to one second for live subscriptions. This covers leaderboard pages missing from Zero, comparison summaries, Analyze model rows and Run scores."
 resource: "web/src/lib/zero-leaderboard-page.ts"
 tags: [adr, leaderboard, zero, live-events]
 status: stable
-timestamp: "2026-12-21"
+timestamp: "2026-12-22"
 sources:
   - "web/src/lib/zero-leaderboard-page.ts"
   - "web/src/lib/live-events.tsx"
@@ -87,11 +87,9 @@ queued a second read even when nothing changed.
 
 ## Imported task history (2026-12-22)
 
-On RandomBench, the first two tasks opened by Show all each fetched imported
-history twice on three consecutive pages. In each pair, the second request
-followed stream readiness without a change event. Each newly opened custom
-task now uses the Run scores wait for its own cold history read. This can
-delay imported attempts by up to one second. The family table still starts
-as soon as the task opens or a bulk expansion comes into view or gets focus.
-A member with visible runs opens from its graded count even at zero or
-when a dash stands for an unknown count. Neither starts a read without runs.
+The task expansion's separate read of imported history took this wait for part of a day
+(STA-1213). [STA-1077](https://linear.app/standard-environments/issue/STA-1077) removed that
+read: an owner's imports arrive with the task's other runs, which start as soon as the task
+opens or a bulk expansion comes into view or gets focus. No read in a task expansion uses this
+wait now. A member with visible runs opens from its graded count even at zero or when a dash
+stands for an unknown count, and a member without runs starts no read.

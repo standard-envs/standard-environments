@@ -967,6 +967,23 @@ describe("RunsLists table", () => {
     expect(row).toHaveTextContent("1.00");
   });
 
+  it("shows an import's points, label and recorded spend, and links a regrade to its original once", async () => {
+    const original = "6f1c2a9e-4b7d-4e2a-9c1f-2d3e4f5a6b7c";
+    vi.spyOn(runsApi, "fetchRuns").mockResolvedValue(pageOf([run({
+      costUsd: null, reward: 0.6, solved: false, retryOfTrialId: original,
+      imported: { trialId: TRIAL_ID, sourceTrialId: original, label: "regrade", executed: null, earned: 3, available: 5, usageUsd: 1.25, unpriced: 2, comparison: null },
+    })]));
+
+    renderRuns();
+
+    const row = (await screen.findByRole("link", { name: "apex-agents/world131-ib-05" })).closest("tr")!;
+    expect(row).toHaveTextContent("3/5");
+    expect(row).not.toHaveTextContent("0.60");
+    expect(row).toHaveTextContent("$1.25 · partial");
+    expect(within(row).getByRole("link", { name: "regrade" })).toHaveAttribute("href", `/trials/${original}`);
+    expect(within(row).queryByRole("link", { name: "grading retry" })).not.toBeInTheDocument();
+  });
+
   /**
    * "In runs, we should show some type of an error log, or something as
    * opposed to this" (principal item 5). An errored run is a row carrying its

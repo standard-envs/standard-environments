@@ -1672,7 +1672,7 @@ owner is not an admin). STA-107 deleted `test_follow_origin.py`, which covered e
   expansions from Show all load on demand as they enter within 200px of the
   viewport or receive keyboard focus, while individually opened tasks and
   browsers without `IntersectionObserver` load immediately. The Trials column and Show all use the
-  same graded-trial count. On every lane, both counts and the member's graded-runs list leave out a run that a later succeeded run replaced, and any regrade of it, as the rounds do (`agent_receipts.replaced_by_retry`, which hashes the superseded ids once however many there are; `okf/architectures/run-outcome-classification.md`, 2026-11-19); on custom benchmarks, Show all leaves zero and unknown counts collapsed. Once a run-list build has finished, both counts come from the stored run rows and equal the live statement's figures for every reader; the live statement answers a family with a run that holds a trial some reader of the run cannot read (`okf/architectures/run-submission.md`, "Member counts", 2026-11-18). Initial and continuation pages use the bounded
+  same counts: a task opens when it has a graded trial or a listed run (`opensGradedRuns`, since 2026-12-22, STA-1077), so an owner's import with no complete grade opens a task that shows 0 graded trials or a dash for an unknown count. On every lane, both counts and the member's graded-runs list leave out a run that a later succeeded run replaced, and any regrade of it, as the rounds do (`agent_receipts.replaced_by_retry`, which hashes the superseded ids once however many there are; `okf/architectures/run-outcome-classification.md`, 2026-11-19); a task with neither stays collapsed, and its count is plain text. Once a run-list build has finished, both counts come from the stored run rows and equal the live statement's figures for every reader; the live statement answers a family with a run that holds a trial some reader of the run cannot read (`okf/architectures/run-submission.md`, "Member counts", 2026-11-18). Initial and continuation pages use the bounded
   task-run batch endpoint, with an offset for older rows. Individually opened
   tasks share the same first-page batch and refresh as Show all. Each expansion fits its header and four measured rows, scrolls independently and
   appends older runs automatically, retaining loaded rows without pagination buttons.
@@ -2632,22 +2632,35 @@ matching jobs and trials; model and harness drill-down affect only that chat.
 
 ## Private job history
 
-The task expansion reads the owner's imported attempts from
-`GET /runs/imported/{task_id}` alongside the usual Zero or REST rows.
-On a visible cold expansion, only the imported history waits up to one second
-for the viewer’s run and score subscriptions together. A manual click and
-Show all use the same wait once the expansion loads. The task can show graded
-rows in the meantime. When imports arrive, the table excludes their job IDs.
-Graded trials uses one control on both benchmark pages. A zero or a dash
-for an unknown count opens the list if the member has visible runs. Both
-are plain text without runs. Show all opens positive graded counts. On the
-derived corpus, when the membership lookup is truncated and the user has
-selected tasks, Show all also opens rows whose count is unknown.
-Since 2026-12-22 (STA-1077) that count includes the owner's imports, and the usual rows carry
-them too; this expansion leaves out a usual row whose job the imported list already shows.
-It shows the execution version when known, the digest or unknown version
-otherwise, the earned points and the available points. Matching eligible
-configurations show pass@k. For private imports with no platform credential
+Since 2026-12-22 (STA-1077) an owner's imports are ordinary rows of the task expansion and
+of the Runs tab, read with the other runs from Zero, or from `POST /runs/by-tasks` and
+`GET /runs` where no replica answers. The separate imported table, its read of
+`GET /runs/imported/{task_id}` and the History button are gone. The standard and custom
+benchmark pages both open a task that has a graded trial or a listed run, from its count or from
+Show all. On the derived corpus, when the membership lookup is truncated and the user has selected
+tasks, Show all also opens rows whose counts are missing.
+
+`Run.imported` (`web/src/data/runs-client.ts`) turns on everything below, so a hosted,
+sequential or Code Review row renders as it did.
+
+- **Version:** the one that ran, or the first eight characters of the execution digest in the
+  task expansion when no version matches, or Version unknown when the import recorded no digest.
+- **Grade:** earned over available points, `—` without a complete grade, and `error` for a
+  failed attempt, with a chip for a control, partial, regrade or ungraded attempt.
+  A regrade's chip opens its original trial. In the Runs tab it takes the place of "grading retry".
+- **Cost:** the spend the import recorded when the run has no cost of its own, marked
+  partial when some requests had no price. It is never added to `costUsd`.
+- **Original of a regrade:** it lists no trial of its own any more, and both tables open it
+  through `imported.trial_id`.
+
+Imports of one task version and comparison share a row and its pass@k. Only an attempt the
+server counts joins it (`importedComparison`: it still lists its trial, succeeded, and has a reward and a
+pass verdict), so the row's trials match its total. Every other import keeps its own row.
+`familyTotals` folds the same totals from Zero that `task_run_totals` answers over REST. On REST
+alone, when a group's best attempt is on a page not loaded yet, the row shows the server's best
+reward as a decimal and no import spend until that page loads.
+
+For private imports with no platform credential
 record, the reader matches the recorded agent version, model or seat lineup,
 launch settings and grader lock. Only authoritative scored outcomes count.
 A regrade links back to its source. Controls and partial evidence stay
