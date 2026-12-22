@@ -708,3 +708,36 @@ def test_model_name_tracks_only_emitted_assistant_steps() -> None:
         model="model-b",
     ).result("c1", "ok", second=3)
     assert project_pi_session(closed.data).model_name == "model-b"
+
+
+def test_aborted_or_errored_tool_call_reply_finalizes_without_results() -> None:
+    """Aborted or errored tool-call replies flush at once; toolUse still waits."""
+    for reason in ("aborted", "error"):
+        log = Log().header().user("go", second=1)
+        log.assistant(
+            "partial",
+            second=2,
+            calls=[("c1", "bash", {"cmd": "ls"})],
+            usage=USAGE,
+            stop_reason=reason,
+        )
+        piece = project_pi_session(log.data)
+        assert _messages(piece) == ["go", "partial"]
+        assert piece.steps[1]["tool_calls"] == [
+            {"tool_call_id": "c1", "function_name": "bash", "arguments": {"cmd": "ls"}}
+        ]
+        assert piece.steps[1]["metrics"] == METRICS
+        assert piece.total_tokens == 18
+        assert piece.consumed == len(log.data)
+
+    waiting = Log().header().user("go", second=1)
+    waiting.assistant(
+        "running",
+        second=2,
+        calls=[("c1", "bash", {"cmd": "ls"})],
+        usage=USAGE,
+        stop_reason="toolUse",
+    )
+    pending_piece = project_pi_session(waiting.data)
+    assert _messages(pending_piece) == ["go"]
+    assert pending_piece.total_tokens is None

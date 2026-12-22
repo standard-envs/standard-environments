@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import shlex
+import subprocess
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -368,7 +369,9 @@ def test_installed_extension_uses_the_connect_installation(
     monkeypatch.setattr(_workflow_cli.sys, "argv", [str(install / "se")])
     monkeypatch.setattr(_workflow_cli.sys, "executable", str(python))
     monkeypatch.setattr(_workflow_cli.site, "getuserbase", lambda: str(user))
-    path, content = _workflow_cli.WORKFLOW_CLIS["pi"].add_hooks()
+    row = _workflow_cli.WORKFLOW_CLIS["pi"]
+    assert row.add_hooks is not None
+    path, content = row.add_hooks()
     assert path == pi.home / "extensions" / "se-workflow.ts"
     command = _workflow_cli.hook_command("pi")
     assert json.dumps(command) in content
@@ -388,7 +391,9 @@ def test_installed_extension_holds_hook_command_as_shell_command(
         "-PE -m ge_cli workflow hook pi"
     )
     monkeypatch.setattr(_workflow_cli, "hook_command", lambda cli: command)
-    _, content = _workflow_cli.WORKFLOW_CLIS["pi"].add_hooks()
+    row = _workflow_cli.WORKFLOW_CLIS["pi"]
+    assert row.add_hooks is not None
+    _, content = row.add_hooks()
     assert f"spawn({json.dumps(command)}, {{" in content
     assert "shell: true" in content
     assert "detached: true" in content
@@ -797,3 +802,95 @@ def test_off_period_records_are_not_sent_after_reconnect(
     assert _shown(sent, SESSION) == ["after on", "on answer"]
     [_, saved] = state.sessions(Path.cwd(), WORKFLOW)[0]
     assert saved["offset"] == path.stat().st_size
+
+
+def test_tilde_env_paths_expand_only_home_and_home_slash(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only '~' and '~/' expand in Pi directory env vars, matching Pi."""
+    from ge_cli import _workflow_cli
+
+    home = tmp_path / "home"
+    home.mkdir()
+    row = _workflow_cli.WORKFLOW_CLIS["pi"]
+    assert row.add_hooks is not None
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("PI_CODING_AGENT_DIR", "~/custom/pi")
+    path, _ = row.add_hooks()
+    assert path == home / "custom" / "pi" / "extensions" / "se-workflow.ts"
+
+    monkeypatch.setenv("PI_CODING_AGENT_DIR", "~")
+    path, _ = row.add_hooks()
+    assert path == home / "extensions" / "se-workflow.ts"
+
+    sessions = home / "custom" / "sessions"
+    sessions.mkdir(parents=True)
+    transcript = sessions / f"2026-12-22T10-52-00-000Z_{SESSION}.jsonl"
+    transcript.write_text("")
+    monkeypatch.setenv("PI_CODING_AGENT_SESSION_DIR", "~/custom/sessions")
+    accepted = _workflow_cli._pi_accept_hook(
+        {
+            "event": "turn_end",
+            "session_id": SESSION,
+            "session_file": str(transcript),
+        }
+    )
+    assert accepted is not None and accepted.file == transcript
+
+    monkeypatch.setenv("PI_CODING_AGENT_SESSION_DIR", "~other/sessions")
+    assert _workflow_cli._pi_session_root() == Path.cwd() / "~other" / "sessions"
+
+
+def test_extension_spawns_hook_in_ctx_cwd_and_skips_missing_cwd(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """All three Pi handlers spawn in ctx.cwd and skip a missing cwd silently."""
+    from ge_cli import _workflow_cli
+
+    project_a = tmp_path / "project_a"
+    project_b = tmp_path / "project_b"
+    project_a.mkdir()
+    project_b.mkdir()
+    missing = tmp_path / "gone"
+    log_file = tmp_path / "spawned.jsonl"
+    stub = tmp_path / "stub.mjs"
+    stub.write_text(
+        "import { appendFileSync, readFileSync } from 'node:fs';\n"
+        "const env = JSON.parse(readFileSync(0, 'utf8'));\n"
+        "const line = JSON.stringify({ cwd: process.cwd(), env });\n"
+        f"appendFileSync({json.dumps(str(log_file))}, line + '\\n');\n"
+    )
+    command = f"node {shlex.quote(str(stub))}"
+    monkeypatch.setattr(_workflow_cli, "hook_command", lambda cli: command)
+    row = _workflow_cli.WORKFLOW_CLIS["pi"]
+    assert row.add_hooks is not None
+    _, content = row.add_hooks()
+    ext = tmp_path / "se-workflow.ts"
+    ext.write_text(content)
+    driver = tmp_path / "driver.mjs"
+    b_json = json.dumps(str(project_b))
+    driver.write_text(
+        f"import ext from {json.dumps(ext.as_uri())};\n"
+        "const handlers = {};\n"
+        "ext({ on(name, fn) { handlers[name] = fn; } });\n"
+        "const makeCtx = (cwd) => ({ cwd, sessionManager: {\n"
+        f"  getSessionFile: () => {json.dumps(str(project_b / 's.jsonl'))},\n"
+        f"  getSessionId: () => {json.dumps(SESSION)},\n"
+        "} });\n"
+        f"handlers.session_start({{ reason: 'resume' }}, makeCtx({b_json}));\n"
+        f"handlers.turn_end({{}}, makeCtx({b_json}));\n"
+        f"handlers.session_shutdown({{ reason: 'quit' }}, makeCtx({b_json}));\n"
+        f"handlers.turn_end({{}}, makeCtx({json.dumps(str(missing))}));\n"
+        "await new Promise((r) => setTimeout(r, 300));\n"
+    )
+    run = subprocess.run(
+        ["node", str(driver)], cwd=project_a, capture_output=True, text=True, check=True
+    )
+    assert run.returncode == 0
+    rows = [json.loads(line) for line in log_file.read_text().splitlines()]
+    assert sorted(row["env"]["event"] for row in rows) == [
+        "session_shutdown",
+        "session_start",
+        "turn_end",
+    ]
+    assert [row["cwd"] for row in rows] == [str(project_b)] * 3

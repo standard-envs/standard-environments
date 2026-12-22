@@ -12,6 +12,7 @@ from ge_cli_core.claude_code_projection import SessionPiece, TracingPeriods
 _FALLBACK_RESULT = "[no output recorded]"
 _ERROR_NOTE = "[error] tool reported failure"
 _USAGE_FIELDS = ("input", "output", "cacheRead", "cacheWrite", "reasoning")
+_TERMINAL_TOOL_STOPS = ("aborted", "error")
 
 
 @dataclass(slots=True)
@@ -374,7 +375,7 @@ def project_pi_session(
         step_model = model if isinstance(model, str) and model else None
         metrics = _metrics(message.get("usage"))
         if calls:
-            pending = {
+            item = {
                 "timestamp": timestamp,
                 "message": text,
                 "reasoning": reasoning,
@@ -386,6 +387,12 @@ def project_pi_session(
                 "errors": {},
                 "group": [line],
             }
+            if message.get("stopReason") in _TERMINAL_TOOL_STOPS:
+                if _close_pending(item, steps, periods, next_step_id):
+                    model_name = step_model
+                consumed, interval = line.stop, line.interval
+                continue
+            pending = item
             continue
         if (
             not text

@@ -631,6 +631,7 @@ _PI_EXTENSION = """import { spawn } from "node:child_process";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 type SessionContext = {
+  cwd: string;
   sessionManager: {
     getSessionFile(): string | undefined;
     getSessionId(): string;
@@ -640,6 +641,7 @@ type SessionContext = {
 function send(event: string, reason: string | undefined, ctx: SessionContext): void {
   const file = ctx.sessionManager.getSessionFile();
   if (!file) return;
+  if (typeof ctx.cwd !== "string" || !ctx.cwd) return;
   const payload: {
     event: string;
     session_id: string;
@@ -653,6 +655,7 @@ function send(event: string, reason: string | undefined, ctx: SessionContext): v
   if (typeof reason === "string") payload.reason = reason;
   try {
     const child = spawn(__PI_COMMAND__, {
+      cwd: ctx.cwd,
       shell: true,
       detached: true,
       stdio: ["pipe", "ignore", "ignore"],
@@ -678,17 +681,33 @@ export default function seWorkflow(pi: ExtensionAPI): void {
 """
 
 
+def _pi_expand_tilde(raw: str) -> Path:
+    """Expand only '~' and '~/' as Pi's normalizePath does, before resolving."""
+    if raw == "~":
+        return Path.home()
+    if raw.startswith("~/"):
+        return Path.home() / raw[2:]
+    return Path(raw)
+
+
 def _pi_agent_home() -> Path:
     """The Pi agent folder as the user spells it."""
-    return Path(
-        os.environ.get("PI_CODING_AGENT_DIR") or Path.home() / ".pi" / "agent"
-    ).absolute()
+    configured = os.environ.get("PI_CODING_AGENT_DIR")
+    return (
+        _pi_expand_tilde(configured).absolute()
+        if configured
+        else (Path.home() / ".pi" / "agent").absolute()
+    )
 
 
 def _pi_session_root() -> Path:
     """The Pi session folder as the user spells it, before resolving it."""
     configured = os.environ.get("PI_CODING_AGENT_SESSION_DIR")
-    return Path(configured).absolute() if configured else _pi_agent_home() / "sessions"
+    return (
+        _pi_expand_tilde(configured).absolute()
+        if configured
+        else _pi_agent_home() / "sessions"
+    )
 
 
 def _pi_accept_hook(event: dict[str, Any]) -> AcceptedHook | None:
