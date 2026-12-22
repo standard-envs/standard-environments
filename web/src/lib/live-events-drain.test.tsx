@@ -102,6 +102,25 @@ it.each(["before", "after"])("opens past an unnamed stream when its predecessor 
   live.close();
 });
 
+it("combines recovery and catch-up for one subscription at ready", /** A list listens to a shared subject and a new one. */ async () => {
+  const { live, first, shared } = await widening();
+  first.emit("end");
+  const list = vi.fn();
+  const quiet = vi.fn();
+  live.add(["job:a", "job:c"], list);
+  live.add(["job:c"], quiet, undefined, false);
+  await tick();
+  const third = FakeSource.instances[2];
+  third.emit("stream", "third");
+  third.emit("ready");
+  expect(shared).toHaveBeenCalledOnce();
+  expect(list).toHaveBeenCalledOnce();
+  expect(quiet).not.toHaveBeenCalled();
+  expect(live.heardRevision("job:a")).toBeGreaterThan(0);
+  expect(live.heardRevision("job:c")).toBe(0);
+  live.close();
+});
+
 it("drains a named middle stream before its ready", /** Its queued frame still arrives after the third stream is ready. */ async () => {
   const { live, first, second, shared } = await widening();
   first.emit("end");

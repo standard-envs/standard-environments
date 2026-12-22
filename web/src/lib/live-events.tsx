@@ -190,25 +190,27 @@ export class LiveEvents {
     this.retryFailed(changed);
   }
 
-  /** Re-read the subscriptions hearing these subjects (all of them when none are named),
-   *  or hold the change while the tab is hidden. */
-  private onChange(subjects?: ReadonlySet<string>): void {
+  /** Record changed subjects for late subscribers. Dispatch changes and any ready catch-up together. */
+  private onChange(subjects?: ReadonlySet<string>, catchUp?: ReadonlySet<Subscription>): void {
+    if (subjects?.size) {
+      const revision = ++this.revision;
+      const at = Date.now();
+      for (const subject of subjects) this.frames.set(subject, { at, revision });
+    }
     if (this.hidden) {
       if (!subjects) this.heldAll = true;
       else for (const subject of subjects) this.held.add(subject);
+      if (catchUp) for (const subscription of catchUp) this.heldReads.add(subscription);
       return;
     }
-    if (!subjects) this.rerun(() => true);
-    else this.rerun((s) => [...s.subjects].some((subject) => subjects.has(subject)));
+    this.rerun((s) => !subjects || catchUp?.has(s) || [...s.subjects].some((subject) => subjects.has(subject)));
   }
 
-  /** Re-read, or hold while hidden, each subscription a ready stream newly hears; one asking for no catch-up
-   *  re-reads only for a subject an earlier ready left out or a read begun before it subscribed. */
+  /** Recover interrupted drains even for subscriptions that skip the usual catch-up on fresh subjects. */
   private onReady(fresh: ReadonlySet<string>, unheard: ReadonlySet<string>): void {
     const due = new Set([...this.subscriptions].filter((s) => [...s.subjects].some((subject) =>
       fresh.has(subject) && (s.catchUp || unheard.has(subject) || this.readBefore(s)))));
-    if (this.hidden) for (const subscription of due) this.heldReads.add(subscription);
-    else this.rerun((s) => due.has(s));
+    this.onChange(this.admitted(this.drainGaps), due);
   }
 
   /** Whether a query began before subscribe, or a function callback carries an explicit `since` timestamp. */
@@ -320,16 +322,13 @@ export class LiveEvents {
         this.releaseFirstReads();
         return;
       }
-      if (!handover) {
-        this.retire(this.dropped ? undefined : this.drain, this.drainGaps);
-        if (!this.dropped && this.drainGaps.size) this.recordShared(this.drainGaps);
-        this.drainGaps.clear();
-      }
+      if (!handover) this.retire(this.dropped ? undefined : this.drain, this.drainGaps);
       if (this.dropped) {
         this.recoveryRevision = ++this.revision;
         this.onChange();
         this.dropped = false;
-      } else if (fresh.size > 0) this.onReady(fresh, unheard);
+      } else if (fresh.size || this.drainGaps.size) this.onReady(fresh, unheard);
+      this.drainGaps.clear();
       if (handover) this.finishHandover();
       this.releaseFirstReads();
     });
@@ -353,8 +352,7 @@ export class LiveEvents {
         return;
       }
       if (!this.hears(stream)) return;
-      if (stream !== this.stream && this.readyStream === this.stream) this.recordShared(changed);
-      else this.recordChanges(changed);
+      this.onChange(stream !== this.stream && this.readyStream === this.stream ? this.admitted(changed) : changed);
     };
     stream.onerror = /** Recover a dropped stream or an interrupted handover. */ () => {
       this.streamIds.delete(stream);
@@ -373,7 +371,7 @@ export class LiveEvents {
         const shared = this.retiring.get(stream);
         this.closeRetiring(stream);
         if (shared && this.stream && this.readyStream === this.stream) {
-          this.recordShared(shared);
+          this.onChange(this.admitted(shared));
           return;
         }
       }
@@ -406,7 +404,7 @@ export class LiveEvents {
       this.recoveryRevision = ++this.revision;
       this.onChange();
     } else if (this.handoverChanges.size) {
-      this.recordChanges(this.handoverChanges);
+      this.onChange(this.handoverChanges);
     }
     this.clearHandover();
     this.releaseFirstReads();
@@ -433,18 +431,9 @@ export class LiveEvents {
     return this.handoverOwner ? stream === this.handoverOwner : stream === this.stream || this.retiring.has(stream);
   }
 
-  /** Record a frame or a scoped recovery for both current and late subscribers. */
-  private recordChanges(changed: ReadonlySet<string>): void {
-    const revision = ++this.revision;
-    const at = Date.now();
-    for (const subject of changed) this.frames.set(subject, { at, revision });
-    this.onChange(changed);
-  }
-
   /** Late frames and drain failures apply only to subjects the replacement admitted. */
-  private recordShared(subjects: ReadonlySet<string>): void {
-    const shared = new Set([...subjects].filter(/** Omit subjects that left. */ (subject) => this.readySet.has(subject)));
-    if (shared.size) this.recordChanges(shared);
+  private admitted(subjects: ReadonlySet<string>): Set<string> {
+    return new Set([...subjects].filter(/** Omit subjects that left. */ (subject) => this.readySet.has(subject)));
   }
 
   /** Stop an old source, including its automatic reconnect. */

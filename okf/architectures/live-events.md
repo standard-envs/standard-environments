@@ -1088,6 +1088,7 @@ A further change opens a replacement even if the current stream has sent
 neither an id nor `ready`. In that case the tab cannot request retirement.
 At the next `ready` it re-reads the subjects shared with the last ready set
 that the new stream still hears. New subjects use the usual catch-up.
+A query that needs both gets one read for that `ready` event.
 
 At most two old streams overlap the current one. Each swap keeps its immediate
 predecessor and the active drain or earliest remaining listener. The tab remembers
