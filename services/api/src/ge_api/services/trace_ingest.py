@@ -212,35 +212,6 @@ def _is_run(workflow_id: UUID, lane: str, name: str) -> sa.ColumnElement[bool]:
     )
 
 
-async def start_run(
-    session: AsyncSession,
-    workflow_id: UUID,
-    run: str,
-    *,
-    lane: str = DEFAULT_LANE,
-    source_url: str | None = None,
-) -> TraceRun:
-    """The lane's run of this name, made if new; *source_url* fills an empty link."""
-    lane, name = clean_lane(lane), clean_name(run)
-    _require_indexable(lane=lane, run=name)
-    if source_url is not None and not source_url.startswith(("https://", "http://")):
-        raise ValueError("source_url must be a web link")
-    await _ensure_run(session, workflow_id, lane, name, datetime.now(UTC))
-    row = await session.scalar(
-        sa.select(TraceRun)
-        .where(_is_run(workflow_id, lane, name))
-        .with_for_update(key_share=True)
-        .execution_options(populate_existing=True)
-    )
-    if row is None:
-        raise WorkflowGone
-    if source_url is not None and row.source_url is None:
-        row.source_url = source_url
-        await session.flush()
-        await notify_trace_run(session, row.run_id)
-    return row
-
-
 @contextmanager
 def _batch_store() -> Iterator[None]:
     """Turn any failed call to the batch store into `StoreUnavailable`."""
@@ -412,7 +383,7 @@ async def _ensure_run(
     lane: str,
     name: str,
     now: datetime,
-    lead_session: str | None = None,
+    lead_session: str,
 ) -> None:
     """Insert the run unless it exists, and tell the workflow's readers of a new one."""
     run_id = uuid4()

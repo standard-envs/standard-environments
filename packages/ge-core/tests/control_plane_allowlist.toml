@@ -65,6 +65,9 @@ names = ["storage_root"]
 host = "EH"
 reason = "the local storage backend, chosen only where the store is a directory"
 
+# Review (PRs 4293 and 4311), shown invalid: "EH is wrong for a control-plane writer".
+# Only a store that is a directory takes this branch, which the legend's local lane is,
+# as in `build_object_storage` above; a deployment on GCS never does.
 [[allow]]
 module = "services/api/src/ge_api/deps.py"
 function = "build_workflow_trace_store"

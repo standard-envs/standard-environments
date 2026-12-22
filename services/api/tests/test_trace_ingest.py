@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta, timezone
+from operator import and_, eq
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -12,6 +13,7 @@ from uuid import UUID
 
 import httpx
 import pytest
+import sqlalchemy as sa
 from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
 from google.api_core.exceptions import Forbidden, NotFound
@@ -21,7 +23,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.sql.dml import Insert
 
 from ge_api import deps
-from ge_api.db.tables import TraceRun, TraceSession
+from ge_api.db.tables import TraceFolder, TraceRun, TraceSession
 from ge_api.main import _validation_error_without_echo
 from ge_api.routers import workflows
 from ge_api.services import trace_ingest
@@ -51,18 +53,49 @@ KEY = "ge-sk-abc123.secret"
 CREDENTIAL = "sk-ant-api03-" + "A1b2C3d4" * 11 + "-abcdefAA"
 
 
+def _value(part: Any, rows: dict[str, Any]) -> Any:
+    """What a column or a bound value of a condition is worth for *rows*."""
+    if isinstance(part, sa.BindParameter):
+        return part.value
+    return getattr(rows[part.table.name], part.name, None)
+
+
+def _holds(condition: Any, rows: dict[str, Any]) -> bool:
+    """Whether a statement's own condition is true of *rows*, one for each table."""
+    if condition is None or isinstance(condition, sa.True_):
+        return True
+    if isinstance(condition, sa.BooleanClauseList) and condition.operator is and_:
+        return all(_holds(part, rows) for part in condition.clauses)
+    assert condition.operator is eq, f"the fake cannot judge {condition}"
+    left, right = _value(condition.left, rows), _value(condition.right, rows)
+    return left is not None and left == right
+
+
 class Database:
-    """One workflow's rows in memory, answering the service's statements by table."""
+    """The rows of some workflows in memory. A select gets what its own joins and
+    conditions pick, so one that names the wrong row, or too many, is seen."""
 
     def __init__(self) -> None:
-        """Start with an empty workflow and no open connection."""
-        self.exists = True
-        self.run: TraceRun | None = None
+        """Start with one empty workflow and no open connection."""
+        self.rows: dict[str, list[Any]] = {
+            "trace_folders": [TraceFolder(folder_id=WORKFLOW, owner_id=OWNER)],
+            "trace_runs": [],
+            "trace_sessions": [],
+        }
         self.taken_folder: str | None = None
-        self.session: TraceSession | None = None
         self.subjects: list[str] = []
         self.uploads: list[int] = []
         self.open = 0
+
+    @property
+    def run(self) -> TraceRun | None:
+        """The first run made."""
+        return next(iter(self.rows["trace_runs"]), None)
+
+    @property
+    def session(self) -> TraceSession | None:
+        """The first session made."""
+        return next(iter(self.rows["trace_sessions"]), None)
 
     @asynccontextmanager
     async def __call__(self):
@@ -83,62 +116,81 @@ class Database:
     async def flush(self) -> None:
         """Rows are the live objects, so a flush changes nothing."""
 
+    def _joined(self, source: Any) -> list[dict[str, Any]]:
+        """Every combination of rows a FROM clause gives, by table name."""
+        if not isinstance(source, sa.Join):
+            return [{source.name: row} for row in self.rows[source.name]]
+        assert source.isouter, "the fake knows outer joins only"
+        joined = []
+        for left in self._joined(source.left):
+            both = [left | right for right in self._joined(source.right)]
+            matches = [rows for rows in both if _holds(source.onclause, rows)]
+            joined += matches or [left | {source.right.name: None}]
+        return joined
+
+    def _select(self, statement: Any) -> list[tuple[Any, ...]]:
+        """The rows a select returns: whole objects, or the columns it names."""
+        (source,) = statement.get_final_froms()
+        found = [
+            rows for rows in self._joined(source) if _holds(statement.whereclause, rows)
+        ]
+        wanted = [
+            (each["entity"].__tablename__, each["name"], each["expr"] is each["entity"])
+            for each in statement.column_descriptions
+        ]
+        return [
+            tuple(
+                rows[table] if whole else getattr(rows[table], name, None)
+                for table, name, whole in wanted
+            )
+            for rows in found
+        ]
+
     async def execute(self, statement: Any) -> Any:
-        """Record a notice, or answer the one-query read of where a batch belongs."""
+        """Record a notice, or answer a select that expects one row at most."""
         compiled = statement.compile(dialect=postgresql.dialect())
         if "pg_notify" in str(compiled):
             for value in compiled.params.values():
                 self.subjects.extend(value if isinstance(value, list) else [])
             return None
-        run = self._run(compiled.params)
-        one = self.session if run else None
-        row = (
-            OWNER,
-            run and run.run_id,
-            run and run.folder,
-            one and one.session_id,
-            one and one.last_batch,
-            one and one.step_count,
-        )
-        return SimpleNamespace(one_or_none=lambda: row if self.exists else None)
-
-    def _run(self, params: dict[str, Any]) -> TraceRun | None:
-        """The run, unless the statement asks for one in another lane."""
-        lanes = [value for key, value in params.items() if key.startswith("lane")]
-        return None if self.run and lanes and self.run.lane not in lanes else self.run
+        found = self._select(statement)
+        assert len(found) <= 1, "one_or_none would raise"
+        return SimpleNamespace(one_or_none=lambda: found[0] if found else None)
 
     async def scalar(self, statement: Any) -> Any:
-        """Insert a missing row, or return the row or column a select names."""
+        """Insert a row unless its key is taken, or return a select's first value."""
         if isinstance(statement, Insert):
-            compiled = statement.compile(dialect=postgresql.dialect())
-            values = dict(compiled.params)
-            if statement.table.name == "trace_runs":
-                if values["folder"] == self.taken_folder:
-                    if "ON CONFLICT DO NOTHING" not in str(compiled):
-                        raise IntegrityError(None, None, Exception("folder is taken"))
-                    return None
-                if self.run is not None:
-                    return None
-                self.run = TraceRun(**values)
-                return self.run.run_id
-            if self.session is not None:
-                return None
-            self.session = TraceSession(
-                **values, last_batch=0, step_count=0, byte_count=0
-            )
-            return self.session.session_id
-        wanted = statement.column_descriptions[0]
-        if wanted["entity"] is TraceRun:
-            run = self._run(statement.compile(dialect=postgresql.dialect()).params)
-            whole = wanted["name"] == "TraceRun"
-            return run if whole or run is None else run.run_id
-        if wanted["entity"] is TraceSession:
-            return self.session
-        return OWNER if self.exists else None
+            return self._insert(statement)
+        found = self._select(statement)
+        return found[0][0] if found else None
 
-    async def scalars(self, _statement: Any) -> list[TraceSession]:
-        """The run's sessions."""
-        return [self.session] if self.session is not None else []
+    def _insert(self, statement: Any) -> UUID | None:
+        """Keep the row and return its id, or None when a unique key is taken."""
+        compiled = statement.compile(dialect=postgresql.dialect())
+        values, table = dict(compiled.params), statement.table.name
+        kept = self.rows[table]
+        if table == "trace_sessions":
+            key = ("run_id", "cli", "cli_session_id")
+            if any(all(getattr(row, k) == values[k] for k in key) for row in kept):
+                return None
+            session = TraceSession(**values, last_batch=0, step_count=0, byte_count=0)
+            kept.append(session)
+            return session.session_id
+        taken = values["folder"] == self.taken_folder
+        for unique in ("name", "folder"):
+            key = ("workflow_id", "lane", unique)
+            taken |= any(all(getattr(r, k) == values[k] for k in key) for r in kept)
+        if taken:
+            if "ON CONFLICT DO NOTHING" not in str(compiled):
+                raise IntegrityError(None, None, Exception("the key is taken"))
+            return None
+        run = TraceRun(**values)
+        kept.append(run)
+        return run.run_id
+
+    async def scalars(self, statement: Any) -> list[Any]:
+        """The first value of each row a select returns."""
+        return [found[0] for found in self._select(statement)]
 
 
 @pytest.fixture
@@ -173,12 +225,14 @@ def _batch(number: int, *step_ids: int, text: str = "hi", **more: Any) -> Sessio
     )
 
 
-async def _add(database: Database, store: Any, batch: SessionBatch) -> Any:
+async def _add(
+    database: Database, store: Any, batch: SessionBatch, workflow: UUID = WORKFLOW
+) -> Any:
     """Send *batch* as a request of 100 bytes."""
     return await trace_ingest.add_batch(
         database,  # type: ignore[arg-type]
         store,
-        WORKFLOW,
+        workflow,
         batch,
         n_bytes=100,
     )
@@ -298,6 +352,82 @@ async def test_one_run_name_in_two_lanes_is_two_runs(
     assert database.run is not None and ended.run_id == database.run.run_id
 
 
+OTHER_WORKFLOW = UUID(int=2)
+
+
+@pytest.mark.parametrize(
+    ("workflow", "other"),
+    [
+        (OTHER_WORKFLOW, {}),
+        (WORKFLOW, {"lane": "mac"}),
+        (WORKFLOW, {"run": "r2"}),
+        (WORKFLOW, {"cli": "codex"}),
+        (WORKFLOW, {"session": "s2"}),
+    ],
+    ids=["workflow", "lane", "run", "cli", "session"],
+)
+@pytest.mark.parametrize("reverse", [False, True], ids=["second", "first"])
+async def test_a_session_is_its_workflow_lane_run_cli_and_name(
+    database: Database,
+    store: LocalNamedObjectStore,
+    workflow: UUID,
+    other: dict[str, str],
+    reverse: bool,
+) -> None:
+    """Two sessions that differ in one of the five count, and end, on their own,
+    whichever of the two the database holds first."""
+    folder = TraceFolder(folder_id=OTHER_WORKFLOW, owner_id="stranger")
+    database.rows["trace_folders"].insert(0 if reverse else 1, folder)
+    pair = [(WORKFLOW, _batch(1, 1)), (workflow, _batch(1, 1).model_copy(update=other))]
+    if reverse:
+        pair.reverse()
+    made = [await _add(database, store, batch, where) for where, batch in pair]
+    where, sent = pair[1]
+    again = sent.model_copy(update={"batch": 2, "steps": _batch(2, 2).steps})
+    await _add(database, store, again, where)
+
+    rows = {row.session_id: row for row in database.rows["trace_sessions"]}
+    first, second = (rows[receipt.session_id] for receipt in made)
+    assert (first.last_batch, second.last_batch) == (1, 2)
+
+    await trace_ingest.end_run(
+        database,  # type: ignore[arg-type]
+        where,
+        sent.run,
+        lane=sent.lane,
+        cli=sent.cli,
+        cli_session_id=sent.session,
+    )
+    assert first.ended_at is None and second.ended_at is not None
+
+
+async def test_ending_a_run_leaves_the_other_runs_sessions_open(
+    database: Database, store: LocalNamedObjectStore
+) -> None:
+    """Two runs in one lane, each with a session of the same name."""
+    await _add(database, store, _batch(1, 1))
+    await _add(database, store, _batch(1, 1).model_copy(update={"run": "r2"}))
+
+    ended = await trace_ingest.end_run(database, WORKFLOW, "r2")  # type: ignore[arg-type]
+
+    runs = {run.run_id: run.ended_at for run in database.rows["trace_runs"]}
+    sessions = {s.run_id: s.ended_at for s in database.rows["trace_sessions"]}
+    assert [run for run, at in runs.items() if at] == [ended.run_id]
+    assert [run for run, at in sessions.items() if at] == [ended.run_id]
+
+
+async def test_a_run_that_does_not_exist_cannot_be_ended(
+    database: Database, store: LocalNamedObjectStore
+) -> None:
+    """A mistyped name must not end the run beside it."""
+    await _add(database, store, _batch(1, 1))
+
+    with pytest.raises(RunNotFound):
+        await trace_ingest.end_run(database, WORKFLOW, "r2")  # type: ignore[arg-type]
+
+    assert database.run is not None and database.run.ended_at is None
+
+
 def test_a_sender_that_names_no_lane_uses_the_default_one() -> None:
     """A batch and an end must agree, or the end would miss the run."""
     assert _batch(1).lane == RunEnd(run="r").lane == "default"
@@ -397,7 +527,8 @@ async def test_a_workflow_deleted_during_the_write_leaves_no_object(
     async def deleting(name: str, data: bytes) -> bool:
         """Write, while another request deletes the workflow and its rows."""
         wrote = await write(name, data)
-        database.exists, database.run, database.session = False, None, None
+        for rows in database.rows.values():
+            rows.clear()
         return wrote
 
     monkeypatch.setattr(store, "write_new", deleting)

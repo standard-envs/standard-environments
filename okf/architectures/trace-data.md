@@ -355,12 +355,12 @@ with no lanes says so in the viewer pane.
 
 A workflow is a trace folder: its id is the `folder_id`. A user's own agents send their
 steps to it while they work. `trace_runs` holds one row per run, named by the sender and
-unique in its lane of the workflow, with its folder and an optional `source_url` link. The
-sender names the lane too, and one that names none gets `default`. `trace_sessions` holds
-one row per CLI session or subagent in a run: its CLI and the CLI's own id, its seat, its
-parent by name, the last batch number, step and token counts, and the prefix of the key
-that opened it. `trace_group_id` is for the finished session saved as an ordinary trace; nothing
-writes it yet.
+unique in its lane of the workflow, with its folder and an optional `source_url` link, which
+nothing writes until STA-1181. The sender names the lane too, and one that names none gets
+`default`. `trace_sessions` holds one row per CLI session or subagent in a run: its CLI and
+the CLI's own id, its seat, its parent by name, the last batch number, step and token
+counts, and the prefix of the key that opened it. `trace_group_id` is for the finished
+session saved as an ordinary trace; nothing writes it yet.
 
 | Route | Does |
 | -- | -- |
@@ -419,9 +419,8 @@ the root:
 a `.` or another special character stays one path part (`workflow_prefix`). The server names
 the folder when it makes the run and never renames it: the UTC start, then the first 8
 characters of the lead session's id. The lead is the first batch's `parent_session`, or its
-`session` when it has none. The run's own id stands in when a service caller starts the run,
-when the lead's id has characters other than letters, digits and `-`, or when another run in
-the lane already has that folder.
+`session` when it has none. The run's own id stands in when the lead's id has characters
+other than letters, digits and `-`, or when another run in the lane already has that folder.
 
 Batches are in that folder at `live/<session_id>/batches/NNNNNNNN.jsonl`, one
 `LiveStepBatch` each, readable by `LiveRelayReader` with the run's prefix plus `live/` and a

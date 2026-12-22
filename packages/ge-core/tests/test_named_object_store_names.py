@@ -20,6 +20,9 @@ from ge_core.gcp_batch.objects import (
     NamedObjectStore,
 )
 
+#: How long a test waits for another thread; only a failing or a starved one takes it.
+WAIT_SECONDS = 5
+
 
 async def test_local_store_lists_names_under_a_prefix_sorted(tmp_path: Path) -> None:
     store = LocalNamedObjectStore(tmp_path)
@@ -258,7 +261,7 @@ async def test_local_write_new_lets_one_of_two_racing_writers_win(
 ) -> None:
     """Both have written their bytes before either publishes them, so a check for the
     name made before the write would let both through."""
-    both = threading.Barrier(2, timeout=0.5)
+    both = threading.Barrier(2, timeout=WAIT_SECONDS)
     write_bytes = Path.write_bytes
 
     def together(path: Path, data: bytes) -> int:
@@ -328,12 +331,12 @@ async def test_local_write_new_leaves_the_event_loop_free(
     def slow(*args: Any, **kwargs: Any) -> Any:
         """Hang until the event loop frees the call."""
         hanging.set()
-        assert freed.wait(0.5), f"{call} held up the event loop"
+        assert freed.wait(WAIT_SECONDS), f"{call} held up the event loop"
         return real(*args, **kwargs)
 
     monkeypatch.setattr(owner, call, slow)
     writing = asyncio.create_task(store.write_new("users/u/a", b"1"))
-    assert await asyncio.to_thread(hanging.wait, 0.5)
+    assert await asyncio.to_thread(hanging.wait, WAIT_SECONDS)
     freed.set()
 
     assert await writing is True
@@ -373,13 +376,13 @@ async def test_gcs_write_new_leaves_the_event_loop_free() -> None:
     def upload(_data: bytes, **_options: Any) -> None:
         """Hang until the event loop frees the upload."""
         hanging.set()
-        assert freed.wait(0.5), "the upload held up the event loop"
+        assert freed.wait(WAIT_SECONDS), "the upload held up the event loop"
 
     blob = SimpleNamespace(upload_from_string=upload)
     client = SimpleNamespace(bucket=lambda _: SimpleNamespace(blob=lambda _: blob))
     store = GcsNamedObjectStore("bucket", project="p", client=client)
     writing = asyncio.create_task(store.write_new("a", b"1"))
-    assert await asyncio.to_thread(hanging.wait, 0.5)
+    assert await asyncio.to_thread(hanging.wait, WAIT_SECONDS)
     freed.set()
 
     assert await writing is True

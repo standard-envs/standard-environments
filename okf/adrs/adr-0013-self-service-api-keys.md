@@ -1,7 +1,7 @@
 ---
 type: adr
 title: "ADR-0013: Self-Service CLI Keys Expire, Need OIDC and a Push-Capable Role"
-description: "Users make their own `ge` CLI keys in Settings: browser session only, OIDC deployments only, push-capable roles only, every key expiring within a year (90 days unless chosen); the API caps each user at two uploads at once on routes that take deps.upload_slot (not a harness or MCP push), per process, which is the whole service while it runs as one process."
+description: "Users make their own `ge` CLI keys in Settings: browser session only, OIDC deployments only, push-capable roles only, every key expiring within a year (90 days unless chosen); the API caps each user at two uploads at once on routes that take deps.upload_slot (not a harness or MCP push, nor a live workflow batch), per process, which is the whole service while it runs as one process."
 resource: "services/api/src/ge_api/services/api_keys.py"
 tags:
   - adr

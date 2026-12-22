@@ -217,7 +217,8 @@ class TraceRun(Base):
     lane: Mapped[str] = mapped_column(sa.Text, nullable=False)
     name: Mapped[str] = mapped_column(sa.Text, nullable=False)
     folder: Mapped[str] = mapped_column(sa.Text, nullable=False)
-    #: The page that started the run, shown as a link; NULL for a run an agent named.
+    #: The page that started the run, shown as a link; NULL for a run an agent named,
+    #: which is every run until STA-1181.
     source_url: Mapped[str | None] = mapped_column(sa.Text)
     started_at: Mapped[datetime] = mapped_column(Timestamp, nullable=False)
     last_event_at: Mapped[datetime] = mapped_column(Timestamp, nullable=False)
@@ -256,7 +257,7 @@ class TraceSession(Base):
     parent_cli_session_id: Mapped[str | None] = mapped_column(sa.Text)
     seat: Mapped[str | None] = mapped_column(sa.Text)
     #: Public prefix of the SE key that opened the session, which `gateway_key_runs`
-    #: files the same session's gateway calls under; NULL for a service caller.
+    #: files the same session's gateway calls under; NULL when no key did.
     se_key_prefix: Mapped[str | None] = mapped_column(sa.Text)
     last_batch: Mapped[int] = mapped_column(
         sa.Integer, nullable=False, server_default=sa.text("0")
