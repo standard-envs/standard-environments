@@ -13,7 +13,7 @@ import { retryableStatus } from "@/lib/stream-backoff";
 
 const finiteNonnegative = z.number().finite().nonnegative();
 
-/** Wire shape for one workflow run (ADR-0078). */
+/** Wire shape for one workflow run (ADR-0079). */
 export const workflowRunSchema = z.object({
   run_id: z.string().min(1),
   workflow_id: z.string().min(1),
