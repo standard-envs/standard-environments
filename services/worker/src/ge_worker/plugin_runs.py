@@ -977,14 +977,58 @@ def _check_seat_route(
         raise PluginRunUnavailable("the seat's recorded gateway key is not live")
 
 
-async def release_new_seat_key(
-    lifecycle: GatewayRouteLifecycle, key: GatewayRoute
+@dataclass
+class SeatActivation:
+    """Keep a seat's new key across ORM rollback, separate from adopted keys."""
+
+    grant: JobSeatCredential
+    minted: GatewayRoute | None = None
+
+
+async def undo_seat_activation(
+    session: AsyncSession,
+    lifecycle: GatewayRouteLifecycle,
+    job_id: UUID,
+    seats: dict[str, SeatActivation],
 ) -> None:
-    """Try to revoke a new seat key without hiding the launch failure."""
-    try:
-        await lifecycle.release(key)
-    except Exception:  # noqa: BLE001 -- attempt every remaining revoke
-        logger.warning("failed to revoke new seat route %s", key.job_id)
+    """Revoke new keys and hand failed revokes to the existing ended-route sweep."""
+    refused = {}
+    for role, seat in seats.items():
+        if seat.minted is None:
+            continue
+        try:
+            await lifecycle.release(seat.minted)
+        except Exception:  # noqa: BLE001 -- attempt every remaining revoke
+            refused[role] = seat.minted
+    if not refused:
+        return
+    # Discard the failed activation before saving the cleanup request. A retry
+    # may mint a different token between rollback and reacquiring these locks.
+    await session.rollback()
+    routes = await session.scalars(
+        sa.select(PluginRunGatewayRoute)
+        .where(
+            PluginRunGatewayRoute.run_id == job_id,
+            PluginRunGatewayRoute.role.in_(tuple(refused)),
+        )
+        .order_by(PluginRunGatewayRoute.role)
+        .with_for_update()
+    )
+    for route in routes:
+        key = refused[route.role]
+        if (
+            route.route_id == key.job_id
+            and route.gateway_id == key.gateway_id
+            and route.key_alias == key.key_alias
+            and route.secret_ref == key.secret_ref
+            and route.token_id in (None, key.token_id)
+            and route.released_at is None
+            and route.ended_at is None
+        ):
+            # With no committed token the lifecycle revokes by the frozen alias.
+            route.ended_at = datetime.now(UTC)
+            request_gateway_cleanup(session)
+    await session.commit()
 
 
 async def activate_gateway(
@@ -993,7 +1037,7 @@ async def activate_gateway(
     route: PluginRunGatewayRoute,
     *,
     payer: str,
-    seat: JobSeatCredential | None = None,
+    seat: SeatActivation | None = None,
 ) -> GatewayRuntime:
     """Adopt a live seat key or mint a model-scoped key. A plugin, chat or judge
     activation replaces its previous key."""
@@ -1019,7 +1063,7 @@ async def activate_gateway(
     if credential is None:
         raise PluginRunUnavailable("The saved credential is unavailable")
     if seat is not None:
-        _check_seat_route(lifecycle, seat, route, credential)
+        _check_seat_route(lifecycle, seat.grant, route, credential)
     elif replaced:
         await _reprice(deps, session, route)
     # Review (PR 1614), edge case: this locks the credential after the run's row, the
@@ -1049,6 +1093,8 @@ async def activate_gateway(
             deployment_alias=route.deployment_alias,
         )
     )
+    if seat is not None:
+        seat.minted = activated
     try:
         if (activated.key_alias, activated.secret_ref) != (
             route.key_alias,
@@ -1057,12 +1103,9 @@ async def activate_gateway(
             raise RuntimeError("gateway activation disagreed with the run's route")
         runtime = await lifecycle.runtime(activated)
     except BaseException:
-        # The row rolls back to the last generation's release, so nothing else would
-        # revoke this key: revoke it here before the failure propagates.
+        # The team caller revokes its new keys together, including this one.
         if seat is None:
             await lifecycle.release(activated)
-        else:
-            await release_new_seat_key(lifecycle, activated)
         raise
     # Review (PR 1614), shown not to occur: `credentials migrate-store` runs with the
     # API and worker stopped (main-vm.md cutover steps 2-3), so no activation can

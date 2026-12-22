@@ -2087,10 +2087,16 @@ vault. A fresh route gets a new key. The method returns each seat's alias
 and runtime with its protocol and token rates after commit.
 
 If activation or commit fails, the worker tries to revoke the keys it just
-minted. It leaves adopted keys and the judge alone. A failed revoke can
-leave a key live. The next mint clears its alias. Hosted launch does not
-call this method yet. Terminal usage, recovery and delivery of seat secrets
-remain outside this path.
+minted. It leaves adopted keys and the judge alone. If a revoke fails, the
+worker rolls back and locks the affected roles again. It marks a route ended
+and asks for cleanup if the route ID, gateway, key alias and secret reference
+still match, the token is absent or the same, and the route is neither ended
+nor released. Cleanup revokes by alias when the token never committed.
+A newer token stays untouched. If the cleanup write also fails, the worker
+logs the job ID and a key can remain live until alias recovery or expiry.
+
+Hosted launch does not call this method yet. Terminal usage, job completion
+cleanup and delivery of seat secrets remain outside this path.
 
 ## Multi-agent team gateway bridge (2026-12-08, STA-571)
 

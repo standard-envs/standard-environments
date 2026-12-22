@@ -49,3 +49,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched for team harness, seat, key, credential, submission and plugin_run_gateway_routes references. Matches concerned team sizing and chat sessions. Did not reread these notes."
+- note: "okf/architectures/platform-gateway.md"
+  by: "codex/sta-1073c-team-byok-routes"
+  at: "2026-12-22T16:06:10.505002Z"
+  kind: reread
+  status: pass
+  method: "Compared Hosted team seat keys with activate_gateway, undo_seat_activation, team_gateway_runtimes, the session cleanup hook, ended role sweep and LiteLLM release. Other sections outside this check."
+  details: "A refused revoke after a failed activation now requests cleanup for matching seat routes after rollback."

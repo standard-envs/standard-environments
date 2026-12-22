@@ -18,6 +18,7 @@ from ge_api.db.tables import (
     UserCredential,
 )
 from ge_api.services.credentials import CredentialForbidden, CredentialUnusable
+from ge_api.services.gateway_cleanup import CLEANUP_KEY
 from ge_cli_core.models.model_shapes import login_deployment_alias
 from ge_core.models.credential import CredentialKind, CredentialProvider
 from ge_core.ports.runner import RunStatus
@@ -57,6 +58,7 @@ class Attempt:
         ):
             self.add(name, key)
         self.session = AsyncMock(spec=AsyncSession)
+        self.session.sync_session = MagicMock(info={})
         self.session.__aenter__.return_value = self.session
         self.session.get.side_effect = self.get
         self.session.scalars.side_effect = self.rows
@@ -245,6 +247,68 @@ async def test_failure_releases_new_keys_but_keeps_an_adopted_seat_and_judge(
     )
     assert judge not in released
     assert a.token_id == "existing"
+
+
+@pytest.mark.parametrize(
+    "failure", ["mint", "runtime", "commit", "replacement", "mixed"]
+)
+async def test_failed_revoke_survives_rollback(
+    monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    """Retry failed revokes through cleanup without ending a newer or adopted key."""
+    attempt = Attempt(monkeypatch)
+    adopted, first, last = attempt.routes
+    adopted.token_id, adopted.minted_at = "adopted", datetime.now(UTC)
+    attempt.gateway.failed_releases = 1 if failure == "mixed" else 2
+    session = attempt.session
+    committed: list[set[str]] = []
+
+    def rollback() -> None:
+        """Revert uncommitted token fields and allow a replacement to win the lock."""
+        for route in (first, last):
+            route.token_id = route.minted_at = route.ended_at = None
+        if failure == "replacement":
+            first.token_id, first.minted_at = "replacement", datetime.now(UTC)
+
+    def commit() -> None:
+        """Snapshot the cleanup transaction after a failed activation."""
+        if failure == "commit" and not session.rollback.await_count:
+            raise OSError("commit")
+        committed.append({r.role for r in attempt.routes if r.ended_at is not None})
+
+    session.rollback.side_effect = rollback
+    session.commit.side_effect = commit
+    if failure != "commit":
+        method = "runtime" if failure in ("runtime", "mixed") else "prepare"
+        original = getattr(attempt.gateway, method)
+
+        async def fail_last(request: Any) -> Any:
+            """Break the final seat before or after minting its key."""
+            if request.job_id == last.route_id:
+                raise OSError(failure)
+            return await original(request)
+
+        monkeypatch.setattr(attempt.gateway, method, fail_last)
+    with pytest.raises(OSError, match=failure):
+        await attempt.activate()
+    session.rollback.assert_awaited_once()
+    assert adopted.token_id == "adopted" and adopted.ended_at is None
+    if failure == "replacement":
+        assert first.token_id == "replacement" and first.ended_at is None
+        assert not session.sync_session.info.get(CLEANUP_KEY)
+        return
+    pending = [first] if failure in ("mint", "mixed") else [first, last]
+    assert committed == [{route.role for route in pending}]
+    assert session.sync_session.info[CLEANUP_KEY] is True
+    if failure == "mint":
+        assert not await attempt.service._revoke_plugin_route(attempt.gateway, first)
+        assert first.ended_at is not None and first.released_at is None
+    for route in pending:
+        assert route.token_id is None
+        assert route.released_at is None
+        assert await attempt.service._revoke_plugin_route(attempt.gateway, route)
+        assert attempt.gateway.released[-1].key_alias == f"ge-job-{route.route_id}"
+        assert route.released_at is not None
 
 
 async def test_unminted_seat_frozen_on_another_gateway(

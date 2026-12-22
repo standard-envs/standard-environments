@@ -1408,6 +1408,8 @@ def seat_gateway_model(
     capability, route = team_cli_route(binding["harness"], key.provider, key.kind)
     row = route.catalog_provider
     protocol = PINNED_HARNESS_PROVIDER_SUPPORT[capability.harness].gateway_protocol
+    # Review #4381: resolve_team_seat turns bare BYOK picks into Harbor names.
+    # The persisted binding must match that same name on admission and adoption.
     model = binding["model"]
     if (
         binding["route"] != "byok"

@@ -485,10 +485,11 @@ from ge_worker.placement_observer import GroupPick, PlacementDecisionObserver
 from ge_worker.plugin_runs import (
     GatewayActivation,
     PluginRunUnavailable,
+    SeatActivation,
     activate_gateway,
     escalate_stuck_release,
     plugin_gateway_route,
-    release_new_seat_key,
+    undo_seat_activation,
 )
 from ge_worker.run_group_concurrency import (
     RunGroupConcurrencyAdmission,
@@ -1599,7 +1600,7 @@ class JobService:
                 .order_by(JobSeatCredential.credential_id, JobSeatCredential.seat_name)
             )
             grants = {
-                seat_role(seat.seat_name): seat
+                seat_role(seat.seat_name): SeatActivation(seat)
                 for seat in seats
                 if seat.binding and seat.binding.get("route") == "byok"
             }
@@ -1632,18 +1633,14 @@ class JobService:
                 catalogs=self._model_catalogs,
             )
             runtimes = {}
-            minted: list[GatewayRoute] = []
             try:
                 for role, seat in grants.items():
                     route = routes[role]
-                    fresh = route.token_id is None
                     runtime = await activate_gateway(
                         deps, session, route, payer=job.submitted_by, seat=seat
                     )
-                    if fresh:
-                        minted.append(plugin_gateway_route(route))
                     runtime = self._runtime_on_lane(job, runtime, current_gateway=True)
-                    runtimes[seat.seat_name] = (
+                    runtimes[seat.grant.seat_name] = (
                         route.cli_model,
                         replace(
                             runtime,
@@ -1653,10 +1650,10 @@ class JobService:
                     )
                 await session.commit()
             except BaseException:
-                # A failed commit expires ORM rows. The snapshots still name the
-                # keys this activation minted, separate from adopted and judge keys.
-                for key in minted:
-                    await release_new_seat_key(lifecycle, key)
+                try:
+                    await undo_seat_activation(session, lifecycle, job_id, grants)
+                except Exception:  # noqa: BLE001 -- preserve the activation failure
+                    logger.error("could not record seat key cleanup for job %s", job_id)
                 raise
             return runtimes
 
