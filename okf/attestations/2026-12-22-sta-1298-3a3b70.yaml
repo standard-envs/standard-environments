@@ -1,0 +1,7 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "grok/sta-1298"
+  at: "2026-12-22T13:31:34.515579Z"
+  kind: reread
+  status: pass
+  method: "Read the changed sentence against run-groups-table.tsx, where the detail and lineage sections skip the read error alert when its text equals the recheck notice. The rest of the note was not re-read."
+  details: "A failed recheck of a run group or its execution lineage shows its message once."

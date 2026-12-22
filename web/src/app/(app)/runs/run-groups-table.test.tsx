@@ -11,6 +11,7 @@ import { runGroupKey, runGroupLineageKey } from "@/data/run-groups-hooks";
 import { emitChange, installFakeEventSource, liveWrapper, markReady, streamSubjects } from "@/lib/live-events.test-support";
 import { appears } from "@/test/events";
 
+import { createQueryClient } from "@/lib/query-client";
 import { formatViewerTime } from "@/lib/utils";
 import * as identityStore from "@/lib/identity-store";
 import { DATASET_ID, GROUP_ID, groupWire, pageOf, renderTable } from "./run-groups.test-support";
@@ -3308,6 +3309,104 @@ it.each(["detail", "lineage"] as const)("retires an invalidated %s action while 
   });
   expect(region.getByText(evidence)).toBeVisible();
   expect(region.queryByRole("button", { name })).toBeNull();
+});
+
+/** Alerts whose text is exactly the recheck's message, in document order. */
+function recheckAlerts(message: string) {
+  return screen.getAllByRole("alert").filter((alert) => alert.textContent === message);
+}
+
+/** The table inside the tab's live stream, so a recheck can finish. */
+function renderLiveTable() {
+  installFakeEventSource();
+  const client = createQueryClient();
+  const { Wrapper } = liveWrapper(client);
+  const view = render(<Wrapper><RunGroupsTable devUserId="dev-contributor" source={datasetSource(DATASET_ID)} /></Wrapper>);
+  return { client, view };
+}
+
+it("shows one alert when a lineage workbench recheck answers 404", async () => {
+  const message = "Run-group lineage request failed with HTTP 404";
+  const wire = groupWire();
+  const lineage = { items: [lineageItem], total: 1, limit: 50, next_cursor: null };
+  let fail = false;
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+    const path = String(input);
+    const source = path === apiUrl(`/run-groups/${GROUP_ID}`) ? "detail" : path.includes("/lineage?") ? "lineage" : null;
+    if (!source) return pageResponse(wire);
+    if (fail && source === "lineage") return Response.json({ detail: "missing" }, { status: 404 });
+    return Response.json({ ...(source === "detail" ? wire : lineage), workbench_targets: groupWorkbenchTargets });
+  }));
+  renderLiveTable();
+  await expandGroup();
+  const region = within(await appears(() => screen.queryByRole("region", { name: /Execution lineage of group/ })));
+  const button = await appears(() => region.queryByRole("button", { name: "job 3990fc52" }));
+  await act(async () => { markReady(); });
+
+  fail = true;
+  act(() => { fireEvent.click(button); });
+  await waitFor(() => expect(recheckAlerts(message)).toHaveLength(1));
+  expect(push).not.toHaveBeenCalled();
+});
+
+it("shows one alert when a detail workbench recheck answers 404", async () => {
+  const message = "Run group request failed with HTTP 404";
+  const summary: Record<string, unknown> = { ...groupWire() };
+  delete summary.children;
+  delete summary.harbor_aggregates;
+  replica.rows = [{ groupId: GROUP_ID, summary: { ...summary, has_nonterminal_child: false, has_analyzable_slots: false } }];
+  const wire = groupWire();
+  let fail = false;
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+    const path = String(input);
+    if (path === apiUrl(`/run-groups/${GROUP_ID}`)) {
+      return fail ? new Response("", { status: 404 }) : Response.json({ ...wire, workbench_targets: groupWorkbenchTargets });
+    }
+    if (path.includes("/lineage?")) return Response.json({ items: [lineageItem], total: 1, limit: 50, next_cursor: null, workbench_targets: groupWorkbenchTargets });
+    return pageResponse(wire);
+  }));
+  renderLiveTable();
+  await expandGroup();
+  const region = within(await appears(() => screen.queryByRole("region", { name: /Jobs in group/ })));
+  const button = await appears(() => region.queryByRole("button", { name: "acme/fix-login" }));
+  await act(async () => { markReady(); });
+
+  fail = true;
+  act(() => { fireEvent.click(button); });
+  await waitFor(() => expect(recheckAlerts(message)).toHaveLength(1));
+  expect(push).not.toHaveBeenCalled();
+});
+
+/** PAGE2 recovered by remounting the row. A 404 drops the cached read, so the control is gone and cannot be clicked again. */
+it("shows no lineage recheck alert after the failed row remounts and the read succeeds", async () => {
+  const message = "Run-group lineage request failed with HTTP 404";
+  const wire = groupWire();
+  const lineage = { items: [lineageItem], total: 1, limit: 50, next_cursor: null };
+  let fail = false;
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+    const path = String(input);
+    const source = path === apiUrl(`/run-groups/${GROUP_ID}`) ? "detail" : path.includes("/lineage?") ? "lineage" : null;
+    if (!source) return pageResponse(wire);
+    if (fail && source === "lineage") return Response.json({ detail: "missing" }, { status: 404 });
+    return Response.json({ ...(source === "detail" ? wire : lineage), workbench_targets: groupWorkbenchTargets });
+  }));
+  const { view } = renderLiveTable();
+  await expandGroup();
+  const region = within(await appears(() => screen.queryByRole("region", { name: /Execution lineage of group/ })));
+  const button = await appears(() => region.queryByRole("button", { name: "job 3990fc52" }));
+  await act(async () => { markReady(); });
+
+  fail = true;
+  act(() => { fireEvent.click(button); });
+  await waitFor(() => expect(recheckAlerts(message).length).toBeGreaterThan(0));
+
+  fail = false;
+  view.unmount();
+  renderLiveTable();
+  await expandGroup();
+  const remounted = within(await appears(() => screen.queryByRole("region", { name: /Execution lineage of group/ })));
+  await appears(() => remounted.queryByRole("button", { name: "job 3990fc52" }));
+  expect(screen.queryByText(message)).toBeNull();
 });
 
 /** A lineage page opens at its first execution, even one React Query serves from cache. */

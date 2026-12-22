@@ -684,6 +684,7 @@ function GroupRow({
             {detailNavigation.notice && (
               <p role="alert" className="text-err">{detailNavigation.notice}</p>
             )}
+            {/* The recheck's notice repeats the read's own error, so the read's alert stands down. */}
             <div className="mt-1">
               <RowLink
                 href={`${sourceHref(source)}?view=runs&group=${group.groupId}`}
@@ -1115,9 +1116,9 @@ function GroupRow({
             </div>
             {listed.summaryFacts && !freshDetail ? (
               // A replica row's jobs come from the detail read: say so while it pends or fails.
-              !expanded ? null : detail.error ? (
+              !expanded ? null : detail.error && detail.error.message !== detailNavigation.notice ? (
                 <p role="alert" className="mt-1 font-mono text-[11.5px] text-err">{detail.error.message}</p>
-              ) : (
+              ) : detail.error ? null : (
                 <p className="mt-1 font-mono text-[11.5px] text-muted">Loading the group&apos;s jobs…</p>
               )
             ) : !group.trialDataVisible ? null : (
@@ -1164,7 +1165,7 @@ function GroupRow({
             <div className="mt-3 border-t border-border-soft pt-2">
               <span className="section-label">execution lineage</span>
               {lineageNavigation.notice && <p role="alert" className="text-err">{lineageNavigation.notice}</p>}
-              {lineage.error ? (
+              {lineage.error && lineage.error.message !== lineageNavigation.notice ? (
                 <p role="alert" className="mt-1 text-err">
                   {lineage.error.message}
                 </p>

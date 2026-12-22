@@ -72,3 +72,21 @@ it.each(["revoked", "network error", "viewer changed"])("never opens a stale tar
   if (reason === "network error") expect(screen.getByRole("alert")).toHaveTextContent("Read failed (503)");
   if (reason === "revoked") expect(screen.getByRole("alert")).toHaveTextContent("This task is unavailable.");
 });
+
+it("clears the failure notice once a later activation opens the task", async () => {
+  const failed = deferred<Source>();
+  const recovered = deferred<Source>();
+  const read = vi.fn<() => Promise<Source>>().mockReturnValueOnce(failed.promise).mockReturnValueOnce(recovered.promise);
+  const { client } = mountPanel(read);
+  fireEvent.click(screen.getByRole("button", { name: "Open task" }));
+  const first = client.getQueryCache().find({ queryKey: ["workbench-test", "viewer-a"] })?.promise;
+  await act(async () => { failed.reject(new Error("Read failed (503)")); await first?.catch(() => {}); });
+  expect(screen.getByRole("alert")).toHaveTextContent("Read failed (503)");
+
+  const navigated = deferred<string>();
+  push.mockImplementationOnce(navigated.resolve);
+  fireEvent.click(screen.getByRole("button", { name: "Open task" }));
+  await act(async () => { recovered.resolve({ href: "/tasks/restored" }); await navigated.promise; });
+  expect(push).toHaveBeenCalledExactlyOnceWith("/tasks/restored");
+  expect(screen.queryByRole("alert")).toBeNull();
+});
