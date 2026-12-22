@@ -1,0 +1,12 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1392-store-compact-values"
+  at: "2026-12-22T22:28:05.035030Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because a note it depends on changed (analyze-board.md or zero-display-sync.md, for STA-1392's values parts beside the Analyze cells). Searched the whole file with rg -i for analyze_board_parts, analyze_parts, task_values, first_view, BOARD_SECTIONS, analyzeBoards, publicSelection, drain_public_asks, ADR-0061, ADR-0089 and assemble: no match. The note was not re-read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/sta-1392-store-compact-values"
+  at: "2026-12-22T22:28:05.035030Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because a note it depends on changed (analyze-board.md or zero-display-sync.md, for STA-1392's values parts beside the Analyze cells). Searched the whole file with rg -i for analyze_board_parts, analyze_parts, task_values, first_view, BOARD_SECTIONS, analyzeBoards, publicSelection, drain_public_asks, ADR-0061, ADR-0089 and assemble: no match. The note was not re-read."

@@ -49,6 +49,9 @@ from ge_api.services.run_visibility import EVIDENCE_KEY
 from ge_api.services.task_access import public_benchmark
 from ge_api.services.task_keys import SIGNED_IN_KEY
 from ge_core.ports.identity import Principal, Role
+from ge_core.process_logging import info_line
+
+_grant_line = info_line(f"{__name__}.grants")
 
 #: The board registry's stored tables: every kind's, then a custom benchmark's alone.
 _BOARDS = tuple(table for owner in BOARD_OWNERS for table in owner.tables)
@@ -425,6 +428,10 @@ async def drain_public_asks(
                     PublicAnalyzeBoard.board_id == sa.any_(uuid_array(gone))
                 )
             )
+        granted = sa.select(PublicAnalyzeBoard.board_id).where(
+            PublicAnalyzeBoard.board_id == sa.any_(uuid_array(wanted))
+        )
+        kept = {b for (b,) in await writer.execute(granted)} if wanted else set()
         await _replace_public(writer, PublicAnalyzeBoard, list(wanted.values()))
         if stale_states := done - wanted_states.keys():
             await writer.execute(
@@ -437,6 +444,8 @@ async def drain_public_asks(
             await writer.execute(
                 sa.delete(ask).where(ask.board_id == sa.any_(uuid_array(done)))
             )
+    if restored := wanted.keys() - kept:
+        _grant_line.info("public Analyze grants restored boards=%d", len(restored))
     return bool(valid), False
 
 

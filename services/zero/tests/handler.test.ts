@@ -387,6 +387,7 @@ test('board parts open under one of the board\'s stored keys and nothing else, n
   assert.ok(parts, 'the board\'s parts follow the key row');
   assert.deepEqual(parts.correlation, {parentField: ['board_id'], childField: ['board_id']});
   requireScalar(parts.subquery, 'part', 'NOT LIKE', '["pageEvidence"%');
+  requireScalar(parts.subquery, 'part', 'NOT LIKE', '["task_values"%');
   const malformed = await handleRequest(request('analyzeBoards.parts', {boardId: 'not-a-board'}));
   assert.equal(malformed.status, 400);
 });
@@ -411,7 +412,7 @@ test('a public selection opens its shared answer and both boards\' parts under o
     const related = (ast.related ?? []).filter(item => item.subquery.table === 'analyze_board_parts');
     assert.deepEqual(related.map(item => item.correlation).sort((a, b) => a.parentField[0].localeCompare(b.parentField[0])),
       [{parentField: ['board_id'], childField: ['board_id']}, {parentField: ['judge_board_id'], childField: ['board_id']}]);
-    for (const parts of related) requireScalar(parts.subquery, 'part', 'NOT LIKE', '["pageEvidence"%');
+    for (const parts of related) for (const hidden of ['["pageEvidence"%', '["task_values"%']) requireScalar(parts.subquery, 'part', 'NOT LIKE', hidden);
   }
 });
 

@@ -172,6 +172,17 @@ it("reads a named judge board with no parts, or only its mark, as no board yet",
   expect(boardFromParts(status as never, board as never, [{ part: BOARD_MARK, digest: "2", content: { why: "data" } }])).toBeUndefined();
 });
 
+it("reads the same board when its parts carry the first-view figures and a stray values part", () => {
+  const status = { board_id: "b", judge_board_id: null, computed_at: "", scores_updating: false, scores_stale: false, regrades: { regraded: 0, graded: 0 }, replicated: true, building: false };
+  const newer = [
+    ...parts.map((p) => (p.part === '["board"]' ? { ...p, content: { ...p.content, first_view: { cell_range: { reward: { n: 1, low: 0, high: 1 } }, frontier_tasks: {}, task_values: { c0: "d" }, later: "d" } } } : p)),
+    { part: '["task_values", "c0"]', digest: "d", content: { tasks: ["a/t1"], mean: { reward: [0.5] }, n: { reward: [1] } } },
+  ];
+  const read = boardFromParts(status as never, parts as never, null);
+  expect(read?.board.cells.length).toBeGreaterThan(0);
+  expect(boardFromParts(status as never, newer as never, null)).toEqual(read);
+});
+
 it("puts the viewer's invented-claim counts from the status into the replicated board's stats", () => {
   const claims = { configs: [{ config: "c0", invented: 1, assessed: 4, unknown: 2, rate: 0.25 }], total: { invented: 1, assessed: 4, unknown: 2, rate: 0.25 } };
   const status = { board_id: "b", judge_board_id: null, computed_at: "", scores_updating: false, scores_stale: false, regrades: { regraded: 0, graded: 0 }, replicated: true, building: false, invented_claims: claims };

@@ -9,6 +9,7 @@ import json
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+from functools import cached_property
 from typing import Any, cast
 from uuid import UUID
 
@@ -36,16 +37,17 @@ APART = ("tasks",)
 REST = "board"
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True)
 class Part:
     """One stored part: its name and its content."""
 
     part: str
     content: Any
 
-    @property
+    @cached_property
     def digest(self) -> str:
-        """The content's hash, which decides whether a refresh rewrites the part."""
+        """The content's hash, taken once: it decides whether a refresh rewrites the
+        part, and the board-wide part names it for a part loaded later."""
         text = json.dumps(self.content, sort_keys=True, separators=(",", ":"))
         return hashlib.sha256(text.encode()).hexdigest()
 
@@ -64,6 +66,14 @@ BOARD_PART = _name("board")
 #: Page evidence is stored beside board parts, but is not a board document section.
 EVIDENCE_NAME = "pageEvidence"
 EVIDENCE = _name(EVIDENCE_NAME)[:-1]
+#: Each run group's cell means and counts in one part, which a page loads after its
+#: first view (ADR-0089). No document section: every document read leaves it out.
+VALUES_NAME = "task_values"
+VALUES = _name(VALUES_NAME)[:-1]
+#: The board-wide part's key for what the first view reads in place of the cells.
+FIRST_VIEW = "first_view"
+#: The split sections a page loads with the values, after its first view.
+LATER = ("task_field", "tool_names")
 #: Why a board is marked: scores or removals changed, or its group's definition did.
 DATA, DEFINITION = "data", "definition"
 #: The weakest mark, a job scored in a run still going: written held, it asks no pass
@@ -79,10 +89,63 @@ SCORED: ContextVar[Mapping[UUID, Sequence[tuple[str, str, Sequence[str]]]] | Non
 HELD: ContextVar[set[UUID] | None] = ContextVar("analyze_held", default=None)
 
 
+def _values(cells: Iterable[Mapping[str, Any]]) -> dict[str, Part]:
+    """Each run group's values part: its tasks, then per measure each task's mean and
+    count at the task's place, None where it has no cell."""
+    groups: dict[str, list[Mapping[str, Any]]] = {}
+    for cell in cells:
+        groups.setdefault(cell["config"], []).append(cell)
+    parts: dict[str, Part] = {}
+    for config, own in groups.items():
+        # Sorted here, so the database's collation never moves the digest.
+        at = {t: i for i, t in enumerate(sorted({cell["task"] for cell in own}))}
+        mean: dict[str, list[float | None]] = {}
+        n: dict[str, list[int | None]] = {}
+        for cell in own:
+            key, place = cell["key"], at[cell["task"]]
+            if key not in mean:
+                mean[key], n[key] = [None] * len(at), [None] * len(at)
+            mean[key][place], n[key][place] = cell["mean"], cell["n"]
+        content = {"tasks": list(at), "mean": mean, "n": n}
+        parts[config] = Part(_name(VALUES_NAME, config), content)
+    return parts
+
+
+def _cell_range(cells: Iterable[Mapping[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Each measure's cell count, lowest and highest trial value; a cell with no bound
+    stands at its mean, as the page reads it."""
+    ranges: dict[str, dict[str, Any]] = {}
+    for cell in cells:
+        low = cell["mean"] if cell["lo"] is None else cell["lo"]
+        high = cell["mean"] if cell["hi"] is None else cell["hi"]
+        found = ranges.setdefault(cell["key"], {"n": 0, "low": low, "high": high})
+        found["n"] += 1
+        found["low"], found["high"] = min(found["low"], low), max(found["high"], high)
+    return ranges
+
+
+def _frontier_tasks(mean: Mapping[str, Sequence[float | None]]) -> dict[str, int]:
+    """How many tasks one run group has a reward for, and how many of those also have
+    each frontier card's measure: the counts a card leaves a group out on."""
+    # `analyze_stats` imports this module, so its registry is imported here.
+    from ge_api.services.analyze_stats import FRONTIER_MEASURES
+
+    rewards = mean.get("reward", ())
+    both = {
+        field: sum(
+            None not in pair for pair in zip(rewards, mean.get(key, ()), strict=False)
+        )
+        for field, (key, _) in FRONTIER_MEASURES.items()
+    }
+    return {"reward": sum(r is not None for r in rewards), **both}
+
+
 def split(document: dict[str, Any]) -> list[Part]:
-    """*document* as parts, which `assemble` turns back into an equal document."""
+    """*document* as parts, which `assemble` turns back into an equal document, and
+    beside them its cells' values parts and first-view figures (ADR-0089)."""
     rest = dict(document)
     parts: list[Part] = []
+    later: list[Part] = []
     for section, fields in SPLIT.items():
         if section not in rest:
             continue
@@ -91,12 +154,36 @@ def split(document: dict[str, Any]) -> list[Part]:
             runs.setdefault(tuple(row[f] for f in fields), []).append(row)
         # Left empty in the rest, so a section with no rows assembles as one.
         rest[section] = []
-        parts += [Part(_name(section, *key), rows) for key, rows in runs.items()]
+        made = [Part(_name(section, *key), rows) for key, rows in runs.items()]
+        parts += made
+        if section in LATER:
+            later += made
     for section in APART:
         if section in rest:
             parts.append(Part(_name(section), rest.pop(section)))
+    if "cells" in document:
+        values = _values(document["cells"])
+        parts += values.values()
+        later += values.values()
+        rest[FIRST_VIEW] = {
+            "cell_range": _cell_range(document["cells"]),
+            "frontier_tasks": {
+                config: _frontier_tasks(part.content["mean"])
+                for config, part in values.items()
+            },
+            "task_values": {config: part.digest for config, part in values.items()},
+            # One hash over every part loaded later, so the board-wide part moves
+            # whenever one of them does.
+            "later": Part("", {part.part: part.digest for part in later}).digest,
+        }
     parts.append(Part(_name(REST), rest))
     return parts
+
+
+def _in_document(name: str) -> bool:
+    """Whether a stored part is one of the document's: not the mark, nor a values part,
+    which repeats what the cells hold."""
+    return name != MARK and not name.startswith(VALUES)
 
 
 def assemble(parts: Iterable[tuple[str, Any]]) -> dict[str, Any]:
@@ -105,11 +192,11 @@ def assemble(parts: Iterable[tuple[str, Any]]) -> dict[str, Any]:
     document: dict[str, Any] = {}
     split_rows: dict[str, list[tuple[str, list[Any]]]] = {}
     for name, content in parts:
-        if name == MARK:
+        if not _in_document(name):
             continue
         section = json.loads(name)[0]
         if section == REST:
-            document.update(content)
+            document.update({k: v for k, v in content.items() if k != FIRST_VIEW})
         elif section in SPLIT:
             split_rows.setdefault(section, []).append((name, content))
         else:
@@ -129,7 +216,7 @@ def assemble_text(
     rest: dict[str, Any] = {}
     sections: dict[str, list[tuple[str, str]]] = {}
     for name, text in parts:
-        if name == MARK:
+        if not _in_document(name):
             continue
         key = json.loads(name)
         if key[0] == REST:
@@ -138,7 +225,8 @@ def assemble_text(
             sections.setdefault(key[0], []).append((name, edit(key, text)))
     # The rest keeps an empty list per split section; one with parts drops it, so no
     # key repeats.
-    rest = edit_rest({k: v for k, v in rest.items() if k not in sections})
+    left_out = {*sections, FIRST_VIEW}
+    rest = edit_rest({k: v for k, v in rest.items() if k not in left_out})
     members = [json.dumps(rest, separators=(",", ":"))[1:-1]]
     for section, named in sections.items():
         if section in SPLIT:
@@ -217,13 +305,15 @@ def document_parts(
     *columns: Any,
 ) -> sa.Select[Any]:
     """The *columns* of the document parts of these boards, as `read_documents` reads
-    them: no mark, no page evidence, and only the parts *prefixes* name when given."""
+    them: no mark, page evidence or values part, and only the parts *prefixes* name
+    when given."""
     query = sa.select(AnalyzeBoardPart.board_id, AnalyzeBoardPart.part, *columns).where(
         AnalyzeBoardPart.board_id.in_(
             list(board_ids) if isinstance(board_ids, Sequence) else board_ids
         ),
         AnalyzeBoardPart.part != MARK,
         ~AnalyzeBoardPart.part.startswith(EVIDENCE, autoescape=True),
+        ~AnalyzeBoardPart.part.startswith(VALUES, autoescape=True),
     )
     if prefixes:
         # A name less its closing bracket keeps its closing quote: ("cells",) matches

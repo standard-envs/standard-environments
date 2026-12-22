@@ -20,6 +20,7 @@ sources:
   - "web/src/components/analyze-board/analyze-board.tsx"
 related:
   - "okf/adrs/adr-0054-deferred-settlement-lock-order.md"
+  - "okf/adrs/adr-0089-analyze-first-view-parts.md"
   - "okf/architectures/analyze-board.md"
   - "okf/architectures/live-events.md"
   - "okf/architectures/zero-display-sync.md"
@@ -122,7 +123,9 @@ STA-1034-P2Z publishes `public_analyze_boards` and `public_analyze_states` to Ze
 with no ask, input or marker table. `analyzeBoards.publicSelection` takes a selection
 (a benchmark with a model setup, or a group with a named partition or, when none, its
 `is_default` row), never a board id, and returns the grant row under one of the viewer's
-keys with both boards' document parts and no evidence parts.
+keys with both boards' document parts and no evidence parts. Since STA-1392 (2026-12-22) it
+leaves out the compact `["task_values", …]` parts too, which repeat the cells it already
+carries ([ADR-0089](adr-0089-analyze-first-view-parts.md)).
 `analyzeBoards.publicState` returns the same selection's non-grant row, whose only
 outcome is `waiting`. The custom benchmark page marks its boards `shared` while the
 benchmark is public and unarchived, and only a custom source opens either query. The
