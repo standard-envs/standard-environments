@@ -115,8 +115,12 @@ only while the owner's permission on GitHub is `write` or `admin`; otherwise thi
 alone is refused as `no-access`, and an owner who can still read the repository keeps every
 read. When the installation's account has not approved the write
 permissions, `GithubPermissionsNotApproved` names the account and links the page that
-approves them. Every read keeps the read token, and nothing calls this one yet
-([ADR-0085](../adrs/adr-0085-app-write-token.md)).
+approves them. Every read keeps the read token
+([ADR-0085](../adrs/adr-0085-app-write-token.md)). Only `services/refinement_jobs.py` asks for
+the write token. It hands one to an admitted refinement job while that job runs, for the
+repository its round started on, even if the workflow is linked elsewhere since. Each request
+makes the owner's checks again, and nothing is stored
+([ADR-0089](../adrs/adr-0089-refinement-job-admission.md)).
 
 During set discovery, only integer schema 2 manifests containing a `[team]` table describe
 plugin workflows. A `[sandbox]` table without `[tasks]`, `[generate]` or

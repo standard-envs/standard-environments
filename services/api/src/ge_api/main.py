@@ -113,6 +113,9 @@ from ge_api.routers import (
     internal_gateway as internal_gateway_router,
 )
 from ge_api.routers import (
+    internal_refinement as internal_refinement_router,
+)
+from ge_api.routers import (
     relay_plugin as relay_plugin_router,
 )
 from ge_api.routers import (
@@ -898,6 +901,7 @@ def create_app(
     app.include_router(studio_control_router.router)
     app.include_router(relay_plugin_router.router)
     app.include_router(internal_gateway_router.router)
+    app.include_router(internal_refinement_router.router)
     app.include_router(cli_proxy_router.router)
     app.include_router(workos_webhook.router)
     app.include_router(stripe_billing.router)

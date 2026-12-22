@@ -53,7 +53,10 @@ async def refinement_caller(
 
 
 def _google_claims(token: str, audience: str) -> Mapping[str, Any]:
-    """The claims of a token Google signed for *audience* that has not expired."""
+    """The claims of a token Google signed for *audience* that has not expired.
+
+    Review note (STA-1381): no clock tolerance is added, since Google sets the token's
+    times and the caller's clock plays no part."""
     claims: Mapping[str, Any] = id_token.verify_oauth2_token(token, Request(), audience)
     return claims
 

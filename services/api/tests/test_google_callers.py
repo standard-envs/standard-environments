@@ -1,6 +1,5 @@
 """A Google identity token lets in only the refinement service's two accounts."""
 
-
 import jwt
 import pytest
 from fastapi import HTTPException
