@@ -9,6 +9,11 @@ export function OutsideLineup({ v }: { v: View }) {
   </p>;
 }
 
+/** Lineup run groups a card draws nothing for, each with its count when it was recorded on too little to draw. */
+export function NoValue({ v, ids, thin = {} }: { v: View; ids: readonly string[]; thin?: Record<string, string> }) {
+  return ids.length ? <p className="text-xs text-muted">No value here for: {ids.map((id) => (thin[id] ? `${v.m.label[id]} (${thin[id]})` : v.m.label[id])).join(", ")}.</p> : null;
+}
+
 /** A table header cell's classes; a numeric column adds `text-right`. */
 export const TH = "px-2 py-1.5 text-left font-medium text-muted";
 /** A numeric table cell's classes. */

@@ -1,8 +1,8 @@
 import { useMemo, type ReactNode } from "react";
 import { displayModelName } from "@/lib/self-hosted";
 import { hasTask, taskGaps } from "./board-charts";
-import { bad, fmt, meta, say, setName, signed } from "./board-model";
-import { chip, OutsideLineup, Swatch, Table, TD, TH } from "./board-ui";
+import { bad, coversHalf, fmt, meta, say, setName, signed } from "./board-model";
+import { chip, NoValue, OutsideLineup, Swatch, Table, TD, TH } from "./board-ui";
 import type { View } from "./chart-primitives";
 import { taskNames, useCardChoice, useCardInput } from "./card-choices";
 
@@ -103,10 +103,16 @@ export function WeakTasks({ v }: { v: View }) {
   </div>;
 }
 
-/** Each tool name or MCP server the run groups *ids* called, as mean calls per read trace, busiest first. */
-export function ToolTable({ v, ids }: { v: View; ids: readonly string[] }) {
+/** Each tool name or MCP server the run groups *lineup* called, as mean calls per read trace, busiest first; a run group with
+    under half of its scored attempts' traces read has no column and is named under the table. */
+export function ToolTable({ v, ids: lineup }: { v: View; ids: readonly string[] }) {
   const [kind, setKind] = useCardChoice<"tool" | "server">("kind", "tool");
-  const all = useMemo(() => v.m.d.tool_names ?? [], [v.m.d.tool_names]);
+  const thin = useMemo(() => Object.fromEntries((v.m.d.tool_names ?? []).flatMap((r) => {
+    const of = v.m.stored("reward", r.config)?.attempts ?? 0;
+    return coversHalf(r.traced, of) ? [] : [[r.config, `${r.traced} of ${of} read traces`]];
+  })), [v.m]);
+  const all = useMemo(() => (v.m.d.tool_names ?? []).filter((r) => !thin[r.config]), [v.m, thin]);
+  const ids = useMemo(() => lineup.filter((id) => !thin[id]), [lineup, thin]);
   const rows = useMemo(() => {
     const by = new Map<string, Map<string, (typeof all)[number]>>();
     for (const r of all) if (r.kind === kind && ids.includes(r.config)) by.set(r.name, (by.get(r.name) ?? new Map()).set(r.config, r));
@@ -119,7 +125,7 @@ export function ToolTable({ v, ids }: { v: View; ids: readonly string[] }) {
     });
   }, [all, kind, ids]);
   const names = useMemo(() => new Set(all.filter((r) => r.kind === kind).map((r) => r.name)), [all, kind]);
-  if (!all.length) return <p className="text-sm text-muted">{say(v.m, "No trace was read for these run groups, or this board was built before tool names were stored.")}</p>;
+  if (!v.m.d.tool_names?.length) return <p className="text-sm text-muted">{say(v.m, "No trace was read for these run groups, or this board was built before tool names were stored.")}</p>;
   const noCalls = kind === "tool" ? "No tool calls recorded." : "No MCP server calls recorded.";
   const traced = ids.map((id) => all.find((r) => r.config === id)?.traced ?? 0);
   const headers: ReactNode[] = [kind === "tool" ? "Tool" : "MCP server", ...(kind === "tool" ? ["Class"] : []),
@@ -130,8 +136,9 @@ export function ToolTable({ v, ids }: { v: View; ids: readonly string[] }) {
         className={chip(kind === k)}>{k === "tool" ? "Tools" : "MCP servers"}</button>)}</div>
     <PagedTable key={kind} v={v} noun={kind === "tool" ? "tools" : "servers"} headers={headers} rows={rows} names={names}
       matchesAll={(q) => all.some((r) => r.kind === kind && v.m.order.includes(r.config) && r.name.toLowerCase().includes(q))}
-      empty={ids.length ? noCalls : "Add a run group to see its calls."}
+      empty={ids.length ? noCalls : lineup.length ? "Traces were read for under half of these run groups' scored attempts." : "Add a run group to see its calls."}
       sorts={[["peak", "Most calls per trial"], ["groups", "Most run groups"]]} />
+    <NoValue v={v} ids={lineup.filter((id) => thin[id])} thin={thin} />
   </div>;
 }
 

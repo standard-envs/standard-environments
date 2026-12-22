@@ -1,0 +1,35 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1218-half-coverage"
+  at: "2026-12-22T02:22:03.439841Z"
+  kind: reread
+  status: pass
+  method: "Read lines 1665-1676, 2925-3034, 3073-3082, 3096-3130, 3174-3186 and 3325-3375 against this branch's diff of board-model.ts, board-cards.tsx, board-charts.ts, board-sector-charts.ts, board-sectors.tsx, board-tables.tsx and landing analysis-more.ts; the rest of the note was not re-read."
+  details: "A run group's figure is drawn only when it covers at least half of its scored tasks or attempts; precision, first token, invented claims, share parts, sector picker and chips corrected."
+- note: "okf/adrs/adr-0034-analytics-label-sources.md"
+  by: "claude/sta-1218-half-coverage"
+  at: "2026-12-22T02:22:16.425448Z"
+  kind: reread
+  status: pass
+  method: "Read lines 60-100 and 155-180 against agentMetrics, claimRows and claimsCovered in board-cards.tsx; the judge, indexing and delivery sections were not re-read against server code."
+  details: "The precision and invented-claims cards need half of a run group's scored tasks or attempts."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1218-half-coverage"
+  at: "2026-12-22T02:22:19.177363Z"
+  kind: reread
+  status: pass
+  method: "Read lines 85-88 and 112-131 against this branch's edits to analyze.json and custom-benchmarks.json; the rest was not re-read."
+  details: "Adds the line on the Analyze and Custom benchmarks guides."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-1218-half-coverage"
+  at: "2026-12-22T02:22:21.834785Z"
+  kind: reread
+  status: pass
+  method: "Read the /benchmarks/ See more passage against landing/src/lib/public-benchmark/analysis-more.ts; the rest was not re-read."
+  details: "The /benchmarks/ sentence on See more names the half rule."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1218-half-coverage"
+  at: "2026-12-22T02:22:24.544969Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for analyze-board, analyze board, board card, coverage and half: hits at the dependency entry (line 12), line 63 and the Repair unit coverage heading (line 246), none on board figures; the rest was not read."
+  details: "Named because it depends on analyze-board.md; it states no rule on which figures the board draws."

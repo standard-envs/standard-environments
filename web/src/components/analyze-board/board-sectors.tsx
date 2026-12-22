@@ -1,7 +1,7 @@
 import { Fragment, useId, useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useTaxonomyRegistry } from "@/data/custom-benchmarks-hooks";
 import { barsWrapper, useRowWidth } from "./board-bars";
-import { overallScores, termScores } from "./board-sector-charts";
+import { cellCovers, overallScores, termScores } from "./board-sector-charts";
 import { bad, fmt, say, signed } from "./board-model";
 import { chip, Table } from "./board-ui";
 import { ROW_GAP, rowFit, scopedChart, sectorPie, sectorSlices, type Built, type SectorAxis, type View } from "./chart-primitives";
@@ -97,8 +97,8 @@ export function SectorMix({ v, scope, metric, draw }: { v: View; scope: string; 
   const [axis, control] = useAxis(v, mixAxes(v), () => setPicked(undefined));
   const defs = useDefinitions();
   const described = useId();
-  // A term earns a chip once some run group has a cell of the measure on it, most tasks first as `analyze_sectors` writes them.
-  const scored = axis ? axis.terms.filter((t) => axis.cells.some((c) => c.term === t.key && c.key === metric)) : [];
+  // A term earns a chip once some run group has a bar of the measure to draw on it, most tasks first as `analyze_sectors` writes them.
+  const scored = axis ? axis.terms.filter((t) => axis.cells.some((c) => c.term === t.key && c.key === metric && cellCovers(axis, c))) : [];
   // No pick, or one a rebuild dropped, is All, its chip pressed; a pick carries to a board whose read is cached, since
   // that switch keeps every card mounted, as every card's metric and All / Lineup pick do.
   const term = scored.find((t) => `${axis!.axis}|${t.key}` === picked);

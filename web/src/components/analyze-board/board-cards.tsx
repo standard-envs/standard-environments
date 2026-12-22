@@ -3,13 +3,14 @@ import type { BoardJudge } from "@/data/analyze-board";
 import type { DocsTargetKey } from "@/lib/docs-targets";
 import {
   frontierScatter, headToHead, judgeCases, judgeDumbbell, metricRows, outcomes,
-  pairName, rankChart, ranked, retriedTotals, roundTotals, scopeIds, spread, stacked, taskDifficulty, taskQuality,
+  pairName, rankChart, ranked, retriedTotals, roundTotals, scopeIds, spread, stacked, taskDifficulty, taskQuality, thinRow,
 } from "./board-charts";
 import type { Built, Fit, View } from "./chart-primitives";
 import { CoverBars, PassBars, ReferenceJudgeBars, TaskBars } from "./board-bars";
-import { bad, failedBy, fewN, fmt, INFO, isFullRounds, meta, pIs, say, setName, type Model } from "./board-model";
+import { bad, coversHalf, failedBy, fewN, fmt, INFO, isFullRounds, meta, pIs, say, setName, type Model } from "./board-model";
 import { JudgesCompared, TaskTable, ToolTable, WeakTasks } from "./board-tables";
 import { TD, TH } from "./board-ui";
+import { cellCovers } from "./board-sector-charts";
 import { mixAxes, SectorBalanced, SectorGate, SectorMarks, SectorRanks, SectorMix } from "./board-sectors";
 
 /** A card's own settings: rows shown, chosen metric, and the board's pass line. */
@@ -27,6 +28,8 @@ export interface Card {
   showSingleMetric?: boolean;
   /** Measures the list leaves out because each holds one value everywhere; the card names them. */
   flat?: (v: View) => string[];
+  /** Measures the list leaves out because no run group covers half of its scored tasks with one, each with its best count; the card names them. */
+  thin?: (v: View) => [key: string, count: string][];
   /** Dynamic board-specific note appended inside the card's `(i)` tooltip, never on the card face. */
   detail?: (v: View, metric: string, tau: string) => string | undefined;
   show?: (v: View, judge: BoardJudge | null) => boolean;
@@ -60,11 +63,14 @@ const taskTable = (v: View, c: CardState) => <TaskTable v={v} metric={c.metric} 
 const FAIL = (v: View) => ["agent_failure", ...registry(v, "Reliability")];
 /** The native answer-quality dimensions this board actually carries, including ties and zeros. */
 const agentMetrics = (v: View) => ["reward:precision", "reward:recall", "reward:f1"].filter((key) => v.m.has(key));
+/** Whether a run group's invented-claim rate rests on at least half of its scored attempts. */
+const claimsCovered = (r: { assessed: number; unknown: number }) => r.assessed > 0 && coversHalf(r.assessed, r.assessed + r.unknown);
 /** Each run group's invented-claim rate from the viewer's status read, its counts in the tooltip; null rates go missing. */
 const claimRows = (v: View, scope: string) => {
   const counted = new Map((v.m.d.stats.invented_claims?.configs ?? []).map((r) => [r.config, r]));
   return scopeIds(v, scope).flatMap((id) => {
     const r = counted.get(id);
+    if (r && !claimsCovered(r)) return thinRow(id, r.assessed, r.assessed + r.unknown, "attempts");
     return r ? [{ config: id, value: r.rate, extra: [["Invented / assessed", `${r.invented} of ${r.assessed}`], ["Without a usable assessment", `${r.unknown}`]] as [string, string][] }] : [];
   });
 };
@@ -72,7 +78,7 @@ const claimRows = (v: View, scope: string) => {
 const TIME = (v: View) => registry(v, "Efficiency and cost", true);
 const FIRST_TOKEN = new Set(["ttft_p50_ms", "ttft_p90_ms"]);
 /** Only offer percentiles measured for at least one configuration on this board. */
-const firstToken = (v: View) => TIME(v).filter((key) => FIRST_TOKEN.has(key) && v.m.ids.some((id) => !bad(v.m.row(key, id)?.value)));
+const firstToken = (v: View) => TIME(v).filter((key) => FIRST_TOKEN.has(key) && v.m.ids.some((id) => !bad(v.m.stored(key, id)?.value)));
 const TASK_PERCENTILE = "Each task mean averages the selected percentile across measured trials for that task and configuration.";
 /** Behaviour measures: the registry's Behaviour rows. */
 const BEHAV = (v: View) => registry(v, "Behaviour");
@@ -91,12 +97,38 @@ function withAttemptRate(v: View, row: ReturnType<typeof metricRows>[number]): R
 const avail = (v: View, keys: (v: View) => string[]) => keys(v).filter((k) => v.m.has(k) && !dropped(v, k));
 /** The measures of a list that hold one value in every cell, which a card names instead of offering. */
 const flatOf = (v: View, keys: (v: View) => string[]) => keys(v).filter((k) => v.m.has(k) && dropped(v, k));
+/** Whether some run group recorded a measure on at least half of its scored tasks, so a ranking may offer it. */
+const covered = (v: View, k: string) => v.m.ids.some((id) => v.m.row(k, id));
+/** The best cover any run group reached of its own scored tasks, as "10 of 166 tasks"; *count* gives the tasks a run group recorded. */
+function bestCount(v: View, count: (id: string) => number | undefined): string {
+  /** The share of run group *id*'s scored tasks its figure covers. */
+  const share = (id: string) => (count(id) ? count(id)! / v.m.cfg[id].tasks : 0);
+  const best = v.m.ids.reduce((a, b) => (share(b) > share(a) ? b : a));
+  return `${count(best) ?? 0} of ${v.m.cfg[best].tasks} tasks`;
+}
+/** The measures of a list no run group covers half of its scored tasks with, each with its best count. */
+const thinOf = (v: View, keys: (v: View) => string[]) =>
+  keys(v).filter((k) => v.m.has(k) && !covered(v, k)).map((k): [string, string] => [k, bestCount(v, (id) => v.m.stored(k, id)?.n)]);
+/** A ranking card's measures: those it offers, those left out for one value everywhere (`flat`) and those left out for too few tasks (`thin`);
+    one that is both is `thin` alone. */
+const ranking = (keys: (v: View) => string[]): Pick<Card, "list" | "flat" | "thin"> => ({
+  list: (v) => avail(v, keys).filter((k) => covered(v, k)), flat: (v) => flatOf(v, keys).filter((k) => covered(v, k)), thin: (v) => thinOf(v, keys) });
 /** The usage measures the board totals per round, in reading order. */
 const USAGE = ["cost_usd", "total_tokens", "input_tokens", "cached_tokens", "output_tokens", "reasoning_tokens"];
-/** The usage measures this board has totals for; one stored before them lists cost alone, so its cards say it is rebuilding. */
+/** The usage measures this board has covered totals for; one stored before them lists cost alone, so its cards say it is rebuilding. */
 // Review finding (PR 1371, keep the cards when no usage measure has a value) does not hold: the board
 // hides every list card with no measured key (`cards` in analyze-board.tsx).
-const usageKeys = (v: View) => (v.m.d.usage ? USAGE.filter((k) => v.m.d.usage!.rounds.some((r) => r.key === k)) : ["cost_usd"]);
+const usageKeys = (v: View) => (v.m.d.usage ? USAGE.filter((k) => v.m.ids.some((id) => v.m.round(k, id))) : ["cost_usd"]);
+/** The usage measures no run group's total covers half of its scored tasks with, each with its best count. */
+const thinUsage = (v: View) => {
+  const rounds = v.m.d.usage?.rounds ?? [], offered = usageKeys(v);
+  return USAGE.filter((k) => !offered.includes(k) && rounds.some((r) => r.key === k))
+    .map((k): [string, string] => [k, bestCount(v, (id) => rounds.find((r) => r.key === k && r.config === id)?.tasks)]);
+};
+/** The measures the board stored sector cells for. */
+const sectorKeys = (v: View) => [...new Set(v.m.d.sectors?.axes.flatMap((a) => a.cells.map((c) => c.key)) ?? [])];
+/** Whether the sector card has a bar to draw for a measure: some run group's figure over the board, or on one term. */
+const sectorCovered = (v: View, k: string) => covered(v, k) || mixAxes(v).some((a) => a.cells.some((c) => c.key === k && cellCovers(a, c)));
 /** Whether the lineup holds a single run group. */
 const one = (v: View) => v.lineup.length === 1;
 /** Whether some run group on the board ran every task more than once. */
@@ -134,11 +166,11 @@ export const CARDS: Card[] = [
     }), "ability", { ci: true, unit: "plain", dir: "higher", label: "Ability θ" }) },
 
   { sector: "outcome", id: "q-agent-metrics", scope: true, showSingleMetric: true, info: "agent_quality_metrics", title: "Agent precision, recall and F1",
-    list: agentMetrics,
-    detail: (v, k) => `Recorded for ${v.m.ids.filter((id) => v.m.row(k, id)).length} of ${v.m.ids.length} run groups.`,
+    list: (v) => agentMetrics(v).filter((k) => covered(v, k)), thin: (v) => thinOf(v, agentMetrics),
+    detail: (v, k) => `Recorded for ${v.m.ids.filter((id) => v.m.stored(k, id)).length} of ${v.m.ids.length} run groups.`,
     upright: (v, c, fit) => ranked(v, metricRows(v, c.metric, c.scope), c.metric, { upright: fit }) },
   { sector: "outcome", id: "q-invented-claims", scope: true, info: "invented_claims", title: "Model-judged hallucination (invented-claim) rate",
-    show: (v) => !!v.m.d.stats.invented_claims?.total.assessed,
+    show: (v) => !!v.m.d.stats.invented_claims?.configs.some(claimsCovered),
     detail: (v) => {
       const t = v.m.d.stats.invented_claims?.total;
       return t ? `${t.invented} of ${t.assessed} assessed attempts on this board; ${t.unknown} scored attempts without a usable assessment.` : undefined;
@@ -150,8 +182,8 @@ export const CARDS: Card[] = [
   { sector: "reliability", id: "r-outcomes", scope: true, info: "trial_outcomes", title: "Trial outcomes",
     detail: (v) => (v.m.d.outcomes.every((o) => o.outcome_class === "scored" && !o.no_answer) ? "Every counted attempt in this group scored." : undefined),
     build: (v, c) => outcomes(v, c.scope) },
-  { sector: "reliability", id: "r-fail", scope: true, list: (v) => avail(v, FAIL), flat: (v) => flatOf(v, FAIL), title: "Failure signals",
-    detail: (v, k) => `Recorded for ${v.m.ids.filter((id) => v.m.row(k, id)).length} of ${v.m.ids.length} run groups.`,
+  { sector: "reliability", id: "r-fail", scope: true, ...ranking(FAIL), title: "Failure signals",
+    detail: (v, k) => `Recorded for ${v.m.ids.filter((id) => v.m.stored(k, id)).length} of ${v.m.ids.length} run groups.`,
     upright: (v, c, fit) => {
       const rows = metricRows(v, c.metric, c.scope).map((r) => (c.metric === "agent_failure" ? withAttemptRate(v, r) : r));
       return ranked(v, rows, c.metric, { upright: fit, unit: meta(v.m, c.metric).unit === "fraction" ? "percent" : undefined });
@@ -166,12 +198,12 @@ export const CARDS: Card[] = [
   { sector: "significance", id: "s-ranks", wide: true, info: "ranks", title: "Rank intervals and tiers",
     detail: (v) => overSet(v) || undefined, build: (v) => rankChart(v) },
 
-  { sector: "cost", id: "c-round", scope: true, list: usageKeys, info: "round_total", title: "Per round",
+  { sector: "cost", id: "c-round", scope: true, list: usageKeys, thin: thinUsage, info: "round_total", title: "Per round",
     upright: (v, c, fit) => roundTotals(v, c.metric, c.scope, fit) },
-  { sector: "cost", id: "c-retried", scope: true, list: usageKeys, info: "retried_total", title: "Retries per round",
+  { sector: "cost", id: "c-retried", scope: true, list: usageKeys, thin: thinUsage, info: "retried_total", title: "Retries per round",
     // Shown where any task had a retry, one that recorded no usage too: its bar is $0 and its tooltip
     // names the task (16 of 84 earlier attempts on production, 2026-11-02).
-    show: (v) => !!v.m.d.usage?.rounds.some((r) => (r.retried_tasks ?? 0) > 0),
+    show: (v) => usageKeys(v).some((k) => v.m.ids.some((id) => (v.m.round(k, id)?.retried_tasks ?? 0) > 0)),
     upright: (v, c, fit) => retriedTotals(v, c.metric, c.scope, fit) },
   { sector: "cost", id: "c-frontier", wide: true, scope: true, info: "cost_frontier", title: "Reward against cost",
     build: (v, c) => frontierScatter(v, "cost", "cost_frontier", { scope: c.scope, unit: "usd", xName: "Mean cost per trial (log)" }) },
@@ -190,13 +222,13 @@ export const CARDS: Card[] = [
       { key: "agent_execution_seconds", label: "Agent working", color: "#3fa7d6" }], { scope: c.scope, sortKey: "wall_seconds", unit: "seconds", infoKey: "time_split", share: true,
       after: { key: "verifier_seconds", label: "Grading", color: "#8f7be0" } }) },
   { sector: "time", id: "t-first-token", wide: true, scope: true, showSingleMetric: true, title: "Time to first token by configuration",
-    list: (v) => avail(v, firstToken), flat: (v) => flatOf(v, firstToken),
+    ...ranking(firstToken),
     detail: () => `Each bar shows the median of the task means for that configuration. ${TASK_PERCENTILE}`,
     upright: (v, c, fit) => ranked(v, metricRows(v, c.metric, c.scope), c.metric, { upright: fit }) },
   { sector: "time", id: "t-task", wide: true, scope: true, widens: true, views: true, table: taskTable, list: (v) => avail(v, TIME), flat: (v) => flatOf(v, TIME), title: "By task",
     detail: (_v, k) => FIRST_TOKEN.has(k) ? TASK_PERCENTILE : undefined, chart: taskChart },
 
-  { sector: "behaviour", id: "b-rank", scope: true, list: (v) => avail(v, BEHAV), flat: (v) => flatOf(v, BEHAV), title: "Ranked",
+  { sector: "behaviour", id: "b-rank", scope: true, ...ranking(BEHAV), title: "Ranked",
     detail: (v, k) => bySize(v, k),
     upright: (v, c, fit) => ranked(v, metricRows(v, c.metric, c.scope), c.metric, { upright: fit }) },
   { sector: "behaviour", id: "b-mix", scope: true, info: "tool_mix", title: "Tool mix",
@@ -215,10 +247,11 @@ export const CARDS: Card[] = [
       const order = Object.keys(INFO);
       /** A key's index in `INFO`; a key only the registry names sorts after every `INFO` key. */
       const at = (key: string) => (order.includes(key) ? order.indexOf(key) : order.length);
-      const keys = [...new Set(v.m.d.sectors?.axes.flatMap((a) => a.cells.map((c) => c.key)) ?? [])];
+      const keys = sectorKeys(v).filter((k) => sectorCovered(v, k));
       // With no cell stored the card still opens on reward, so its ring stands alone instead of the card being dropped.
       return keys.length ? keys.sort((a, b) => at(a) - at(b)) : ["reward"];
     },
+    thin: (v) => thinOf(v, (w) => sectorKeys(w).filter((k) => !sectorCovered(w, k))),
     table: (v, c, _judge, draw) => <SectorMix v={v} scope={c.scope} metric={c.metric} draw={draw} /> },
   { sector: "sectors", id: "sec-marks", wide: true, detailed: true, info: "sector_marks", title: "Strong and weak sectors", show: (v) => !!v.m.d.sectors?.gate.ok,
     table: (v) => <SectorMarks v={v} /> },

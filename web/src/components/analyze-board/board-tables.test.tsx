@@ -186,3 +186,23 @@ it("prints a rare-event rate as a percent", () => {
   expect(fmt("percent", 0)).toBe("0%");
 });
 
+it("drops a run group with under half of its scored attempts' traces read from Tools called, and names it with its count", () => {
+  const base = view(), [a, b] = base.m.order;
+  const row = (config: string, name: string, traced: number) => ({ config, kind: "tool" as const, name, class: "run", calls: 9, trials: 3, traced, per_trial: 3 });
+  /** The table over both run groups, each with 362 scored attempts, *b* with *traced* of them read. */
+  const table = (traced: number, ids = [a, b]) => {
+    const v = view({ configs: base.m.d.configs.map((r) => ({ ...r, attempts: 362 })), tool_names: [row(a, "exec_command", 360), row(b, "browse", traced)] });
+    render(<ToolTable v={{ ...v, lineup: ids }} ids={ids} />);
+    return screen.queryAllByRole("columnheader").map((h) => h.textContent);
+  };
+  expect(table(100)).toEqual(["Tool", "Class", base.m.label[a]]);
+  expect(screen.queryByText("browse")).toBeNull();
+  expect(screen.getByText(`No value here for: ${base.m.label[b]} (100 of 362 read traces).`)).toBeVisible();
+  cleanup();
+  expect(table(181)).toEqual(["Tool", "Class", base.m.label[a], base.m.label[b]]);
+  expect(screen.queryByText(/No value here for/)).toBeNull();
+  cleanup();
+  table(100, [b]);
+  expect(screen.queryByText("No tool calls recorded.")).toBeNull();
+  expect(screen.getByText(/under half of these run groups' scored attempts/)).toBeVisible();
+});

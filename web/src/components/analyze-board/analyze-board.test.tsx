@@ -571,16 +571,18 @@ const tokenMetric = (p: number) => ({
   method: `The ${p}th percentile of the trial's first-token delays.`, config_aggregate: "median",
 });
 
-/** The second group recorded a first token delay on one task, optionally alongside the first group. */
-function timedBoard(second = 1470, first?: number) {
+/** The second group recorded a first token delay on each of its first tasks, optionally alongside the first group; by default on one of three. */
+function timedBoard(second = [1470], first: number[] = []) {
   const metric = tokenMetric(50), key = metric.key;
-  const samples = [{ config: B.key, value: second }];
-  if (first !== undefined) samples.push({ config: A.key, value: first });
+  /** A run group's median delay; an even count here holds one value, so its lower middle is the median. */
+  const middle = (delays: number[]) => [...delays].sort((a, b) => a - b)[(delays.length - 1) >> 1];
+  const samples = [{ config: B.key, delays: second }, { config: A.key, delays: first }].filter(({ delays }) => delays.length);
   return { ...stored, configurations: [{ ...A, model: "Astra" }, { ...B, model: "Solar" }],
     metrics: [...stored.metrics, metric],
-    configs: [...stored.configs, ...samples.map(({ config, value }) => ({ key, config, value, mean: value, median: value, n: 1, attempts: 1,
-      lo: value, hi: value, q1: value, q3: value, sd: null, ci_low: null, ci_high: null }))],
-    cells: [...stored.cells, ...samples.map(({ config, value }) => ({ key, config, task: stored.tasks[0].task, mean: value, lo: value, hi: value, n: 1, sd: null }))] };
+    configs: [...stored.configs, ...samples.map(({ config, delays }) => ({ key, config, value: middle(delays), median: middle(delays),
+      mean: delays.reduce((s, x) => s + x, 0) / delays.length, n: delays.length, attempts: delays.length,
+      lo: Math.min(...delays), hi: Math.max(...delays), q1: middle(delays), q3: middle(delays), sd: null, ci_low: null, ci_high: null }))],
+    cells: [...stored.cells, ...samples.flatMap(({ config, delays }) => delays.map((x, i) => ({ key, config, task: stored.tasks[i].task, mean: x, lo: x, hi: x, n: 1, sd: null })))] };
 }
 
 /** The middle task is 400 ms at p50 and 1400 ms at p90. The means across tasks are 500 and 1500 ms. */
@@ -628,7 +630,7 @@ it("shows first-token configuration medians independently of the filtered task, 
 it.each([
   ["custom", true], ["dataset", true], ["dataset", false],
 ] as const)("keeps a single first-token configuration with a measured zero on %s (model groups %s)", async (kind, model) => {
-  const board = timedBoard(0);
+  const board = timedBoard([0, 0, 5]);
   serve({ board: model ? { ...board, group: MODEL_BOARD.group, configurations: MODEL_BOARD.configurations }
     : { ...board, group: { ...board.group, kind: "public" } } });
   const source = { kind, id: BENCHMARK, ...(model ? { settingsId: "setup" } : { groupId: GROUP, partitionId: null }) };
@@ -645,14 +647,14 @@ it.each([
 });
 
 it("ranks first-token configurations fastest first, including zero", async () => {
-  serve({ board: timedBoard(0, 875) });
+  serve({ board: timedBoard([0, 0, 5], [875, 875]) });
   mount([]);
   await screen.findByRole("region", { name: "Time and speed" });
   expect(configurationCard().getByRole("img")).toHaveAttribute("data-values", "0,875");
 });
 
 it("lists the flat first-token configuration value with its unit instead of ranking identical cells", async () => {
-  serve({ board: timedBoard(875, 875) });
+  serve({ board: timedBoard([875, 875], [875, 875]) });
   mount([]);
   await screen.findByRole("region", { name: "Time and speed" });
   const card = configurationCard();
@@ -732,7 +734,7 @@ it("keeps an explicitly empty Lineup empty in both task views on a dataset", asy
 });
 
 it("keeps an explicitly empty Lineup empty in Tools called and checks the chosen kind", async () => {
-  serve({ board: { ...stored, tool_names: [{ config: B.key, kind: "tool", name: "read_file", class: "read", calls: 1, traced: 1, trials: 1, per_trial: 1 }] } });
+  serve({ board: { ...stored, tool_names: [{ config: B.key, kind: "tool", name: "read_file", class: "read", calls: 1, traced: 3, trials: 1, per_trial: 1 }] } });
   mount([]);
   fireEvent.click(await screen.findByText("Show detailed statistics"));
   const card = within(screen.getByRole("heading", { name: /^Tools called/ }).closest("article")!);
@@ -757,6 +759,31 @@ it("offers measured groups for an assessed zero rate outside the model lineup", 
   fireEvent.click(card.getByRole("button", { name: "Show all" }));
   expect(card.getByRole("img")).toHaveAttribute("data-values", "0");
   expect(card.queryByRole("button", { name: "Show all" })).toBeNull();
+});
+
+/** The stored board as RandomBench stored it on 2026-12-22: both groups scored on 362 tasks, with *rows* measured on too few. */
+const thinBoard = (rows: { key: string; config: string; n: number }[]) => ({ ...stored,
+  configurations: stored.configurations.map((c) => ({ ...c, tasks: 362, task_count: 362 })),
+  configs: [...stored.configs.map((r) => ({ ...r, n: 362, attempts: 362 })), ...rows.map(({ key, config, n }, i) => ({ key, config, n, attempts: n,
+    value: i + 1, mean: i + 1, median: i + 1, lo: 0, hi: 9, q1: 1, q3: 8, sd: 1, ci_low: null, ci_high: null }))] });
+
+it("hides the precision card when each of its dimensions was measured on 3 of 362 scored tasks", async () => {
+  serve({ board: thinBoard([{ key: "reward:precision", config: A.key, n: 3 }, { key: "reward:recall", config: B.key, n: 3 }]) });
+  mount([]);
+  await screen.findByRole("region", { name: "Outcome and quality" });
+  expect(screen.queryByRole("heading", { name: /^Agent precision, recall and F1/ })).toBeNull();
+});
+
+it("names on Ranked a measure left out as too thin with its best count, and a lineup group with no bar with its own", async () => {
+  serve({ board: thinBoard([{ key: "turns", config: A.key, n: 362 }, { key: "turns", config: B.key, n: 57 },
+    { key: "read_edit_ratio", config: A.key, n: 10 }, { key: "read_edit_ratio", config: B.key, n: 4 }]) });
+  mount([row(A), row(B)]);
+  const card = within((await screen.findByRole("heading", { name: /^Ranked/ })).closest("article")!);
+  expect(card.getByRole("img")).toHaveAttribute("data-values", "1");
+  expect(card.getByText(/^No value here for:.*\(57 of 362 tasks\)\.$/)).toBeVisible();
+  expect(card.queryByRole("button", { name: "Read:edit ratio" })).toBeNull();
+  fireEvent.click(card.getByText("1 measure not offered: recorded on under half of the tasks"));
+  expect(card.getByText("Read:edit ratio (10 of 362 tasks).")).toBeVisible();
 });
 
 it("shows native agent measures by selected metric, not a missing or derived quantity", async () => {

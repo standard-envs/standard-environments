@@ -268,6 +268,18 @@ test("a term holding every task draws the figures All draws, in every tile and b
   all().forEach(/** Compare set *index* with All's. */ (figures, index) => close(figures, whole[index], `set ${index}`));
 });
 
+test("a picked term judges each figure against the tasks its own group was scored on there, and By task keeps every group", /** Fails if a term figure on under half of a group's scored tasks draws a bar, or By task drops the group. */ async () => {
+  const content = termContent();
+  // Row 3 ran a and c: 2 of the 5 tasks it was scored on, where rows 0 and 1 ran 3 and 3 of 3, row 1 with 2 output means.
+  content.domains[0].means[3] = { mean: 0.6, scored: 5 };
+  const { root, charts } = await picked(content);
+  close(read(root, charts, "Per round", "Reasoning tokens"), [70, 140], "a round's sum");
+  close(read(root, charts, "Per round", "Total tokens"), [7700, 6600], "input plus output on the tasks with both");
+  close(read(root, charts, "Ranked", "Cost"), [1, 2], "a trial's median");
+  close(drawn(root, charts, "Score per $100"), [(0.9 / 3.5) * 100, (0.8 / 7) * 100], "a score over a thin cost");
+  assert.equal(drawn(root, charts, BY_TASK).length, 3, "By task shows one task's own mean, so it keeps the group");
+});
+
 test("two groups of one identity take their own means and costs under a picked term's Score per $100", /** Fails if the second group reuses the first one's mean, so the ratios of two same-identity groups swap or repeat. */ async () => {
   const content = termContent();
   content.models[3] = { ...content.models[1] };

@@ -50,6 +50,30 @@ test("Reasoning tokens per round reads the measures part's round total, and a gr
   assert.ok(!barsOf(root, charts, "Ranked").last.series[0].data.some(/** Whether *bar* is the first group's. */ bar => bar.model === first), "nor in Ranked");
 });
 
+test("a round total or median recorded on under half of a group's scored tasks draws no bar, and exactly half does", /** Fails if a total summed on 57 of 362 tasks stands beside totals summed on all of them, as on RandomBench on 2026-12-22. */ async () => {
+  const kept = fixture("public-measures-row.json");
+  const keys = ["reasoning_tokens", "wall_seconds"];
+  /** Every group scored on 362 tasks: the first group's reasoning tokens and wall time recorded on 57 of them, the second's on 181. */
+  const counted = index => {
+    const tasks = [57, 181][index] ?? 362;
+    /** *each* recorded on *tasks* tasks when it is one of *keys*, else on all of them. */
+    const on = each => ({ ...each, tasks: keys.includes(each.key) ? tasks : 362 });
+    return { scored: 362, rounds: kept.rounds.map(on), measures: kept.measures.map(on) };
+  };
+  const { root, charts } = await opened(listing(undefined, analysisContent(), counted));
+  const models = analysisContent().models.map(/** *each*'s name. */ each => each.model);
+  /** The models with a bar in *title*'s chart now. */
+  const barred = title => barsOf(root, charts, title).last.series[0].data.map(/** *bar*'s model. */ bar => bar.model);
+  measure(root, "Reasoning tokens").click();
+  measure(root, "Reasoning tokens", "Ranked").click();
+  for (const title of ["Per round", "Ranked", "Wall time per trial"]) {
+    assert.equal(barred(title).length, 9, title);
+    assert.ok(!barred(title).includes(models[0]) && barred(title).includes(models[1]), `${title} leaves out the group on 57 tasks and keeps the one on 181`);
+  }
+  measure(root, "Input tokens", "Ranked").click();
+  assert.equal(barred("Ranked").length, 10, "a measure recorded on every task keeps every bar");
+});
+
 test("Wall time per trial draws each group's stored median as the app prints a duration, on a tile with no switch", /** Fails if wall time prints as a bare number, is read from another key, or the tile grows a one-button switch. */ async () => {
   const { root, charts } = await opened();
   const wallTile = tile(root, "Wall time per trial");

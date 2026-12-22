@@ -3,12 +3,17 @@ import { DEFAULT_EFFORT_LABEL, PROVIDER_DEFAULT } from "@/lib/effort-label";
 
 type Cell = Board["cells"][number];
 type ConfigRow = Board["configs"][number];
+type UsageRound = NonNullable<Board["usage"]>["rounds"][number];
 
 /** Standard's legacy rule for choosing compared run groups on pre-STA-867 boards. */
 const STANDARD_RULE = ": the complete ones, or with fewer than three, the leading ones by tasks covered";
 
 /** Whether *m* was built under complete-rounds-only Analyze eligibility (STA-867). */
 export const isFullRounds = (m: Model): boolean => m.d.full_rounds === true;
+
+/** Whether *n* covers at least half of the *of* tasks or attempts a run group was scored on, so its figure may stand for the group:
+    on 2026-12-22 (STA-1218) RandomBench drew 0.67 precision for all 16 groups from 3 of their 362 tasks. */
+export const coversHalf = (n: number, of: number): boolean => 2 * n >= of;
 
 /** Why each measure matters; the label only where no registry row names the measure. A
     grader's reward dimensions carry no entry: they show under the grader's names. */
@@ -144,7 +149,12 @@ export interface Model {
   reg: Record<string, BoardMetric>;
   cell: (key: string, id: string, task: string) => Cell | undefined;
   cells: (key: string, id: string) => Cell[];
+  /** A run group's stored figure for a measure recorded on at least half of its scored tasks (`coversHalf`), which cards draw. */
   row: (key: string, id: string) => ConfigRow | undefined;
+  /** The same figure however few tasks recorded it, for the counts a card names. */
+  stored: (key: string, id: string) => ConfigRow | undefined;
+  /** A run group's one-round usage of a measure, when it sums at least half of its scored tasks. */
+  round: (key: string, id: string) => UsageRound | undefined;
   taskField: (key: string, task: string) => Board["task_field"][number] | undefined;
   metricField: (key: string) => Board["metric_field"][number] | undefined;
   /** The highest value any run group's cell holds for a metric, complete or not. */
@@ -242,6 +252,9 @@ export function buildModel(d: Board): Model {
   /** Rows by their key, for lookups. */
   const index = <T,>(rows: T[], key: (r: T) => string) => new Map(rows.map((r) => [key(r), r]));
   const cfgIdx = index(d.configs, (r) => `${r.key}|${r.config}`);
+  const roundIdx = index(d.usage?.rounds ?? [], (r) => `${r.key}|${r.config}`);
+  /** *row* when its *n* tasks cover half of those run group *id* was scored on. */
+  const covered = <T,>(row: T | undefined, id: string, n: (row: T) => number) => (row && coversHalf(n(row), cfg[id].tasks) ? row : undefined);
   const tfIdx = index(d.task_field, (r) => `${r.key}|${r.task}`);
   const mfIdx = index(d.metric_field, (r) => r.key);
   const pairIdx = index(d.pairs, (r) => `${r.key}|${r.a}|${r.b}`);
@@ -283,7 +296,9 @@ export function buildModel(d: Board): Model {
     reg: Object.fromEntries(d.metrics.map((m) => [m.key, m])),
     cell: (key, id, task) => cellIdx.get(`${key}|${id}`)?.get(task),
     cells: (key, id) => [...(cellIdx.get(`${key}|${id}`)?.values() ?? [])],
-    row: (key, id) => cfgIdx.get(`${key}|${id}`),
+    row: (key, id) => covered(cfgIdx.get(`${key}|${id}`), id, (r) => r.n),
+    stored: (key, id) => cfgIdx.get(`${key}|${id}`),
+    round: (key, id) => covered(roundIdx.get(`${key}|${id}`), id, (r) => r.tasks),
     taskField: (key, task) => tfIdx.get(`${key}|${task}`),
     metricField: (key) => mfIdx.get(key),
     peak: (key) => peaks.get(key) ?? 0,
