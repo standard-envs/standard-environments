@@ -513,3 +513,6 @@ async def test_named_report_loses_and_regains_its_share():
     grants.add(report.analysis_id)
     assert (await analysis_facts(session, [report], viewer)).readable == grants
     assert len(lookups) == 3
+    for lookup in lookups:
+        sql = " ".join(_sql(lookup).split())
+        assert ".job_id IN (SELECT analysis_jobs.job_id FROM analysis_jobs)" in sql
