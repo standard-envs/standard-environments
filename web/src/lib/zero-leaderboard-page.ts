@@ -244,8 +244,7 @@ const LEADERBOARD_READY_DEADLINE_MS = 1_000;
 
 type FirstPageRead = { scope: string; key: string; selection: string | null; waiting: boolean };
 
-/** Keep a cold read disabled
- *  until its live subscription settles or the opening deadline expires. */
+/** Hold a cold read until its subscription settles or the opening deadline expires (ADR-0049). */
 export function useLeaderboardRestEnabled({ key, subject, scope, selection = null, enabled, eligible, hasRow }: {
   key: string; subject: string | readonly string[] | null; scope: string; selection?: string | null;
   enabled: boolean; eligible: boolean; hasRow: boolean;
