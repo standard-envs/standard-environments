@@ -64,3 +64,15 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched each note for users/, workflow batches and plugin-runs delete grants. capacity-model, compute-usage-metering, campaigns, human-review-artifacts, task-qa and temporal-orchestration: no hit, so nothing in them describes the grant. worker-loop line 1691 names the worker's own plugin-runs cleanup grant, which this change does not touch. None of the notes was read beyond that search."
+- note: "okf/adrs/adr-0011-main-vm-hosting.md"
+  by: "agent8/sta-1206"
+  at: "2026-12-22T00:58:50.976073Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for plugin-runs, staging/, CAS and users/. adr-0011 has no grant sentence; its one delete line is the KMS vault having no soft delete. adr-0028 names no storage grant. Neither was read beyond that search."
+- note: "okf/adrs/adr-0028-deploys-ship-on-a-release.md"
+  by: "agent8/sta-1206"
+  at: "2026-12-22T00:58:50.976073Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for plugin-runs, staging/, CAS and users/. adr-0011 has no grant sentence; its one delete line is the KMS vault having no soft delete. adr-0028 names no storage grant. Neither was read beyond that search."
