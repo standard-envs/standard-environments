@@ -502,6 +502,68 @@ async def test_load_standard_catalog_replaces_unreadable_alias_via_shared_helper
     }
 
 
+async def test_load_standard_catalog_preserves_persisted_unavailable_flag(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A stored group with unavailable=True stays unavailable even if tasks exist."""
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from ge_api.services import task_qa_choices
+    from ge_core.ports.identity import Principal, Role
+
+    task_id, g_id = uuid4(), uuid4()
+    stored = [
+        {
+            "group_id": str(g_id),
+            "name": "Persisted Unavailable",
+            "legacy": False,
+            "unavailable": True,
+            "task_ids": [str(task_id)],
+            "task_families": {str(task_id): ["acme", "alpha"]},
+            "task_version_from": 1,
+            "task_version_to": 1,
+            "run_group_ids": None,
+            "harness_versions": {"codex": ["1.0"]},
+            "harness_models": {},
+        }
+    ]
+    benchmark = SimpleNamespace(
+        benchmark_id=uuid4(),
+        owner_id="owner-1",
+        visibility="private",
+        published_at=None,
+        archived_at=None,
+        deletion_started_at=None,
+    )
+    task_obj = SimpleNamespace(task_id=task_id, org="acme", name="alpha")
+    monkeypatch.setattr(
+        task_qa_choices,
+        "benchmark_owner",
+        lambda _b: SimpleNamespace(definitions=AsyncMock(return_value=stored)),
+    )
+    monkeypatch.setattr(
+        task_qa_choices,
+        "visible_benchmark_group_tasks",
+        AsyncMock(return_value=[task_obj]),
+    )
+    monkeypatch.setattr(
+        task_qa_choices, "fetch_rows", AsyncMock(return_value=[(task_obj, True)])
+    )
+    monkeypatch.setattr(
+        task_qa_choices,
+        "benchmark_member_families",
+        AsyncMock(return_value=frozenset({("acme", "alpha")})),
+    )
+    catalog = await task_qa_choices._load_standard_catalog(
+        AsyncMock(), Principal(user_id="owner-1", role=Role.CONTRIBUTOR), benchmark
+    )
+    assert catalog.meta == [
+        {"id": str(g_id), "name": "Persisted Unavailable", "unavailable": True}
+    ]
+    assert str(g_id) not in catalog.standard
+
+
 async def test_load_standard_catalog_checks_pinned_runs_and_skips_unused_legacy(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

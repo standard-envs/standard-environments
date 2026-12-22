@@ -575,6 +575,8 @@ def _execution_choice(
     }
 
 
+# Review (PR 4314, unused catalog fields): retained for split Stage 2 (`STA-1132-A2`);
+# `read_settings` also computes legacy `source_unavailable` here.
 @dataclass(frozen=True)
 class _StandardCatalog:
     """Resolved Standard and Legacy comparison definitions without scoring CTEs."""
@@ -654,9 +656,13 @@ async def _load_standard_catalog(
     ] = {}
     legacy_id: str | None = None
     for group in groups:
-        unavailable = group_unavailable(
-            group, chosen_families, visible_families, visible_run_ids
-        ) or bool(group.legacy and legacy is not None and legacy.source_unavailable)
+        unavailable = (
+            group.unavailable
+            or group_unavailable(
+                group, chosen_families, visible_families, visible_run_ids
+            )
+            or bool(group.legacy and legacy is not None and legacy.source_unavailable)
+        )
         group_key = str(group.group_id)
         meta.append({"id": group_key, "name": group.name, "unavailable": unavailable})
         if unavailable:

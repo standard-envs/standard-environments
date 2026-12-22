@@ -213,6 +213,67 @@ async def test_evidence_groups_returns_404_when_benchmark_not_owned(
     assert exc_info.value.status_code == 404
 
 
+async def test_evidence_groups_runs_real_load_owned_owner_and_admin_predicates(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """evidence_groups runs real load_owned SQL without edit/launch widening."""
+    from datetime import UTC, datetime
+    from unittest.mock import AsyncMock
+
+    from sqlalchemy.dialects import postgresql
+
+    from ge_api.services import task_qa_choices
+
+    benchmark_id = uuid4()
+    other = Principal(user_id="other-user", role=Role.CONTRIBUTOR)
+    admin = Principal(user_id="admin-1", role=Role.ADMIN)
+
+    # 1. Non-owner contributor: real load_owned filters by owner_id and 404s on miss.
+    non_owner_db = AsyncMock()
+    non_owner_db.scalar.return_value = None
+    with pytest.raises(HTTPException) as exc_info:
+        await task_qa_choices.evidence_groups(non_owner_db, other, benchmark_id)
+    assert exc_info.value.status_code == 404
+    [stmt] = non_owner_db.scalar.await_args.args
+    compiled = stmt.compile(dialect=postgresql.dialect())
+    sql = str(compiled)
+    assert "custom_benchmarks.owner_id =" in sql
+    assert "custom_benchmark_shares" not in sql
+    assert {benchmark_id, "other-user"} <= set(compiled.params.values())
+
+    # 2. Admin on published benchmark: real load_owned omits owner_id restriction.
+    published_bench = SimpleNamespace(
+        benchmark_id=benchmark_id,
+        owner_id=OWNER,
+        visibility="public",
+        published_at=datetime(2026, 12, 1, tzinfo=UTC),
+        archived_at=None,
+        deletion_started_at=None,
+    )
+    admin_db = AsyncMock()
+    admin_db.scalar.return_value = published_bench
+    monkeypatch.setattr(
+        task_qa_choices,
+        "_load_standard_catalog",
+        AsyncMock(
+            return_value=task_qa_choices._StandardCatalog(
+                meta=[], standard={}, legacy_id=None, legacy=None
+            )
+        ),
+    )
+    monkeypatch.setattr(
+        task_qa_choices, "_load_model_catalog", AsyncMock(return_value=None)
+    )
+    result = await task_qa_choices.evidence_groups(admin_db, admin, benchmark_id)
+    assert result["groups"] == [
+        {"id": "all", "name": "All benchmark runs", "unavailable": False}
+    ]
+    [admin_stmt] = admin_db.scalar.await_args.args
+    admin_sql = str(admin_stmt.compile(dialect=postgresql.dialect()))
+    assert "custom_benchmarks.owner_id =" not in admin_sql
+    assert "custom_benchmarks.benchmark_id =" in admin_sql
+
+
 @pytest.mark.parametrize(
     ("published", "has_models", "is_admin"),
     [
