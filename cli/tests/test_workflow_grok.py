@@ -889,7 +889,7 @@ def test_hook_detaches_in_own_session_from_both_start_paths(
         expected = (
             [
                 sys.executable,
-                "-P",
+                "-PE",
                 "-m",
                 "ge_cli._workflow_upload",
                 "grok",
@@ -1021,11 +1021,14 @@ def test_hooks_name_the_full_path_of_the_se_that_connected(
 @pytest.mark.parametrize(
     "earlier",
     [
-        ["se workflow hook grok"],
-        ["'/old tools/se' workflow hook grok"],
-        ["se workflow hook grok", "/old/se workflow hook grok"],
+        ["PYTHONUSERBASE= /old/python -PE -m ge_cli workflow hook grok"],
+        ["PYTHONUSERBASE='/a b' '/old tools/python' -PE -m ge_cli workflow hook grok"],
+        [
+            "PYTHONUSERBASE= /old/python -PE -m ge_cli workflow hook grok",
+            "PYTHONUSERBASE=/b /b/python -PE -m ge_cli workflow hook grok",
+        ],
     ],
-    ids=["bare", "other path", "two"],
+    ids=["plain", "quoted", "two"],
 )
 def test_connecting_again_replaces_our_own_entry_in_its_place(
     grok: Grok, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, earlier: list[str]
@@ -1035,8 +1038,8 @@ def test_connecting_again_replaces_our_own_entry_in_its_place(
 
     install = tmp_path / "new tools"
     _install(monkeypatch, install)
-    before = {"hooks": [{"type": "command", "command": "user-before"}]}
-    after = {"hooks": [{"type": "command", "command": "user-after"}]}
+    before = {"hooks": [{"type": "command", "command": "se workflow hook grok"}]}
+    after = {"hooks": [{"type": "command", "command": "/old/se workflow hook grok"}]}
     hooks_dir = grok.home / "hooks"
     hooks_dir.mkdir(parents=True)
     (hooks_dir / "standardenvs.json").write_text(
@@ -1077,17 +1080,17 @@ def test_connecting_again_replaces_our_own_entry_in_its_place(
     expected = _workflow_cli.hook_command("grok")
     stop_hooks = [hook for group in saved["hooks"]["Stop"] for hook in group["hooks"]]
     assert stop_hooks == [
-        {"type": "command", "command": "user-before"},
+        {"type": "command", "command": "se workflow hook grok"},
         {"type": "command", "command": expected},
-        {"type": "command", "command": "user-after"},
+        {"type": "command", "command": "/old/se workflow hook grok"},
     ]
     end_hooks = [
         hook for group in saved["hooks"]["SessionEnd"] for hook in group["hooks"]
     ]
     assert end_hooks == [
-        {"type": "command", "command": "user-before"},
+        {"type": "command", "command": "se workflow hook grok"},
         {"type": "command", "command": f"{expected} --wait", "timeout": 5},
-        {"type": "command", "command": "user-after"},
+        {"type": "command", "command": "/old/se workflow hook grok"},
     ]
 
 

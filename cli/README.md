@@ -452,10 +452,11 @@ Run `se workflow connect <workflow-id> --cli grok` to connect the project and ad
 hooks to `~/.grok/hooks/standardenvs.json` (or `$GROK_HOME/hooks/standardenvs.json`).
 Your other hook files under `hooks/` and any existing entries in `standardenvs.json`
 stay as they are. Without `--cli`, `connect` leaves your Grok settings alone. The
-installed hooks name the full path of the `se` that ran `connect`; run `connect` again
-to update them in place after moving installations. Anyone who can write to a project
-can change an `se` installed inside it. Grok holds back even personal hooks until you
-trust the folder: open Grok in the project and accept the folder trust prompt, run
+installed hooks keep the Python, the `se` package and the user package folder that
+`connect` ran with, and ignore other Python settings; run `connect` again to update
+them in place after moving installations. Anyone who can write to a project can change
+a package installed inside it. Grok holds back even personal hooks until you trust the
+folder: open Grok in the project and accept the folder trust prompt, run
 `/hooks-trust`, or start Grok with `--trust`.
 
 The hooks run at session start, at each prompt, before and after each tool call (and on
@@ -476,6 +477,7 @@ Grok hooks inherit the terminal's `SE_WORKFLOW_ID`, `SE_WORKFLOW_RUN`,
 session ID and reopens the run. The worker reads only the transcript Grok names under
 `agent-host/projects/<project>/agent-transcripts/<session>/<session>.jsonl` inside your
 Grok home, never through a link. Grok's transcript lines carry no timestamps, token
-counts, model name or CLI version: token counts are omitted, and `se workflow off`
-relies on the installed hooks observing turns to exclude work done while off or crossing
-a switch. Sub-agents were not observed in Grok 2.0.25 and are not tracked.
+counts, model name or CLI version: token counts are omitted (so Grok sessions show no
+estimated cost), and `se workflow off` relies on the installed hooks observing turns to
+exclude work done while off or crossing a switch. Sub-agents were not observed in Grok
+2.0.25 and are not tracked.

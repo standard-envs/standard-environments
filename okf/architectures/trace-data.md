@@ -287,26 +287,29 @@ under `metrics.cost_usd` (leaving zero or missing costs to server estimation).
 
 For Grok terminal 2.0.25, `se workflow connect <id> --cli grok` merges nine hooks into
 `~/.grok/hooks/standardenvs.json` (or `$GROK_HOME/hooks/standardenvs.json`) without
-modifying other hook files. Installed hooks invoke the connected `se` by full path
-(`hook_command("grok")`), and reconnecting updates existing entries in place via
-`is_hook_command(command, "grok")` (stripping a trailing `--wait` on `SessionEnd`
-before matching). In-turn hooks detach at once; `SessionEnd` adds `--wait` (bounded by `timeout: 5`) because
-Grok's daemon reaps subreaper descendants as soon as `SessionEnd` exits. Each Grok
-terminal runs its own per-PID agent-host process, so Grok is not in `SHARED_SERVERS`,
-hooks inherit their terminal's `SE_WORKFLOW_` variables, and folder trust is required
-before hooks run. Grok's transcript under `agent-host/projects/<project>/agent-transcripts/<session>/<session>.jsonl`
-holds prompts, assistant text and tool calls without tool results or timestamps, and
-rewrites the trailing assistant record in place. The `grok` row masks each
-`PostToolUse` / `PostToolUseFailure` result before writing it privately (mode `0600`)
-under the session's state folder, joins it by `toolUseId` once a later record follows
-(with all calls answered) or at `Stop` (`end_turn`), `StopCancelled`, `StopFailure` or
+modifying other hook files. Installed hooks keep the Python, `se` package and user
+package folder that `connect` ran with (`hook_command("grok")`), and reconnecting
+updates existing entries in place via `is_hook_command(command, "grok")` (stripping a
+trailing `--wait` on `SessionEnd` before matching). In-turn hooks detach at once;
+`SessionEnd` adds `--wait` (bounded by `timeout: 5`) because Grok's daemon reaps
+subreaper descendants as soon as `SessionEnd` exits. Each Grok terminal runs its own
+per-PID agent-host process, so Grok is not in `SHARED_SERVERS`, hooks inherit their
+terminal's `SE_WORKFLOW_` variables, and folder trust is required before hooks run.
+Grok's transcript under `agent-host/projects/<project>/agent-transcripts/<session>/<session>.jsonl`
+holds prompts, assistant text and tool calls without tool results, timestamps, model
+names or token counts (so Grok sessions show no estimated cost), and rewrites the
+trailing assistant record in place. The `grok` row masks each `PostToolUse` /
+`PostToolUseFailure` result with `credential_materials` (including env vars ending in
+KEY, SECRET, TOKEN or PASSWORD) before writing it privately (mode `0600`) under the
+session's state folder, joins it by `toolUseId` once a later record follows (with all
+calls answered) or at `Stop` (`end_turn`), `StopCancelled`, `StopFailure` or
 `SessionEnd`, deletes result files once the byte cursor advances past their confirmed or
 dropped bytes (and deletes any unjoined results when session end is confirmed), and
 excludes turns in or crossing off periods using one `[pos, prompt_ts, stop_ts]` entry per
 `UserPromptSubmit`, closed by `Stop` on the latest earlier open entry (holding an
 unmarked trailing user record until its hook arrives, another turn follows, or session
-end, and rechecking switches after reading the transcript). Sub-agents
-were not observed and are not tracked.
+end, and rechecking switches after reading the transcript). Sub-agents were not observed
+and are not tracked.
 
 The worker resolves the configured Claude home once and accepts paths under
 either spelling. It refuses links below that root. When an enabled hook
