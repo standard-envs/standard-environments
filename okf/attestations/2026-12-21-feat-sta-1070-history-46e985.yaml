@@ -220,3 +220,27 @@
   kind: reread
   status: pass
   method: "Rechecked folder reuse and supersession against _tree_refusal, folder_files, import_task and _close_unread. Confirmed CLI job boundaries against history_batches and the listing and content limits. Did not recheck access-token setup."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-1070-history"
+  at: "2026-12-21T23:57:06.711165Z"
+  kind: reread
+  status: pass
+  method: "Traced imported attempts from CLI and GitHub through read_attempt, _project, _ingest_rewards and complete_grade into authoritative_trial and history_rows. Verified the conflicting sidecar, inconsistent rubric and unfinished regrade cases. Did not revisit unrelated campaign logic."
+- note: "okf/architectures/repo-imports.md"
+  by: "codex/sta-1070-history"
+  at: "2026-12-22T00:02:40.063378Z"
+  kind: reread
+  status: pass
+  method: "Verified the job batching section against upload_sessions._check_files, the 100000-entry bundle and tree limits and history_batches. Reproduced overlapping parent directories at both sides of the boundary. Did not recheck trust indexing."
+- note: "okf/architectures/repo-imports.md"
+  by: "codex/sta-1070-history"
+  at: "2026-12-22T00:06:04.249363Z"
+  kind: reread
+  status: pass
+  method: "Rechecked execution-first ordering in history_files against source_trial.action in read_attempt and the earlier-named regrade fixture. Did not revisit GitHub authorization."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-1070-history"
+  at: "2026-12-22T00:06:05.442070Z"
+  kind: reread
+  status: pass
+  method: "Traced the complete step_results path into _token_cost_totals and confirmed that clearing copied usage preserves verifier details on a regrade. Did not revisit provider prices."

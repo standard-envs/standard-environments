@@ -129,7 +129,9 @@ jobs from the chosen revision. Both keep regular files in recognized trials,
 shared job files and audit artifacts. Inside jobs, both skip links, submodules
 and unrelated sibling directories. A link or submodule in a selected GitHub
 task bundle still disqualifies the folder. History archives stay opaque.
-The CLI splits large inventories between whole jobs. A superseded folder
+The CLI puts jobs with regrade locks after execution jobs. It splits large
+inventories between whole jobs, counting folders as entries. If one job exceeds a session’s file list, entry or byte budget,
+the CLI names it and stops that history upload. A superseded folder
 rolls back its history if it cannot record the summary. The importer rereads a
 folder with trial markers if the previous history summary is missing or
 reports incomplete or conflicting attempts. The folder reports imported,

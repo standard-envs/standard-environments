@@ -180,16 +180,22 @@ async def read_attempt(
     values = _object(_object(result.get("verifier_result")).get("rewards"))
     sidecar = _object(await document("verifier/reward.json"))
     errors = _object(await document("verifier/reward-errors.json"))
+    partial = not result.get("id") or not result.get("finished_at")
     withheld = (
         result.get("reward_valid") is False
         or bool(errors)
         or (bool(result) and not values)
+        or (bool(values) and bool(sidecar) and values != sidecar)
     )
     rewards = {} if withheld else dict(values or sidecar)
     points = history_score(rewards, details, criteria)
-    if values and sidecar and values != sidecar:
-        points = None
-    if points and "reward" not in rewards:
+    # Only a complete, consistent regrade can supersede its source. The
+    # snapshot retains every file, even when the projection has no grade.
+    if parent and (partial or points is None):
+        rewards = {}
+    elif points is None:
+        rewards.pop("reward", None)
+    elif "reward" not in rewards:
         rewards["reward"] = points.earned / points.available
     if criteria and not details:
         for row in criteria:
@@ -207,7 +213,7 @@ async def read_attempt(
         "roster": roster,
         "configuration": configuration,
         "control": agent.get("name") in {"nop", "oracle"},
-        "partial": not result.get("id") or not result.get("finished_at"),
+        "partial": partial,
         "earned": points.earned if points else None,
         "available": points.available if points else None,
         "usage": {
@@ -240,6 +246,10 @@ async def read_attempt(
         agent_result=None if parent else agent_result,
         verifier_result={"rewards": rewards} if rewards else None,
     )
+    if parent and isinstance(payload.get("step_results"), list):
+        for step in payload["step_results"]:
+            if isinstance(step, dict):
+                step.pop("agent_result", None)
     if "agent_info" in payload:
         payload["agent_info"] = {
             k: v for k, v in agent.items() if k in {"name", "version", "model_info"}

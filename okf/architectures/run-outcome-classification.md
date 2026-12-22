@@ -2913,6 +2913,9 @@ remain evidence and supply no reconstructed total. Missing or conflicting totals
 stay out of comparisons, as do controls, incomplete records and trials whose
 executed task digest has no match in the owner's family. The importer records
 the regrade parent before ingest so the grader inherits source failures.
+Incomplete regrades and contradictory reward files retain their evidence
+without superseding the previous grade. Regrades omit copied agent usage
+from both the trial and its individual steps.
 History groups authoritative scored outcomes by their recorded configuration
 without inferring credentials. Uploaded grades never enter community
 rankings, even if the task becomes public. Hosted jobs keep their existing

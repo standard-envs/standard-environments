@@ -26,6 +26,7 @@ import httpx
 
 from ge_cli import COMMAND, COMMAND_NAMES
 from ge_cli_core.harbor.publishable_files import collect_publishable_files
+from ge_cli_core.harbor.safe_read import MAX_INGEST_JSON_BYTES, read_confined_bytes
 from ge_cli_core.job_history import history_member, job_trials
 from ge_cli_core.repo_manifest import (
     MANIFEST_NAMES,
@@ -59,6 +60,7 @@ from ge_cli_core.task_layout import (
     SKILL_FILE,
     is_skill_folder,
 )
+from ge_cli_core.task_path import FileTooLarge
 from ge_cli_core.team import linked_path, plugin_sources
 
 #: Where `se auth` keeps the URL and key; `SE_CONFIG_HOME`, or the older
@@ -759,6 +761,23 @@ def history_files(root: Path) -> list[dict[str, Any]]:
         if not path.is_symlink() and path.is_file()
     }
     selected = job_trials(files)
+    grades = set()
+    for job, trials in selected.items():
+        for trial in trials:
+            lock = files.get(f"jobs/{job}/{trial}/lock.json")
+            if lock:
+                try:
+                    doc = json.loads(
+                        read_confined_bytes(
+                            lock, root=root, max_bytes=MAX_INGEST_JSON_BYTES
+                        )
+                    )
+                except (FileTooLarge, ValueError, RecursionError):
+                    continue
+                source = doc.get("source_trial") if isinstance(doc, dict) else None
+                if isinstance(source, dict) and source.get("action") == "regrade":
+                    grades.add(job)
+                    break
     listed = []
     for name, path in sorted(files.items()):
         if not history_member(name, selected):
@@ -774,35 +793,51 @@ def history_files(root: Path) -> list[dict[str, Any]]:
                 "executable": bool(stat.st_mode & 0o111),
             }
         )
-    return listed
+    # Finalize execution jobs before regrades even when sessions split them.
+    return sorted(listed, key=lambda f: f["path"].split("/")[1] in grades)
 
 
 def history_batches(
     files: list[dict[str, Any]], metadata: dict[str, Any]
 ) -> Iterator[list[dict[str, Any]]]:
-    """Split the sorted inventory at job boundaries within the upload contract."""
+    """Split the execution-first inventory between whole jobs."""
     empty = len(json.dumps({**metadata, "files": []}).encode())
     batch: list[dict[str, Any]] = []
     listed = empty
+    entries = 1  # Only jobs/ is shared between distinct jobs.
     size = 0
     for job, members in groupby(files, key=lambda file: file["path"].split("/")[1]):
         group = list(members)
         # Drop the array brackets. json.dumps separates adjacent items with ", ".
         length = len(json.dumps(group).encode()) - 2
         content = sum(f["size"] for f in group)
-        if empty + length > _LIST_BYTES or content > MAX_BUNDLE_DECOMPRESSED_BYTES:
+        folders = {
+            parent
+            for f in group
+            for parent in Path(f["path"]).parents
+            if len(parent.parts) > 1
+        }
+        count = len(group) + len(folders)
+        if (
+            empty + length > _LIST_BYTES
+            or content > MAX_BUNDLE_DECOMPRESSED_BYTES
+            or count + 1 > MAX_BUNDLE_ENTRIES
+        ):
             raise PushRefused(
                 f"jobs/{job} exceeds one session ({length + empty} listing bytes, "
-                f"{content} file bytes). Reduce this job before retrying."
+                f"{content} file bytes, {count + 1} entries). Reduce and retry."
             )
         if batch and (
             listed + 2 + length > _LIST_BYTES
             or size + content > MAX_BUNDLE_DECOMPRESSED_BYTES
+            or entries + count > MAX_BUNDLE_ENTRIES
         ):
             yield batch
             batch = []
             size = 0
             listed = empty
+            entries = 1
+        entries += count
         listed += length + (2 if batch else 0)
         size += content
         batch.extend(group)

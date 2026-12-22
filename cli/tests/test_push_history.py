@@ -101,5 +101,34 @@ def test_history_batches_do_not_truncate_a_trial(monkeypatch):
     with pytest.raises(_push.PushRefused, match="jobs/a"):
         list(_push.history_batches(files, meta))
     monkeypatch.setattr(_push, "_LIST_BYTES", 2000)
+    # One job has six entries including the jobs folder and the agent folder.
+    monkeypatch.setattr(_push, "MAX_BUNDLE_ENTRIES", 6)
+    assert list(_push.history_batches(files, meta)) == [files[:2], files[2:]]
+    monkeypatch.setattr(_push, "MAX_BUNDLE_ENTRIES", 11)
+    assert list(_push.history_batches(files, meta)) == [files]
     monkeypatch.setattr(_push, "MAX_BUNDLE_DECOMPRESSED_BYTES", 2)
     assert list(_push.history_batches(files, meta)) == [files[:2], files[2:]]
+
+
+def test_history_orders_source_before_earlier_named_regrade(tmp_path):
+    """An upload boundary between two jobs cannot orphan the replacement."""
+    import json
+    from uuid import uuid4
+
+    source = str(uuid4())
+    for job, trial, doc in (
+        ("a", "grade", {"source_trial": {"action": "regrade", "trial_id": source}}),
+        ("z", "original", {}),
+    ):
+        folder = tmp_path / "jobs" / job / trial
+        folder.mkdir(parents=True)
+        (folder / "lock.json").write_text(json.dumps(doc))
+        (folder / "result.json").write_text(
+            json.dumps({"id": source if job == "z" else str(uuid4())})
+        )
+    assert [file["path"].split("/")[1] for file in history_files(tmp_path)] == [
+        "z",
+        "z",
+        "a",
+        "a",
+    ]

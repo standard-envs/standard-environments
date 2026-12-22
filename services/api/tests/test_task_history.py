@@ -63,7 +63,15 @@ async def test_job_projection_keeps_grade_lineage_and_drops_copied_cost():
     documents = {
         "result.json": {
             "id": str(uuid4()),
+            "finished_at": "2026-12-21T01:00:00Z",
             "agent_result": {"cost_usd": 11.4},
+            "step_results": [
+                {
+                    "name": "solve",
+                    "agent_result": {"cost_usd": 11.4, "n_output_tokens": 400},
+                    "verifier_result": {"rewards": {"x": 1}},
+                }
+            ],
             "verifier_result": {"rewards": {"x": 1}},
         },
         "verifier/reward-details.json": {"x": {"score": 1}},
@@ -87,11 +95,56 @@ async def test_job_projection_keeps_grade_lineage_and_drops_copied_cost():
     assert attempt.evidence.authority == "legacy_unverified"
     assert attempt.evidence.reward_details == {"x": {"score": 1}}
     assert attempt.provenance["parent"] == source
+    from ge_api.services.retained_job_metrics import _token_cost_totals
+
     assert attempt.payload["agent_result"] is None
+    assert _token_cost_totals(attempt.payload) == (None, None, None, None)
+    assert attempt.payload["step_results"][0]["verifier_result"]["rewards"] == {"x": 1}
     assert attempt.payload["verifier_result"]["rewards"] == {"x": 1, "reward": 1}
     assert all(
         e.path.startswith("first") for e in decode_layer_manifest(attempt.manifest)
     )
+
+
+async def test_disputed_regrade_retains_files_without_replacing_the_grade():
+    """A primary score must agree with its sidecar and rubric before ingest."""
+    import json
+    from unittest.mock import AsyncMock
+    from uuid import uuid4
+
+    from ge_api.services.task_history import read_attempt
+    from ge_core.layer_manifest import LayerEntry, decode_layer_manifest, digest_bytes
+
+    for extra in (
+        {"verifier/reward.json": {"reward": 0}},
+        {"verifier/criteria.json": [{"weight": 10, "group": "x", "value": 0}]},
+        {},
+    ):
+        docs = {
+            "lock.json": {
+                "source_trial": {"action": "regrade", "trial_id": str(uuid4())}
+            },
+            "result.json": {
+                "id": str(uuid4()),
+                "finished_at": "2026-12-21T01:00:00Z" if extra else None,
+                "verifier_result": {"rewards": {"reward": 1}},
+            },
+            **extra,
+        }
+        entries = []
+        blobs = {}
+        for path, doc in docs.items():
+            raw = json.dumps(doc).encode()
+            digest = digest_bytes(raw)
+            blobs[digest] = raw
+            entries.append(LayerEntry("jobs/j/t/" + path, digest, len(raw), mode=0o644))
+        store = AsyncMock()
+        store.get_prefix.side_effect = lambda key, _size, data=blobs: data[key]
+        attempt = await read_attempt(store, entries, "j", "t", ("t",))
+        assert attempt.payload["verifier_result"] is None
+        assert {
+            e.path for e in decode_layer_manifest(attempt.manifest) if e.digest
+        } == {"t/" + name for name in docs}
 
 
 async def test_history_is_scoped_to_owner_and_version_family():
