@@ -1870,7 +1870,7 @@ it("shows a scatter's one dot as its reward beside its cost, still naming the gr
   expect([built.opt.series, built.skipped!.map((r) => r.config), built.key]).toEqual([undefined, ["c1"], undefined]);
 });
 
-it.each([["c-frontier", "$0.31"], ["t-frontier", "45 s"]])("shows %s's one dot at the shared tasks' figures the dot had, not the group's own means", (id, shown) => {
+it.each([["c-frontier", "$0.31"], ["t-frontier", "45 s"]] as const)("shows %s's one dot at the shared tasks' figures the dot had, not the group's own means", (id, shown) => {
   // Its own means are a reward of 0.60, $0.25 and 60 s.
   const value = id === "c-frontier" ? 0.31 : 45;
   const v = patched({ frontier: [moved(stored.frontier[0], {}, { value, reward: 0.66, tasks: 3 })] }), { figure } = frontierOf(v, id);
