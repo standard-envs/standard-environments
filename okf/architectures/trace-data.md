@@ -503,8 +503,16 @@ each run's sessions.
 off-loop step, and adds it to the session's `estimated_cost_usd` under the lock that
 advances the batch, so a batch stored twice adds nothing. Each agent step is priced by
 its own model from LiteLLM's bundled list, then from a small table in `ge_core/live/cost.py`
-for the current Claude models that list lacks: Sonnet 5.6, Opus 5.6 and Fable 5.2, read
-2026-12-22 from Anthropic's pricing page and LiteLLM's published list, which agree. The
+for the current models that list lacks: Claude Sonnet 5.6, Opus 5.6 and Fable 5.2, read
+2026-12-22 from Anthropic's pricing page and LiteLLM's published list, which agree, and
+`gemini/gemini-4-neon`, `gemini/gemini-4-carbon` and `gemini/gemini-4-hydrogen`, read
+2026-12-22 from Google AI Studio and Vertex AI, which agree (implicit caching only; cache
+write rates are `None` and fail closed if non-zero). A `gemini-api://<id>` name is looked
+up as `gemini/<id>` in the bundled list then the table, without changing the stored or
+shown model name; only on a miss is a trailing `-xhigh`, `-high`, `-medium` or `-low`
+(from `agy 1.6.2` `agy models`) stripped and the lookup retried. The bundled list still
+wins where it has the model, so `gemini/gemini-4-argon` keeps LiteLLM 1.109.0's $2/$10/$0.10
+per 1M promotional rate rather than Vertex AI's $4/$20/$0.20 rate starting 2026-12-01. The
 `us.`, `eu.`, `apac.`, `au.`, `jp.`, `ca.` and `in.` Bedrock forms are 1.1x and `global.`
 and the plain `anthropic.` and `anthropic/` forms are 1x, as the bundled list prices Sonnet 5.5 and Haiku
 5.5. AWS's Bedrock offer file of that day lists no Claude 5 model, so the Bedrock rows

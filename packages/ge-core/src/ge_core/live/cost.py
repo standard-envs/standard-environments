@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 import math
 import os
+import re
 from typing import Any
 
 # Live previews must not turn worker startup into a network dependency. Operators
@@ -28,20 +29,32 @@ _TOKEN_FIELDS = (
 )
 
 # USD per token: input, output, 5-minute write, 1-hour write, cache read.
-# Anthropic and LiteLLM, 2026-12-22; the bundled list wins where it has the model.
-_CURRENT_CLAUDE_PRICES: dict[str, tuple[float, float, float, float, float]] = {
+# The bundled list wins where it has the model; None write rates fail closed if > 0.
+_CURRENT_MODEL_PRICES: dict[
+    str, tuple[float, float, float | None, float | None, float]
+] = {
+    # Anthropic and LiteLLM, 2026-12-22.
     "claude-sonnet-5-6": (2e-06, 1e-05, 2.5e-06, 4e-06, 1e-07),
     "claude-opus-5-6": (4e-06, 2e-05, 5e-06, 8e-06, 2e-07),
     "claude-fable-5-2": (8e-06, 4e-05, 1e-05, 1.6e-05, 2e-07),
+    # Google AI Studio and Vertex AI, 2026-12-22; implicit cache only until 2027-01-12.
+    "gemini/gemini-4-neon": (3e-06, 1.5e-05, None, None, 1.5e-07),
+    "gemini/gemini-4-carbon": (4e-06, 2e-05, None, None, 2e-07),
+    "gemini/gemini-4-hydrogen": (1.5e-06, 7.5e-06, None, None, 7.5e-08),
 }
+# Efforts `agy 1.6.2` lists on model slugs (`agy models`).
+_AGY_EFFORT_SUFFIX = re.compile(r"-(?:xhigh|high|medium|low)$")
+_GEMINI_API_SCHEME = "gemini-api://"
 # `global.` and the plain `anthropic.` form keep the direct price. Every other region
 # prefix the bundled list carries is 1.1x, as its Sonnet 5.5 and Haiku 5.5 rows are.
 _BEDROCK_REGIONS = ("us", "eu", "apac", "au", "jp", "ca", "in")
 
 
-def _current_claude_price(model_name: str) -> tuple[float, ...] | None:
-    """A published price for a current Claude model the bundled list lacks, or none."""
-    direct = _CURRENT_CLAUDE_PRICES.get(model_name)
+def _current_model_price(
+    model_name: str,
+) -> tuple[float, float, float | None, float | None, float] | None:
+    """A published price for a current model the bundled list lacks, or none."""
+    direct = _CURRENT_MODEL_PRICES.get(model_name)
     if direct is not None:
         return direct
     region, dot, rest = model_name.partition(".")
@@ -50,16 +63,20 @@ def _current_claude_price(model_name: str) -> tuple[float, ...] | None:
         and region in (*_BEDROCK_REGIONS, "global")
         and rest.startswith("anthropic.")
     ):
-        base = _CURRENT_CLAUDE_PRICES.get(rest.removeprefix("anthropic."))
+        base = _CURRENT_MODEL_PRICES.get(rest.removeprefix("anthropic."))
         if base is not None:
-            return (
-                tuple(part * 1.1 for part in base)
-                if region in _BEDROCK_REGIONS
-                else base
-            )
+            if region in _BEDROCK_REGIONS:
+                return (
+                    base[0] * 1.1,
+                    base[1] * 1.1,
+                    None if base[2] is None else base[2] * 1.1,
+                    None if base[3] is None else base[3] * 1.1,
+                    base[4] * 1.1,
+                )
+            return base
     bare = model_name.removeprefix("anthropic.")
     if bare != model_name:
-        return _CURRENT_CLAUDE_PRICES.get(bare)
+        return _CURRENT_MODEL_PRICES.get(bare)
     return None
 
 
@@ -113,19 +130,32 @@ def estimate_live_cost(model_name: str | None, usage: dict[str, Any]) -> float |
         return None
 
     try:
-        named = model_name.split("inference-profile/", 1)[-1]
-        pricing_name = _pricing_name(litellm.model_cost, named)
-        published = None if pricing_name else _current_claude_price(named)
-        if pricing_name is None and published is None and "/" in model_name:
-            provider, bare_name = model_name.split("/", 1)
-            bare_pricing = litellm.model_cost.get(bare_name)
-            if (
-                isinstance(bare_pricing, dict)
-                and bare_pricing.get("litellm_provider") == provider
-            ):
-                pricing_name = bare_name
-            elif provider in ("anthropic", "bedrock"):
-                published = _current_claude_price(bare_name)
+        if model_name.startswith(_GEMINI_API_SCHEME):
+            candidate = f"gemini/{model_name.removeprefix(_GEMINI_API_SCHEME)}"
+            base = _AGY_EFFORT_SUFFIX.sub("", candidate)
+            pricing_name = None
+            published = None
+            for name in (candidate, base) if base != candidate else (candidate,):
+                if litellm.model_cost.get(name):
+                    pricing_name = name
+                    break
+                published = _current_model_price(name)
+                if published is not None:
+                    break
+        else:
+            named = model_name.split("inference-profile/", 1)[-1]
+            pricing_name = _pricing_name(litellm.model_cost, named)
+            published = None if pricing_name else _current_model_price(named)
+            if pricing_name is None and published is None and "/" in model_name:
+                provider, bare_name = model_name.split("/", 1)
+                bare_pricing = litellm.model_cost.get(bare_name)
+                if (
+                    isinstance(bare_pricing, dict)
+                    and bare_pricing.get("litellm_provider") == provider
+                ):
+                    pricing_name = bare_name
+                elif provider in ("anthropic", "bedrock"):
+                    published = _current_model_price(bare_name)
         if pricing_name is None and published is None:
             return None
         if published is not None:
@@ -139,11 +169,13 @@ def estimate_live_cost(model_name: str | None, usage: dict[str, Any]) -> float |
             )
             if five < 0 or fresh < 0:
                 return None
+            if (five and published[2] is None) or (hour and published[3] is None):
+                return None
             estimate = (
                 published[0] * fresh
                 + published[1] * tokens["output_tokens"]
-                + published[2] * five
-                + published[3] * hour
+                + (published[2] or 0.0) * five
+                + (published[3] or 0.0) * hour
                 + published[4] * tokens["cached_input_tokens"]
             )
             return estimate if estimate >= 0 and math.isfinite(estimate) else None
