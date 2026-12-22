@@ -12,6 +12,7 @@ sources:
   - resource: "services/api/src/ge_api/settings.py"
   - resource: "services/api/src/ge_api/main.py"
   - resource: "services/api/src/ge_api/deps.py"
+  - resource: "infra/main-vm/compose.yaml"
   - resource: "infra/main-vm/env.example"
   - resource: ".env.local.example"
 related:
@@ -39,7 +40,8 @@ key were run on 2026-12-22.
 | `GE_API_REFINEMENT_SERVICE_AUDIENCE` | the audience Google's token is made for, which is the service's own address on Cloud Run | no Google token is sent. That is right for a local service only; the app logs a warning when it starts with an `https` address |
 
 In production they are rows of `ge-main-control-plane-env`
-([main VM, step 2](main-vm.md#2-fill-the-secrets)).
+([main VM, step 2](main-vm.md#2-fill-the-secrets)). The workers read the same file, so
+`compose.yaml` sets the private key to nothing for them: only the API signs.
 
 ## Connect it for the first time
 
