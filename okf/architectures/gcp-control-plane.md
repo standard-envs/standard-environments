@@ -20,6 +20,7 @@ sources:
   - resource: "infra/control-plane/dev/plugin_trigger.tf"
   - resource: "infra/control-plane/dev/alert_triage.tf"
   - resource: "infra/control-plane/dev/cas_bucket.tf"
+  - resource: "infra/control-plane/dev/workflow_traces.tf"
   - resource: ".github/workflows/migrate-database.yml"
   - resource: "infra/control-plane/scripts/migrate_ge_database.sh"
   - resource: "okf/runbooks/cloud-sql-database-cutover.md"
@@ -280,6 +281,22 @@ enabled, 7-day soft delete, no lifecycle rules, and labels `data_class=cas`,
 `PUT` from `https://${var.public_web_host}` only (derived from `var.public_web_host`, no
 wildcard), response headers `Content-Type` and `x-goog-content-length-range`, and
 `max_age_seconds = 3600`, so browser trace uploads can `PUT` directly to signed GCS URLs.
+
+## Live workflow traces
+
+`infra/control-plane/dev/workflow_traces.tf` reserves `<project>-workflow-traces` in the
+control plane's region. It enforces uniform bucket access and public access prevention,
+sets `force_destroy = false` and defines no lifecycle rule.
+
+The bucket policy grants `geWorkflowTraces` (create, get, list and delete objects) to
+the main VM runtime when enabled and to each developer service account. The API,
+VM workers and billing job share that runtime identity. The policy grants nothing to
+the Batch worker, runner, plugin-run or gateway accounts.
+
+Deploy needs to read and set bucket IAM on later releases. The policy keeps
+`roles/storage.legacyBucketOwner` for `projectOwner:<project>` and drops the default
+project editor and viewer bindings. That owner role allows listing and deleting
+objects without granting reads of their contents. Project-level grants still apply.
 
 ## Billing export dataset (2026-10-04)
 

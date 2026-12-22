@@ -3451,6 +3451,12 @@ the two-VM GCP Batch note for the rehydrate order. The worker awaits a runner's
 
 ## Where run files live (2026-10-05, #710)
 
+The [private workflow bucket](gcp-control-plane.md#live-workflow-traces)
+`<project>-workflow-traces` is reserved for external agents' live runs.
+Each batch has a name under its workflow, lane and dated run folder,
+`users/<owner>/workflows/<workflow>/<lane>/<YYYY-MM-DD-HHMMSS>-<id8>/live/<session_id>/batches/NNNNNNNN.jsonl`.
+Existing `se traces push` uploads stay in the shared CAS.
+
 2026-12-21. Only the owner can read an imported job in the shared CAS.
 The CLI stages identical history files once. The API checks each dotenv
 template and package config for credentials under its own filename, even
