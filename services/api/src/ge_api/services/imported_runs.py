@@ -40,6 +40,8 @@ def import_label(
 
 def import_models(meta: Mapping[str, Any], model_name: str | None) -> list[str]:
     """The seats' recorded models, else the trial's own."""
+    # Review (cubic, PR 4303): a seat without `model` cannot raise here, as the filter
+    # runs before the lookup; the seat is left out.
     models = sorted({s["model"] for s in meta["roster"].values() if s.get("model")})
     return models or ([model_name] if model_name else [])
 

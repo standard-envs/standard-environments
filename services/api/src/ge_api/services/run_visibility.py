@@ -791,7 +791,7 @@ class _TaskFamily(Protocol):
 async def task_graded_counts(
     session: AsyncSession, principal: Principal | None, tasks: Iterable[_TaskFamily]
 ) -> dict[tuple[str, str], tuple[int, int]]:
-    """Visible completed graded runs and their authoritative trials per `org/name`, on
+    """Visible graded or imported runs and their counted trials per `org/name`, on
     any version or returned fork, in one statement; a family with no run is absent."""
     families = sorted({(task.org, task.name) for task in tasks})
     return await _graded_counts_for_clauses(

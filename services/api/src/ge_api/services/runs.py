@@ -1239,7 +1239,7 @@ async def list_graded_runs_by_tasks(
     limit: int,
     offset: int = 0,
 ) -> dict[UUID, tuple[list[RunRow], bool]]:
-    """The newest completed graded runs per task in one bounded query."""
+    """The newest graded or imported runs per task in one bounded query."""
     requested = list(task_ids)
     if not requested:
         return {}

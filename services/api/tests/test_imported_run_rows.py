@@ -295,7 +295,7 @@ async def test_a_hosted_page_reads_and_says_nothing_new():
     assert runs.run_public_read(_row(job)).imported is None
 
 
-def _outcome(task_id, *, solved: bool, **changes: Any) -> SimpleNamespace:
+def _outcome(task_id, *, solved: bool | None, **changes: Any) -> SimpleNamespace:
     """One stored outcome of an import, as `_import_totals` selects it."""
     fields: dict[str, Any] = {
         "trial_id": uuid4(),
@@ -303,9 +303,9 @@ def _outcome(task_id, *, solved: bool, **changes: Any) -> SimpleNamespace:
         "evaluation_config_digest": "config",
         "authoritative": True,
         "outcome_class": "scored",
-        "score_reward": float(solved),
+        "score_reward": float(bool(solved)),
         "solved": solved,
-        "display_reward": float(solved),
+        "display_reward": float(bool(solved)),
         "status": RunStatus.SUCCEEDED,
         "imported_history": _meta(),
         **changes,
@@ -321,7 +321,12 @@ async def test_import_totals_keep_lineups_apart(monkeypatch):
         _outcome(task_id, solved=True),
         _outcome(task_id, solved=False),
         _outcome(task_id, solved=True, imported_history=solo),
+        # Comparable imports that each miss one thing a scored sample needs.
         _outcome(task_id, solved=True, authoritative=False),
+        _outcome(task_id, solved=True, outcome_class="void"),
+        _outcome(task_id, solved=True, score_reward=None),
+        _outcome(task_id, solved=True, status=RunStatus.FAILED),
+        _outcome(task_id, solved=None, score_reward=1.0),
         _outcome(
             task_id,
             solved=False,

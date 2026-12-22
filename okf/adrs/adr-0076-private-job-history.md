@@ -42,9 +42,11 @@ List an import beside the owner's hosted runs (2026-12-22,
 [STA-1077](https://linear.app/standard-environments/issue/STA-1077)). Two rules decide what is graded.
 `completed_graded_run()` refuses every import and still decides rankings, what a visitor
 sees, deletion protection and the attempt backfill. `listed_graded_run()` admits a
-completed graded run or any import, and only a viewer's graded lists and counts use it.
-Neither rule grants access. An import is owner-only, so `job_evidence_allowed` passes it
-for its submitter alone, and an admin who did not submit it is refused.
+completed graded run or any import. "Imported attempts" in
+[run outcome classification](../architectures/run-outcome-classification.md) lists each read
+that uses it and what else that read applies. Neither rule grants access. An import is
+owner-only, so `job_evidence_allowed` passes it for its submitter alone, and an admin who
+did not submit it is refused.
 A run row carries the import's own facts in `RunRead.imported`: its trial, label, points,
 version or execution digest, models and comparison key. Spend the import recorded is
 `usage_usd` there and is never added to the run's `cost_usd`.
@@ -57,7 +59,7 @@ first record regardless of which transport supplied it. A regrade that
 disagrees with its source execution digest also conflicts. Only the owner can see raw evidence. A historical snapshot can
 show its awarded points without a verified execution version. Controls and
 unresolved versions stay out of comparisons. A control still counts as a graded trial in
-its owner's counts, as a hosted control does. A regraded original stays listed: its run
+its owner's counts, as a hosted control does (decided 2026-12-22, STA-1077). A regraded original stays listed: its run
 row names its trial in `imported.trial_id` after the regrade empties `trial_ids`. Unit dimensions contribute one
 point each. A weighted rubric contributes the sum of earned criterion points.
 An explicit verifier total counts once. Client-supplied grades never enter

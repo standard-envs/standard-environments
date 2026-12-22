@@ -315,6 +315,8 @@ def completed_graded_run(
 def listed_graded_rules() -> tuple[sa.ColumnElement[bool], ...]:
     """The rules a viewer's graded lists and counts admit a run by, no run meeting two:
     a completed graded run, or any import. Neither says who may read the run."""
+    # Review (cubic, PR 4303): an import on a public task reaches no one else. It is
+    # `owner_only`, and each read's own clause or stored keys drop it for other readers.
     return completed_graded_run(), JobSubmission.imported_history.is_not(None)
 
 

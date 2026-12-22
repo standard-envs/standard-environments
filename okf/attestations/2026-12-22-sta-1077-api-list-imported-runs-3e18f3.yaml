@@ -103,3 +103,38 @@
   status: unknown
   method: "Dependency-only: Searched the note for completed_graded_run, graded_only, by-tasks, task_run_totals, imported_history, imported attempt, run_list_rows, RunRead, task_graded_counts, graded_trial_count and viewer_counts. One match, line 476, on canonical_task_viewer_counts for a retried or regraded run; this change does not alter that case. Not read: the rest of the note."
   details: "Named because custom-benchmarks.md changed."
+- note: "okf/adrs/adr-0076-private-job-history.md"
+  by: "claude/sta-1077-api-list-imported-runs"
+  at: "2026-12-22T05:01:10.205902Z"
+  kind: reread
+  status: pass
+  method: "Reread the whole ADR after the PR 4303 round 1 edits, against trial_policy.listed_graded_rules, visibility.job_evidence_allowed and task_history._project. Not re-verified: the transport, storage and verifier-limit statements this change does not touch."
+  details: "Names the note that lists each graded read instead of summing them up, and dates the decision that controls count."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1077-api-list-imported-runs"
+  at: "2026-12-22T05:01:12.843646Z"
+  kind: reread
+  status: pass
+  method: "Reread only the graded_trial_count and completed_graded_run paragraphs and Imported attempts, checking each table row against run_conditions, graded_run_conditions, _facts, run_list_reads._conditions, _graded_counts_select and audience_graded_counts. Not read: the rest of the note."
+  details: "One table states the rule, reader, purge and retry handling of each graded read, replacing a sentence that was wrong for the stored flag."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1077-api-list-imported-runs"
+  at: "2026-12-22T05:01:15.801501Z"
+  kind: reread
+  status: pass
+  method: "Reread only the paragraph on statements per page, its task_run_totals sentences against run_totals.task_run_totals. Not re-verified: the other statement counts in it. Not read: the rest of the note."
+  details: "The totals send three statements, two when the page has no trial ids, and one more when it holds a comparable import."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/sta-1077-api-list-imported-runs"
+  at: "2026-12-22T05:01:18.428179Z"
+  kind: reread
+  status: pass
+  method: "Reread only the Imported runs paragraph, its graded statement against run_list_rows._facts. Not read again: the rest of the note."
+  details: "The graded flag can be true for an import; the table of reads says when."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-1077-api-list-imported-runs"
+  at: "2026-12-22T05:01:21.037922Z"
+  kind: reread
+  status: pass
+  method: "Reread only Private job history after rebasing on STA-1213, its count and row statements against trial_policy.listed_graded_run and the id filter in web/src/components/task-graded-runs.tsx. Not read: the rest of the note."
+  details: "Text unchanged by this round; STA-1213 changed the same section."
