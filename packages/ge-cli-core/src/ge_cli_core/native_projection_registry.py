@@ -83,8 +83,9 @@ class HarnessLiveProfile:
     @property
     def native_files(self) -> tuple[str, ...]:
         """What a trial's `agent/trajectory.json` carries in ATIF, under `agent/`."""
+        log = () if self.source is LiveSource.NONE else (self.agent_log_name,)
         sessions = ("sessions/",) if self.source is LiveSource.SESSIONS_DIR else ()
-        return (self.agent_log_name, *sessions, *self.native_records)
+        return (*log, *sessions, *self.native_records)
 
     @property
     def agent_txt_projector(self) -> IncrementalProjectorFactory | None:

@@ -204,6 +204,16 @@ def test_rows_name_the_records_seen_beside_the_atif(name: str, native: str) -> N
     assert native in live_profile_for(name).native_files
 
 
+@pytest.mark.parametrize(
+    ("name", "files"), [("oracle", ()), ("terminus-2", ("terminus_2.pane",))]
+)
+def test_a_harness_that_writes_no_log_lists_none(
+    name: str, files: tuple[str, ...]
+) -> None:
+    """A `LiveSource.NONE` row writes no `<name>.txt`, so it is not one of its files."""
+    assert live_profile_for(name).native_files == files
+
+
 def test_universal_projectors_name_their_agent() -> None:
     """The API's projected-transcript model requires `agent.name`; a registry
     projector must carry the harness it was built for (gate, 417)."""
