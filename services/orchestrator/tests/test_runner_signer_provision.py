@@ -277,7 +277,11 @@ def _on_host(text, root):
     text = text.replace("/etc/systemd/system", str(root / "installed"))
     text = text.replace("/run/systemd/system", str(root / "runtime"))
     text = text.replace("/opt/ge-runner/bin/uv", str(root / "bin" / "uv"))
-    return text.replace("mv -Tf ", "mv -fh ") if sys.platform == "darwin" else text
+    if sys.platform != "darwin":
+        return text
+    # macOS find has no -printf, so a shell prints each link and its target.
+    link = """-exec sh -c 'printf "%s %s\\n" "$1" "$(readlink "$1")"' sh {} \\;"""
+    return text.replace("mv -Tf ", "mv -fh ").replace(r"-printf '%p %l\n'", link)
 
 
 @pytest.fixture

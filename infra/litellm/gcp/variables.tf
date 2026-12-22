@@ -10,11 +10,11 @@ variable "environment_name" {
   default = "poc"
 }
 
-# Built from litellm proxy source sha256:da9f0eb95ca32e98d123b3ad9c1eb293c3bc1f82d9a75d1782b74210c199e8c9
+# Built from litellm proxy source sha256:9de20130be06a1bda1b2a4f08a2fdb0ea71a38748c488106075101dcb56a4bc7
 # Built by scripts/build_litellm_proxy_image.py on the mirrored litellm-database:v1.109.0 (STA-382, F-litellm-pydantic-cves).
 variable "litellm_image" {
   type    = string
-  default = "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/litellm-proxy@sha256:bead697e008c015b1020ac87eed979e619d58daeb198cd0816bd0ca1cb98aec0"
+  default = "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/litellm-proxy@sha256:561bdd1cb011938e08915c34abf50d84637a1fa6a2ca8b2af2d981c2def05cf8"
   validation {
     condition     = can(regex("@sha256:[0-9a-f]{64}$", var.litellm_image))
     error_message = "litellm_image must be digest-pinned."
@@ -31,7 +31,7 @@ variable "catalog_sync_image" {
   }
 }
 
-# Built from facade source sha256:9bea19603a9c881850a7c656e5ade1d0c5dedf24ec500d417c2c3913108f910d
+# Built from facade source sha256:e280d995469dce953821d9cb4b7313ae90c0ede7ae8edc819ff4063240bde43a
 # Built by scripts/build_gateway_runtime_image.py; verified by cli/tests/test_gateway_runtime_pin.py.
 variable "runtime_proxy_image" {
   description = "Digest-pinned public inference facade image."
@@ -39,7 +39,7 @@ variable "runtime_proxy_image" {
   # Review 2026-11-17: the pin test checks only the source sha above, because builds are not
   # reproducible. A re-pin checks the digest by hand: both values come from one build run,
   # and `gcloud artifacts docker images describe` must find the digest in the registry.
-  default = "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/gateway-runtime@sha256:3ca891af52fee282823b8a785ee0dad481860e376415b8f4e1b826da3ef72b59"
+  default = "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/gateway-runtime@sha256:74f01eb93bd47f661f2bdf1f55afcdd9b9c029cf1115d7af2898f51d67c82bdc"
   validation {
     condition     = can(regex("^[a-z0-9-]+-docker\\.pkg\\.dev/.+@sha256:[0-9a-f]{64}$", var.runtime_proxy_image))
     error_message = "runtime_proxy_image must be an Artifact Registry digest."

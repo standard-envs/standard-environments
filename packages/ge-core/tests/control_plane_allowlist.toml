@@ -476,7 +476,7 @@ reason = "image build steps: files a layer writes and removes inside the build c
 [[outside]]
 path = "images/litellm-proxy/Dockerfile"
 names = ["/tmp"]
-uses = 6
+uses = 8
 reason = "image build steps: bind-mount targets and paths inside the build container"
 
 [[outside]]
