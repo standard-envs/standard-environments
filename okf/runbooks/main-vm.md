@@ -816,15 +816,15 @@ sent by the owner or by the release-trigger App, whose actor id the owner stores
 repository variable `RELEASE_TRIGGER_ACTOR_ID`; with it unset the App's dispatch is
 skipped. The run builds `main`'s tip and is titled `Build images <sha>`, so Migrate's
 preflight and the healer read it like a CI-started one, and what it built ships with the
-next tick, release or Release now. Three limits:
+next tick, release or Release now.
 
-- Until REPO-SEPARATION PR 04 compares the private commit, the `check` step builds nothing
-  for a private-only dispatch, because no deployable public path changed.
-- A dispatch skips CI's `merged` marker, and Migrate checks CI only in its `migrate` job,
-  so a release with no migration pending can ship a dispatch-built commit without a CI
-  check.
-- Build's cancel-older lists only `workflow_run` runs, so it does not cancel a dispatch; a
-  dispatch whose tip has moved is refused by Build's admission.
+With `HOSTED_READER_APP_ID` set, a dispatch looks up the latest matching public
+CI push for that SHA and requires success before selecting hosted sources.
+A first checked pair or changed hosted SHA can trigger a build on its own.
+Without the reader, a dispatch checks the public diff and skips the CI marker.
+Migrate checks CI in its `migrate` job, which a release with no pending migration
+can skip. Build's cancel-older leaves dispatches alone. Admission refuses a
+dispatch whose tip has moved.
 
 Dispatches that `pending` admits share the concurrency group `build-images-dispatch`;
 every other Build has a group of its own. Migrate and Deploy are unchanged and admit the

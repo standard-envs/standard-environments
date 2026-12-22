@@ -151,19 +151,18 @@ hour: four hours had been chosen only to deploy less often, and an hour is the w
    App's dispatch migrates and deploys nothing; what it built ships with the next tick,
    release or Release now, as decision 1 says of any merge.
 
-   A dispatch skips CI's `merged` marker. The CI check (`require-migration-head.sh`) runs
-   only in Migrate's `migrate` job (`migrate-database.yml:150`), and `pending` checks only
-   that the commit is on `main` and has a successful Build run, so a release with no
-   migration pending can ship a dispatch-built commit without a CI check. No gate is
-   added: Code rule 14 asks for none and Git rule 9 makes CI on `main` only the merge
-   marker; the principal may ask for one.
+   A dispatch has no triggering CI run. With `HOSTED_READER_APP_ID` set, Build
+   requires the latest matching public CI push for that SHA to have succeeded
+   before selecting the hosted revision. Without the reader, a dispatch skips
+   the CI marker and checks the public diff. Migrate checks CI in its `migrate`
+   job, so a release with no pending migration can ship a public dispatch build
+   without that check.
 
-   Until REPO-SEPARATION PR 04 compares the private commit, the `check` step builds
-   nothing for a private-only dispatch, because no deployable public path changed
-   (`pending_decision`, `deploy_decide.py:78`). Build's cancel-older lists only
-   `workflow_run` runs (`deploy_decide.py:214, 241`), so it never cancels a dispatch; a
-   dispatch whose tip has moved is refused by `build_admission`. A dispatched Build's
-   `hosted-image-build` record is read like a CI-started run's (`hosted_build_record.py:54`).
+   The first checked pair or a change in its hosted SHA triggers a build even
+   when the public diff is empty. Build's cancel-older lists `workflow_run` runs
+   (`deploy_decide.py:214, 241`) and leaves dispatches alone. Admission refuses
+   a dispatch whose tip has moved. A dispatched Build's `hosted-image-build`
+   record is read like a CI-started run's (`hosted_build_record.py:83`).
    Dispatches that `pending` admits share one concurrency group, `build-images-dispatch`
    with `cancel-in-progress: false`, so a burst of private merges does not queue one Build
    each; every other run has a group of its own. This decision does not rely on queue

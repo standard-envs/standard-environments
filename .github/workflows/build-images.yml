@@ -26,10 +26,8 @@ permissions:
 
 jobs:
   pending:
-    # Review finding declined (PR 4372, CI before an App-built release): a dispatch builds only
-    # main's merged tip, and a new CI gate was not asked for (CLAUDE.md Code rule 14, Git
-    # rule 9). Migrate checks CI only in its `migrate` job, so a release with no migration
-    # pending ships such a commit without it (ADR-0028 decision 9).
+    # With the hosted reader configured, resolve looks up public CI for the
+    # dispatch SHA. Other dispatches keep the behavior in ADR-0028 decision 9.
     # When both jobs skip, Build concludes skipped. A release should name a Build success.
     # A dispatch is the owner's or vars.RELEASE_TRIGGER_ACTOR_ID's (unset admits no App).
     if: >-
@@ -76,7 +74,7 @@ jobs:
         if: steps.reader.outcome == 'success'
         env:
           GH_TOKEN: ${{ github.token }}
-          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
           PUBLIC_CHECK_ID: ${{ github.event.workflow_run.id }}
           HOSTED_REPOSITORY: standard-envs/standard-environments-cloud
           HOSTED_READER_TOKEN: ${{ steps.reader.outputs.token }}
@@ -130,6 +128,8 @@ jobs:
           owner: standard-envs
           repositories: standard-environments-cloud
           permission-contents: read
+      # The pair records the checked sources. RS-07 composes the images before
+      # RS-08 uses the pair for migrations. Until then Build archives public HEAD.
       - name: Check out the hosted revision
         id: hosted_checkout
         if: needs.pending.outputs.pair != ''
@@ -147,6 +147,7 @@ jobs:
           PRIVATE_SHA: ${{ fromJSON(needs.pending.outputs.pair).private.sha }}
         run: |
           set -euo pipefail
+          # RS-02 supplies the checkout verifier and must merge before RS-04.
           python3 scripts/hosted_checkout.py verify
           test "$(git rev-parse HEAD)" = "$PUBLIC_SHA"
           test "$(git -C .hosted rev-parse HEAD)" = "$PRIVATE_SHA"
