@@ -16,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.clock import database_now
 from ge_api.db.tables.harness_releases import HarnessReleaseRow
+from ge_cli_core.team import SeatTarget
 from ge_core.adapters.release_sources import fetch_releases
 from ge_core.harbor.harness_releases import (
     HARNESS_RELEASES,
@@ -389,13 +390,21 @@ def _launch_harnesses(targets: Sequence[str], agents: Sequence[str]) -> Sequence
     return targets or agents
 
 
+def target_harnesses(run: JobSubmitRequest | RunGroupLaunchRequest) -> list[str]:
+    """The harnesses a launch installs for its targets or its team's catalog seats;
+    an authored seat's CLI comes with the task image."""
+    lineup = getattr(run, "team_lineup", None)
+    seats = lineup.seats.values() if lineup is not None else ()
+    return [target.harness for target in run.targets or ()] + [
+        seat.harness for seat in seats if isinstance(seat, SeatTarget)
+    ]
+
+
 def selected_launch_picks(
     run: JobSubmitRequest | RunGroupLaunchRequest,
 ) -> dict[str, str]:
     """Keep version picks only for harnesses the launch will run."""
-    selected = _launch_harnesses(
-        [target.harness for target in run.targets or ()], run.agents
-    )
+    selected = _launch_harnesses(target_harnesses(run), run.agents)
     return {
         name: pick for name, pick in run.harness_versions.items() if name in selected
     }

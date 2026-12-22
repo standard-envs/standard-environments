@@ -452,7 +452,7 @@ async def test_rerun_replay_or_refusal_skips_entitlement_query(monkeypatch, repl
 async def test_group_fanout_passes_organization_to_group_and_child(monkeypatch):
     """The group and every child row receive the same internal organization."""
     router = group_router
-    launch = MagicMock()
+    launch = MagicMock(team_lineup=None)
     launch.targets = []
     launch.credential_id = None
     launch.judge_credential_id = None
@@ -532,7 +532,9 @@ async def test_finalized_group_writes_organization(monkeypatch):
     session.execute = AsyncMock(return_value=MagicMock())
     session.scalars = AsyncMock(return_value=[])
     constructor = MagicMock(side_effect=RuntimeError("captured"))
-    monkeypatch.setattr(group_service, "execution_snapshot", lambda _job: snapshot)
+    monkeypatch.setattr(
+        group_service, "execution_snapshot", lambda _job, team: snapshot
+    )
     monkeypatch.setattr(
         group_service, "_group_comparison_fingerprint", lambda *_: MagicMock()
     )

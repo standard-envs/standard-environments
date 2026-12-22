@@ -1,0 +1,236 @@
+- note: "okf/adrs/adr-0063-team-evaluations.md"
+  by: "claude/sta-1076-team-submission"
+  at: "2026-12-22T09:33:52.713299Z"
+  kind: reread
+  status: pass
+  method: "Read the body in full. Checked the run-group paragraph against team_submission.plan_lineups, plan_group and _cohort_digests, finalize_run_group, and run_group_lanes.EXECUTION_LANES. The planner, importer and web claims were not re-checked."
+  details: "POST /run-groups takes profile experiments: one target per lineup, one job per task, lineup and round; no lane accepts one yet."
+- note: "okf/adrs/adr-0080-hosted-team-harness-execution.md"
+  by: "claude/sta-1076-team-submission"
+  at: "2026-12-22T09:33:55.265160Z"
+  kind: reread
+  status: unknown
+  method: "Read the body in full. Checked the implementation boundary against team_contract.authored_workflow and its two callers, team_submission.add_team_jobs and run_group_lanes.team_lane_refusal. Sizing, wire format and private runtime claims were not re-checked."
+  details: "Admission checks the stored task.toml and stores lineups and seat keys; it creates no contract.\nRetraction: Named the wrong callers of authored_workflow. The re-read after this record replaces it."
+- note: "okf/adrs/adr-0070-compaction-and-window-outside-scoring.md"
+  by: "claude/sta-1076-team-submission"
+  at: "2026-12-22T09:33:57.814279Z"
+  kind: reread
+  status: pass
+  method: "Read the body in full. Checked the cohort rule against run_groups._group_comparison_fingerprint and team_submission._cohort_digests; test_a_cohort_ignores_whose_key_and_compaction failed before the fix and passes. The round digest and migration claims were not re-checked."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1076-team-submission"
+  at: "2026-12-22T09:34:00.968666Z"
+  kind: reread
+  status: pass
+  method: "Read the execution lane registry's first 25 lines, the void_trial sentence, and the team preview and team lineup sections in full. Checked them against run_group_lanes, routers/run_groups.submit_group and _fan_out_group, team_submission, schemas.RunGroupLaunchRequest, run_group_retries._team_seat_keys and _clone_team, round_completion and campaigns._launch_target. The rest of the note was not read for this record."
+  details: "New section: team lineup run groups. The registry says a team launch makes a job per task, lineup and round."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/sta-1076-team-submission"
+  at: "2026-12-22T09:34:03.529854Z"
+  kind: reread
+  status: pass
+  method: "Read the owner-key retry passage and checked it against owner_key_spend.group_spends_owner_keys, _retry_run_group_failures and _team_seat_keys. The rest of the note was not read."
+  details: "Adds team seats to the owner-key rule and to key retention on retry."
+- note: "okf/adrs/adr-0066-grader-credential-boundary.md"
+  by: "claude/sta-1076-team-submission"
+  at: "2026-12-22T09:34:06.082379Z"
+  kind: reread
+  status: pass
+  method: "Read from Enforcement to the end. Checked the submission entries against jobs.require_judge_key and its two callers, submit_task_job and submit_team_jobs. The worker and Harbor checks entries were not re-checked."
+  details: "Names team submission among the paths that refuse a raw judge key."
+- note: "okf/architectures/harness-release-catalog.md"
+  by: "claude/sta-1076-team-submission"
+  at: "2026-12-22T09:34:08.692748Z"
+  kind: reread
+  status: pass
+  method: "Read the freeze_harness_versions paragraph and checked it against harness_releases.target_harnesses, selected_launch_picks and freeze_launch_versions' call in submit_group. The rest of the note was not read."
+  details: "A team lineup's catalog seats are frozen like targets."
+- note: "okf/architectures/repository-human-review.md"
+  by: "claude/sta-1076-team-submission"
+  at: "2026-12-22T09:34:11.335154Z"
+  kind: reread
+  status: pass
+  method: "Read the preparation tests paragraph and checked the slot sentence against runs.slot_agent_index and human_review_preparation._match_slot. The rest of the note was not read."
+  details: "A job with one agent entry matches that entry for every target."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/sta-1076-team-submission"
+  at: "2026-12-22T09:34:14.309236Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Not re-read. Searched the body for team_lineup, lineup_digest, target_ordinal, execution_snapshot, comparison fingerprint, submit_task_job, group_spends_owner_keys, freeze_launch_versions and run-groups/readiness: no match."
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "claude/sta-1076-team-submission"
+  at: "2026-12-22T09:34:14.309236Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Not re-read. Searched the body for team_lineup, lineup_digest, target_ordinal, execution_snapshot, comparison fingerprint, submit_task_job, group_spends_owner_keys, freeze_launch_versions and run-groups/readiness: no match."
+- note: "okf/adrs/adr-0055-pending-human-review-selection.md"
+  by: "claude/sta-1076-team-submission"
+  at: "2026-12-22T09:34:14.309236Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Not re-read. Searched the body for team_lineup, lineup_digest, target_ordinal, execution_snapshot, comparison fingerprint, submit_task_job, group_spends_owner_keys, freeze_launch_versions and run-groups/readiness: no match."
+- note: "okf/adrs/adr-0034-analytics-label-sources.md"
+  by: "claude/sta-1076-team-submission"
+  at: "2026-12-22T09:34:14.309236Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Not re-read. Searched the body for team_lineup, lineup_digest, target_ordinal, execution_snapshot, comparison fingerprint, submit_task_job, group_spends_owner_keys, freeze_launch_versions and run-groups/readiness: no match."
+- note: "okf/adrs/adr-0040-cli-api-proxy.md"
+  by: "claude/sta-1076-team-submission"
+  at: "2026-12-22T09:34:14.309236Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Not re-read. Searched the body for team_lineup, lineup_digest, target_ordinal, execution_snapshot, comparison fingerprint, submit_task_job, group_spends_owner_keys, freeze_launch_versions and run-groups/readiness: no match."
+- note: "okf/adrs/adr-0068-reasoning-effort-on-every-gateway-route.md"
+  by: "claude/sta-1076-team-submission"
+  at: "2026-12-22T09:34:14.309236Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Not re-read. Searched the body for team_lineup, lineup_digest, target_ordinal, execution_snapshot, comparison fingerprint, submit_task_job, group_spends_owner_keys, freeze_launch_versions and run-groups/readiness: no match."
+- note: "okf/adrs/adr-0010-invite-only-hosted-dev.md"
+  by: "claude/sta-1076-team-submission"
+  at: "2026-12-22T09:34:14.309236Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Not re-read. Searched the body for team_lineup, lineup_digest, target_ordinal, execution_snapshot, comparison fingerprint, submit_task_job, group_spends_owner_keys, freeze_launch_versions and run-groups/readiness: no match."
+- note: "okf/adrs/adr-0051-open-self-signup.md"
+  by: "claude/sta-1076-team-submission"
+  at: "2026-12-22T09:34:14.309236Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Not re-read. Searched the body for team_lineup, lineup_digest, target_ordinal, execution_snapshot, comparison fingerprint, submit_task_job, group_spends_owner_keys, freeze_launch_versions and run-groups/readiness: no match."
+- note: "okf/adrs/adr-0008-platform-owned-subscription-refresh.md"
+  by: "claude/sta-1076-team-submission"
+  at: "2026-12-22T09:34:14.309236Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Not re-read. Searched the body for team_lineup, lineup_digest, target_ordinal, execution_snapshot, comparison fingerprint, submit_task_job, group_spends_owner_keys, freeze_launch_versions and run-groups/readiness: no match."
+- note: "okf/adrs/adr-0046-prepaid-launch-gate.md"
+  by: "claude/sta-1076-team-submission"
+  at: "2026-12-22T09:34:14.309236Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Not re-read. Searched the body for team_lineup, lineup_digest, target_ordinal, execution_snapshot, comparison fingerprint, submit_task_job, group_spends_owner_keys, freeze_launch_versions and run-groups/readiness: no match."
+- note: "okf/adrs/adr-0059-campaign-viewers-commit-projection.md"
+  by: "claude/sta-1076-team-submission"
+  at: "2026-12-22T09:34:14.309236Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Not re-read. Searched the body for team_lineup, lineup_digest, target_ordinal, execution_snapshot, comparison fingerprint, submit_task_job, group_spends_owner_keys, freeze_launch_versions and run-groups/readiness: no match."
+- note: "okf/architectures/rest-inventory.md"
+  by: "claude/sta-1076-team-submission"
+  at: "2026-12-22T09:34:14.309236Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Not re-read. Searched the body for team_lineup, lineup_digest, target_ordinal, execution_snapshot, comparison fingerprint, submit_task_job, group_spends_owner_keys, freeze_launch_versions and run-groups/readiness: no match."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1076-team-submission"
+  at: "2026-12-22T09:34:14.309236Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Not re-read. Searched the body for team_lineup, lineup_digest, target_ordinal, execution_snapshot, comparison fingerprint, submit_task_job, group_spends_owner_keys, freeze_launch_versions and run-groups/readiness: no match."
+- note: "okf/architectures/muse-code-harness.md"
+  by: "claude/sta-1076-team-submission"
+  at: "2026-12-22T09:34:14.309236Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Not re-read. Searched the body for team_lineup, lineup_digest, target_ordinal, execution_snapshot, comparison fingerprint, submit_task_job, group_spends_owner_keys, freeze_launch_versions and run-groups/readiness: no match."
+- note: "okf/architectures/auth-byok-run-security-spec.md"
+  by: "claude/sta-1076-team-submission"
+  at: "2026-12-22T09:34:14.309236Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Not re-read. Searched the body for team_lineup, lineup_digest, target_ordinal, execution_snapshot, comparison fingerprint, submit_task_job, group_spends_owner_keys, freeze_launch_versions and run-groups/readiness: no match."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/sta-1076-team-submission"
+  at: "2026-12-22T09:34:14.309236Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Not re-read. Searched the body for team_lineup, lineup_digest, target_ordinal, execution_snapshot, comparison fingerprint, submit_task_job, group_spends_owner_keys, freeze_launch_versions and run-groups/readiness: no match."
+- note: "okf/runbooks/local-workos-setup.md"
+  by: "claude/sta-1076-team-submission"
+  at: "2026-12-22T09:34:14.309236Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Not re-read. Searched the body for team_lineup, lineup_digest, target_ordinal, execution_snapshot, comparison fingerprint, submit_task_job, group_spends_owner_keys, freeze_launch_versions and run-groups/readiness: no match."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-1076-team-submission"
+  at: "2026-12-22T09:34:14.309236Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Not re-read. Searched the body for team_lineup, lineup_digest, target_ordinal, execution_snapshot, comparison fingerprint, submit_task_job, group_spends_owner_keys, freeze_launch_versions and run-groups/readiness: no match."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/sta-1076-team-submission"
+  at: "2026-12-22T09:34:14.309236Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Not re-read. Searched the body for team_lineup, lineup_digest, target_ordinal, execution_snapshot, comparison fingerprint, submit_task_job, group_spends_owner_keys, freeze_launch_versions and run-groups/readiness: no match."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1076-team-submission"
+  at: "2026-12-22T09:34:16.942540Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Not re-read. Searched the bodies for team-harness, execution_snapshot, comparison fingerprint, freeze_launch_versions and the new request and read fields. The hits cover score display, round replay and the member digest of single-agent groups, which this change keeps."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-1076-team-submission"
+  at: "2026-12-22T09:34:16.942540Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Not re-read. Searched the bodies for team-harness, execution_snapshot, comparison fingerprint, freeze_launch_versions and the new request and read fields. The hits cover score display, round replay and the member digest of single-agent groups, which this change keeps."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-1076-team-submission"
+  at: "2026-12-22T09:34:16.942540Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Not re-read. Searched the bodies for team-harness, execution_snapshot, comparison fingerprint, freeze_launch_versions and the new request and read fields. The hits cover score display, round replay and the member digest of single-agent groups, which this change keeps."
+- note: "okf/adrs/adr-0080-hosted-team-harness-execution.md"
+  by: "claude/sta-1076-team-submission"
+  at: "2026-12-22T09:38:45.194029Z"
+  kind: reread
+  status: pass
+  method: "Re-read the implementation boundary section. authored_workflow is called by team_contract.team_execution_contracts and team_submission.plan_lineups. add_team_jobs writes the lineups and seat keys; EXECUTION_LANES sets supports_team_harness on neither lane, and team_lane_refusal reads it. The rest of the body was read at the first record; its sizing, wire format and runtime claims were not checked."
+  details: "Admission checks the stored task.toml and stores lineups and seat keys; it creates no contract."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1076-team-submission"
+  at: "2026-12-22T09:47:51.796380Z"
+  kind: reread
+  status: unknown
+  method: "Re-read the team section from profile_credentials to its end. The first record passed the target digest sentence while finalize_run_group stored the cohort digest there; the local review found it. Now checked against finalize_run_group, add_team_jobs and _team_snapshot; test_a_target_names_the_lineup_its_jobs_ran failed before the fix and passes."
+  details: "One paragraph rewrapped; no claim changed.\nRetraction: Its read command started one paragraph after the range it names. The re-read after this record replaces it."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1076-team-submission"
+  at: "2026-12-22T09:48:37.515305Z"
+  kind: reread
+  status: pass
+  method: "Re-read the whole team lineup section. The first record passed the target digest sentence while finalize_run_group stored the cohort digest there; the local review found it. That sentence and the fingerprint sentence are now checked against finalize_run_group, add_team_jobs and _team_snapshot; the other claims were checked for the first record."
+  details: "One paragraph rewrapped; no claim changed."
+- note: "okf/adrs/adr-0080-hosted-team-harness-execution.md"
+  by: "claude/sta-1076-team-submission"
+  at: "2026-12-22T10:31:34.757748Z"
+  kind: reread
+  status: pass
+  method: "Re-read the implementation boundary section to its end. Checked its run-group sentences against create_run_group, can_price_run_groups, require_team_lane, team_lane_refusal, EXECUTION_LANES and the start of plan_lineups. The section's Batch, worker and runner sentences and the rest of the note were not re-checked."
+  details: "PR review: the earlier record passed a sentence that read as if a launch stores rows today. It now says the lane refusal comes first."
+- note: "okf/adrs/adr-0009-explicit-credential-retry.md"
+  by: "claude/sta-1076-team-submission"
+  at: "2026-12-22T10:31:41.259281Z"
+  kind: reread
+  status: pass
+  method: "Re-read the section on retries that use the owner's keys. Checked its group rule against owner_key_spend.spends_owner_keys and group_spends_owner_keys and the check in run_group_retries that calls it. The rest of the note was not read."
+  details: "PR review: the earlier record passed the team seat rule without its exception for self-hosted models. The note now states it."
+- note: "okf/adrs/adr-0066-grader-credential-boundary.md"
+  by: "claude/sta-1076-team-submission"
+  at: "2026-12-22T10:31:43.835975Z"
+  kind: reread
+  status: pass
+  method: "Re-read the API admission entry and searched services/api/src for the callers of require_judge_key. The rest of the note was not read for this record."
+  details: "PR review: adds team_submission.py to the sources, since the entry names it."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1076-team-submission"
+  at: "2026-12-22T10:32:39.649521Z"
+  kind: reread
+  status: pass
+  method: "Re-read the whole team lineup section. Checked the lane refusal order against create_run_group and can_price_run_groups, the profile_credentials refusals against RunGroupLaunchRequest and _runtime_keys, and the shared-key rule against LineupPlan's aliases. The section's other claims were not re-checked for this record."
+  details: "PR review: corrects when the lane refuses and when two names must share a key, and lists two profile_credentials refusals."

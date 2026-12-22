@@ -4907,6 +4907,71 @@ def stored_sandbox_kwargs(
     return row.environment_kwargs
 
 
+def launch_judge_env(
+    env: dict[str, str] | None, *, judge_credential_id: UUID | None, gateway_on: bool
+) -> dict[str, str] | None:
+    """A launch's env with its judge's default effort and saved-key route, refused when
+    that route needs a gateway this deployment does not run."""
+    env = _judge_key_through_gateway(
+        with_default_judge_effort(env),
+        judge_credential_id=judge_credential_id,
+        gateway_on=gateway_on,
+    )
+    # Only the switch: `freeze_judge_route` refuses an own-key judge at launch when
+    # there is no gateway.
+    if own_key_judge_row((env or {}).get("REWARDKIT_JUDGE", "")) and not gateway_on:
+        raise JobSubmissionRefused(OWN_KEY_JUDGE_REFUSAL)
+    return env
+
+
+def require_judge_key(
+    subject: Task | DraftRunSubject,
+    submitted_by: str,
+    judge_selector: str | None,
+    judge_key: UserCredential | None,
+) -> None:
+    """Refuse a judge key this subject may not expose or that cannot serve its judge."""
+    if judge_key is not None and (
+        refusal := raw_judge_credential_refusal(
+            judge_key,
+            judge_selector,
+            admitted=_subject_admits_raw_judge(subject, submitted_by),
+        )
+    ):
+        raise JobSubmissionRefused(refusal)
+    if own_key_judge_row(judge_selector or ""):
+        # Refused here, so a wrong key does not wait for the launch to fail.
+        refusal = (
+            f"REWARDKIT_JUDGE={judge_selector} needs a judge credential"
+            if judge_key is None
+            else _judge_credential_refusal(judge_selector, judge_key)
+        )
+        if refusal is not None:
+            raise JobSubmissionRefused(refusal)
+
+
+def submission_hold(
+    environment: str, *, image_publish_workflow_id: str | None, preflight_pending: bool
+) -> dict[str, str | None]:
+    """The wait a new job starts under, and the message shown while it holds."""
+    return {
+        "wait_reason": (
+            "image_publish"
+            if image_publish_workflow_id is not None
+            else "sandbox_preflight"
+            if preflight_pending
+            else "runner_image"
+            if environment in RUNNER_IMAGE_LANES
+            else None
+        ),
+        "last_error": (
+            f"waiting for image publish {image_publish_workflow_id}"
+            if image_publish_workflow_id is not None
+            else None
+        ),
+    }
+
+
 async def _named_judge_credential(
     session: AsyncSession,
     *,
@@ -5009,17 +5074,13 @@ async def submit_task_job(
     # keeps its row and level selector, and the stored row is checked after it. Regrades
     # and added judges get the default in `regrade_env`, and a run group's env snapshot
     # is read from these child jobs.
-    env = _judge_key_through_gateway(
-        with_default_judge_effort(env),
+    env = launch_judge_env(
+        env,
         judge_credential_id=judge_credential_id,
         gateway_on=cheaperinference_byok_enabled,
     )
     judge_selector = (env or {}).get("REWARDKIT_JUDGE")
     task_default_judge = names_no_judge_selector(env)
-    # Only the switch: `platform_gateway` is the agent's route and may be None, and
-    # `freeze_judge_route` refuses an own-key judge at launch when there is no gateway.
-    if own_key_judge_row(judge_selector or "") and not cheaperinference_byok_enabled:
-        raise JobSubmissionRefused(OWN_KEY_JUDGE_REFUSAL)
     named_aliases = {
         value
         for value in (
@@ -5345,24 +5406,9 @@ async def submit_task_job(
                 task_default_judge=task_default_judge,
             )
         bindings = {role: c.credential_id for role, c in selected.items()}
-        if (judge_cred := selected.get(CredentialRole.JUDGE)) is not None and (
-            refusal := raw_judge_credential_refusal(
-                judge_cred,
-                judge_selector,
-                admitted=_subject_admits_raw_judge(task, submitted_by),
-            )
-        ):
-            raise JobSubmissionRefused(refusal)
-        if own_key_judge_row(judge_selector or ""):
-            # Refused here, so a wrong key does not wait for the launch to fail.
-            judge_key = selected.get(CredentialRole.JUDGE)
-            refusal = (
-                f"REWARDKIT_JUDGE={judge_selector} needs a judge credential"
-                if judge_key is None
-                else _judge_credential_refusal(judge_selector, judge_key)
-            )
-            if refusal is not None:
-                raise JobSubmissionRefused(refusal)
+        require_judge_key(
+            task, submitted_by, judge_selector, selected.get(CredentialRole.JUDGE)
+        )
         if credential_preflight is not None:
             # Probe what selection picked, not only what the caller named (166).
             await credential_preflight(
@@ -5788,19 +5834,10 @@ async def submit_task_job(
         judge_estimated_usd=additional_estimated_usd,
         litellm_key=litellm_key,
         max_attempts=max_attempts,
-        wait_reason=(
-            "image_publish"
-            if image_publish_workflow_id is not None
-            else "sandbox_preflight"
-            if sandbox_preflight_pending
-            else "runner_image"
-            if environment in RUNNER_IMAGE_LANES
-            else None
-        ),
-        last_error=(
-            f"waiting for image publish {image_publish_workflow_id}"
-            if image_publish_workflow_id is not None
-            else None
+        **submission_hold(
+            environment,
+            image_publish_workflow_id=image_publish_workflow_id,
+            preflight_pending=sandbox_preflight_pending,
         ),
     )
     session.add(job)

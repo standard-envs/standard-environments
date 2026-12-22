@@ -2941,6 +2941,34 @@
         "title": "AuthoringTreeRead",
         "type": "object"
       },
+      "Axis": {
+        "additionalProperties": false,
+        "description": "One choice shared by all seats on this grid axis.",
+        "properties": {
+          "choices": {
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Choices",
+            "type": "array"
+          },
+          "seats": {
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1,
+            "title": "Seats",
+            "type": "array"
+          }
+        },
+        "required": [
+          "seats",
+          "choices"
+        ],
+        "title": "Axis",
+        "type": "object"
+      },
       "BatchReceipt": {
         "description": "What the server holds for the session after a batch.",
         "properties": {
@@ -18794,6 +18822,70 @@
         "title": "LeaderboardRoundUsage",
         "type": "object"
       },
+      "LineupChoices": {
+        "additionalProperties": false,
+        "description": "The CLI can also compare explicit configurations or linked groups.",
+        "properties": {
+          "authored": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Authored"
+          },
+          "axes": {
+            "items": {
+              "$ref": "#/components/schemas/Axis"
+            },
+            "title": "Axes",
+            "type": "array"
+          },
+          "mixed": {
+            "items": {
+              "additionalProperties": {
+                "type": "string"
+              },
+              "type": "object"
+            },
+            "title": "Mixed",
+            "type": "array"
+          },
+          "profiles": {
+            "additionalProperties": {
+              "$ref": "#/components/schemas/Profile"
+            },
+            "title": "Profiles",
+            "type": "object"
+          },
+          "seats": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/SeatCredential"
+                },
+                {
+                  "$ref": "#/components/schemas/SeatTarget"
+                }
+              ]
+            },
+            "title": "Seats",
+            "type": "object"
+          },
+          "uniform": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Uniform",
+            "type": "array"
+          }
+        },
+        "title": "LineupChoices",
+        "type": "object"
+      },
       "MatchedBenchmarkRead": {
         "description": "The caller's live benchmark holding exactly the asked versions, or none.",
         "properties": {
@@ -22672,6 +22764,43 @@
           "expected_revision_id"
         ],
         "title": "PrivateVersionCreate",
+        "type": "object"
+      },
+      "Profile": {
+        "additionalProperties": false,
+        "description": "Reuse a CLI and command with optional model and effort changes.",
+        "properties": {
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "reasoning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reasoning"
+          },
+          "source": {
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "source"
+        ],
+        "title": "Profile",
         "type": "object"
       },
       "ProfileRead": {
@@ -27646,6 +27775,11 @@
             "default": false,
             "title": "Sizes Boot Disk",
             "type": "boolean"
+          },
+          "supports_team_harness": {
+            "default": false,
+            "title": "Supports Team Harness",
+            "type": "boolean"
           }
         },
         "required": [
@@ -27835,6 +27969,14 @@
             "title": "N Attempts",
             "type": "integer"
           },
+          "profile_credentials": {
+            "additionalProperties": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Profile Credentials",
+            "type": "object"
+          },
           "sandbox": {
             "$ref": "#/components/schemas/SandboxSelection"
           },
@@ -27875,6 +28017,16 @@
             },
             "title": "Task Drafts",
             "type": "object"
+          },
+          "team_lineup": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LineupChoices"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "use_active_skill": {
             "default": false,
@@ -28049,6 +28201,14 @@
             "title": "N Attempts",
             "type": "integer"
           },
+          "profile_credentials": {
+            "additionalProperties": {
+              "format": "uuid",
+              "type": "string"
+            },
+            "title": "Profile Credentials",
+            "type": "object"
+          },
           "sandbox": {
             "$ref": "#/components/schemas/SandboxSelection"
           },
@@ -28089,6 +28249,16 @@
             },
             "title": "Task Drafts",
             "type": "object"
+          },
+          "team_lineup": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LineupChoices"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "use_active_skill": {
             "default": false,
@@ -29004,6 +29174,85 @@
         "title": "RunGroupResultRecoveryRead",
         "type": "object"
       },
+      "RunGroupSeatRead": {
+        "description": "One seat of a team target, without its command, prompt or credential.",
+        "properties": {
+          "cli": {
+            "title": "Cli",
+            "type": "string"
+          },
+          "gateway": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gateway"
+          },
+          "harness_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Harness Version"
+          },
+          "is_scripted": {
+            "default": false,
+            "title": "Is Scripted",
+            "type": "boolean"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "reasoning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reasoning"
+          },
+          "role": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Role"
+          },
+          "seat_name": {
+            "title": "Seat Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "seat_name",
+          "cli"
+        ],
+        "title": "RunGroupSeatRead",
+        "type": "object"
+      },
       "RunGroupStockoutMarkRead": {
         "description": "One zone's mark: the last time a reservation there found no stock.",
         "properties": {
@@ -29247,6 +29496,17 @@
               }
             ]
           },
+          "lineup_digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lineup Digest"
+          },
           "model_name": {
             "anyOf": [
               {
@@ -29279,6 +29539,13 @@
               }
             ],
             "title": "Reasoning Effort"
+          },
+          "seat_summary": {
+            "items": {
+              "$ref": "#/components/schemas/RunGroupSeatRead"
+            },
+            "title": "Seat Summary",
+            "type": "array"
           }
         },
         "required": [

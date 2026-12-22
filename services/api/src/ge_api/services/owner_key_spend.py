@@ -7,7 +7,7 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from ge_api.db.tables import JobGatewayRoute, RunGroupJob
+from ge_api.db.tables import JobGatewayRoute, RunGroupJob, RunGroupTeamTargetSeat
 from ge_cli_core.models.model_shapes import is_self_hosted_alias
 from ge_core.config import IdentityBackend, Settings
 from ge_core.ports.identity import Principal
@@ -44,4 +44,14 @@ async def group_spends_owner_keys(session: AsyncSession, group_id: UUID) -> bool
         .join(RunGroupJob, RunGroupJob.job_id == JobGatewayRoute.job_id)
         .where(RunGroupJob.group_id == group_id)
     )
-    return any(spends_owner_keys(*route) for route in routes)
+    if any(spends_owner_keys(*route) for route in routes):
+        return True
+    # A team job has no route of its own: its seats say which use the gateway.
+    seats = await session.scalars(
+        sa.select(RunGroupTeamTargetSeat.model).where(
+            RunGroupTeamTargetSeat.group_id == group_id,
+            RunGroupTeamTargetSeat.gateway.is_not(None),
+            RunGroupTeamTargetSeat.credential_id.is_(None),
+        )
+    )
+    return any(spends_owner_keys(False, model or "", None) for model in seats)

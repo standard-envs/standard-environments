@@ -39,6 +39,8 @@ from ge_api.db.tables import (
     JobSandboxGpu,
     JobSandboxImage,
     JobSubmission,
+    JobTeamLineup,
+    JobTeamSeat,
     RunGroup,
     RunGroupAttemptCurrentExecution,
     RunGroupAttemptExecution,
@@ -48,6 +50,7 @@ from ge_api.db.tables import (
     RunGroupOperatorRetryReason,
     RunGroupOperatorRetryRequest,
     RunGroupTask,
+    RunGroupTeamTargetSeat,
     RunnerHandle,
     Task,
     Trial,
@@ -145,7 +148,11 @@ from ge_api.services.run_groups import (
     selection_runnable,
 )
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
-from ge_api.services.runs import config_agent_entries
+from ge_api.services.runs import (
+    config_agent_entries,
+    runs_team,
+    slot_agent_index,
+)
 from ge_api.services.score_projection import project_before_locks
 from ge_api.services.task_storage import TaskStorageUnreachable
 from ge_api.services.trial_policy import (
@@ -352,7 +359,7 @@ async def _void_rerun_pairs(
     failed trial of a succeeded job, on a free slot of that job for its target."""
     if group.cancel_requested_at is not None:
         return {}
-    current = await session.execute(
+    slots_read = await session.execute(
         sa.select(
             RunGroupAttemptCurrentExecution.slot_id,
             RunGroupAttemptCurrentExecution.attempt_number,
@@ -381,12 +388,8 @@ async def _void_rerun_pairs(
             RunGroupAttemptSlot.target_ordinal.desc(),
         )
     )
-    free: dict[tuple[UUID, int], list[UUID]] = {}
-    for slot_id, attempt_number, target_ordinal, job_id in current:
-        # A replacement job runs only its slot's target, as `_target_ordinal` reads it.
-        index = target_ordinal if attempt_number == 0 else 0
-        free.setdefault((job_id, index), []).append(slot_id)
-    if not free:
+    current = [tuple(row) for row in slots_read]
+    if not current:
         return {}
     # Each job's config once, not once per slot it runs.
     agents = {
@@ -394,10 +397,14 @@ async def _void_rerun_pairs(
         for job_id, config in await session.execute(
             sa.select(JobSubmission.job_id, JobSubmission.harbor_job_config).where(
                 JobSubmission.job_id
-                == sa.any_(uuid_array({job_id for job_id, _ in free}))
+                == sa.any_(uuid_array({job_id for *_, job_id in current}))
             )
         )
     }
+    free: dict[tuple[UUID, int], list[UUID]] = {}
+    for slot_id, attempt_number, target_ordinal, job_id in current:
+        index = slot_agent_index(agents[job_id], target_ordinal, attempt_number)
+        free.setdefault((job_id, index), []).append(slot_id)
     replaced = sa.exists().where(
         RunGroupAttemptExecution.replaces_trial_id == Trial.trial_id
     )
@@ -457,7 +464,10 @@ def stored_launch_runs(
         ) from exc
     if group.submitted_by != principal.user_id:
         # A launch that named no credential still binds the ones it was given.
-        if any(run.credential_id or run.judge_credential_id for run in runs) or any(
+        if any(
+            run.credential_id or run.judge_credential_id or run.seat_credential_ids
+            for run in runs
+        ) or any(
             sibling.agent_credential_id or sibling.judge_credential_id
             for sibling in siblings
         ):
@@ -2467,10 +2477,6 @@ def _judge_above_share(
     return max(Decimal(str(judge)) - Decimal(str(held)), Decimal(0))
 
 
-def _target_ordinal(slot: RunGroupAttemptSlot, attempt_number: int) -> int:
-    return slot.target_ordinal if attempt_number == 0 else 0
-
-
 def _clone_model_route(
     source: JobModelRoute | None,
     target_ordinal: int,
@@ -2619,9 +2625,13 @@ def _build_frozen_replacement(
 ) -> JobSubmission:
     if source.kind != HARBOR_RUN_KIND:
         raise RunGroupRefused("retry source is not an ordinary Harbor run")
-    target_ordinal = _target_ordinal(slot, source_attempt_number)
     expected_config = strip_lane_reservation(deepcopy(source.harbor_job_config))
     targets = expected_config.get("agents")
+    target_ordinal = slot_agent_index(
+        targets if isinstance(targets, list) else [],
+        slot.target_ordinal,
+        source_attempt_number,
+    )
     if not isinstance(targets, list) or target_ordinal >= len(targets):
         raise RunGroupRefused("retry source has no frozen agent target")
     expected_config["agents"] = [targets[target_ordinal]]
@@ -2821,6 +2831,74 @@ _REPLACEMENT_SOURCE_LOADS = (
     selectinload(JobSubmission.model_route).selectinload(JobModelRoute.targets),
     selectinload(JobSubmission.gateway_route),
 )
+
+
+async def _team_seat_keys(
+    session: AsyncSession, slot: RunGroupAttemptSlot, user_id: str
+) -> dict[str, UUID]:
+    """The key each seat of this slot's lineup launched with, still runnable. The
+    target row outlives a deleted key, so a missing one is refused, never dropped."""
+    seats = await session.scalars(
+        sa.select(RunGroupTeamTargetSeat)
+        .where(
+            RunGroupTeamTargetSeat.group_id == slot.group_id,
+            RunGroupTeamTargetSeat.target_ordinal == slot.target_ordinal,
+            RunGroupTeamTargetSeat.credential_id.is_not(None),
+        )
+        .order_by(RunGroupTeamTargetSeat.seat_name)
+    )
+    keys: dict[str, UUID] = {}
+    for seat in seats:
+        assert seat.credential_id is not None
+        try:
+            await reresolve_for_retry(
+                session,
+                user_id=user_id,
+                bindings=[(CredentialRole.AGENT, seat.credential_id)],
+            )
+        except (CredentialNotFound, CredentialForbidden) as exc:
+            raise RunGroupCredentialRefused(
+                f"seat {seat.seat_name!r}: the original credential is unavailable to "
+                "the run owner; explicitly select an owned credential for a new run"
+            ) from exc
+        except CredentialUnusable as exc:
+            raise RunGroupCredentialRefused(f"seat {seat.seat_name!r}: {exc}") from exc
+        keys[seat.seat_name] = seat.credential_id
+    return keys
+
+
+async def _clone_team(
+    session: AsyncSession, source_id: UUID, job_id: UUID, keys: Mapping[str, UUID]
+) -> None:
+    """Give a replacement its source's exact lineup and seats, with the slot's keys."""
+    from ge_api.services.team_submission import JOB_SEAT, add_team_rows
+
+    lineup = await session.get(JobTeamLineup, source_id)
+    if lineup is None:
+        raise RunGroupRefused("retry source has no frozen team lineup")
+    seats = await session.scalars(
+        sa.select(JobTeamSeat).where(JobTeamSeat.job_id == source_id)
+    )
+    await add_team_rows(
+        session,
+        [
+            JobTeamLineup(
+                job_id=job_id,
+                lineup_digest=lineup.lineup_digest,
+                source_task_digest=lineup.source_task_digest,
+                effective_team=deepcopy(lineup.effective_team),
+                n_seats=lineup.n_seats,
+            )
+        ],
+        [
+            JobTeamSeat(
+                job_id=job_id,
+                **{name: deepcopy(getattr(seat, name)) for name in JOB_SEAT},
+            )
+            for seat in seats
+        ],
+        {(job_id, name): key for name, key in keys.items()},
+    )
 
 
 async def _agent_run_source(
@@ -3374,6 +3452,7 @@ async def _create_run_group_attempt_replacement(
         raise RunGroupRefused("current task access does not allow a new agent attempt")
     if regrade is not None and regrade_trial_id is None and not grader_regrade:
         raise RunGroupRefused("the run holds no agent output to grade again")
+    team_keys: dict[str, UUID] | None = None
     if regrade is not None and regrade_trial_id is not None:
         replacement = await _trial_regrade_job(
             session,
@@ -3463,6 +3542,8 @@ async def _create_run_group_attempt_replacement(
                     judge_cred, source_judge_selector, admitted=admitted
                 ):
                     raise RunGroupCredentialRefused(refusal)
+        if not grader_regrade and runs_team(source.harbor_job_config):
+            team_keys = await _team_seat_keys(session, slot, source.submitted_by or "")
         images, hold = await replacement_images(session, source)
         provenance = (
             await _checked_source_provenance(
@@ -3558,6 +3639,8 @@ async def _create_run_group_attempt_replacement(
     replacement.available_at = schedule.next_attempt_at
     session.add(replacement)
     await session.flush()
+    if team_keys is not None:
+        await _clone_team(session, source.job_id, replacement.job_id, team_keys)
     # A regrade on a newer version grades its published bytes; the execution keeps the
     # slot's task id, and scoring credits the slot through the trial's lineage.
     same_version = replacement.task_id == source.task_id

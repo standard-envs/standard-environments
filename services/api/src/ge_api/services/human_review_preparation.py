@@ -65,7 +65,7 @@ from ge_api.services.human_review_contract import NEVER_REVIEWED
 from ge_api.services.human_review_reads import read_human_review
 from ge_api.services.run_group_retries import _agent_indices
 from ge_api.services.run_outputs import LaneOutputStorage
-from ge_api.services.runs import config_agent_entries
+from ge_api.services.runs import config_agent_entries, slot_agent_index
 from ge_cli_core.human_review import EffectiveHumanReview
 from ge_cli_core.scrubber import scrub_structure
 from ge_core.ports.identity import Principal
@@ -131,7 +131,9 @@ async def _match_slot(
 ) -> _SlotCandidate | _UnavailableSlot:
     """Resolve one native target coordinate and authorize its exact task evidence."""
     entries = config_agent_entries(job.harbor_job_config)
-    target_index = slot.target_ordinal if current.attempt_number == 0 else 0
+    target_index = slot_agent_index(
+        entries, slot.target_ordinal, current.attempt_number
+    )
     job_trials = [trial for trial in trials if trial.job_id == job.job_id]
     regrade = bool(job.replaces_grade and job.retry_of_trial_id)
     grader_only = regrade and not entries

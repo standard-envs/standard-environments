@@ -290,18 +290,19 @@ class LineupPlan:
         }
         self.seats = sorted(seats)
         canonical: dict[str, str] = {}
-        aliases = {}
+        #: Each runtime label's canonical label once identical runtimes collapse.
+        self.aliases: dict[str, str] = {}
         compare = plan.axes or plan.uniform or plan.mixed
         for name, runtime in self.profiles.items():
-            aliases[name] = (
+            self.aliases[name] = (
                 canonical.setdefault(_profile_key(runtime), name) if compare else name
             )
 
         def choice(name: str) -> str:
             """Look up a runtime before any output is emitted."""
-            if name not in aliases:
+            if name not in self.aliases:
                 raise ValueError(f"unknown profile: {name!r}")
-            return aliases[name]
+            return self.aliases[name]
 
         self.base = {seat: choice(seat) for seat in self.seats}
         self.axes: list[tuple[list[str], tuple[str, ...]]] = []

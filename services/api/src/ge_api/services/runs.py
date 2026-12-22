@@ -129,6 +129,7 @@ from ge_cli_core.models.job_env import (
     safe_job_env_selectors,
 )
 from ge_cli_core.models.model_shapes import is_self_hosted_alias
+from ge_cli_core.team import TEAM_HARNESS
 from ge_core.bundle import SKILL_OVERLAY_CONFIG_KEY
 from ge_core.harbor.trajectory_metrics import RETAINED_METRICS_KEY
 from ge_core.models.load_settings import (
@@ -412,6 +413,21 @@ def config_agent_entries(config: dict[str, Any] | None) -> list[dict[str, Any]]:
         if isinstance(entries, list)
         else []
     )
+
+
+def runs_team(config: dict[str, Any] | None) -> bool:
+    """Whether a job runs one team lineup, whose rows hold its seats."""
+    return [entry.get("name") for entry in config_agent_entries(config)] == [
+        TEAM_HARNESS
+    ]
+
+
+def slot_agent_index(
+    entries: Sequence[object], target_ordinal: int, attempt_number: int
+) -> int:
+    """The entry of a job's `agents` a slot runs: a job with one agent, or a
+    replacement, runs only its slot's target; a first job lists every target."""
+    return 0 if attempt_number or len(entries) == 1 else target_ordinal
 
 
 def config_agents(config: dict[str, Any] | None) -> tuple[list[str], list[str]]:
