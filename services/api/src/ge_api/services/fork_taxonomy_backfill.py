@@ -90,10 +90,7 @@ async def backfill_fork_taxonomy(
             skipped.append(task.task_id)
         elif apply:
             relabeled_ids.append(task.task_id)
-            org = getattr(task, "org", None)
-            name = getattr(task, "name", None)
-            if org is not None and name is not None:
-                relabeled_families.add((org, name))
+            relabeled_families.add((task.org, task.name))
     if apply and relabeled_ids:
         members = sa.select(CustomBenchmarkTask.benchmark_id).where(
             CustomBenchmarkTask.task_id == sa.any_(uuid_array(relabeled_ids))

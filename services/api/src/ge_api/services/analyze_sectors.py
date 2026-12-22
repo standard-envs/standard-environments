@@ -51,27 +51,6 @@ KEYS = (
 )
 
 
-def select_label_task_ids(
-    ran_versions: Iterable[tuple[str, str, int, UUID]],
-    listed_versions: Iterable[tuple[str, str, int, UUID]] = (),
-) -> dict[str, UUID]:
-    """Each counted family's label task id: newest listed version, else newest ran."""
-    ran: dict[tuple[str, str], tuple[int, UUID]] = {}
-    for org, name, version, task_id in ran_versions:
-        key = (org, name)
-        if key not in ran or (version, task_id) > ran[key]:
-            ran[key] = (version, task_id)
-    listed: dict[tuple[str, str], tuple[int, UUID]] = {}
-    for org, name, version, task_id in listed_versions:
-        key = (org, name)
-        if key not in listed or (version, task_id) > listed[key]:
-            listed[key] = (version, task_id)
-    return {
-        f"{org}/{name}": (listed[(org, name)][1] if (org, name) in listed else task_id)
-        for (org, name), (_, task_id) in ran.items()
-    }
-
-
 def labels_query(
     trials: Sequence[str | UUID],
     taxonomy_version: str,

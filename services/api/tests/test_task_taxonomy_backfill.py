@@ -428,7 +428,9 @@ async def test_controlled_labels_compare_against_the_reloaded_row(
     write reloads it, so a move back to the read labels updates and relists."""
     from ge_api.services import controlled_taxonomy
 
-    task = SimpleNamespace(task_id=uuid4(), domain="math", category="proof")
+    task = SimpleNamespace(
+        task_id=uuid4(), org="o", name="t", domain="math", category="proof"
+    )
     labels = controlled_taxonomy._Labels(
         (), {TaxonomyAxis.DOMAIN: "math", TaxonomyAxis.CAPABILITY: "proof"}
     )
@@ -443,7 +445,9 @@ async def test_controlled_labels_compare_against_the_reloaded_row(
         controlled_taxonomy, "_validated_labels", lambda *a, **k: labels
     )
     relist = AsyncMock()
+    mark = AsyncMock()
     monkeypatch.setattr(controlled_taxonomy, "refresh_listings", relist)
+    monkeypatch.setattr(controlled_taxonomy, "mark_taxonomy_boards", mark)
     runs = MagicMock()
     runs.all.return_value = [
         SimpleNamespace(
@@ -523,13 +527,16 @@ async def test_fork_backfill_skips_a_fork_labelled_after_its_read(
     is skipped, not labelled again, while a fork still unlabelled is labelled."""
     from ge_api.services import fork_taxonomy_backfill
 
-    fork, fresh, source = (SimpleNamespace(task_id=uuid4()) for _ in range(3))
+    fork, fresh, source = (
+        SimpleNamespace(task_id=uuid4(), org="o", name=f"f-{i}") for i in range(3)
+    )
     rows = MagicMock()
     rows.all.return_value = [(fork, source.task_id), (fresh, source.task_id)]
     monkeypatch.setattr(canonical_task_counts, "lock_task_writes", AsyncMock())
     inherit = AsyncMock(return_value=True)
     monkeypatch.setattr(fork_taxonomy_backfill, "inherit_task_taxonomy", inherit)
     monkeypatch.setattr(fork_taxonomy_backfill, "refresh_listings", AsyncMock())
+    monkeypatch.setattr(fork_taxonomy_backfill, "mark_taxonomy_boards", AsyncMock())
 
     async def scalars(statement):
         """The asked ids a recheck returns: those with an assignment when it asks for
@@ -923,3 +930,68 @@ async def test_backfill_controlled_taxonomy_batches_one_board_mark_pass_across_g
     )
     assert persist_calls == [False, False]
     mark.assert_awaited_once_with(session, {("o", "fam-a"), ("o", "fam-b")})
+
+
+@pytest.mark.asyncio
+async def test_persist_and_fork_backfill_fail_loud_when_task_lacks_family_attrs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Neither `persist_controlled_taxonomy` nor `backfill_fork_taxonomy` silently skips
+    a relabeled task missing `org` or `name`."""
+    from ge_api.services import controlled_taxonomy, fork_taxonomy_backfill
+
+    broken = SimpleNamespace(task_id=uuid4(), domain="code", category="debugging")
+    labels = controlled_taxonomy._Labels(
+        (), {TaxonomyAxis.DOMAIN: "math", TaxonomyAxis.CAPABILITY: "proof"}
+    )
+    monkeypatch.setattr(
+        controlled_taxonomy,
+        "taxonomy_report_from_document",
+        lambda report: SimpleNamespace(
+            document=report, taxonomy_version="v1", classifier_version="c"
+        ),
+    )
+    monkeypatch.setattr(
+        controlled_taxonomy, "_validated_labels", lambda *a, **k: labels
+    )
+    monkeypatch.setattr(controlled_taxonomy, "refresh_listings", AsyncMock())
+    runs = MagicMock()
+    runs.all.return_value = [
+        SimpleNamespace(
+            task_id=broken.task_id, classification_id=uuid4(), taxonomy_version="v1"
+        )
+    ]
+    session = SimpleNamespace(
+        add=MagicMock(),
+        scalars=AsyncMock(return_value=runs),
+        execute=AsyncMock(return_value=MagicMock(all=lambda: [])),
+        flush=AsyncMock(),
+    )
+    document = {
+        "harbor_name": "t",
+        "assignments": [],
+        **dict.fromkeys(
+            ("evidence_digest", "provider", "requested_model", "resolved_model"), "x"
+        ),
+    }
+    with pytest.raises(AttributeError):
+        await controlled_taxonomy.persist_controlled_taxonomy(
+            session,
+            tasks=[("t", broken)],
+            report={"tasks": [document]},
+            report_digest="d",
+            mark_boards=False,
+        )
+
+    rows = MagicMock()
+    rows.all.return_value = [(broken, uuid4())]
+    monkeypatch.setattr(canonical_task_counts, "lock_task_writes", AsyncMock())
+    monkeypatch.setattr(
+        fork_taxonomy_backfill, "inherit_task_taxonomy", AsyncMock(return_value=True)
+    )
+    fork_session = SimpleNamespace(
+        execute=AsyncMock(return_value=rows),
+        scalars=AsyncMock(return_value=[]),
+    )
+    with pytest.raises(AttributeError):
+        await fork_taxonomy_backfill.backfill_fork_taxonomy(fork_session, apply=True)

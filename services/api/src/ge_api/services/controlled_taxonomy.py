@@ -356,10 +356,7 @@ async def persist_controlled_taxonomy(
         )
         if moved or prior_assignments.get(task.task_id, set()) != new_assignments:
             relabeled.append(task.task_id)
-            org = getattr(task, "org", None)
-            name = getattr(task, "name", None)
-            if org is not None and name is not None:
-                families.add((org, name))
+            families.add((task.org, task.name))
     await session.flush()
     if relabeled:
         # A listed benchmark's task list copies these labels, and no score moves.

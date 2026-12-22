@@ -1621,10 +1621,21 @@ class PostgresDatasetPublisher:
             """Lock dataset and relabeled taxonomy owners sorted before any mark."""
             if taxonomy_changed:
                 from ge_api.services.analyze_rebuild import request_rebuilds
-                from ge_api.services.analyze_stats import mark_family_boards
-                from ge_api.services.lock_order import lock_owners
+                from ge_api.services.analyze_stats import (
+                    lock_family_owners,
+                    mark_family_boards,
+                )
+                from ge_api.services.lock_order import PLAN_OWNERS
 
-                await lock_owners(session, all_owners)
+                previous = session.info.get(PLAN_OWNERS)
+                session.info[PLAN_OWNERS] = {dataset.dataset_id, *(previous or ())}
+                try:
+                    await lock_family_owners(session, taxonomy_changed)
+                finally:
+                    if previous is None:
+                        session.info.pop(PLAN_OWNERS, None)
+                    else:
+                        session.info[PLAN_OWNERS] = previous
             await mark_dataset_boards(session, dataset.dataset_id)
             if taxonomy_changed and (
                 marked := await mark_family_boards(session, taxonomy_changed)

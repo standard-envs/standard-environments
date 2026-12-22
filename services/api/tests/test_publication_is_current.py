@@ -363,6 +363,7 @@ async def test_publish_locked_defers_taxonomy_board_marks_until_project_then_mar
     dataset_id = uuid4()
     other_owner = uuid4()
     session = _PublishFakeSession(dataset_id)
+    session.info = {}  # type: ignore[attr-defined]
     locked_families: list[set[tuple[str, str]]] = []
     _patch_publish_dependencies(monkeypatch, session.events, locked_families)
     monkeypatch.setattr(
@@ -410,15 +411,14 @@ async def test_publish_locked_defers_taxonomy_board_marks_until_project_then_mar
     monkeypatch.setattr(
         harbor_dataset_publish, "project_then_mark", fake_project_then_mark
     )
-    monkeypatch.setattr(
-        lock_order,
-        "lock_owners",
-        AsyncMock(
-            side_effect=lambda _s, ids: session.events.append(
-                f"lock_owners:{sorted(ids)}"
-            )
-        ),
-    )
+
+    async def fake_lock_family_owners(s: object, fams: object) -> None:
+        """Record `PLAN_OWNERS` and families passed into `lock_family_owners`."""
+        planned = sorted(getattr(s, "info", {}).get(lock_order.PLAN_OWNERS, ()))
+        session.events.append(f"lock_family_owners:{planned}:{sorted(fams)}")  # type: ignore[arg-type]
+
+    monkeypatch.setattr(analyze_stats, "lock_family_owners", fake_lock_family_owners)
+    monkeypatch.setattr(lock_order, "lock_owners", AsyncMock())
     monkeypatch.setattr(
         harbor_dataset_publish,
         "mark_dataset_boards",
@@ -468,15 +468,15 @@ async def test_publish_locked_defers_taxonomy_board_marks_until_project_then_mar
     assert session.events.index("persist:mark_boards=False") < session.events.index(
         "lock_families"
     )
-    assert session.events.index("lock_families") < session.events.index(
-        f"lock_owners:{sorted([dataset_id, other_owner])}"
+    lock_event = f"lock_family_owners:{[dataset_id]}:[('mercor', 'task-1')]"
+    assert session.events.index("lock_families") < session.events.index(lock_event)
+    assert session.events.index(lock_event) < session.events.index(
+        f"mark_dataset_boards:{dataset_id}"
     )
-    assert session.events.index(
-        f"lock_owners:{sorted([dataset_id, other_owner])}"
-    ) < session.events.index(f"mark_dataset_boards:{dataset_id}")
     assert session.events.index(
         f"mark_dataset_boards:{dataset_id}"
     ) < session.events.index("mark_family_boards:[('mercor', 'task-1')]")
+    assert lock_order.PLAN_OWNERS not in session.info
     assert rebuilds == [({("benchmark", other_owner)}, "taxonomy")]
 
 

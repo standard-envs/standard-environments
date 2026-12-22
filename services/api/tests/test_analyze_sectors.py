@@ -5,7 +5,7 @@ import re
 from itertools import combinations
 from pathlib import Path
 from types import SimpleNamespace
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 import numpy as np
 import pytest
@@ -14,15 +14,13 @@ from scipy import stats as scipy_stats
 from sqlalchemy.dialects import postgresql
 
 from ge_api.db.tables import CustomBenchmark
-from ge_api.services import analyze_sectors, analyze_stats
+from ge_api.services import analyze_sectors
 from ge_api.services.analyze_sectors import (
     THIN,
     board_sectors,
     labels_query,
-    select_label_task_ids,
 )
 from ge_api.services.analyze_stats import (
-    BOARD_SECTIONS,
     _benchmark_listed_tasks,
     _dataset_listed_tasks,
     _trim_hidden_sectors,
@@ -551,63 +549,16 @@ def test_the_sector_module_names_no_registry_term():
     assert THIN == 5
 
 
-def test_select_label_task_ids_prefers_newest_listed_version_with_fallback():
-    """Listed versions win over ran versions (even with 0 trials or unlabelled), with
-    newest listed winning doubled families and ran versions as fallback if unlisted."""
-    v1, v2, v3 = UUID(int=1), UUID(int=2), UUID(int=3)
-    v4, v5 = UUID(int=4), UUID(int=5)
-    ran = [
-        # v1 ran 19 trials, v2 listed with 0 trials (RandomBench case).
-        ("o", "relabelled", 1, v1),
-        # Doubled family: both v1 and v2 listed; v1 ran.
-        ("o", "doubled", 1, v1),
-        # Older v1 listed while a newer v2 ran: listed v1 wins.
-        ("o", "pinned-old", 2, v2),
-        # Listed v2 has no labels; still chooses v2 (unlabelled), not ran v1.
-        ("o", "listed-unlabelled", 1, v1),
-        # Family absent from listed falls back to newest ran version.
-        ("o", "unlisted", 1, v1),
-        ("o", "unlisted", 3, v3),
-        # Version tie breaks deterministically by highest task_id.
-        ("o", "tied", 2, v4),
-        ("o", "tied", 2, v5),
-    ]
-    listed = [
-        ("o", "relabelled", 2, v2),
-        ("o", "doubled", 1, v1),
-        ("o", "doubled", 2, v2),
-        ("o", "pinned-old", 1, v1),
-        ("o", "listed-unlabelled", 2, v2),
-        # Listed task with no counted trials does not enter the board's labels.
-        ("o", "never-ran", 1, v3),
-    ]
-    assert select_label_task_ids(ran, listed) == {
-        "o/relabelled": v2,
-        "o/doubled": v2,
-        "o/pinned-old": v1,
-        "o/listed-unlabelled": v2,
-        "o/unlisted": v3,
-        "o/tied": v5,
-    }
-    assert select_label_task_ids([], listed) == {}
-    assert select_label_task_ids(ran, []) == {
-        "o/relabelled": v1,
-        "o/doubled": v1,
-        "o/pinned-old": v2,
-        "o/listed-unlabelled": v1,
-        "o/unlisted": v3,
-        "o/tied": v5,
-    }
-
-
-def _compile_pg(stmt: sa.Executable) -> str:
-    """Compile *stmt* for Postgres with literal binds disabled."""
-    return str(stmt.compile(dialect=postgresql.dialect()))
+def _compile_pg(stmt: sa.Executable) -> tuple[str, dict[str, object]]:
+    """Compile *stmt* for Postgres and return its SQL text and bound params."""
+    compiled = stmt.compile(dialect=postgresql.dialect())
+    return str(compiled), dict(compiled.params)
 
 
 def test_labels_query_uses_listed_cte_and_visibility_predicates():
-    """`labels_query` prefers newest visible listed versions via LEFT JOIN COALESCE,
-    falls back to ran versions when `listed=None`, and handles empty trials."""
+    """`labels_query` joins newest visible listed versions over ran versions via
+    `coalesce(listed.task_id, ran.task_id)` and enforces viewer visibility."""
+    assert not hasattr(analyze_sectors, "select_label_task_ids")
     trial_id = uuid4()
     owner = Principal(user_id="owner-1", role=Role.CONTRIBUTOR)
     public_bm = CustomBenchmark(
@@ -628,22 +579,44 @@ def test_labels_query_uses_listed_cte_and_visibility_predicates():
     )
     dataset_id = uuid4()
 
-    public_bm_sql = _compile_pg(
+    public_bm_sql, public_bm_params = _compile_pg(
         labels_query(
             [trial_id],
             TAXONOMY_REGISTRY.version,
             listed=_benchmark_listed_tasks(public_bm, owner),
         )
     )
-    assert "WITH ran AS" in public_bm_sql
-    assert "listed AS" in public_bm_sql
-    assert "LEFT OUTER JOIN listed" in public_bm_sql
-    assert "coalesce(listed.task_id, ran.task_id)" in public_bm_sql
-    assert "custom_benchmark_tasks" in public_bm_sql
-    assert "tasks.version DESC" in public_bm_sql
+    assert (
+        "SELECT DISTINCT ON (trial_outcomes.task_org, trial_outcomes.task_name)"
+        in public_bm_sql
+    )
+    assert (
+        "ORDER BY trial_outcomes.task_org, trial_outcomes.task_name, "
+        "tasks.version DESC, tasks.task_id DESC" in public_bm_sql
+    )
+    assert "SELECT DISTINCT ON (tasks.org, tasks.name)" in public_bm_sql
+    assert (
+        "ORDER BY tasks.org, tasks.name, tasks.version DESC, tasks.task_id DESC"
+        in public_bm_sql
+    )
+    assert (
+        "custom_benchmark_tasks.task_id = tasks.task_id "
+        "AND custom_benchmark_tasks.task_digest = tasks.digest" in public_bm_sql
+    )
+    assert (
+        "FROM ran LEFT OUTER JOIN listed "
+        "ON listed.org = ran.org AND listed.name = ran.name" in public_bm_sql
+    )
+    assert "coalesce(listed.task_id, ran.task_id) AS task_id" in public_bm_sql
+    assert (
+        "task_taxonomy_assignments.task_id = chosen.task_id "
+        "AND task_taxonomy_assignments.taxonomy_version =" in public_bm_sql
+    )
+    assert public_bm.benchmark_id in public_bm_params.values()
+    assert [trial_id] in public_bm_params.values()
     assert "tasks.contributor_id" not in public_bm_sql
 
-    private_bm_sql = _compile_pg(
+    private_bm_sql, private_bm_params = _compile_pg(
         labels_query(
             [trial_id],
             TAXONOMY_REGISTRY.version,
@@ -651,31 +624,35 @@ def test_labels_query_uses_listed_cte_and_visibility_predicates():
         )
     )
     assert "custom_benchmark_tasks" in private_bm_sql
-    assert "tasks.contributor_id" in private_bm_sql
+    assert "tasks.contributor_id =" in private_bm_sql
+    assert owner.user_id in private_bm_params.values()
 
-    public_ds_sql = _compile_pg(
+    public_ds_sql, public_ds_params = _compile_pg(
         labels_query(
             [trial_id],
             TAXONOMY_REGISTRY.version,
             listed=_dataset_listed_tasks(dataset_id, None),
         )
     )
-    assert "canonical_dataset_tasks" in public_ds_sql
-    assert "LEFT OUTER JOIN listed" in public_ds_sql
+    assert "canonical_dataset_tasks.task_id = tasks.task_id" in public_ds_sql
+    assert dataset_id in public_ds_params.values()
+    assert "coalesce(listed.task_id, ran.task_id) AS task_id" in public_ds_sql
     assert "tasks.contributor_id" not in public_ds_sql
 
-    custom_ds_sql = _compile_pg(
+    custom_ds_sql, custom_ds_params = _compile_pg(
         labels_query(
             [trial_id],
             TAXONOMY_REGISTRY.version,
             listed=_dataset_listed_tasks(dataset_id, owner),
         )
     )
-    assert "canonical_dataset_tasks" in custom_ds_sql
-    assert "tasks.contributor_id" in custom_ds_sql
+    assert "canonical_dataset_tasks.task_id = tasks.task_id" in custom_ds_sql
+    assert "tasks.contributor_id =" in custom_ds_sql
+    assert owner.user_id in custom_ds_params.values()
 
-    fallback_sql = _compile_pg(labels_query([], TAXONOMY_REGISTRY.version, listed=None))
+    fallback_sql, fallback_params = _compile_pg(
+        labels_query([], TAXONOMY_REGISTRY.version, listed=None)
+    )
     assert "WITH ran AS" in fallback_sql
     assert "listed AS" not in fallback_sql
-    assert "listed_sectors" in BOARD_SECTIONS
-    assert "listed" in analyze_stats.BoardSource.__slots__
+    assert [] in fallback_params.values()
