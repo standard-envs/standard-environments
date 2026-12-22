@@ -12,9 +12,9 @@ readonly STORAGE="${GE_STORAGE_URL:-https://storage.googleapis.com}"
 # 600 s ran out on Deploys 49952728899 and 50040086441 (2026-12-17): an apply can wait up to the api and
 # worker stop graces (150 s each) besides its pull, and a Deploy that changes compose.yaml still applies twice.
 readonly TIMEOUT="${GE_RELEASE_TIMEOUT_SECONDS:-900}"
-# The VM's shell parses it inside the SSH command, so it must be whole seconds and nothing else.
+# The VM's shell parses it inside the SSH command, so it must be a positive whole number of seconds and nothing else.
 [[ "${TIMEOUT}" =~ ^[1-9][0-9]*$ ]] \
-  || { echo "set-release: GE_RELEASE_TIMEOUT_SECONDS must be a whole number of seconds" >&2; exit 2; }
+  || { echo "set-release: GE_RELEASE_TIMEOUT_SECONDS must be a positive whole number of seconds" >&2; exit 2; }
 # One-shot deadline for each storage request, so a stalled one cannot keep the stopped agent down.
 readonly REQUEST_SECONDS=30
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"

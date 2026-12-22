@@ -10,9 +10,9 @@ bucket="${3:?${usage}}"
 image="${4:?${usage}}"
 commit="${5:?${usage}}"
 readonly TIMEOUT="${GE_ZERO_RELEASE_TIMEOUT_SECONDS:-600}"
-# The VM's shell parses it inside the SSH command, so it must be whole seconds and nothing else.
+# The VM's shell parses it inside the SSH command, so it must be a positive whole number of seconds and nothing else.
 [[ "${TIMEOUT}" =~ ^[1-9][0-9]*$ ]] \
-  || { echo "set-zero-release: GE_ZERO_RELEASE_TIMEOUT_SECONDS must be a whole number of seconds" >&2; exit 2; }
+  || { echo "set-zero-release: GE_ZERO_RELEASE_TIMEOUT_SECONDS must be a positive whole number of seconds" >&2; exit 2; }
 readonly STORAGE="${GE_STORAGE_URL:-https://storage.googleapis.com}"
 # One-shot deadline for the storage write, so a stalled one cannot keep the stopped agent down.
 readonly REQUEST_SECONDS=30
