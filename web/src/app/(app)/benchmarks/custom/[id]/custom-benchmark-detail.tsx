@@ -512,7 +512,7 @@ function CustomBenchmarkDetailView({
               />
             </section>
           ) : (
-            <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 border-b border-border-soft px-4 py-3 font-mono text-[11.5px]">
+            <dl className="grid grid-cols-[max-content_1fr] gap-x-4 gap-y-1 border-b border-border-soft px-4 py-3 font-mono text-[11.5px] [overflow-wrap:anywhere]">
               <dt className="text-faint">domain</dt>
               <dd>{data.domainKeys.map(label).join(", ")}</dd>
               <dt className="text-faint">capability</dt>
@@ -528,7 +528,7 @@ function CustomBenchmarkDetailView({
                   <dt className="text-faint">tags</dt>
                   <dd className="flex flex-wrap gap-1">
                     {data.tags.map((tag) => (
-                      <Chip key={tag}>{tag}</Chip>
+                      <Chip key={tag} className="whitespace-normal">{tag}</Chip>
                     ))}
                   </dd>
                 </>
@@ -1039,165 +1039,168 @@ function MemberTable({
             </Button>
           </nav>
         </div>
-        <TaskSetTable
-          rows={pageRows}
-          people={people.data}
-          expansion={({ task }) => graded.renderExpansion(task.id, `${task.org}/${task.name}`)}
-          selection={
-            canLaunch
-              ? {
-                  isSelected: (id) => selected.has(id),
-                  // Uncounted Zero rows and over-cap unpicked rows stay disabled until readiness settles.
-                  isDisabled: (id) =>
-                    !selected.has(id) &&
-                    (isRowSelectionBlocked(id) ||
-                      (launchIds.length >= MAX_SUBSET_TASKS &&
-                        launchIds.length + 1 < order.length)),
-                  onToggle: toggle,
-                  header: {
-                    label: "Select every task",
-                    checked: allRunnableSelected,
-                    indeterminate: selected.size > 0 && !allRunnableSelected,
-                    disabled: !countsReady || (runnableIds.length === 0 && selected.size === 0) || headerCannotFit,
-                    title: headerCannotFit
-                      ? `Selecting every runnable task would exceed the ${MAX_SUBSET_TASKS}-task subset limit.`
-                      : undefined,
-                    onToggle: () =>
-                      setSelected(allRunnableSelected || runnableSetOverCap ? new Set() : new Set(runnableIds)),
-                  },
-                }
-              : undefined
-          }
-          rowProps={editable ? (row, part, expanded) => drag.rowProps(row.task.id, part, expanded) : undefined}
-          updateInRowMenu={updateInMenu}
-          leadingColumns={[
-            {
-              heading: "#",
-              cell: ({ task, index }) =>
-                // The grip shows where the arrows do; keyboard users move with the arrows and the menu.
-                editable && deleting?.taskId !== task.id && confirmRemove !== task.id ? (
-                  <span className="flex items-center gap-1.5">
-                    <span
-                      {...drag.gripProps(task.id)}
-                      aria-hidden="true"
-                      title={`Drag ${task.name} to reorder`}
-                      className={cn(
-                        "select-none text-[13px] leading-none",
-                        saving || launching ? "cursor-not-allowed opacity-40" : "cursor-grab active:cursor-grabbing",
-                      )}
-                    >
-                      ⠿
-                    </span>
-                    {index + 1}
-                  </span>
-                ) : (
-                  index + 1
-                ),
-              cellClassName: "px-3.5 py-2.5 font-mono text-[11px] text-faint",
-            },
-          ]}
-          columns={[
-            benchmarkColumn(),
-            domainColumn(),
-            capabilityColumn(),
-            {
-              heading: "Graded trials",
-              cell: ({ task, gradedTrialCount, runCount }) => (
-                <GradedRunsToggle
-                  count={gradedTrialCount}
-                  runCount={runCount}
-                  expanded={graded.isExpanded(task.id)}
-                  onToggle={() => graded.toggleTask(task.id)}
-                />
-              ),
-              cellClassName: "px-3.5 py-2.5 font-mono text-[11.5px]",
-            },
-          ]}
-          actions={({ task, index, canRun }) => (
-            <span className="flex items-center gap-1.5">
-              <TaskRowActions task={task} canFork={capabilities.canWrite && canRun} onFork={setForking} />
-              {editable ? (
-                  deleting?.taskId === task.id ? (
-                    <TaskDeleteConfirm
-                      {...deleting}
-                      onDelete={(preview) => void removal.confirm(task.id, preview)}
-                      onKeep={removal.keep}
-                    />
-                  ) : confirmRemove === task.id ? (
+        {/* A wide table scrolls inside this frame, so the page never scrolls sideways. */}
+        <div role="region" aria-label="Benchmark task table" tabIndex={0} className="overflow-x-auto">
+          <TaskSetTable
+            rows={pageRows}
+            people={people.data}
+            expansion={({ task }) => graded.renderExpansion(task.id, `${task.org}/${task.name}`)}
+            selection={
+              canLaunch
+                ? {
+                    isSelected: (id) => selected.has(id),
+                    // Uncounted Zero rows and over-cap unpicked rows stay disabled until readiness settles.
+                    isDisabled: (id) =>
+                      !selected.has(id) &&
+                      (isRowSelectionBlocked(id) ||
+                        (launchIds.length >= MAX_SUBSET_TASKS &&
+                          launchIds.length + 1 < order.length)),
+                    onToggle: toggle,
+                    header: {
+                      label: "Select every task",
+                      checked: allRunnableSelected,
+                      indeterminate: selected.size > 0 && !allRunnableSelected,
+                      disabled: !countsReady || (runnableIds.length === 0 && selected.size === 0) || headerCannotFit,
+                      title: headerCannotFit
+                        ? `Selecting every runnable task would exceed the ${MAX_SUBSET_TASKS}-task subset limit.`
+                        : undefined,
+                      onToggle: () =>
+                        setSelected(allRunnableSelected || runnableSetOverCap ? new Set() : new Set(runnableIds)),
+                    },
+                  }
+                : undefined
+            }
+            rowProps={editable ? (row, part, expanded) => drag.rowProps(row.task.id, part, expanded) : undefined}
+            updateInRowMenu={updateInMenu}
+            leadingColumns={[
+              {
+                heading: "#",
+                cell: ({ task, index }) =>
+                  // The grip shows where the arrows do; keyboard users move with the arrows and the menu.
+                  editable && deleting?.taskId !== task.id && confirmRemove !== task.id ? (
                     <span className="flex items-center gap-1.5">
-                      <span className="font-mono text-[11px] text-muted">Remove?</span>
-                      <Button size="sm" variant="danger" disabled={saving} onClick={() => remove(task.id)}>
-                        Remove {task.name}
-                      </Button>
-                      <Button size="sm" variant="ghost" autoFocus onClick={() => setConfirmRemove(null)}>
-                        Keep
-                      </Button>
+                      <span
+                        {...drag.gripProps(task.id)}
+                        aria-hidden="true"
+                        title={`Drag ${task.name} to reorder`}
+                        className={cn(
+                          "select-none text-[13px] leading-none",
+                          saving || launching ? "cursor-not-allowed opacity-40" : "cursor-grab active:cursor-grabbing",
+                        )}
+                      >
+                        ⠿
+                      </span>
+                      {index + 1}
                     </span>
                   ) : (
-                    <span className="flex gap-1">
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        aria-label={`Move ${task.name} up`}
-                        disabled={saving || index === 0}
-                        onClick={() => moveRow(task.id, index - 1)}
-                      >
-                        ↑
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        aria-label={`Move ${task.name} down`}
-                        disabled={saving || index === order.length - 1}
-                        onClick={() => moveRow(task.id, index + 1)}
-                      >
-                        ↓
-                      </Button>
-                      <RowMenu
-                        label={`Actions for ${task.name}`}
-                        disabled={saving}
-                        items={[
-                          { label: "Move to top", disabled: index === 0, onSelect: () => moveRow(task.id, 0) },
-                          {
-                            label: "Move to bottom",
-                            disabled: index === order.length - 1,
-                            onSelect: () => moveRow(task.id, order.length - 1),
-                          },
-                          // A new version would leave an unsaved order holding the old id.
-                          ...(task.isFork && updateInMenu
-                            ? [
-                                {
-                                  label: dirty
-                                    ? "Update fork (save or discard the order first)"
-                                    : "Update fork",
-                                  disabled: dirty || task.contributorId !== devUserId,
-                                  onSelect: () => setUpdating(task.id),
-                                },
-                              ]
-                            : []),
-                          { label: "Remove from benchmark", onSelect: () => setConfirmRemove(task.id) },
-                          // Task delete is the version's owner's alone, admin or not.
-                          ...(isDeletable(task) && benchmark.ownerId === devUserId
-                            ? [
-                                {
-                                  label: "Delete task…",
-                                  tone: "danger" as const,
-                                  disabled: deleting !== null,
-                                  onSelect: () => {
-                                    setConfirmRemove(null);
-                                    void removal.start(task.id);
-                                  },
-                                },
-                              ]
-                            : []),
-                        ]}
+                    index + 1
+                  ),
+                cellClassName: "px-3.5 py-2.5 font-mono text-[11px] text-faint",
+              },
+            ]}
+            columns={[
+              benchmarkColumn(),
+              domainColumn(),
+              capabilityColumn(),
+              {
+                heading: "Graded trials",
+                cell: ({ task, gradedTrialCount, runCount }) => (
+                  <GradedRunsToggle
+                    count={gradedTrialCount}
+                    runCount={runCount}
+                    expanded={graded.isExpanded(task.id)}
+                    onToggle={() => graded.toggleTask(task.id)}
+                  />
+                ),
+                cellClassName: "px-3.5 py-2.5 font-mono text-[11.5px]",
+              },
+            ]}
+            actions={({ task, index, canRun }) => (
+              <span className="flex items-center gap-1.5">
+                <TaskRowActions task={task} canFork={capabilities.canWrite && canRun} onFork={setForking} />
+                {editable ? (
+                    deleting?.taskId === task.id ? (
+                      <TaskDeleteConfirm
+                        {...deleting}
+                        onDelete={(preview) => void removal.confirm(task.id, preview)}
+                        onKeep={removal.keep}
                       />
-                    </span>
-                  )
-              ) : null}
-            </span>
-          )}
-        />
+                    ) : confirmRemove === task.id ? (
+                      <span className="flex items-center gap-1.5">
+                        <span className="font-mono text-[11px] text-muted">Remove?</span>
+                        <Button size="sm" variant="danger" disabled={saving} onClick={() => remove(task.id)}>
+                          Remove {task.name}
+                        </Button>
+                        <Button size="sm" variant="ghost" autoFocus onClick={() => setConfirmRemove(null)}>
+                          Keep
+                        </Button>
+                      </span>
+                    ) : (
+                      <span className="flex gap-1">
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          aria-label={`Move ${task.name} up`}
+                          disabled={saving || index === 0}
+                          onClick={() => moveRow(task.id, index - 1)}
+                        >
+                          ↑
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          aria-label={`Move ${task.name} down`}
+                          disabled={saving || index === order.length - 1}
+                          onClick={() => moveRow(task.id, index + 1)}
+                        >
+                          ↓
+                        </Button>
+                        <RowMenu
+                          label={`Actions for ${task.name}`}
+                          disabled={saving}
+                          items={[
+                            { label: "Move to top", disabled: index === 0, onSelect: () => moveRow(task.id, 0) },
+                            {
+                              label: "Move to bottom",
+                              disabled: index === order.length - 1,
+                              onSelect: () => moveRow(task.id, order.length - 1),
+                            },
+                            // A new version would leave an unsaved order holding the old id.
+                            ...(task.isFork && updateInMenu
+                              ? [
+                                  {
+                                    label: dirty
+                                      ? "Update fork (save or discard the order first)"
+                                      : "Update fork",
+                                    disabled: dirty || task.contributorId !== devUserId,
+                                    onSelect: () => setUpdating(task.id),
+                                  },
+                                ]
+                              : []),
+                            { label: "Remove from benchmark", onSelect: () => setConfirmRemove(task.id) },
+                            // Task delete is the version's owner's alone, admin or not.
+                            ...(isDeletable(task) && benchmark.ownerId === devUserId
+                              ? [
+                                  {
+                                    label: "Delete task…",
+                                    tone: "danger" as const,
+                                    disabled: deleting !== null,
+                                    onSelect: () => {
+                                      setConfirmRemove(null);
+                                      void removal.start(task.id);
+                                    },
+                                  },
+                                ]
+                              : []),
+                          ]}
+                        />
+                      </span>
+                    )
+                ) : null}
+              </span>
+            )}
+          />
+        </div>
       </fieldset>
       {updating ? (
         <ForkUpdateDialog taskId={updating} onClose={() => setUpdating(null)} onSaved={() => setUpdating(null)} />
