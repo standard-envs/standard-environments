@@ -186,6 +186,14 @@ Harbor executes the original services and tests. Build output and image IDs are
 recorded in each trial's `image-build-environment.jsonl` or `image-build-tests.jsonl`.
 Credential-shaped values are scrubbed from this evidence.
 
+If Docker receives only part of a layer, the failure message gives the received
+and expected byte counts. The runner checks the saved output tail for a failed
+`buildx build`. The `importing to docker` step and its short read must share
+a step number, and the error summary must name that import. The runner raises
+`TaskImageBuildSetupError` and leaves retries to the
+[run policy](run-outcome-classification.md#per-task-source-builds-ge-265).
+Exit 130 or an unexpected EOF alone cannot trigger this rule.
+
 Each recipe's `buildx build` command row adds `builder`, `recipe` and
 `pull_candidates`. Recipes share a builder name. Step numbers belong to one
 command. Before trimming output to the last 1 MiB, the driver scans complete

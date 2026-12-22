@@ -1134,7 +1134,9 @@ a prebuilt task runs it with nothing added.
 Network initialization, builder creation, and explicit bootstrap failures or
 timeouts produce retryable `task_image_build_setup_failed` outcomes. Scoped client
 and registry-token setup before any later recipe has the same classification,
-including a deadline expiring during that setup. Recipe failures and recipe execution
+including a deadline expiring during that setup. If Docker reports a
+[truncated layer during import](../architectures/per-task-image-builds.md),
+the worker also applies the startup retry policy. Recipe failures and recipe execution
 timeouts remain non-retryable `task_image_build_failed` outcomes. Both preserve
 the execution phase; the shared retry registry bounds eligible replacements.
 
