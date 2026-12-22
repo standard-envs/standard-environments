@@ -209,9 +209,12 @@ key is absent. It reads the connected workflow and its saved session
 batch and error state, and notes when the active `SE_WORKFLOW_RUN` is ended.
 `done` reads `time.time()` before `POST /end`, then selects the run by
 `SE_WORKFLOW_RUN`, the calling CLI session's env var (`WorkflowCli.session_env_vars`:
-`CLAUDE_CODE_SESSION_ID` for Claude Code, `CODEX_THREAD_ID` for Codex), or the
-project's sole open lead record (refusing and listing open runs when more than one is
-open). It sends `SE_WORKFLOW_LANE` when set, or the selected lead's lane. On 200 (or
+`CLAUDE_CODE_SESSION_ID` for Claude Code, `CODEX_THREAD_ID` for Codex,
+`ANTIGRAVITY_ROOT_CONVERSATION_ID`/`ANTIGRAVITY_CONVERSATION_ID` for Antigravity,
+`PI_SESSION_ID` for Pi, and `GROK_SESSION_ID` for Grok when set; when unset in a
+shell, `done` falls back to open-run selection), or the project's sole open lead
+record (refusing and listing open runs when more than one is open). It sends
+`SE_WORKFLOW_LANE` when set, or the selected lead's lane. On 200 (or
 404 for an un-flushed local unnamed lead, setting `end_pending`), it marks the lead
 `done` under the lead's send lock; otherwise 404 means nothing to end.
 The fast `se workflow hook` entry starts `ge_cli._workflow_upload` detached with
@@ -473,20 +476,26 @@ An incomplete turn keeps its stop until the cursor reaches that position.
 Later hooks can send the missing result without treating a newer turn as
 stopped. `SessionEnd` flushes remaining turns before ending the implicit run
 or just its sessions when `SE_WORKFLOW_RUN` names a shared run (unless `done`
-already ended it). Each CLI session keeps one lead routing record (`leads/`)
-sharing its Run 1 wake/lock folder (`sessions/<key>/`). After `done`, remaining
+already ended it). Each CLI session keeps one lead routing record (`leads/`) sharing its Run 1
+wake/lock/state folder (`sessions/<key>/`, `Session.state_dir`, so Run 2 shares
+Antigravity off-idle wakes and Grok `results/` and `send` lock). After `done`,
 closing-turn bytes flush to the ended run as late batches without `reopen`; a
 deferred `end_pending` sends `/end` once batch 1 lands and clears on permanent
 401/403/413/422 refusal. Once a `new_work_events` wake arrives at or after `done_at`
-(or on any wake for a CLI row with empty `new_work_events`), the uploader cuts at
-the first prompt record whose timestamp is at or after `done_at` (via
-`WorkflowCli.prompt_time`, counting Claude slash commands and skipping `tool_result`,
-`isMeta`, `isCompactSummary`, `isVisibleInTranscriptOnly`, local-command/bash
-output, `[Request interrupted by user]`, `<task-notification>`, and Codex injected
-context/notification blocks). The new run (`<session>-2`, …) starts at
-`start_offset` with batch 1, step 1, and 0 tokens; already-discovered sub-agents
-stay in `active_children` for their original run and remain excluded from later runs
-even after ending. After `/clear`, a new session starts a new run.
+(or on any wake for Antigravity/Pi with empty `new_work_events`), the uploader cuts
+at the first prompt record at or after `done_at` via `WorkflowCli.prompt_time`
+(Claude slash commands included, skipping `tool_result`, `isMeta`,
+`isCompactSummary`, `isVisibleInTranscriptOnly`, local-command/bash output,
+`[Request interrupted by user`, `<task-notification>`, and Codex injected
+context/notification blocks; Antigravity `USER_INPUT`; Pi `message`/`user` after
+any `parentSession` fork cutoff; Grok `role=="user"` matched against hook-saved
+`turns` with `pos` backfilled from the known transcript path when omitted).
+The new run (`<session>-2`, …) starts at `start_offset` (batch 1, step 1, 0 tokens),
+carrying session state (`saved`, `antigravity_idle`, `reset`, `interval`,
+`fork_cutoff`, `turns >= split_at`; Antigravity passes `tail=False` on mid-file cut).
+Sub-agents already discovered stay in `active_children` for their original run
+(receiving `prepare_read`) and stay excluded from later runs even after ending.
+After `/clear`, a new session starts a new run.
 `SessionStart` with source `resume` (or a prompt after a plain close) requests
 reopening only when `done` is false; after `done`, resuming stays closed until the
 next prompt starts a new run (or, for `SE_WORKFLOW_RUN`, keeps sending late batches

@@ -400,9 +400,11 @@ session starts a new run. Set `SE_WORKFLOW_RUN` to group sessions under one run
 (including across `/clear`), with optional `SE_WORKFLOW_SEAT` and
 `SE_WORKFLOW_LANE`. Blank run and lane values count as unset. `se workflow done`
 ends `SE_WORKFLOW_RUN`, or the calling session's current run
-(`CLAUDE_CODE_SESSION_ID` or `CODEX_THREAD_ID`), or in a plain terminal the
-project's one open run (if more than one run is open, it ends none and lists
-them). Reusing a run name joins the existing run, so choose a new name for each
+(`CLAUDE_CODE_SESSION_ID`, `CODEX_THREAD_ID`,
+`ANTIGRAVITY_ROOT_CONVERSATION_ID`/`ANTIGRAVITY_CONVERSATION_ID`, or
+`PI_SESSION_ID`), or when no session variable is set (such as in a plain
+terminal or a CLI shell that sets none) the project's one open run (if more
+than one run is open, it ends none and lists them). Reusing a run name joins the existing run, so choose a new name for each
 run; after `done` on a named run, further work is added without reopening it and
 `status` reminds you to set a new `SE_WORKFLOW_RUN` for new work.
 

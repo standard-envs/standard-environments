@@ -136,7 +136,9 @@ class WorkflowCli:
     #: Wake kinds announcing a new prompt after `done`; empty cuts on prompt records.
     new_work_events: frozenset[str] = frozenset({"UserPromptSubmit"})
     #: Return the UTC epoch timestamp of a genuine user-prompt record, or None.
-    prompt_time: Callable[[dict[str, Any]], float | None] | None = None
+    prompt_time: (
+        Callable[[dict[str, Any], dict[str, Any], int, int], float | None] | None
+    ) = None
 
 
 #: Our own package, without Python settings (`-E`) or the folder a hook runs in (`-P`):
@@ -217,11 +219,13 @@ def _content_text(content: object, block_types: tuple[str, ...]) -> str:
     ).strip()
 
 
-def find_next_prompt(cli: WorkflowCli, data: bytes, done_at: float) -> int | None:
+def find_next_prompt(
+    cli: WorkflowCli, lead: Session, data: bytes, done_at: float
+) -> int | None:
     """Return the byte start of the first prompt record at or after *done_at*."""
     if cli.prompt_time is None:
         return None
-    pos = 0
+    base, pos = lead.row["offset"], 0
     for raw in data.splitlines(keepends=True):
         if not raw.endswith(b"\n"):
             break
@@ -230,14 +234,14 @@ def find_next_prompt(cli: WorkflowCli, data: bytes, done_at: float) -> int | Non
         except ValueError:
             event = None
         if isinstance(event, dict):
-            ts = cli.prompt_time(event)
+            ts = cli.prompt_time(event, lead.row, base + pos, base + pos + len(raw))
             if ts is not None and ts >= done_at:
                 return pos
         pos += len(raw)
     return None
 
 
-def _claude_prompt_time(event: dict[str, Any]) -> float | None:
+def _claude_prompt_time(event: dict[str, Any], *_rest: Any) -> float | None:
     """Return the timestamp of a genuine Claude prompt, including slash commands."""
     if (
         event.get("type") != "user"
@@ -521,7 +525,7 @@ def _codex_parent(data: bytes) -> str | None:
     return parent if isinstance(parent, str) else ""
 
 
-def _codex_prompt_time(event: dict[str, Any]) -> float | None:
+def _codex_prompt_time(event: dict[str, Any], *_rest: Any) -> float | None:
     """Return the timestamp of a genuine Codex user-message record."""
     payload = event.get("payload")
     if (
@@ -694,13 +698,23 @@ def _antigravity_accept_hook(event: dict[str, Any]) -> AcceptedHook | None:
     )
 
 
+def _antigravity_prompt_time(event: dict[str, Any], *_rest: Any) -> float | None:
+    """Return the timestamp of an Antigravity USER_INPUT prompt record."""
+    if event.get("type") != "USER_INPUT":
+        return None
+    return _record_timestamp(event.get("created_at"))
+
+
 def _antigravity_read_group(
     lead: Session, target: Destination, load_session: SessionLoader
 ) -> list[tuple[Session, bytes]]:
     """Read only conversation logs that an Antigravity hook explicitly named."""
     del target
+    excluded = set(lead.row.get("exclude_children", ()))
     group: list[tuple[Session, bytes]] = []
     for name, logs in lead.row.get("files", {}).items():
+        if name != lead.row["session"] and name in excluded:
+            continue
         path = lead.root / logs[-1]
         session = (
             lead if name == lead.row["session"] else load_session(lead.root, path, name)
@@ -794,8 +808,7 @@ def _antigravity_record_off(lead: Session, accepted: AcceptedHook) -> None:
 
     if not accepted.wake.get("idle"):
         return
-    folder = lead.path.with_suffix("")
-    path = folder / f"{time.time_ns()}-{uuid4()}.wake"
+    path = lead.state_dir / f"{time.time_ns()}-{uuid4()}.wake"
     state.write_state(path, accepted.wake)
 
 
@@ -837,6 +850,7 @@ def _antigravity_project(
         idle_stops=saved.get("idle_stops"),
         idle_history=saved.get("idle_history"),
         start_offset=session.row["offset"],
+        tail=not session.cutting,
         **options,
     )
 
@@ -856,6 +870,12 @@ ANTIGRAVITY = WorkflowCli(
     project_stateful=_antigravity_project,
     reset_saved=reset_antigravity_saved,
     cwd_key=POS_CAPTURE["antigravity"]["cwd_key"],
+    session_env_vars=(
+        "ANTIGRAVITY_ROOT_CONVERSATION_ID",
+        "ANTIGRAVITY_CONVERSATION_ID",
+    ),
+    new_work_events=frozenset(),
+    prompt_time=_antigravity_prompt_time,
 )
 
 _PI_EXTENSION_MARKER = "// Managed by se workflow connect --cli pi."
@@ -1039,6 +1059,24 @@ def _pi_add_hooks() -> tuple[Path, str]:
     return path, content
 
 
+def _pi_prompt_time(
+    event: dict[str, Any], row: dict[str, Any], start: int, _stop: int
+) -> float | None:
+    """Return a Pi user prompt's timestamp, skipping copied fork history."""
+    if start == 0 and event.get("type") == "session" and event.get("parentSession"):
+        row["fork_cutoff"] = _record_timestamp(event.get("timestamp"))
+    msg = event.get("message")
+    if (
+        event.get("type") != "message"
+        or not isinstance(msg, dict)
+        or msg.get("role") != "user"
+        or not _content_text(msg.get("content"), ("text",))
+    ):
+        return None
+    ts, cutoff = _record_timestamp(event.get("timestamp")), row.get("fork_cutoff")
+    return None if ts is not None and isinstance(cutoff, float) and ts < cutoff else ts
+
+
 PI = WorkflowCli(
     name="pi",
     home=_pi_agent_home,
@@ -1050,6 +1088,9 @@ PI = WorkflowCli(
         "Start Pi again, or run /reload in an open session, to load the extension. "
         "There is no separate approval prompt."
     ),
+    session_env_vars=("PI_SESSION_ID",),
+    new_work_events=frozenset(),
+    prompt_time=_pi_prompt_time,
 )
 
 _GROK_HOOKS: dict[str, int | None] = {
@@ -1155,7 +1196,7 @@ def _grok_accept_hook(event: dict[str, Any]) -> AcceptedHook | None:
 def _grok_result_path(session: Session, key: str, kind: str = "results") -> Path:
     """Private disk path for one masked tool result, or one cancel, by its Grok id."""
     digest = hashlib.sha256(key.encode("utf-8")).hexdigest()
-    return session.path.with_suffix("") / kind / f"{digest}.json"
+    return session.state_dir / kind / f"{digest}.json"
 
 
 def _grok_record_hook(
@@ -1199,7 +1240,7 @@ def _grok_record_off_hook(lead: Session, accepted: AcceptedHook) -> None:
     """Record only prompt/Stop turn boundaries while tracing is off (no text/HTTP)."""
     import fcntl
 
-    folder = lead.path.with_suffix("")
+    folder = lead.state_dir
     folder.mkdir(parents=True, exist_ok=True, mode=0o700)
     with (folder / "send").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -1217,7 +1258,7 @@ def _grok_record_off_hook(lead: Session, accepted: AcceptedHook) -> None:
 
 def _grok_load_results(session: Session) -> dict[str, GrokToolResult]:
     """Read every masked pending tool result kept on disk for *session*."""
-    folder = session.path.with_suffix("") / "results"
+    folder = session.state_dir / "results"
     if not folder.is_dir():
         return {}
     loaded: dict[str, GrokToolResult] = {}
@@ -1238,7 +1279,7 @@ def _grok_load_results(session: Session) -> dict[str, GrokToolResult]:
 def _grok_load_cancels(session: Session) -> dict[str, float]:
     """Read the time of every cancel the user made, by prompt id."""
     loaded: dict[str, float] = {}
-    for item in (session.path.with_suffix("") / "cancels").glob("*.json"):
+    for item in (session.state_dir / "cancels").glob("*.json"):
         with suppress(OSError, ValueError, KeyError, TypeError):
             data = json.loads(item.read_text())
             loaded[str(data["id"])] = float(data["ts"])
@@ -1607,7 +1648,7 @@ def _grok_confirm_steps(session: Session, consumed_bytes: bytes) -> None:
 def _grok_cleanup_results(session: Session) -> None:
     """Delete leftover tool results and cancels once the session end is confirmed."""
     for kind in ("results", "cancels"):
-        folder = session.path.with_suffix("") / kind
+        folder = session.state_dir / kind
         if not folder.is_dir():
             continue
         for item in folder.glob("*.json"):
@@ -1633,6 +1674,21 @@ def _grok_add_hooks() -> tuple[Path, str]:
     )
 
 
+def _grok_prompt_time(
+    event: dict[str, Any], row: dict[str, Any], start: int, stop: int
+) -> float | None:
+    """Match a Grok user record to its saved UserPromptSubmit hook timestamp."""
+    msg = event.get("message")
+    if (
+        event.get("role") != "user"
+        or not isinstance(msg, dict)
+        or not _content_text(msg.get("content"), ("text",))
+    ):
+        return None
+    turns = _grok_turns(row.get("turns"))
+    return max((e.prompt_ts for e in turns if start <= e.pos <= stop), default=None)
+
+
 GROK = WorkflowCli(
     name="grok",
     home=_grok_home,
@@ -1651,6 +1707,8 @@ GROK = WorkflowCli(
     project_stateful=_grok_project_stateful,
     on_confirmed=_grok_confirm_steps,
     on_ended=_grok_cleanup_results,
+    session_env_vars=("GROK_SESSION_ID",),
+    prompt_time=_grok_prompt_time,
 )
 
 WORKFLOW_CLIS: dict[str, WorkflowCli] = {

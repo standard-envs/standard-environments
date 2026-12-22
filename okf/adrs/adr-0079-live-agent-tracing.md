@@ -162,9 +162,11 @@ and trace-to-skill without slowing the single-process API.
      Antigravity hooks also keep them from their own terminal process and ignore them
      for a shared server, a headless process or an unreadable caller.
    - `se workflow done` ends `SE_WORKFLOW_RUN`, or the calling CLI session's current
-     run (by its row's `session_env_vars`, such as `CLAUDE_CODE_SESSION_ID` or
-     `CODEX_THREAD_ID`), or in a plain terminal the project's sole open run (refusing
-     and listing open runs when more than one is open).
+     run (by its row's `session_env_vars`: `CLAUDE_CODE_SESSION_ID`,
+     `CODEX_THREAD_ID`, `ANTIGRAVITY_ROOT_CONVERSATION_ID`/`ANTIGRAVITY_CONVERSATION_ID`,
+     `PI_SESSION_ID`, or `GROK_SESSION_ID` when present), or when no session variable
+     is set the project's sole open run (refusing and listing open runs when more than
+     one is open).
    - A crashed run stays open showing `last_event_at` and is closed manually via the
      **End run** button (`POST /workflows/{workflow_id}/end`); no timer guesses run end.
    - Resuming after a plain close sends `reopen: true` (clearing `ended_at` and

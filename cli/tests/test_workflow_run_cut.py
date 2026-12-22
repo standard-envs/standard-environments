@@ -257,8 +257,9 @@ def env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, _FakePla
         *PROVIDER_CREDENTIAL_ENV_NAMES,
         "CLAUDE_CONFIG_DIR",
         "CODEX_HOME",
-        "CLAUDE_CODE_SESSION_ID",
-        "CODEX_THREAD_ID",
+        "GROK_HOME",
+        "PI_CODING_AGENT_DIR",
+        "PI_CODING_AGENT_SESSION_DIR",
         "SE_WORKFLOW_RUN",
         "SE_WORKFLOW_LANE",
         "SE_WORKFLOW_SEAT",
@@ -982,12 +983,15 @@ def test_cli_row_without_prompt_event_cuts_on_prompt_record(
 
     row = _workflow_cli.WorkflowCli(
         name="noprompt",
+        home=lambda: log_root,
         accept_hook=accept,
         read_group=read_group,
         project_session=project,
         session_env_vars=("NOPROMPT_CONV_ID",),
         new_work_events=frozenset(),
-        prompt_time=lambda rec: rec.get("ts") if rec.get("role") == "user" else None,
+        prompt_time=lambda rec, *_rest: (
+            rec.get("ts") if rec.get("role") == "user" else None
+        ),
     )
     monkeypatch.setitem(_workflow_cli.WORKFLOW_CLIS, "noprompt", row)
     runner = CliRunner()
@@ -1444,3 +1448,702 @@ def test_undated_trailing_lines_under_off_periods_do_not_block_cut(
         "job two after undated",
         "r2",
     ]
+
+
+def _iso_at(epoch: float) -> str:
+    """Format a UTC epoch float as fractional ISO-8601."""
+    return datetime.fromtimestamp(epoch, UTC).isoformat().replace("+00:00", "Z")
+
+
+def _ag_log(root: Path, conv_id: str) -> Path:
+    """Create a made-up Antigravity transcript path under isolated HOME."""
+    path = (
+        root
+        / ".gemini"
+        / "antigravity-cli"
+        / "brain"
+        / conv_id
+        / ".system_generated"
+        / "logs"
+        / "transcript_full.jsonl"
+    )
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def _ag_rec(kind: str, content: str, ts: float, **extra: Any) -> str:
+    """Encode one made-up Antigravity JSONL record."""
+    return (
+        json.dumps(
+            {
+                "type": kind,
+                "content": content,
+                "created_at": _iso_at(ts),
+                "status": "DONE",
+                "source": "fixture",
+                "step_index": 1,
+                **extra,
+            }
+        )
+        + "\n"
+    )
+
+
+def _ag_event(
+    path: Path, conv_id: str, kind: str, *, root_id: str | None = None, **extra: Any
+) -> dict[str, Any]:
+    """Build a made-up Antigravity hook payload."""
+    return {
+        "hookEventName": kind,
+        "conversationId": conv_id,
+        "rootConversationId": root_id or conv_id,
+        "transcriptPath": str(path),
+        "cwd": str(Path.cwd()),
+        **extra,
+    }
+
+
+def _pi_log(root: Path, session_id: str) -> Path:
+    """Create a made-up Pi session path under isolated HOME."""
+    path = (
+        root
+        / ".pi"
+        / "agent"
+        / "sessions"
+        / "--project--"
+        / f"2026-12-22T10-00-00-000Z_{session_id}.jsonl"
+    )
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def _pi_rec(kind: str, ts: float, **fields: Any) -> str:
+    """Encode one made-up Pi JSONL record."""
+    return json.dumps({"type": kind, "timestamp": _iso_at(ts), **fields}) + "\n"
+
+
+def _pi_msg(role: str, text: str, ts: float, **extra: Any) -> str:
+    """Encode one made-up Pi user or assistant message line."""
+    content: Any = text if role == "user" else [{"type": "text", "text": text}]
+    return _pi_rec("message", ts, message={"role": role, "content": content, **extra})
+
+
+def _pi_event(
+    path: Path, session_id: str, event: str, reason: str | None = None
+) -> dict[str, Any]:
+    """Build a made-up Pi extension payload."""
+    body: dict[str, Any] = {
+        "event": event,
+        "session_id": session_id,
+        "session_file": str(path),
+    }
+    if reason is not None:
+        body["reason"] = reason
+    return body
+
+
+def _grok_log(root: Path, session_id: str) -> Path:
+    """Create a made-up Grok transcript path under isolated HOME."""
+    path = (
+        root
+        / ".grok"
+        / "agent-host"
+        / "projects"
+        / "proj"
+        / "agent-transcripts"
+        / session_id
+        / f"{session_id}.jsonl"
+    )
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def _grok_rec(role: str, blocks: list[dict[str, Any]]) -> str:
+    """Encode one made-up Grok JSONL record (no timestamps)."""
+    return json.dumps({"role": role, "message": {"content": blocks}}) + "\n"
+
+
+def _grok_event(
+    kind: str, sid: str, ts: float, path: Path | None = None, **extra: Any
+) -> dict[str, Any]:
+    """Build a made-up Grok 2.0.25 hook payload."""
+    body: dict[str, Any] = {
+        "hookEventName": kind,
+        "sessionId": sid,
+        "timestamp": _iso_at(ts),
+        "cwd": str(Path.cwd()),
+        **extra,
+    }
+    if path is not None:
+        body["transcriptPath"] = str(path)
+    return body
+
+
+def test_antigravity_done_cuts_run_and_selects_by_env_var(
+    env: tuple[Path, _FakePlatform], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Antigravity picks the calling session, finishes Run 1, and opens <session>-2."""
+    from ge_cli._workflow_cli import ANTIGRAVITY
+    from ge_cli._workflow_upload import upload
+
+    assert ANTIGRAVITY.session_env_vars == (
+        "ANTIGRAVITY_ROOT_CONVERSATION_ID",
+        "ANTIGRAVITY_CONVERSATION_ID",
+    )
+    assert ANTIGRAVITY.new_work_events == frozenset()
+    assert ANTIGRAVITY.prompt_time is not None
+
+    root, platform = env
+    now = [1_766_410_000.0]
+    monkeypatch.setattr(time, "time", lambda: now[0])
+    p1, p2 = _ag_log(root, "ag-1"), _ag_log(root, "ag-2")
+    p1.write_text(
+        _ag_rec("USER_INPUT", "ag job 1", now[0] - 5)
+        + _ag_rec(
+            "PLANNER_RESPONSE", "ag ans 1", now[0] - 4, input_tokens=5, output_tokens=3
+        )
+    )
+    p2.write_text(_ag_rec("USER_INPUT", "other job", now[0] - 3))
+    upload(_ag_event(p1, "ag-1", "Stop", fullyIdle=True), cli="antigravity")
+    upload(_ag_event(p2, "ag-2", "Stop", fullyIdle=True), cli="antigravity")
+
+    runner = CliRunner()
+    monkeypatch.setenv("ANTIGRAVITY_ROOT_CONVERSATION_ID", "ag-1")
+    res = runner.invoke(app, ["workflow", "done"])
+    assert res.exit_code == 0, res.output
+    assert platform.ends == [{"run": "ag-1"}]
+
+    with p1.open("a") as handle:
+        handle.write(
+            _ag_rec("PLANNER_RESPONSE", "ag closing", now[0] - 1)
+            + _ag_rec("USER_INPUT", "ag job 2", now[0] + 2)
+            + _ag_rec(
+                "PLANNER_RESPONSE",
+                "ag ans 2",
+                now[0] + 3,
+                input_tokens=4,
+                output_tokens=2,
+            )
+        )
+    now[0] += 4
+    upload(_ag_event(p1, "ag-1", "Stop", fullyIdle=True), cli="antigravity")
+
+    run1 = [b for b in platform.batches if b["run"] == "ag-1"]
+    run2 = [b for b in platform.batches if b["run"] == "ag-1-2"]
+    assert [s["message"] for b in run1 for s in b["steps"]] == [
+        "ag job 1",
+        "ag ans 1",
+        "ag closing",
+    ]
+    assert run2 and run2[0]["batch"] == 1
+    assert run2[0]["steps"][0]["step_id"] == 1
+    assert run2[0]["total_tokens"] == 6
+    assert [s["message"] for b in run2 for s in b["steps"]] == ["ag job 2", "ag ans 2"]
+
+    monkeypatch.delenv("ANTIGRAVITY_ROOT_CONVERSATION_ID")
+    monkeypatch.setenv("ANTIGRAVITY_CONVERSATION_ID", "ag-2")
+    assert runner.invoke(app, ["workflow", "done"]).exit_code == 0
+    assert platform.ends[-1] == {"run": "ag-2"}
+
+
+def test_antigravity_cut_preserves_privacy_state_across_off_on_switch(
+    env: tuple[Path, _FakePlatform], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Antigravity held, idle boundary, and switches survive a run cut."""
+    from ge_cli._workflow_upload import upload
+
+    root, platform = env
+    now = [1_766_420_000.0]
+    monkeypatch.setattr(time, "time", lambda: now[0])
+    runner = CliRunner()
+
+    # Case A: open turn crosses off/on with no idle Stop -> Run 2 stays held.
+    p_held = _ag_log(root, "ag-held")
+    p_held.write_text(
+        _ag_rec("USER_INPUT", "r1 prompt", now[0])
+        + _ag_rec("PLANNER_RESPONSE", "r1 running", now[0] + 1)
+    )
+    upload(_ag_event(p_held, "ag-held", "PostInvocation"), cli="antigravity")
+
+    now[0] += 5
+    with state.tracing_switch(root, off=True):
+        pass
+    now[0] += 1
+    monkeypatch.setenv("ANTIGRAVITY_ROOT_CONVERSATION_ID", "ag-held")
+    assert runner.invoke(app, ["workflow", "done"]).exit_code == 0
+
+    with p_held.open("a") as handle:
+        handle.write(_ag_rec("USER_INPUT", "secret while off", now[0] + 1))
+    now[0] += 5
+    with state.tracing_switch(root, off=False):
+        pass
+    with p_held.open("a") as handle:
+        handle.write(_ag_rec("USER_INPUT", "still held after on", now[0] + 1))
+    upload(_ag_event(p_held, "ag-held", "PostInvocation"), cli="antigravity")
+    assert not [b for b in platform.batches if b["run"] == "ag-held-2"]
+    assert "secret while off" not in json.dumps(platform.batches)
+    assert "still held after on" not in json.dumps(platform.batches)
+
+    # Idle Stop clears the session-level hold; the next prompt sends into ag-held-2.
+    upload(_ag_event(p_held, "ag-held", "Stop", fullyIdle=True), cli="antigravity")
+    with p_held.open("a") as handle:
+        handle.write(_ag_rec("USER_INPUT", "after idle in run 2", now[0] + 5))
+    upload(_ag_event(p_held, "ag-held", "PostInvocation"), cli="antigravity")
+    r2_held = [b for b in platform.batches if b["run"] == "ag-held-2"]
+    assert [s["message"] for b in r2_held for s in b["steps"]] == [
+        "after idle in run 2"
+    ]
+
+    # Case B: idle Stop while off unholds Run 2, and a second off/on works too.
+    now[0] += 20
+    p_idle = _ag_log(root, "ag-idle")
+    p_idle.write_text(
+        _ag_rec("USER_INPUT", "b r1", now[0])
+        + _ag_rec("PLANNER_RESPONSE", "b a1", now[0] + 1)
+    )
+    upload(_ag_event(p_idle, "ag-idle", "PostInvocation"), cli="antigravity")
+    now[0] += 2
+    monkeypatch.setenv("ANTIGRAVITY_ROOT_CONVERSATION_ID", "ag-idle")
+    assert runner.invoke(app, ["workflow", "done"]).exit_code == 0
+    now[0] += 2
+    with state.tracing_switch(root, off=True):
+        pass
+    with p_idle.open("a") as handle:
+        handle.write(_ag_rec("USER_INPUT", "b private off", now[0] + 1))
+    upload(_ag_event(p_idle, "ag-idle", "Stop", fullyIdle=True), cli="antigravity")
+    now[0] += 5
+    with state.tracing_switch(root, off=False):
+        pass
+    with p_idle.open("a") as handle:
+        handle.write(_ag_rec("USER_INPUT", "b run2 public", now[0] + 1))
+    upload(_ag_event(p_idle, "ag-idle", "PostInvocation"), cli="antigravity")
+    r2_idle = [b for b in platform.batches if b["run"] == "ag-idle-2"]
+    assert [s["message"] for b in r2_idle for s in b["steps"]] == ["b run2 public"]
+    assert "b private off" not in json.dumps(platform.batches)
+
+    # Off + idle Stop during Run 2 uses the shared lead wake folder and unholds Run 2.
+    now[0] += 5
+    with state.tracing_switch(root, off=True):
+        pass
+    with p_idle.open("a") as handle:
+        handle.write(_ag_rec("USER_INPUT", "b run2 private", now[0] + 1))
+    upload(_ag_event(p_idle, "ag-idle", "Stop", fullyIdle=True), cli="antigravity")
+    now[0] += 5
+    with state.tracing_switch(root, off=False):
+        pass
+    with p_idle.open("a") as handle:
+        handle.write(_ag_rec("USER_INPUT", "b run2 public 2", now[0] + 1))
+    upload(_ag_event(p_idle, "ag-idle", "PostInvocation"), cli="antigravity")
+    r2_idle = [b for b in platform.batches if b["run"] == "ag-idle-2"]
+    assert [s["message"] for b in r2_idle for s in b["steps"]] == [
+        "b run2 public",
+        "b run2 public 2",
+    ]
+    assert "b run2 private" not in json.dumps(platform.batches)
+
+
+def test_pi_done_cuts_run_and_selects_by_env_var(
+    env: tuple[Path, _FakePlatform], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Pi picks the calling PI_SESSION_ID, ends Run 1, and starts <session>-2."""
+    from ge_cli._workflow_cli import PI
+    from ge_cli._workflow_upload import upload
+
+    assert PI.session_env_vars == ("PI_SESSION_ID",)
+    assert PI.new_work_events == frozenset()
+    assert PI.prompt_time is not None
+
+    root, platform = env
+    now = [1_766_430_000.0]
+    monkeypatch.setattr(time, "time", lambda: now[0])
+    p1, p2 = _pi_log(root, "pi-1"), _pi_log(root, "pi-2")
+    p1.write_text(
+        _pi_rec("session", now[0] - 10, id="pi-1")
+        + _pi_msg("user", "pi job 1", now[0] - 5)
+        + _pi_msg(
+            "assistant",
+            "pi ans 1",
+            now[0] - 4,
+            usage={"input": 10, "output": 5},
+        )
+    )
+    p2.write_text(
+        _pi_rec("session", now[0] - 9, id="pi-2")
+        + _pi_msg("user", "pi other", now[0] - 3)
+        + _pi_msg("assistant", "pi other ans", now[0] - 2)
+    )
+    upload(_pi_event(p1, "pi-1", "turn_end"), cli="pi")
+    upload(_pi_event(p2, "pi-2", "turn_end"), cli="pi")
+
+    runner = CliRunner()
+    monkeypatch.setenv("PI_SESSION_ID", "pi-1")
+    res = runner.invoke(app, ["workflow", "done"])
+    assert res.exit_code == 0, res.output
+    assert platform.ends == [{"run": "pi-1"}]
+
+    with p1.open("a") as handle:
+        handle.write(
+            _pi_msg("user", "pi job 2", now[0] + 2)
+            + _pi_msg(
+                "assistant",
+                "pi ans 2",
+                now[0] + 3,
+                usage={"input": 4, "output": 2},
+            )
+        )
+    now[0] += 4
+    upload(_pi_event(p1, "pi-1", "turn_end"), cli="pi")
+
+    run1 = [b for b in platform.batches if b["run"] == "pi-1"]
+    run2 = [b for b in platform.batches if b["run"] == "pi-1-2"]
+    assert [s["message"] for b in run1 for s in b["steps"]] == ["pi job 1", "pi ans 1"]
+    assert run2 and run2[0]["batch"] == 1
+    assert run2[0]["steps"][0]["step_id"] == 1
+    assert run2[0]["total_tokens"] == 6
+    assert [s["message"] for b in run2 for s in b["steps"]] == ["pi job 2", "pi ans 2"]
+
+
+def test_pi_resumed_and_forked_sessions_keep_skipped_history_out_of_run_2(
+    env: tuple[Path, _FakePlatform], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Pi forked parent history and resumed Run 1 history never leak into Run 2."""
+    from ge_cli._workflow_upload import upload
+
+    root, platform = env
+    now = [1_766_440_000.0]
+    monkeypatch.setattr(time, "time", lambda: now[0])
+    runner = CliRunner()
+
+    # Forked session with copied parent history before header, cut after Run 1.
+    pf = _pi_log(root, "pi-fork")
+    pf.write_text(
+        _pi_rec(
+            "session", now[0] - 20, id="pi-fork", parentSession="/orig/parent.jsonl"
+        )
+        + _pi_msg("user", "copied parent ask", now[0] - 50)
+        + _pi_msg("assistant", "copied parent ans", now[0] - 49)
+        + _pi_msg("user", "fork job 1", now[0] - 5)
+        + _pi_msg("assistant", "fork ans 1", now[0] - 4)
+    )
+    upload(_pi_event(pf, "pi-fork", "turn_end"), cli="pi")
+    monkeypatch.setenv("PI_SESSION_ID", "pi-fork")
+    assert runner.invoke(app, ["workflow", "done"]).exit_code == 0
+
+    with pf.open("a") as handle:
+        handle.write(
+            _pi_msg("user", "fork job 2", now[0] + 2)
+            + _pi_msg("assistant", "fork ans 2", now[0] + 3)
+        )
+    upload(_pi_event(pf, "pi-fork", "turn_end"), cli="pi")
+    assert [
+        s["message"]
+        for b in platform.batches
+        if b["run"] == "pi-fork"
+        for s in b["steps"]
+    ] == ["fork job 1", "fork ans 1"]
+    assert [
+        s["message"]
+        for b in platform.batches
+        if b["run"] == "pi-fork-2"
+        for s in b["steps"]
+    ] == ["fork job 2", "fork ans 2"]
+    assert "copied parent" not in json.dumps(platform.batches)
+
+    # Forked session cut before first flush (offset 0, done_at before copied record):
+    # copied parent prompt must not trigger the cut or enter Run 2.
+    pf0 = _pi_log(root, "pi-fork0")
+    pf0.write_text(
+        _pi_rec(
+            "session", now[0] + 100, id="pi-fork0", parentSession="/orig/parent.jsonl"
+        )
+        + _pi_msg("user", "copied old prompt", now[0] + 50)
+        + _pi_msg("assistant", "copied old ans", now[0] + 51)
+    )
+    platform.next_batch_status.append(httpx.ConnectError("offline"))
+    upload(_pi_event(pf0, "pi-fork0", "session_start", "fork"), cli="pi")
+    monkeypatch.setenv("PI_SESSION_ID", "pi-fork0")
+    now[0] += 40
+    assert runner.invoke(app, ["workflow", "done"]).exit_code == 0
+    with pf0.open("a") as handle:
+        handle.write(
+            _pi_msg("user", "real fork prompt", now[0] + 70)
+            + _pi_msg("assistant", "real fork ans", now[0] + 71)
+        )
+    upload(_pi_event(pf0, "pi-fork0", "turn_end"), cli="pi")
+    assert [
+        s["message"]
+        for b in platform.batches
+        if b["run"] == "pi-fork0-2"
+        for s in b["steps"]
+    ] == ["real fork prompt", "real fork ans"]
+    assert "copied old" not in json.dumps(platform.batches)
+
+    # Resumed session after done + shutdown stays closed; prompt opens -2.
+    pr = _pi_log(root, "pi-res")
+    now[0] += 200
+    pr.write_text(
+        _pi_rec("session", now[0] - 10, id="pi-res")
+        + _pi_msg("user", "res job 1", now[0] - 5)
+        + _pi_msg("assistant", "res ans 1", now[0] - 4)
+    )
+    upload(_pi_event(pr, "pi-res", "turn_end"), cli="pi")
+    monkeypatch.setenv("PI_SESSION_ID", "pi-res")
+    assert runner.invoke(app, ["workflow", "done"]).exit_code == 0
+    upload(_pi_event(pr, "pi-res", "session_shutdown", "quit"), cli="pi")
+    upload(_pi_event(pr, "pi-res", "session_start", "resume"), cli="pi")
+    assert all(not b.get("reopen") for b in platform.batches if b["run"] == "pi-res")
+    with pr.open("a") as handle:
+        handle.write(
+            _pi_msg("user", "res job 2", now[0] + 2)
+            + _pi_msg("assistant", "res ans 2", now[0] + 3)
+        )
+    upload(_pi_event(pr, "pi-res", "turn_end"), cli="pi")
+    assert [
+        s["message"]
+        for b in platform.batches
+        if b["run"] == "pi-res-2"
+        for s in b["steps"]
+    ] == ["res job 2", "res ans 2"]
+
+
+def test_grok_done_cuts_run_using_hook_prompt_time_and_selects_run(
+    env: tuple[Path, _FakePlatform], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Grok cuts using saved UserPromptSubmit time and supports env or open-run done."""
+    from ge_cli._workflow_cli import GROK
+    from ge_cli._workflow_upload import upload
+
+    assert GROK.session_env_vars == ("GROK_SESSION_ID",)
+    assert GROK.new_work_events == frozenset({"UserPromptSubmit"})
+    assert GROK.prompt_time is not None
+
+    root, platform = env
+    now = [1_766_450_000.0]
+    monkeypatch.setattr(time, "time", lambda: now[0])
+    p1, p2 = _grok_log(root, "grok-1"), _grok_log(root, "grok-2")
+
+    # Turn 1 on grok-1 and grok-2 (grok 2.0.25 shape: prompt hook has no path).
+    upload(_grok_event("user_prompt_submit", "grok-1", now[0] - 10), cli="grok")
+    p1.write_text(
+        _grok_rec("user", [{"type": "text", "text": "grok job 1"}])
+        + _grok_rec("assistant", [{"type": "text", "text": "grok ans 1"}])
+    )
+    upload(_grok_event("stop", "grok-1", now[0] - 8, p1, reason="end_turn"), cli="grok")
+
+    upload(_grok_event("user_prompt_submit", "grok-2", now[0] - 6), cli="grok")
+    p2.write_text(
+        _grok_rec("user", [{"type": "text", "text": "other grok"}])
+        + _grok_rec("assistant", [{"type": "text", "text": "other ans"}])
+    )
+    upload(_grok_event("stop", "grok-2", now[0] - 4, p2, reason="end_turn"), cli="grok")
+
+    runner = CliRunner()
+    # Without GROK_SESSION_ID and 2 open runs, done refuses and lists both.
+    refused = runner.invoke(app, ["workflow", "done"])
+    assert refused.exit_code == 1
+    assert "grok-1" in refused.output and "grok-2" in refused.output
+
+    # With GROK_SESSION_ID set, done ends grok-1 only.
+    monkeypatch.setenv("GROK_SESSION_ID", "grok-1")
+    res = runner.invoke(app, ["workflow", "done"])
+    assert res.exit_code == 0, res.output
+    assert platform.ends == [{"run": "grok-1"}]
+
+    # Prompt 2 arrives with no transcriptPath on user_prompt_submit, plus a tool call.
+    now[0] += 5
+    upload(_grok_event("user_prompt_submit", "grok-1", now[0]), cli="grok")
+    with p1.open("a") as handle:
+        handle.write(
+            _grok_rec("user", [{"type": "text", "text": "grok job 2"}])
+            + _grok_rec(
+                "assistant",
+                [
+                    {"type": "text", "text": "running tool"},
+                    {"type": "tool_use", "id": "gc2", "name": "Shell", "input": {}},
+                ],
+            )
+        )
+    upload(
+        _grok_event(
+            "post_tool_use",
+            "grok-1",
+            now[0] + 1,
+            p1,
+            toolUseId="gc2",
+            toolResult="tool-ok",
+        ),
+        cli="grok",
+    )
+    upload(_grok_event("stop", "grok-1", now[0] + 2, p1, reason="end_turn"), cli="grok")
+
+    run1 = [b for b in platform.batches if b["run"] == "grok-1"]
+    run2 = [b for b in platform.batches if b["run"] == "grok-1-2"]
+    assert [s["message"] for b in run1 for s in b["steps"]] == [
+        "grok job 1",
+        "grok ans 1",
+    ]
+    assert run2 and run2[0]["batch"] == 1
+    assert run2[0]["steps"][0]["step_id"] == 1
+    assert [s["message"] for b in run2 for s in b["steps"]] == [
+        "grok job 2",
+        "running tool",
+    ]
+    assert run2[-1]["steps"][-1]["observation"]["results"][0]["content"] == "tool-ok"
+
+    # End grok-2 via env, then with GROK_SESSION_ID unset done finds sole open grok-1-2.
+    monkeypatch.setenv("GROK_SESSION_ID", "grok-2")
+    assert runner.invoke(app, ["workflow", "done"]).exit_code == 0
+    monkeypatch.delenv("GROK_SESSION_ID")
+    res_sole = runner.invoke(app, ["workflow", "done"])
+    assert res_sole.exit_code == 0, res_sole.output
+    assert platform.ends[-1] == {"run": "grok-1-2"}
+
+
+def test_antigravity_prior_child_receives_idle_stop_after_cut(
+    env: tuple[Path, _FakePlatform], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An earlier Antigravity subagent receives its idle stop after a cut."""
+    from ge_cli._workflow_upload import upload
+
+    root, platform = env
+    now = [1_766_460_000.0]
+    monkeypatch.setattr(time, "time", lambda: now[0])
+    runner = CliRunner()
+
+    lead_path = _ag_log(root, "ag-lead")
+    child_path = _ag_log(root, "ag-child")
+    lead_path.write_text(_ag_rec("USER_INPUT", "lead job 1", now[0]))
+    child_path.write_text(_ag_rec("USER_INPUT", "child step 1", now[0] + 1))
+    upload(_ag_event(lead_path, "ag-lead", "PostInvocation"), cli="antigravity")
+    upload(
+        _ag_event(child_path, "ag-child", "PostInvocation", root_id="ag-lead"),
+        cli="antigravity",
+    )
+
+    now[0] += 5
+    monkeypatch.setenv("ANTIGRAVITY_ROOT_CONVERSATION_ID", "ag-lead")
+    assert runner.invoke(app, ["workflow", "done"]).exit_code == 0
+
+    # Cut to ag-lead-2 while ag-child is still active in ag-lead.
+    with lead_path.open("a") as handle:
+        handle.write(_ag_rec("USER_INPUT", "lead job 2", now[0] + 2))
+    now[0] += 3
+    upload(_ag_event(lead_path, "ag-lead", "Stop", fullyIdle=True), cli="antigravity")
+
+    # Switch off, child writes private work + idle Stop, switch on, child continues.
+    now[0] += 5
+    with state.tracing_switch(root, off=True):
+        pass
+    with child_path.open("a") as handle:
+        handle.write(_ag_rec("PLANNER_RESPONSE", "child private", now[0] + 1))
+    upload(
+        _ag_event(child_path, "ag-child", "Stop", root_id="ag-lead", fullyIdle=True),
+        cli="antigravity",
+    )
+    now[0] += 5
+    with state.tracing_switch(root, off=False):
+        pass
+    with child_path.open("a") as handle:
+        handle.write(_ag_rec("PLANNER_RESPONSE", "child after idle", now[0] + 1))
+    upload(
+        _ag_event(child_path, "ag-child", "PostInvocation", root_id="ag-lead"),
+        cli="antigravity",
+    )
+
+    child_run1 = [
+        s["message"]
+        for b in platform.batches
+        if b["run"] == "ag-lead" and b["session"] == "ag-child"
+        for s in b["steps"]
+    ]
+    child_run2 = [
+        b
+        for b in platform.batches
+        if b["run"] == "ag-lead-2" and b["session"] == "ag-child"
+    ]
+    assert child_run1 == ["child step 1", "child after idle"]
+    assert child_run2 == []
+    assert "child private" not in json.dumps(platform.batches)
+
+
+def test_grok_run2_off_hook_uses_shared_send_lock(
+    env: tuple[Path, _FakePlatform], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """In Run 2, Grok off-period hook locking uses the lead's shared send lock."""
+    from ge_cli._workflow_upload import upload
+
+    root, platform = env
+    now = [1_766_470_000.0]
+    monkeypatch.setattr(time, "time", lambda: now[0])
+    runner = CliRunner()
+    path = _grok_log(root, "grok-lock")
+
+    upload(_grok_event("user_prompt_submit", "grok-lock", now[0]), cli="grok")
+    path.write_text(
+        _grok_rec("user", [{"type": "text", "text": "r1"}])
+        + _grok_rec("assistant", [{"type": "text", "text": "a1"}])
+    )
+    upload(
+        _grok_event("stop", "grok-lock", now[0] + 1, path, reason="end_turn"),
+        cli="grok",
+    )
+    now[0] += 2
+    monkeypatch.setenv("GROK_SESSION_ID", "grok-lock")
+    assert runner.invoke(app, ["workflow", "done"]).exit_code == 0
+
+    now[0] += 2
+    upload(_grok_event("user_prompt_submit", "grok-lock", now[0]), cli="grok")
+    with path.open("a") as handle:
+        handle.write(
+            _grok_rec("user", [{"type": "text", "text": "r2 pub"}])
+            + _grok_rec("assistant", [{"type": "text", "text": "a2 pub"}])
+        )
+    upload(
+        _grok_event("stop", "grok-lock", now[0] + 1, path, reason="end_turn"),
+        cli="grok",
+    )
+
+    # Switch off in Run 2: off hook must use Run 1's shared lead lock folder.
+    now[0] += 2
+    with state.tracing_switch(root, off=True):
+        pass
+    upload(_grok_event("user_prompt_submit", "grok-lock", now[0] + 1), cli="grok")
+    with path.open("a") as handle:
+        handle.write(
+            _grok_rec("user", [{"type": "text", "text": "r2 secret"}])
+            + _grok_rec("assistant", [{"type": "text", "text": "a2 secret"}])
+        )
+    upload(
+        _grok_event("stop", "grok-lock", now[0] + 2, path, reason="end_turn"),
+        cli="grok",
+    )
+
+    [(meta_path, _)] = state.leads(root, WORKFLOW)
+    shared = state.lead_folder(meta_path)
+    run2_dirs = [
+        p for p in (state.home() / "sessions").iterdir() if p.is_dir() and p != shared
+    ]
+    assert run2_dirs == []
+    assert (shared / "send").is_file()
+
+    now[0] += 5
+    with state.tracing_switch(root, off=False):
+        pass
+    upload(_grok_event("user_prompt_submit", "grok-lock", now[0] + 1), cli="grok")
+    with path.open("a") as handle:
+        handle.write(
+            _grok_rec("user", [{"type": "text", "text": "r2 after"}])
+            + _grok_rec("assistant", [{"type": "text", "text": "a2 after"}])
+        )
+    upload(
+        _grok_event("stop", "grok-lock", now[0] + 2, path, reason="end_turn"),
+        cli="grok",
+    )
+    run2_msgs = [
+        s["message"]
+        for b in platform.batches
+        if b["run"] == "grok-lock-2"
+        for s in b["steps"]
+    ]
+    assert run2_msgs == ["r2 pub", "a2 pub", "r2 after", "a2 after"]
+    assert "r2 secret" not in json.dumps(platform.batches)

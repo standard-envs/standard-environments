@@ -102,6 +102,13 @@ class Session:
         "interval": None,
         "carried": None,
     }
+    folder: Path | None = None
+    cutting: bool = False
+
+    @property
+    def state_dir(self) -> Path:
+        """Private per-lead state folder shared across cut runs."""
+        return self.folder or self.path.with_suffix("")
 
     @property
     def started(self) -> bool:

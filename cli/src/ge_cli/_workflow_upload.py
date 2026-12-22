@@ -39,6 +39,7 @@ def _session(
     seat: str | None = None,
     *,
     start_offset: int = 0,
+    folder: Path | None = None,
 ) -> Session:
     """Load the checkpoint for this workflow, lane, run, CLI and session."""
     from ge_cli import _workflow_state as state
@@ -62,7 +63,7 @@ def _session(
             last_step_id=0,
             **Session.INITIAL_CURSOR,
         )
-    return Session(path, file, root, row)
+    return Session(path, file, root, row, folder=folder)
 
 
 def _parents_first(group: list[tuple[Session, bytes]]) -> list[tuple[Session, bytes]]:
@@ -123,9 +124,15 @@ def _send_one(
 ) -> tuple[bool, bool]:
     """Send one session's unread bytes and optionally end it."""
     finished = False
-    with active.record_refusal():
-        active.send(target, data, final_at=boundary, force=force, max_offset=max_offset, batches=batches)
-        finished = boundary is not None and active.row["offset"] >= boundary
+    active.cutting = max_offset is not None
+    try:
+        with active.record_refusal():
+            active.send(
+                target, data, final_at=boundary, force=force, max_offset=max_offset, batches=batches
+            )
+            finished = boundary is not None and active.row["offset"] >= boundary
+    finally:
+        active.cutting = False
     ended = False
     if end_child and active.started and (finished or (force and end_on_force)):
         with active.record_refusal():
@@ -161,7 +168,12 @@ def _flush_end_pending(
 
 
 def _flush_prior_children(
-    meta_path: Path, meta: dict[str, Any], target: Destination, *, force: bool
+    meta_path: Path,
+    meta: dict[str, Any],
+    lead: Session,
+    target: Destination,
+    *,
+    force: bool,
 ) -> None:
     """Flush subagents that started in an earlier cut run into their own run."""
     from ge_cli import _workflow_state as state
@@ -195,6 +207,8 @@ def _flush_prior_children(
             continue
         if name in stopped and stopped[name] is None:
             stopped[name], changed = child.row["offset"] + len(data), True
+        if target.cli.prepare_read is not None:
+            data = target.cli.prepare_read(lead, child, target, data)
         try:
             finished, ended = _send_one(
                 child,
@@ -311,7 +325,9 @@ def _cut_and_flush(
     from ge_cli._workflow_cli import find_next_prompt
     from ge_cli_core.harbor.safe_read import ConfinedReadRefusedError
 
-    _flush_prior_children(meta_path, meta, target, force=bool(lead.row.get("ending")))
+    _flush_prior_children(
+        meta_path, meta, lead, target, force=bool(lead.row.get("ending"))
+    )
     done_at = meta.get("done_at")
     if (
         meta.get("done")
@@ -329,7 +345,7 @@ def _cut_and_flush(
             lead_data = lead.read()
         except (FileNotFoundError, ConfinedReadRefusedError, NotADirectoryError):
             lead_data = b""
-        rel_split = find_next_prompt(target.cli, lead_data, float(done_at))
+        rel_split = find_next_prompt(target.cli, lead, lead_data, float(done_at))
         if rel_split is not None:
             split_at = lead.row["offset"] + rel_split
             group = _flush(meta_path, meta, lead, target, batches=batches, max_offset=split_at)
@@ -370,8 +386,17 @@ def _cut_and_flush(
                 lead_sid,
                 target.seat,
                 start_offset=split_at,
+                folder=lead.folder,
             )
             new_lead.earlier = lead.earlier
+            keys = ("saved", "antigravity_idle", "reset", "interval", "fork_cutoff")
+            carry = {k: lead.row[k] for k in keys if k in lead.row}
+            if isinstance(turns := lead.row.get("turns"), list):
+                carry["turns"] = [
+                    e
+                    for e in turns
+                    if isinstance(e, list) and len(e) == 3 and e[0] >= split_at
+                ]
             new_lead.save(
                 files={lead_sid: list(lead_files[lead_sid])}
                 if lead_sid in lead_files
@@ -381,6 +406,7 @@ def _cut_and_flush(
                 else {},
                 ending=bool(lead.row.get("ending")),
                 exclude_children=sorted(active_children),
+                **carry,
             )
             state.write_state(meta_path, meta)
             lead, target = new_lead, replace(target, run=_run_dict(meta))
@@ -435,7 +461,8 @@ def _take_wakes(
                     lfiles.append(file)
         if kind in adapter.new_work_events:
             meta["last_prompt_at"] = max(
-                float(meta.get("last_prompt_at") or 0.0), float(event.get("at") or 0.0)
+                float(meta.get("last_prompt_at") or 0.0),
+                float(event.get("ts") or event.get("at") or 0.0),
             )
         # Review, shown invalid: "named runs keep sending without reopen after done".
         # Contract §§4, 11.2 and Stop 1 ruling #2 require ended named runs to stay
@@ -533,6 +560,7 @@ def _enqueue(
             run,
             accepted.session_id,
             settings.seat,
+            folder=folder,
         )
         batches = _take_wakes(folder, meta_path, meta, lead, adapter)
         if batches is None:
@@ -656,7 +684,21 @@ def upload(
         _run_dict(meta),
         accepted.session_id,
         settings.seat,
+        folder=state.lead_folder(meta_path),
     )
+    if (
+        kind == "UserPromptSubmit"
+        and "pos" in accepted.wake
+        and accepted.wake["pos"] is None
+        and lead.file != lead.root
+    ):
+        from ge_cli_core.harbor import safe_read
+
+        try:
+            with safe_read.open_confined_bytes(lead.file, root=lead.root) as stream:
+                accepted.wake["pos"] = stream.seek(0, 2)
+        except (OSError, safe_read.ConfinedReadRefusedError):
+            pass
     if off and kind not in ("SessionEnd", "SessionStart"):
         if adapter.record_off_hook is not None:
             adapter.record_off_hook(lead, accepted)

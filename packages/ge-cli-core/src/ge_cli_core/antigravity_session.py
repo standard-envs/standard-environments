@@ -125,6 +125,7 @@ def project_antigravity_session(
     idle_stops: list[dict[str, int]] | None = None,
     idle_history: list[dict[str, Any]] | None = None,
     start_offset: int = 0,
+    tail: bool = True,
 ) -> AntigravityPiece:
     """Replay records, switches and idle stops in order without persisting text."""
     # Privacy and idle wakes live in saved session state, not the carry-forward field.
@@ -327,8 +328,9 @@ def project_antigravity_session(
     ready = consumed == len(data) and (stopped or at_idle)
     if pending is not None and (force or ready):
         emit()
-    stops_to(position, len(periods.boundaries))
-    switches_to(len(periods.boundaries), position)
+    if tail:
+        stops_to(position, len(periods.boundaries))
+        switches_to(len(periods.boundaries), position)
     is_held = state["held"]
     if pending is not None:
         state, stops, history, interval, consumed = held_mark
