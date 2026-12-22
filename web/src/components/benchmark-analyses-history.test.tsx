@@ -2,8 +2,9 @@ import { FIRST, mount, openAnalyze } from "./benchmark-analyze.test-support";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
-import { fetchBenchmarkAnalyses, type Analysis } from "@/data/analyses-client";
-import { emitChange, installFakeEventSource, streamSubjects } from "@/lib/live-events.test-support";
+import { deleteAnalysis, fetchBenchmarkAnalyses, previewAnalysisDeletion, type Analysis } from "@/data/analyses-client";
+import { PRESETS, setIdentity } from "@/lib/identity-store";
+import { emitChange, installFakeEventSource, markReady, streamSubjects } from "@/lib/live-events.test-support";
 
 /** One saved analysis entry as `GET /analyses?custom_benchmark_id=` returns it. */
 function saved(overrides: Partial<Analysis> & { analysisId: string }): Analysis {
@@ -48,7 +49,7 @@ it("lists drifted jobs and pooled run-group analyses on a custom benchmark with 
   expect(summary.className).toContain("border");
   await user.click(summary);
   const section = summary.closest("details")!;
-  expect(within(section).getAllByText("ready")[0].className).toContain("text-ok");
+  expect((await within(section).findAllByText("ready"))[0].className).toContain("text-ok");
   const links = within(section).getAllByRole("link", { name: "Open" });
   expect(links.map((link) => link.getAttribute("href"))).toEqual([
     `/benchmarks/analyses/${drifted}`,
@@ -63,6 +64,7 @@ it("shows an alert when initial load of benchmark analyses fails", async () => {
   vi.mocked(fetchBenchmarkAnalyses).mockRejectedValue(new Error("history unavailable"));
   mount("custom");
   await openAnalyze();
+  await userEvent.setup().click(screen.getByText("All analyses of this benchmark"));
   const initialAlert = await screen.findByRole("alert");
   expect(initialAlert.textContent).toContain("history unavailable");
 });
@@ -84,7 +86,7 @@ it("shows an alert when Load more fails for benchmark analyses", async () => {
   const summary = await screen.findByText("All analyses of this benchmark");
   await user.click(summary);
   const section = summary.closest("details")!;
-  await user.click(within(section).getByRole("button", { name: "Load more" }));
+  await user.click(await within(section).findByRole("button", { name: "Load more" }));
   await waitFor(() =>
     expect(within(section).getByRole("alert").textContent).toContain("page two failed"),
   );
@@ -114,9 +116,9 @@ it("lists dataset jobs and older round analyses and loads more via cursor withou
   const summary = await screen.findByText("All analyses of this benchmark");
   await user.click(summary);
   const section = summary.closest("details")!;
-  expect(within(section).getAllByRole("link", { name: "Open" })).toHaveLength(25);
+  expect(await within(section).findAllByRole("link", { name: "Open" })).toHaveLength(25);
 
-  await user.click(within(section).getByRole("button", { name: "Load more" }));
+  await user.click(await within(section).findByRole("button", { name: "Load more" }));
   await waitFor(() =>
     expect(within(section).getAllByRole("link", { name: "Open" })).toHaveLength(26),
   );
@@ -142,6 +144,8 @@ it("updates the benchmark analysis list via live subjects without a timer", asyn
     await openAnalyze();
     const summary = await screen.findByText("All analyses of this benchmark");
     await userEvent.setup({ advanceTimers: vi.advanceTimersByTime }).click(summary);
+    await act(async () => { markReady(); });
+    await within(summary.closest("details")!).findByText("queued");
     const readsBefore = vi.mocked(fetchBenchmarkAnalyses).mock.calls.length;
 
     await act(async () => { await vi.advanceTimersByTimeAsync(120_000); });
@@ -174,4 +178,82 @@ it("updates the benchmark analysis list via live subjects without a timer", asyn
   } finally {
     vi.useRealTimers();
   }
+});
+
+it.each(["custom", "dataset"] as const)("reads %s benchmark history only while expanded", async kind => {
+  installFakeEventSource();
+  vi.mocked(fetchBenchmarkAnalyses).mockResolvedValue([]);
+  mount(kind, undefined, undefined, true);
+  await openAnalyze();
+  await act(async () => { markReady(); });
+  expect(fetchBenchmarkAnalyses).not.toHaveBeenCalled();
+
+  const user = userEvent.setup();
+  const summary = screen.getByText("All analyses of this benchmark");
+  await user.click(summary);
+  await act(async () => { markReady(); });
+  expect(await screen.findByText("No analyses yet.")).toBeVisible();
+  expect(fetchBenchmarkAnalyses).toHaveBeenCalledTimes(1);
+
+  await user.click(summary);
+  await act(async () => { emitChange([`benchmark_analyses:${FIRST}`]); });
+  expect(fetchBenchmarkAnalyses).toHaveBeenCalledTimes(1);
+  vi.mocked(fetchBenchmarkAnalyses).mockResolvedValue([saved({ analysisId: FIRST })]);
+  await user.click(summary);
+  expect(await within(summary.closest("details")!).findByRole("link", { name: "Open" })).toHaveAttribute("href", `/benchmarks/analyses/${FIRST}`);
+  expect(fetchBenchmarkAnalyses).toHaveBeenCalledTimes(2);
+});
+
+it("hides cached history on refusal and recovers on Refresh", async () => {
+  const entry = saved({ analysisId: FIRST });
+  vi.mocked(fetchBenchmarkAnalyses).mockResolvedValue([entry]);
+  mount("custom");
+  await openAnalyze();
+  const user = userEvent.setup();
+  const summary = screen.getByText("All analyses of this benchmark");
+  await user.click(summary);
+  const history = within(summary.closest("details")!);
+  expect(await history.findByRole("link", { name: "Open" })).toBeVisible();
+  const refresh = screen.getByRole("button", { name: "Refresh" });
+  vi.mocked(fetchBenchmarkAnalyses).mockRejectedValueOnce(Object.assign(new Error("Access denied"), { status: 403 }));
+  await user.click(refresh);
+  expect(await history.findByRole("alert")).toHaveTextContent("Access denied");
+  expect(history.queryByRole("link")).toBeNull();
+  await user.click(refresh);
+  expect(await history.findByRole("link", { name: "Open" })).toHaveAttribute("href", `/benchmarks/analyses/${FIRST}`);
+});
+
+it("closes history when the viewer changes and reads the new viewer's reports on opening", async () => {
+  vi.mocked(fetchBenchmarkAnalyses).mockResolvedValueOnce([saved({ analysisId: FIRST })]).mockResolvedValue([]);
+  mount("dataset");
+  await openAnalyze();
+  const user = userEvent.setup();
+  const label = "All analyses of this benchmark";
+  await user.click(screen.getByText(label));
+  expect(await within(screen.getByText(label).closest("details")!).findByRole("link", { name: "Open" })).toBeVisible();
+  act(() => setIdentity(PRESETS.admin));
+  const summary = screen.getByText(label);
+  expect(summary.closest("details")!.open).toBe(false);
+  expect(fetchBenchmarkAnalyses).toHaveBeenCalledTimes(1);
+  await user.click(summary);
+  expect(await screen.findByText("No analyses yet.")).toBeVisible();
+  expect(fetchBenchmarkAnalyses).toHaveBeenCalledTimes(2);
+});
+
+it("updates an open list after deleting the last saved analysis", async () => {
+  vi.mocked(fetchBenchmarkAnalyses).mockResolvedValueOnce([saved({ analysisId: FIRST })]).mockResolvedValue([]);
+  vi.mocked(previewAnalysisDeletion).mockResolvedValue({ analysisIds: [FIRST], previewToken: "token", comparisons: 0, clearedFollowups: 0 });
+  vi.mocked(deleteAnalysis).mockResolvedValue([FIRST]);
+  mount("custom");
+  await openAnalyze();
+  const user = userEvent.setup();
+  const summary = screen.getByText("All analyses of this benchmark");
+  await user.click(summary);
+  const history = within(summary.closest("details")!);
+  await user.click(await history.findByRole("button", { name: /Actions for analysis/ }));
+  await user.click(screen.getByRole("menuitem", { name: "Delete analysis…" }));
+  await user.click(await history.findByRole("button", { name: "Delete analysis" }));
+  expect(deleteAnalysis).toHaveBeenCalledWith(FIRST, "token");
+  expect(await history.findByText("No analyses yet.")).toBeVisible();
+  expect(history.queryByRole("link")).toBeNull();
 });

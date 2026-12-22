@@ -1,0 +1,30 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-1288-analysis-history-disclosure"
+  at: "2026-12-22T09:30:26.490439Z"
+  kind: reread
+  status: pass
+  method: "Compared the benchmark history paragraphs with BenchmarkAnalysesList, its viewer/source key, live subjects, cold-read wait, refusal mask and Analyze guide. Other sections were not reverified."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/sta-1288-analysis-history-disclosure"
+  at: "2026-12-22T09:30:26.490439Z"
+  kind: reread
+  status: pass
+  method: "Compared the benchmark history paragraphs with BenchmarkAnalysesList, its viewer/source key, live subjects, cold-read wait, refusal mask and Analyze guide. Other sections were not reverified."
+- note: "okf/adrs/adr-0049-leaderboard-first-read.md"
+  by: "codex/sta-1288-analysis-history-disclosure"
+  at: "2026-12-22T09:30:26.490439Z"
+  kind: reread
+  status: pass
+  method: "Compared the benchmark history paragraphs with BenchmarkAnalysesList, its viewer/source key, live subjects, cold-read wait, refusal mask and Analyze guide. Other sections were not reverified."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1288-analysis-history-disclosure"
+  at: "2026-12-22T09:30:26.490439Z"
+  kind: reread
+  status: pass
+  method: "Compared the benchmark history paragraphs with BenchmarkAnalysesList, its viewer/source key, live subjects, cold-read wait, refusal mask and Analyze guide. Other sections were not reverified."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1288-analysis-history-disclosure"
+  at: "2026-12-22T09:33:19.508582Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched analyze-board, All analyses of this benchmark, benchmark history and benchmark_analyses. No campaign read changed. Did not review the remaining campaign flows."

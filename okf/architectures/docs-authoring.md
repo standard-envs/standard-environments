@@ -206,6 +206,7 @@ paging, live updates without timers, the owner-only End run confirmation (closin
 here without stopping the agent; later steps are saved and the run stays ended), and the
 CLI's `SE_WORKFLOW_RUN`, `SE_WORKFLOW_LANE`, and `se workflow done` behavior.
 
+The Analyze guide's `analyze-se-analyze-where` describes opening benchmark history, refreshing after a failure and pausing reads by closing the list (STA-1288).
 The Analyze guide's `analyze-se-analyze-ownership` explains how rows load histories together and match reports by job and trial selection (STA-1242).
 
 Getting started defines Round in its Core concepts table and has a Roles section (contributor, dev, admin and
