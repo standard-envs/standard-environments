@@ -43,7 +43,7 @@ def run_table(monkeypatch: pytest.MonkeyPatch):
     Postgres re-checks a waiting UPDATE's WHERE on the new row under READ COMMITTED."""
     table = DatasetPipelineRun.__table__
     names = ("run_id", "stage", "status", "finished_at", "task_total")
-    names += ("publication_dataset_id", "error_code", "error_detail")
+    names += ("publication_dataset_id", "error_code", "error_detail", "retry_at")
     copy = sa.Table(
         table.name, sa.MetaData(), *(sa.Column(n, table.c[n].type) for n in names)
     )

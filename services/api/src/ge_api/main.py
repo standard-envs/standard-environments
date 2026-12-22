@@ -338,6 +338,14 @@ async def _ports_lifespan(
             ).start_catalog_search_build,
         )
         set_catalog_search(catalog_search)
+
+        def resync_upload_alerts() -> None:
+            """Restore in-flight stalls after a listener outage."""
+            run_beside(
+                lambda: dataset_upload_alerts.resync(app.state.sessionmaker),
+                "dataset upload alerts",
+            )
+
         listener = TaskShareAuthorizationListener(
             api_settings.required_database_url(),
             cloud_sql_instance=api_settings.cloud_sql_instance,
@@ -358,6 +366,7 @@ async def _ports_lifespan(
                 worker_wakes.resync,
                 catalog_search.resync,
                 site_counts.resync,
+                resync_upload_alerts,
             ),
             on_disconnect=(
                 live_wakes.disconnect,
@@ -368,6 +377,7 @@ async def _ports_lifespan(
         app.state.trial_stream_authorization_listener = listener
         await listener.start()
         if listener.connected:
+            resync_upload_alerts()
             live_wakes.resync()
             worker_wakes.resync()
         else:

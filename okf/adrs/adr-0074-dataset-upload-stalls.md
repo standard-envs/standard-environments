@@ -39,7 +39,9 @@ roll back a publication.
 ## Consequences
 
 A file that takes over a minute can trigger a warning during a healthy transfer.
-A lost connection can drop a notice. Consult the worker log to confirm the
+The worker retains the active stall on the run in the notification transaction.
+The API reads active stalls at startup and reconnect. This can repeat a
+warning. A lost connection can still hide a stall that ended while offline. Consult the worker log to confirm the
 outcome. Alert delivery follows the existing five-minute notification rate
 limit for critical lines. The activity heartbeat timeout still covers a dead
 worker. File counts describe the current attempt, including repeated paths.

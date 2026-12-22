@@ -3422,19 +3422,28 @@ async def test_publish_and_replay_pass_predecessor_publisher_to_importer(
     assert requested_settings == [settings]
 
 
+@pytest.mark.parametrize("inventory", [True, False])
 async def test_deferred_upload_retries_when_retained_digests_become_due(
     monkeypatch: pytest.MonkeyPatch,
+    inventory: bool,
 ) -> None:
     """Do not exhaust Temporal's attempts while the failed key is still cooling down."""
     from unittest.mock import AsyncMock
 
     from ge_api.services.dataset_transfers import DeferredUploads
+    from ge_api.services.dataset_upload_inventory import InventoryUnavailable
 
     activities = DatasetActivities(settings=ApiSettings())
     monkeypatch.setattr(activities, "_context", AsyncMock())
     monkeypatch.setattr(activities, "_update", AsyncMock())
     monkeypatch.setattr(
-        activities, "_publish_once", AsyncMock(side_effect=DeferredUploads({"object"}))
+        activities,
+        "_publish_once",
+        AsyncMock(
+            side_effect=InventoryUnavailable("inventory unavailable")
+            if inventory
+            else DeferredUploads({"object"})
+        ),
     )
     request = _workflow_input(run_id=str(uuid4()), definition_id="definition-id")
     with pytest.raises(ApplicationError) as error:

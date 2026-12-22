@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 from datetime import timedelta
@@ -14,6 +15,7 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert
 
+from ge_api.db.tables.dataset_pipelines import DatasetPipelineRun
 from ge_api.db.tables.dataset_pipelines import DatasetUploadObject as Object
 from ge_api.db.tables.dataset_pipelines import DatasetUploadRun as Binding
 from ge_api.services.dataset_cas_generation_proofs import verify_carried_generations
@@ -21,12 +23,18 @@ from ge_core.ports.storage import InventoryStorage
 from ge_core.storage_stream import CorruptObject
 
 if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
     from ge_api.services.harbor_dataset_import import HarborDatasetManifestV1
     from ge_api.services.harbor_dataset_publish import SessionScope
 
 INVENTORY_BATCH = 500
 RETRY_DELAY = timedelta(minutes=2)
 logger = logging.getLogger(__name__)
+
+
+class InventoryUnavailable(OSError):
+    """Storage could not confirm the generations yet."""
 
 
 class InventoryConflict(CorruptObject):
@@ -37,9 +45,16 @@ class UploadInventory:
     """Track sources by envelope digest. Only proven live generations skip staging."""
 
     def __init__(
-        self, storage: InventoryStorage, sessions: SessionScope, manifest_digest: str
+        self,
+        storage: InventoryStorage,
+        sessions: SessionScope,
+        manifest_digest: str,
+        *,
+        run_id: UUID | None = None,
     ) -> None:
         """Share the object inventory across runs of the same immutable input."""
+        self.run_id = run_id
+        self._next_summary = 0.0
         self.storage = storage
         self.sessions = sessions
         self.manifest_digest = manifest_digest
@@ -119,6 +134,7 @@ class UploadInventory:
                     )
                 )
             pending.clear()
+            await self._refresh()
 
         async def record(digest: str, size: int) -> None:
             """Buffer only declared objects of the expected size."""
@@ -225,6 +241,79 @@ class UploadInventory:
                     )
                 )
 
+        await self._refresh(force=bool(deferred))
+
+    async def _refresh(self, *, force: bool = False) -> None:
+        """Commit receipts first and limit aggregate reads during a busy pass."""
+        now = time.monotonic()
+        if self.run_id is None or (not force and now < self._next_summary):
+            return
+        self._next_summary = now + 5
+        try:
+            async with asyncio.timeout(5), self.sessions() as session:
+                await self._project(session)
+        except Exception:
+            logger.exception("Upload summary unavailable for run=%s", self.run_id)
+
+    async def _project(self, session: AsyncSession) -> None:
+        """Refresh the active run from durable rows, including prior attempts."""
+        if self.run_id is None:
+            return
+        run = DatasetPipelineRun
+        live = sa.and_(
+            run.run_id == self.run_id,
+            run.finished_at.is_(None),
+            run.manifest_digest == self.manifest_digest,
+        )
+        # Serialize summaries before taking a fresh READ COMMITTED aggregate.
+        await session.execute(sa.select(run.run_id).where(live).with_for_update())
+        present = Object.confirmed_at.is_not(None)
+        failed = Object.error_class.is_not(None) & ~present
+        progress = (
+            sa.select(
+                sa.func.json_build_object(
+                    "declared",
+                    sa.func.count(),
+                    "confirmed",
+                    sa.func.count().filter(present),
+                    "pending",
+                    sa.func.count().filter(~present),
+                    "retrying",
+                    sa.func.count().filter(failed & Object.retry_at.is_not(None)),
+                    "failed",
+                    sa.func.count().filter(failed & Object.retry_at.is_(None)),
+                    "verified_bytes",
+                    sa.func.coalesce(
+                        sa.func.sum(Object.size_bytes).filter(
+                            present & Object.generation.is_not(None)
+                        ),
+                        0,
+                    ),
+                    "last_progress",
+                    sa.func.max(Object.confirmed_at),
+                    "next_retry",
+                    sa.func.min(Object.retry_at).filter(failed),
+                    "error_class",
+                    sa.select(Object.error_class)
+                    .where(self.scope, failed)
+                    .order_by(Object.digest)
+                    .limit(1)
+                    .correlate(None)
+                    .scalar_subquery(),
+                    "failed_digest",
+                    sa.func.min(Object.digest).filter(failed),
+                )
+            )
+            .select_from(Object)
+            .where(self.scope)
+        )
+        await session.execute(
+            sa.update(run)
+            .where(live)
+            .values(upload_progress=progress.scalar_subquery())
+            .execution_options(synchronize_session=False)
+        )
+
     async def recover(self, manifest: HarborDatasetManifestV1) -> frozenset[str] | None:
         """Reconcile even unacknowledged creates; never trust a timestamp as proof."""
         async with self.sessions() as session:
@@ -258,6 +347,19 @@ class UploadInventory:
     async def _reconcile(
         self, sizes: dict[str, int], *, header_size: int | None = None
     ) -> frozenset[str]:
+        """Defer transport failures without hiding corrupt input or database errors."""
+        try:
+            return await self._verify_live(sizes, header_size=header_size)
+        except CorruptObject:
+            raise
+        except Exception as exc:
+            if self.storage.is_transient(exc) is True:
+                raise InventoryUnavailable("inventory unavailable") from exc
+            raise
+
+    async def _verify_live(
+        self, sizes: dict[str, int], *, header_size: int | None
+    ) -> frozenset[str]:
         """Trust only live content. The header has no inventory row to checkpoint."""
         requested = (
             sizes
@@ -282,13 +384,20 @@ class UploadInventory:
             except CorruptObject as resized:
                 # Size matched on the first read. A persistent mismatch will
                 # still fail the initial metadata check on the next attempt.
-                raise OSError("CAS size changed during verification") from resized
+                raise InventoryUnavailable(
+                    "CAS size changed during verification"
+                ) from resized
             if current == live:
                 raise
-            raise OSError("CAS generation changed during verification") from exc
+            raise InventoryUnavailable(
+                "CAS generation changed during verification"
+            ) from exc
         if not verified:
-            raise OSError("CAS generation changed while recovering uploads")
+            raise InventoryUnavailable(
+                "CAS generation changed while recovering uploads"
+            )
         await self._checkpoint(sizes, live)
+        await self._refresh(force=True)
         return available
 
     async def _checkpoint(

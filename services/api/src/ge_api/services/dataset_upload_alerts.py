@@ -14,6 +14,7 @@ from uuid import UUID
 import sqlalchemy as sa
 from pydantic import BaseModel, Field, ValidationError
 
+from ge_api.db.tables.dataset_pipelines import DatasetPipelineRun
 from ge_core.process_logging import info_line
 
 if TYPE_CHECKING:
@@ -56,13 +57,39 @@ def receive(connection: Any, pid: int, channel: str, payload: str) -> None:
     )
 
 
+async def resync(sessions: Any) -> None:
+    """Recover active stall notices missed while the API listener was offline."""
+    run = DatasetPipelineRun
+    async with sessions() as session:
+        notices = await session.scalars(
+            sa.select(run.upload_stall).where(
+                run.upload_stall.is_not(None),
+                run.finished_at.is_(None),
+                run.stage == "publish",
+                run.status == "running",
+            )
+        )
+        for notice in notices:
+            receive(None, 0, CHANNEL, notice)
+
+
 async def _send(scope: SessionScope, notice: UploadNotice) -> None:
     """Keep a failed notification independent of the publication transaction."""
     try:
         async with asyncio.timeout(5), scope() as session:
+            run = DatasetPipelineRun
+            payload = notice.model_dump_json()
             await session.execute(
-                sa.select(sa.func.pg_notify(CHANNEL, notice.model_dump_json()))
+                sa.update(run)
+                .where(
+                    run.run_id == notice.run,
+                    run.manifest_digest == notice.manifest,
+                    run.finished_at.is_(None),
+                    run.status == "running",
+                )
+                .values(upload_stall=payload if notice.state == "stalled" else None)
             )
+            await session.execute(sa.select(sa.func.pg_notify(CHANNEL, payload)))
     except Exception:
         logger.exception("Dataset upload notice failed for run=%s", notice.run)
 

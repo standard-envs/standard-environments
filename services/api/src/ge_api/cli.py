@@ -181,10 +181,12 @@ from ge_api.services.dataset_pipelines import (
     PipelineBlocked,
     PipelineNotFound,
     PipelineRunActive,
+    PipelineRunNotFound,
     PipelineWorkflowDispatchFailed,
     list_cli_run_followup_candidates,
     list_definitions,
     replace_catalog_snapshot,
+    resume_run,
     start_run,
 )
 from ge_api.services.docker_output_backfill import (
@@ -1101,6 +1103,18 @@ def build_parser() -> argparse.ArgumentParser:
     )
     pipeline_start.add_argument("definition_id", type=UUID)
     pipeline_start.add_argument("--as-user", default=DEFAULT_OWNER)
+
+    pipeline_status = sub.add_parser(
+        "dataset-pipeline-status", help="Show durable upload progress and retry time."
+    )
+    pipeline_status.add_argument("run_id", type=UUID)
+    pipeline_status.add_argument("--as-user", default=DEFAULT_OWNER)
+    pipeline_resume = sub.add_parser(
+        "dataset-pipeline-resume",
+        help="Resume a deferred upload or join its successor.",
+    )
+    pipeline_resume.add_argument("run_id", type=UUID)
+    pipeline_resume.add_argument("--as-user", default=DEFAULT_OWNER)
 
     license_refresh = sub.add_parser(
         "dataset-license-refresh",
@@ -2156,6 +2170,28 @@ async def _run_dataset_pipeline_list(args: argparse.Namespace) -> int:
     return 0
 
 
+async def _run_dataset_pipeline_status(args: argparse.Namespace) -> int:
+    """Read a single run without loading its admission report."""
+    from sqlalchemy.orm import defer
+
+    from ge_api.db.tables import DatasetPipelineRun
+    from ge_api.schemas import DatasetPipelineRunRead
+
+    if await _pipeline_operator(args.as_user) is None:
+        return 2
+    async with session_scope() as session:
+        run = await session.get(
+            DatasetPipelineRun,
+            args.run_id,
+            options=[defer(DatasetPipelineRun.admission_report)],
+        )
+        if run is None:
+            print("dataset pipeline not found", file=sys.stderr)
+            return 3
+        print(DatasetPipelineRunRead.model_validate(run).model_dump_json())
+    return 0
+
+
 async def _run_dataset_pipeline_start(args: argparse.Namespace) -> int:
     """Start a dataset pipeline run and print its ids; exit codes below. 0 started,
     2 refused, 3 not found, 4 blocked, 5 dispatch failed, 6 another run unfinished."""
@@ -2169,13 +2205,23 @@ async def _run_dataset_pipeline_start(args: argparse.Namespace) -> int:
             print("dataset pipeline operation requires an admin row", file=sys.stderr)
             return 2
         try:
-            run = await start_run(
-                session,
-                workflow,
-                definition_id=args.definition_id,
-                requested_by=stored.user_id,
-            )
-        except PipelineNotFound:
+            if args.command == "dataset-pipeline-resume":
+                from ge_api.services.owner_key_spend import may_spend_owner_keys
+
+                if not may_spend_owner_keys(principal, get_settings()):
+                    print("dataset resume requires owner access", file=sys.stderr)
+                    return 2
+                run = await resume_run(
+                    session, workflow, run_id=args.run_id, requested_by=stored.user_id
+                )
+            else:
+                run = await start_run(
+                    session,
+                    workflow,
+                    definition_id=args.definition_id,
+                    requested_by=stored.user_id,
+                )
+        except (PipelineNotFound, PipelineRunNotFound):
             print("dataset pipeline not found", file=sys.stderr)
             return 3
         except PipelineBlocked as exc:
@@ -5921,7 +5967,9 @@ async def _main(argv: list[str] | None = None) -> int:
             return await _run_dataset_pipeline_sync(args)
         if args.command == "dataset-pipeline-list":
             return await _run_dataset_pipeline_list(args)
-        if args.command == "dataset-pipeline-start":
+        if args.command == "dataset-pipeline-status":
+            return await _run_dataset_pipeline_status(args)
+        if args.command in ("dataset-pipeline-start", "dataset-pipeline-resume"):
             return await _run_dataset_pipeline_start(args)
         if args.command == "dataset-license-refresh":
             return await _run_dataset_license_refresh(args)

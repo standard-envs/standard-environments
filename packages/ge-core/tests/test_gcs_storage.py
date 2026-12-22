@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import datetime as dt
+import errno
 import hashlib
 import io
 import json
@@ -2770,3 +2771,109 @@ async def test_same_key_writers_keep_distinct_retry_budgets(
     registered, ordinary = (one, two) if registered_first else (two, one)
     assert isinstance(registered, requests.exceptions.ReadTimeout)
     assert ordinary.digest == digest_of(b"shared")
+
+
+@pytest.mark.parametrize("code", [errno.ENETUNREACH, errno.EHOSTUNREACH])
+def test_route_errors_and_wrappers_are_transient(code: int) -> None:
+    """Replay the two route failures observed on the publishing worker."""
+    from google.api_core.exceptions import RetryError
+
+    storage = gcs_storage(FakeStorageClient())
+    unreachable = OSError(code, "no route")
+    assert storage.is_transient(unreachable)
+    assert storage.is_transient(RetryError("SDK", unreachable))
+    refresh = RefreshError("transport")
+    refresh.__cause__ = unreachable
+    assert storage.is_transient(refresh)
+    assert not storage.is_transient(RetryError("SDK", Forbidden("denied")))
+    assert not storage.is_transient(CorruptObject("wrong size"))
+    assert not storage.is_transient(PermissionError("denied"))
+    assert not storage.is_transient(requests.exceptions.SSLError("invalid certificate"))
+    assert storage.is_transient(
+        requests.exceptions.SSLError("EOF occurred in violation of protocol")
+    )
+
+
+@pytest.mark.parametrize("limit", [1, 4])
+async def test_adapter_shrinks_on_retry_and_recovers_gradually(
+    monkeypatch: pytest.MonkeyPatch, limit: int, tmp_path: Path
+) -> None:
+    """Layered and ordinary writes share one adaptive budget and error history."""
+    module = native_gcs_module()
+    client = FakeStorageClient()
+    bucket = client.bucket(BUCKET)
+    storage = module.GcsStorage(
+        BUCKET, project=PROJECT, client=client, upload_concurrency=limit
+    )
+    now = 0.0
+    monkeypatch.setattr(storage._object_uploads, "_clock", lambda: now)
+    bucket.failures["upload"] = [
+        OSError(errno.ENETUNREACH, "route"),
+        OSError(errno.EHOSTUNREACH, "host"),
+    ]
+    await storage.put_bytes(b"first")
+    assert storage.upload_stats.limit == max(1, limit // 2)
+    assert storage.upload_stats.retries == 2
+    assert storage.upload_stats.transient_errors == 2
+    assert storage.upload_stats.last_error == "OSError"
+    assert storage.upload_concurrency == limit
+    bucket.failures["upload"] = [
+        google_exception("TooManyRequests", "slow down"),
+        ServiceUnavailable("retry"),
+    ]
+    (tmp_path / "file").write_bytes(b"second")
+    await storage.put_dir_layered(tmp_path)
+    assert storage.upload_stats.limit == 1
+    now += 1.0
+    for _ in range(10):
+        await storage.put_bytes(b"first")
+    assert storage.upload_stats.limit == 1
+    for index in range(1, 6):
+        for item in range(8):
+            await storage.put_bytes(f"{index}-{item}".encode())
+        assert storage.upload_stats.limit == min(limit, index + 1)
+        now += 1.0
+    assert storage.upload_stats.bytes_per_second > 0
+    assert storage.upload_stats.in_flight == 0
+
+
+async def test_shrink_drains_outstanding_and_cancellation_releases_slots() -> None:
+    """Hold existing writers through a cut and cancel a queued and active writer."""
+    from ge_core.adapters.gcs_upload_window import UploadWindow
+
+    window = UploadWindow(4)
+    entered = []
+    release = [asyncio.Event() for _ in range(6)]
+
+    async def hold(index: int) -> None:
+        """Keep a slot until the test releases its owner."""
+        async with window.slot():
+            entered.append(index)
+            await release[index].wait()
+
+    async with asyncio.timeout(2):
+        owners = [asyncio.create_task(hold(i)) for i in range(4)]
+        await asyncio.sleep(0)
+        assert len(entered) == 4
+        window.failure(ConnectionError(), retrying=False)
+        window.failure(ConnectionError(), retrying=False)
+        assert window.stats.limit == 2 and window.stats.in_flight == 4
+        queued = [asyncio.create_task(hold(i)) for i in (4, 5)]
+        await asyncio.sleep(0)
+        queued[0].cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await queued[0]
+        for i in (0, 1):
+            release[i].set()
+            await owners[i]
+        await asyncio.sleep(0)
+        assert len(entered) == 4
+        owners[2].cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await owners[2]
+        await asyncio.sleep(0)
+        assert entered[-1] == 5 and window.stats.in_flight == 2
+        release[3].set()
+        release[5].set()
+        await asyncio.gather(owners[3], queued[1])
+        assert window.stats.in_flight == 0

@@ -285,8 +285,10 @@ A registered GCS publisher checks live generations for the same manifest
 independently of predecessor selection. App-bearing manifests repeat full
 tree validation and can skip verified transfers. After exhausting local
 transport retries or encountering a busy lease, the activity raises
-`dataset_upload_deferred` with a two-minute retry delay. The workflow's
-attempt limit stays in force. Missing objects at final verification use the
+`dataset_upload_deferred`. Patched workflows end this attempt and start
+`DatasetRetryWorkflow` with parent close policy ABANDON. Its timer calls
+`dataset_resume_upload` under [ADR-0078](../adrs/adr-0078-dataset-recovery.md).
+Older histories retain the original activity retry policy. Missing objects at final verification use the
 same deferral. After a lost acknowledgement, a publish retry checks admission,
 taxonomy and administrator access and returns the committed run link with
 a matching receipt. Mandatory replay still runs independently.

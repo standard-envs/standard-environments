@@ -278,3 +278,59 @@ async def test_generation_changed_during_cold_read_vs_corrupt_bytes(
     session.execute.return_value = []
     with pytest.raises(CorruptObject if change == "unchanged" else OSError):
         await _inventory(storage, session).recover(manifest)
+
+
+async def test_upload_projection_uses_rows_and_verified_generations() -> None:
+    """Retries recompute unique receipts from storage facts for only this run."""
+    run_id = uuid4()
+    session = AsyncMock()
+    inv = _inventory(Mock(generation_namespace="bucket"), session)
+    inv.run_id = run_id
+    await inv._project(session)
+    lock, write = session.execute.await_args_list
+    assert "FOR UPDATE" in str(lock.args[0])
+    query = _compiled(write.args[0])
+    assert "generation IS NOT NULL" in str(query)
+    assert "upload_progress" in str(query)
+    assert "ORDER BY" in str(query)
+    assert {
+        run_id,
+        HEADER,
+        "bucket",
+        "verified_bytes",
+        "pending",
+        "failed_digest",
+    } <= set(query.params.values())
+
+
+async def test_a_failed_progress_summary_leaves_receipts_committed() -> None:
+    """Presentation failures cannot invalidate a batch of uploads."""
+    session = AsyncMock()
+    inv = _inventory(Mock(generation_namespace="bucket"), session)
+    inv.run_id = uuid4()
+    inv._project = AsyncMock(side_effect=TimeoutError)
+    await inv.settle(uuid4(), {HEADER}, {}, keys={HEADER}, deferred=set())
+    session.execute.assert_awaited_once()
+    inv._project.assert_awaited_once()
+
+
+@pytest.mark.parametrize("recover", [True, False])
+async def test_storage_timeout_is_deferred_during_inventory_reads(recover) -> None:
+    """A temporary listing failure can outlast the first delayed resume."""
+    manifest = _manifest(1)
+    storage = Mock(
+        generation_namespace="bucket",
+        available_generations=AsyncMock(side_effect=TimeoutError()),
+    )
+    storage.is_transient.side_effect = lambda exc: isinstance(exc, TimeoutError)
+    session = AsyncMock()
+    session.scalar.return_value = 1
+    session.execute.return_value = [
+        (r.digest, r.size_bytes, r.kind) for r in manifest.objects
+    ]
+    inv = _inventory(storage, session)
+    with pytest.raises(OSError, match="inventory unavailable"):
+        if recover:
+            await inv.recover(manifest)
+        else:
+            await inv.outstanding(manifest, header_size=1)

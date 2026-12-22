@@ -134,6 +134,7 @@
     {"method":"GET","path":"/dataset-pipelines","tag":"dataset-pipelines","summary":"Get Dataset Pipelines","kind":"page-read","files":["src/data/dataset-pipeline-client.ts"]},
     {"method":"GET","path":"/dataset-pipelines/runs","tag":"dataset-pipelines","summary":"Get Dataset Pipeline Runs","kind":"page-read","files":["src/data/dataset-pipeline-client.ts"]},
     {"method":"POST","path":"/dataset-pipelines/runs/{run_id}/cancel","tag":"dataset-pipelines","summary":"Cancel Dataset Pipeline Run","kind":"write","files":["src/data/dataset-pipeline-client.ts"]},
+    {"method":"POST","path":"/dataset-pipelines/runs/{run_id}/resume","tag":"dataset-pipelines","summary":"Resume Dataset Pipeline Run","kind":"write","files":[]},
     {"method":"POST","path":"/dataset-pipelines/sync","tag":"dataset-pipelines","summary":"Sync Dataset Pipeline Catalog","kind":"write","files":["src/data/dataset-pipeline-client.ts"]},
     {"method":"POST","path":"/dataset-pipelines/{definition_id}/runs","tag":"dataset-pipelines","summary":"Create Dataset Pipeline Run","kind":"write","files":["src/data/dataset-pipeline-client.ts"]},
     {"method":"GET","path":"/datasets","tag":"datasets","summary":"List canonical dataset publications","kind":"page-read","files":["src/data/dataset-client.ts"]},

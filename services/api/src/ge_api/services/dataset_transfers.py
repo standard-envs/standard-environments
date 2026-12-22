@@ -47,6 +47,9 @@ async def transfer_objects(
     receipts: dict[str, StoredObject] = {}
     for attempt in range(storage.upload_attempts):
         if attempt:
+            logger.info(
+                "Retrying dataset objects pass=%d count=%d", attempt + 1, len(remaining)
+            )
             await sleep(random.uniform(0, 0.05 * (2 ** (attempt - 1))))
         remaining = await _pass(
             inventory,

@@ -9983,6 +9983,35 @@
             "title": "Requested By",
             "type": "string"
           },
+          "resume_of": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resume Of"
+          },
+          "retry_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retry At"
+          },
+          "retry_attempt": {
+            "default": 0,
+            "title": "Retry Attempt",
+            "type": "integer"
+          },
           "run_id": {
             "format": "uuid",
             "title": "Run Id",
@@ -10040,6 +10069,16 @@
               }
             ],
             "title": "Unique Bytes"
+          },
+          "upload_progress": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UploadProgressRead"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "upload_seconds": {
             "anyOf": [
@@ -35975,6 +36014,95 @@
         "title": "UploadFileRef",
         "type": "object"
       },
+      "UploadProgressRead": {
+        "description": "Durable counters and one matching failure from the object inventory.",
+        "properties": {
+          "confirmed": {
+            "title": "Confirmed",
+            "type": "integer"
+          },
+          "declared": {
+            "title": "Declared",
+            "type": "integer"
+          },
+          "error_class": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Class"
+          },
+          "failed": {
+            "title": "Failed",
+            "type": "integer"
+          },
+          "failed_digest": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Failed Digest"
+          },
+          "last_progress": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Progress"
+          },
+          "next_retry": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Retry"
+          },
+          "pending": {
+            "title": "Pending",
+            "type": "integer"
+          },
+          "retrying": {
+            "title": "Retrying",
+            "type": "integer"
+          },
+          "verified_bytes": {
+            "title": "Verified Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "declared",
+          "confirmed",
+          "pending",
+          "retrying",
+          "failed",
+          "verified_bytes",
+          "last_progress",
+          "next_retry",
+          "error_class",
+          "failed_digest"
+        ],
+        "title": "UploadProgressRead",
+        "type": "object"
+      },
       "UploadSessionCreate": {
         "additionalProperties": false,
         "description": "Task or trace-group file list sent ahead of bytes; omit `kind` for tasks.\nFor `kind='trace_group'`, pass exactly one of `folder` or `folder_id`.",
@@ -44987,6 +45115,50 @@
           }
         },
         "summary": "Cancel Dataset Pipeline Run",
+        "tags": [
+          "dataset-pipelines"
+        ]
+      }
+    },
+    "/dataset-pipelines/runs/{run_id}/resume": {
+      "post": {
+        "description": "Join a retained publication after an interrupted upload.",
+        "operationId": "resumeDatasetPipelineRun",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatasetPipelineRunRead"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Resume Dataset Pipeline Run",
         "tags": [
           "dataset-pipelines"
         ]

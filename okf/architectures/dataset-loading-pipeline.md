@@ -385,8 +385,13 @@ verified transfers on recovery and still validates app-bearing trees in full.
 Claims expire after ten minutes. Contested keys defer independently. On
 a transient failure, workers finish the pass before retrying affected keys
 with jitter. After four passes, look for `dataset_upload_deferred` and the
-per-object `error_class` and `retry_at`. The activity requests another
-attempt after two minutes. A bad receipt refuses publication. Standalone
+per-object `error_class` and `retry_at`. [ADR-0078](../adrs/adr-0078-dataset-recovery.md)
+describes the separate retry timer. Inspect counts and due time with
+`ge-ingest dataset-pipeline-status RUN_ID`. Use
+`ge-ingest dataset-pipeline-resume RUN_ID` or POST
+`/dataset-pipelines/runs/{run_id}/resume` as the original operator to
+resume early. Cancel the scheduled retry from Dataset imports. A new
+attempt retains the first envelope and skips completed preparation. A bad receipt refuses publication. Standalone
 imports and replay keep the existing tree upload and cancellation behavior.
 
 **Publication commit fence ([ADR-0077](../adrs/adr-0077-dataset-publication-commit.md)).**

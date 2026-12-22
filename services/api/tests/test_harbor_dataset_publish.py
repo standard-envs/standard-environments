@@ -981,7 +981,7 @@ async def test_pipeline_upload_alerts_once_per_stall_and_rearms_after_progress(
         deadlines[0][0]()
         deadlines[0][0]()
         await asyncio.sleep(0)
-        assert session.execute.await_count == 1
+        assert session.execute.await_count == 2
         file_done()
         await asyncio.sleep(0)
         assert len(deadlines) == 2
@@ -999,7 +999,9 @@ async def test_pipeline_upload_alerts_once_per_stall_and_rearms_after_progress(
     from ge_api.services import dataset_upload_alerts as alerts
 
     caplog.set_level("INFO", logger=alerts.__name__)
-    for call in session.execute.await_args_list:
+    calls = session.execute.await_args_list
+    assert all("upload_stall" in str(call.args[0]) for call in calls[::2])
+    for call in calls[1::2]:
         params = list(call.args[0].compile().params.values())
         channel, payload = params
         assert channel == alerts.CHANNEL
@@ -1008,7 +1010,7 @@ async def test_pipeline_upload_alerts_once_per_stall_and_rearms_after_progress(
         alerts.UploadNotice.model_validate_json(
             list(call.args[0].compile().params.values())[1]
         ).state
-        for call in session.execute.await_args_list
+        for call in calls[1::2]
     ]
     assert delivered == ["stalled", "recovered", "stalled", "stopped"]
     lines = [
@@ -1120,8 +1122,9 @@ async def test_registered_publisher_declares_before_transfer_and_keeps_partial_r
     monkeypatch.setattr(publisher, "upload", transfer)
     with pytest.raises(TimeoutError):
         await publisher.publish(validated)
-    assert session.execute.await_count == 3
-    assert "UPDATE dataset_upload_objects" in str(session.execute.await_args.args[0])
+    calls = [str(c.args[0]) for c in session.execute.await_args_list]
+    assert "UPDATE dataset_upload_objects" in calls[2]
+    assert "UPDATE dataset_pipeline_runs" in calls[4]
 
 
 async def test_non_inventory_upload_error_does_not_write_a_terminal_refusal(
@@ -1441,3 +1444,20 @@ async def test_registered_shortcut_checks_live_dependencies(
     else:
         send.assert_not_awaited()
     assert check.await_count == len(outcomes[case])
+
+
+async def test_reconnect_recovers_active_stall(monkeypatch) -> None:
+    """Replay only the notices that still describe a running upload."""
+    from ge_api.services import dataset_upload_alerts as alerts
+
+    scope = Mock(return_value=AsyncMock())
+    session = scope.return_value.__aenter__.return_value
+    session.scalars.return_value = ["active"]
+    receive = Mock()
+    monkeypatch.setattr(alerts, "receive", receive)
+    await alerts.resync(scope)
+    receive.assert_called_once_with(None, 0, alerts.CHANNEL, "active")
+    query = session.scalars.await_args.args[0]
+    assert {"running", "publish"} <= set(query.compile().params.values())
+    assert "finished_at IS NULL" in str(query)
+    assert "upload_stall IS NOT NULL" in str(query)
