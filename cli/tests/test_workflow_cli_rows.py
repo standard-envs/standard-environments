@@ -154,6 +154,7 @@ def _synthetic_row(root: Path) -> Any:
 
     return WorkflowCli(
         name="synthetic",
+        home=lambda: root,
         accept_hook=accept_hook,
         read_group=read_group,
         project_session=project_session,

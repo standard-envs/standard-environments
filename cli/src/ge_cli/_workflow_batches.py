@@ -43,14 +43,15 @@ class Destination:
     run: dict[str, str]
     periods: TracingPeriods
     cli: WorkflowCli
+    seat: str | None = None
 
     def check_periods(self) -> None:
         """Discard stale reads even when the project was reconnected during a send."""
-        if state.off_periods(self.project) != self.periods:
+        if state.Settings.read(self.cli).periods(self.project) != self.periods:
             raise UploadFailed("workflow tracing settings changed")
 
     def post(self, route: str, body: dict[str, Any]) -> httpx.Response:
-        """Send to the login URL while this project is enabled."""
+        """Send while the project and CLI are enabled."""
         # Review #4333: turning tracing off can overtake a request past this check;
         # any steps in its body were written while tracing was on, and holding the
         # switch lock across the request would make `off` wait for the network.

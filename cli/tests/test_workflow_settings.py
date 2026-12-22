@@ -1,0 +1,485 @@
+"""One private workflow configuration per CLI, shared by its projects."""
+
+import json
+import time
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+from typer.testing import CliRunner
+
+from ge_cli import _push
+from ge_cli import _workflow_state as state
+from ge_cli._workflow_upload import upload
+from ge_cli.main import app
+
+WORKFLOW = "12345678-1234-4234-8234-123456789abc"
+OTHER = "87654321-4321-4321-8321-cba987654321"
+SAVED = "saved-fixture-credential"
+INLINE = "inline-fixture-credential"
+URL = "https://example.test/api/ge"
+
+
+@pytest.fixture
+def settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Write a Claude configuration outside a project without any login."""
+    monkeypatch.setattr(time, "sleep", lambda seconds: None)
+    project = tmp_path / "project"
+    project.mkdir()
+    monkeypatch.chdir(project)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("SE_CONFIG_HOME", str(tmp_path / "config"))
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex"))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
+    for name in ("ID", "RUN", "LANE", "SEAT"):
+        monkeypatch.delenv(f"SE_WORKFLOW_{name}", raising=False)
+    path = tmp_path / "claude" / "standardenvs.json"
+    path.parent.mkdir()
+    path.write_text(
+        json.dumps(
+            dict(
+                enabled=True,
+                agent_id="editor",
+                workflow_id=WORKFLOW,
+                api_url=URL,
+                api_key=INLINE,
+            )
+        )
+    )
+    path.chmod(0o600)
+    return path
+
+
+def test_status_reports_cli_default_without_login(settings: Path) -> None:
+    """Identify a hand-written default and warn about a readable credential."""
+    settings.chmod(0o640)
+    result = CliRunner().invoke(app, ["workflow", "status"])
+    assert result.exit_code == 0, result.output
+    assert INLINE not in result.output
+    assert "Sending: on" in result.output
+    assert f"Workflow: {WORKFLOW}" in result.output
+    assert f"Address: {URL}" in result.output
+    assert "Seat: editor" in result.output
+    assert "Key: " in result.output and "standardenvs.json" in result.output
+    assert "chmod 600" in result.output
+    assert "enabled" in result.output and "false" in result.output
+
+
+@pytest.fixture
+def calls(monkeypatch: pytest.MonkeyPatch) -> list[httpx.Request]:
+    """Record recipients and bodies while serving verification and batch replies."""
+    seen: list[httpx.Request] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        """Acknowledge the exact batch and step the CLI submitted."""
+        seen.append(request)
+        if request.method == "GET":
+            return httpx.Response(200, json={"workflow_id": WORKFLOW, "name": "Test"})
+        body = json.loads(request.content)
+        if "batch" not in body:
+            return httpx.Response(200, json={"run_id": "id", "ended_at": "now"})
+        return httpx.Response(
+            200,
+            json={
+                "stored": True,
+                "last_batch": body["batch"],
+                "last_step_id": body["steps"][-1]["step_id"] if body["steps"] else 0,
+            },
+        )
+
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(handle))
+    )
+    return seen
+
+
+def _message(text: str, stamp: float) -> str:
+    """Make a dated Claude user line."""
+    return (
+        json.dumps(
+            dict(
+                type="user",
+                timestamp=datetime.fromtimestamp(stamp, UTC).isoformat(),
+                message={"role": "user", "content": text},
+            )
+        )
+        + "\n"
+    )
+
+
+def _event(settings: Path) -> dict[str, Any]:
+    """Point a stop event at the isolated Claude transcript."""
+    path = settings.parent / "projects" / "-project" / "session.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return dict(session_id="session", hook_event_name="Stop", transcript_path=str(path))
+
+
+@pytest.mark.parametrize("source", ["home", "project", "environment"])
+@pytest.mark.parametrize(
+    ("file_id", "inline", "saved", "login", "address", "expected"),
+    [
+        (WORKFLOW, True, False, None, URL, INLINE),
+        (WORKFLOW, True, True, URL, URL, INLINE),
+        (WORKFLOW, True, True, URL + "/other", URL, INLINE),
+        (WORKFLOW, True, True, URL, None, None),
+        (WORKFLOW, True, False, URL, "http://example.test", None),
+        (WORKFLOW, False, True, URL, URL + "/", SAVED),
+        (WORKFLOW, False, True, URL, None, SAVED),
+        (WORKFLOW, False, True, URL, URL + "/other", None),
+        (WORKFLOW, False, True, None, URL, None),
+        (WORKFLOW, False, False, URL, URL, None),
+        (OTHER, True, True, URL, URL, SAVED),
+        (OTHER, True, True, URL, URL + "/other", None),
+        (OTHER, True, False, URL, URL, None),
+    ],
+)
+def test_recipients(
+    settings: Path,
+    calls: list[httpx.Request],
+    monkeypatch: pytest.MonkeyPatch,
+    source: str,
+    file_id: str,
+    inline: bool,
+    saved: bool,
+    login: str | None,
+    address: str | None,
+    expected: str | None,
+) -> None:
+    """Check both routes with conflicting destinations and trace content."""
+    data = json.loads(settings.read_text())
+    data["workflow_id"] = file_id
+    if not inline:
+        del data["api_key"]
+    if address is None:
+        del data["api_url"]
+    else:
+        data["api_url"] = address
+    settings.write_text(json.dumps(data))
+    if login:
+        _push.save_login(_push.Login(url=login, key="login-fixture-value"))
+    if saved:
+        path = state.key_path(WORKFLOW)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(SAVED)
+    if source != "home":
+        state.write_state(
+            Path(".se/workflow.json"),
+            {
+                "workflow_id": WORKFLOW if source == "project" else OTHER,
+                "api_url": URL + "/project",
+                "api_key": "project-secret",
+                "agent_id": "project-seat",
+                "enabled": False,
+            },
+        )
+    elif file_id == OTHER:
+        expected = INLINE
+    if source == "environment":
+        monkeypatch.setenv("SE_WORKFLOW_ID", WORKFLOW)
+        monkeypatch.setenv("SE_WORKFLOW_SEAT", "terminal")
+    event = _event(settings)
+    Path(event["transcript_path"]).write_text(
+        _message(f"hello {INLINE} {SAVED}", settings.stat().st_ctime + 1)
+    )
+    upload(event)
+    monkeypatch.setenv("SE_WORKFLOW_RUN", "named")
+    result = CliRunner().invoke(app, ["workflow", "done"])
+    if expected is None:
+        assert result.exit_code == 1
+        assert calls == []
+        if saved and login and address == URL + "/other":
+            status = CliRunner().invoke(app, ["workflow", "status"])
+            assert "api_url differs" in status.output
+        return
+    assert result.exit_code == 0, result.output
+    workflow = file_id if source == "home" else WORKFLOW
+    base = address if expected == INLINE else login
+    assert [str(r.url) for r in calls] == [
+        f"{base}/workflows/{workflow}/{route}" for route in ("batches", "end")
+    ]
+    assert {r.headers["Authorization"] for r in calls} == {f"Bearer {expected}"}
+    body = json.loads(calls[0].content)
+    assert body["seat"] == ("terminal" if source == "environment" else "editor")
+    assert "hello" in body["steps"][0]["message"]
+    if inline:
+        assert INLINE not in calls[0].content.decode()
+    if saved and workflow == WORKFLOW:
+        assert SAVED not in calls[0].content.decode()
+
+
+def test_connect_sets_cli_defaults_only(
+    settings: Path, calls: list[httpx.Request], tmp_path: Path
+) -> None:
+    """Keep hand-written fields and the project switch while installing two defaults."""
+    _push.save_login(_push.Login(url=URL + "/", key="login-fixture-value"))
+    state.write_state(Path(".se/workflow.json"), {"workflow_id": OTHER})
+    with state.tracing_switch(Path.cwd(), off=True):
+        pass
+    settings.write_text(
+        json.dumps({**json.loads(settings.read_text()), "enabled": False, "mine": 1})
+    )
+    runner = CliRunner()
+    args = ["workflow", "connect", WORKFLOW, "--key-stdin", "--all-projects"]
+    assert runner.invoke(app, args, input=INLINE).exit_code == 2
+    args.extend(["--cli", "claude-code", "--cli", "codex"])
+    result = runner.invoke(app, args, input=INLINE)
+    assert result.exit_code == 0, result.output
+    assert INLINE not in result.output
+    assert [str(r.url) for r in calls] == [f"{URL}/workflows/{WORKFLOW}"]
+    assert calls[0].headers["Authorization"] == f"Bearer {INLINE}"
+    assert json.loads(settings.read_text()) == dict(
+        mine=1,
+        enabled=True,
+        agent_id="editor",
+        workflow_id=WORKFLOW,
+        api_url=URL,
+        api_key=INLINE,
+    )
+    codex = tmp_path / "codex" / "standardenvs.json"
+    assert json.loads(codex.read_text()) == dict(
+        enabled=True,
+        agent_id="codex",
+        workflow_id=WORKFLOW,
+        api_url=URL,
+    )
+    assert codex.stat().st_mode & 0o777 == 0o600
+    assert "se workflow hook codex" in codex.with_name("hooks.json").read_text()
+    assert state.key_path(WORKFLOW).read_text() == INLINE
+    assert state.off_periods(Path.cwd()).off
+    assert json.loads(Path(".se/workflow.json").read_text()) == {"workflow_id": OTHER}
+    before = settings.stat().st_ino
+    assert runner.invoke(app, args, input=INLINE).exit_code == 0
+    assert settings.stat().st_ino == before
+
+
+@pytest.mark.parametrize(
+    "problem", ["key", "address", "workflow", "json", "verification", "link"]
+)
+def test_connect_failure_leaves_settings_alone(
+    settings: Path, calls: list[httpx.Request], problem: str
+) -> None:
+    """A failed preflight leaves credentials, settings and hooks alone."""
+    _push.save_login(_push.Login(url=URL, key="login-fixture-value"))
+    if problem == "address":
+        _push.save_login(_push.Login(url=URL + "/different", key="other-login"))
+    if problem == "json":
+        settings.write_text("{")
+    if problem == "link":
+        target = settings.rename(settings.with_suffix(".original"))
+        settings.symlink_to(target)
+    workflow = OTHER if problem in ("workflow", "verification") else WORKFLOW
+    if problem == "verification":
+        settings.write_text("{}")
+    before = settings.read_bytes()
+    result = CliRunner().invoke(
+        app,
+        [
+            "workflow",
+            "connect",
+            workflow,
+            "--all-projects",
+            "--cli",
+            "claude-code",
+            "--cli",
+            "codex",
+            "--key-stdin",
+        ],
+        input=SAVED if problem == "key" else INLINE,
+    )
+    assert result.exit_code == 1, result.output
+    assert INLINE not in result.output
+    assert settings.read_bytes() == before
+    assert not state.key_path(workflow).exists()
+    assert not (Path.home() / "codex").exists()
+    assert len(calls) == (1 if problem == "verification" else 0)
+
+
+@pytest.mark.parametrize("hook_while_off", [False, True])
+def test_edit_skips_private_work_across_projects(
+    settings: Path,
+    calls: list[httpx.Request],
+    monkeypatch: pytest.MonkeyPatch,
+    hook_while_off: bool,
+) -> None:
+    """A toggle between hooks still hides earlier lead and child turns."""
+    data = json.loads(settings.read_text())
+    event = _event(settings)
+    path = Path(event["transcript_path"])
+    child = path.with_suffix("") / "subagents" / "agent-helper.jsonl"
+    child.parent.mkdir(parents=True)
+    settings.write_text(json.dumps({**data, "enabled": False}))
+    for log in (path, child):
+        log.write_text(_message("private", settings.stat().st_ctime - 1))
+    if hook_while_off:
+        upload(event)
+        with monkeypatch.context() as patch:
+            patch.chdir(settings.parent)
+            patch.setenv("SE_WORKFLOW_ID", WORKFLOW)
+            upload(event)
+        assert calls == []
+    updated = settings.with_suffix(".new")
+    updated.write_text(json.dumps(data))
+    updated.replace(settings)
+    stamp = settings.stat().st_ctime
+    for log in (path, child):
+        with log.open("a") as stream:
+            stream.write(_message("visible", stamp + 1))
+    upload({**event, "hook_event_name": "SessionEnd"})
+    batches = [json.loads(r.content) for r in calls if r.url.path.endswith("/batches")]
+    assert {b["session"] for b in batches} == {"session", "helper"}
+    assert [b["seat"] for b in batches] == ["editor", "editor"]
+    assert [s["message"] for b in batches for s in b["steps"]] == ["visible", "visible"]
+
+
+def test_project_switch_overlaps_edit(
+    settings: Path, calls: list[httpx.Request]
+) -> None:
+    """Keep the project's closed and open intervals across an edit."""
+    event = _event(settings)
+    stamp = settings.stat().st_ctime
+    path = Path(event["transcript_path"])
+    path.write_text("".join(_message(str(n), stamp + n) for n in range(-1, 7)))
+    times = [stamp - 1, stamp + 2, stamp + 4]
+    marker = state.marker(Path.cwd())
+    state.write_state(marker, {"boundaries": times})
+    upload(event)
+    assert not calls
+    state.write_state(marker, {"boundaries": [*times, stamp + 6]})
+    upload(event)
+    assert [s["message"] for s in json.loads(calls[0].content)["steps"]] == [
+        "2",
+        "3",
+        "6",
+    ]
+
+
+def test_file_off_during_projection(
+    settings: Path, calls: list[httpx.Request], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A sender that read a stale enabled file must recheck before posting."""
+    from ge_cli._workflow_batches import Session
+
+    event = _event(settings)
+    Path(event["transcript_path"]).write_text(
+        _message("stale", settings.stat().st_ctime + 1)
+    )
+    read = Session.read
+
+    def disable(session: Session) -> bytes:
+        """Toggle the file after reading the bytes and before posting them."""
+        data = read(session)
+        settings.write_text(
+            json.dumps({**json.loads(settings.read_text()), "enabled": False})
+        )
+        return data
+
+    monkeypatch.setattr(Session, "read", disable)
+    upload(event)
+    assert not calls
+    assert (
+        "settings changed"
+        in state.sessions(Path.cwd(), WORKFLOW)[0][1]["last_error"]["message"]
+    )
+
+
+def test_grok_cannot_wake_claude(settings: Path, calls: list[httpx.Request]) -> None:
+    """A second invocation of the Claude hook ignores Grok paths and pathless events."""
+    home = Path.home() / ".grok"
+    state.write_state(
+        home / "standardenvs.json", {"enabled": False, "workflow_id": OTHER}
+    )
+    path = home / "agent-host/projects/project/agent-transcripts/session/session.jsonl"
+    path.parent.mkdir(parents=True)
+    path.write_text(_message("from Grok", settings.stat().st_ctime + 1))
+    event = dict(
+        session_id="session",
+        sessionId="session",
+        hook_event_name="SessionStart",
+        hookEventName="session_start",
+    )
+    upload(event)
+    upload(
+        {
+            **event,
+            "hook_event_name": "Stop",
+            "hookEventName": "stop",
+            "transcript_path": str(path),
+            "transcriptPath": str(path),
+        }
+    )
+    assert not calls and not state.sessions(Path.cwd(), WORKFLOW)
+    control = _event(settings)
+    Path(control["transcript_path"]).write_text(
+        _message("Claude", settings.stat().st_ctime + 1)
+    )
+    upload(control)
+    assert (
+        len(calls) == 1
+        and json.loads(calls[0].content)["steps"][0]["message"] == "Claude"
+    )
+
+
+def test_select_cli_and_keep_project_switch(
+    settings: Path, calls: list[httpx.Request], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Select either file explicitly while off applies to the entire project."""
+    codex = Path.home() / "codex" / "standardenvs.json"
+    state.write_state(
+        codex,
+        dict(
+            enabled=True,
+            workflow_id=OTHER,
+            api_key=SAVED,
+            agent_id="agent-two",
+            api_url=URL + "/other",
+        ),
+    )
+    runner = CliRunner()
+    monkeypatch.setenv("SE_WORKFLOW_RUN", "run")
+    both = runner.invoke(app, ["workflow", "status"])
+    assert "CLI: claude-code" in both.output and "CLI: codex" in both.output
+    assert INLINE not in both.output and SAVED not in both.output
+    selected = runner.invoke(app, ["workflow", "status", "--cli", "codex"])
+    assert OTHER in selected.output and WORKFLOW not in selected.output
+    ambiguous = runner.invoke(app, ["workflow", "done"])
+    assert ambiguous.exit_code == 1 and "--cli" in ambiguous.output
+    assert not calls
+    assert runner.invoke(app, ["workflow", "done", "--cli", "codex"]).exit_code == 0
+    assert [str(r.url) for r in calls] == [f"{URL}/other/workflows/{OTHER}/end"]
+    assert calls[0].headers["Authorization"] == f"Bearer {SAVED}"
+    assert runner.invoke(app, ["workflow", "off"]).exit_code == 0
+    assert runner.invoke(app, ["workflow", "status"]).output.count("Sending: off") == 2
+
+
+def test_edit_after_lost_receipt(
+    settings: Path, calls: list[httpx.Request], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An uncertain batch is recovered without replaying text across an edit."""
+    event = _event(settings)
+    log = Path(event["transcript_path"])
+    log.write_text(_message("pending", settings.stat().st_ctime + 1))
+
+    def lose(request: httpx.Request) -> httpx.Response:
+        """Leave an unacknowledged batch on disk."""
+        assert json.loads(request.content)["steps"][0]["message"] == "pending"
+        raise httpx.ReadError("lost")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(lose))
+        )
+        upload(event)
+    assert state.sessions(Path.cwd(), WORKFLOW)[0][1]["pending"]
+    settings.write_text(
+        json.dumps({**json.loads(settings.read_text()), "agent_id": "changed"})
+    )
+    with log.open("a") as stream:
+        stream.write(_message("private", settings.stat().st_ctime - 1))
+        stream.write(_message("later", settings.stat().st_ctime + 2))
+    upload(event)
+    assert json.loads(calls[0].content)["steps"] == []
+    assert [s["message"] for r in calls for s in json.loads(r.content)["steps"]] == [
+        "later"
+    ]

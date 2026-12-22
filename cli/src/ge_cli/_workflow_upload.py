@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 import sys
 import time
 from pathlib import Path
@@ -29,6 +28,7 @@ def _session(
     workflow: str,
     run: dict[str, str],
     name: str,
+    seat: str | None = None,
 ) -> Session:
     """Load the checkpoint for this workflow, lane, run, CLI and session."""
     from ge_cli import _workflow_state as state
@@ -45,7 +45,7 @@ def _session(
             **run,
             cli=cli.name,
             session=name,
-            seat=os.environ.get("SE_WORKFLOW_SEAT") or None,
+            seat=seat,
             last_batch=0,
             last_step_id=0,
             **Session.INITIAL_CURSOR,
@@ -86,6 +86,7 @@ def _flush(lead: Session, target: Destination, batches: list[list[str]]) -> None
             row["workflow_id"],
             target.run,
             name,
+            target.seat,
         )
 
     group = _parents_first(target.cli.read_group(lead, target, load_session))
@@ -204,7 +205,6 @@ def _enqueue(
     from ge_cli import _push
     from ge_cli import _workflow_state as state
     from ge_cli._workflow_batches import Destination, UploadFailed
-    from ge_cli_core.harbor.safe_read import read_confined_text
 
     folder = lead.path.with_suffix("")
     wake = folder / f"{time.time_ns()}-{uuid4()}.wake"
@@ -221,7 +221,9 @@ def _enqueue(
                 fcntl.flock(sender, fcntl.LOCK_EX)
         # Reload after acquiring the lock: another holder may have just sent a batch.
         project = Path.cwd() if project_cwd is None else project_cwd
-        resolved, workflow = state.connection(project)
+        settings = state.Settings.read(adapter)
+        connection = state.connection(project, settings)
+        resolved, workflow = connection.project, connection.workflow
         if workflow != lead.row["workflow_id"]:
             return
         lead = _session(
@@ -232,59 +234,44 @@ def _enqueue(
             workflow,
             run,
             lead.row["session"],
+            settings.seat,
         )
         batches = _take_wakes(folder, lead, adapter)
         if batches is None:
             return
-        key = read_confined_text(state.key_path(workflow), root=state.home()).strip()
-        periods = state.off_periods(resolved)
-        if not key or periods.off:
+        if settings != state.Settings.read(adapter):
             return
-        try:
-            login = _push.load_login()
-        except _push.PushRefused:
-            lead.error(UploadFailed("not signed in: run se auth"))
+        periods = settings.periods(resolved)
+        if periods.off:
             return
+        auth = connection.credentials()
         try:
-            url = state.workflow_url(login.url, workflow)
+            url = connection.endpoint(auth)
         except _push.PushRefused as exc:
-            lead.error(UploadFailed(str(exc)))
+            lead.error(UploadFailed(auth.redact(str(exc))))
             return
         with _push.client() as client:
             target = Destination(
                 client,
                 url,
-                key,
-                _build_scrubber(login.key, key),
+                auth.key,
+                _build_scrubber(*auth.secrets),
                 resolved,
                 run,
                 periods,
                 adapter,
+                settings.seat,
             )
             _flush(lead, target, batches)
 
 
-def _build_scrubber(login_key: str, workflow_key: str) -> Any:
-    """Build a scrubber from known shapes, provider env vars, and both keys."""
+def _build_scrubber(*keys: str) -> Any:
+    """Build a scrubber from known shapes, provider env vars and configured keys."""
     from ge_cli._traces import credential_materials
     from ge_cli_core.scrubber import Scrubber, has_credential_shape
 
-    materials = credential_materials(login_key, workflow_key)
+    materials = credential_materials(*keys)
     return Scrubber(value for value in materials if has_credential_shape(value))
-
-
-def _hook_scrubber(workflow: str) -> Any:
-    """Load the saved keys lazily and return a scrubber for one tool result."""
-    from ge_cli import _push
-    from ge_cli import _workflow_state as state
-    from ge_cli_core.harbor.safe_read import read_confined_text
-
-    key = read_confined_text(state.key_path(workflow), root=state.home()).strip()
-    try:
-        login_key = _push.load_login().key
-    except _push.PushRefused:
-        login_key = ""
-    return _build_scrubber(login_key, key)
 
 
 def upload(
@@ -306,12 +293,6 @@ def upload(
     project_cwd = hook_cwd(event, adapter.cwd_key)
     if project_cwd is None:
         return
-    project, workflow = state.connection(project_cwd)
-    # Review #4333: ADR-0079 lets a clone name a workflow whose key the user saved.
-    # Binding that key to one project would require reconnecting each checkout.
-    # Code rule 14 reserves that new refusal for the principal.
-    if not state.key_path(workflow).is_file():
-        return
     accepted = adapter.accept_hook(event)
     if accepted is None:
         return
@@ -319,7 +300,15 @@ def upload(
         pos_key = POS_CAPTURE.get(adapter.name, {}).get("wake_key", "pos")
         if pos_key in accepted.wake:
             accepted.wake[pos_key] = pos
-    periods = state.off_periods(project)
+    settings = state.Settings.read(adapter)
+    connection = state.connection(project_cwd, settings)
+    project, workflow = connection.project, connection.workflow
+    # Review #4333: ADR-0079 lets a clone name a workflow whose key the user saved.
+    # Binding that key to one project would require reconnecting each checkout.
+    # Code rule 14 reserves that new refusal for the principal.
+    if not settings.key and not state.key_path(workflow).is_file():
+        return
+    periods = settings.periods(project)
     off = periods.off
     kind = accepted.wake["kind"]
     if adapter.note_wake is not None:
@@ -344,6 +333,7 @@ def upload(
         workflow,
         run,
         accepted.session_id,
+        settings.seat,
     )
     if off and kind not in ("SessionEnd", "SessionStart"):
         if adapter.record_off_hook is not None:
@@ -356,7 +346,9 @@ def upload(
     # masked results across an off SessionEnd preserves unsent visible turns
     # (e.g., missing login with pending=None) until resumed with tracing on.
     if not off and adapter.record_hook is not None:
-        adapter.record_hook(lead, event, lambda: _hook_scrubber(workflow))
+        adapter.record_hook(
+            lead, event, lambda: _build_scrubber(*connection.credentials().secrets)
+        )
     _enqueue(
         adapter,
         lead,

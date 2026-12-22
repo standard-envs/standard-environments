@@ -14,6 +14,13 @@ PULLED_RUN_ID = "87654321-4321-4321-8321-876543210abc"
 API_URL = "https://example.test/api/ge"
 
 
+@pytest.fixture(autouse=True)
+def _agent_homes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep workflow lookups inside the test's own CLI homes."""
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
+    monkeypatch.setenv("CODEX_HOME", str(tmp_path / "codex"))
+
+
 def _stub_connect_api(
     monkeypatch,
     *,

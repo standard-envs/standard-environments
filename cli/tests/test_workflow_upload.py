@@ -50,6 +50,7 @@ def transcript(tmp_path, monkeypatch):
     for name in (
         *PROVIDER_CREDENTIAL_ENV_NAMES,
         "CLAUDE_CONFIG_DIR",
+        "CODEX_HOME",
         "SE_WORKFLOW_RUN",
         "SE_WORKFLOW_LANE",
         "SE_WORKFLOW_SEAT",

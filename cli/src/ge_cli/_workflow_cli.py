@@ -97,6 +97,7 @@ class WorkflowCli:
     """One CLI row describing the live-capture points where CLIs differ."""
 
     name: str
+    home: Callable[[], Path]
     accept_hook: Callable[[dict[str, Any]], AcceptedHook | None]
     read_group: Callable[
         [Session, Destination, SessionLoader], list[tuple[Session, bytes]]
@@ -152,6 +153,13 @@ def is_hook_command(command: Any, cli: str) -> bool:
     return base.startswith("PYTHONUSERBASE=") and arguments == [*_RUN, cli]
 
 
+def _claude_home() -> Path:
+    """The Claude Code folder as the user spells it."""
+    return Path(
+        os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude"
+    ).absolute()
+
+
 def _claude_accept_hook(event: dict[str, Any]) -> AcceptedHook | None:
     """Validate a Claude Code hook payload and confine its lead transcript path."""
     kind = event.get("hook_event_name")
@@ -164,9 +172,7 @@ def _claude_accept_hook(event: dict[str, Any]) -> AcceptedHook | None:
         and isinstance(raw_path, str)
     ):
         return None
-    chosen = Path(
-        os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude"
-    ).absolute()
+    chosen = _claude_home()
     root = resolve_chosen_root(chosen)
     path = Path(raw_path)
     try:
@@ -295,6 +301,7 @@ def _claude_read_group(
 
 CLAUDE_CODE = WorkflowCli(
     name=DEFAULT_CLI,
+    home=_claude_home,
     accept_hook=_claude_accept_hook,
     read_group=_claude_read_group,
     project_session=project_claude_session,
@@ -474,6 +481,7 @@ def _codex_add_hooks() -> tuple[Path, str]:
 
 CODEX = WorkflowCli(
     name="codex",
+    home=_codex_home,
     accept_hook=_codex_accept_hook,
     read_group=_codex_read_group,
     project_session=project_codex_session,
