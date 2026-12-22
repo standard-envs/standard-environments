@@ -5773,7 +5773,7 @@ task is refused the same way: a team job's config names only `team-harness`, so 
 too. A key that has died since refuses a replay, for a team as for a single agent, since keys are checked first.
 
 `POST /jobs/{job_id}/retry-agent` gives the failed job's replacement the same lineup, seats, seat keys, bindings,
-judge and config, after the checks above. A seat key that is revoked, expired or no longer the submitter's refuses the retry and names the
+judge selectors and config, after the checks above. The caller may name another judge key, which gets the same check. A seat key that is revoked, expired or no longer the submitter's refuses the retry and names the
 seat. Deleting a saved key only revokes it, so `job_seat_credentials` still names it. A stored seat with a model
 and no key is refused too: as the owner's spend for a gateway seat whose model is not self-hosted, unless the
 caller may spend those keys, and otherwise for having no key.

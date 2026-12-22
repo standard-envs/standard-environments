@@ -113,8 +113,12 @@ credential and list the API reads itself. Agreed at the plan stop on
 - The result is frozen on `job_seat_credentials.binding`, beside the key.
   `job_team_seats.options` feeds the public evaluation digest, so a binding
   there would have cost every team trial its evaluation identity.
-- A repeated launch and an agent retry compare the binding and refuse a
-  difference. A regrade carries only the judge's credential.
+- An agent retry resolves each seat again and refuses any difference from
+  its binding. A seat whose frozen release is no longer the reviewed one is
+  refused.
+- A repeated launch compares the binding too, but counts a CLI's release only
+  when that launch picked one. A newly reviewed release does not refuse it.
+- A regrade carries only the judge's credential.
 
 [Run submission](../architectures/run-submission.md#seat-and-judge-credentials-2026-12-22-sta-1073)
 lists the refusals. A proxy's recorded family is the only protocol evidence
