@@ -26,3 +26,10 @@
   status: unknown
   method: "Dependency-only: Named only because infra/gcpbatch/README.md (its resource) changed its Private team asset reads section. Searched this note for team_private, private team, team asset, asset grant, canary, job identit and infra/gcpbatch/README: its README reference is at line 49 for the platform-gateway section; no private asset text exists in the note. The body was not read."
   details: "README now summarizes team_private_asset_buckets allowlist and team_private_asset_grants and links ADR-0036 for the full contract."
+- note: "okf/adrs/adr-0036-gcp-batch-job-write-isolation.md"
+  by: "codex/sta-1072f-private-asset-access"
+  at: "2026-12-22T22:40:57.786616Z"
+  kind: reread
+  status: pass
+  method: "Compared the private grant decision and rollout step 4 to job_identities.tf from line 102, the project lookup in main.tf and the IAM guard in test_run_bucket_access.py. Other rollout steps and live policies were outside this check."
+  details: "Each grant requires a validated allowlisted bucket outside the reserved set with a matching project number and uniform access. Operators check privacy and inherited access. Object names determine IAM scope. Generation and checksum checks cover input format."

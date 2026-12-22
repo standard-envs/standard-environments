@@ -113,9 +113,12 @@ variable "team_private_asset_buckets" {
   validation {
     condition = alltrue([
       for bucket in var.team_private_asset_buckets :
-      can(regex("^[a-z0-9][a-z0-9._-]{1,61}[a-z0-9]$", bucket))
+      can(regex("^[a-z0-9][a-z0-9._-]{1,61}[a-z0-9]$", bucket)) &&
+      !strcontains(bucket, "..") &&
+      !startswith(bucket, "goog") &&
+      !can(regex("^[0-9]{1,3}(\\.[0-9]{1,3}){3}$", bucket))
     ])
-    error_message = "Each team private asset bucket must be a valid lowercase GCS bucket name."
+    error_message = "Each team private asset bucket must be a valid lowercase GCS bucket name (no consecutive dots, IP address form or goog prefix)."
   }
 }
 
@@ -148,10 +151,9 @@ variable "team_private_asset_grants" {
   validation {
     condition = alltrue([
       for asset in values(var.team_private_asset_grants) :
-      can(regex("^[a-z0-9][a-z0-9._-]{1,61}[a-z0-9]$", asset.bucket)) &&
       contains(var.team_private_asset_buckets, asset.bucket)
     ])
-    error_message = "Each private asset grant must name a valid lowercase GCS bucket listed in team_private_asset_buckets."
+    error_message = "Each private asset grant must name a bucket listed in team_private_asset_buckets."
   }
   validation {
     condition = alltrue([
@@ -198,6 +200,11 @@ resource "google_project_iam_custom_role" "team_private_asset_reader" {
   depends_on = [google_project_service.apis["iam.googleapis.com"]]
 }
 
+data "google_storage_bucket" "team_private_asset" {
+  for_each = var.team_private_asset_buckets
+  name     = each.value
+}
+
 locals {
   # Known project buckets to refuse; Batch and CAS come from this root's data,
   # and the rest from sibling roots (the Cloud SQL export bucket has no fixed name).
@@ -220,8 +227,12 @@ resource "google_storage_bucket_iam_member" "team_private_asset_read" {
 
   lifecycle {
     precondition {
-      condition     = !contains(local.team_private_asset_reserved_buckets, each.value.bucket)
-      error_message = "Private team asset grants cannot target a known project bucket (Batch, CAS, gateway-calls, tfstate, vault, workflow-traces or main-vm-release)."
+      condition = (
+        !contains(local.team_private_asset_reserved_buckets, each.value.bucket) &&
+        tostring(data.google_storage_bucket.team_private_asset[each.value.bucket].project_number) == data.google_project.this.number &&
+        data.google_storage_bucket.team_private_asset[each.value.bucket].uniform_bucket_level_access
+      )
+      error_message = "Private team asset grants need an allowlisted bucket in this project with uniform bucket-level access, and cannot target a known project bucket (Batch, CAS, gateway-calls, tfstate, vault, workflow-traces or main-vm-release)."
     }
   }
 

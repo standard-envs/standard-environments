@@ -1,4 +1,14 @@
-mock_provider "google" {}
+mock_provider "google" {
+  mock_data "google_project" {
+    defaults = { number = "123" }
+  }
+  mock_data "google_storage_bucket" {
+    defaults = {
+      project_number              = 123
+      uniform_bucket_level_access = true
+    }
+  }
+}
 
 # Opt-in private team asset reads: empty by default, one job account only, exact
 # object or trailing-slash prefix, and contract metadata validated before any grant.
@@ -6,12 +16,12 @@ run "default_private_assets_add_no_role_or_grant" {
   command = plan
 
   variables {
-    job_identity_canaries     = []
-    team_private_asset_grants = {}
+    job_identity_canaries = []
   }
 
   assert {
     condition = (
+      length(data.google_storage_bucket.team_private_asset) == 0 &&
       length(google_project_iam_custom_role.team_private_asset_reader) == 0 &&
       length(google_storage_bucket_iam_member.team_private_asset_read) == 0
     )
@@ -60,15 +70,26 @@ run "canaries_without_private_assets_keep_their_existing_grants" {
     }
   }
 
+  override_resource {
+    target          = google_project_iam_custom_role.canary_job_objects[0]
+    override_during = plan
+    values          = { id = "projects/test-project/roles/geBatchJobObjects" }
+  }
+
   assert {
     condition = (
       length(google_project_iam_custom_role.team_private_asset_reader) == 0 &&
       length(google_storage_bucket_iam_member.team_private_asset_read) == 0 &&
       length(google_service_account.canary_runner) == 1 &&
       length(google_storage_managed_folder.canary_job) == 1 &&
-      length(google_storage_managed_folder_iam_member.canary_job_objects) == 1
+      length(google_storage_managed_folder_iam_member.canary_job_objects) == 1 &&
+      google_storage_managed_folder_iam_member.canary_job_objects["11111111-1111-4111-8111-111111111111"].bucket == "${var.project_id}-batch" &&
+      google_storage_managed_folder_iam_member.canary_job_objects["11111111-1111-4111-8111-111111111111"].managed_folder == "jobs/11111111-1111-4111-8111-111111111111/" &&
+      google_storage_managed_folder_iam_member.canary_job_objects["11111111-1111-4111-8111-111111111111"].role == "projects/test-project/roles/geBatchJobObjects" &&
+      google_storage_managed_folder_iam_member.canary_job_objects["11111111-1111-4111-8111-111111111111"].member == "serviceAccount:first-runner@test-project.iam.gserviceaccount.com" &&
+      length(google_storage_managed_folder_iam_member.canary_job_objects["11111111-1111-4111-8111-111111111111"].condition) == 0
     )
-    error_message = "Existing canary accounts and folders stay unchanged when no private asset is declared."
+    error_message = "The canary runner must keep its unconditional job role on its own folder when no private asset is declared."
   }
 }
 
@@ -626,6 +647,74 @@ run "private_asset_rejects_cas_bucket" {
         bucket        = "test-project-cas"
         object_prefix = "sha256/"
       }
+    }
+  }
+
+  expect_failures = [google_storage_bucket_iam_member.team_private_asset_read]
+}
+
+run "private_asset_rejects_invalid_bucket_name" {
+  command = plan
+
+  variables {
+    team_private_asset_buckets = ["ab..cd"]
+  }
+
+  expect_failures = [var.team_private_asset_buckets]
+}
+
+run "private_asset_rejects_bucket_owned_by_another_project" {
+  command = plan
+
+  variables {
+    project_id                 = "test-project"
+    job_identity_canaries      = ["11111111-1111-4111-8111-111111111111"]
+    team_private_asset_buckets = ["synthetic-other-project-bucket"]
+    team_private_asset_grants = {
+      team-alpha = {
+        job_id        = "11111111-1111-4111-8111-111111111111"
+        bucket        = "synthetic-other-project-bucket"
+        object_prefix = "releases/team-alpha/manifest.json"
+        generation    = "4100000000000001"
+        checksum      = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    }
+  }
+
+  override_data {
+    target = data.google_storage_bucket.team_private_asset["synthetic-other-project-bucket"]
+    values = {
+      project_number              = 999
+      uniform_bucket_level_access = true
+    }
+  }
+
+  expect_failures = [google_storage_bucket_iam_member.team_private_asset_read]
+}
+
+run "private_asset_rejects_bucket_without_uniform_access" {
+  command = plan
+
+  variables {
+    project_id                 = "test-project"
+    job_identity_canaries      = ["11111111-1111-4111-8111-111111111111"]
+    team_private_asset_buckets = ["synthetic-fine-grained-bucket"]
+    team_private_asset_grants = {
+      team-alpha = {
+        job_id        = "11111111-1111-4111-8111-111111111111"
+        bucket        = "synthetic-fine-grained-bucket"
+        object_prefix = "releases/team-alpha/manifest.json"
+        generation    = "4100000000000001"
+        checksum      = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    }
+  }
+
+  override_data {
+    target = data.google_storage_bucket.team_private_asset["synthetic-fine-grained-bucket"]
+    values = {
+      project_number              = 123
+      uniform_bucket_level_access = false
     }
   }
 

@@ -296,7 +296,12 @@ _TEAM_ASSET_MEMBER = _expr_tokens(
     '"serviceAccount:${google_service_account.canary_runner[each.value.job_id].email}"'
 )
 _TEAM_ASSET_PRECONDITION = _expr_tokens(
-    "!contains(local.team_private_asset_reserved_buckets, each.value.bucket)"
+    "(!contains(local.team_private_asset_reserved_buckets, "
+    "each.value.bucket) && "
+    "tostring(data.google_storage_bucket.team_private_asset[each.value.bucket]"
+    ".project_number) == data.google_project.this.number && "
+    "data.google_storage_bucket.team_private_asset[each.value.bucket]"
+    ".uniform_bucket_level_access)"
 )
 _TEAM_ASSET_CONDITION = _expr_tokens(
     'endswith(each.value.object_prefix, "/") ? '
@@ -697,8 +702,8 @@ def test_skill2env_phase_outputs_allow_progress_replacement_without_control_writ
     )
 
 
-def test_only_the_shared_accounts_and_the_canary_cas_pair_hold_bucket_grants() -> None:
-    """Every bucket IAM block targets runner/worker or an exact canary CAS grant."""
+def test_bucket_grants_match_the_shared_canary_and_private_asset_rules() -> None:
+    """Check each bucket member against its declared role, scope and conditions."""
     resources = [res for res in _all_resources() if res.kind in _BUCKET_IAM_KINDS]
     assert resources
     canary_labels = {res.label for res in resources if res.label in _CANARY_CAS_LABELS}
@@ -755,19 +760,13 @@ def test_team_private_asset_reader_is_get_only_and_never_bound_at_project_level(
     assert "retain_team_private_asset_reader_role" in role
     assert "length(var.team_private_asset_grants) > 0" in role
     grants = [
-        b
-        for b in _blocks("google_storage_bucket_iam_member")
-        if b.startswith(
-            'resource "google_storage_bucket_iam_member" "team_private_asset_read" {'
-        )
+        res
+        for res in _all_resources()
+        if res.kind == "google_storage_bucket_iam_member"
+        and res.label == "team_private_asset_read"
     ]
     assert len(grants) == 1
-    assert re.search(
-        r"precondition\s*\{\s*condition\s*=\s*!contains\("
-        r"local\.team_private_asset_reserved_buckets, each\.value\.bucket\)",
-        grants[0],
-        re.MULTILINE,
-    )
+    assert _is_allowed_bucket_iam_resource(grants[0])
     for kind in (
         "google_project_iam_member",
         "google_project_iam_binding",
@@ -1142,8 +1141,14 @@ team_private_asset_reader[0].id
 canary_runner[each.value.job_id].email}"
           lifecycle {
             precondition {
-              condition = !contains(
-                local.team_private_asset_reserved_buckets, each.value.bucket
+              condition = (
+                !contains(
+                  local.team_private_asset_reserved_buckets, each.value.bucket
+                ) &&
+                tostring(
+                  data.google_storage_bucket.team_private_asset[each.value.bucket].project_number
+                ) == data.google_project.this.number &&
+                data.google_storage_bucket.team_private_asset[each.value.bucket].uniform_bucket_level_access
               )
               error_message = "reserved bucket"
             }
