@@ -17,6 +17,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 IMAGE_DIR = "images/litellm-proxy"
 DOCKERFILE = f"{IMAGE_DIR}/Dockerfile"
 CHECKS = f"{IMAGE_DIR}/check_overlay.py"
+STAND_IN = f"{IMAGE_DIR}/orjson_stand_in.py"
 LOCK = REPO_ROOT / "infra" / "litellm" / "uv.lock"
 DEFAULT_REGISTRY = "us-east1-docker.pkg.dev/general-envs-poc-20260824/ge"
 #: Pure-Python wheels; `uv pip --only-binary` installs the matching universal wheel.
@@ -164,6 +165,7 @@ def main(argv: list[str] | None = None) -> int:
         (context / "stage").mkdir()
         (context / "stage" / "requirements.txt").write_text(requirements)
         (context / "stage" / "check_overlay.py").write_bytes(files[CHECKS])
+        (context / "stage" / "orjson_stand_in.py").write_bytes(files[STAND_IN])
         dockerfile = context / "Dockerfile"
         dockerfile.write_bytes(files[DOCKERFILE])
         metadata = context / "metadata.json"

@@ -1,6 +1,7 @@
 """The pinned LiteLLM proxy image is built from the sources and lock in this tree."""
 
 import importlib.util
+import json
 import re
 import sys
 from pathlib import Path
@@ -324,6 +325,14 @@ def test_the_swap_imports_a_package_by_its_module_name(
     assert overlay.module_name(package) == module
 
 
+def test_a_package_without_python_files_keeps_its_own_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The import error then names the package, where a bare StopIteration would not."""
+    monkeypatch.setattr(overlay.metadata, "files", lambda _: [Path("ext/_c.so")])
+    assert overlay.module_name("compiled") == "compiled"
+
+
 FASTAPI_REQUIRES = [
     "starlette>=0.46.0",
     "anyio>=4.1.0",
@@ -433,6 +442,10 @@ def test_check_after_verifies_requires_dist_for_every_overlaid_package(
     assert checked == list(want)
     assert openapi_calls == [True]
 
+    base["orjson"] = "3.13.0"
+    problem = overlay._check_after(want)
+    assert problem is not None and "orjson 3.13.0" in problem
+
 
 def test_a_release_candidate_base_is_compared_not_crashed_on() -> None:
     """A pre-release version is a normal comparison, not a traceback in the build."""
@@ -453,7 +466,7 @@ def _checkout(monkeypatch: pytest.MonkeyPatch, status: str) -> list[list[str]]:
 
     def git(*args: str) -> str:
         """`status` gives *status*, `rev-parse` a commit, `ls-files` the image files."""
-        files = f"{build.IMAGE_DIR}/Dockerfile\n{build.IMAGE_DIR}/check_overlay.py"
+        files = "\n".join((build.DOCKERFILE, build.CHECKS, build.STAND_IN))
         return {"status": status, "rev-parse": "c0ffee" * 7, "ls-files": files}.get(
             args[2], ""
         )
@@ -507,6 +520,7 @@ def test_an_edit_during_the_build_cannot_reach_the_image_or_its_digest(
     image.mkdir(parents=True)
     (image / "Dockerfile").write_bytes(b"FROM scratch\n")
     (image / "check_overlay.py").write_bytes(b"print('checks')\n")
+    (image / "orjson_stand_in.py").write_bytes(b"")
     _checkout(monkeypatch, "")
     monkeypatch.setattr(build, "REPO_ROOT", tmp_path)
     built: list[bytes] = []
@@ -531,3 +545,36 @@ def test_an_edit_during_the_build_cannot_reach_the_image_or_its_digest(
         name for name, _ in build.OVERLAY_SPECS
     }
     assert build.source_digest() not in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    "body", [b'{"a":', b"NaN", b'"\\ud800"', b"\xff", b"", b"{}x", None]
+)
+def test_the_orjson_stand_in_refuses_bodies_orjson_refuses(body: Any) -> None:
+    """LiteLLM answers 400 on this error, and repairs lone surrogates after it."""
+    stand_in = _load(build.STAND_IN)
+    with pytest.raises(json.JSONDecodeError) as refused:
+        stand_in.loads(body)
+    assert refused.type is stand_in.JSONDecodeError
+
+
+def test_the_orjson_stand_in_shares_no_key_between_bodies() -> None:
+    """A key cache reused across requests is what GHSA-8w9h-qcf8-jg86 poisons."""
+    stand_in = _load(build.STAND_IN)
+    first, second = (stand_in.loads(b'{"model": "m"}') for _ in range(2))
+    assert first == second == {"model": "m"}
+    assert next(iter(first)) is not next(iter(second))
+
+
+def test_the_orjson_stand_in_serializes_as_litellm_expects() -> None:
+    """Compact UTF-8, null for NaN, `default` for unknown types, else TypeError."""
+    stand_in = _load(build.STAND_IN)
+    options = stand_in.OPT_NON_STR_KEYS | stand_in.OPT_SERIALIZE_NUMPY
+    body = {1: [float("nan"), "\u00e9", (1, 2.0)]}
+    assert (
+        stand_in.dumps(body, option=options) == '{"1":[null,"\u00e9",[1,2.0]]}'.encode()
+    )
+    assert stand_in.dumps([object()], default=lambda _: "x") == b'["x"]'
+    for unknown in (object(), "\ud800"):
+        with pytest.raises(TypeError):
+            stand_in.dumps(unknown)

@@ -1,0 +1,63 @@
+- note: "okf/architectures/harbor-fork-pin-history.md"
+  by: "claude/dependabot-2026-12-22"
+  at: "2026-12-22T20:00:38.381266Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for pypdf, the only line changed in packages/ge-criteria/pyproject.toml; no match. The note was not re-read."
+  details: "pypdf 6.19.0 to 7.3.1; no text change."
+- note: "okf/architectures/live-events.md"
+  by: "claude/dependabot-2026-12-22"
+  at: "2026-12-22T20:00:58.586951Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for @typescript-eslint/parser, the only line changed in scripts/polling_guard/parser/package.json; no match. The note was not re-read."
+  details: "Parser 8.70.0 to 8.75.0; no text change."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "claude/dependabot-2026-12-22"
+  at: "2026-12-22T20:01:00.376215Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for gaxios, undici, uuid and overrides, the names in the changed line of services/zero/package.json; the only matches are UUID as an id format. Neither note was re-read."
+  details: "Two npm overrides added; no text change."
+- note: "okf/runbooks/coverage-map.md"
+  by: "claude/dependabot-2026-12-22"
+  at: "2026-12-22T20:01:00.376215Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for gaxios, undici, uuid and overrides, the names in the changed line of services/zero/package.json; the only matches are UUID as an id format. Neither note was re-read."
+  details: "Two npm overrides added; no text change."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/dependabot-2026-12-22"
+  at: "2026-12-22T20:01:02.339595Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for gaxios, undici and uuid, the overrides changed in web/package.json; the only matches are draft and request UUIDs. The note was not re-read."
+  details: "Two pnpm overrides added; no text change."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/dependabot-2026-12-22"
+  at: "2026-12-22T20:01:04.447997Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for wrangler, css-what, gaxios, undici and uuid, the names changed in landing/package.json, and read the matching landing deploy lines, which name no version. The rest was not re-read."
+  details: "wrangler 4.170.0 to 4.171.1 and three overrides; no text change."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/dependabot-2026-12-22"
+  at: "2026-12-22T20:01:06.394337Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for orjson, litellm_image, runtime_proxy_image and both images' old digests, and read platform-gateway's sentence that the facade runs the image pinned in variables.tf, which still holds. LiteLLM stays 1.109.0. The rest was not re-read."
+  details: "Both gateway image digests move; no text change."
+- note: "okf/research/litellm-runtime-route-inventory.md"
+  by: "claude/dependabot-2026-12-22"
+  at: "2026-12-22T20:01:06.394337Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched both notes for orjson, litellm_image, runtime_proxy_image and both images' old digests, and read platform-gateway's sentence that the facade runs the image pinned in variables.tf, which still holds. LiteLLM stays 1.109.0. The rest was not re-read."
+  details: "Both gateway image digests move; no text change."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/dependabot-2026-12-22"
+  at: "2026-12-22T20:01:09.094639Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Read the two sentences on test_litellm_proxy_pin.py against the new test_prepush_scope.py row for images/litellm-proxy/orjson_stand_in.py; they name the folder, so they still hold. The rest was not re-read."
+  details: "One more path in a selection test; no text change."

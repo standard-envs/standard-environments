@@ -106,24 +106,36 @@ Upstream's own lock at v1.109.0 already carries fixed aiohttp 3.14.5, multidict 
 `OVERLAY_SPECS` therefore gains those three, and `check_overlay.py` finds each package's module from its installed files, because `dnspython` installs `dns`.
 The facade image exports its requirements from the root `uv.lock`, so its opentelemetry-api and pyasn1 move with it.
 
-Both images are rebuilt on beast from the commit that carries these locks, and `infra/litellm/gcp/variables.tf` records their digests.
+| Image | Before | After |
+| --- | --- | --- |
+| `litellm_image` | `litellm-proxy@sha256:bead697e…` | `litellm-proxy@sha256:22f40a23…` (source sha256 `db07c632…`) |
+| `runtime_proxy_image` | `gateway-runtime@sha256:3ca891af…` | `gateway-runtime@sha256:74f01eb9…` (source sha256 `e280d995…`) |
+
+Both were built and pushed on beast from a clean checkout; the "Before" digests are the rollback targets.
+
+### orjson in the LiteLLM image
+
+No orjson release fixes its four advisories, and LiteLLM uses orjson on the JSON its callers send.
+So the image uninstalls orjson and puts `images/litellm-proxy/orjson_stand_in.py` in its place, built on `pydantic_core`, which the image already carries, with key caching off.
+It covers the names LiteLLM and FastAPI use (`loads`, `dumps`, `JSONDecodeError`, two option flags); no other package in the image imports orjson.
+The build fails if orjson is still installed.
+Remove the stand-in once orjson ships a fixed release that is 14 days old.
 
 ## Left open
 
 | Package | Alerts | Why |
 | --- | --- | --- |
-| orjson 3.12.0, both `uv.lock` files | 8 (GHSA-x24x-6cph-g679 critical, GHSA-8w9h-qcf8-jg86 and GHSA-gxwc-9pfr-x84p high, GHSA-xx49-6mph-j9xm moderate) | No fixed release: 3.13.0, the newest on 2026-12-22, is affected. |
+| orjson 3.12.0, both `uv.lock` files (not the production LiteLLM image) | 8 (GHSA-x24x-6cph-g679 critical, GHSA-8w9h-qcf8-jg86 and GHSA-gxwc-9pfr-x84p high, GHSA-xx49-6mph-j9xm moderate) | No fixed release: 3.13.0, the newest on 2026-12-22, is affected. |
 | pillow 13.0.0 | 3 (GHSA-rr9w-vmjp-9cg9, moderate) | No fixed release. The advisory is about `ImageMath`, which nothing in this repo calls. |
 | diskcache 5.6.3 | 1 (GHSA-w8v5-vhqr-4h9v, moderate) | 5.6.4 was published 2026-12-15 and reaches 14 days on 2026-12-29. |
 
-orjson matters most. LiteLLM parses request bodies with `orjson.loads`, and LiteLLM and langsmith serialize with `orjson.dumps`; the facade in front streams bodies without parsing them.
-Whether an unauthenticated body reaches `orjson.loads` before LiteLLM checks the key was not tested.
+The orjson alerts stay open because GitHub reads the locks: `infra/litellm/uv.lock` still installs orjson for a development proxy, and in the root `uv.lock` langsmith, dspy and langgraph-sdk import it.
 
 ## Deployment boundary
 
 - A merged fix changes future installs and builds, not running containers.
 - The two gateway images change when the merge's `deploy.yml` run rolls `variables.tf` to Cloud Run.
-- `ge-verifier:0.4.7` stays as published with pypdf 6.19.0. The Dockerfile's 0.4.8 entry takes effect once that tag is built, pushed and named by `DEFAULT_VERIFIER_IMAGE`.
+- Grading still runs on `ge-verifier:0.4.7` with pypdf 6.19.0, and new tasks still name it. The Dockerfile's 0.4.8 entry takes effect once that tag is pushed, has its `environment_images` row and is named by `DEFAULT_VERIFIER_IMAGE`; this change does none of the three.
 - `landing` deploys through `deploy-landing.yml` on merge.
 - No `.nvmrc` change.
 
@@ -139,10 +151,16 @@ Whether an unauthenticated body reaches `orjson.loads` before LiteLLM checks the
 - `services/zero`: `tsc` passes. The test run had 526 passes and 3 failures, all spawn deadlines in `release-helpers.test.ts` while five other checks ran; that file alone then passed 9 of 9 three times.
 - `ge-criteria`: 447 tests pass on pypdf 7.3.1.
 - LiteLLM 1.109.0 builds its FastAPI app in an environment synced from the new `infra/litellm/uv.lock`.
+- The LiteLLM image's build ran both `check_overlay.py` checks in the real base and built 729 API paths.
+- The pushed LiteLLM image started against `postgres:15-alpine` listening only on a unix socket, with the service's `?host=` URL and `USE_V2_MIGRATION_RESOLVER=false`, and issued a key. An earlier local build of the overlay, started without that variable, still exited 2 (P1001), so `main.tf` keeps it.
+- The same 19 requests went to that image and to one that differs only in keeping orjson, on mock models: chat, streaming, Anthropic messages, router and key aliases, a 1.7 MB body, and malformed bodies. 17 answers matched after ids and times were masked; the other two are the same 400 with different parser wording.
+- The stand-in is slower on large bodies. Median latency for a 1.7 MB body was 21.5 and 32.4 ms, against 19.0 and 18.4 with orjson; parsing 1.58 MB alone took 6.5 ms against 1.3. Small bodies showed no difference (9.3 and 11.4 ms against 7.7 and 12.0). The host was busy, so read these as rough.
+- A local build of the facade from the same sources imports its app with opentelemetry-api 1.45.3 and pyasn1 0.6.5.
 
 ## Not run
 
-- A Harbor trial on a verifier image with pypdf 7.3.1: no 0.4.8 image is built.
+- A Harbor trial on a verifier image with pypdf 7.3.1.
+- `wrangler deploy` for `landing` on wrangler 4.171.1, which first runs on the merge.
 - A full-length video render on Remotion 4.0.549.
 - The Cloud Run revisions on the two new images, which start only after the merge.
 

@@ -118,7 +118,8 @@ def _site_entries() -> list[str]:
 def module_name(package: str) -> str:
     """The module *package* installs, which for dnspython is `dns`."""
     files = metadata.files(package) or []
-    return next(Path(file.parts[0]).stem for file in files if file.suffix == ".py")
+    modules = (Path(file.parts[0]).stem for file in files if file.suffix == ".py")
+    return next(modules, package)
 
 
 def _module_version(package: str) -> str | None:
@@ -130,11 +131,14 @@ def _module_version(package: str) -> str | None:
 
 
 def _check_after(want: dict[str, str]) -> str | None:
-    """Verify every overlaid package's dist-info, deps, versions, and OpenAPI."""
+    """Verify orjson is gone and every overlaid package's dist-info, deps, versions, and
+    OpenAPI."""
     versions = {
         str(canonicalize_name(dist.metadata["Name"])): dist.version
         for dist in metadata.distributions()
     }
+    if "orjson" in versions:
+        return f"orjson {versions['orjson']} is still installed beside its stand-in"
     unmet: list[str] = []
     for package in want:
         unmet.extend(requirement_problems(metadata.requires(package) or [], versions))

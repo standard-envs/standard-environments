@@ -127,6 +127,8 @@ def _node_manifest_pins(manifest: Path, package: str) -> list[str]:
         ("web/pnpm-lock.yaml", "zod", "4.6.6", True),
         ("services/zero/package-lock.json", "zod", "4.6.6", True),
         # Dependabot 2026-12-22: okf/research/dependabot-2026-12-22.md.
+        # Review finding declined: uuid and minimatch need no per-major override below,
+        # as each lock holds one major of them (okf/runbooks/aikido-findings.md).
         ("ramp-up/pnpm-lock.yaml", "zod", "4.6.6", True),
         ("ramp-up/pnpm-lock.yaml", "@xmldom/xmldom", "0.9.12", True),
         ("ramp-up/pnpm-lock.yaml", "katex", "0.18.2", True),

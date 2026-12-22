@@ -285,6 +285,14 @@ rows in `packages/ge-core/tests/control_plane_allowlist.toml` and the `Built fro
 comment in `variables.tf`. Read upstream's overlay packages at the new tag first:
 `gh api 'repos/BerriAI/litellm/contents/uv.lock?ref=v<ver>' --jq .content | base64 -d | rg -A1 '^name = "(fastapi|pydantic|pydantic-core|typing-inspection|typing-extensions|dnspython|filelock|oauthlib)"$'`.
 
+The same image replaces orjson with `images/litellm-proxy/orjson_stand_in.py`, because no
+orjson release fixes its advisories (`okf/research/dependabot-2026-12-22.md`). It has only
+the orjson names LiteLLM and FastAPI use today, so before a LiteLLM upgrade search the new
+release for `orjson.` and add any name it lacks. Keep `images/litellm-proxy/` until orjson
+is fixed, even if upstream ships every overlaid package. Once it is fixed, delete the
+stand-in, its two Dockerfile steps, `STAND_IN` and its staging line in the build script,
+the orjson check in `check_overlay.py`, and the stand-in's tests.
+
 The facade image (`runtime_proxy_image`) is built the same way with
 `scripts/build_gateway_runtime_image.py` and held by `cli/tests/test_gateway_runtime_pin.py`.
 Both build scripts refuse a dirty checkout and build from a snapshot of the tracked files
