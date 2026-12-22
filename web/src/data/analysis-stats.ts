@@ -150,12 +150,19 @@ function roleOf(e: ExecutionMetrics): Role {
   return { kind: "ungraded" };
 }
 
+/** The boards' order of two attempts, in which a regrade and a retry keep the place of the run they stand for.
+ *  One the order leaves out comes after the rest; 0 for two such attempts, as when the API sent no order. */
+function sampleOrder(x: ExecutionMetrics, y: ExecutionMetrics): number {
+  const [a, b] = [x.detail?.sample_place ?? Infinity, y.detail?.sample_place ?? Infinity];
+  return a === b ? 0 : a - b;
+}
+
 /** Each counted attempt with its round: one per run group and repeat ordinal, so several run groups of one
  *  configuration are successive rounds; with no recorded ordinal, the attempt's order among its task's attempts. */
 function rounds(executions: readonly ExecutionMetrics[]): { e: ExecutionMetrics; reward: number; solved: boolean | null; round: string }[] {
   const places = new Map<string, Map<string, number>>();
   return [...executions]
-    .sort((x, y) => (x.started_at ?? "").localeCompare(y.started_at ?? ""))
+    .sort((x, y) => sampleOrder(x, y) || (x.started_at ?? "").localeCompare(y.started_at ?? ""))
     .flatMap((e) => {
       // A replaced attempt takes no place, and a run takes one however many of its grades are listed;
       // an attempt left out of the rates keeps its place, so it cannot shift the next.

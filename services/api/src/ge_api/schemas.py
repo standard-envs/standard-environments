@@ -6652,6 +6652,9 @@ class ObservabilitySnapshotRead(BaseModel):
     trials: dict[str, TrialDetail]
     tasks: dict[str, ObservedTaskRead]
     projections: dict[str, TraceProjectionRead]
+    # A trial set's ids in the order the boards number a task's repeats, where a regrade
+    # and a retry keep their run's place; a run group and a round send none.
+    sample_order: list[UUID] | None = None
 
 
 class TraceMetricsRead(BaseModel):

@@ -172,7 +172,9 @@ export async function snapshotReport(raw: unknown, groupId: string, kind: "run_g
   const snapshot = z.object({ group: z.unknown().nullable(), lineage: z.array(lineageWireSchema),
     projections: z.record(z.string(), z.unknown()).default({}),
     jobs: z.record(z.string(), z.unknown()), trials: z.record(z.string(), z.unknown()), tasks: z.record(z.string(), z.unknown()),
+    sample_order: z.array(z.string()).nullish(),
   }).parse(raw);
+  const places = new Map(snapshot.sample_order?.map((id, place) => [id, place]));
   snapshot.jobs = { ...snapshot.jobs };
   const group = snapshot.group ? fromWire(groupWireSchema.parse(snapshot.group)) : { targets: [] };
   const rows = snapshot.lineage.map((row) => ({ jobId: row.job_id, taskId: row.task_id, targetOrdinal: row.target_ordinal,
@@ -201,7 +203,8 @@ export async function snapshotReport(raw: unknown, groupId: string, kind: "run_g
   const gradingRows = additionalGradingRows(snapshot.jobs, rows);
   const gradings = gradingRows.length ? (await projectRunObservability({ groupId, group, rows: gradingRows, records, kind }, signal)).executions : undefined;
   const active = Object.values(snapshot.jobs).map((value) => jobSchema.parse(value)).filter((job) => job.grading_purpose === "additional" && isActiveStatus(job.status)).length;
-  return { ...report, ...(gradings ? { gradings } : {}), ...(active ? { gradings_active: active } : {}), executions: report.executions.map((entry) => {
+  return { ...report, ...(gradings ? { gradings } : {}), ...(active ? { gradings_active: active } : {}), executions: report.executions.map((execution) => {
+    const place = places.get(execution.trial_id ?? ""), entry = place == null ? execution : { ...execution, detail: { ...execution.detail!, sample_place: place } };
     if (entry.trial_id && joblessTrials.has(entry.trial_id)) return { ...entry, trace_readable: false };
     return entry.trial_id && snapshot.projections[entry.trial_id] ? enrichTrace(entry, snapshot.projections[entry.trial_id]) : entry;
   }) };

@@ -54,3 +54,101 @@
   status: pass
   method: "After the rebase onto eb4074a10: read the passages on trial_ids with replaced and on what Export writes (is_current false for a replaced trial) against boardTrials in benchmark-analyze.tsx, _add_attempts in analyze_stats.py and roleOf in analysis-stats.ts. The rest of the note was not re-read."
   details: "No text change: a replaced attempt still leaves the export's statistics by its mark, before a regrade is counted."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1284-export-regraded-run"
+  at: "2026-12-22T10:48:39.172503Z"
+  kind: reread
+  status: pass
+  method: "Read the scored-round ordering passage (lines 1980 to 1998) and the numbered_stored_trials paragraph against _round_statement, stored_sample_order and numbered_stored_trials in dataset_leaderboard.py; the compiled SQL of numbered_stored_trials and eligible_round_trials over community_scope is identical before and after. The rest of the note was not re-read."
+  details: "No text change: the stored order key moved into stored_sample_order, which the trial-set read of observability.py now shares; the numbering itself is the same."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/sta-1284-export-regraded-run"
+  at: "2026-12-22T10:48:41.761941Z"
+  kind: reread
+  status: pass
+  method: "Read the round rule and the POST /observability/trials paragraph against rounds and sampleOrder in analysis-stats.ts, snapshotReport in run-observability.ts, boardTrials in benchmark-analyze.tsx, _sample_order and indexed_snapshot in observability.py, and stored_sample_order in dataset_leaderboard.py. The rest of the note was not re-read."
+  details: "The export orders a task's attempts by the board's stored key, sent as sample_order, so a regrade and a retry keep their run's place; the trial-set read is the one that sends it."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1284-export-regraded-run"
+  at: "2026-12-22T10:48:44.347236Z"
+  kind: reread
+  status: pass
+  method: "Read the analyze-metrics-export sentence (line 139) against the edited paragraph of docs_seed/analyze.json. The rest of the note was not re-read."
+  details: "No text change: the paragraph still lists the files and the attempts their summaries leave out; it now also says a regrade or a retry stays in its run's round, and that regrades counts listed regrades."
+- note: "okf/architectures/rest-inventory.md"
+  by: "claude/sta-1284-export-regraded-run"
+  at: "2026-12-22T10:48:46.957501Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because openapi.json, schemas.py and dataset_leaderboard.py changed. ObservabilitySnapshotRead gained the optional sample_order and an order key moved into a function. Searched each body for sample_order, sample order, order_started_at, observability/trials, ObservabilitySnapshot, numbered_stored_trials and observability.py: no match. None of these notes was re-read."
+  details: "No text change."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1284-export-regraded-run"
+  at: "2026-12-22T10:48:46.957501Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because openapi.json, schemas.py and dataset_leaderboard.py changed. ObservabilitySnapshotRead gained the optional sample_order and an order key moved into a function. Searched each body for sample_order, sample order, order_started_at, observability/trials, ObservabilitySnapshot, numbered_stored_trials and observability.py: no match. None of these notes was re-read."
+  details: "No text change."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-1284-export-regraded-run"
+  at: "2026-12-22T10:48:46.957501Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because openapi.json, schemas.py and dataset_leaderboard.py changed. ObservabilitySnapshotRead gained the optional sample_order and an order key moved into a function. Searched each body for sample_order, sample order, order_started_at, observability/trials, ObservabilitySnapshot, numbered_stored_trials and observability.py: no match. None of these notes was re-read."
+  details: "No text change."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/sta-1284-export-regraded-run"
+  at: "2026-12-22T10:48:46.957501Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because openapi.json, schemas.py and dataset_leaderboard.py changed. ObservabilitySnapshotRead gained the optional sample_order and an order key moved into a function. Searched each body for sample_order, sample order, order_started_at, observability/trials, ObservabilitySnapshot, numbered_stored_trials and observability.py: no match. None of these notes was re-read."
+  details: "No text change."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/sta-1284-export-regraded-run"
+  at: "2026-12-22T10:48:46.957501Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because openapi.json, schemas.py and dataset_leaderboard.py changed. ObservabilitySnapshotRead gained the optional sample_order and an order key moved into a function. Searched each body for sample_order, sample order, order_started_at, observability/trials, ObservabilitySnapshot, numbered_stored_trials and observability.py: no match. None of these notes was re-read."
+  details: "No text change."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/sta-1284-export-regraded-run"
+  at: "2026-12-22T10:48:46.957501Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because openapi.json, schemas.py and dataset_leaderboard.py changed. ObservabilitySnapshotRead gained the optional sample_order and an order key moved into a function. Searched each body for sample_order, sample order, order_started_at, observability/trials, ObservabilitySnapshot, numbered_stored_trials and observability.py: no match. None of these notes was re-read."
+  details: "No text change."
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "claude/sta-1284-export-regraded-run"
+  at: "2026-12-22T10:48:46.957501Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because openapi.json, schemas.py and dataset_leaderboard.py changed. ObservabilitySnapshotRead gained the optional sample_order and an order key moved into a function. Searched each body for sample_order, sample order, order_started_at, observability/trials, ObservabilitySnapshot, numbered_stored_trials and observability.py: no match. None of these notes was re-read."
+  details: "No text change."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1284-export-regraded-run"
+  at: "2026-12-22T10:48:46.957501Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because openapi.json, schemas.py and dataset_leaderboard.py changed. ObservabilitySnapshotRead gained the optional sample_order and an order key moved into a function. Searched each body for sample_order, sample order, order_started_at, observability/trials, ObservabilitySnapshot, numbered_stored_trials and observability.py: no match. None of these notes was re-read."
+  details: "No text change."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-1284-export-regraded-run"
+  at: "2026-12-22T10:48:46.957501Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because openapi.json, schemas.py and dataset_leaderboard.py changed. ObservabilitySnapshotRead gained the optional sample_order and an order key moved into a function. Searched each body for sample_order, sample order, order_started_at, observability/trials, ObservabilitySnapshot, numbered_stored_trials and observability.py: no match. None of these notes was re-read."
+  details: "No text change."
+- note: "okf/adrs/adr-0058-custom-benchmark-rounds-freshness.md"
+  by: "claude/sta-1284-export-regraded-run"
+  at: "2026-12-22T10:48:46.957501Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because openapi.json, schemas.py and dataset_leaderboard.py changed. ObservabilitySnapshotRead gained the optional sample_order and an order key moved into a function. Searched each body for sample_order, sample order, order_started_at, observability/trials, ObservabilitySnapshot, numbered_stored_trials and observability.py: no match. None of these notes was re-read."
+  details: "No text change."
+- note: "okf/adrs/adr-0070-compaction-and-window-outside-scoring.md"
+  by: "claude/sta-1284-export-regraded-run"
+  at: "2026-12-22T10:48:46.957501Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because openapi.json, schemas.py and dataset_leaderboard.py changed. ObservabilitySnapshotRead gained the optional sample_order and an order key moved into a function. Searched each body for sample_order, sample order, order_started_at, observability/trials, ObservabilitySnapshot, numbered_stored_trials and observability.py: no match. None of these notes was re-read."
+  details: "No text change."

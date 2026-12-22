@@ -272,6 +272,21 @@ describe("regrades on a board's list", () => {
     const [luna] = summarize(rows).configurations;
     expect([luna.passRate.n, luna.passRate.mean]).toEqual([2, 0.75]);
   });
+
+  /** The row at this place in the board's order, or at none. */
+  const placed = (e: ExecutionMetrics, sample_place?: number): ExecutionMetrics => ({ ...e, detail: { ...e.detail!, sample_place } });
+
+  it("keeps a regraded run in its own round by the board's order", () => {
+    // Both tasks ran twice, 1 then 0; the regrade of a's first attempt started after a's second.
+    const [luna] = summarize([placed(regrade("luna-a-0", 9, 1), 0), placed(listed("luna", "a", 5, 0), 2), placed(listed("luna", "b", 0, 1), 1), placed(listed("luna", "b", 6, 0), 3)]).configurations;
+    expect([luna.reward.n, luna.reward.mean, luna.reward.sd]).toEqual([2, 0.5, expect.closeTo(Math.SQRT1_2)]);
+  });
+
+  it("puts an attempt the board's order leaves out after the task's others, however the rows arrive", () => {
+    // a's first attempt has no place, so a reads 0 then 1 against b's 1 then 0: both rounds average 0.5.
+    const rows = [listed("luna", "a", 0, 1), placed(listed("luna", "a", 5, 0), 0), placed(listed("luna", "b", 0, 1), 1), placed(listed("luna", "b", 6, 0), 2)];
+    for (const listing of [rows, [...rows].reverse()]) expect(summarize(listing).configurations[0].reward.sd).toBeCloseTo(0);
+  });
 });
 
 describe("other judges", () => {

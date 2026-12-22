@@ -1234,13 +1234,17 @@ replacement that rewrote its original trial row in place is the slot's only reco
 Other rules that hide or relabel results in these statistics (all lanes):
 
 - A round is one run group's repeat ordinal, so exported run groups of one configuration
-  are separate rounds; an attempt with no recorded ordinal takes its order among the task's
-  attempts by start time, where a replaced attempt takes no place, a run and its regrades take
-  one place together, and a left-out system failure, grading failure or ungraded attempt keeps
-  its place. A regrade listed without its original is placed by its own, later start, so it can
-  land in a later round than its run did. Each round is one observation, so an interval needs
-  two rounds and is empty below that (the dashboard says "needs 2+ rounds"). Intervals are not
-  clamped to [0, 1].
+  are separate rounds; an attempt with no recorded ordinal, as in every board's Export, takes
+  its order among the task's attempts, where a replaced attempt takes no place, a run and its
+  regrades take one place together, and a left-out system failure, grading failure or ungraded
+  attempt keeps its place. That order is the board's: `sample_order` in the trial-set read lists
+  the ids by the key stored in `trial_outcomes` (`stored_sample_order`), so a regrade and a retry
+  keep the place of the run they stand for, and a trial with no stored key goes by its own
+  finish. A custom benchmark's board numbers rounds inside each run group, while the export keeps
+  one sequence per task across a configuration's run groups. With no `sample_order` (an older API)
+  attempts go by their own start. Each round is one observation, so an interval needs two rounds
+  and is empty below that (the dashboard says "needs 2+ rounds"). Intervals are not clamped to
+  [0, 1].
 - Per-round pass rates and mean rewards, and so the intervals and comparisons, use only the
   tasks counted in every round; a task missing from one round (a system or grading
   failure or an ungraded attempt) is left out of them, and stays in the task rows and pass@k.
@@ -1290,7 +1294,8 @@ private, no-store responses with principal variation headers. Metrics no longer 
 A custom benchmark's model rows (2026-10-17) use `POST /observability/trials` with the
 row's leaderboard evidence trial ids for Task QA, and Export sends the trial ids the stored board lists for each lineup run group (2026-10-27), read through the round path: any invisible id
 refuses the whole set with 404, and a list over the snapshot's entry limit (repeated
-ids counted) is refused with 413 before any query. Executions carry the row's `comparison` identity, which keys
+ids counted) is refused with 413 before any query. Only this read answers with `sample_order`: the asked
+ids in the boards' order of a task's repeats, without other judges' gradings. Executions carry the row's `comparison` identity, which keys
 their configuration ahead of `requested`, so pooled harness versions stay one series.
 A row's snapshot is cached in the browser until its trial list changes (an Export snapshot also until the board's `computed_at` changes).
 Standard follows Zero's stored row. Analyze reads the active Model rows over REST on a matching definition notice

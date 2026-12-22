@@ -295,10 +295,10 @@ export function buildExport(reports: readonly MetricsReport[], options: ExportOp
     filters: { run_filter: options.filter, include_criterion_text: options.includeCriterionText },
     statistics: {
       pass_line: options.passLine,
-      method: "Attempts with failure_class=system or grader, failed attempts with no failure_class (counted in ungraded), ungraded attempts and attempts a retry replaced are left out of rates; "
-        + "failure_class=agent counts as reward 0. "
-        + "A regraded run counts by the grade its board kept, and regrades counts every listed regrade, each of which is also in runs or in the column for why it was left out. "
-        + "Intervals are 95% Student's t over rounds (each run group's repeat ordinal, else attempt order per task); comparisons are Welch's t on the tasks both configurations ran. "
+      method: "Rates leave out four kinds of attempt, each counted in its own summary column: system_failures (failure_class=system), grading_failures (failure_class=grader), "
+        + "ungraded (no grade, or status=failed with an empty failure_class) and retried (a later retry replaced it). agent_failures (failure_class=agent) stay in runs as reward 0. "
+        + "A regraded run counts by the grade its board kept, and regrades counts every listed regrade, each of which is also in runs or in one of those four columns. "
+        + "Intervals are 95% Student's t over rounds (each run group's repeat ordinal, else the board's order of a task's attempts, where a regrade or a retry keeps the place of the run it stands for); comparisons are Welch's t on the tasks both configurations ran. "
         + "pass@k (Chen et al. 2021) and pass^k (Yao et al. 2025) use one k per configuration: its fewest counted runs on any task. "
         + "Rows with grading_purpose=additional are other judges' grades of a run, read only by the judge files. "
         + "Judge consistency counts an agent output judged two or more times (an original, its regrades and other judges' gradings) as one example: verdict flip rate is the share "

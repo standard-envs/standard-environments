@@ -19442,6 +19442,21 @@
             "title": "Projections",
             "type": "object"
           },
+          "sample_order": {
+            "anyOf": [
+              {
+                "items": {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sample Order"
+          },
           "tasks": {
             "additionalProperties": {
               "$ref": "#/components/schemas/ObservedTaskRead"
