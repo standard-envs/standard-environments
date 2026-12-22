@@ -19,7 +19,7 @@ One sentence per rule. Reasons and history belong in tickets and PRs.
 13. No API or worker process holds application data in memory across requests: it reads the stored row that owns the data, and a change reaches it as an event, because a value held in memory is as wrong as a REST read where an event exists.
 14. Add no new gate, check, refusal or fail-closed step to a build, push, deploy, merge or run unless the principal asked for it, and answer a review finding that asks for one with this rule instead of building it (2026-12-05: a deploy-time image digest check was built from a review finding).
 15. Before changing a function, find every caller, including indirect calls through wrappers and callbacks, and check which inputs, return values, exceptions and side effects each relies on.
-16. After each change, including a review fix, check the assumptions the function makes about its dependencies and follow each caller through to what gets saved, returned or shown to the user.
+16. After each change, including a review fix, verify every caller’s results, exceptions and side effects, trace what gets saved or shown to users, and check the function’s assumptions about its dependencies.
 
 ## UI
 
