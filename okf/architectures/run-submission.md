@@ -4288,7 +4288,13 @@ built from the same pieces (`_group_inputs_readable` over `_hidden_group_arms`, 
 same submitter override, trial-less job arm, and 3-valued `IS NOT TRUE` semantics while
 probing each contributing trial via correlated `EXISTS (... OFFSET 0)` in `_hidden_trials_probe`
 so `OFFSET 0` keeps the subquery boundary; `group_trial_data_readable_to` and
-`_hidden_shared_group_ids` retain the join arm). The group branch of `shared_analysis` pairs it
+`_hidden_shared_group_ids` retain the join arm by default). `GET /run-groups`
+(`list_run_groups`) asks `group_trial_data_readable_to` with `probe_each_trial=True`, the same
+predicates and purge filter read through that probe: the list asks it for every group up to
+the page's end, the ones its offset skips too, and on a 16,824-trial fixture the join arm read
+about 16,000 trials for each one (STA-1297, 2026-12-22). The detail read,
+`_evidence_readable_groups`, the cohort and the verdict check keep the join arm. The group
+branch of `shared_analysis` pairs it
 with `shared_group` (alongside the named-job branch and outer analysis read gates) to gate
 reports published over a group, where an unreadable input fails the group branch for
 non-submitters while a purge alone does not (2026-11-28, probe 2026-12-14). The Runs list reads

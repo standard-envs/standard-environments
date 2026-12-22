@@ -1,0 +1,49 @@
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1297-runs-list-trial-probe"
+  at: "2026-12-22T17:52:06.840299Z"
+  kind: reread
+  status: pass
+  method: "Reread lines 4282-4300 of the stored run-group visibility paragraph against run_group_visibility.py:354-368 (group_trial_data_readable_to, probe_each_trial default False, passed to _group_inputs_readable) and run_group_summaries.py:520-535 (list_run_groups passes probe_each_trial=True); the other four callers (run_group_summaries.py:499, run_groups.py:273 and 1845, comparison_verdict_reads.py:78) checked by rg to pass no keyword."
+  details: "GET /run-groups now asks the trial-data check through the OFFSET 0 per-trial probe; other callers keep the join arm."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1297-runs-list-trial-probe"
+  at: "2026-12-22T17:52:35.401757Z"
+  kind: reread
+  status: pass
+  method: "Reread lines 4290-4300 after rewrapping the STA-1297 sentence (text unchanged) against the same code: run_group_visibility.py:354-366 and run_group_summaries.py:520-535."
+  details: "Rewrapped the STA-1297 sentence; content unchanged."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1297-runs-list-trial-probe"
+  at: "2026-12-22T17:52:48.664215Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because run-submission.md changed. Searched each note for group_trial_data_readable_to, list_run_groups, probe_each_trial, _hidden_trials_probe and GET /run-groups: no match in any of the five. Not read in full."
+  details: "No text depends on the Runs list trial-data probe."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "claude/sta-1297-runs-list-trial-probe"
+  at: "2026-12-22T17:52:48.664215Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because run-submission.md changed. Searched each note for group_trial_data_readable_to, list_run_groups, probe_each_trial, _hidden_trials_probe and GET /run-groups: no match in any of the five. Not read in full."
+  details: "No text depends on the Runs list trial-data probe."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1297-runs-list-trial-probe"
+  at: "2026-12-22T17:52:48.664215Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because run-submission.md changed. Searched each note for group_trial_data_readable_to, list_run_groups, probe_each_trial, _hidden_trials_probe and GET /run-groups: no match in any of the five. Not read in full."
+  details: "No text depends on the Runs list trial-data probe."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "claude/sta-1297-runs-list-trial-probe"
+  at: "2026-12-22T17:52:48.664215Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because run-submission.md changed. Searched each note for group_trial_data_readable_to, list_run_groups, probe_each_trial, _hidden_trials_probe and GET /run-groups: no match in any of the five. Not read in full."
+  details: "No text depends on the Runs list trial-data probe."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/sta-1297-runs-list-trial-probe"
+  at: "2026-12-22T17:52:48.664215Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because run-submission.md changed. Searched each note for group_trial_data_readable_to, list_run_groups, probe_each_trial, _hidden_trials_probe and GET /run-groups: no match in any of the five. Not read in full."
+  details: "No text depends on the Runs list trial-data probe."
