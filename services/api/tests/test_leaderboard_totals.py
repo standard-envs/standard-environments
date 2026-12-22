@@ -1136,6 +1136,7 @@ async def test_each_start_pass_backfills_the_totals(monkeypatch, caplog):
             "queue_stale_sentinels",
             "queue_unstarted_receipts",
             "queue_refusal_labels",
+            "queue_failure_classes",
             "queue_lineage_retained",
             "queue_missing_ttft",
             "queue_published_nonpublic_benchmarks",
@@ -1186,6 +1187,7 @@ async def test_each_start_pass_backfills_the_totals(monkeypatch, caplog):
         "backfill_reader_totals",
     }
     assert order.index("queue_missing_ttft") < order.index("_project_families")
+    assert order.index("queue_failure_classes") < order.index("_project_families")
     assert order.index("backfill_task_totals") > max(map(order.index, others))
     # A benchmark's readers are compared with its owner's rows, so they come after.
     assert order[-2:] == ["backfill_task_totals", "backfill_reader_totals"]

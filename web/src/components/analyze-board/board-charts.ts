@@ -640,6 +640,7 @@ export function outcomes(v: View, scope: string): Built {
     { label: "Scored, no answer", color: "#d6a53a", test: (o) => o.outcome_class === "scored" && o.no_answer },
     { label: "Scored, refusal", color: "#c96b6b", test: (o) => o.outcome_class === "scored" && o.refusal },
     { label: "Failed (agent)", color: "#f68079", test: (o) => failedBy(o) === "agent" },
+    { label: "Failed (grading)", color: "#a9744f", test: (o) => failedBy(o) === "grader" },
     { label: "Failed (system)", color: "#9aa4b0", test: (o) => failedBy(o) === "system" },
     { label: "Unscored", color: "#b9a7d6", test: (o) => o.outcome_class === "unscored" },
     { label: "Void", color: "#d7dce2", test: (o) => o.outcome_class === "void" },

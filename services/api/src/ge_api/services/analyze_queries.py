@@ -5,7 +5,8 @@ from ge_api.services.agent_receipts import EARLIER_RECEIPT_TEXT
 from ge_api.services.metric_registry import REWARD_PREFIX, STORED_METRICS
 
 #: Counted trials' (config, task `org/name`, key, value) rows, then per-task cells:
-#: values from scored trials, `agent_failure` from agent failures too, void from none.
+#: values from scored trials, `agent_failure` from agent failures too; void, grading and
+#: platform failures from none.
 RAW = """
 WITH {MEMBERS},
 o AS (
@@ -13,7 +14,7 @@ o AS (
     JOIN trial_outcomes t ON t.trial_id = m.trial_id),
 counted AS (
   SELECT * FROM o WHERE o.outcome_class <> 'void'
-    AND (o.outcome_class <> 'failed' OR o.fclass IS DISTINCT FROM 'system')),
+    AND (o.outcome_class <> 'failed' OR COALESCE(o.fclass, 'agent') = 'agent')),
 raw AS (
   SELECT o.config, o.task_org || '/' || o.task_name AS task, 'reward' AS key,
          o.score_reward AS value,

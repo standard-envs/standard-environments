@@ -466,6 +466,13 @@ it("counts an unscored attempt in the outcome stack as its own segment", () => {
   expect(unscored).toBeDefined();
 });
 
+it("draws a failure while grading as its own outcome segment, not the agent's", () => {
+  const [first] = stored.configurations;
+  const failed = (fclass: string, trials: number) => ({ config: first.key, outcome_class: "failed", fclass, no_answer: false, trials, tasks: 1 });
+  const series = outcomes(patched({ outcomes: [failed("agent", 1), failed("grader", 5), failed("system", 2)] }), "all").opt.series as { name: string; data: { value: number }[] }[];
+  expect(series.map((s) => [s.name, s.data[0].value])).toEqual([["Failed (agent)", 1], ["Failed (grading)", 5], ["Failed (system)", 2]]);
+});
+
 /** A stored pairing of two graders, `recall` and `review`, over the given row ids and cases. */
 const pairing = (configs: { config: string; a: number; b: number }[], cases: [number, number][] = []) =>
   ({ pairs: [{ a: "recall", b: "review", configs, cases, config_level: null, case_level: null }] });
@@ -1258,7 +1265,7 @@ it("splits a trial's wall time into setup and agent work and puts grading after 
 it("divides the attempt-level agent failure rate by counted attempts only, as the stored measure does", () => {
   const scored = stored.outcomes.find((o) => o.outcome_class === "scored")!;
   const row = (outcome_class: string, fclass: string | null) => ({ ...scored, config: "c0", outcome_class, fclass, trials: 1, tasks: 1 });
-  const v = patched({ outcomes: [row("scored", null), row("failed", "agent_error"), row("failed", "system"), row("void", null)] });
+  const v = patched({ outcomes: [row("scored", null), row("failed", "agent"), row("failed", "system"), row("failed", "grader"), row("void", null)] });
   const html = tooltipHtml(CARDS.find((c) => c.id === "r-fail")!.upright!(v, { scope: "all", metric: "agent_failure", tau: "0.5" }, wide).opt);
   expect(html).toContain("(1 of 2 attempts)");
 });

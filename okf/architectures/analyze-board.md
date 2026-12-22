@@ -55,6 +55,7 @@ covers:
   - "services/api/migrations/versions/20261112_drop_board_config_sampled.py"
   - "services/api/src/ge_api/services/board_inputs.py"
   - "services/api/migrations/versions/20261103_trial_failure_class.py"
+  - "services/api/migrations/versions/20261222_grader_failure_class.py"
   - "services/api/migrations/versions/20261103_analyze_board_cells.py"
   - "services/api/tests/test_board_inputs.py"
   - "services/api/migrations/versions/20261102_watched_groups.py"
@@ -2166,10 +2167,11 @@ picked a nested loop, which compared every cell with every entry: 4.5 s for a gr
 10,930 cells and 28 of a rebuild pass's 42 s, to delete nothing.
 
 Three inputs the board used to derive from raw rows are projected with each trial:
-`trial_outcomes.failure_class` (`system` or `agent`, of a failed trial only, from its job's
-failure reason; the reason is a watched column of the score trigger), an `agent_failure`
+`trial_outcomes.failure_class` (`agent`, `grader` or `system`, of a failed trial only, by
+`board_inputs.class_of_failure`; the job's failure reason is a watched column of the score
+trigger), an `agent_failure`
 row in `trial_metric_values` (1 for an agent failure, 0 for a scored trial, none for a
-void, unscored or system-failed one) and, on a run's root trial, `retried:<usage key>` and
+void, unscored, grading-failed or system-failed one) and, on a run's root trial, `retried:<usage key>` and
 `retried_attempts` (what its earlier attempts spent and how many there were, so a task
 whose retry recorded no usage still counts as retried). `BASE` reads none of these rows as a
 measure, because it reads a stored row only for a registry key or a `reward:*` dimension, and it
@@ -2177,8 +2179,12 @@ takes `agent_failure` from `trial_outcomes`. `board_inputs.py` holds these as pu
 backfill (a few hundred rows a commit, no re-projection, no board marked) share. The
 backfill skips a row another writer stored after it read the row missing (a second
 start-up pass against the same database, or the live drain), so the pass goes on to its
-later start-up marks, and sets a class only where it is still missing, so a class the live
-drain wrote after the backfill's read stands.
+later start-up marks. It sets no class: `queue_failure_classes`, a later step of the same
+start-up pass, applies `class_of_failure` to every stored failed outcome and queues each
+family holding one stored under another class or none, so the ordinary drain re-projects it
+and marks its boards (STA-1222; 883 of 1,996 failed outcomes in 205 families, 2026-12-22).
+A corrected family no longer matches. One an older worker projects after the pass waits for
+the family's next change or a worker restart.
 
 A scored trial changes no board in its own transaction: the drain marks, and the owner's
 rebuild pass builds. While the trial's run still has a job going, the mark is a `score`
@@ -3074,7 +3080,8 @@ export as two configurations. On a custom board each execution carries the run a
 names; a public export names no run, since the community pool has none. A board export
 records no row filter, since the board applies none. A Ranked card over a measure with no better direction (`neutral`, such as
 tool calls) still sorts largest first, and its subtitle says the
-order is by size alone. The Trial outcomes stack has a Scored, refusal segment beside Scored, no answer, and an Unscored
+order is by size alone. The Trial outcomes stack has a Scored, refusal segment beside Scored, no answer, a Failed (grading)
+segment between Failed (agent) and Failed (system), and an Unscored
 segment for an attempt the projector classes `unscored`. A pair of graders too small for either agreement level
 (fewer than three run groups and five cases) gets a row naming its counts, and a pair with
 only one level gets a row naming what the other needs. No card draws a line series but the
@@ -3315,14 +3322,20 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   Admission uses the executed `Task.version` (matching Dataset evidence and model windows), while representative ranking uses the family version (so a returned fork ranks at its parent's version).
   **Shared-digest disjoint-window boundary:** two complete groups sharing one `config_digest` with disjoint version windows still share one representative per digest ordinal (matching the graded leaderboard), so a group that completes on the newer version takes that ordinal from its sibling.
   **Same-pool unpositioned boundary:** because `trial_outcomes.ungraded` carries no round identity and `trials` carries no attempt-slot column, a late partial-round failed or void attempt sharing the exact same `round_pool` (a multi-attempt Benchmark `RunGroup` or Dataset `'community'` pool), `config_digest`, and already-sampled admitted `(task_id, version)` remains unpositioned and counts in `outcomes`, `meta["trial_ids"]`, and `analyze_board_trials`.
-  A failed attempt whose `fclass` is not `system` also counts in `agent_failure`, including the board's Sectors `agent_failure` cells (`analyze_sectors.KEYS`); a void or system failure counts in `outcomes` only.
+  A failed attempt whose `fclass` is `agent` also counts in `agent_failure`, including the board's Sectors `agent_failure` cells (`analyze_sectors.KEYS`); a void, grading or system failure counts in `outcomes` only.
   None counts in reward, cost, tokens, wall time, reward Sectors cells, or the public `measures`, `bytask`, and sectors parts (which read reward cells and `MEASURED` only).
   Only a failed attempt takes a failure
-  class from its job's reason, so a scored attempt in a job with a reason stays plain
-  scored. An agent failure, including a failed
-  attempt with no job reason, counts in the outcome breakdown (class `agent`) and the
-  agent failure rate; a void, unscored or platform-failed attempt shows in the outcome
-  breakdown only. Reward, cost, tokens, time and criteria come from scored attempts, as the
+  class, so a scored attempt in a job with a reason stays plain
+  scored. The first rule that matches decides, on every lane: `system` when the payer rule
+  (`payer.failure_class`) names the job's reason the platform's; `grader` when the job is a
+  regrade (`retry_of_trial_id`), which runs no agent, or the attempt recorded phase
+  `verifier`; `system` when its code says the task's image never came up
+  (`task_image_build_failed`, `environment_image_unavailable`); else `agent`, a failed
+  attempt with no reason or record included (STA-1222). `agent_environment_error` stays
+  `agent`, since its rows do not record which were the platform's fault. The payer rule
+  itself is unchanged, so no charge moves. An `agent` failure counts in the outcome
+  breakdown and the agent failure rate; a void, unscored, grading-failed or platform-failed
+  attempt shows in the outcome breakdown only, a grading failure as Failed (grading). Reward, cost, tokens, time and criteria come from scored attempts, as the
   leaderboard's usage does.
 - **A viewer who cannot read every covered trial, or whose leaderboard hides a covered
   run, is refused the board (404).** These are the existing trial-set rule
@@ -3456,7 +3469,7 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   interval, a gap on fewer than five tasks shows its
   n, a Rasch ability placed on fewer than five tasks shows "(n = k)" the same way, Trial outcomes counts attempts including those a retry replaced, and
   Failure signals add the attempt-level agent-failure rate beside the task average, over the attempts the stored
-  measure counts (void and system failures left out, `analyze_queries.py`).
+  measure counts (void, grading and system failures left out, `analyze_queries.py`).
 - **A fraction ranking starts at zero** unless a value drawn falls below it. On a ranking, a
   fraction or reward measure (registry unit `reward`) whose stored and drawn values all lie in
   0 to 1 has its interval drawn, printed and shown in the tooltip from 0 to 1 at most, since the

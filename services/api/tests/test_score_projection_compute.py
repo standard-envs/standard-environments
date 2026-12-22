@@ -28,7 +28,13 @@ from session_reads_support import Rows
 from ge_api.services import score_projection
 from ge_api.services.metric_registry import AGENT_FAILURE
 from ge_api.services.reward_policy import PREFERRED_REWARD_DIMENSION
-from ge_core.harbor.attempt_outcome import NO_ANSWER, REFUSAL, SCORE_REASON_KEY
+from ge_core.harbor.attempt_outcome import (
+    ATTEMPT_FAILURE_KEY,
+    ATTEMPT_OUTCOME_KEY,
+    NO_ANSWER,
+    REFUSAL,
+    SCORE_REASON_KEY,
+)
 from ge_core.reward_map import DEFAULT_ROW, RewardMapRow
 
 # --- _metric_values -----------------------------------------------------------
@@ -505,6 +511,46 @@ async def test_a_failed_trial_has_the_failure_class_its_job_reason_gives(
     run = await _compute(monkeypatch, [failed, _loaded(B), platform])
     classes = {t: o["failure_class"] for t, o in run.projection.outcomes.items()}
     assert classes == {A: "agent", B: None, C: "system"}
+
+
+def _failed(trial_id: UUID, phase: str, code: str, **fields: Any) -> SimpleNamespace:
+    """A failed trial as ingest stores it: its phase and code on the payload, and the
+    code as its job's reason."""
+    return _loaded(
+        trial_id,
+        outcome_class="failed",
+        failure_reason=code,
+        harbor_payload={
+            ATTEMPT_OUTCOME_KEY: "failed",
+            ATTEMPT_FAILURE_KEY: {
+                "phase": phase,
+                "code": code,
+                "message": None,
+                "retryable": True,
+            },
+        },
+        **fields,
+    )
+
+
+async def test_only_an_agents_own_failure_stores_the_agent_failure_measure(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """A failure while grading, a failed regrade and a task image that never built get
+    their own classes and no agent-failure row; the agent's own failure keeps its 1."""
+    graded = _failed(A, "verifier", "verifier_not_scored")
+    regrade = _failed(B, "agent", "agent_environment_error", retry_of_trial_id=A)
+    image = _failed(C, "agent", "task_image_build_failed")
+    own = _failed(D, "agent", "agent_environment_error")
+    run = await _compute(monkeypatch, [graded, regrade, image, own])
+    classes = {t: o["failure_class"] for t, o in run.projection.outcomes.items()}
+    assert classes == {A: "grader", B: "grader", C: "system", D: "agent"}
+    stored = {
+        trial: row["value"]
+        for (trial, key), row in run.projection.metric_values.items()
+        if key == AGENT_FAILURE
+    }
+    assert stored == {D: 1.0}
 
 
 async def test_an_unscored_sentinel_without_agent_output_moves_to_ungraded(

@@ -7,12 +7,11 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Iterable, Mapping
-from typing import Any, cast
+from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import Insert, insert
-from sqlalchemy.engine import CursorResult
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.tables import JobSubmission, Trial, TrialMetricValue, TrialOutcome
@@ -23,6 +22,11 @@ from ge_api.services.metric_registry import (
     RETRIED_PREFIX,
     USAGE_KEYS,
 )
+from ge_core.harbor.attempt_outcome import (
+    ATTEMPT_FAILURE_KEY,
+    ENVIRONMENT_IMAGE_UNAVAILABLE,
+    TASK_IMAGE_BUILD_FAILED,
+)
 from ge_core.metering.payer import failure_class
 
 logger = logging.getLogger(__name__)
@@ -32,18 +36,36 @@ OUTCOMES_PER_COMMIT = 200
 ROOTS_PER_COMMIT = 20
 
 
-def class_of_failure(outcome_class: str, failure_reason: str | None) -> str | None:
-    """A failed trial's class from its job's reason (no reason is the agent's); None
-    for any other outcome, as the board classes failed trials only."""
-    return failure_class(failure_reason) if outcome_class == "failed" else None
+#: Agent-phase failure codes that say the task's image never came up, so no agent ran.
+IMAGE_FAILURES = frozenset({TASK_IMAGE_BUILD_FAILED, ENVIRONMENT_IMAGE_UNAVAILABLE})
+
+
+def class_of_failure(
+    outcome_class: str,
+    failure_reason: str | None,
+    failure: Any = None,
+    *,
+    regrade: bool = False,
+) -> str | None:
+    """A failed trial's class, None for any other outcome: from its job's reason, its
+    recorded *failure* and whether it is a *regrade*, which runs no agent."""
+    if outcome_class != "failed":
+        return None
+    recorded = failure if isinstance(failure, Mapping) else {}
+    # The payer rule calls whatever is not the platform's `agent`; statistics split it.
+    if failure_class(failure_reason) == "system":
+        return "system"
+    if regrade or recorded.get("phase") == "verifier":
+        return "grader"
+    return "system" if recorded.get("code") in IMAGE_FAILURES else "agent"
 
 
 def agent_failure_value(outcome_class: str, failure_class_: str | None) -> float | None:
-    """The agent-failure measure of one trial: 1 when it failed for the agent's reason,
-    0 when scored, none for void, unscored and platform failures (counted nowhere)."""
+    """The agent-failure measure of one trial: 1 when the agent failed, 0 when scored,
+    none for void, unscored, grading and platform failures (counted nowhere)."""
     if outcome_class == "scored":
         return 0.0
-    if outcome_class == "failed" and failure_class_ != "system":
+    if outcome_class == "failed" and failure_class_ == "agent":
         return 1.0
     return None
 
@@ -101,60 +123,41 @@ def input_rows(
     return rows
 
 
-async def backfill_stored_inputs(sessions: async_sessionmaker[AsyncSession]) -> int:
-    """Store the failure class, agent-failure rows and retried spend that outcomes
-    projected before they existed lack, from the rows already stored and the projector's
-    own functions, a few hundred rows a commit, queueing nothing and marking no board;
-    returns the rows written."""
-    written = 0
-    async with sessions() as session:
-        reasons = (
-            await session.execute(
-                sa.select(sa.distinct(JobSubmission.failure_reason))
-                .join(Trial, Trial.job_id == JobSubmission.job_id)
-                .join(TrialOutcome, TrialOutcome.trial_id == Trial.trial_id)
-                .where(
-                    TrialOutcome.outcome_class == "failed",
-                    TrialOutcome.failure_class.is_(None),
-                )
+async def misclassed_families(session: AsyncSession) -> list[tuple[str, str]]:
+    """The (org, name) families holding a failed outcome stored under another class than
+    `class_of_failure` gives its evidence, as projected before 2026-12-22."""
+    rows = await session.execute(
+        sa.select(
+            TrialOutcome.task_org,
+            TrialOutcome.task_name,
+            TrialOutcome.failure_class,
+            JobSubmission.failure_reason,
+            JobSubmission.retry_of_trial_id,
+            Trial.harbor_payload[ATTEMPT_FAILURE_KEY].label("failure"),
+        )
+        .join(Trial, Trial.trial_id == TrialOutcome.trial_id)
+        .join(JobSubmission, JobSubmission.job_id == Trial.job_id)
+        .where(TrialOutcome.outcome_class == "failed")
+    )
+    return sorted(
+        {
+            (row.task_org, row.task_name)
+            for row in rows
+            if row.failure_class
+            != class_of_failure(
+                "failed",
+                row.failure_reason,
+                row.failure,
+                regrade=row.retry_of_trial_id is not None,
             )
-        ).scalars()
-        classes: dict[str | None, str | None] = {
-            r: class_of_failure("failed", r) for r in reasons
         }
-    for reason, klass in classes.items():
-        while True:
-            async with sessions() as session:
-                pending = sa.select(TrialOutcome.trial_id).where(
-                    TrialOutcome.outcome_class == "failed",
-                    TrialOutcome.failure_class.is_(None),
-                    TrialOutcome.trial_id.in_(
-                        sa.select(Trial.trial_id)
-                        .join(JobSubmission, JobSubmission.job_id == Trial.job_id)
-                        .where(
-                            JobSubmission.failure_reason.is_(None)
-                            if reason is None
-                            else JobSubmission.failure_reason == reason
-                        )
-                    ),
-                )
-                ids = list(await session.scalars(pending.limit(OUTCOMES_PER_COMMIT)))
-                if not ids:
-                    break
-                # Checked again: the live drain may have re-projected a row since the
-                # select, and the class it wrote comes from the job's newer reason.
-                updated = await session.execute(
-                    sa.update(TrialOutcome)
-                    .where(
-                        TrialOutcome.trial_id.in_(ids),
-                        TrialOutcome.outcome_class == "failed",
-                        TrialOutcome.failure_class.is_(None),
-                    )
-                    .values(failure_class=klass)
-                )
-                written += cast(CursorResult[Any], updated).rowcount or 0
-                await session.commit()
-    written += await _backfill_failure_rows(sessions)
+    )
+
+
+async def backfill_stored_inputs(sessions: async_sessionmaker[AsyncSession]) -> int:
+    """Store the agent-failure rows and retried spend older outcomes lack, from stored
+    rows alone, queueing nothing and marking no board; returns the rows written."""
+    written = await _backfill_failure_rows(sessions)
     written += await _backfill_retried(sessions)
     logger.info("backfilled stored board inputs rows=%d", written)
     return written
@@ -190,7 +193,7 @@ async def _backfill_failure_rows(sessions: async_sessionmaker[AsyncSession]) -> 
                         ~has,
                         sa.or_(
                             TrialOutcome.outcome_class == "scored",
-                            TrialOutcome.failure_class.is_distinct_from("system"),
+                            TrialOutcome.failure_class == "agent",
                         ),
                     )
                     .order_by(TrialOutcome.trial_id)
