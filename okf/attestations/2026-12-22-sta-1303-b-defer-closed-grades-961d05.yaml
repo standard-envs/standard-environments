@@ -37,13 +37,34 @@
   by: "agent10/sta-1303-b"
   at: "2026-12-22T15:02:46.147095Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Re-read the updated Details paragraph on b5c44df (custom-benchmarks.md lines 1890-1898) against web/src/components/leaderboard-table.tsx:170-194 and shared callers custom-benchmark-leaderboard.tsx:98,119, leaderboard-model-groups.tsx:266, leaderboard-model-group-editor.tsx:174; checked Library Standard benchmark-leaderboard.tsx:39,79 uses separate CompleteSnapshotLeaderboard with no Details. Confirmed dataset Model parity from out/head-parity-checked.json has runs=0. Rest of note not re-read."
-  details: "Clarifies shared Evidence callers exclude Library Standard; custom Standard/incomplete, Model groups on custom and datasets, dataset Model mode and editor Preview; closed Details removes grades and no hidden search index."
+  details: "Clarifies shared Evidence callers exclude Library Standard; custom Standard/incomplete, Model groups on custom and datasets, dataset Model mode and editor Preview; closed Details removes grades and no hidden search index.\nRetraction: Retract stale reread: cited unreachable pre-rebase b5c44df and an untraceable scratch parity artifact; superceded by reread at cb590b05d."
 - note: "okf/architectures/docs-authoring.md"
   by: "agent10/sta-1303-b"
   at: "2026-12-22T15:02:48.917471Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Re-read updated lines 249-251 on b5c44df against docs_seed/custom-benchmarks.json custom-benchmarks-tabs-table and docs_seed/benchmarks.json benchmarks-leaderboard-first-page (Model groups only; Library Standard uses separate snapshot table). Rest of note not re-read."
-  details: "Guides now say open Details for task grades and trial links (plus run links on custom), expand before browser Find, closing removes grades; no implementation detail."
+  details: "Guides now say open Details for task grades and trial links (plus run links on custom), expand before browser Find, closing removes grades; no implementation detail.\nRetraction: Retract stale reread: cited unreachable pre-rebase b5c44df and pre-rebase line range; superseded by reread at cb590b05d."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "agent10/sta-1303-b"
+  at: "2026-12-22T16:07:54.362254Z"
+  kind: reread
+  status: pass
+  method: "At cb590b05d2b2b28df4ab61c19b54dfbac21f764e, read the Details paragraph (okf/datasets/custom-benchmarks.md lines 1899-1908) against web/src/components/leaderboard-table.tsx:83,150-155,170-194; shared callers custom-benchmark-leaderboard.tsx:98,119, leaderboard-model-groups.tsx:266, leaderboard-model-group-editor.tsx:174; Library Standard benchmark-leaderboard.tsx:39,79; direct tests leaderboard-evidence.test.tsx:84-133; dataset run-link omission checked at leaderboard-table.tsx:185 and leaderboard-model-groups.test.tsx:693-708. No scratch artifact used. Rest of note not re-read."
+  details: "Details mounts task-grade status/table and task/trial/run links only while open; closing removes the table and links; closed browser Find does not match grades and no hidden search index is kept; shared callers and dataset trial-only links confirmed."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent10/sta-1303-b"
+  at: "2026-12-22T16:07:57.085089Z"
+  kind: reread
+  status: unknown
+  method: "At cb590b05d2b2b28df4ab61c19b54dfbac21f764e, read the guide-summary sentence (okf/architectures/docs-authoring.md lines 253-258) against services/api/src/ge_api/docs_seed/custom-benchmarks.json:31 custom-benchmarks-tabs-table Leaderboard cell (task grades and trial and run links; expand before browser Find; closing removes grades and links) and services/api/src/ge_api/docs_seed/benchmarks.json:16 benchmarks-leaderboard-first-page (Model groups only: task grades and trial links; closing removes grades and links); checked Library Standard separate complete snapshot table at web/src/components/benchmark-leaderboard.tsx:39,79. No scratch artifact used. Rest of note not re-read."
+  details: "Guides match shared Details behavior: open for grades and links, expand before browser Find, closing removes grades and links; Library Standard is separate; no implementation wording.\nRetraction: Retract reread with imprecise line range (253-258 included the prior paragraph); replacing with exact sentence lines 256-258."
+- note: "okf/architectures/docs-authoring.md"
+  by: "agent10/sta-1303-b"
+  at: "2026-12-22T16:08:10.704927Z"
+  kind: reread
+  status: pass
+  method: "At cb590b05d2b2b28df4ab61c19b54dfbac21f764e, read the guide-summary sentence (okf/architectures/docs-authoring.md lines 256-258) against services/api/src/ge_api/docs_seed/custom-benchmarks.json:31 custom-benchmarks-tabs-table Leaderboard cell (task grades and trial and run links; expand before browser Find; closing removes grades and links) and services/api/src/ge_api/docs_seed/benchmarks.json:16 benchmarks-leaderboard-first-page (Model groups only: task grades and trial links; closing removes grades and links); checked Library Standard separate complete snapshot table at web/src/components/benchmark-leaderboard.tsx:39,79. No scratch artifact used. Rest of note not re-read."
+  details: "Guides match shared Details behavior: open for grades and links, expand before browser Find, closing removes grades and links; Library Standard is separate; no implementation wording."
