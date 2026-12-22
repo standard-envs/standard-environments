@@ -373,19 +373,19 @@ async def _seat_binding(
     seat: TeamTargetSeat | JobTeamSeat,
     key: UserCredential | None,
     *,
-    version: str | None,
+    versions: Mapping[str, str],
     selection: SeatCredential | SeatTarget | None = None,
 ) -> dict[str, Any] | None:
-    """What *seat* runs on *key*, at *version* or the reviewed one; none for a script.
-    The binding holds no credential material."""
+    """What *seat* runs on *key*, at its harness's release in *versions* or the reviewed
+    one; none for a script. The binding holds no credential material."""
     member = {"cli": seat.cli, "model": seat.model, "reasoning": seat.reasoning}
-    credential = None
+    credential = version = None
     try:
         if not seat.is_scripted:
             if key is None:
                 raise JobSubmissionRefused("a model seat needs a saved credential")
-            reviewed, route = team_cli_route(seat.cli, key.provider, key.kind)
-            version = version or reviewed
+            row, route = team_cli_route(seat.cli, key.provider, key.kind)
+            version = versions.get(row.harness, row.version)
             credential = await _team_credential(
                 session, catalogs, key, CredentialRole.AGENT, route, version
             )
@@ -428,7 +428,8 @@ async def require_team_judge(
     row = judge_provider_for_selector(selector)
     try:
         if row is not None and row.harness:
-            version, route = team_cli_route(row.harness, key.provider, key.kind)
+            capability, route = team_cli_route(row.harness, key.provider, key.kind)
+            version = capability.version
         resolve_team_judge(
             JudgeSelection(env=dict(env or {}), credential_id=key.credential_id),
             version=version,
@@ -601,7 +602,7 @@ class TeamLaunch:
                     self.catalogs,
                     seat,
                     selected.get(CredentialRole.AGENT),
-                    version=launch.harness_versions.get(seat.cli),
+                    versions=launch.harness_versions,
                     selection=choice,
                 )
             except (JobSubmissionRefused, CredentialUnusable) as exc:
@@ -1005,8 +1006,9 @@ async def require_seat_bindings(
             if key_id != keys.get(name):
                 raise JobSubmissionRefused("its original credential is gone")
             key = await session.get(UserCredential, key_id) if key_id else None
+            versions = {frozen["harness"]: frozen["version"]} if frozen else {}
             binding = await _seat_binding(
-                session, catalogs, seat, key, version=(frozen or {}).get("version")
+                session, catalogs, seat, key, versions=versions
             )
         except JobSubmissionRefused as exc:
             raise refusal(f"seat {name!r}: {exc}") from exc

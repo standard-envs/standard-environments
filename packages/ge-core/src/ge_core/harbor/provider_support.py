@@ -293,8 +293,8 @@ def _team_route(
 
 def team_cli_route(
     cli: str, provider: CredentialProvider, kind: CredentialKind
-) -> tuple[str, TeamCliRoute]:
-    """The reviewed version of *cli* and the one route a key of this kind takes."""
+) -> tuple[TeamCliCapability, TeamCliRoute]:
+    """The reviewed row *cli* belongs to and the one route a key of this kind takes."""
     capability = next(
         (c for c in TEAM_CLI_CAPABILITIES if cli in (c.harness, *c.aliases)), None
     )
@@ -308,7 +308,7 @@ def team_cli_route(
     ]
     if len(routes) != 1:
         raise ValueError(f"{cli} has no reviewed team route for {provider} {kind}")
-    return capability.version, routes[0]
+    return capability, routes[0]
 
 
 def _team_catalog_model(

@@ -589,8 +589,34 @@ def _lead(**seat: Any) -> dict[str, Any]:
             {**_lead(), "harness_versions": {"codex": "0.177.0"}},
             "seat 'lead': unsupported team executable or version",
         ),
+        (
+            {
+                "lineup": {
+                    "seats": {
+                        "lead": {"credential_id": str(LEAD_KEY)},
+                        "worker-1": {
+                            "harness": "claude-code",
+                            "provider_model_id": "opus",
+                            "credential_id": str(LEAD_KEY),
+                        },
+                        "worker-2": WORKERS["worker-2"],
+                    }
+                },
+                "harness_versions": {"claude-code": "2.0.0"},
+            },
+            "seat 'lead': unsupported team executable or version",
+        ),
     ],
-    ids=["provider", "no key", "model", "compaction", "cli", "gateway", "version"],
+    ids=[
+        "provider",
+        "no key",
+        "model",
+        "compaction",
+        "cli",
+        "gateway",
+        "version",
+        "version of a seat's own command",
+    ],
 )
 async def test_an_incompatible_seat_is_refused_by_name(
     launch: Launch, review: Any, fields: dict[str, Any], message: str
@@ -732,7 +758,7 @@ async def test_a_key_kind_picks_its_own_route(
     seat: Any = SimpleNamespace(cli=cli, model=model, reasoning=None, is_scripted=False)
     catalogs: Any = object()
     binding = await team_submission._seat_binding(
-        AsyncMock(), catalogs, seat, key, version=None
+        AsyncMock(), catalogs, seat, key, versions={}
     )
     assert binding is not None
     assert (binding["route"], binding["protocol"]) == expected
@@ -839,7 +865,7 @@ async def test_a_proxy_of_another_family_is_no_evidence_for_a_seat(
     catalogs: Any = object()
     with pytest.raises(jobs_service.JobSubmissionRefused, match="team protocol"):
         await team_submission._seat_binding(
-            AsyncMock(), catalogs, seat, key, version=None
+            AsyncMock(), catalogs, seat, key, versions={}
         )
 
 
