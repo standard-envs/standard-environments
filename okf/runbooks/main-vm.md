@@ -200,13 +200,17 @@ handlers once per HTTP server at `listen` time so idle, 0-byte, partial-header, 
 sockets are destroyed at once and each socket's active (including pipelined) responses drain
 before closing via `destroySoon()`. `ge-release.sh` starts the new
 container beside the old one (`compose up --no-deps --no-recreate --scale <svc>=2`), waits until
-it logs that it serves (`Application startup complete.` from the API, Next's `Ready in` from the
-web), read once through `docker logs --follow`, which ends if the container exits. It then checks,
-in one `ss -Hltnp` read, that one of the new container's processes (`docker top`) listens on the
-port, and only then stops and removes the old one. Plain uvicorn, which a rollback image runs,
-logs `Application startup complete.` before it binds and exits when the old api holds the port,
-so the line alone does not prove a bind (2026-12-22, PR 4210). Until 2026-12-17 it polled `ss`
-for a second listener. The
+it logs a line its server writes only once the socket listens (`Uvicorn running on` from the API,
+Next's `Ready in` from the web's listening handler), read once through `docker logs --follow`, which
+ends if the container exits. It then checks, in one `ss -Hltnp` read, that one of the new container's
+processes (`docker top`) listens on the port, and only then stops and removes the old one. Plain
+uvicorn, which a rollback image runs, writes that line only after it binds and exits first when the
+old api holds the port; `ge_api.serve` binds its shared socket itself, so uvicorn skips the line,
+and `_GracefulServer.startup` writes it once the socket listens (2026-12-22, PR 4210). An image
+built between 2026-11-02 and that change runs a `ge_api.serve` that never writes the line, so a
+rollback to one waits out `GE_HEALTH_TIMEOUT_SECONDS` (120 s), removes the new api, and the plain
+`compose up` recreates it, with an API gap as before the swap existed. Until 2026-12-17 it polled
+`ss` for a second listener. The
 health check first reads each HTTP service's check once (`/health/ready` for the API, `/health`
 for the web) when the service runs one container: no other container of the service shares the
 port, so an `ok` answer is that container's, however much of its log Docker has rotated. A service
@@ -825,7 +829,9 @@ so a Mac release and a merge's never overwrite each other (the loser exits with
 "another release was written"). Before the write it stops `ge-release` over IAP SSH as your own
 login (in Deploy, beast's; each SSH call ends if it cannot connect within 30 s or its session goes 60 s unanswered (2026-12-22)), with `sudo flock -w <deadline> -E 75 /run/ge-release.lock systemctl stop
 ge-release`, which waits for a pass under way up to the script's report deadline
-(`GE_RELEASE_TIMEOUT_SECONDS`, 900 s), as the restart's wait on that lock and the report wait each
+(`GE_RELEASE_TIMEOUT_SECONDS`, 900 s; a value that is not a whole number of seconds stops the script
+before any call, exit 2, since the VM's shell parses it in the SSH command), as the restart's wait on
+that lock and the report wait each
 do on their own, so one run can take several times 900 s. A pass still holding
 the lock then leaves the agent running: flock exits 75, the script says so, writes and waits, and
 does not restart it (2026-12-19). After the write, whatever it answered, it restarts an agent it

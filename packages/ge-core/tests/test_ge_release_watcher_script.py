@@ -115,6 +115,7 @@ case " $* " in
     case "$2" in
       api-old) pid=100 ;; api-new) pid=200 ;; web-old) pid=300 ;; *) pid=400 ;;
     esac
+    [[ -z "${FAKE_DOCKER_FAIL:-}" || " $* " != *" $FAKE_DOCKER_FAIL "* ]] || exit 1
     printf '  PID\n%s\n%s\n' "$pid" "$((pid + 1))"; exit 0 ;;
   " logs "*)
     # Each server's line once it serves, except for a container in FAKE_NEVER_SERVES.
@@ -125,8 +126,12 @@ case " $* " in
     case "$container" in
       api-*) echo "INFO:     Application startup complete."
         # Plain uvicorn logs it before binding: one in FAKE_UNBOUND fails after it.
-        [[ " ${FAKE_UNBOUND:-} " != *" $container "* ]] \\
-          || echo "ERROR:    [Errno 98] address already in use" ;;
+        if [[ " ${FAKE_UNBOUND:-} " == *" $container "* ]]; then
+          echo "ERROR:    [Errno 98] address already in use"
+        # An image whose ge_api.serve predates its running line (FAKE_NO_RUNNING_LINE).
+        elif [[ " ${FAKE_NO_RUNNING_LINE:-} " != *" $container "* ]]; then
+          echo "INFO: Uvicorn running on http://127.0.0.1:8001 (Press CTRL+C to quit)"
+        fi ;;
       web-*) echo " ✓ Ready in 312ms" ;;
     esac
     exit 0 ;;
@@ -1465,6 +1470,30 @@ def test_a_rollback_api_that_logs_startup_but_cannot_bind_keeps_the_old_one(
         _compose(watcher.root, "up", "-d", "--remove-orphans"),
         _catalog_publish(),
         "image prune -af",
+    ]
+    assert "the new api did not serve :18001; recreating it instead" in done.stderr
+
+
+@pytest.mark.parametrize(
+    ("variable", "value"),
+    [("FAKE_NO_RUNNING_LINE", "api-new"), ("FAKE_DOCKER_FAIL", "top api-new")],
+)
+def test_a_new_api_without_its_running_line_or_pids_keeps_the_old_one(
+    watcher: Watcher, variable: str, value: str
+) -> None:
+    """Review (PR 4210): only uvicorn's running line follows the listen on both paths,
+    and binds() needs the new container's pids, so either missing keeps the old api."""
+    watcher.env[variable] = value
+    watcher.state.release = json.dumps(RELEASE)
+
+    done = watcher.once()
+
+    scale = ("up", "-d", "--no-deps", "--no-recreate", "--scale", "api=2", "api")
+    assert _normalize_catalog_exec(watcher.docker_calls())[:4] == [
+        _compose(watcher.root, "pull"),
+        _compose(watcher.root, *scale),
+        _follow("api-new"),
+        "rm -f api-new",
     ]
     assert "the new api did not serve :18001; recreating it instead" in done.stderr
 

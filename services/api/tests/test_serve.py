@@ -142,3 +142,47 @@ def test_serve_loads_the_callers_application(monkeypatch: pytest.MonkeyPatch) ->
     serve.main([], app="example.api:app")
     assert server.call_args.args[0].app == "example.api:app"
     server.return_value.run.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_the_running_line_is_logged_once_the_shared_socket_listens() -> None:
+    """Review (PR 4210): ge-release.sh waits for uvicorn's running line, which uvicorn
+    skips for sockets it did not bind, so the server logs it once this one listens."""
+    import logging
+
+    sock = serve.bind_shared("127.0.0.1", 0)
+    port = sock.getsockname()[1]
+    seen: list[tuple[str, bool]] = []
+
+    class Probe(logging.Handler):
+        """Record each running line and whether the port took a connection then."""
+
+        def emit(self, record: logging.LogRecord) -> None:
+            """Try the port as the line is logged."""
+            message = record.getMessage()
+            if message.startswith("Uvicorn running on"):
+                try:
+                    socket.create_connection(("127.0.0.1", port), timeout=1).close()
+                    seen.append((message, True))
+                except OSError:
+                    seen.append((message, False))
+
+    config = serve.uvicorn.Config(lambda *_args: None, port=port, lifespan="off")
+    config.load()
+    # After Config, whose logging setup drops handlers already on uvicorn's loggers.
+    probe = Probe()
+    logging.getLogger("uvicorn.error").addHandler(probe)
+    server = serve._GracefulServer(config)
+    # What uvicorn's Server._serve sets up before it calls startup.
+    server.lifespan = config.lifespan_class(config)
+    try:
+        await server.startup(sockets=[sock])
+    finally:
+        logging.getLogger("uvicorn.error").removeHandler(probe)
+        for listener in getattr(server, "servers", []):
+            listener.close()
+        sock.close()
+        gc.unfreeze()
+
+    want = f"Uvicorn running on http://127.0.0.1:{port} (Press CTRL+C to quit)"
+    assert seen == [(want, True)]
