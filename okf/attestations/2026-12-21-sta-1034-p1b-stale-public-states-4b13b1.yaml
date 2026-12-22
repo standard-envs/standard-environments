@@ -33,3 +33,10 @@
   status: unknown
   method: "Dependency-only: named by ge-okf impact through analyze-board.md. Searched campaigns.md for public_analyze, settle_public and 1034 with no match; this diff changes no campaign code or campaign note text. The note was not read."
   details: "No campaign behavior changes."
+- note: "okf/adrs/adr-0061-public-analyze-boards.md"
+  by: "claude/sta-1034-p1b-stale-public-states"
+  at: "2026-12-22T00:41:31.634191Z"
+  kind: reread
+  status: pass
+  method: "Read the revision 1e2ab0933b2e paragraph (lines 108-116) against migration 20261221_public_analyze_stale_states.py lines 50-75: the stale CTE deletes every target's public_analyze_states row with no waiting predicate, after pg_advisory_xact_lock(1034, 1); the upgrade deletes WHERE NOT waiting under the same lock; and board_keys.drain_public_asks writes the row back only at its next answer. The rest of the note was not re-read."
+  details: "Names the window after either delete: an asked board without a grant has no states row, waiting or not, until the worker answers; the reader behavior is left to the delivery change (PR 4275 review r5009947102)."

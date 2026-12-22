@@ -111,6 +111,9 @@ withdrawing, and the grant stayed until the next answer.
 Revision `1e2ab0933b2e` asks once for each board denied before it: under lock
 `(1034, 1)` it deletes every `waiting=false` row and upserts that board's ask with a
 new generation. `waiting=true` rows stay, because their build asks again when it lands.
+After either delete, until the worker's answer commits, an asked board without a grant
+has no `public_analyze_states` row, waiting or not; what a reader shows in that window
+is left to the delivery change.
 
 The lock serializes even unrelated changes. An earlier 2026-12-17 local fixture
 with 835 and 52 registered ids plus 12,000 synthetic ids preferred storing one
