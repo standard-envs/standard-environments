@@ -643,6 +643,12 @@ the row subscribes to `trace_run:<run_id>` and re-reads only that run with `fetc
 once it ends, the row keeps its place and drops that subscription, and a `trace_folder` notice
 that reopens it restores the subscription. Nothing refetches on a timer.
 
+**The run page header (STA-1308).** `/tasks/workflows/<workflow_id>/runs/<run_id>` shows the
+run's estimated cost after its tokens, and leaves it out when `estimated_cost_usd` is null,
+which is while any session that stored a batch has no figure. The same rule holds on the
+runs list. A response that omits the field reads as no cost, so a page newer than its API
+shows the run instead of failing the read.
+
 **End run** is on each open row for the owner, and on the run page for the owner. It posts
 `{ "lane", "run" }` to `POST /workflows/{id}/end`. A sharee sees the runs and no button. The
 confirmation says it closes the run here and does not stop the agent: steps a session

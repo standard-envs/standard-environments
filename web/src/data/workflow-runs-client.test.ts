@@ -6,6 +6,7 @@ import { liveSubject } from "@/lib/live-events";
 import { apiUrl } from "./test-support";
 import {
   fetchWorkflowRun,
+  fetchWorkflowRuns,
   safeSourceUrl,
   streamWorkflowSession,
   WorkflowStreamError,
@@ -27,6 +28,14 @@ afterEach(() => {
 });
 
 describe("workflow run client", () => {
+  it("reads a run list that omits estimated_cost_usd as having no cost", async () => {
+    const run = makeRun();
+    delete run.estimated_cost_usd;
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ runs: [run] }, { status: 200 })));
+    const runs = await fetchWorkflowRuns(WORKFLOW_ID);
+    expect(runs[0]?.estimated_cost_usd).toBeNull();
+  });
+
   it("parses a contract-shaped run response and builds the trace_run subject", async () => {
     const run = makeRun({
       sessions: [
