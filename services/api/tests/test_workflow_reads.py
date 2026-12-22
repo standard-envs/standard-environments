@@ -175,11 +175,11 @@ class _FakeWorkflowDb:
         if "FROM trace_sessions JOIN trace_runs" in sql:
             wf_id = params.get("workflow_id_1")
             sess_id = params.get("session_id_1")
-            one = self.sessions.get(sess_id) if isinstance(sess_id, UUID) else None
-            run = self.runs.get(one.run_id) if one is not None else None
-            if run is None or one is None or run.workflow_id != wf_id:
+            found = self.sessions.get(sess_id) if isinstance(sess_id, UUID) else None
+            run = self.runs.get(found.run_id) if found is not None else None
+            if run is None or found is None or run.workflow_id != wf_id:
                 return SimpleNamespace(one_or_none=lambda: None)
-            row = (self.owner_id, run.run_id, run.lane, run.folder, one.session_id)
+            row = (self.owner_id, run.run_id, run.lane, run.folder, found.session_id)
             return SimpleNamespace(one_or_none=lambda: row)
         if "SELECT trace_runs.started_at, trace_runs.run_id" in sql:
             wf_id = params.get("workflow_id_1")
@@ -617,8 +617,13 @@ async def test_stream_does_not_spin_on_stalled_unreadable_batch(
     try:
         frames = await _next_frames(it, 2)
         assert [f[1] for f in frames] == ["step", "state"]
+
         # Advance the generator into its wake wait, then verify no spin happens.
-        pending = asyncio.create_task(anext(it))
+        async def _pull() -> Any:
+            """Await the next SSE frame from the iterator."""
+            return await anext(it)
+
+        pending: asyncio.Task[Any] = asyncio.create_task(_pull())
         for _ in range(10):
             await asyncio.sleep(0)
         assert not pending.done()
