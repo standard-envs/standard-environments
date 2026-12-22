@@ -426,7 +426,7 @@ def test_lost_reply_and_413_split_keep_unconfirmed_results_until_confirmed(
     assert not accepted_batches
     assert len(_result_files(Path.cwd())) == 2
 
-    # Once server recovers, 3 steps split 1+1+1: step a drops ca, keeping cb for b.
+    # Once the server recovers, the three steps split into individual requests.
     mode = "split"
     grok.hook("stop", path, reason="end_turn")
     assert [b["steps"][0]["message"] for b in accepted_batches] == [

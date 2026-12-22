@@ -303,8 +303,8 @@ def project_grok_session(
     turns: Sequence[GrokTurnEntry] = (),
     base_offset: int = 0,
 ) -> SessionPiece:
-    """Project unread Grok JSONL bytes, holding only the mutable trailing assistant
-    record until a later record follows with results or `stop` / `force` arrives."""
+    """Hold mutable records and unanswered calls until a later record and results
+    arrive or a stop or forced flush covers them."""
     # The Grok hooks store turns and pending results separately between reads.
     del subagent, previous, carried
     periods, joined = periods or TracingPeriods(), results or {}
@@ -335,7 +335,12 @@ def project_grok_session(
             # Hold an unmarked trailing user record until its hook or a later turn.
             all_ready = False
             break
-        if not is_last or force:
+        visible = (
+            not any(_entry_private(e, periods) for e in matched)
+            if matched
+            else not bool(periods.boundaries)
+        )
+        if force or (not is_last and not visible):
             ready = len(turn.records)
         else:
             ready = 0
@@ -348,7 +353,7 @@ def project_grok_session(
                     and whole
                     and (final_before is None or rec.start < final_before)
                 )
-                if idx < len(turn.records) - 1:
+                if not is_last or idx < len(turn.records) - 1:
                     if stopped or all(
                         cid in joined for cid in _tool_call_ids(rec.message)
                     ):
@@ -359,11 +364,6 @@ def project_grok_session(
                     ready = idx + 1
                 break
 
-        visible = (
-            not any(_entry_private(e, periods) for e in matched)
-            if matched
-            else not bool(periods.boundaries)
-        )
         if ready > 0:
             if visible:
                 for rec in turn.records[:ready]:

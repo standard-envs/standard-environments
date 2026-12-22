@@ -148,6 +148,46 @@ def test_earlier_assistant_record_sends_mid_turn_once_followed_and_answered() ->
     assert rest.consumed == len(log.data) - after_r1
 
 
+def test_next_prompt_waits_for_delayed_result_until_stop() -> None:
+    """A later prompt can precede the result hook for the previous turn."""
+    log = GrokLog().user("first")
+    after_user = len(log.data)
+    log.assistant(_call("c1", "Read", path="a.txt")).assistant(_text("done"))
+    stop_boundary = len(log.data)
+    log.user("second")
+
+    waiting = project_grok_session(log.data)
+    assert (_texts(waiting.steps), waiting.consumed) == (["first"], after_user)
+    unread = log.data[waiting.consumed :]
+    joined = project_grok_session(
+        unread,
+        next_step_id=waiting.next_step_id,
+        results={"c1": GrokToolResult("late")},
+    )
+    assert _texts(joined.steps) == ["", "done", "second"]
+    assert joined.steps[0]["observation"]["results"] == [
+        {"source_call_id": "c1", "content": "late"}
+    ]
+    assert joined.consumed == len(unread)
+
+    stopped = project_grok_session(
+        unread, final=True, final_before=stop_boundary - after_user
+    )
+    assert stopped.steps[0]["observation"]["results"][0]["extra"][MISSING_RESULT_KEY]
+    assert stopped.consumed == len(unread)
+
+
+def test_private_call_does_not_block_the_next_visible_prompt() -> None:
+    """A tool used while tracing was off has no saved result to wait for."""
+    log = GrokLog().user("private").assistant(_call("c1", "Read", path="a.txt"))
+    turns = [GrokTurnEntry(0, 6.0, 8.0), GrokTurnEntry(len(log.data), 12.0)]
+    log.user("visible")
+    piece = project_grok_session(
+        log.data, periods=TracingPeriods((5.0, 10.0)), turns=turns
+    )
+    assert (_texts(piece.steps), piece.consumed) == (["visible"], len(log.data))
+
+
 def test_final_before_does_not_flush_a_newer_turns_assistant_record() -> None:
     """A stop boundary from turn 1 must not flush turn 2's active assistant line."""
     log = GrokLog().user("one").assistant(_text("answer one"))
