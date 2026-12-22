@@ -539,12 +539,37 @@ async def test_cleanup_persists_each_completed_image(tmp_path, monkeypatch):
     assert not builder.root.exists()
 
 
+_IMPORT_FAILURE = (
+    "#20 importing to docker\n"
+    f'#20 ERROR: failed to ingest "blobs/sha256/{"a" * 64}": '
+    "short read: expected 128 bytes but got 64: unexpected EOF\n"
+    "------\n > importing to docker:\n------\n"
+    "ERROR: failed to build: failed to solve: Canceled: failed to copy to tar: "
+    "rpc error: code = Canceled desc = context canceled\n"
+)
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize("role", ["environment", "tests"])
-@pytest.mark.parametrize("stage", ["create", "inspect", "build"])
+@pytest.mark.parametrize(
+    ("stage", "progress", "retryable"),
+    [
+        ("create", "", True),
+        ("inspect", "", True),
+        ("build", "", False),
+        ("build", _IMPORT_FAILURE, True),
+        ("build", _IMPORT_FAILURE.replace("#20", "#8"), True),
+        ("build", _IMPORT_FAILURE.replace("#20 ERROR", "#21 ERROR"), False),
+        ("build", _IMPORT_FAILURE.replace("importing to docker", "pull"), False),
+        ("build", _IMPORT_FAILURE.replace("got 64", "got 128"), False),
+        ("build", _IMPORT_FAILURE.replace("#20 ", "#4 0.1 #20 "), False),
+        ("build", "ERROR: failed to solve: Canceled: context canceled", False),
+    ],
+)
 async def test_builder_stage_failure_has_correct_retry_disposition(
-    tmp_path, monkeypatch, role, stage
+    tmp_path, monkeypatch, role, stage, progress, retryable
 ):
+    """Only infrastructure errors go to the existing bounded retry policy."""
     from ge_core.harbor.attempt_outcome import (
         classify_agent_record,
         classify_verifier_phase,
@@ -564,11 +589,14 @@ async def test_builder_stage_failure_has_correct_retry_disposition(
     async def subprocess(*args, **kwargs):
         commands.append(args)
         output = asyncio.StreamReader()
-        output.feed_data(network_command_result(args[1:]).encode())
+        failing = args[1:3] == ("buildx", stage)
+        output.feed_data(
+            (progress if failing else network_command_result(args[1:])).encode()
+        )
         output.feed_eof()
 
         async def wait():
-            return 1 if args[1:3] == ("buildx", stage) else 0
+            return (130 if progress else 1) if failing else 0
 
         return SimpleNamespace(stdout=output, wait=wait, returncode=await wait())
 
@@ -594,12 +622,15 @@ async def test_builder_stage_failure_has_correct_retry_disposition(
     )
     assert failure is not None
     assert failure.phase == ("agent" if role == "environment" else "verifier")
-    assert failure.retryable is (stage != "build")
+    assert failure.retryable is retryable
     assert failure.code == (
-        "task_image_build_setup_failed"
-        if stage != "build"
-        else "task_image_build_failed"
+        "task_image_build_setup_failed" if retryable else "task_image_build_failed"
     )
+
+    if retryable and stage == "build":
+        assert "Docker import" in str(raised.value)
+        assert "64 of 128 bytes" in str(raised.value)
+        assert sum(args[1:3] == ("buildx", "build") for args in commands) == 1
 
 
 @pytest.mark.asyncio

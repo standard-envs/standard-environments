@@ -256,6 +256,25 @@ def _same_pin(displayed: str, approved: str) -> bool:
         return False
 
 
+def _docker_import_short_read(output: str) -> tuple[int, int] | None:
+    """Match Buildx's failed import vertex and summary, excluding recipe output."""
+    match = re.search(
+        r"^(#[0-9]+) importing to docker\n"
+        r'\1 ERROR: failed to ingest "blobs/sha256/[0-9a-f]{64}": '
+        r"short read: expected ([0-9]+) bytes but got ([0-9]+): unexpected EOF\n"
+        r"------\n > importing to docker:\n------$",
+        output,
+        re.MULTILINE,
+    )
+    if not match:
+        return None
+    try:
+        expected, received = int(match[2]), int(match[3])
+    except ValueError:
+        return None
+    return (received, expected) if received < expected else None
+
+
 class TaskImageBuildError(RuntimeError):
     """An individual task's source image failed to build."""
 
@@ -528,15 +547,23 @@ class TaskImageBuilder:
                     recipe=pulls.recipe,
                     pull_candidates=pulls.candidates(),
                 )
-            self.record(
-                command=args[:3], output=output.decode(errors="replace"), **evidence
-            )
+            tail = output.decode(errors="replace")
+            self.record(command=args[:3], output=tail, **evidence)
         if process.returncode:
+            if args[:2] == ("buildx", "build") and (
+                counts := _docker_import_short_read(tail)
+            ):
+                received, expected = counts
+                raise TaskImageBuildSetupError(
+                    f"{self.role}: Docker import interrupted after {received} of "
+                    f"{expected} bytes in a layer (exit {process.returncode}). "
+                    f"See {self.evidence.name}"
+                )
             raise TaskImageBuildError(
                 f"{self.role}: docker {args[0]} failed (exit {process.returncode}); "
                 f"see {self.evidence.name}"
             )
-        return output.decode(errors="replace")
+        return tail
 
     async def build(self, timeout: float) -> dict[str, str]:
         setup_complete = False

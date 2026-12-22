@@ -2430,6 +2430,11 @@ agent/verifier phase and marking startup failures or setup timeouts retryable.
 The retry-policy registry maps this reason to `SANDBOX_STARTUP_LOSS` for agent
 and grader jobs, subject to the existing retry count and retry spend ceiling.
 
+A [truncated Docker import](per-task-image-builds.md) also counts as a startup
+failure. The same retry count and spending limits apply. The builder never repeats
+the command on its own. This applies to newly classified failures and leaves stored
+outcomes unchanged.
+
 Recipe failures and recipe execution timeouts remain `TaskImageBuildError`,
 classified as `task_image_build_failed`, with the agent/verifier stage retained
 and automatic retry disabled. It is an execution error,

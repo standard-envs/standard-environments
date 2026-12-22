@@ -1,0 +1,48 @@
+- note: "okf/architectures/per-task-image-builds.md"
+  by: "codex/sta-1425"
+  at: "2026-12-22T18:44:00.311387Z"
+  kind: reread
+  status: pass
+  method: "Checked the Docker import and cleanup sections against TaskImageBuilder.command and build_recipe. Followed TaskImageBuildSetupError through attempt_outcome, error_policy and retry_policy for both phases. Other sections were outside this change."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-1425"
+  at: "2026-12-22T18:44:00.311387Z"
+  kind: reread
+  status: pass
+  method: "Checked the Docker import and cleanup sections against TaskImageBuilder.command and build_recipe. Followed TaskImageBuildSetupError through attempt_outcome, error_policy and retry_policy for both phases. Other sections were outside this change."
+- note: "okf/architectures/source-build-network.md"
+  by: "codex/sta-1425"
+  at: "2026-12-22T18:44:00.311387Z"
+  kind: reread
+  status: pass
+  method: "Checked the Docker import and cleanup sections against TaskImageBuilder.command and build_recipe. Followed TaskImageBuildSetupError through attempt_outcome, error_policy and retry_policy for both phases. Other sections were outside this change."
+- note: "okf/architectures/source-image-approval.md"
+  by: "codex/sta-1425"
+  at: "2026-12-22T18:44:02.741163Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched source-image-approval for image_build references. Input approval and mirror selection do not change. Did not reread the whole note."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-1425"
+  at: "2026-12-22T18:44:27.483941Z"
+  kind: reread
+  status: pass
+  method: "Read the worker retry paragraph and checked it against the Docker import exception and existing retry policy. Did not reread unrelated worker flows."
+- note: "okf/adrs/adr-0071-offline-task-builds-on-dockers-builder.md"
+  by: "codex/sta-1425"
+  at: "2026-12-22T18:44:29.887576Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the builder and hosted team decisions and image readiness procedure for image_build references and typed build errors. The builder choice, hosted execution and admission criteria stay unchanged. Did not reread the full documents."
+- note: "okf/adrs/adr-0080-hosted-team-harness-execution.md"
+  by: "codex/sta-1425"
+  at: "2026-12-22T18:44:29.887576Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the builder and hosted team decisions and image readiness procedure for image_build references and typed build errors. The builder choice, hosted execution and admission criteria stay unchanged. Did not reread the full documents."
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "codex/sta-1425"
+  at: "2026-12-22T18:44:29.887576Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the builder and hosted team decisions and image readiness procedure for image_build references and typed build errors. The builder choice, hosted execution and admission criteria stay unchanged. Did not reread the full documents."

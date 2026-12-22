@@ -276,7 +276,8 @@ An uncertain inventory retains pending ownership for a later recovery attempt.
 
 Network initialization, builder bootstrap, and scoped client/token setup failures
 produce retryable `task_image_build_setup_failed` outcomes, including setup before
-a later recipe. Contributor policy rejection and Dockerfile failures retain
+a later recipe. A [short read during Docker import](per-task-image-builds.md)
+uses the same retry policy. Contributor policy rejection and Dockerfile failures retain
 non-retryable task attribution. Cancellation preserves the original phase state.
 
 The source-review integration passed 541 focused source, runner, token, and API
