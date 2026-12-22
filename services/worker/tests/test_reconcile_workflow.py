@@ -127,8 +127,8 @@ async def temporal() -> AsyncIterator[WorkflowEnvironment]:
 
 QUEUE = "reconcile-test"
 WORKFLOWS = [ReconcileWorkflow, _FakeHousekeeping, _FakeDispatcher]
-#: Skipped ticks before a lowering `configure`: a loaded host's lost seconds reach the
-#: server clock the same way, so no bound test may read that clock.
+#: Skipped ticks before a lowering `configure`. A loaded host's lost seconds advance
+#: the server clock as skipped ticks do, so no bound test may read that clock.
 LATE_TICKS = 12
 #: The bound the lowering `configure` sets, and the ticks a run may start after it.
 LOWERED_BOUND = 2
@@ -179,8 +179,9 @@ async def _dispatcher(temporal: WorkflowEnvironment, request: ReconcileInput) ->
     )
 
 
-# Not `== 0`: the adopt-false test starts one timer after its signal. A run that ended
-# on its own has no signal, so this returns every tick it started and the test fails.
+# The tests assert `<= LOWERED_BOUND`, since the adopt-false test starts one timer
+# after its signal. A run that ended on its own has no signal, so the helper counts
+# every timer it started and the test fails.
 def _ticks_after_last_signal(history: WorkflowHistory) -> int:
     """Timers a run started after its last signal: one per tick, whatever the clock."""
     ticks = 0
@@ -763,8 +764,8 @@ async def test_the_loop_recorded_on_a_local_server_still_replays() -> None:
 
 
 async def test_a_configure_lowering_the_bound_ends_a_run_already_open() -> None:
-    """A run opened at 180 ticks and configured to 2 after a late stretch starts at most
-    2 more ticks, not its 180 (a deploy's configure reaches a live run)."""
+    """A run opened at 180 ticks and configured to 2 after LATE_TICKS ticks starts at
+    most 2 more ticks, not its 180 (a deploy's configure reaches a live run)."""
     request = _input(iterations=180)
     async with (
         await WorkflowEnvironment.start_time_skipping() as env,
