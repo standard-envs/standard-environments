@@ -125,9 +125,10 @@ and trace-to-skill without slowing the single-process API.
 5. **Where a run starts and stops (decided for STA-1139, STA-1140, STA-1143).**
    - With `SE_WORKFLOW_RUN` set (and optional `SE_WORKFLOW_LANE` and `SE_WORKFLOW_SEAT`),
      every session sharing that lane and run name joins one run across seats, CLIs, and
-     `/clear`, ending at `se workflow done`. Codex sessions ignore these and
-     `SE_WORKFLOW_ID`, because its shared background process gives hooks another
-     terminal's variables; named runs for Codex are later work (STA-1146).
+     `/clear`, ending at `se workflow done`. A Codex session joins only
+     from its own process in a terminal, such as `codex --no-daemon`. Its shared background
+     process gives hooks another terminal's variables, so there these and `SE_WORKFLOW_ID`
+     are ignored (STA-1146).
    - Without `SE_WORKFLOW_RUN`, one session is one run and ends when the lead session
      ends.
    - A crashed run stays open showing `last_event_at` and is closed manually via the

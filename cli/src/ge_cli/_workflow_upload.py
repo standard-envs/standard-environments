@@ -45,7 +45,7 @@ def _session(
             **run,
             cli=cli.name,
             session=name,
-            seat=(cli.terminal_settings and os.environ.get("SE_WORKFLOW_SEAT")) or None,
+            seat=os.environ.get("SE_WORKFLOW_SEAT") or None,
             last_batch=0,
             last_step_id=0,
             offset=0,
@@ -62,7 +62,7 @@ def _flush(lead: Session, target: Destination) -> None:
 
     row = lead.row
     force = row.get("ending", False)
-    named = target.cli.terminal_settings and bool(state.run_name())
+    named = bool(state.run_name())
 
     def load_session(root: Path, file: Path, name: str) -> Session:
         """Load a sibling session under this workflow, run and CLI."""
@@ -177,9 +177,7 @@ def _enqueue(
             fcntl.flock(sender, fcntl.LOCK_EX)
         # Reload after acquiring the lock: another holder may have just sent a batch.
         project = Path.cwd()
-        resolved, workflow = state.connection(
-            project, override=adapter.terminal_settings
-        )
+        resolved, workflow = state.connection(project)
         if workflow != lead.row["workflow_id"]:
             return
         lead = _session(
@@ -230,7 +228,7 @@ def upload(event: dict[str, Any], *, cli: str | None = None) -> None:
     adapter = registry.WORKFLOW_CLIS.get(registry.DEFAULT_CLI if cli is None else cli)
     if adapter is None:
         return
-    project, workflow = state.connection(Path.cwd(), override=adapter.terminal_settings)
+    project, workflow = state.connection(Path.cwd())
     # Review #4333: ADR-0079 lets a clone name a workflow whose key the user saved.
     # Binding that key to one project would require reconnecting each checkout.
     # Code rule 14 reserves that new refusal for the principal.
@@ -247,11 +245,9 @@ def upload(event: dict[str, Any], *, cli: str | None = None) -> None:
         and not (kind == "SessionStart" and accepted.wake.get("resume"))
     ):
         return
-    run = {"run": accepted.session_id}
-    if adapter.terminal_settings:
-        run["run"] = state.run_name() or accepted.session_id
-        if lane := state.lane_name():
-            run["lane"] = lane
+    run = {"run": state.run_name() or accepted.session_id}
+    if lane := state.lane_name():
+        run["lane"] = lane
     lead = _session(
         adapter,
         accepted.root,

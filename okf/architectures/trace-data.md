@@ -200,10 +200,16 @@ Usage that belongs to no step, such as a compaction's, counts in the session's t
 no step left to send, it goes in a batch with no steps.
 Usage without an input or output count is left out rather than read as zero.
 Only files under `sessions` in the hook's own Codex home are read, never through a link.
-Codex runs every terminal's hooks in one background process with the variables of the
-terminal that started it. The `codex` row therefore sets `terminal_settings` false: its
-uploads ignore `SE_WORKFLOW_ID`, `SE_WORKFLOW_RUN`, `SE_WORKFLOW_LANE` and
-`SE_WORKFLOW_SEAT` and use the project file, with one run per lead session.
+Plain `codex` runs every terminal's hooks in one shared process with the variables of the
+terminal that started it. So before the uploader is detached, `_entry.py` asks `/bin/ps` about
+the first caller that is not a shell, for each CLI in its `SHARED_SERVERS` table (`codex`).
+It drops every `SE_WORKFLOW_` variable if that caller has no terminal, is the shared server
+or cannot be read, and the session is then its own run in the project file's workflow. A
+seat in its own process (`codex --no-daemon`, or the team's flags) keeps them. If the caller
+cannot be read in the middle of a named session (`ps` fails or takes over half a second),
+the session so far is copied into a run of its own in the project file's workflow, which
+stays open until someone ends it. The next hook whose caller can be read sends the named run
+what it missed.
 `status` and `done` run in the user's own terminal: of these, `status` reads
 only `SE_WORKFLOW_ID`, and `done` reads the ID, run and lane.
 
