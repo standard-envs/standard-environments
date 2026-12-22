@@ -1,19 +1,23 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { OrgSlot, rawTitle } from "@/components/task-label";
 import { usePersonNames } from "@/data/person-names-hooks";
 import {
   qaRequest,
   qaEvidenceChoicesKey,
+  qaEvidenceCapacity,
+  qaEvidenceGroups,
+  qaEvidenceSelectionPage,
   type QaContext,
   type QaEvidenceFilter,
+  type QaEvidenceSelection,
 } from "@/data/task-qa-client";
 import { fetchLeaderboardGroupsSummary } from "@/data/custom-benchmark-leaderboard";
 import { customBenchmarkKeys } from "@/data/custom-benchmarks-hooks";
 import { useIdentity } from "@/lib/identity";
 import { displayModelName } from "@/lib/self-hosted";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useLeaderboardGroupSelection } from "@/lib/leaderboard-group-selection";
 import { useGroupingChoice } from "@/components/leaderboard-model-groups";
 import { GROUPING_ROWS } from "@/lib/leaderboard-grouping";
@@ -21,7 +25,7 @@ import { GROUPING_ROWS } from "@/lib/leaderboard-grouping";
 /** The evidence group that lists the saved model groups. */
 const MODELS = GROUPING_ROWS.models.choiceId;
 
-import { MAX_SELECTED_RUNS, emptyFilter, executionContext, clearRunEvidence, filterExecutions, type EvidenceChoices } from "./evidence-selection";
+import { MAX_SELECTED_RUNS, emptyFilter, clearRunEvidence, selectionContext, selectionDigest } from "./evidence-selection";
 import { effortLabel } from "@/lib/effort-label";
 
 /** Show shared named groups first, with optional model, harness and run choices. */
@@ -29,12 +33,16 @@ export function GroupPicker({
   benchmarkId,
   draft,
   onChange,
-  allowOversizedDraft = false,
+  onPendingChange,
+  onBlockedChange,
+  onPreviewChange,
 }: {
   benchmarkId: string;
   draft: QaContext;
   onChange: (next: QaContext) => void;
-  allowOversizedDraft?: boolean;
+  onPendingChange?: (pending: boolean) => void;
+  onBlockedChange?: (blocked: boolean) => void;
+  onPreviewChange?: (preview: QaEvidenceSelection | null) => void;
 }) {
   const { identity } = useIdentity();
   const navigation = useLeaderboardGroupSelection(identity.userId, benchmarkId);
@@ -45,46 +53,99 @@ export function GroupPicker({
     queryFn: /** Read the saved-group catalog shared with Leaderboard and Analyze. */ ({ signal }) => fetchLeaderboardGroupsSummary(benchmarkId, signal),
     refetchOnWindowFocus: false,
   });
-  const query = useQuery({
-    queryKey: [...qaEvidenceChoicesKey(identity.userId, benchmarkId), catalog.data?.groups],
+  const groups = useQuery({
+    queryKey: [...qaEvidenceChoicesKey(identity.userId, benchmarkId), "groups", catalog.data?.groups],
     enabled: catalog.isSuccess,
-    queryFn: ({ signal }) =>
-      qaRequest<EvidenceChoices>(
-        `/benchmarks/${benchmarkId}/evidence-choices`,
-        "GET",
-        undefined,
-        signal,
-      ),
+    queryFn: ({ signal }) => qaEvidenceGroups(benchmarkId, signal, qaRequest),
     refetchOnWindowFocus: false,
   });
-  const loading = catalog.isPending || (!catalog.error && query.isPending);
-  const selectionRunLimit = allowOversizedDraft ? Infinity : query.data?.max_selected_runs;
-  const error = catalog.error ?? query.error;
-  const people = usePersonNames((query.data?.executions ?? []).flatMap((row) => (row.task_org ? [row.task_org] : [])));
-  const retry = catalog.error ? catalog.refetch : query.refetch;
-  const filter = draft.evidence_filter ?? { ...emptyFilter, comparison_id: draft.analyze_selection?.group_id ?? "" };
+  const savedFilter = { ...emptyFilter, comparison_id: draft.analyze_selection?.group_id ?? "", ...draft.evidence_filter };
+  const [filter, setFilter] = useState<QaEvidenceFilter>(savedFilter);
+  const staging = useRef(false);
+  const [digest, setDigest] = useState<string | null>(null);
+  /** Keep controls mounted while narrowing one group, without showing another group's facets. */
+  function keepSameGroup<T>(previous: T, previousQuery: { queryKey: readonly unknown[] } | undefined): T | undefined {
+    const previousFilter = previousQuery?.queryKey[4] as QaEvidenceFilter | undefined;
+    return previousFilter?.comparison_id === filter.comparison_id ? previous : undefined;
+  }
+  const full = useInfiniteQuery({
+    queryKey: [...qaEvidenceChoicesKey(identity.userId, benchmarkId), "selection", filter, true],
+    enabled: groups.isSuccess && Boolean(filter.comparison_id),
+    initialPageParam: 0,
+    queryFn: async ({ signal, pageParam }) => ({ data: await qaEvidenceSelectionPage(benchmarkId, filter, true, pageParam, signal, qaRequest), capacity: false }),
+    getNextPageParam: (last) => last.data.runs_next_offset ?? undefined,
+    placeholderData: keepSameGroup,
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
+  const capacity = qaEvidenceCapacity(full.error);
+  const facets = useInfiniteQuery({
+    queryKey: [...qaEvidenceChoicesKey(identity.userId, benchmarkId), "selection", filter, false],
+    enabled: groups.isSuccess && Boolean(filter.comparison_id) && capacity,
+    initialPageParam: 0,
+    queryFn: async ({ signal, pageParam }) => ({ data: await qaEvidenceSelectionPage(benchmarkId, filter, false, pageParam, signal, qaRequest), capacity: true }),
+    getNextPageParam: (last) => last.data.runs_next_offset ?? undefined,
+    placeholderData: keepSameGroup,
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
+  const query = capacity ? facets : full;
+  const preview = query.data?.pages[0];
+  const error = catalog.error ?? groups.error ?? query.error;
+  const loading = catalog.isPending || groups.isPending || (filter.comparison_id && query.isPending);
+  const people = usePersonNames((preview?.data.tasks ?? []).flatMap((row) => (row.task_org ? [row.task_org] : [])));
   const defaultGroup = catalog.data?.groups[0]?.group_id;
   // A benchmark with saved model groups opens on them when the page's grouping is Model groups.
-  const hasModelGroups = Boolean(query.data?.groups.some((group) => group.id === MODELS && !group.unavailable));
+  const hasModelGroups = Boolean(groups.data?.groups.some((group) => group.id === MODELS && !group.unavailable));
   const opensOnModels = hasModelGroups && groupingModels === true;
   const sharedGroup = opensOnModels ? MODELS : navigation.groupId ?? defaultGroup;
   const initialGroup = useRef<{ id: string | null } | undefined>(undefined);
   const observedGroup = useRef<string | null | undefined>(undefined);
   const requestedGroup = useRef<string | undefined>(undefined);
+  const draftRef = useRef(draft);
+  const onChangeRef = useRef(onChange);
+  const pendingRef = useRef(onPendingChange);
+  const blockedRef = useRef(onBlockedChange);
+  const previewRef = useRef(onPreviewChange);
+  useEffect(() => {
+    draftRef.current = draft;
+    onChangeRef.current = onChange;
+    pendingRef.current = onPendingChange;
+    blockedRef.current = onBlockedChange;
+    previewRef.current = onPreviewChange;
+  }, [draft, onChange, onPendingChange, onBlockedChange, onPreviewChange]);
+  useEffect(() => {
+    let active = true;
+    void selectionDigest(draft).then((value) => { if (active) setDigest(value); });
+    return () => { active = false; };
+  }, [draft]);
+  useEffect(() => {
+    previewRef.current?.(catalog.error || catalog.isFetching || groups.error || groups.isFetching || full.isFetching || query.error || query.isFetching || query.isPlaceholderData ? null : preview?.data ?? null);
+  }, [preview, catalog.error, catalog.isFetching, groups.error, groups.isFetching, full.isFetching, query.error, query.isFetching, query.isPlaceholderData]);
+  useEffect(() => {
+    if (!staging.current || !preview || catalog.isFetching || catalog.error || groups.isFetching || groups.error || !groups.isSuccess || full.isFetching || query.isFetching || query.isPlaceholderData || query.error || preview.capacity || preview.data.unavailable || preview.data.oversized) return;
+    onChangeRef.current(selectionContext(draftRef.current, preview.data.selection, filter));
+    staging.current = false;
+    pendingRef.current?.(false);
+    blockedRef.current?.(false);
+  }, [preview, catalog.isFetching, catalog.error, groups.isFetching, groups.error, groups.isSuccess, full.isFetching, query.isFetching, query.isPlaceholderData, query.error, filter]);
+  useEffect(() => {
+    if (staging.current && !catalog.isFetching && !groups.isFetching && !full.isFetching && !query.isFetching && (catalog.error || groups.error || query.error || preview?.capacity || preview?.data.unavailable || preview?.data.oversized)) pendingRef.current?.(false);
+  }, [filter, catalog.error, catalog.isFetching, groups.error, groups.isFetching, full.isFetching, query.error, query.isFetching, preview]);
   // Opening retained evidence preserves its draft; later shared-group choices stage new evidence.
   useEffect(() => {
     if (!navigation.hydrated) return;
     initialGroup.current ??= { id: navigation.groupId };
     if (observedGroup.current === undefined) {
-      if (!query.data || (hasModelGroups && groupingModels === undefined)) return;
+      if (!groups.data || (hasModelGroups && groupingModels === undefined)) return;
       const initial = opensOnModels ? MODELS : initialGroup.current.id ?? defaultGroup;
       if (!initial) return;
       observedGroup.current = initial;
     }
-    if (observedGroup.current === sharedGroup || !query.data || !sharedGroup || catalog.isFetching || catalog.error || query.isFetching || query.error) return;
-    const choice = query.data.groups.find((group) => group.id === sharedGroup);
+    if (observedGroup.current === sharedGroup || !groups.data || !sharedGroup || catalog.isFetching || catalog.error || groups.isFetching || groups.error) return;
+    const choice = groups.data.groups.find((group) => group.id === sharedGroup);
     if (!choice) {
-      if (requestedGroup.current !== sharedGroup) { requestedGroup.current = sharedGroup; void query.refetch(); }
+      if (requestedGroup.current !== sharedGroup) { requestedGroup.current = sharedGroup; void groups.refetch(); }
       return;
     }
     if (choice.unavailable) return;
@@ -92,88 +153,80 @@ export function GroupPicker({
     requestedGroup.current = undefined;
     if (filter.comparison_id === sharedGroup) return;
     const next = { ...emptyFilter, comparison_id: sharedGroup };
-    onChange(executionContext(draft, filterExecutions(query.data, next), next, selectionRunLimit));
-  }, [query, opensOnModels, hasModelGroups, groupingModels, catalog.isFetching, catalog.error, sharedGroup, defaultGroup, navigation.hydrated, navigation.groupId, filter.comparison_id, draft, onChange, selectionRunLimit]);
-  /** Apply one filter change to the loaded snapshot and clear narrower choices. */
+    staging.current = true;
+    // The shared selection is an external store; its change starts a scoped preview.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setFilter(next);
+    pendingRef.current?.(true);
+    blockedRef.current?.(true);
+  }, [groups, opensOnModels, hasModelGroups, groupingModels, catalog.isFetching, catalog.error, sharedGroup, defaultGroup, navigation.hydrated, navigation.groupId, filter.comparison_id]);
+  /** Request the next filter and clear choices that depend on its subset. */
   function change(patch: Partial<QaEvidenceFilter>) {
-    if (!query.data) return;
     const changesSubset = "model" in patch || "model_keys" in patch || "task_ids" in patch;
     const next = {
       ...filter,
       ...patch,
       ...(changesSubset ? { harness: "", version: "", run_id: "" } : {}),
     };
-    onChange(executionContext(
-      draft, filterExecutions(query.data, next), next, selectionRunLimit,
-    ));
+    staging.current = true;
+    setFilter(next);
+    pendingRef.current?.(true);
+    blockedRef.current?.(true);
+  }
+  /** Retry the failed read while keeping the current staged choice unapplied. */
+  function retryRead() {
+    if (staging.current) pendingRef.current?.(true);
+    if (catalog.error) void catalog.refetch();
+    else if (groups.error) void groups.refetch();
+    else if (capacity && !query.error) void full.refetch();
+    else void query.refetch();
   }
   // An unresolved default stays undefined; its first catalog response initializes observation
   // before comparison, so clearing while that request is pending cannot restage it.
   const clear = (draft.group_ids.length > 0 || draft.job_ids.length > 0 || filter.comparison_id) && (
     <button
-      onClick={() => { observedGroup.current = sharedGroup; onChange(clearRunEvidence(draft)); }}
+      onClick={() => { observedGroup.current = sharedGroup; setFilter(emptyFilter); staging.current = false; pendingRef.current?.(false); blockedRef.current?.(false); onChange(clearRunEvidence(draft)); }}
     >
       Clear run evidence
     </button>
-  );
-  if (loading) return (
-    <>{clear}<p role="status">Loading groups…</p></>
   );
   if (error) return (
     <>
       {clear}
       <p role="alert">
         Could not load groups: {error.message}{" "}
-        <button onClick={() => void retry()}>Retry</button>
+        <button onClick={retryRead}>Retry</button>
       </p>
     </>
   );
-  const data = query.data!;
-  const matching = filterExecutions(data, filter);
-  const current = executionContext(draft, matching, filter, selectionRunLimit);
-  /** Compare exact frozen execution identities without depending on JSON object order. */
-  function evidenceKey(context: QaContext) {
-    return JSON.stringify([context.group_ids.toSorted(), context.job_ids.toSorted(), Object.entries(context.selected_jobs ?? {}).map(([id, jobs]) => [id, jobs.toSorted()]).sort(), (context.trial_ids ?? []).toSorted()]);
-  }
+  if (loading) return (
+    <>{clear}<p role="status">Loading groups…</p></>
+  );
+  const data = groups.data!;
+  const selection = preview?.data;
+  const runsOnly = selection?.runs_only === true;
   const hasFrozenEvidence = draft.group_ids.length > 0 || draft.job_ids.length > 0 || (draft.trial_ids?.length ?? 0) > 0;
-  const retained = Boolean(filter.comparison_id && hasFrozenEvidence && evidenceKey(draft) !== evidenceKey(current));
+  const retained = Boolean(!query.isPlaceholderData && filter.comparison_id && hasFrozenEvidence && selection && (digest === null || digest !== selection.selection_digest));
   const activeGroup = data.groups.find((group) => group.id === sharedGroup && !group.unavailable);
-  const oversized = !retained &&
-    new Set(matching.map((row) => row.run_id)).size > (data.max_selected_runs ?? MAX_SELECTED_RUNS);
+  const filterChanged = JSON.stringify(filter) !== JSON.stringify(savedFilter);
+  const oversized = Boolean(selection?.oversized && (!retained || filterChanged));
   const group = data.groups.find((group) => group.id === filter.comparison_id);
-  const parts = group?.parts ?? null;
-  const base = filterExecutions(data, {
-    ...filter,
-    model: "",
-    harness: "",
-    version: "",
-    run_id: "",
-    model_keys: null,
-    task_ids: null,
-  });
-  const modelRows = filterExecutions(data, { ...filter, harness: "", version: "", run_id: "" });
-  const models = [...new Map(base.map((row) => [row.model_key ?? row.model, row])).entries()].map(([key, row]) => {
+  const parts = selection?.parts ?? null;
+  const models = (selection?.models ?? []).map((row) => {
     const name = `${row.model_name ?? displayModelName(row.model) ?? row.model}${row.reasoning_effort ? ` · ${effortLabel({ reasoningEffort: row.reasoning_effort })}` : ""}`;
-    return { key, name, provider: row.model_provider, label: `Evidence model ${name}${row.model_provider ? ` · ${row.model_provider}` : ""}`, model: row.model };
+    return { key: row.key, name, provider: row.model_provider, label: `Evidence model ${name}${row.model_provider ? ` · ${row.model_provider}` : ""}`, model: row.model };
   });
   // Model groups lists its saved groups where other groups list the models their executions ran.
   const choices = parts ? parts.map((part) => ({ key: part.id, name: part.name, provider: null, label: `Evidence model group ${part.name}`, model: "" })) : models;
   // Review: `name` is only drawn (no filter or search reads it), so a node here needs no second component.
-  const tasks = [...new Map(base.map((row) => [row.task_id, {
+  const tasks = (selection?.tasks ?? []).map((row) => [row.task_id, {
     title: row.task_org ? rawTitle(row.task_org, row.task_name, people.data) : undefined,
     name: <>{row.task_org ? <><OrgSlot org={row.task_org} people={people.data} />/</> : ""}{row.task_name}{row.task_version == null ? "" : ` · v${row.task_version}`}</>,
-  }])).entries()];
+  }] as const);
   const selectedModels = filter.model_keys ?? choices.filter((choice) => parts || !filter.model || choice.model === filter.model).map((choice) => choice.key);
   const selectedTasks = filter.task_ids ?? tasks.map(([id]) => id);
-  const harnessRows = modelRows.filter(
-    (row) => !filter.harness || row.harness === filter.harness,
-  );
-  const versionRows = harnessRows.filter(
-    (row) => !filter.version || row.version === filter.version,
-  );
-  const runs = [
-    ...new Map(versionRows.map((row) => [row.run_id, row])).values(),
-  ];
+  const runs = query.data?.pages.flatMap((page) => page.data.runs) ?? [];
+  if (selection?.selected_run && !runs.some((run) => run.run_id === selection.selected_run!.run_id)) runs.push(selection.selected_run);
   /** Keep the selection summary grammatical for a single run or task. */
   const count = (n: number, noun: string) =>
     `${n} ${noun}${n === 1 ? "" : "s"}`;
@@ -207,8 +260,11 @@ export function GroupPicker({
         </select>
       </label>
       {clear}
+      {query.isFetching && !query.isFetchingNextPage ? <p role="status">Loading group evidence…</p> : null}
       {!hasFrozenEvidence && !filter.comparison_id && activeGroup ? <button onClick={() => change({ ...emptyFilter, comparison_id: activeGroup.id })}>Use active group · {activeGroup.name}</button> : null}
-      {retained ? <p role="status">Current group evidence differs. Apply keeps the retained sources shown below. <button disabled={!matching.length} onClick={() => change({})}>Update from group</button></p> : null}
+      {retained ? <p role="status">Current group evidence differs. Apply keeps the retained sources shown below. <button disabled={!selection?.selection} onClick={() => change({})}>Update from group</button></p> : null}
+      {preview?.capacity ? <p role="alert">The selection exceeds capacity. Narrow it or <button onClick={retryRead}>Retry</button>.</p> : null}
+      {selection?.unavailable ? <p role="alert">This saved group is unavailable. Your applied evidence is unchanged; choose another group.</p> : null}
       <p>
         {count(draft.group_ids.length, "run")} ·{" "}
         {count(draft.task_ids.length, "task")}
@@ -219,12 +275,14 @@ export function GroupPicker({
       {oversized && (
         <p role="alert">
           Select at most {data.max_selected_runs ?? MAX_SELECTED_RUNS} runs.
-          Narrow by model, harness or individual run before applying.
+          {runsOnly ? "Choose an individual run to update group evidence." : "Narrow by model, harness or individual run to update group evidence."}
         </p>
       )}
       {group && (
         <>
-        <div className="grid gap-3 sm:grid-cols-2">
+        {runsOnly ? (
+          <p role="status">The filter lists are too large to display. Choose a matching run or use the whole group to reset the filters.</p>
+        ) : <div className="grid gap-3 sm:grid-cols-2">
           <details className="min-w-0">
             <summary className="cursor-pointer">Models ({selectedModels.length}/{choices.length})</summary>
             <div className="max-h-48 space-y-1 overflow-y-auto py-2">
@@ -262,48 +320,50 @@ export function GroupPicker({
               ))}
             </div>
           </details>
-        </div>
-        <details>
-          <summary className="cursor-pointer">Harness and run</summary>
+        </div>}
+        <details open={runsOnly || undefined}>
+          <summary className="cursor-pointer">{runsOnly ? "Matching runs" : "Harness and run"}</summary>
           <div className="grid gap-3 py-3 sm:grid-cols-2">
-            <label>
-              Harness{" "}
-              <select
-                aria-label="Evidence harness"
-                value={filter.harness}
-                onChange={(event) =>
-                  change({
-                    harness: event.target.value,
-                    version: "",
-                    run_id: "",
-                  })
-                }
-              >
-                <option value="">All harnesses</option>
-                {[...new Set(modelRows.map((row) => row.harness))].map(
-                  (harness) => (
-                    <option key={harness}>{harness}</option>
-                  ),
-                )}
-              </select>
-            </label>
-            <label>
-              Harness version{" "}
-              <select
-                aria-label="Evidence harness version"
-                value={filter.version}
-                onChange={(event) =>
-                  change({ version: event.target.value, run_id: "" })
-                }
-              >
-                <option value="">All versions</option>
-                {[...new Set(harnessRows.map((row) => row.version))].map(
-                  (version) => (
-                    <option key={version}>{version}</option>
-                  ),
-                )}
-              </select>
-            </label>
+            {!runsOnly && <>
+              <label>
+                Harness{" "}
+                <select
+                  aria-label="Evidence harness"
+                  value={filter.harness}
+                  onChange={(event) =>
+                    change({
+                      harness: event.target.value,
+                      version: "",
+                      run_id: "",
+                    })
+                  }
+                >
+                  <option value="">All harnesses</option>
+                  {(selection?.harnesses ?? []).map(
+                    (harness) => (
+                      <option key={harness}>{harness}</option>
+                    ),
+                  )}
+                </select>
+              </label>
+              <label>
+                Harness version{" "}
+                <select
+                  aria-label="Evidence harness version"
+                  value={filter.version}
+                  onChange={(event) =>
+                    change({ version: event.target.value, run_id: "" })
+                  }
+                >
+                  <option value="">All versions</option>
+                  {(selection?.versions ?? []).map(
+                    (version) => (
+                      <option key={version}>{version}</option>
+                    ),
+                  )}
+                </select>
+              </label>
+            </>}
             <label>
               Run{" "}
               <select
@@ -312,17 +372,18 @@ export function GroupPicker({
                 onChange={(event) => change({ run_id: event.target.value })}
               >
                 <option value="">All matching runs</option>
-                {runs.map((run, i) => (
+                {runs.map((run) => (
                   <option
                     key={run.run_id}
                     value={run.run_id}
                     title={run.run_id}
                   >
-                    {new Date(run.created_at).toLocaleString()} · Run {i + 1}
+                    {new Date(run.created_at).toLocaleString()} · Run {run.index}
                   </option>
                 ))}
               </select>
             </label>
+            {query.hasNextPage ? <button disabled={query.isFetchingNextPage} onClick={() => void query.fetchNextPage()}>Load more runs</button> : null}
           </div>
           <button
             onClick={() =>
@@ -334,7 +395,7 @@ export function GroupPicker({
         </details>
         </>
       )}
-      {group && draft.group_ids.length === 0 && (
+      {group && selection && selection.run_count === 0 && (
         <p role="status">
           No executions match. Choose another group or clear run evidence before
           applying.

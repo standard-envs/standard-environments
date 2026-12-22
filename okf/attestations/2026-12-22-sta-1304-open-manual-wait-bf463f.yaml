@@ -1,0 +1,42 @@
+- note: "okf/adrs/adr-0049-leaderboard-first-read.md"
+  by: "codex/sta-1304-open-manual-wait"
+  at: "2026-12-22T19:37:22.815499Z"
+  kind: reread
+  status: pass
+  method: "Read the automatic opening in ADR-0049 and the cold page paragraph in live-events against useLeaderboardComparison, useLeaderboardGroupSelection and useLeaderboardRestEnabled. Other sections were not rechecked."
+  details: "STA-1304 keeps an explicit choice from waiting on the stream for a pending automatic group on custom benchmarks and datasets."
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-1304-open-manual-wait"
+  at: "2026-12-22T19:37:22.815499Z"
+  kind: reread
+  status: pass
+  method: "Read the automatic opening in ADR-0049 and the cold page paragraph in live-events against useLeaderboardComparison, useLeaderboardGroupSelection and useLeaderboardRestEnabled. Other sections were not rechecked."
+  details: "STA-1304 keeps an explicit choice from waiting on the stream for a pending automatic group on custom benchmarks and datasets."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-1304-open-manual-wait"
+  at: "2026-12-22T19:37:25.418535Z"
+  kind: reread
+  status: pass
+  method: "Compared the Analyze opening rule and Zero cold page paragraphs to the opening state, coverage and page wait in leaderboard-group-bar.tsx. Other sections were not rechecked."
+  details: "Automatic selection, Back, Zero eligibility and subscription coverage stay the same. The change affects a manual choice during the opening."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-1304-open-manual-wait"
+  at: "2026-12-22T19:37:25.418535Z"
+  kind: reread
+  status: pass
+  method: "Compared the Analyze opening rule and Zero cold page paragraphs to the opening state, coverage and page wait in leaderboard-group-bar.tsx. Other sections were not rechecked."
+  details: "Automatic selection, Back, Zero eligibility and subscription coverage stay the same. The change affects a manual choice during the opening."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1304-open-manual-wait"
+  at: "2026-12-22T19:37:28.015165Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for leaderboard-group-bar, first read, ready frame, picked by hand, opening wait, opens_group_id and automatic group. Neither note was read in full."
+  details: "The matches in campaigns concern claims, reconciliation and campaign conversion. Neither note specifies this page wait."
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/sta-1304-open-manual-wait"
+  at: "2026-12-22T19:37:28.015165Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for leaderboard-group-bar, first read, ready frame, picked by hand, opening wait, opens_group_id and automatic group. Neither note was read in full."
+  details: "The matches in campaigns concern claims, reconciliation and campaign conversion. Neither note specifies this page wait."

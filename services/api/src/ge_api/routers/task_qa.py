@@ -132,7 +132,7 @@ async def preview_benchmark_evidence_selection(
     principal: ReadOnlyTaskQaUser,
     db: DbSession,
 ) -> dict[str, Any]:
-    """Read complete facets and bounded selection for one comparison group."""
+    """Read filter choices, matching run pages and bounded evidence for one group."""
     from ge_api.services.task_qa_choices import evidence_selection
 
     return await evidence_selection(db, principal, benchmark_id, body)

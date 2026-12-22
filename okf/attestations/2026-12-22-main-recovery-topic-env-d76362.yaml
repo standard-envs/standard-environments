@@ -1,0 +1,63 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/main-recovery-topic-env"
+  at: "2026-12-22T19:48:46.507579Z"
+  kind: reread
+  status: pass
+  method: "Read the Deployment switches sentence (lines 336-345) after the edit against compose.yaml's worker environment and a computed list of the required and prod-only rows compose sets: exactly GE_WORKER_SERVES and GE_WORKER_BUILD_EVENTS_RECOVERY_TOPIC, none absent from both compose and env.example. The rest of the runbook was not re-read."
+  details: "Says which two switch rows compose.yaml sets instead of the env secret."
+- note: "okf/runbooks/worker-loop.md"
+  by: "claude/main-recovery-topic-env"
+  at: "2026-12-22T19:48:49.074136Z"
+  kind: reread
+  status: pass
+  method: "Read the added recovery-topic sentences against compose.yaml (worker environment), ge-release.sh line 165 (GE_PLUGIN_RUN_PROJECT in deploy.env), settings.py lines 181-195 (empty is unset) and runner_build_events.py (no topic, no publish). The rest of the runbook was not re-read."
+  details: "Says the main VM's compose file sets the recovery topic on worker."
+- note: "okf/adrs/adr-0010-invite-only-hosted-dev.md"
+  by: "claude/main-recovery-topic-env"
+  at: "2026-12-22T19:48:58.651953Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check for infra/main-vm/compose.yaml, infra/main-vm/env.example and infra/runner-builder/README.md. Searched each note for the recovery topic, recovery hint, GE_PLUGIN_RUN_PROJECT and GE_WORKER_SERVES: no hit, so no text needed changing. Bodies not re-read."
+  details: "The main VM's compose file now sets the runner-build recovery topic on worker."
+- note: "okf/adrs/adr-0011-main-vm-hosting.md"
+  by: "claude/main-recovery-topic-env"
+  at: "2026-12-22T19:48:58.651953Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check for infra/main-vm/compose.yaml, infra/main-vm/env.example and infra/runner-builder/README.md. Searched each note for the recovery topic, recovery hint, GE_PLUGIN_RUN_PROJECT and GE_WORKER_SERVES: no hit, so no text needed changing. Bodies not re-read."
+  details: "The main VM's compose file now sets the runner-build recovery topic on worker."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/main-recovery-topic-env"
+  at: "2026-12-22T19:48:58.651953Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check for infra/main-vm/compose.yaml, infra/main-vm/env.example and infra/runner-builder/README.md. Searched each note for the recovery topic, recovery hint, GE_PLUGIN_RUN_PROJECT and GE_WORKER_SERVES: no hit, so no text needed changing. Bodies not re-read."
+  details: "The main VM's compose file now sets the runner-build recovery topic on worker."
+- note: "okf/adrs/adr-0047-stripe-usage-meter-delivery.md"
+  by: "claude/main-recovery-topic-env"
+  at: "2026-12-22T19:48:58.651953Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check for infra/main-vm/compose.yaml, infra/main-vm/env.example and infra/runner-builder/README.md. Searched each note for the recovery topic, recovery hint, GE_PLUGIN_RUN_PROJECT and GE_WORKER_SERVES: no hit, so no text needed changing. Bodies not re-read."
+  details: "The main VM's compose file now sets the runner-build recovery topic on worker."
+- note: "okf/architectures/live-events.md"
+  by: "claude/main-recovery-topic-env"
+  at: "2026-12-22T19:48:58.651953Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check for infra/main-vm/compose.yaml, infra/main-vm/env.example and infra/runner-builder/README.md. Searched each note for the recovery topic, recovery hint, GE_PLUGIN_RUN_PROJECT and GE_WORKER_SERVES: no hit, so no text needed changing. Bodies not re-read."
+  details: "The main VM's compose file now sets the runner-build recovery topic on worker."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/main-recovery-topic-env"
+  at: "2026-12-22T19:48:58.651953Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check for infra/main-vm/compose.yaml, infra/main-vm/env.example and infra/runner-builder/README.md. Searched each note for the recovery topic, recovery hint, GE_PLUGIN_RUN_PROJECT and GE_WORKER_SERVES: no hit, so no text needed changing. Bodies not re-read."
+  details: "The main VM's compose file now sets the runner-build recovery topic on worker."
+- note: "okf/runbooks/temporal-server.md"
+  by: "claude/main-recovery-topic-env"
+  at: "2026-12-22T19:48:58.651953Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by the impact check for infra/main-vm/compose.yaml, infra/main-vm/env.example and infra/runner-builder/README.md. Searched each note for the recovery topic, recovery hint, GE_PLUGIN_RUN_PROJECT and GE_WORKER_SERVES: no hit, so no text needed changing. Bodies not re-read."
+  details: "The main VM's compose file now sets the runner-build recovery topic on worker."

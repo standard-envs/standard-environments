@@ -1452,3 +1452,166 @@ def test_invalid_saved_address_records_upload_error(transcript, sent, url, monke
     assert sent[0][1]["steps"][0]["message"] == "final"
     assert sent[1] == ("end", {"run": transcript.stem})
     assert state.sessions(Path.cwd(), WORKFLOW)[0][1]["last_error"] is None
+
+
+def _call(*calls, reply="msg-call"):
+    """Build one line for each parallel call, repeating the reply's usage on each."""
+    return [
+        _line(
+            "assistant",
+            [{"type": "tool_use", "id": call, "name": "Bash", "input": {}}],
+            id=reply,
+            model="claude-opus-5-6",
+            stop_reason="tool_use",
+            usage={"input_tokens": 10, "output_tokens": 5},
+        )
+        for call in calls
+    ]
+
+
+def _result(call):
+    """Build the line Claude Code writes when *call* finishes."""
+    block = {"type": "tool_result", "tool_use_id": call, "content": f"{call} done"}
+    return _line("user", [block])
+
+
+def _batch(path, *calls, **extra):
+    """Return the hook Claude Code runs once every call of a reply has finished."""
+    listed = [
+        dict(tool_name="Bash", tool_input={}, tool_use_id=call, tool_response="private")
+        for call in calls
+    ]
+    return _event(path, "PostToolBatch", tool_calls=listed, **extra)
+
+
+def _steps(sent, session):
+    """Return the step numbers and call ids stored for *session*."""
+    return [
+        (step["step_id"], [c["tool_call_id"] for c in step.get("tool_calls", [])])
+        for route, body in sent
+        if route == "batches" and body["session"] == session
+        for step in body["steps"]
+    ]
+
+
+@pytest.mark.parametrize("kind", ["PostToolBatch", "PostToolUse"])
+def test_batch_hook_sends_a_finished_call_at_once(transcript, sent, kind):
+    """Without the batch hook, a finished call still waits for a later line."""
+    from ge_cli._workflow_upload import upload
+
+    [call] = _call("a")
+    transcript.write_text(_line("user", "go") + call + _result("a"))
+    batch = kind == "PostToolBatch"
+    own = _event(transcript, kind, tool_name="Bash", tool_use_id="a")
+    upload(_batch(transcript, "a") if batch else own)
+    finished = [(2, ["a"])] if batch else []
+    assert _steps(sent, transcript.stem) == [(1, []), *finished]
+    assert "private" not in json.dumps(sent)
+
+
+def test_sender_uses_a_batch_hook_that_arrives_during_its_wait(
+    transcript, sent, monkeypatch
+):
+    """The last tool's own hook sends the call, not the batch hook a wait later."""
+    from ge_cli._workflow_upload import upload
+
+    [call] = _call("a")
+    transcript.write_text(_line("user", "go") + call)
+
+    def arrive(seconds):
+        """Leave the later hook's wake and the result line during the first wait."""
+        [folder] = (state.home() / "sessions").glob("*/")
+        wake = dict(kind="PostToolBatch", resume=False, agent=None, calls=["a"])
+        state.write_state(folder / "9.wake", wake)
+        with transcript.open("a") as stream:
+            stream.write(_result("a"))
+        monkeypatch.setattr(time, "sleep", lambda seconds: None)
+
+    monkeypatch.setattr(time, "sleep", arrive)
+    upload(_event(transcript, "PostToolUse"))
+    assert _steps(sent, transcript.stem) == [(1, []), (2, ["a"])]
+    assert len(list((state.home() / "sessions").glob("*/9.wake"))) == 1
+
+
+def test_lost_reply_to_a_finished_call_is_repeated_the_same(transcript, monkeypatch):
+    """The retry has no batch hook of its own, so it uses the one saved with it."""
+    from ge_cli._workflow_upload import upload
+
+    bodies = []
+
+    def accept(request):
+        """Store the first batch but lose its reply."""
+        bodies.append(json.loads(request.content))
+        if len(bodies) == 1:
+            raise httpx.ReadError("reply lost")
+        return _receipt(1, 2, stored=False)
+
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(accept))
+    )
+    [call] = _call("a")
+    transcript.write_text(_line("user", "go") + call + _result("a"))
+    upload(_batch(transcript, "a"))
+    upload(_event(transcript, "PostToolUse"))
+    assert [step["step_id"] for step in bodies[0]["steps"]] == [1, 2]
+    assert bodies == [bodies[0]] * 2
+
+
+def test_late_line_of_a_sent_reply_is_one_step_and_counts_no_tokens(transcript, sent):
+    """Its line repeats the usage already counted with the reply's first step."""
+    from ge_cli._workflow_upload import upload
+
+    first, late = _call("a", "b")
+    transcript.write_text(_line("user", "go") + first + _result("a"))
+    upload(_batch(transcript, "a"))
+    with transcript.open("a") as stream:
+        stream.write(late + _result("b") + _answer("done"))
+    upload(_event(transcript, "Stop"))
+    assert _steps(sent, transcript.stem) == [(1, []), (2, ["a"]), (3, ["b"]), (4, [])]
+    steps = [step for _, body in sent for step in body["steps"]]
+    assert [("metrics" in step) for step in steps] == [False, True, False, True]
+    assert sent[-1][1]["total_tokens"] == 15 + 5
+
+
+def test_a_server_that_lost_the_session_gets_its_tokens_again(transcript, monkeypatch):
+    """A resend from the start counts the reply that a batch hook sent early."""
+    from ge_cli._workflow_upload import upload
+
+    bodies = []
+
+    def accept(request):
+        """Forget the session once its first batch is stored."""
+        body = json.loads(request.content)
+        bodies.append(body)
+        if len(bodies) == 2:
+            detail = {"last_batch": 0, "last_step_id": 0}
+            return httpx.Response(409, json={"detail": detail})
+        return _receipt(body["batch"], body["steps"][-1]["step_id"])
+
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(accept))
+    )
+    [call] = _call("a")
+    transcript.write_text(_line("user", "go") + call + _result("a"))
+    upload(_batch(transcript, "a"))
+    with transcript.open("a") as stream:
+        stream.write(_answer("done"))
+    upload(_event(transcript, "Stop"))
+    assert [step["step_id"] for step in bodies[-1]["steps"]] == [1, 2, 3]
+    assert bodies[-1]["total_tokens"] == 15 + 5
+
+
+def test_batch_hook_sends_a_subagents_finished_calls(transcript, sent):
+    """Its hook names the lead's file, so the call ids find the child's reply."""
+    from ge_cli._workflow_upload import upload
+
+    transcript.write_text(_line("user", "lead") + _spawn("task"))
+    child = transcript.with_suffix("") / "subagents" / "agent-child.jsonl"
+    child.parent.mkdir(parents=True)
+    child.with_suffix(".meta.json").write_text(json.dumps({"toolUseId": "task"}))
+    lines = [_line("user", "go"), *_call("a", "b"), _result("b"), _result("a")]
+    child.write_text("".join(lines))
+    upload(_batch(transcript, "a", "b", agent_id="child"))
+    assert _steps(sent, "child") == [(1, []), (2, ["a", "b"])]
+    assert _steps(sent, transcript.stem) == [(1, [])]
+    assert "end" not in [route for route, _ in sent]

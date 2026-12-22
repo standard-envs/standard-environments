@@ -155,6 +155,7 @@ from ge_api.services.score_projection import project_before_locks
 from ge_api.services.task_storage import TaskStorageUnreachable
 from ge_api.services.team_submission import (
     clone_team,
+    hold_retry_seat_keys,
     require_seat_bindings,
     require_seat_keys,
     require_team_judge,
@@ -3621,6 +3622,10 @@ async def _create_run_group_attempt_replacement(
         )
     attempt_number = current.attempt_number + 1
     replacement.available_at = schedule.next_attempt_at
+    if copies_team:
+        await hold_retry_seat_keys(
+            session, source.job_id, refusal=RunGroupCredentialRefused
+        )
     session.add(replacement)
     await session.flush()
     if copies_team:

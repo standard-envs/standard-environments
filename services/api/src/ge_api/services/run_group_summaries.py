@@ -496,7 +496,7 @@ async def read_stored_run_group(
     """Read a group's stored row for anyone who may read the group."""
     rows = (
         await session.execute(
-            _joined(group_trial_data_readable_to(principal))
+            _joined(group_trial_data_readable_to(principal, probe_each_trial=True))
             .where(RunGroup.group_id == group_id)
             .execution_options(populate_existing=True)
         )
@@ -522,7 +522,10 @@ async def list_run_groups(
     filters = group_list_filters(principal, dataset_id, custom_benchmark_id)
     rows = (
         await session.execute(
-            _joined(group_trial_data_readable_to(principal), sa.func.count().over())
+            _joined(
+                group_trial_data_readable_to(principal, probe_each_trial=True),
+                sa.func.count().over(),
+            )
             .where(*filters)
             .order_by(RunGroup.created_at.desc(), RunGroup.group_id.desc())
             .limit(limit)

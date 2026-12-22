@@ -993,11 +993,20 @@ async def test_group_jobs_and_retries_keep_separate_byok_routes(
             "worker-2": str(SPARE_KEY),
         },
     )
+    held: list[tuple[UUID, int]] = []
+
+    async def lock(session: Any, *, credential_id: UUID) -> None:
+        """Record one admission lock and how many rows were written before it."""
+        held.append((credential_id, len(session.rows)))
+
+    monkeypatch.setattr(team_submission, "lock_credential_admission_scope", lock)
     group, jobs = await _launch(session, body, context)
     slot = session.of(RunGroupAttemptSlot)[0]
     retry = await _retry(
         monkeypatch, (session, group, jobs), slot, operator=False, context=context
     )
+    # Once per key for the whole group, then again for the retry's own job.
+    assert held == [(WORKER_KEY, 0), (SPARE_KEY, 0)] * 2
     routes = session.of(PluginRunGatewayRoute) + retry.of(PluginRunGatewayRoute)
     assert len({r.route_id for r in routes}) == len(routes) == 6
     for job in [*jobs, *retry.of(JobSubmission)]:

@@ -37,7 +37,9 @@ from ge_api.services.credentials import (
     CredentialPreflight,
     CredentialUnusable,
     assert_usable_for_run,
+    credential_health,
     credential_requirements_for_agents,
+    lock_credential_admission_scope,
     reresolve_for_retry,
 )
 from ge_api.services.endpoints import owned_alias_facts
@@ -111,7 +113,7 @@ from ge_core.harbor.provider_support import (
     team_cli_route,
 )
 from ge_core.harbor.team_contract import authored_workflow
-from ge_core.models.credential import CredentialRole
+from ge_core.models.credential import RUNNABLE_HEALTH, CredentialRole
 from ge_core.ports.gateway_route import GatewayProtocol, GatewayRouteLifecycle
 from ge_core.ports.identity import Principal
 from ge_core.ports.meter import enforce_ceiling
@@ -646,6 +648,44 @@ def team_job_config(
     }
 
 
+async def hold_seat_keys(
+    session: AsyncSession,
+    grants: Iterable[tuple[str, SeatGrant]],
+    *,
+    refusal: type[Exception] = JobSubmissionRefused,
+) -> None:
+    """Hold each own-key seat's admission lock to commit, refusing a key revoked since
+    it was checked, so a revoke never misses the routes these jobs are about to get."""
+    # Before the first write: a row naming the key makes revoke's row lock wait, while
+    # revoke already holds this lock. In id order, as a plugin run's roles take theirs.
+    named = {
+        key: name
+        for name, (key, binding) in grants
+        # Review finding (hold sign-in and native seats too) shown invalid: revoke
+        # reads gateway routes, and those seats freeze none. A native login is checked
+        # at launch by design, as in `submit_task_job`; hosted launch refuses teams.
+        if binding and binding.get("route") == "byok"
+    }
+    for credential_id in sorted(named):
+        await lock_credential_admission_scope(session, credential_id=credential_id)
+        key = await session.get(UserCredential, credential_id)
+        if key is not None:
+            await session.refresh(key)
+        if key is None or credential_health(key) not in RUNNABLE_HEALTH:
+            raise refusal(
+                f"seat {named[credential_id]!r}: its credential became unusable "
+                "before enqueue"
+            )
+
+
+async def hold_retry_seat_keys(
+    session: AsyncSession, source_id: UUID, *, refusal: type[Exception]
+) -> None:
+    """`hold_seat_keys` for the seats a retry of *source_id* copies."""
+    grants = await _job_seat_grants(session, source_id)
+    await hold_seat_keys(session, grants.items(), refusal=refusal)
+
+
 async def add_team_rows(
     session: AsyncSession,
     lineups: Sequence[JobTeamLineup],
@@ -673,8 +713,6 @@ async def add_team_rows(
         except (JobSubmissionRefused, ValueError) as exc:
             raise refusal(f"seat {seat.seat_name!r}: {exc}") from exc
         if route is not None:
-            # Review (STA-1073): this intent has no live key. Job completion ends
-            # only the judge in this table until seat cleanup lands.
             session.add(route)
     await session.flush()
 
@@ -687,6 +725,12 @@ async def _write_team_jobs(
     gateway: SeatGateway,
 ) -> None:
     """Write each job with the lineup, seats and seat keys it runs."""
+    grants = {
+        (job.job_id, name): grant
+        for job, _, target, _ in slots
+        for name, grant in _seat_grants(target).items()
+    }
+    await hold_seat_keys(session, ((name, key) for (_, name), key in grants.items()))
     session.add_all([job for job, *_ in slots])
     await session.flush()
     await add_team_rows(
@@ -708,11 +752,7 @@ async def _write_team_jobs(
             for job, _, target, _ in slots
             for seat in target.seats
         ],
-        {
-            (job.job_id, name): grant
-            for job, _, target, _ in slots
-            for name, grant in _seat_grants(target).items()
-        },
+        grants,
         gateway,
     )
 

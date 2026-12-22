@@ -1238,7 +1238,7 @@ async def evidence_selection(
     benchmark_id: UUID,
     body: QaEvidenceSelectionRequest,
 ) -> dict[str, Any]:
-    """Stream one comparison group's complete facets and bounded selection."""
+    """Keep run pages available when the group filters exceed capacity."""
     try:
         benchmark = await load_owned(db, principal, benchmark_id)
     except CustomBenchmarkNotFound as exc:
@@ -1344,6 +1344,15 @@ async def evidence_selection(
                     )
 
     result = accumulator.build()
-    if len(json.dumps(result).encode()) > leaderboard_budget.MAX_RESPONSE_BYTES:
-        raise HTTPException(413, str(capacity_error()))
-    return result
+    if len(json.dumps(result).encode()) <= leaderboard_budget.MAX_RESPONSE_BYTES:
+        return result
+
+    # Task and model lists cover the entire group even after a run is chosen.
+    # Keep the matching run page and never truncate the chosen run's identities.
+    if not body.include_selection or body.filter.run_id:
+        result.update(
+            runs_only=True, models=[], parts=None, tasks=[], harnesses=[], versions=[]
+        )
+        if len(json.dumps(result).encode()) <= leaderboard_budget.MAX_RESPONSE_BYTES:
+            return result
+    raise HTTPException(413, str(capacity_error()))

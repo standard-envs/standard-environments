@@ -292,8 +292,8 @@ have a saved key for, the project sends sessions there unless you run
 
 `se workflow off` stops tracing for this project for your user. Work done
 while it is off is never sent.
-Connect again to resume. The uploader skips a turn that spans either switch,
-including its tool results. If an uploaded lead session ends while tracing
+Connect again to resume. Claude Code and Codex skip a turn that spans either
+switch, including its tool results. If an uploaded lead session ends while tracing
 is off, its next hook after reconnect sends the end unless the session resumes.
 Without another hook, end the run on the run page. A wholly private session
 sends nothing.
@@ -305,7 +305,9 @@ and sends work dated at or after it. A reset also discards any pending batch
 whose receipt was lost.
 
 Claude Code hooks pass events to `se workflow hook` on stdin. A detached worker
-waits one second per group of events. A later hook can finish a stopped
+waits one second per group of events. When Claude Code reports that all of a
+reply's tool calls have finished, the worker sends them after that wait. Calls
+made together go when the last one finishes. A later hook can finish a stopped
 turn when its tool result arrives late. If the worker cannot identify a
 subagent's parent, the child waits for that link, its own stop
 or the lead's session end. The worker reads the lead and subagent files under
@@ -357,15 +359,42 @@ earlier message ends the run until your next prompt, keeps the steps already sen
 adds the new ones after them. The end can arrive about a minute after you quit. If a run
 stays open after `/clear`, end it on the run page.
 
-`SE_WORKFLOW_ID`, `SE_WORKFLOW_RUN`, `SE_WORKFLOW_LANE` and `SE_WORKFLOW_SEAT` have no
-effect on Codex sessions, because Codex runs every terminal's hooks in one background
-process that keeps the settings of the terminal that started it. The project comes from
-`.se/workflow.json`, and each lead session is its own run. `se workflow status` does
-read `SE_WORKFLOW_ID`, and `se workflow done` reads the ID, run and lane, so unset those
-before you check or end a Codex run. For the same reason, exact masking covers only what
-that process has: its provider keys, and the values of environment variables whose names
-end in KEY, SECRET, TOKEN or PASSWORD. Known credential shapes and your login and
-workflow keys are masked too. Exact masking skips values too short or repetitive to
-replace safely, and may miss a value that a tool has re-encoded, for example as base64.
-The worker reads only the session files Codex names, under `sessions` in that Codex
-folder.
+Plain `codex` runs every terminal's hooks in one background process that keeps the
+settings of the terminal that started it. Hooks from that process ignore
+`SE_WORKFLOW_ID`, `SE_WORKFLOW_RUN`, `SE_WORKFLOW_LANE` and `SE_WORKFLOW_SEAT`: the
+project comes from `.se/workflow.json`, and each lead session is its own run. To join a
+named run, set them and start `codex --no-daemon`. A named Codex run needs a terminal,
+so `codex exec` in a script or CI is its own run. `se workflow status` does read
+`SE_WORKFLOW_ID`, and `se workflow done` reads the ID, run and lane, so unset those
+before you check or end a run that ignored them. In the background process, exact
+masking covers only what it started with: its provider keys, and the values of
+environment variables whose names end in KEY, SECRET, TOKEN or PASSWORD. Known
+credential shapes and your login and workflow keys are masked too. Exact masking skips
+values too short or repetitive to replace safely, and may miss a value that a tool has
+re-encoded, for example as base64. The worker reads only the session files Codex names,
+under `sessions` in that Codex folder.
+
+#### Antigravity
+
+Run `se workflow connect <workflow-id> --cli antigravity` to add workflow hooks to
+`~/.gemini/config/hooks.json`, keeping your existing hooks. Trust the project in
+Antigravity, then work in `agy`. The worker reads only the named transcript in the
+Antigravity folder. Token totals include cached input when the log reports it.
+Tool results with no recorded call link appear separately, and
+subagents show under the session you started. Without a named run, `/clear` starts a
+new run; resume continues the existing session. A Stop does not end the run: use
+`se workflow done` or **End run** on the page. A canceled reply appears after your next
+prompt finishes; if you close Antigravity right after canceling, that reply is not sent.
+If work spans a tracing switch,
+sending waits until Antigravity reports that session idle; steps already sent stay,
+and an idle stop while tracing is off also counts. Antigravity records without fractional timestamps
+in the same second as `connect` or `off` are not sent.
+
+Antigravity hooks use `SE_WORKFLOW_ID`, `SE_WORKFLOW_RUN`, `SE_WORKFLOW_LANE` and
+`SE_WORKFLOW_SEAT` from their own terminal process. Hooks from a shared server, a
+headless process or an unreadable caller ignore them, so each lead session uses the
+project file and its own run. `se workflow status` still reads `SE_WORKFLOW_ID`;
+`se workflow done` reads the ID, run and lane. Unset those overrides before checking
+or ending a run that ignored them. The installed hooks keep the Python, the `se`
+package and the user package folder that ran connect. Run connect again after moving
+installations. Anyone who can write to a project can change a package installed inside it.

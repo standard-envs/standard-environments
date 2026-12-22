@@ -58,7 +58,9 @@ from ge_api.db.tables import (
     JobGatewayRoute,
     JobOutcome,
     JobSubmission,
+    RunGroup,
     RunGroupAttemptExecution,
+    RunGroupJob,
     Task,
     TaskDraft,
     Trial,
@@ -77,6 +79,7 @@ from ge_api.schemas import (
     UnrecordedReasonCountRead,
 )
 from ge_api.services.agent_receipts import replaced_by_retry
+from ge_api.services.benchmark_access import shared_group
 from ge_api.services.continuation import CONTINUATION_CONFIG_KEY
 from ge_api.services.dataset_reads import dataset_run_filter
 from ge_api.services.evaluation_config import (
@@ -122,6 +125,7 @@ from ge_api.services.trial_policy import (
 from ge_api.services.visibility import (
     public_task_trial_clause,
     runnable_to,
+    trial_evidence_allowed,
     trial_visible_to,
     visible_to,
 )
@@ -1343,6 +1347,83 @@ def viewer_trial_clause(principal: Principal | None) -> sa.ColumnElement[bool]:
     return trial_visible_to(principal) if principal else public_task_trial_clause()
 
 
+def _trial_summary_columns(job: Any) -> tuple[Any, ...]:
+    """Projected trial and owning-job columns shared by every summary read path."""
+    return (
+        Trial.trial_id,
+        Trial.started_at,
+        Trial.finished_at,
+        Trial.agent_name,
+        Trial.agent_version,
+        Trial.model_name,
+        _measured_trial_cost().label("cost_usd"),
+        Trial.n_input_tokens,
+        Trial.n_cache_tokens,
+        Trial.n_output_tokens,
+        Trial.harbor_payload[RETAINED_METRICS_KEY].label("metrics"),
+        Trial.harbor_payload[RETAINED_REASONING_EFFORTS_KEY].label("efforts"),
+        Trial.harbor_payload["config"]["agent"]["kwargs"].label("kwargs"),
+        Trial.evaluation_config["reasoning_effort"].astext.label("configured_effort"),
+        Trial.evaluation_config_digest,
+        job.imported_history,
+        job.retry_of_trial_id,
+        job.status,
+    )
+
+
+def _trial_summary_read(row: Any) -> RunTrialSummaryRead:
+    """Decode one projected trial-summary row into the public summary schema."""
+    metrics = retained_metrics_read(
+        row.metrics if isinstance(row.metrics, dict) else None
+    )
+    return RunTrialSummaryRead(
+        started_at=row.started_at,
+        finished_at=row.finished_at,
+        agent=row.agent_name,
+        agent_version=row.agent_version,
+        model=row.model_name,
+        reasoning_efforts=list(
+            _trial_reasoning_efforts(
+                harness=row.agent_name,
+                retained=row.efforts,
+                kwargs=row.kwargs,
+                configured=row.configured_effort,
+            )
+        ),
+        n_input_tokens=row.n_input_tokens,
+        n_cache_tokens=row.n_cache_tokens,
+        n_output_tokens=row.n_output_tokens,
+        cost_usd=row.cost_usd,
+        retained_metrics=metrics,
+        imported=imported_run_read(
+            row, row.trial_id, row.model_name, row.evaluation_config_digest
+        ),
+    )
+
+
+def _direct_trial_summary_grant(
+    principal: Principal, job: Any
+) -> sa.ColumnElement[bool]:
+    """Own, public-task, or direct shared-group grant needing no lineage walk."""
+    public = public_task_trial_clause()
+    plain = sa.and_(
+        sa.or_(Trial.submitted_by == principal.user_id, public),
+        sa.or_(
+            job.submitted_by == principal.user_id,
+            sa.and_(job.task_id == Trial.task_id, public),
+        ),
+    )
+    direct_group = (
+        sa.select(1)
+        .select_from(RunGroupJob)
+        .join(RunGroup, RunGroupJob.group_id == RunGroup.group_id)
+        .where(RunGroupJob.job_id == Trial.job_id, shared_group(principal))
+        .correlate(Trial)
+        .exists()
+    )
+    return sa.or_(plain, direct_group)
+
+
 async def read_trial_summaries(
     session: AsyncSession, trial_ids: Sequence[UUID], principal: Principal | None
 ) -> dict[UUID, RunTrialSummaryRead]:
@@ -1351,73 +1432,84 @@ async def read_trial_summaries(
     # run evidence without private cross-module dependencies or a broader refactor.
     if not trial_ids:
         return {}
-    # An alias: the visibility rules below query `job_submissions` themselves.
-    job = sa.orm.aliased(JobSubmission)
-    rows = await session.execute(
+    ids = sa.literal(list(trial_ids), sa.ARRAY(sa.Uuid))
+    if principal is None or principal.is_admin:
+        # An alias: the visibility rules below query `job_submissions` themselves.
+        job = sa.orm.aliased(JobSubmission)
+        rows = list(
+            await session.execute(
+                sa.select(*_trial_summary_columns(job))
+                .join(job, job.job_id == Trial.job_id)
+                .where(
+                    Trial.trial_id == sa.any_(ids),
+                    Trial.job_id.in_(
+                        sa.select(JobSubmission.job_id).where(
+                            JobSubmission.kind == HARBOR_RUN_KIND,
+                            job_visible_to(principal),
+                        )
+                    ),
+                    authoritative_trial(Trial),
+                    viewer_trial_clause(principal),
+                )
+            )
+        )
+        return {row.trial_id: _trial_summary_read(row) for row in rows}
+    checked_job = sa.orm.aliased(JobSubmission)
+    checked = (
         sa.select(
             Trial.trial_id,
-            Trial.started_at,
-            Trial.finished_at,
-            Trial.agent_name,
-            Trial.agent_version,
-            Trial.model_name,
-            _measured_trial_cost().label("cost_usd"),
-            Trial.n_input_tokens,
-            Trial.n_cache_tokens,
-            Trial.n_output_tokens,
-            Trial.harbor_payload[RETAINED_METRICS_KEY].label("metrics"),
-            Trial.harbor_payload[RETAINED_REASONING_EFFORTS_KEY].label("efforts"),
-            Trial.harbor_payload["config"]["agent"]["kwargs"].label("kwargs"),
-            Trial.evaluation_config["reasoning_effort"].astext.label(
-                "configured_effort"
-            ),
-            Trial.evaluation_config_digest,
-            job.imported_history,
-            job.retry_of_trial_id,
-            job.status,
+            _direct_trial_summary_grant(principal, checked_job).label("permitted"),
         )
-        .join(job, job.job_id == Trial.job_id)
+        .join(checked_job, checked_job.job_id == Trial.job_id)
         .where(
-            Trial.trial_id == sa.any_(sa.literal(list(trial_ids), sa.ARRAY(sa.Uuid))),
-            Trial.job_id.in_(
-                sa.select(JobSubmission.job_id).where(
-                    JobSubmission.kind == HARBOR_RUN_KIND,
-                    job_visible_to(principal),
-                )
-            ),
+            Trial.trial_id == sa.any_(ids),
+            checked_job.kind == HARBOR_RUN_KIND,
+            checked_job.purged_at.is_(None),
             authoritative_trial(Trial),
-            viewer_trial_clause(principal),
+            trial_evidence_allowed(principal),
+        )
+        .subquery()
+    )
+    job = sa.orm.aliased(JobSubmission)
+    rows = list(
+        await session.execute(
+            sa.select(*_trial_summary_columns(job))
+            .select_from(checked)
+            .outerjoin(
+                Trial,
+                sa.and_(Trial.trial_id == checked.c.trial_id, checked.c.permitted),
+            )
+            .outerjoin(job, job.job_id == Trial.job_id)
         )
     )
-    summaries = {}
-    for row in rows:
-        metrics = retained_metrics_read(
-            row.metrics if isinstance(row.metrics, dict) else None
+    if any(row.trial_id is None for row in rows):
+        candidate_jobs = (
+            sa.select(Trial.job_id.label("job_id"))
+            .where(Trial.trial_id == sa.any_(ids), Trial.job_id.is_not(None))
+            .distinct()
+            .cte("candidate_summary_jobs")
         )
-        summaries[row.trial_id] = RunTrialSummaryRead(
-            started_at=row.started_at,
-            finished_at=row.finished_at,
-            agent=row.agent_name,
-            agent_version=row.agent_version,
-            model=row.model_name,
-            reasoning_efforts=list(
-                _trial_reasoning_efforts(
-                    harness=row.agent_name,
-                    retained=row.efforts,
-                    kwargs=row.kwargs,
-                    configured=row.configured_effort,
+        candidates = sa.select(candidate_jobs.c.job_id)
+        fallback_job = sa.orm.aliased(JobSubmission)
+        rows = list(
+            await session.execute(
+                sa.select(*_trial_summary_columns(fallback_job))
+                .join(fallback_job, fallback_job.job_id == Trial.job_id)
+                .where(
+                    Trial.trial_id == sa.any_(ids),
+                    Trial.job_id.in_(
+                        sa.select(JobSubmission.job_id).where(
+                            JobSubmission.job_id.in_(candidates),
+                            JobSubmission.kind == HARBOR_RUN_KIND,
+                            job_visible_to(principal, candidate_job_ids=candidates),
+                        )
+                    ),
+                    authoritative_trial(Trial),
+                    trial_visible_to(principal, candidate_job_ids=candidates),
                 )
-            ),
-            n_input_tokens=row.n_input_tokens,
-            n_cache_tokens=row.n_cache_tokens,
-            n_output_tokens=row.n_output_tokens,
-            cost_usd=row.cost_usd,
-            retained_metrics=metrics,
-            imported=imported_run_read(
-                row, row.trial_id, row.model_name, row.evaluation_config_digest
-            ),
+            )
         )
-    return summaries
+    return {row.trial_id: _trial_summary_read(row) for row in rows}
 
 
 #: The `RunRead` fields `_trial_evidence_by_job` and `best_of_trials` derive per trial.

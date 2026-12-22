@@ -296,10 +296,11 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
     && (needsFullPage ? !unsettledFullPage || unsettledAsked !== fullScope : pageRefused ? Number.isFinite(live.freshAfter) : !live.page && live.fallbackReady)
     && (!(owner.groupRequired || needsFullPage) || effectiveGroupId !== null);
   const leaderboardSubject = liveSubject.leaderboard(benchmarkId);
-  // A later group the visit opens gets its own wait, as the first group used up the visit's. A pick by hand gets none.
+  // A manual pick can arrive before Zero answers for the group Analyze opened, while its wait is still unused.
+  const pickedOverOpening = navigation.groupId !== null && drawnId !== undefined;
   const readRest = useLeaderboardRestEnabled({
     key: hashKey(restKey), subject: leaderboardSubject, scope: JSON.stringify([ownerKey, openedLater]), enabled: restEnabled, hasRow: !!live.row,
-    eligible: live.coldNoRow && !needsFullPage && !pageRefused && !summaryRefused && revision === null && offset === 0 && sort.length <= 1,
+    eligible: !pickedOverOpening && live.coldNoRow && !needsFullPage && !pageRefused && !summaryRefused && revision === null && offset === 0 && sort.length <= 1,
   });
   const restQuery = useBenchmarkQuery({
     // A group named by the link needs no summary first; without one the first group is the summary's.

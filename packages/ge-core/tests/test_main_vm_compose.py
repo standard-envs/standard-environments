@@ -638,6 +638,22 @@ def test_the_worker_is_told_the_plugin_run_job_from_terraform() -> None:
     assert not re.search(r"^GE_WORKER_PLUGIN_RUN_", example, re.MULTILINE)
 
 
+def test_the_worker_is_given_the_build_recovery_topic_terraform_creates() -> None:
+    """The worker gets the topic runner_build_events.tf names, in the VM's own project,
+    so no operator copies it into the env secret."""
+    terraform = (ROOT / "infra" / "gcpbatch" / "runner_build_events.tf").read_text()
+    topic = re.search(
+        r'"google_pubsub_topic" "runner_build_recovery" \{[^}]*?\bname\s*=\s*"([^"]+)"',
+        terraform,
+    )
+    assert topic, "runner_build_events.tf no longer names the recovery topic"
+    project = "${GE_PLUGIN_RUN_PROJECT}"
+    worker = _services()["worker"]["environment"]
+    assert worker.get("GE_WORKER_BUILD_EVENTS_RECOVERY_TOPIC") == (
+        f"${{GE_PLUGIN_RUN_PROJECT:+projects/{project}/topics/{topic[1]}}}"
+    )
+
+
 def test_worker_settings_are_in_environment_files_mounted_by_worker() -> None:
     """Copying each template section must deliver worker settings to the worker."""
     mounted = _services()["worker"]["env_file"]

@@ -136,6 +136,7 @@ named runs, seats, lanes and ending a run.
 It lists the credentials the uploader masks, the symlink rules and how
 to sign back in. It covers resumed sessions, retries and which session pauses
 when a batch is malformed or a step is too large.
+Its Antigravity paragraph covers hook setup, parent display, manual completion, terminal override handling, switch-second exclusion and the idle boundary after a tracing switch.
 The API keys guide's CLI example prints the signed-in user ID. The Credentials
 guide says each role can list its own keys while contributors and admins can
 create them. The Harnesses guide says init updates a supported manifest or
@@ -238,7 +239,7 @@ other in-span containers remain unless
 they match a saved login; an unrecognized schema keyword before overflow makes that schema fail closed as a whole, while a scalar extension value first seen after overflow is masked in place. Custom
 benchmarks' Tabs heading is bound to the tab strip (issue #1658, first
 slice), and the Benchmarks guide's Tabs heading under Open a benchmark to the catalog page's strip.
-The Custom benchmarks guide's Delete a benchmark section covers deletion rules, preview counts, blockers, and that every Task QA chat on a removed benchmark is deleted. The Benchmarks guide's `benchmarks-task-qa-method-p` says Task QA judges an output by the shared failure-analysis method (`packages/plugins/shared/failure-analysis/METHOD.md`): its own score first, the 0.60 pass line, failure tiers, the grader rating by gap and never Great on a false pass, issues with owners and realism; `analyze-se-analyze-issues-p` says Task QA applies that same method (2026-12-03). The Settings and
+The Custom benchmarks guide's Delete a benchmark section covers deletion rules, preview counts, blockers, and that every Task QA chat on a removed benchmark is deleted. The Benchmarks guide's evidence paragraphs describe group and run filters, retained selections, capacity, pending edits and recovery through Matching runs. Its `benchmarks-task-qa-method-p` says Task QA judges an output by the shared failure-analysis method (`packages/plugins/shared/failure-analysis/METHOD.md`): its own score first, the 0.60 pass line, failure tiers, the grader rating by gap and never Great on a false pass, issues with owners and realism; `analyze-se-analyze-issues-p` says Task QA applies that same method (2026-12-03). The Settings and
 credentials guide's What a run receives paragraph says what a revoke stops, and what a launch's
 key check stops when the provider rejects a key (2026-11-28).
 Its Open a benchmark paragraph also says a Library benchmark's Standard leaderboard is shared

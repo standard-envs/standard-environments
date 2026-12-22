@@ -2483,6 +2483,12 @@ async def retry_agent_job(
         # at launch by design, like a native submission.
         if route_admission is not None:
             await _hold_route_admission(session, *route_admission)
+        if runs_team(source.harbor_job_config):
+            from ge_api.services.team_submission import hold_retry_seat_keys
+
+            await hold_retry_seat_keys(
+                session, source.job_id, refusal=JobSubmissionRefused
+            )
         if draft_run is not None:
             assert revision is not None and draft is not None
             await _lock_current_draft_revision(

@@ -1304,3 +1304,28 @@ def test_every_float_of_the_live_tables_must_be_finite() -> None:
         ]
     ]
     assert unguarded == []
+
+
+def test_antigravity_cached_input_is_priced(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A captured Antigravity usage shape prices fresh and cached input separately."""
+    from ge_cli_core.antigravity_session import project_antigravity_session
+    from ge_core.live import cost
+
+    monkeypatch.setattr(cost, "litellm_module", lambda: SimpleNamespace(model_cost={}))
+    data = (
+        json.dumps(
+            {
+                "type": "PLANNER_RESPONSE",
+                "created_at": "2026-12-22T10:00:00Z",
+                "content": "made-up response",
+                "model": "claude-sonnet-5-6",
+                "input_tokens": 2152,
+                "output_tokens": 29,
+                "cache_read_tokens": 14314,
+            }
+        ).encode()
+        + b"\n"
+    )
+    piece = project_antigravity_session(data)
+    assert piece.total_tokens == 16495
+    assert trace_ingest._step_cost(piece.steps[0]) == pytest.approx(0.0060254)

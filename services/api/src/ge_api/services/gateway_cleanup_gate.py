@@ -14,7 +14,7 @@ from ge_api.db.tables import (
 )
 from ge_api.services.gateway_cleanup_predicates import (
     ended_plugin_route,
-    unended_judge_route,
+    unended_job_role_route,
     unreleased_job_route,
 )
 from ge_api.services.gateway_login_models import login_entry_in_use
@@ -28,7 +28,7 @@ async def has_pending_gateway_cleanup(
     """One read for every row a cleanup pass would take; *gateway_id* is None
     when no lifecycle can reach plugin keys or login entries."""
     arms = [
-        sa.exists().where(unended_judge_route(deployment)),
+        sa.exists().where(unended_job_role_route(deployment)),
         sa.exists().where(unreleased_job_route(deployment)),
         sa.exists().where(
             JobLogRedactionContext.purged_at.is_(None),

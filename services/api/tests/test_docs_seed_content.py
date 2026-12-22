@@ -441,6 +441,15 @@ def test_runs_guide_names_every_get_runs_parameter():
         assert parameter in named
 
 
+def test_benchmarks_guide_explains_empty_standard_task_qa():
+    """The evidence guide explains a Standard start without saved groups."""
+    evidence = _inline(_block("benchmarks", "benchmarks-task-qa-evidence")["content"])
+    assert (
+        "When Standard has no active or saved group, a new conversation starts "
+        "from the benchmark's tasks." in evidence
+    )
+
+
 def test_benchmarks_guide_says_what_releases_a_held_round():
     """Complete this round keeps its round until Cancel or Done, whatever the launch's
     outcome, and a withdrawal, Building recovery and SE Analyze round removal follow."""

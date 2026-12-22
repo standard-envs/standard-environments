@@ -182,7 +182,7 @@ def test_provider_events_are_read_only_in_production() -> None:
     rows = {row.env: row for row in DEPLOYMENT_SWITCHES if row.env in names}
     assert set(rows) == names
     assert {row.intent for row in rows.values()} == {SwitchIntent.PROD_ONLY}
-    assert names <= set(prod_template())
+    assert names <= set(prod_values())
     assert names.isdisjoint(dev_template())
 
 

@@ -483,21 +483,23 @@ def test_clear_starts_its_own_run_and_a_late_end_closes_only_the_old_one(
     assert {body["run"] for route, body in sent if route == "batches"} == {LEAD, CHILD}
 
 
-def test_terminal_settings_from_another_project_are_ignored(
+def test_session_joins_the_run_lane_and_seat_its_terminal_names(
     codex: Codex, sent: list[Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Codex's shared process hands every hook the first terminal's variables."""
-    monkeypatch.setenv("SE_WORKFLOW_ID", OTHER)
-    monkeypatch.setenv("SE_WORKFLOW_RUN", "other-run")
-    monkeypatch.setenv("SE_WORKFLOW_LANE", "other-lane")
-    monkeypatch.setenv("SE_WORKFLOW_SEAT", "other-seat")
+    """The variables beat the project file, and an exit leaves the named run open."""
+    Path(".se/workflow.json").write_text(json.dumps({"workflow_id": OTHER}))
+    monkeypatch.setenv("SE_WORKFLOW_ID", WORKFLOW)
+    monkeypatch.setenv("SE_WORKFLOW_RUN", "team-run")
+    monkeypatch.setenv("SE_WORKFLOW_LANE", "team-lane")
+    monkeypatch.setenv("SE_WORKFLOW_SEAT", "seat-1")
     path = codex.file(LEAD)
     codex.open(path, LEAD)
     codex.turn(path, "ask", "answer")
     codex.hook("SessionEnd", path)
     batch, end = (body for _, body in sent)
-    assert (batch["run"], batch["seat"], "lane" in batch) == (LEAD, None, False)
-    assert end == {"run": LEAD}
+    named = (batch["run"], batch["lane"], batch["seat"])
+    assert named == ("team-run", "team-lane", "seat-1")
+    assert end == dict(run="team-run", lane="team-lane", cli="codex", session=LEAD)
 
 
 @pytest.mark.parametrize("case", ["other home", "link", "wrong name", "parent folder"])
@@ -549,6 +551,7 @@ def test_hook_name_reaches_the_uploader_from_both_start_paths(
 ) -> None:
     """The fast start and the ordinary command pass the same name on."""
     launched: list[list[str]] = []
+    monkeypatch.setattr(_entry, "_in_own_terminal", lambda server: True)
     monkeypatch.setattr(
         _entry.subprocess, "Popen", lambda args, **options: launched.append(args)
     )

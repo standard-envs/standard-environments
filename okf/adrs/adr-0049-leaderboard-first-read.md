@@ -160,8 +160,13 @@ Zero holds a row for a custom benchmark's first group, the early subscription ab
 not start. If it holds none for the later group, that page was then requested together
 with the stream that first asks for its subject. The ready that followed read the page
 again, and that answer read the list, status and board again.
-The second read stays for a late ready, a change and a recovered stream. A group
-picked by hand gets no wait of its own, so its read starts at the click as before.
+The second read stays for a late ready, a change and a recovered stream.
+
+On custom benchmarks and datasets, a reader who picks a group while Zero
+checks the automatic opening skips that opening's stream wait (STA-1304).
+This holds even if the reader explicitly picks the same group. Once Zero reports
+no row, REST can start. Back still restores the group Analyze opened. An
+initial link or remembered choice keeps the ordinary cold first read wait.
 
 Metrics can draw a first group from Zero before the list answers (above). It does
 so only when that group ranks a row, and the group then counts as the one the

@@ -25,6 +25,10 @@ from ge_api.db.tables import (
 )
 from ge_api.services.analyses import analysis_facts
 from ge_api.services.benchmark_access import shared_group, shared_job
+from ge_api.services.run_group_summaries import (
+    list_run_groups,
+    read_stored_run_group,
+)
 from ge_api.services.run_group_visibility import (
     _contributing_trials,
     _hidden_group_arms,
@@ -35,6 +39,7 @@ from ge_api.services.run_group_visibility import (
     shared_analysis,
     trial_data_visible_to_group_list,
 )
+from ge_api.services.run_groups import RunGroupNotFound
 from ge_api.services.run_visibility import job_visible_to
 from ge_api.services.visibility import trial_readable_to, trial_visible_to
 from ge_core.ports.identity import Principal, Role
@@ -499,6 +504,56 @@ async def test_untargeted_group_visibility_consumers_keep_join_arm_without_offse
         captured_sql = " ".join(_sql(captured).split())
         assert _PROBE_RE.search(captured_sql) is None
         assert "JOIN trials ON trials.trial_id =" in captured_sql
+
+
+@pytest.mark.parametrize("role", [Role.CONTRIBUTOR, Role.ADMIN])
+@pytest.mark.parametrize("read", ["list", "detail"])
+async def test_stored_group_reads_probe_each_contributing_trial(
+    role: Role, read: str
+) -> None:
+    """`GET /run-groups` and `GET /run-groups/{id}` ask the per-viewer trial-data check
+    through the `OFFSET 0` probe, so Postgres reads each contributing trial by key."""
+    principal = Principal(user_id="viewer", role=role)
+    session = SimpleNamespace(
+        execute=AsyncMock(return_value=MagicMock(all=MagicMock(return_value=[]))),
+        scalar=AsyncMock(return_value=0),
+    )
+
+    if read == "list":
+        assert await list_run_groups(
+            cast(Any, session),
+            principal,
+            dataset_id=None,
+            custom_benchmark_id=uuid4(),
+            limit=50,
+            offset=100,
+        ) == ([], 0)
+    else:
+        with pytest.raises(RunGroupNotFound):
+            await read_stored_run_group(cast(Any, session), uuid4(), principal)
+
+    bound_sql, lint_warnings = _compile_linted(session.execute.await_args.args[0])
+    assert lint_warnings == []
+    _alias, _inner_from, inner_where = _extract_evidence_probe(bound_sql)
+    assert "run_groups.submitted_by = 'viewer' OR NOT (EXISTS (" in bound_sql
+    assert "trials.owner_only IS false" in inner_where
+    if role is Role.CONTRIBUTOR:
+        # The trial-data rule's purge check, which the report evidence wrapper drops.
+        assert "job_submissions.purged_at IS NOT NULL" in inner_where
+
+
+def test_probed_trial_data_check_keeps_the_purge_filters() -> None:
+    """The probe changes only how trials are read: the probed trial-data check keeps
+    every purge clause of the default one, which report evidence leaves out."""
+    principal = Principal(user_id="viewer", role=Role.CONTRIBUTOR)
+
+    def count(check: sa.ColumnElement[bool]) -> int:
+        """Purge clauses in a group check's compiled SQL."""
+        return _sql(sa.select(RunGroup.group_id).where(check)).count("purged_at")
+
+    probed = count(group_trial_data_readable_to(principal, probe_each_trial=True))
+    assert probed == count(group_trial_data_readable_to(principal))
+    assert probed > count(group_trial_evidence_readable_to(principal))
 
 
 async def test_named_report_loses_and_regains_its_share():

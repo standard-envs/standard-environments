@@ -45,24 +45,23 @@ def _session(
             **run,
             cli=cli.name,
             session=name,
-            seat=(cli.terminal_settings and os.environ.get("SE_WORKFLOW_SEAT")) or None,
+            seat=os.environ.get("SE_WORKFLOW_SEAT") or None,
             last_batch=0,
             last_step_id=0,
-            offset=0,
-            base_step=0,
-            base_tokens=0,
+            **Session.INITIAL_CURSOR,
         )
     return Session(path, file, root, row)
 
 
-def _flush(lead: Session, target: Destination) -> None:
-    """Flush every file before ending the lead's session or implicit run."""
+def _flush(lead: Session, target: Destination, batches: list[list[str]]) -> None:
+    """Flush every file, and the replies whose calls are in *batches*, before ending
+    the lead's session or implicit run."""
     from ge_cli import _workflow_state as state
     from ge_cli._workflow_batches import UploadFailed
 
     row = lead.row
     force = row.get("ending", False)
-    named = target.cli.terminal_settings and bool(state.run_name())
+    named = bool(state.run_name())
 
     def load_session(root: Path, file: Path, name: str) -> Session:
         """Load a sibling session under this workflow, run and CLI."""
@@ -91,7 +90,12 @@ def _flush(lead: Session, target: Destination) -> None:
             boundary = stopped.get(name)
             finished = False
             with active.record_refusal():
-                active.send(target, data, final_at=boundary, force=force)
+                data = active.reset_history(target, data)
+                if target.cli.prepare_read is not None:
+                    data = target.cli.prepare_read(lead, active, target, data)
+                active.send(
+                    target, data, final_at=boundary, force=force, batches=batches
+                )
                 finished = boundary is not None and active.row["offset"] >= boundary
             if (
                 active is not lead
@@ -112,21 +116,30 @@ def _flush(lead: Session, target: Destination) -> None:
         lead.save(ending=False, stopped=stopped)
 
 
-def _take_wakes(folder: Path, lead: Session) -> bool:
-    """Coalesce the burst and save lifecycle changes before removing its wakes."""
+def _take_wakes(
+    folder: Path, lead: Session, adapter: WorkflowCli
+) -> list[list[str]] | None:
+    """Coalesce the burst and save lifecycle changes before removing its wakes.
+    Return the calls of each finished reply, or None when nothing is to be sent."""
     wakes = sorted(folder.glob("*.wake"))
     if not wakes:
-        return False
+        return None
     # Review #4333: `next` is already released here, so a hook during this wait
     # queues behind this sender (later hooks leave wakes for it) and reads its
     # own wake after us with a full second for records flushed after Stop.
     time.sleep(1)
+    # The batch hook starts just after its last tool's own, so its wake lands in this
+    # wait. It stays for the next sender; its calls count only with their results.
+    events = (json.loads(wake.read_text()) for wake in folder.glob("*.wake"))
+    batches = [event["calls"] for event in events if event.get("calls")]
     stopped = lead.row.get("stopped", {}).copy()
     send = False
     for wake in wakes:
         event = json.loads(wake.read_text())
         send = send or not event.get("local", False)
         kind = event["kind"]
+        if adapter.note_wake is not None:
+            adapter.note_wake(lead, event)
         for name, file in event.get("files", {}).items():
             files = lead.row.setdefault("files", {}).setdefault(name, [])
             if file not in files:
@@ -144,7 +157,7 @@ def _take_wakes(folder: Path, lead: Session) -> bool:
     lead.save(stopped=stopped)
     for wake in wakes:
         wake.unlink()
-    return send
+    return batches if send else None
 
 
 def _enqueue(
@@ -177,9 +190,7 @@ def _enqueue(
             fcntl.flock(sender, fcntl.LOCK_EX)
         # Reload after acquiring the lock: another holder may have just sent a batch.
         project = Path.cwd()
-        resolved, workflow = state.connection(
-            project, override=adapter.terminal_settings
-        )
+        resolved, workflow = state.connection(project)
         if workflow != lead.row["workflow_id"]:
             return
         lead = _session(
@@ -191,7 +202,8 @@ def _enqueue(
             run,
             lead.row["session"],
         )
-        if not _take_wakes(folder, lead):
+        batches = _take_wakes(folder, lead, adapter)
+        if batches is None:
             return
         key = read_confined_text(state.key_path(workflow), root=state.home()).strip()
         periods = state.off_periods(resolved)
@@ -219,7 +231,7 @@ def _enqueue(
                 periods,
                 adapter,
             )
-            _flush(lead, target)
+            _flush(lead, target, batches)
 
 
 def upload(event: dict[str, Any], *, cli: str | None = None) -> None:
@@ -230,7 +242,7 @@ def upload(event: dict[str, Any], *, cli: str | None = None) -> None:
     adapter = registry.WORKFLOW_CLIS.get(registry.DEFAULT_CLI if cli is None else cli)
     if adapter is None:
         return
-    project, workflow = state.connection(Path.cwd(), override=adapter.terminal_settings)
+    project, workflow = state.connection(Path.cwd())
     # Review #4333: ADR-0079 lets a clone name a workflow whose key the user saved.
     # Binding that key to one project would require reconnecting each checkout.
     # Code rule 14 reserves that new refusal for the principal.
@@ -239,19 +251,21 @@ def upload(event: dict[str, Any], *, cli: str | None = None) -> None:
     accepted = adapter.accept_hook(event)
     if accepted is None:
         return
-    off = state.off_periods(project).off
+    periods = state.off_periods(project)
+    off = periods.off
     kind = accepted.wake["kind"]
+    if adapter.note_wake is not None:
+        accepted.wake["generation"] = len(periods.boundaries)
     if (
         off
         and kind != "SessionEnd"
         and not (kind == "SessionStart" and accepted.wake.get("resume"))
+        and adapter.record_off_hook is None
     ):
         return
-    run = {"run": accepted.session_id}
-    if adapter.terminal_settings:
-        run["run"] = state.run_name() or accepted.session_id
-        if lane := state.lane_name():
-            run["lane"] = lane
+    run = {"run": state.run_name() or accepted.session_id}
+    if lane := state.lane_name():
+        run["lane"] = lane
     lead = _session(
         adapter,
         accepted.root,
@@ -261,6 +275,10 @@ def upload(event: dict[str, Any], *, cli: str | None = None) -> None:
         run,
         accepted.session_id,
     )
+    if off and kind not in ("SessionEnd", "SessionStart"):
+        if adapter.record_off_hook is not None:
+            adapter.record_off_hook(lead, accepted)
+        return
     if off and kind == "SessionStart" and not lead.started:
         return
     _enqueue(adapter, lead, accepted.wake, run, local=off)

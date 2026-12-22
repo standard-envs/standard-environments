@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from math import isfinite
 from typing import TYPE_CHECKING, Any, Protocol
@@ -356,6 +356,38 @@ class GatewayUsage:
             "failed_requests": self.failed_requests,
             "scope": "job",
         }
+
+
+def combined_usage(usages: Sequence[GatewayUsage]) -> GatewayUsage:
+    """One job's total over its keys, with one row per model and serving provider."""
+    served: dict[tuple[str, str], list[ProviderUsage]] = {}
+    for usage in usages:
+        for row in usage.providers:
+            served.setdefault((row.model, row.provider), []).append(row)
+    return GatewayUsage(
+        requests=sum(usage.requests for usage in usages),
+        prompt_tokens=sum(usage.prompt_tokens for usage in usages),
+        completion_tokens=sum(usage.completion_tokens for usage in usages),
+        spend_usd=round(sum(usage.spend_usd for usage in usages), 8),
+        failed_requests=sum(usage.failed_requests for usage in usages),
+        providers=tuple(
+            ProviderUsage(
+                model=model,
+                provider=provider,
+                calls=sum(row.calls for row in rows),
+                prompt_tokens=sum(row.prompt_tokens for row in rows),
+                cached_tokens=_known_sum(row.cached_tokens for row in rows),
+                cache_write_tokens=_known_sum(row.cache_write_tokens for row in rows),
+            )
+            for (model, provider), rows in served.items()
+        ),
+    )
+
+
+def _known_sum(counts: Iterable[int | None]) -> int | None:
+    """The total, or None when any count is unknown."""
+    known = list(counts)
+    return None if None in known else sum(count or 0 for count in known)
 
 
 class GatewayRouteLifecycle(Protocol):

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 from bisect import bisect_right
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -346,10 +347,18 @@ class ClaudeSessionProjector(IncrementalClaudeCodeProjector):
     """Fold a `~/.claude/projects` session file: read `toolUseResult`, skip injected
     meta lines, and read sidechain lines only when the file is a subagent's own."""
 
-    def __init__(self, *, next_step_id: int = 1, subagent: bool = False) -> None:
-        """Start an empty turn; *subagent* says the file is a subagent's own."""
+    def __init__(
+        self,
+        *,
+        next_step_id: int = 1,
+        subagent: bool = False,
+        sent_id: str | None = None,
+    ) -> None:
+        """Start an empty turn; *subagent* says the file is a subagent's own, and
+        *sent_id* names a reply whose usage an earlier read already counted."""
         super().__init__(next_step_id=next_step_id)
         self.subagent = subagent
+        self.sent_id = sent_id
         #: Whether the newest assistant line ended its message.
         self.complete = False
 
@@ -434,7 +443,10 @@ class ClaudeSessionProjector(IncrementalClaudeCodeProjector):
             self.model_name = named
 
     def _step_metrics(self) -> dict[str, Any] | None:
-        """A session file holds final usage, so output tokens are reported."""
+        """A session file holds final usage, so output tokens are reported. Each line
+        of a reply repeats that usage, so a line after its reply was sent adds none."""
+        if self.sent_id is not None and self.pending_id == self.sent_id:
+            return None
         metrics = super()._step_metrics()
         if metrics is not None and self.pending_usage is not None:
             metrics["completion_tokens"] = _count(
@@ -579,11 +591,14 @@ def project_claude_session(
     periods: TracingPeriods | None = None,
     previous: int | None = None,
     carried: dict[str, Any] | None = None,
+    batches: Sequence[Sequence[str]] = (),
 ) -> SessionPiece:
     """Project a session file from the last piece's end. `final` also takes a finished
-    newest turn; `force` takes it, and a last line with no newline, as they are."""
-    del carried  # each of its messages names its own model and usage
-    projector = ClaudeSessionProjector(next_step_id=next_step_id, subagent=subagent)
+    newest turn, `batches` a reply whose calls they list, and `force` all as it is."""
+    sent_id = (carried or {}).get("sent_id")
+    projector = ClaudeSessionProjector(
+        next_step_id=next_step_id, subagent=subagent, sent_id=sent_id
+    )
     steps: list[dict[str, Any]] = []
     consumed = start = 0
     interval = previous
@@ -597,10 +612,16 @@ def project_claude_session(
         elif pending != projector.pending_id:
             consumed, interval = start, previous
         start, previous = line.stop, line.interval
-    answered = projector.pending_call_ids == projector.pending_tool_results.keys()
+    calls = projector.pending_call_ids
+    answered = calls == projector.pending_tool_results.keys()
+    # A result can precede later calls of its reply, so the whole batch must be here.
+    batched = answered and any(batch and calls.issuperset(batch) for batch in batches)
+    if batched:
+        sent_id = projector.pending_id
     # While an assistant message is pending, consumed points to its first byte.
     stopped = final and (final_before is None or consumed < final_before)
-    if force or (stopped and projector.complete and (not subagent or answered)):
+    ended = stopped and projector.complete and (not subagent or answered)
+    if force or batched or ended:
         steps.extend(projector.feed([], finalize=True).steps)
         consumed, interval = start, previous
     version = projector.agent_version
@@ -616,6 +637,7 @@ def project_claude_session(
         model_name=projector.model_name,
         agent_version=None if version == "unknown" else version,
         interval=interval,
+        carried={"sent_id": sent_id} if sent_id else None,
     )
 
 

@@ -24627,6 +24627,11 @@
             ],
             "title": "Runs Next Offset"
           },
+          "runs_only": {
+            "default": false,
+            "title": "Runs Only",
+            "type": "boolean"
+          },
           "runs_total": {
             "title": "Runs Total",
             "type": "integer"
@@ -62330,7 +62335,7 @@
     },
     "/task-qa/benchmarks/{benchmark_id}/evidence-selection": {
       "post": {
-        "description": "Read complete facets and bounded selection for one comparison group.",
+        "description": "Read filter choices, matching run pages and bounded evidence for one group.",
         "operationId": "previewBenchmarkEvidenceSelection",
         "parameters": [
           {

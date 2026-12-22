@@ -40,6 +40,8 @@ export function EvidencePicker({
 }) {
   const { identity } = useIdentity();
   const [draft, setDraft] = useState<QaContext>(row.context);
+  const [groupPending, setGroupPending] = useState(false);
+  const [groupBlocked, setGroupBlocked] = useState(false);
   const [offset, setOffset] = useState(0);
   const taskRuns = useQuery({
     queryKey: [
@@ -137,7 +139,7 @@ export function EvidencePicker({
         {analyze?.data && selectionKey(analyze.data) !== selectionKey(row.context) ? <div className="space-y-2 rounded border border-border-soft p-3">
           <p>Current Analyze selection · updates future messages.</p>
           <AnalyzeSelection context={analyze.data} />
-          <button className="button-secondary" disabled={saving || analyze.isFetching} onClick={() => void onSave({ ...analyze.data!, ...taskScope(row.context, analyze.data!.task_ids) })}>Update from Analyze</button>
+          <button className="button-secondary" disabled={saving || analyze.isFetching || groupPending} onClick={() => void onSave({ ...analyze.data!, ...taskScope(row.context, analyze.data!.task_ids) })}>Update from Analyze</button>
         </div> : null}
         {/* A chat that did not start from Analyze has no handoff to repair. */}
         {analyze?.error && row.context.analyze_selection ? <p role="alert">{analyze.error.message} <button onClick={() => void analyze.refetch()}>Retry Analyze selection</button></p> : null}
@@ -146,6 +148,8 @@ export function EvidencePicker({
             benchmarkId={benchmarkId}
             draft={draft}
             onChange={setDraft}
+            onPendingChange={setGroupPending}
+            onBlockedChange={setGroupBlocked}
           />
         ) : (
           <>
@@ -189,6 +193,7 @@ export function EvidencePicker({
             </div>
           </>
         )}
+        <fieldset disabled={groupPending} className="space-y-3">
         {!benchmarkId || !draft.evidence_filter?.comparison_id ? <details>
           <summary>Tasks ({draft.task_ids.length} selected)</summary>
           {availableTasks.map((task) => (
@@ -269,6 +274,7 @@ export function EvidencePicker({
             {prompts.data?.length === 0 ? <p>No executable prompt files are available for this selection.</p> : null}
           </details>
         )}
+        </fieldset>
         {oversized && (
           <p role="alert">
             Select at most {MAX_SELECTED_RUNS} runs; narrow or clear run evidence.
@@ -279,6 +285,8 @@ export function EvidencePicker({
           className="button-primary"
           disabled={
             oversized ||
+            groupPending ||
+            groupBlocked ||
             analyses.isFetching ||
             Boolean(analyses.error) ||
             Boolean(

@@ -159,6 +159,8 @@ class QaEvidenceSelection(QaModel):
 
     max_selected_runs: int = MAX_SELECTED_RUNS
     unavailable: bool
+    #: Only the run choices fit. Counts, filters and selected identities still apply.
+    runs_only: bool = False
     #: Distinct models for Standard/Legacy/All; empty when `parts` lists Model groups.
     models: list[QaEvidenceModelChoice]
     parts: list[QaEvidencePartMeta] | None = None

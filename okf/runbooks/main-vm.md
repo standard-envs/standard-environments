@@ -335,7 +335,9 @@ re-mints every client.
   With any of the five unset, `/api/github/review-runners` answers 404 and no VM starts.
 - Deployment switches: the control-plane env carries every row of
   `packages/ge-core/src/ge_core/deployment_switches.py` that is `required` or `prod-only`,
-  at the value `env.example` shows. `test_deployment_switches.py` fails when the template drifts. The
+  at the value `env.example` shows, except `GE_WORKER_SERVES` and
+  `GE_WORKER_BUILD_EVENTS_RECOVERY_TOPIC`, which `compose.yaml` sets.
+  `test_deployment_switches.py` fails when the template drifts. The
   snippet below adds only the four rows the 2026-10-02 secret lacked; any other row in `env.example`
   must already be in it. To add them to an existing version with the values held only in shell
   variables (bash, from the laptop checkout root; `P=general-envs-poc-20260824`):

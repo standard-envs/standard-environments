@@ -1,4 +1,4 @@
-import type { QaContext, QaEvidenceFilter } from "@/data/task-qa-client";
+import type { QaContext, QaEvidenceFilter, QaEvidenceSelection } from "@/data/task-qa-client";
 
 // Compatibility default for retained sessions; fresh inventory publishes this server limit.
 export const MAX_SELECTED_RUNS = 100;
@@ -87,6 +87,43 @@ export function taskScope(context: QaContext, taskIds: string[]) {
   const unchanged = new Set(context.task_ids).size === new Set(taskIds).size &&
     taskIds.every((id) => context.task_ids.includes(id));
   return { task_ids: taskIds, editable_paths: unchanged ? context.editable_paths : [] };
+}
+
+/** Freeze the exact server selection while preserving task scope for an empty preview. */
+export function selectionContext(context: QaContext, selection: QaEvidenceSelection["selection"], filter: QaEvidenceFilter): QaContext {
+  return {
+    ...context,
+    ...(context.analyze_selection ? { analyze_selection: null, analyze_snapshot: undefined } : {}),
+    evidence_filter: filter,
+    group_ids: selection?.group_ids ?? [],
+    selected_jobs: selection?.selected_jobs ?? {},
+    trial_ids: selection?.trial_ids ?? [],
+    ...(selection ? taskScope(context, selection.task_ids) : {}),
+    job_ids: [],
+    analysis_ids: [],
+  };
+}
+
+/** Encode frozen identities in the server's canonical JSON order. */
+function selectionKey(context: Pick<QaContext, "group_ids" | "job_ids" | "selected_jobs" | "trial_ids">): string | null {
+  if (context.job_ids.length || !context.selected_jobs || context.trial_ids == null) return null;
+  const jobs = Object.fromEntries(Object.entries(context.selected_jobs).sort(([a], [b]) => a.localeCompare(b))
+    .map(([id, values]) => [id, [...values].sort()]));
+  return JSON.stringify({ group_ids: [...context.group_ids].sort(), selected_jobs: jobs, trial_ids: [...context.trial_ids].sort() });
+}
+
+/** Compare a staged selection with its current server preview before creation. */
+export function sameSelection(context: QaContext, selection: QaEvidenceSelection["selection"]): boolean {
+  const current = selectionKey(context);
+  return Boolean(current && selection && current === selectionKey({ ...selection, job_ids: [] }));
+}
+
+/** Hash frozen run identities in the server's canonical JSON order. */
+export async function selectionDigest(context: QaContext): Promise<string | null> {
+  const canonical = selectionKey(context);
+  if (!canonical) return null;
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(canonical));
+  return `sha256:${[...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("")}`;
 }
 
 /** Freeze exact job and trial identities when a user stages a group or drill-down. */

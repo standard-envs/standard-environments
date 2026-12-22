@@ -24,6 +24,7 @@ sources:
   - resource: "packages/ge-cli-core/src/ge_cli_core/trace_layout.py"
   - resource: "packages/ge-cli-core/src/ge_cli_core/claude_code_projection.py"
   - resource: "packages/ge-cli-core/src/ge_cli_core/codex_session.py"
+  - resource: "packages/ge-cli-core/src/ge_cli_core/antigravity_session.py"
   - resource: "services/api/src/ge_api/db/session.py"
   - resource: "services/api/src/ge_api/db/tables/traces.py"
   - resource: "services/api/src/ge_api/db/tables/uploads.py"
@@ -163,8 +164,8 @@ its original stdin and inherited environment, with `-PE` as above for every CLI,
 package reached only through `PYTHONPATH` sends nothing; that uploader owns
 session state and dispatches per-CLI hook validation, child discovery and
 session projection through `ge_cli._workflow_cli.WORKFLOW_CLIS` (the
-`claude-code` and `codex` rows). `se workflow hook <cli>` names the row and no
-name means `claude-code`; the fast entry does not import that registry.
+`claude-code`, `codex` and `antigravity` rows). `se workflow hook <cli>` names
+the row and no name means `claude-code`; the fast entry does not import that registry.
 
 For Claude Code, each worker records the hook event before trying the lead's
 waiter lock. One waiter can block on the send lock. It releases the waiter
@@ -172,7 +173,18 @@ lock before collecting the events, so a hook arriving during an upload can
 start the next send. The worker lists pending events, waits one second for
 Claude to finish writing, then consumes the listed events. A stop arriving
 during the wait gets another full second before its final read. If the waiter
-dies, its pending event stays on disk for the next hook. Each send
+dies, its pending event stays on disk for the next hook.
+
+`PostToolBatch` runs once all of a reply's tool calls have finished, and lists their
+ids. The event keeps those ids and none of the calls' text. The worker sends that reply
+once the file holds the whole batch and a result for every call the reply shows. It also
+reads the ids from events that arrived during its wait, because the batch hook starts
+just after the last tool's own. If the file is not that far yet, a later line or a stop
+closes the reply, as it does without this hook: after Escape, or when the plugin or Claude
+Code does not run it. The ids find a sub-agent's reply too, though its hook names the
+lead's file. The saved request keeps them, so a retry sends the same steps.
+
+Each send
 reads the lead file and `agent-*.jsonl` under both `<session>/subagents/`
 and its `workflows/wf_*/` directories. A sidecar's `toolUseId` identifies
 the spawning Agent or Task call. A child can upload as soon as both the sidecar
@@ -200,12 +212,47 @@ Usage that belongs to no step, such as a compaction's, counts in the session's t
 no step left to send, it goes in a batch with no steps.
 Usage without an input or output count is left out rather than read as zero.
 Only files under `sessions` in the hook's own Codex home are read, never through a link.
-Codex runs every terminal's hooks in one background process with the variables of the
-terminal that started it. The `codex` row therefore sets `terminal_settings` false: its
-uploads ignore `SE_WORKFLOW_ID`, `SE_WORKFLOW_RUN`, `SE_WORKFLOW_LANE` and
-`SE_WORKFLOW_SEAT` and use the project file, with one run per lead session.
+Plain `codex` runs every terminal's hooks in one shared process with the variables of the
+terminal that started it. So before the uploader is detached, `_entry.py` asks `/bin/ps` about
+the first caller that is not a shell, for each CLI in its `SHARED_SERVERS` table (`codex`
+and `antigravity`).
+It drops every `SE_WORKFLOW_` variable if that caller has no terminal, is the shared server
+or cannot be read, and the session is then its own run in the project file's workflow. A
+seat in its own process (`codex --no-daemon`, or the team's flags) keeps them. If the caller
+cannot be read in the middle of a named session (`ps` fails or takes over half a second),
+the session so far is copied into a run of its own in the project file's workflow, which
+stays open until someone ends it. The next hook whose caller can be read sends the named run
+what it missed.
 `status` and `done` run in the user's own terminal: of these, `status` reads
 only `SE_WORKFLOW_ID`, and `done` reads the ID, run and lane.
+
+For Antigravity, `connect --cli antigravity` adds a named handler in
+`~/.gemini/config/hooks.json`. PostInvocation, PostToolUse and Stop name one
+conversation's transcript under `~/.gemini/antigravity-cli/brain`; only named
+files are read and links below the chosen root are refused. Children use the
+root conversation as their displayed parent. The log has no reliable call ID
+on its GENERIC results, so results are independent steps. Its prompt and session
+token totals include reported cached input. Stop flushes but
+does not end the run. A canceled reply appears after the next prompt finishes; closing
+Antigravity right after canceling leaves that reply unsent. Without a named run, a new
+lead conversation starts a new run.
+Antigravity hooks keep `SE_WORKFLOW_` variables from their own terminal process, and
+ignore them for a shared server, headless process or unreadable caller. `status` still
+reads `SE_WORKFLOW_ID`; `done` reads that ID, `SE_WORKFLOW_RUN` and `SE_WORKFLOW_LANE`.
+Installed hook commands keep the Python, `se` package and user package folder used
+by connect; reconnecting updates existing commands in place.
+A switch while work is open holds that session until its own idle Stop, even
+when the Stop arrives while tracing is off. Each idle Stop keeps the file byte
+size recorded when the hook ran and clears only work whose record started before
+that boundary; a delayed Stop behind already-read work is ignored. The worker
+saves the privacy state, pending idle stops and effective idle history (every
+hold-releasing stop plus the latest non-clearing stop per switch generation)
+with the byte cursor, and saves off-period idle wakes without transcript text or
+a network request. When a receipt sits behind `base_step`, rewind restores the
+retained idle history and resets privacy and carried state to offset zero;
+history repair discards old session state and old-generation idle stops before
+transferring new idle wakes. A whole-second timestamp that overlaps a switch is
+private; a fractional timestamp is treated as an instant.
 
 The worker resolves the configured Claude home once and accepts paths under
 either spelling. It refuses links below that root. When an enabled hook
@@ -219,6 +266,7 @@ the values of variables whose names end in KEY, SECRET, TOKEN or PASSWORD, in an
 It skips exact matches shorter than eight characters or with fewer than five distinct
 characters, and may miss a value that a tool has re-encoded, for example as base64.
 Manual push still refuses such a login or provider key, and skips the rest.
+A session token total includes only usage the log reports; replies without usage add no tokens.
 The uploader saves each session's byte position, token count, batch and
 step numbers under the user's workflow config. It retries interrupted
 requests on the next hook, using the saved byte boundary. A 200 or 409
@@ -412,6 +460,11 @@ that offset and `next_step_id`, and a file fed in pieces gives the same steps as
   Tool results do not set the time. Without a timestamp the projector leaves it null.
   The platform's native tail still stamps undated steps on arrival.
 - A turn is returned once a later line closes it.
+- With `batches` (call ids from `PostToolBatch`) the newest turn is returned if every call in
+  it has a result and it holds all the ids of one batch. A result line can precede later
+  calls of its own reply, so results alone do not count. A line of that reply that still
+  comes after it was sent is a step of its own with no usage, since each line repeats the
+  reply's usage. `carried` keeps the sent message ID for that.
 - With `final=True` (a turn-stop hook) the newest turn is returned too, if its last assistant
   line has a terminal `stop_reason` and a `text` block and the turn began before
   the stop's byte boundary when one was supplied. A thinking line of the same message

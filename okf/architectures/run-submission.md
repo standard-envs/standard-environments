@@ -4288,7 +4288,13 @@ built from the same pieces (`_group_inputs_readable` over `_hidden_group_arms`, 
 same submitter override, trial-less job arm, and 3-valued `IS NOT TRUE` semantics while
 probing each contributing trial via correlated `EXISTS (... OFFSET 0)` in `_hidden_trials_probe`
 so `OFFSET 0` keeps the subquery boundary; `group_trial_data_readable_to` and
-`_hidden_shared_group_ids` retain the join arm). The group branch of `shared_analysis` pairs it
+`_hidden_shared_group_ids` retain the join arm by default). `GET /run-groups`
+(`list_run_groups`) and `GET /run-groups/{id}` (`read_stored_run_group`) ask
+`group_trial_data_readable_to` with `probe_each_trial=True`, the same predicates and purge
+filter read through that probe: the list asks it for every group up to the page's end, the
+ones its offset skips too, and on a 16,824-trial fixture the join arm read about 16,000
+trials for each one (STA-1297, 2026-12-22). `_evidence_readable_groups`, the cohort and the
+verdict check keep the join arm. The group branch of `shared_analysis` pairs it
 with `shared_group` (alongside the named-job branch and outer analysis read gates) to gate
 reports published over a group, where an unreadable input fails the group branch for
 non-submitters while a purge alone does not (2026-11-28, probe 2026-12-14). The Runs list reads
@@ -5751,7 +5757,9 @@ For a `byok` binding, `add_team_rows` freezes a [gateway route](platform-gateway
 in the same transaction. This applies to single jobs and each run group slot. It requires enabled own-key
 routing, a gateway, a catalog and a matching saved key. The API checks the provider, key kind, harness
 release, protocol and canonical model against the reviewed route and prices the model on that key.
-A failed check names the seat. Admission writes no virtual key. Replaying the active job keeps its routes.
+A failed check names the seat. A launch or agent retry first takes each own-key seat's credential admission
+lock, which it holds to commit, so a [revoke](platform-gateway.md#hosted-team-seat-keys) either refuses the
+launch or finds its routes and cancels it. Admission writes no virtual key. Replaying the active job keeps its routes.
 An agent retry prices new routes under the replacement job ID. A regrade creates no seat routes.
 
 A launch that names a judge or a judge key needs both, and `resolve_team_judge` checks them against that key's
