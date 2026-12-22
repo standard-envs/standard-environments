@@ -45,11 +45,8 @@ export function base(v: View): Option {
 }
 /** The shared tooltip frame with a chart's own settings on top. */
 export const tooltip = (v: View, extra: Option) => ({ ...(base(v).tooltip as Option), ...extra });
-/** A chart that only says why it has nothing to draw. */
-export const empty = (v: View, text: string, h = 160): Built => {
-  const said = say(v.m, text);
-  return { h, empty: said, opt: { ...base(v), graphic: { type: "text", left: "center", top: "middle", style: { text: said, fill: v.T.muted, fontSize: 13, fontFamily: v.T.font, width: 520, overflow: "break", align: "center" } } } };
-};
+/** A chart that only says why it has nothing to draw, in words `EChart` prints as page text. */
+export const empty = (v: View, text: string, h = 160): Built => ({ h, empty: say(v.m, text), opt: {} });
 
 /** *text* as a rich-text label draws it, and so as it is measured: braces, which would end its span, full width, and line breaks as spaces. */
 export const drawnText = (text: string) => text.replaceAll("{", "\uFF5B").replaceAll("}", "\uFF5D").replaceAll("\n", " ");
