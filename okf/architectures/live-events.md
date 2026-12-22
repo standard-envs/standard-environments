@@ -880,7 +880,7 @@ who retains public read access sees the detail with their current permissions.
 If the view loses access, a later successful Retry starts without the previous
 drafts or confirmations. A transient read failure keeps them.
 
-A trial stream (`routers/trials.py`) holds no authorization cache and has no timer. It
+A trial stream (`routers/trials.py`) holds no authorization cache and has no authorization timer. It
 subscribes before its first read to two kinds of notice. Data notices arrive on
 `worker_wakes`: `live_relay:<job>:<trial>`, which the worker's event consumer sends on
 `ge_worker_queues` in the commit that acknowledges the bucket notification of a relay write
@@ -894,7 +894,7 @@ LISTEN resync arrives, and before anything it sends. `AUTH_TABLES` also watches
 or an editor demotion reaches an open stream. Leaving a billing organization, or being removed
 from it, names the account to its open streams too (migration `6d2f8b41c9e5`). A source with no trigger (campaign exposure,
 security approval) is caught by the check before the next delivery: an idle stream may outlive such
-a revocation but never sends after it. While quiet, the trial and workflow session streams wait
+a revocation and sends only content-free heartbeats after it, never new data. While quiet, the trial and workflow session streams wait
 in `TrialStreamWakes.keepalive` (`services/api/src/ge_api/services/trial_stream.py`), which emits
 `: heartbeat` every `HEARTBEAT_SECONDS` (15 s) with no database, storage, sign-in or directory
 read, stops on shutdown or `request.is_disconnected()`, and keeps the local watcher's `next_change`

@@ -8,8 +8,9 @@ import asyncio
 import logging
 from collections.abc import AsyncIterator, Iterable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
+from time import monotonic
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -439,6 +440,7 @@ class TrialStreamWakes:
     data: asyncio.Event
     hint: asyncio.Event
     shutdown: asyncio.Event | None = None
+    last_sent_at: float = field(default_factory=monotonic)
 
     def identify(self, subjects: set[str]) -> None:
         """Scope this stream's hints to *subjects*; until then it hears every hint."""
@@ -490,11 +492,21 @@ class TrialStreamWakes:
 
     async def keepalive(self, *also: asyncio.Future[Any]) -> AsyncIterator[str]:
         """Wait until woken, yielding `: heartbeat` every `HEARTBEAT_SECONDS`."""
-        while not self._woken(also) and not await self.request.is_disconnected():
-            if await self.until_woken(*also, timeout=HEARTBEAT_SECONDS):
+        while True:
+            if self.shutting_down() or await self.request.is_disconnected():
+                return
+            remaining = HEARTBEAT_SECONDS - (monotonic() - self.last_sent_at)
+            if remaining <= 0:
+                self.last_sent_at = monotonic()
+                yield ": heartbeat\n\n"
+                continue
+            if self._woken(also):
+                return
+            if await self.until_woken(*also, timeout=remaining):
                 return
             if self._woken(also) or await self.request.is_disconnected():
                 return
+            self.last_sent_at = monotonic()
             yield ": heartbeat\n\n"
 
 

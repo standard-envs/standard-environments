@@ -852,7 +852,7 @@ async def test_keepalive_wake_between_wait_and_beat_is_not_lost_or_delayed(
             timeout: float | None = None,
         ) -> bool:
             """Simulate a wake firing right as the wait reports timeout."""
-            assert timeout == 0.01
+            assert timeout is not None and 0 < timeout <= 0.01
             {
                 "data": wakes.data.set,
                 "hint": wakes.hint.set,
@@ -891,4 +891,40 @@ async def test_keepalive_stops_on_disconnect_without_extra_heartbeat(
         _stream_request(is_disconnected=disconnected_after_beat), ["job:wait"]
     ) as wakes:
         assert [beat async for beat in wakes.keepalive()] == [": heartbeat\n\n"]
+    assert not asyncio.all_tasks() - {asyncio.current_task()}
+
+
+async def test_keepalive_keeps_deadline_across_non_advancing_wakes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Repeated non-advancing wakes must not starve the heartbeat past its interval."""
+    monkeypatch.setattr(trial_stream, "HEARTBEAT_SECONDS", 0.04)
+    loop = asyncio.get_running_loop()
+    with open_trial_stream_wakes(_stream_request(), ["job:wait"]) as wakes:
+        beats: list[str] = []
+        deadline = loop.time() + 0.12
+        while loop.time() < deadline:
+            wakes.data.clear()
+            timer = loop.call_later(0.015, wakes.data.set)
+            try:
+                async for frame in wakes.keepalive():
+                    beats.append(frame)
+            finally:
+                timer.cancel()
+        assert beats
+        assert all(frame == ": heartbeat\n\n" for frame in beats)
+    assert not asyncio.all_tasks() - {asyncio.current_task()}
+
+
+async def test_keepalive_emits_overdue_beat_without_dropping_pending_wake(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An overdue beat fires before returning immediately with the wake still set."""
+    monkeypatch.setattr(trial_stream, "HEARTBEAT_SECONDS", 0.01)
+    with open_trial_stream_wakes(_stream_request(), ["job:wait"]) as wakes:
+        await asyncio.sleep(0.02)
+        wakes.data.set()
+        beats = [frame async for frame in wakes.keepalive()]
+        assert beats == [": heartbeat\n\n"]
+        assert wakes.data.is_set()
     assert not asyncio.all_tasks() - {asyncio.current_task()}
