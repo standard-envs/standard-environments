@@ -85,6 +85,7 @@ The Custom benchmarks guide explains how Community search and filters narrow pub
 The Benchmarks guide describes the stale-score notice and its precedence over the updating notice.
 The Analyze guide covers model group editing in Metrics and custom SE Analyze, including
 dataset audiences, exact model selection and the Standard results shown when model statistics are unavailable.
+The Analyze guide also says the frontier scatters' reward axis fits their dots and intervals, and where their names stand on a phone (STA-1234).
 Its `analyze-metrics-lineup` and `analyze-metrics-p` paragraphs (STA-1233) cover the lineup before a viewer chooses and a board with no complete round; [`analyze-board.md`](analyze-board.md#reading-a-board) states the rules.
 The Analyze and Custom benchmarks guides describe Create model group on the Standard group bar, including who is offered it, and say the form it opens scrolls into view (STA-1285).
 The Analyze guide's `analyze-cost-p` and `analyze-time-p` paragraphs also say which tasks the two reward scatters' dots, frontier and Cost per 0.1 reward use (STA-1223).

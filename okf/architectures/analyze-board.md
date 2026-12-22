@@ -3269,7 +3269,9 @@ The scatters' labels set neither before this change, so names printed over each 
 (`NAME_WIDTH`) at every width. The chart is 440 px tall, and taller from the 29th run group drawn, at 15 px a name
 (`NAME_LINE`). A name outside the lineup and off the frontier used to be hidden where names collided; now every name
 is drawn. The x axis runs from the lowest to the highest drawn value with 15% to spare at each end (`fittedLogAxis`),
-or out to the nearest ticks when fewer than two fall inside. Cost ticks are 1, 2 and 5 of each power of ten. Time
+or out to the nearest ticks when fewer than two fall inside. Since 2026-12-22 (STA-1234) the reward axis runs from the
+lowest dot or interval end less 0.01 to the highest plus 0.01, each rounded out to 0.05 and held inside 0 to 1; until
+then it rounded to a tenth and added another, so RandomBench's 0.49 to 0.73 sat on an axis from 0.3 to 0.9. Cost ticks are 1, 2 and 5 of each power of ten. Time
 ticks are 1, 2, 5, 10 and 30 of each second and minute, and 1, 2 and 5 of each power of ten of a second below 1 s and
 of an hour from 1 h (`logTicks`). This holds on Standard and Model groups, for custom benchmarks and public datasets
 alike.
@@ -3284,8 +3286,11 @@ a stacked chart's `belowLegend` width rules, which would reset it. A figure wide
 spaces and a longer axis title at its spaces; a name wider than that is cut and shows whole on hover. Where two rows share a name no figure moves: end
 labels stay at their bars, and a chart with a right-hand column is drawn unchanged. The gap matrix makes each cell as
 wide as its longest line plus 12 px, wraps its names in a 100 px column, and scrolls sideways in its card when wider
-than it. Below 640 px a card's (i) box spans the card's header. Upright bars, rings and scatters with a value on both
-axes (reward against cost or time, difficulty against discrimination) are drawn as before.
+than it. Below 640 px a card's (i) box spans the card's header. A frontier scatter, the one scatter that ties names to dots
+with label lines, gives its name column up (2026-12-22, STA-1234): the names stand in a legend under a full-width plot
+440 px tall, dots are 7 px and 9 px in the lineup, and a legend entry is its dot's series, so a tap picks the group as a
+tap on a name does (`namesUnder`; the click path is `echart.tsx`'s `legendselectchanged`). A name too long for the card
+is cut there and shows whole on hover. Upright bars, rings and difficulty against discrimination are drawn as before.
 
 A chart with nothing to draw is not drawn. `EChart` prints the reason (`Built.empty`) as page text, in a space at least
 as tall as the chart, with lines of at most 520 px that wrap to a narrower card. Until 2026-12-22 (STA-1291) it was

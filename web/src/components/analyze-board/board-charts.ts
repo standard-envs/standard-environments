@@ -540,9 +540,9 @@ export function frontierScatter(v: View, field: "cost" | "wall", flag: "cost_fro
   series.push({ type: "line", name: "Frontier", silent: true, z: 2, step: "end", symbol: "none", lineStyle: { color: v.T.ink, width: 1.6, type: [6, 4] }, data: front.map((r) => [r.p.value, r.p.reward]) });
   return { h: Math.max(440, (rows.length + 1) * NAME_LINE), skipped, missing, key, note, opt: { ...base(v),
     grid: { left: 20, right: room + NAME_LEAD, top: 34, bottom: 36, containLabel: true },
-    // The reward axis fits the points, a tenth past each, so five groups between 0.62 and 0.73 do not share one band.
-    xAxis: fittedLogAxis(v, o.unit, o.xName, rows.map((r) => r.p.value)), yAxis: valueAxis(v, "fraction", { min: (e) => Math.max(0, Math.floor(e.min * 10) / 10 - 0.1),
-      max: (e) => Math.min(1, Math.ceil(e.max * 10) / 10 + 0.1), name: "Mean reward", nameEnd: true }),
+    // The reward axis fits the dots and their intervals out to the next 0.05, a hundredth clear so no dot sits on an end.
+    xAxis: fittedLogAxis(v, o.unit, o.xName, rows.map((r) => r.p.value)), yAxis: valueAxis(v, "fraction", { min: (e) => Math.max(0, Math.floor((e.min - 0.01) * 20) / 20),
+      max: (e) => Math.min(1, Math.ceil((e.max + 0.01) * 20) / 20), name: "Mean reward", nameEnd: true }),
     tooltip: tooltip(v, { formatter: (p: Params) => {
       const cfg = item(p)?.cfg; if (!cfg) return "";
       return tip(v, cfg, linesOf(rows.find((r) => r.config === cfg)!), field === "cost" ? "cost_frontier" : "time_frontier");

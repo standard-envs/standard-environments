@@ -1,5 +1,5 @@
 import { CustomChart, LineChart, ScatterChart } from "echarts/charts";
-import { GridComponent, TooltipComponent } from "echarts/components";
+import { GridComponent, LegendComponent, TooltipComponent } from "echarts/components";
 import * as echarts from "echarts/core";
 import { LabelLayout } from "echarts/features";
 import { SVGRenderer } from "echarts/renderers";
@@ -9,11 +9,11 @@ import { alone } from "./analyze-board";
 import { CARDS } from "./board-cards";
 import { buildModel } from "./board-model";
 import { PALETTE } from "./board-theme";
-import type { Built, View } from "./chart-primitives";
+import { narrowed, type Built, type View } from "./chart-primitives";
 import { moved } from "./fixtures/frontier-rows";
 import stored from "./fixtures/stored-board.json";
 
-echarts.use([ScatterChart, CustomChart, LineChart, GridComponent, TooltipComponent, LabelLayout, SVGRenderer]);
+echarts.use([ScatterChart, CustomChart, LineChart, GridComponent, LegendComponent, TooltipComponent, LabelLayout, SVGRenderer]);
 
 const T = { ink: "#000", muted: "#666", rule: "#ccc", panel: "#fff", bg: "#fff", grey: "#999", dot: "#333", font: "sans-serif", mono: "monospace" };
 /** Sixteen complete model groups at the cost, wait and reward RandomBench's hold (2026-12-22): most within a tenth of reward. */
@@ -44,21 +44,24 @@ function drawn(built: Built, width: number) {
   const chart = echarts.init(null, null, { renderer: "svg", ssr: true, width, height: built.h });
   chart.setOption({ ...built.opt, animation: false });
   const svg = new DOMParser().parseFromString(chart.renderToSVGString(), "image/svg+xml");
+  const model = chart as unknown as { getModel(): { getComponent(n: string): { coordinateSystem: { getRect(): { x: number; y: number; width: number; height: number } } } } };
+  const plot = model.getModel().getComponent("grid").coordinateSystem.getRect();
   chart.dispose();
   /** The numbers in one attribute of *el*. */
   const nums = (el: Element, name: string) => (el.getAttribute(name)?.match(/-?[\d.]+/g) ?? []).map(Number);
   const texts: Place[] = [...svg.querySelectorAll("text")].map((el) => { const [x, y] = nums(el, "transform"); return { text: el.textContent!, x: x + (nums(el, "x")[0] ?? 0), y: y + (nums(el, "y")[0] ?? 0) }; });
-  // A dot is the one path scaled by a six-number matrix, whose last two are its centre.
-  const dots = [...svg.querySelectorAll("path")].filter((el) => nums(el, "transform").length === 6).map((el) => ({ color: el.getAttribute("fill"), at: nums(el, "transform").slice(4) }));
+  // A dot is the one path scaled by a six-number matrix: the first is its radius, the last two its centre.
+  const dots = [...svg.querySelectorAll("path")].filter((el) => nums(el, "transform").length === 6)
+    .map((el) => ({ color: el.getAttribute("fill"), r: nums(el, "transform")[0], at: nums(el, "transform").slice(4) }));
   const lines = [...svg.querySelectorAll("polyline")].map((el) => ({ color: el.getAttribute("stroke"), points: nums(el, "points") }));
-  return { texts, dots, lines };
+  return { texts, dots, lines, plot };
 }
 /** The names among *texts*: those that are, or are cut from, one of *v*'s labels. */
 const names = (v: View, texts: Place[]) => texts.filter((t) => Object.values(v.m.label).some((l) => l === t.text || (t.text.endsWith("...") && l.startsWith(t.text.slice(0, -3)))));
 /** Every pair of *places* printed over each other, taking a name as at least 60 px long and 12 px tall. */
 const collisions = (places: Place[]) => places.flatMap((a, i) => places.slice(i + 1).filter((b) => Math.abs(a.x - b.x) < 60 && Math.abs(a.y - b.y) < 12).map((b) => `${a.text} over ${b.text}`));
 
-it.each([["half a 1440 px page", 647], ["a phone", 311]])("names all 16 groups on %s, none over another, each in a column right of the plot", (_where, width) => {
+it.each([["half a 1440 px page", 647], ["the narrowest chart that keeps the column", 480]])("names all 16 groups on %s, none over another, each in a column right of the plot", (_where, width) => {
   for (const card of SCATTERS) for (const lineup of [0, 16]) {
     const v = view(GROUPS, lineup), { texts, dots } = drawn(scatter(card, v), width), named = names(v, texts);
     expect(named.map((t) => t.text).sort()).toEqual(Object.values(v.m.label).sort());
@@ -85,9 +88,9 @@ it("prints a name holding braces whole, since the column is drawn as rich text",
   expect(texts.map((t) => t.text)).toContain("｛odd｝ 4 high");
 });
 
-it("prints names whole on a phone, since groups of one model differ only at the end, and cuts one only past 180 px", () => {
+it("prints names whole in the column, since groups of one model differ only at the end, and cuts one only past 180 px", () => {
   const v = view(GROUPS.map(([name, ...at]) => [`${name}-preview-b`, ...at])), long = view(GROUPS.map(([name, ...at]) => [`${name}-with-a-release-name-past-the-cut`, ...at]));
-  for (const card of SCATTERS) for (const width of [647, 311]) {
+  for (const card of SCATTERS) for (const width of [647, 480]) {
     const whole = names(v, drawn(scatter(card, v), width).texts), { texts, dots } = drawn(scatter(card, long), width), cut = names(long, texts);
     expect(whole.map((t) => t.text).sort()).toEqual(Object.values(v.m.label).sort());
     expect(collisions(whole)).toEqual([]);
@@ -134,4 +137,53 @@ it("pairs every half-width Cost and Time card on a board that draws them all", (
     expect(cards.filter((c) => c.id.endsWith("-frontier")).map((c) => !!c.wide)).toEqual([false]);
     expect(cards.filter((_, i) => alone(cards, i)).map((c) => c.id)).toEqual([]);
   }
+});
+
+it.each([["a 390 px phone", 324], ["a smaller phone", 290]])("gives %s's card to the dots, apart from each other, and names every group under the plot", (_where, width) => {
+  for (const card of SCATTERS) for (const lineup of [0, 16]) {
+    const v = view(GROUPS, lineup), built = narrowed(scatter(card, v), width), { texts, dots, plot } = drawn(built, width);
+    const named = names(v, texts), inside = dots.filter((d) => d.at[1] <= plot.y + plot.height);
+    // Two thirds of the card or more: all but the tick labels and the sides (the name column had left it under half).
+    expect(plot.width).toBeGreaterThan((2 / 3) * width);
+    expect(named.map((t) => t.text).sort()).toEqual(Object.values(v.m.label).sort());
+    expect(Math.min(...named.map((t) => t.y))).toBeGreaterThan(plot.y + plot.height);
+    expect(Math.max(...named.map((t) => t.y))).toBeLessThan(built.h);
+    expect(inside).toHaveLength(16);
+    const touching = inside.flatMap((a, i) => inside.slice(i + 1).filter((b) => Math.hypot(a.at[0] - b.at[0], a.at[1] - b.at[1]) < a.r + b.r).map((b) => `${a.color} on ${b.color}`));
+    expect(touching).toEqual([]);
+  }
+});
+
+it("cuts a name a phone's card cannot hold, and shows it whole on hover", () => {
+  const v = view(GROUPS.map(([name, ...at]) => [`${name}-with-a-release-name-past-the-cut-of-a-phone`, ...at]));
+  const built = narrowed(scatter(SCATTERS[0], v), 324), cut = names(v, drawn(built, 324).texts);
+  expect(cut.filter((t) => t.text.endsWith("..."))).toHaveLength(16);
+  const legend = built.opt.legend as { tooltip: { show: boolean; formatter: (p: { name: string }) => string } };
+  expect([legend.tooltip.show, legend.tooltip.formatter({ name: "a<b" })]).toEqual([true, "a&#60;b"]);
+});
+
+it("lists a phone's names as their dots' own series, so a tap picks the group as a tap on its name does", () => {
+  const v = view(), built = narrowed(scatter(SCATTERS[0], v), 324);
+  const dots = (built.opt.series as { type: string; id?: string; name?: string }[]).filter((s) => s.type === "scatter");
+  expect(dots.map((s) => s.id).sort()).toEqual([...v.m.ids].sort());
+  expect((built.opt.legend as { data: string[] }).data).toEqual(dots.map((s) => s.name));
+});
+
+it("leaves the difficulty scatter, which names no dot in a column, as it is on a phone", () => {
+  const built = CARDS.find((c) => c.id === "k-diff")!.build!(view(), { scope: "all", metric: "", tau: "0.5" }, null);
+  expect(narrowed(built, 324)).toBe(built);
+});
+
+it("fits the reward axis to the dots and their intervals, with no spare tenth past them", () => {
+  for (const card of SCATTERS) {
+    const marks = drawn(scatter(card, view()), 1374).texts.filter((t) => /^\d\.\d+$/.test(t.text)).map((t) => Number(t.text));
+    // Dots at 0.539 to 0.688 with intervals of 0.044 each way run from 0.495 to 0.732.
+    expect([Math.min(...marks), Math.max(...marks)]).toEqual([0.45, 0.75]);
+  }
+});
+
+it("keeps a dot with no interval off the reward axis's ends, and the axis inside 0 to 1", () => {
+  const { min, max } = scatter(SCATTERS[0], view()).opt.yAxis as { min: (e: { min: number; max: number }) => number; max: (e: { min: number; max: number }) => number };
+  const lone = { min: 0.6, max: 0.6 }, whole = { min: 0, max: 1 };
+  expect([min(lone), max(lone), min(whole), max(whole)]).toEqual([0.55, 0.65, 0, 1]);
 });

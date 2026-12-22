@@ -113,6 +113,8 @@ const NARROW = 480;
 const ROW = 34, ROW_LINE = 14, LEGEND_LINE = 22;
 /** The room beside a gap cell's widest line, and the matrix's name column on a narrow card, in pixels. */
 const CELL_PAD = 12, MATRIX_NAMES = 100;
+/** A narrow scatter's plot with its axes, the wide chart's least height, and a dot's size there, in and out of the lineup, in pixels. */
+const NARROW_PLOT = 440, DOT = { lineup: 9, other: 7 };
 
 /** The fields of an axis and of a series that `narrowed` reads; an option holds more, which it keeps. */
 interface Axis {
@@ -120,7 +122,7 @@ interface Axis {
   axisLabel?: Option & { formatter?: (name: string) => string; rich?: Option }; tooltip?: Option & { formatter?: unknown };
 }
 /** A series as `narrowed` reads it: its type, its data and the label that prints a row's figures. */
-interface Series { type?: string; name?: string; yAxisIndex?: number; data?: unknown[];
+interface Series { type?: string; name?: string; yAxisIndex?: number; data?: unknown[]; labelLine?: unknown; symbolSize?: number;
   label?: { show?: boolean; position?: string; color?: string; fontFamily?: string; fontSize?: number; formatter?: (p: Option) => string } }
 /** An option's one-or-many field as a list. */
 const list = <X,>(x: unknown): X[] => (x === undefined ? [] : ([] as X[]).concat(x as X));
@@ -138,6 +140,17 @@ function wrapped(text: string, room: number, size: number, family: string, weigh
     const joined = lines.length ? `${lines.at(-1)} ${word}` : word;
     return lines.length && wide(joined, size, family, weight) <= room ? [...lines.slice(0, -1), joined] : [...lines, word];
   }, []);
+}
+
+/** How many rows a legend of *names* in *font* takes in *width* px, each name after its swatch. */
+function legendRows(names: string[], width: number, font: string): number {
+  let used = 0, rows = names.length ? 1 : 0;
+  for (const name of names) {
+    const item = 25 + wide(name, 12, font);
+    if (used && used + item > width - 10) { rows += 1; used = 0; }
+    used += item;
+  }
+  return rows;
 }
 
 /** A row chart redrawn with each name above its row, the figures desktop prints beside it under the name, and a full-width plot. */
@@ -158,12 +171,7 @@ function narrowRows(built: Built, width: number, [names, right]: Axis[], x: Axis
   const lines = 1 + Math.max(0, ...[...at.values()].map((under) => under.length)), row = ROW + (lines - 1) * ROW_LINE;
   // A legend that wraps takes a line from the top margin for each extra line.
   const legend = built.opt.legend as { data?: string[] } | undefined;
-  let used = 0, wraps = 0;
-  for (const name of legend ? legend.data ?? series.flatMap((s) => s.name ?? []) : []) {
-    const item = 25 + wide(name, 12, font);
-    if (used && used + item > width - 10) { wraps += 1; used = 0; }
-    used += item;
-  }
+  const wraps = Math.max(0, legendRows(legend ? legend.data ?? series.flatMap((s) => s.name ?? []) : [], width, font) - 1);
   const grid = built.opt.grid as { top: number; bottom: number; right: number };
   const zoom = list<{ startValue: number; endValue: number }>(built.opt.dataZoom)[0];
   // ECharts never wraps an axis title and runs a long one off the canvas, so its lines are broken here.
@@ -186,6 +194,24 @@ function narrowRows(built: Built, width: number, [names, right]: Axis[], x: Axis
     series: series.map((s) => ({ ...s, ...(s.type === "bar" ? { barWidth: 12 } : {}), ...(ends.includes(s) ? { label: { ...s.label, show: false } } : {}) })) } };
 }
 
+/** A scatter whose dots are named in a column, redrawn with those names in a legend under a full-width plot. A legend entry is
+    its dot's series, so a tap on it picks the run group as a tap on the name did (`echart.tsx`). */
+function namesUnder(built: Built, width: number, x: Axis, series: Series[]): Built {
+  const font = (built.opt.textStyle as { fontFamily: string }).fontFamily, ink = (built.opt.textStyle as { color: string }).color;
+  const names = series.flatMap((s) => (s.labelLine ? [s.name!] : []));
+  // ECharts never wraps an axis title and runs a long one off the canvas, so its lines are broken here.
+  const title = x.name ? wrapped(x.name, width - 24, 11.5, font) : [];
+  const under = Math.max(0, title.length - 1) * ROW_LINE + legendRows(names, width, font) * LEGEND_LINE;
+  const grid = built.opt.grid as { bottom: number };
+  return { ...built, h: NARROW_PLOT + under, opt: { ...built.opt,
+    grid: { ...grid, left: 8, right: 12, bottom: grid.bottom + under },
+    xAxis: x.name ? { ...x, name: title.join("\n") } : x,
+    legend: { data: names, left: 8, bottom: 0, itemWidth: 10, itemHeight: 10, textStyle: { color: ink, fontSize: 12, width: width - 45, overflow: "truncate" },
+      tooltip: { show: true, formatter: (p: { name: string }) => esc(p.name) } },
+    series: series.map((s) => (s.labelLine ? { ...s, label: { show: false }, labelLine: { show: false }, labelLayout: undefined,
+      symbolSize: s.symbolSize! > 9 ? DOT.lineup : DOT.other } : s)) } };
+}
+
 /** The gap matrix with each cell as wide as the longest cell line, names wrapped and never cut; its card scrolls what does not fit. */
 function narrowMatrix(built: Built, width: number, x: Axis, y: Axis, { data, label }: Series): Built {
   const lines = data!.flatMap((d) => label!.formatter!({ data: d }).split("\n"));
@@ -203,7 +229,10 @@ export function narrowed(built: Built, width: number): Built {
   if (!width || width >= NARROW) return built;
   const [x, ...moreX] = list<Axis>(built.opt.xAxis), y = list<Axis>(built.opt.yAxis), series = list<Series>(built.opt.series);
   const [names, right] = y;
-  if (!x || moreX.length || names?.type !== "category" || !names.inverse) return built;
+  if (!x || moreX.length) return built;
+  // Only a scatter that names its dots in a column ties them with label lines.
+  if (series.some((s) => s.type === "scatter" && s.labelLine)) return namesUnder(built, width, x, series);
+  if (names?.type !== "category" || !names.inverse) return built;
   if (x.type === "category") return y.length === 1 && series.length === 1 && series[0].type === "heatmap" ? narrowMatrix(built, width, x, names, series[0]) : built;
   const rows = x.type === "value" && y.length <= 2 && (!right || (right.type === "category" && right.position === "right"))
     && series.every((s) => ["bar", "scatter", "custom"].includes(s.type!) && !s.yAxisIndex);
