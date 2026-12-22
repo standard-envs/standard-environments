@@ -89,6 +89,7 @@ The Analyze guide also says which measures the Sector card's bars take as a medi
 The Analyze guide also says an attempt whose agent window overlaps sibling attempts throughout can have calls left unplaced even with a session header (STA-940).
 Since STA-1231 its `analyze-outcome-p` paragraph says what a Rasch ability bar measures, and `analyze-significance-p` says a gap's interval and its detectable gap are widened to match the Holm-adjusted p.
 Its `analyze-metrics-hidden-tasks` paragraph (STA-1039) says how a task you cannot see is named and lists when a published benchmark names an earlier version of its task instead.
+Its `analyze-metrics-shared` paragraph (STA-1034-P2) says which selections of a published, live custom benchmark show one shared board to every signed-in reader, the owner included, what that board counts, that a selection with no shared board reads with the reader's own access, that the board updates by itself only where the reader's own access already lets it and otherwise on reload, and that after unpublishing or archiving the next read uses the reader's own access; `test_docs_seed_content.py` checks those predicates.
 The Task format guide covers API downloads by version UUID and distinguishes errors before streaming
 from interrupted downloads. It directs clients to verify the gzip trailer before extracting (STA-775).
 STA-958 adds the prepaid download and retry instructions to Task format, Harnesses, MCP,
