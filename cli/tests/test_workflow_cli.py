@@ -847,7 +847,7 @@ def test_connect_done_and_uploader_refuse_malformed_or_plain_http_urls(
     tmp_path, monkeypatch
 ):
     """An invalid port or a nonlocal HTTP URL must not cause an upload."""
-    from ge_cli import _push, _workflow_batches, _workflow_state
+    from ge_cli import _push, _workflow_batches, _workflow_cli, _workflow_state
     from ge_cli_core.scrubber import Scrubber
 
     project = tmp_path / "project"
@@ -905,6 +905,7 @@ def test_connect_done_and_uploader_refuse_malformed_or_plain_http_urls(
             project,
             {"run": "r1"},
             _workflow_state.off_periods(project),
+            _workflow_cli.WORKFLOW_CLIS[_workflow_cli.DEFAULT_CLI],
         )
         with pytest.raises(_workflow_batches.UploadFailed, match="network error"):
             dest.post("batches", {})
