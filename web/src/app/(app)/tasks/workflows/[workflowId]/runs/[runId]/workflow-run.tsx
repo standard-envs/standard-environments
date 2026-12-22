@@ -2,7 +2,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 
 import { Chip } from "@/components/ui/chip";
 import { DatasetRequestError } from "@/data/dataset-client";
@@ -327,6 +327,23 @@ function SessionPane({
 }) {
   if (!session) return null;
   const hasSteps = stream.stepCount > 0 && stream.transcript !== undefined;
+  let paneBody: ReactNode = null;
+  if (hasSteps) {
+    paneBody = (
+      <ModuleHost
+        layout={trialReviewLayout}
+        slot="transcript"
+        resources={{ transcript: stream.transcript }}
+        actions={{}}
+        capabilities={capabilities}
+        className="h-full"
+      />
+    );
+  } else if (stream.isPending && session.step_count > 0) {
+    paneBody = <StatusLine text="Loading session…" />;
+  } else if (!stream.error) {
+    paneBody = <StatusLine text="No steps yet." />;
+  }
   return (
     <div className="flex min-h-0 min-w-0 flex-col overflow-clip">
       {stream.reconnecting ? (
@@ -345,22 +362,7 @@ function SessionPane({
           {stream.error.message}
         </p>
       ) : null}
-      <div className="min-h-0 flex-1 overflow-y-auto">
-        {hasSteps ? (
-          <ModuleHost
-            layout={trialReviewLayout}
-            slot="transcript"
-            resources={{ transcript: stream.transcript }}
-            actions={{}}
-            capabilities={capabilities}
-            className="h-full"
-          />
-        ) : stream.isPending && session.step_count > 0 ? (
-          <StatusLine text="Loading session…" />
-        ) : !stream.error ? (
-          <StatusLine text="No steps yet." />
-        ) : null}
-      </div>
+      <div className="min-h-0 flex-1 overflow-y-auto">{paneBody}</div>
     </div>
   );
 }

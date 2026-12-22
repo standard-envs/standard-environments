@@ -234,6 +234,27 @@ def test_tasks_guide_explains_prompt_recovery_after_downgrade():
     ) in text
 
 
+def test_tasks_guide_describes_live_workflow_run_page():
+    """The Evaluations guide covers the live workflow run page behavior."""
+    guide = next(g for g in load_seed_guides() if g["slug"] == "tasks")
+    assert "okf/adrs/adr-0079-live-agent-tracing.md" in guide["source_refs"]
+    run = _inline(_block("tasks", "tasks-agent-traces-live-run-p")["content"])
+    sessions = _inline(
+        _block("tasks", "tasks-agent-traces-live-run-sessions-p")["content"]
+    )
+    stream = _inline(_block("tasks", "tasks-agent-traces-live-run-stream-p")["content"])
+    assert "/tasks/workflows/<workflowId>/runs/<runId>" in run
+    assert "Loading workflow run…" in run
+    assert "This workflow run was not found." in run
+    assert "Could not load this workflow run." in run
+    assert "?session=<session_id>" in sessions
+    assert "later run updates do not switch your selected lane" in sessions
+    assert "once it finishes and is stored, not token by token" in stream
+    assert "+ context" in stream
+    assert "Stream lost. Reconnecting…" in stream
+    assert "Last-Event-ID" in stream
+
+
 def test_prompts_guides_say_edits_reach_the_repository_by_pull_request():
     """2026-12-11: Prompts writes only through a pull request (push_pull_request), and
     its tab shows for every benchmark a repository keeps, [prompts] or not."""
