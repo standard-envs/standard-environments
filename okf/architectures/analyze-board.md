@@ -3596,8 +3596,9 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   reader, which reads the hidden table. This holds on every lane and board kind.
 - **Where the order changes names only a tested change of leader (2026-12-22, STA-1235).** Each row gives the sector, its
   shared tasks, who leads it and Kendall tau. Place changes lists the places of the run groups in a `reversal`, and the column
-  is left out when no sector of the axis has one, as on RandomBench. The line above the table names the overall leader, and says
-  no sector's leader is ahead of it by more than chance when every row was tested and none is. The build tests no other place, so
+  is left out when no sector of the axis has one, as on RandomBench. The line above the table names the overall leader, or every
+  run group tied for that lead (`balanced[].micro` within 1e-12, as `_leaders` counts a tie), each placed first overall, and says
+  no sector's leader is ahead by more than chance when every row was tested and none is. The build tests no other place, so
   none is named: 10 to 16 of RandomBench's 16 model groups change place in each of its 26 ranked sectors. A board of one compared run group
   says it needs two, as Gap on shared tasks does. This holds on every lane.
 - **A measure with one value everywhere is not offered.** Ranked, By task,

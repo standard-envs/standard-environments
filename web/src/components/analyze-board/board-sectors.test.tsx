@@ -116,6 +116,21 @@ it("leaves Place changes out when no leader is really ahead, says so, and still 
   expect(screen.getByText(`${a} leads overall. No sector has a leader ahead of it by more than chance.`)).toBeTruthy();
 });
 
+it("names every group tied for the overall lead, each first overall, with the places a sector's leader took from them", () => {
+  const one = stored as unknown as Board, third = { ...one.configurations[0], key: "third", id: "third", name: "Third" };
+  const [a, b] = one.configurations.map((c) => c.key);
+  /** *a* and the third group tied at the top overall, and *b*, last overall, leading the second sector: a tested lead or not. */
+  const tied = (reversal: boolean) => withAxes((x) => ({ overall_order: [a, "third", b], balanced: [a, "third", b].map((config) => ({ config, micro: config === b ? 0.6 : 1, macro: 0.7, sectors: 2 })),
+    ranks: [{ ...x.ranks[1], order: [b, a, "third"], leaders: [b], reversal }] }), { configurations: [...one.configurations, third] });
+  const v = tied(true), [A, B, C] = [a, b, "third"].map((id) => v.m.label[id]);
+  render(<SectorRanks v={v} />);
+  expect(screen.getByText(`${A} and ${C} lead overall.`)).toBeTruthy();
+  expect(rows()[0][3]).toBe(`${B} 3 to 1, ${A} 1 to 2, ${C} 1 to 3`);
+  cleanup();
+  render(<SectorRanks v={tied(false)} />);
+  expect(screen.getByText(`${A} and ${C} lead overall. No sector has a leader ahead of them by more than chance.`)).toBeTruthy();
+});
+
 it("names the first stored group and claims no test for a board stored before leads were tested", () => {
   const v = withAxes((x) => ({ ranks: x.ranks.map((r) => ({ ...r, leaders: undefined })) })), [a, b] = v.m.order.map((id) => v.m.label[id]);
   render(<SectorRanks v={v} />);
