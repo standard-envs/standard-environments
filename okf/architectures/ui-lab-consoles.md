@@ -397,8 +397,8 @@ left-sidebar layout (`tasks-sections.ts`, `tasks-surface.tsx`,
 `benchmarks-pane.tsx`, hosting My benchmarks with conditional Shared with me and My
 organization benchmark tabs mirrored in `?tab=`), Tasks (`?section=tasks`, `tasks-pane.tsx`,
 hosting Tasks, Drafts, Forks, and conditional teammates' organization tasks), Evals
-(`?section=evals`, blank), and Workflows (`?section=workflows`, blank for most callers and
-hosting conditional `AgentTraces` when `trace-to-skill` allows the caller), while keeping
+(`?section=evals`, blank), and Workflows (`?section=workflows`, which shows
+`AgentTraces` for every signed-in user), while keeping
 `+ New task`, `Create custom benchmark`, `Build with agent`, and shared `SelectionRun` state
 mounted across section switches. Only runnable versions can be ticked, at
 most the run's subset cap in total; each pick is read from the live rows when they hold

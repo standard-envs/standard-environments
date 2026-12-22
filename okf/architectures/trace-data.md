@@ -64,13 +64,14 @@ derives each child's depth from its parent when writing lanes.
 
 ## Routes and access
 
-Signed-in owners and explicit sharees can list folders, read folder details
-with group summaries, read a group's nested lanes and read a lane's display.
-Each read queries the folder's current owner or grant. A denied ID has the same
-404 response as a missing ID. Admins and devs are refused even when they own the
-folder or hold a share. Only the owner can create a folder under their account,
-rename or delete it, grant or revoke a share, or delete a group. A share gives
-no write access.
+Every signed-in user can create folders and read and upload to their own folders.
+Contributors and lab accounts can also read folders shared with them. Admins and
+devs get 404 for another user's folder, even with a grant from before a role
+change. This keeps other users' private traces out of operator access (STA-1136).
+`_read_access` applies that rule to the folder list, folder details, groups, lane
+displays and live subscriptions. A denied ID and a missing ID both return 404.
+Only the owner can rename or delete a folder, grant or revoke a share, upload
+a group or delete one.
 
 Creation and rename trim surrounding whitespace and reject an empty name.
 Sharing returns an empty 204 for an eligible recipient or an unknown account.
@@ -90,12 +91,12 @@ playback returns 413.
 
 Private trace groups reuse the existing `/uploads` session endpoints with
 `kind: "trace_group"` and either `folder` (owner get-or-create by name) or
-`folder_id` (an existing folder owned by the caller; sharees, strangers, and
-operators receive 404), plus an optional `label`. All five `/uploads` routes
-authenticate via `CurrentUser` and enforce per-kind authorization in
-`services/upload_sessions.py`: `kind: "task"` retains `Contributor` access
-(403 for `Role.LAB`), while `kind: "trace_group"` permits signed-in
-non-operators (`contributor`, `lab`) and refuses `admin`/`dev` with 404.
+`folder_id` (an existing folder the caller owns), plus an optional `label`.
+All five `/uploads` routes authenticate via `CurrentUser`. In
+`services/upload_sessions.py`, `kind: "task"` retains `Contributor` access
+(403 for `Role.LAB`). Any signed-in user can open a `trace_group` upload.
+The API checks session ownership on subsequent requests. A folder ID the caller
+does not own returns 404 at open and at the ownership check before conversion billing.
 
 File lists are held to the existing bundle entry, path, tree, and decompressed
 size caps with no new caps, and relative paths are validated by
@@ -205,8 +206,7 @@ material. It cleans the temporary snapshot after the
 push, and the API masks again at conversion. Partial multi-group failures name
 the failed lead and report previously finalized group IDs. The result links to
 `/tasks/traces/{group_id}`. `se traces ls [--folder <name>]` uses authorized
-folder and group reads and prints status and lane count. The same owner-only
-write and no-admin/dev access rules apply to the CLI.
+folder and group reads and prints status and lane count. The CLI uses the same folder permissions as the web app.
 
 ## Retention
 
@@ -220,26 +220,12 @@ preserving objects that another live record or its manifest still references.
 ## Agent traces under Workflows on Evaluations
 
 `/tasks?section=workflows` (the **Workflows** sidebar section on Evaluations) shows the
-Agent traces section (`web/src/components/agent-traces.tsx`)
-only when `traceAccess` answers `open`: `useChatAccess("trace-to-skill")` is `shown`
-and not `keptOut`, so only the plugin's launch switch admits a caller. Saved
-trace-to-skill conversations keep a chat readable for a caller the switch keeps
-out, but they open no trace section or group page, so `traceAccess` reads only the
-switch (`useChatAccess`'s `keptOut`): a kept-out caller whose saved-conversation read
-fails still gets no section and the group page's "not open" line, never the
-check-failed alert. While no plugin has that name,
-`useChatAccess` opts in to a 204 from `/analyses/launch-options` for an unknown plugin,
-and accepts a legacy 404 for the same case, so the section is hidden from everyone
-without an error. Any other failed read of the switch shows the section with an
-alert saying the check failed, and the group page says the same.
-The section also hides itself when `GET /trace-folders` answers 404, which is how
-the API refuses admins and devs. An operator the switch admits therefore sees no
-section instead of an error, and the operator rule stays in `_require_reader`.
-Neither rule reads a run lane, so both apply alike on every lane.
-
-The section lists the caller's own and shared folders. Once the initial folder read
-succeeds (so 404-refused operators and first-read errors never see it), it renders an
-upload drop zone (`web/src/components/trace-drop-zone.tsx`) above the folder list.
+Agent traces section (`web/src/components/agent-traces.tsx`) for every signed-in
+user. Neither the section nor a group's page checks the refinement plugin's
+launch switch or saved conversations. Both use the API's folder permissions
+on every lane. After the first successful folder list read, the section shows
+the upload drop zone (`web/src/components/trace-drop-zone.tsx`) above the list,
+even when the list is empty. A failed first read shows an alert with Retry.
 The target folder selector includes only folders the caller owns (`owner_id === userId`)
 plus a "New folder…" option (or a direct "New folder name" field when the caller owns
 none), keeping shared folders read-only; a blank new folder name shows an inline alert
@@ -281,8 +267,8 @@ group shows its label, source, lane count, upload time and status chip: grey for
 `uploaded`, blue for `converting`, green for `ready`, red for `failed`. A failed
 group also shows its `failure` text. A folder row whose detail answers 404, because
 the folder was deleted or unshared after the list was read, renders nothing until
-the list's re-read drops it. Open goes to `/tasks/traces/<group_id>`,
-which is behind the same switch. That page shows the lane tree from
+the list's re-read drops it. Open goes to `/tasks/traces/<group_id>`.
+That page shows the lane tree from
 `GET /trace-groups/{id}` as one flat list in reading order, the lead first and
 each subagent after the lane that started it, one indent level (`aria-level`)
 deeper. The client validates the tree and builds that list from a queue and a
@@ -291,7 +277,7 @@ schema overflowed the stack near 1,000 levels and nested lists near 2,000. It pl
 the lead lane in the trajectory viewer (`diagnosticsLayout`'s `trajectory` slot),
 or the lane the reader picks. The page body is keyed by group id, because Next keys
 a dynamic segment without its value, and moving to another group would otherwise
-keep the last group's picked lane. Until the switch and the group have been read,
+keep the last group's picked lane. Until the group has been read,
 the page shows a "Loading trace group…" status. While the group is `uploaded` or `converting`
 the viewer pane says its lanes play once it is ready, and while a lane's display
 loads it says so. The client decodes the lane display with the trial display's
@@ -309,7 +295,7 @@ with no lanes says so in the viewer pane.
 `services/live_changes.py` registers two kinds:
 
 - `trace_folder:<folder_id>` is a `rest` kind admitted by `readable_trace_folders`.
-  That is the routes' owner-or-sharee rule, with operators refused.
+  It applies the same folder read rule as the routes.
 - `trace_folders:<user_id>` is a `self` kind for the folder list.
 
 `notify_trace_folder(session, folder_id)` queues `trace_folder:<id>` and one

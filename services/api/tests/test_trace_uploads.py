@@ -226,35 +226,19 @@ async def test_sharee_cannot_open_trace_upload_into_shared_folder() -> None:
     assert f"trace_folders.owner_id = '{SHAREE.user_id}'" in sql
 
 
-@pytest.mark.parametrize("role", [Role.ADMIN, Role.DEV])
-async def test_operators_get_404_on_trace_group_uploads(role: Role) -> None:
-    """Admin and dev operators are refused 404 on every trace_group upload operation."""
-    operator = Principal(user_id="op", role=role)
+@pytest.mark.parametrize("operator", [ADMIN_USER, DEV_USER])
+async def test_operator_can_cancel_own_trace_upload(operator: Principal) -> None:
+    """Cancel deletes only the operator's open session and clears its staging."""
     session = AsyncMock(spec=AsyncSession)
-    storage = cast(ObjectStorage, _MemoryStorage())
-    lead = b'{"type":"user","message":{"role":"user","content":"hi"}}\n'
-    body = UploadSessionCreate(
-        kind="trace_group",
-        folder="Private",
-        files=[_file_ref("lead-session.jsonl", lead)],
-    )
-
-    with pytest.raises(HTTPException) as open_err:
-        await uploads_router.create_upload(
-            body=body, principal=operator, session=session, storage=storage, _slot=None
-        )
-    assert open_err.value.status_code == 404
-
     session.scalar.return_value = _trace_session_row(owner=operator)
-    with pytest.raises(HTTPException) as target_err:
-        await uploads_router.list_targets(
-            session_id=SESSION_ID,
-            principal=operator,
-            session=session,
-            storage=storage,
-            _slot=None,
-        )
-    assert target_err.value.status_code == 404
+    storage = _MemoryStorage()
+    await uploads_router.cancel_upload(
+        SESSION_ID, operator, session, cast(ObjectStorage, storage)
+    )
+    assert f"upload_sessions.owner_id = '{operator.user_id}'" in _sql(
+        session.execute.await_args.args[0]
+    )
+    assert storage.cleared == [f"{SESSION_ID.hex}-"]
 
 
 async def test_lab_role_refused_403_on_every_task_upload_operation() -> None:
@@ -457,7 +441,7 @@ def test_upload_session_ddl_and_migration_chain_on_sta_280() -> None:
 
 
 async def test_router_maps_role_and_trace_errors_for_all_upload_endpoints() -> None:
-    """Router maps Role.LAB task uploads to 403 and operator traces to 404."""
+    """Router maps Role.LAB task uploads to 403 and foreign trace uploads to 404."""
     storage = cast(ObjectStorage, _MemoryStorage())
     services = SimpleNamespace(
         settings=SimpleNamespace(identity=SimpleNamespace(api_key_prefix="ge-sk-"))
@@ -495,23 +479,28 @@ async def test_router_maps_role_and_trace_errors_for_all_upload_endpoints() -> N
                 )
         assert exc.value.status_code == 403
 
-    # Operators (ADMIN and DEV) get HTTP 404 on every trace_group upload route.
+    # An operator cannot target another owner’s folder or upload session.
     trace_body = UploadSessionCreate(
         kind="trace_group",
-        folder="Demo",
+        folder_id=FOLDER_ID,
         files=[_file_ref("lead.jsonl", b'{"type":"user"}\n')],
     )
     for operator in (ADMIN_USER, DEV_USER):
+        session = AsyncMock(spec=AsyncSession)
+        session.scalar.return_value = None
         with pytest.raises(HTTPException) as exc:
             await uploads_router.create_upload(
-                trace_body, operator, AsyncMock(spec=AsyncSession), storage, None
+                trace_body, operator, session, storage, None
             )
         assert exc.value.status_code == 404
         assert exc.value.detail == "Trace folder not found"
+        assert f"trace_folders.owner_id = '{operator.user_id}'" in _sql(
+            session.scalar.await_args.args[0]
+        )
 
         for call_name in ("targets", "put", "finalize", "cancel"):
             session = AsyncMock(spec=AsyncSession)
-            session.scalar.return_value = _trace_session_row(owner=operator)
+            session.scalar.return_value = None
             with pytest.raises(HTTPException) as exc:
                 if call_name == "targets":
                     await uploads_router.list_targets(
@@ -536,7 +525,11 @@ async def test_router_maps_role_and_trace_errors_for_all_upload_endpoints() -> N
                         SESSION_ID, operator, session, storage
                     )
             assert exc.value.status_code == 404
-            assert exc.value.detail == "Trace folder not found"
+            assert exc.value.detail.startswith(f"no open upload {SESSION_ID}")
+            assert f"upload_sessions.owner_id = '{operator.user_id}'" in _sql(
+                session.scalar.await_args.args[0]
+            )
+            session.execute.assert_not_awaited()
 
 
 async def test_open_session_refuses_invalid_trace_group_layout() -> None:
@@ -569,11 +562,12 @@ def test_principal_has_any_role_shared_by_require_roles() -> None:
     assert "ge_api.deps" not in source
 
 
+@pytest.mark.parametrize("owner", [LAB_USER, ADMIN_USER, DEV_USER])
 @pytest.mark.parametrize("admitted_org", [UUID(int=41), None])
 async def test_trace_upload_transfer_stages_end_to_end(
-    admitted_org: UUID | None, monkeypatch: pytest.MonkeyPatch
+    owner: Principal, admitted_org: UUID | None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`Role.LAB` runs open -> targets -> needed_file -> staged_upload -> finalize."""
+    """Owners can upload to a named folder through every transfer stage."""
     lead = b'{"type":"user","message":{"role":"user","content":"hi"}}\n'
     lane = b'{"type":"assistant","message":{"role":"assistant","content":"ok"}}\n'
     body = UploadSessionCreate(
@@ -599,9 +593,10 @@ async def test_trace_upload_transfer_stages_end_to_end(
 
     open_db.add.side_effect = record_add
     open_db.add_all.side_effect = added_rows.extend
-    opened = await open_session(open_db, cast(ObjectStorage, storage), LAB_USER, body)
+    opened = await open_session(open_db, cast(ObjectStorage, storage), owner, body)
     assert opened.session_id == SESSION_ID
     session_row = next(r for r in added_rows if isinstance(r, UploadSession))
+    assert session_row.owner_id == owner.user_id
     file_rows = [r for r in added_rows if isinstance(r, UploadSessionFile)]
     assert len(file_rows) == 2
 
@@ -609,7 +604,7 @@ async def test_trace_upload_transfer_stages_end_to_end(
     targets_db.scalar.return_value = session_row
     targets_db.scalars.return_value = file_rows
     page = await upload_targets(
-        targets_db, cast(ObjectStorage, storage), LAB_USER, SESSION_ID, start=0
+        targets_db, cast(ObjectStorage, storage), owner, SESSION_ID, start=0
     )
     assert [t.ordinal for t in page.items] == [0, 1]
     assert all(t.protocol == "put" for t in page.items)
@@ -623,14 +618,14 @@ async def test_trace_upload_transfer_stages_end_to_end(
         put_db.scalar.return_value = session_row
         put_db.get.return_value = file_row
         name, size = await needed_file(
-            put_db, cast(ObjectStorage, storage), LAB_USER, SESSION_ID, file_row.ordinal
+            put_db, cast(ObjectStorage, storage), owner, SESSION_ID, file_row.ordinal
         )
         await staged_upload(
             cast(ObjectStorage, storage), name, _chunks(payload), size=size
         )
 
     folder = TraceFolder(
-        folder_id=FOLDER_ID, owner_id=LAB_USER.user_id, name="Lab runs", created_at=NOW
+        folder_id=FOLDER_ID, owner_id=owner.user_id, name="Lab runs", created_at=NOW
     )
     fin_db = AsyncMock(spec=AsyncSession)
     fin_db.scalar.side_effect = [session_row, folder, session_row, EVENT_ID]
@@ -641,7 +636,7 @@ async def test_trace_upload_transfer_stages_end_to_end(
         AsyncMock(return_value=admitted_org),
     )
     result = await finalize(
-        fin_db, cast(ObjectStorage, storage), LAB_USER, SESSION_ID, key_prefix="ge-sk-"
+        fin_db, cast(ObjectStorage, storage), owner, SESSION_ID, key_prefix="ge-sk-"
     )
     assert isinstance(result, upload_sessions.TraceUploadResult)
     assert result.created is True
@@ -677,11 +672,12 @@ async def test_trace_upload_transfer_stages_end_to_end(
     ]
 
 
-async def test_owned_folder_id_open_and_finalize_succeeds() -> None:
+@pytest.mark.parametrize("owner", [OWNER, ADMIN_USER, DEV_USER])
+async def test_owned_folder_id_open_and_finalize_succeeds(owner: Principal) -> None:
     """Owner opens and finalizes a `trace_group` targeting an existing `folder_id`."""
     lead = b'{"type":"user","message":{"role":"user","content":"owned"}}\n'
     folder = TraceFolder(
-        folder_id=FOLDER_ID, owner_id=OWNER.user_id, name="Existing", created_at=NOW
+        folder_id=FOLDER_ID, owner_id=owner.user_id, name="Existing", created_at=NOW
     )
     body = UploadSessionCreate(
         kind="trace_group",
@@ -703,7 +699,7 @@ async def test_owned_folder_id_open_and_finalize_succeeds() -> None:
 
     open_db.add.side_effect = record_add
     open_db.add_all.side_effect = added_rows.extend
-    opened = await open_session(open_db, cast(ObjectStorage, storage), OWNER, body)
+    opened = await open_session(open_db, cast(ObjectStorage, storage), owner, body)
     assert opened.session_id == SESSION_ID
     session_row = next(r for r in added_rows if isinstance(r, UploadSession))
     assert session_row.folder_id == FOLDER_ID
@@ -721,7 +717,7 @@ async def test_owned_folder_id_open_and_finalize_succeeds() -> None:
     ]
     fin_db.scalars.return_value = file_rows
     result = await finalize(
-        fin_db, cast(ObjectStorage, storage), OWNER, SESSION_ID, key_prefix="ge-sk-"
+        fin_db, cast(ObjectStorage, storage), owner, SESSION_ID, key_prefix="ge-sk-"
     )
     assert isinstance(result, upload_sessions.TraceUploadResult)
     assert result.group.folder_id == FOLDER_ID

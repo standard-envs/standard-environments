@@ -4,9 +4,8 @@ import { type UseQueryResult, useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 import { useState } from "react";
 
-import { TRACE_TO_SKILL, TraceStatusChip, traceAccess } from "@/components/agent-traces";
+import { TraceStatusChip } from "@/components/agent-traces";
 import type { AtifTrajectory } from "@/contracts/atif";
-import { useChatAccess } from "@/data/chat-access";
 import { DatasetRequestError } from "@/data/dataset-client";
 import { diagnosticsLayout } from "@/data/layouts";
 import { fetchTraceGroup, traceKeys, traceLaneQuery, type TraceLane } from "@/data/traces-client";
@@ -14,19 +13,14 @@ import { useIdentity } from "@/lib/identity";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { ModuleHost, type ModuleHostProps } from "@/modules/host";
 
-/** One trace group's page, behind the same launch switch as Workflows' Agent traces section. */
+/** Show the group and its lanes when the caller can read the parent folder. */
 export function TraceGroupView({ groupId }: { groupId: string }) {
-  const access = traceAccess(useChatAccess(TRACE_TO_SKILL));
-  if (access === "failed") return <p role="alert" className="p-6 text-sm text-err">Could not check whether agent traces are open to your account.</p>;
-  // Also the answer when no trace-to-skill plugin ships (launch options 404): no account can open
-  // traces then either, so the sentence holds, and the builder page words that state the same way.
-  if (access === "shut") return <p role="alert" className="p-6 text-sm text-warn">Agent traces are not open to your account.</p>;
   // Keyed by group: Next keys a dynamic segment without its value, so moving to another group
   // would otherwise keep the last group's picked lane and its cached transcript.
-  return access === "open" ? <TraceGroupBody key={groupId} groupId={groupId} /> : <Loading />;
+  return <TraceGroupBody key={groupId} groupId={groupId} />;
 }
 
-/** The page's status while the launch switch or the group is still being read. */
+/** The page's status while the group is still being read. */
 function Loading() {
   return <p role="status" className="p-6 font-mono text-[11px] text-faint">Loading trace group…</p>;
 }

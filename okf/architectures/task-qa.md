@@ -744,8 +744,7 @@ reads benchmarks they own, tasks visible to them, their own runs and trials visi
 
 The web asks `GET /analyses/launch-options?plugin=<name>` through `useChatAccess`
 (`web/src/data/chat-access.ts`) at every entry point: the Task QA tab, the chat component,
-Build with agent and its page, Refine on an Analyze issue, and My tasks' Agent traces section and
-trace group page, which ask for `trace-to-skill` (2026-12-04, STA-284; `trace-data.md`). The switch and the pick gate
+Build with agent and its page, and Refine on an Analyze issue. The switch and the pick gate
 starting, never reading: a caller with no pick keeps their conversations, and the start panel
 shows Set up where Start conversation would be. A caller the switch keeps out is asked once
 whether they have conversations in that workspace (`GET /task-qa/sessions`); with any, the
@@ -754,10 +753,8 @@ none it is hidden. Chat reads opt in to `empty_if_absent`, which answers 204 whe
 is unknown; older servers answer 404. Both hide every entry point without an error, while
 other failed reads set `failed` and the entry point says the check failed. Without the flag,
 the launch-options API keeps its 404 for an unknown plugin.
-The two trace views do not follow the saved-conversation rules. They read the switch's own
-answer (`ChatAccess.keptOut` through `traceAccess`, `trace-data.md`), so saved conversations
-never open them. A caller the switch keeps out gets no section and the group page's
-"not open" line, even when the saved-conversation read fails.
+Workflows and trace group pages use the folder permissions in `trace-data.md`
+independently of chat launch access (STA-1136).
 None of this reads the lane, so every harness with a conversation adapter
 behaves the same on every lane.
 

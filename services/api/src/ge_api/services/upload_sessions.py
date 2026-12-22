@@ -129,12 +129,11 @@ class UploadForbidden(PermissionError):
 
 
 def _require_kind_access(principal: Principal, kind: str) -> None:
-    """Enforce `Contributor` for task uploads and non-operator access for traces."""
+    """Allow signed-in users to upload traces and require `Contributor` for tasks."""
     if kind == UploadSessionKind.TRACE_GROUP:
         # Review (PR 3446), declined: Role.LAB access to private trace uploads is
         # required by STA-172/STA-280, and durable per-owner byte/group quotas
         # require a measured incident under Code rule 12 (cf. PR 2340 below).
-        trace_service.require_trace_actor(principal)
         return
     if not principal_has_any_role(principal, (Role.CONTRIBUTOR,)):
         raise UploadForbidden(

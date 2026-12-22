@@ -3,7 +3,6 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { TRACE_TO_SKILL } from "@/components/agent-traces";
 import * as analysesApi from "@/data/analyses-client";
 import * as authoringApi from "@/data/authoring-client";
 import * as customBenchmarksApi from "@/data/custom-benchmarks-client";
@@ -434,21 +433,9 @@ describe("TasksSurface sidebar and category views", () => {
     expect(screen.getByRole("region", { name: "New custom benchmark" })).toBeVisible();
   });
 
-  it("renders Workflows blank when trace-to-skill is unavailable or admin-hidden, and shows Agent traces when open", async () => {
+  it("shows Agent traces under Workflows without the plugin", async () => {
     mockTaskLists(() => EMPTY_PAGE);
-
-    const hiddenView = renderPage({ section: "workflows" });
-    const nav = screen.getByRole("navigation", { name: "Evaluations sections" });
-    expect(within(nav).getByRole("link", { name: "Workflows" })).toHaveAttribute("aria-current", "page");
-    const workflowsSection = screen.getByRole("region", { name: "Workflows" });
-    await waitFor(() => expect(workflowsSection).toBeEmptyDOMElement());
-    expect(screen.queryByRole("region", { name: "Agent traces" })).not.toBeInTheDocument();
-    hiddenView.unmount();
-
-    vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions").mockImplementation(async (signal, plugin) => {
-      if (plugin === TRACE_TO_SKILL) return { plugin: TRACE_TO_SKILL, version: "0.1.0", targets: [], refusal: null };
-      throw new datasetApi.DatasetRequestError("unknown_plugin", 404);
-    });
+    const launch = vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions").mockResolvedValue(null);
     const folder = {
       folder_id: "f-1",
       owner_id: identityStore.PRESETS.contributor.userId,
@@ -463,11 +450,14 @@ describe("TasksSurface sidebar and category views", () => {
     await waitFor(() => expect(screen.queryByRole("region", { name: "Agent traces" })).not.toBeInTheDocument());
     benchmarksView.unmount();
 
-    // Agent traces renders under Workflows when trace-to-skill allows the caller.
     const user = userEvent.setup();
     renderPage({ section: "workflows" });
-    const tracesSection = await screen.findByRole("region", { name: "Agent traces" });
+    const nav = screen.getByRole("navigation", { name: "Evaluations sections" });
+    expect(within(nav).getByRole("link", { name: "Workflows" })).toHaveAttribute("aria-current", "page");
+    const workflowsSection = screen.getByRole("region", { name: "Workflows" });
+    const tracesSection = await within(workflowsSection).findByRole("region", { name: "Agent traces" });
     expect(await within(tracesSection).findByRole("listitem", { name: "Workflow traces" })).toBeVisible();
+    expect(launch.mock.calls.map(([, plugin]) => plugin)).not.toContain("trace-to-skill");
 
     await user.click(screen.getByRole("button", { name: "New task" }));
     expect(screen.getByRole("button", { name: "Create draft" })).toBeVisible();

@@ -415,8 +415,14 @@ async def test_finalize_codex_group_checks_parent_thread_id_and_cleanup() -> Non
     assert orphan_storage.published == {}
 
 
-async def test_finalize_refuses_missing_or_unowned_folder_id_and_cleans_up() -> None:
+@pytest.mark.parametrize("role", [Role.CONTRIBUTOR, Role.ADMIN, Role.DEV])
+async def test_finalize_refuses_missing_or_unowned_folder_id_and_cleans_up(
+    role: Role, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Finalize refuses a deleted or unowned folder_id (404) and clears staging."""
+    caller = Principal(user_id=SHAREE.user_id, role=role)
+    billing = AsyncMock()
+    monkeypatch.setattr(trace_upload_finalize, "admit_launch", billing)
     lead_bytes = b'{"type":"user"}\n'
     files = [
         UploadSessionFile(
@@ -432,7 +438,7 @@ async def test_finalize_refuses_missing_or_unowned_folder_id_and_cleans_up() -> 
     storage = _MemoryStorage({upload_sessions.staged_name(SESSION_ID, 0): lead_bytes})
     session = AsyncMock(spec=AsyncSession)
     session.scalar.side_effect = [
-        _trace_session_row(owner=SHAREE, folder_name=None, folder_id=FOLDER_ID),
+        _trace_session_row(owner=caller, folder_name=None, folder_id=FOLDER_ID),
         None,
         None,
     ]
@@ -443,7 +449,7 @@ async def test_finalize_refuses_missing_or_unowned_folder_id_and_cleans_up() -> 
     with pytest.raises(HTTPException) as exc:
         await uploads_router.finalize_upload(
             SESSION_ID,
-            SHAREE,
+            caller,
             session,
             cast(ObjectStorage, storage),
             services,
@@ -452,6 +458,8 @@ async def test_finalize_refuses_missing_or_unowned_folder_id_and_cleans_up() -> 
         )
     assert exc.value.status_code == 404
     assert exc.value.detail == "Trace folder not found"
+    billing.assert_not_awaited()
+    assert storage.published == {}
     assert storage.cleared == [f"{SESSION_ID.hex}-"]
 
 

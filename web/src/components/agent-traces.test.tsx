@@ -27,12 +27,6 @@ function detail(groups: TraceGroup[]): TraceFolderDetail {
   return { ...FOLDER, groups };
 }
 
-/** Answer the launch switch with *refusal*, and whether a kept-out caller has *saved* conversations. */
-function launchSwitch(refusal: analysesApi.AnalysisLaunchOptions["refusal"], saved = false) {
-  vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions").mockResolvedValue({ plugin: "trace-to-skill", version: "0.1.0", targets: [], refusal });
-  vi.spyOn(qaApi, "hasSavedConversations").mockResolvedValue(saved);
-}
-
 /** Mount the section with the tab's live stream, as My tasks mounts it. */
 function renderSection() {
   const { Wrapper } = liveWrapper();
@@ -50,7 +44,6 @@ afterEach(() => {
 });
 
 it("lists each folder's groups with a colored status, the failure reason and a button to the group", async () => {
-  launchSwitch(null);
   vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([FOLDER]);
   vi.spyOn(tracesApi, "fetchTraceFolder").mockResolvedValue(detail([
     group("uploaded"), group("converting"), group("ready", { lane_count: 1 }), group("failed", { failure: "no lead lane in the upload" }),
@@ -71,50 +64,23 @@ it("lists each folder's groups with a colored status, the failure reason and a b
   expect(within(failed).getByText("no lead lane in the upload")).toHaveClass("text-err");
 });
 
-it.each([
-  ["the switch is off and the caller saved nothing", () => launchSwitch("off")],
-  ["the switch is admins only", () => launchSwitch("admins_only")],
-  ["the switch is off though the caller saved a trace-to-skill conversation", () => launchSwitch("off", true)],
-  ["the plugin is not installed", () => vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions").mockRejectedValue(new DatasetRequestError("unknown_plugin", 404))],
-  ["the plugin is absent on a server that returns 204", () => vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions").mockResolvedValue(null)],
-])("shows nothing and reads no traces when %s", async (_case, arrange) => {
-  arrange();
-  const folders = vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([FOLDER]);
+it.each(["contributor", "lab", "admin", "dev"] as const)("opens uploads for %s without asking a plugin for access", async (role) => {
+  identityStore.setIdentity(identityStore.PRESETS[role]);
+  const launch = vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions").mockResolvedValue(null);
+  const saved = vi.spyOn(qaApi, "hasSavedConversations");
+  vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([]);
 
   renderSection();
 
-  await waitFor(() => expect(analysesApi.fetchAnalysisLaunchOptions).toHaveBeenCalled());
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve)); });
-  expect(screen.queryByRole("region", { name: "Agent traces" })).toBeNull();
-  expect(folders).not.toHaveBeenCalled();
+  expect(await screen.findByLabelText("New folder name")).toBeVisible();
+  expect(screen.getByText("No trace folders yet.")).toBeVisible();
+  expect(launch).not.toHaveBeenCalled();
+  expect(saved).not.toHaveBeenCalled();
+  expect(screen.queryByRole("button", { name: /refine/i })).toBeNull();
 });
 
-it("says in the section that the switch could not be checked, without reading traces", async () => {
-  vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions").mockRejectedValue(new DatasetRequestError("upstream down", 503));
-  const folders = vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([FOLDER]);
-
-  renderSection();
-
-  const section = await screen.findByRole("region", { name: "Agent traces" });
-  expect(within(section).getByRole("alert")).toHaveTextContent("Could not check whether agent traces are open to your account.");
-  expect(folders).not.toHaveBeenCalled();
-});
-
-it("shows nothing to an operator the switch lets in, since the trace API refuses operators with 404", async () => {
-  launchSwitch(null);
-  const folders = vi.spyOn(tracesApi, "fetchTraceFolders").mockRejectedValue(new DatasetRequestError("Trace not found", 404));
-
-  renderSection();
-
-  await waitFor(() => expect(folders).toHaveBeenCalled());
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve)); });
-  expect(screen.queryByRole("region", { name: "Agent traces" })).toBeNull();
-  expect(screen.queryByRole("alert")).toBeNull();
-});
-
-it("keeps the section and offers a retry when the folder list fails for another reason", async () => {
-  launchSwitch(null);
-  vi.spyOn(tracesApi, "fetchTraceFolders").mockRejectedValue(new DatasetRequestError("upstream down", 503));
+it.each([404, 503])("keeps the section and offers a retry when the folder list returns %i", async (status) => {
+  vi.spyOn(tracesApi, "fetchTraceFolders").mockRejectedValue(new DatasetRequestError("upstream down", status));
 
   renderSection();
 
@@ -126,7 +92,6 @@ it("keeps the section and offers a retry when the folder list fails for another 
 });
 
 it("keeps a folder whose detail fails for another reason, with a retry styled as a button", async () => {
-  launchSwitch(null);
   vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([FOLDER]);
   vi.spyOn(tracesApi, "fetchTraceFolder").mockRejectedValue(new DatasetRequestError("upstream down", 503));
 
@@ -140,7 +105,6 @@ it("keeps a folder whose detail fails for another reason, with a retry styled as
 });
 
 it("re-reads the folder list when the viewer's trace_folders subject changes, so a shared folder appears", async () => {
-  launchSwitch(null);
   const shared = { ...FOLDER, folder_id: "f0000000-0000-4000-8000-000000000003", owner_id: "someone-else", name: "Shared with me" };
   let stored = [FOLDER];
   const list = vi.spyOn(tracesApi, "fetchTraceFolders").mockImplementation(async () => stored);
@@ -163,7 +127,6 @@ it("re-reads the folder list when the viewer's trace_folders subject changes, so
 });
 
 it("drops a folder row whose detail answers 404, as it does once the folder is deleted or unshared", async () => {
-  launchSwitch(null);
   const gone = { ...FOLDER, folder_id: "f0000000-0000-4000-8000-000000000002", name: "Gone" };
   vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([FOLDER, gone]);
   vi.spyOn(tracesApi, "fetchTraceFolder").mockImplementation(async (id) => {
@@ -180,7 +143,6 @@ it("drops a folder row whose detail answers 404, as it does once the folder is d
 });
 
 it("drops a shared folder and the groups it showed when a later re-read answers 404, as after an unshare", async () => {
-  launchSwitch(null);
   const shared = { ...FOLDER, owner_id: "u0000000-0000-4000-8000-0000000000aa", name: "Shared with me" };
   let revoked = false;
   vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([shared]);
@@ -205,7 +167,6 @@ it("drops a shared folder and the groups it showed when a later re-read answers 
 });
 
 it("re-reads a folder when its trace_folder subject changes, so a status moves without a reload", async () => {
-  launchSwitch(null);
   vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([FOLDER]);
   let stored: TraceGroup["status"] = "converting";
   const read = vi.spyOn(tracesApi, "fetchTraceFolder").mockImplementation(async () => detail([group(stored, { group_id: "g-1", label: "session" })]));
@@ -228,7 +189,6 @@ it("re-reads a folder when its trace_folder subject changes, so a status moves w
 });
 
 it("says so when the caller has no trace folders", async () => {
-  launchSwitch(null);
   vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([]);
 
   renderSection();
@@ -241,7 +201,6 @@ it.each([
   ["the folder list", `trace_folders:${USER}`, "Could not load your trace folders."],
   ["a folder's detail", `trace_folder:${FOLDER.folder_id}`, "Could not load this folder."],
 ])("keeps the groups it showed when a re-read of %s fails, with the alert and Retry", async (_read, subject, message) => {
-  launchSwitch(null);
   let down = false;
   vi.spyOn(tracesApi, "fetchTraceFolders").mockImplementation(async () => {
     if (down && subject.startsWith("trace_folders:")) throw new DatasetRequestError("upstream down", 503);
@@ -268,21 +227,7 @@ it.each([
   expect(screen.getByRole("listitem", { name: "session" })).toBeInTheDocument();
 });
 
-it("shows no section to a caller the switch keeps out, even if their saved chats cannot be read", async () => {
-  vi.spyOn(analysesApi, "fetchAnalysisLaunchOptions").mockResolvedValue({ plugin: "trace-to-skill", version: "0.1.0", targets: [], refusal: "off" });
-  const saved = vi.spyOn(qaApi, "hasSavedConversations").mockRejectedValue(new DatasetRequestError("upstream down", 503));
-  const folders = vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([FOLDER]);
-
-  renderSection();
-
-  await waitFor(() => expect(saved).toHaveBeenCalled());
-  await act(async () => { await new Promise((resolve) => setTimeout(resolve)); });
-  expect(screen.queryByRole("region", { name: "Agent traces" })).toBeNull();
-  expect(folders).not.toHaveBeenCalled();
-});
-
 it("shows the upload drop zone with button-styled pickers and the privacy notice when open", async () => {
-  launchSwitch(null);
   vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([FOLDER]);
   vi.spyOn(tracesApi, "fetchTraceFolder").mockResolvedValue(detail([]));
 
@@ -296,8 +241,7 @@ it("shows the upload drop zone with button-styled pickers and the privacy notice
   expect(within(dropZone).getByLabelText("Target folder")).toHaveValue(FOLDER.folder_id);
 });
 
-it("hides the upload drop zone while the first folder read fails and for operators refused with 404", async () => {
-  launchSwitch(null);
+it("hides the upload drop zone while the first folder read fails", async () => {
   vi.spyOn(tracesApi, "fetchTraceFolders").mockRejectedValue(new DatasetRequestError("upstream down", 503));
 
   renderSection();
@@ -308,7 +252,6 @@ it("hides the upload drop zone while the first folder read fails and for operato
 });
 
 it("excludes shared folders from the target picker and lets a sharee upload into a new folder instead", async () => {
-  launchSwitch(null);
   const shared = { ...FOLDER, folder_id: "f0000000-0000-4000-8000-000000000099", owner_id: "someone-else", name: "Shared with me" };
   vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([shared]);
   vi.spyOn(tracesApi, "fetchTraceFolder").mockResolvedValue({ ...shared, groups: [] });
@@ -341,7 +284,6 @@ it("excludes shared folders from the target picker and lets a sharee upload into
 });
 
 it("uploads a dropped folder recursively via webkitGetAsEntry and updates status via live events without polling", async () => {
-  launchSwitch(null);
   let groups: TraceGroup[] = [];
   vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([FOLDER]);
   const readFolder = vi.spyOn(tracesApi, "fetchTraceFolder").mockImplementation(async () => detail(groups));
@@ -407,7 +349,6 @@ it("uploads a dropped folder recursively via webkitGetAsEntry and updates status
 });
 
 it("shows the server refusal in an alert when uploading fails", async () => {
-  launchSwitch(null);
   vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([FOLDER]);
   vi.spyOn(tracesApi, "fetchTraceFolder").mockResolvedValue(detail([]));
   vi.spyOn(tracesApi, "uploadTraceGroup").mockRejectedValue(new DatasetRequestError("unsupported trace group layout", 422));
@@ -422,7 +363,6 @@ it("shows the server refusal in an alert when uploading fails", async () => {
 });
 
 it("ignores a second upload triggered in the same tick while one is already starting", async () => {
-  launchSwitch(null);
   vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([FOLDER]);
   vi.spyOn(tracesApi, "fetchTraceFolder").mockResolvedValue(detail([]));
   let finish!: (value: TraceGroup) => void;
@@ -446,7 +386,6 @@ it("ignores a second upload triggered in the same tick while one is already star
 });
 
 it("keeps both directory entries and plain file items on a mixed drop instead of discarding directories", async () => {
-  launchSwitch(null);
   vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([FOLDER]);
   vi.spyOn(tracesApi, "fetchTraceFolder").mockResolvedValue(detail([]));
   const lead = new File(['{"lead":true}\n'], "sess-2.jsonl");
@@ -503,7 +442,6 @@ it("keeps both directory entries and plain file items on a mixed drop instead of
 });
 
 it("captures all dropped entries synchronously before awaiting filesystem reads", async () => {
-  launchSwitch(null);
   vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([FOLDER]);
   vi.spyOn(tracesApi, "fetchTraceFolder").mockResolvedValue(detail([]));
   const upload = vi.spyOn(tracesApi, "uploadTraceGroup").mockResolvedValue(group("uploaded", { group_id: "g-sync", label: "lead" }));
@@ -572,7 +510,6 @@ it("captures all dropped entries synchronously before awaiting filesystem reads"
 });
 
 it("reserves busy and disables pickers while walking a dropped directory so a picker cannot race", async () => {
-  launchSwitch(null);
   vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([FOLDER]);
   vi.spyOn(tracesApi, "fetchTraceFolder").mockResolvedValue(detail([]));
   const upload = vi.spyOn(tracesApi, "uploadTraceGroup").mockResolvedValue(group("uploaded", { group_id: "g-walk", label: "lead" }));
@@ -624,7 +561,6 @@ it("reserves busy and disables pickers while walking a dropped directory so a pi
 });
 
 it("validates a blank new folder name before walking a dropped directory", async () => {
-  launchSwitch(null);
   vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([FOLDER]);
   vi.spyOn(tracesApi, "fetchTraceFolder").mockResolvedValue(detail([]));
   const upload = vi.spyOn(tracesApi, "uploadTraceGroup");

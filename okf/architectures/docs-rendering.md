@@ -122,9 +122,8 @@ including same-route filter changes. Legacy fragment passages are carried into f
 own white paper palette (`docs-surface.module.css`) in both app themes and receives published live updates. Page rows and section
 rows keep one left edge, with the expand control after the label. A target's `audience` (`write`, `admin` or `owner`) matches the
 settings section it opens, so a reader never gets a control for a section they cannot see. `settings-charges` and `settings-charges-balance` open the all-account Charges section and bind to the Charges and Balance and add credit passages in the Organizations guide.
-`tasks-agent-traces` (STA-284) has no `audience`, because its gate is the trace-to-skill launch
-switch and no capability expresses that switch. A reader the switch keeps out, and an operator,
-still sees its passage, and revealing it lands on `/tasks` without the section.
+`tasks-agent-traces` has no `audience` restriction. Every signed-in user can
+reveal Agent traces under Workflows at `/tasks?section=workflows`.
 
 ## Following app context
 

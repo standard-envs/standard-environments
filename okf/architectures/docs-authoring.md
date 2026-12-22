@@ -157,8 +157,9 @@ says what the builder's `task_times` reports and lists every run it leaves out o
 Its opening sentence (STA-89) says opening the chat starts the agent, and that the agent
 does not start when the builder is off, when its credential is no longer available, or
 when the conversation owner or credential owner is inactive, which the page shows.
-Its Agent traces section (`tasks-agent-traces`, STA-284) says the trace-to-skill switch decides
-who sees it and that admins and devs never do. It also says what a group row and each status
+Its Agent traces section (`tasks-agent-traces`) explains that every role can upload
+to its own folders and that admins and devs can read only their own folders.
+It also says what a group row and each status
 show, that live updates refresh folder groups when a group is uploaded or deleted, and how the
 group page plays the lead lane or a picked lane. Its upload paragraph (`tasks-agent-traces-upload-p`,
 2026-12-05, STA-284-DROP) documents the upload drop zone's Target folder (owned folders only,
