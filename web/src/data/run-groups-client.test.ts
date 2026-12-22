@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, expect, expectTypeOf, it, vi } from "vitest";
 
 import { ApiRequestError, HarnessVersionRequestError } from "./client";
 import {
@@ -27,6 +27,7 @@ import {
   type RunGroup,
   type RunGroupChild,
   type RunGroupProgress,
+  type SubmitRunGroupInput,
 } from "./run-groups-client";
 import { apiUrl } from "./test-support";
 
@@ -36,6 +37,12 @@ const TASK_ID = "138920ac-ccea-4887-b7f7-d8e53cd0d2f3";
 const JOB_ID = "3990fc52-2a51-4a02-9a8a-0b4f4f3e2c10";
 
 afterEach(() => vi.unstubAllGlobals());
+
+it("keeps team seat gateway choices aligned with the API", () => {
+  type Lineup = NonNullable<SubmitRunGroupInput["run"]["teamLineup"]>;
+  type Seat = NonNullable<Lineup["seats"]>[string];
+  expectTypeOf<Seat["gateway"]>().toEqualTypeOf<"litellm" | undefined>();
+});
 
 it("names exactly the operator retry reasons the API contract declares", () => {
   // Review finding 11 (445): the generated contract, not a second hand-kept list,

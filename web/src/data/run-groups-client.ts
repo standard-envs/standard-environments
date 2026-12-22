@@ -755,7 +755,7 @@ export interface SubmitRunGroupInput {
       readonly providerModelId: string;
     }[];
     readonly teamLineup?: {
-      readonly seats?: Readonly<Record<string, { readonly credential_id?: string; readonly harness?: string; readonly provider_model_id?: string; readonly gateway?: string; readonly options?: LaunchOptions; readonly compaction?: boolean }>>;
+      readonly seats?: Readonly<Record<string, { readonly credential_id?: string; readonly harness?: string; readonly provider_model_id?: string; readonly gateway?: "litellm"; readonly options?: LaunchOptions; readonly compaction?: boolean }>>;
       readonly authored?: boolean;
       readonly profiles?: Readonly<Record<string, { readonly source: string; readonly model?: string; readonly reasoning?: string }>>;
       readonly uniform?: readonly string[];

@@ -4,6 +4,10 @@ import { afterEach, expect, it, vi } from "vitest";
 
 import { TeamSetup } from "./team-planner";
 import * as runGroups from "@/data/run-groups-client";
+import { SelectionRun } from "@/app/(app)/tasks/selection-run";
+import { ownTask } from "@/app/(app)/tasks/page.test-support";
+import * as customBenchmarks from "@/data/custom-benchmarks-client";
+import { customBenchmark } from "@/data/custom-benchmarks.test-support";
 
 const key = "c44d6bba-372d-4645-be3d-1867299e9067";
 const wire = { harness: "other", provider_model_id: "vendor/model", options: { reasoning_effort: "medium" }, credential_id: key, gateway: "litellm" };
@@ -12,6 +16,10 @@ const vault = vi.hoisted(() => ({ credentials: [] as { id: string; label: string
 const lanes = vi.hoisted(() => ({ supported: false }));
 vi.mock("@/data/run-groups-hooks", () => ({
   useExecutionLanes: () => ({ data: { lanes: [{ provider: "docker", label: "Docker", ready: true, supportsTeamHarness: lanes.supported }] }, isPending: false, error: null }),
+}));
+vi.mock("@/app/(app)/runs/benchmark-run-launcher", () => ({
+  MAX_SUBSET_TASKS: 500,
+  BenchmarkRunLauncher: () => <button>Ordinary comparison</button>,
 }));
 vi.mock("@/data/hooks", () => ({
   useJudgeCatalog: () => ({ data: [{
@@ -55,6 +63,45 @@ function setup(tasks = [task]) {
 }
 
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+it("keeps a team prompt comparison preview-only in a selection run", async () => {
+  lanes.supported = true;
+  const teamTask = ownTask({ title: "Alpha", tags: ["team-harness"] });
+  vi.spyOn(customBenchmarks, "findExactBenchmark").mockResolvedValue(customBenchmark());
+  const submit = vi.spyOn(runGroups, "submitRunGroup");
+  const onLaunched = vi.fn();
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({
+    tasks: { [teamTask.id]: { members, lineups: "1", trials: "1", experiment: "" } }, trials: "1",
+  })));
+  render(<QueryClientProvider client={new QueryClient()}>
+    <SelectionRun devUserId="owner" tasks={[teamTask]} onClear={() => {}} canCreate locked={false}
+      promptArms={{ committedOverlayId: "baseline", editedOverlayId: "edited", taskDrafts: {} }}
+      onLaunched={onLaunched} />
+  </QueryClientProvider>);
+  fireEvent.click(screen.getByRole("button", { name: /configure run/i }));
+  expect(await screen.findByText("Preview only")).toBeVisible();
+  expect(screen.queryByRole("button", { name: /submit team/i })).toBeNull();
+  expect(submit).not.toHaveBeenCalled();
+  expect(onLaunched).not.toHaveBeenCalled();
+});
+
+it("still launches a normal team selection on a supported lane", async () => {
+  lanes.supported = true;
+  const teamTask = ownTask({ title: "Alpha", tags: ["team-harness"] });
+  vi.spyOn(customBenchmarks, "findExactBenchmark").mockResolvedValue(customBenchmark());
+  const submit = vi.spyOn(runGroups, "submitRunGroup").mockResolvedValue({ groupId: "team-group" } as runGroups.RunGroup);
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({
+    tasks: { [teamTask.id]: { members, lineups: "1", trials: "1", experiment: "" } }, trials: "1",
+  })));
+  render(<QueryClientProvider client={new QueryClient()}>
+    <SelectionRun devUserId="owner" tasks={[teamTask]} onClear={() => {}} canCreate locked={false} />
+  </QueryClientProvider>);
+  fireEvent.click(screen.getByRole("button", { name: /configure run/i }));
+  await screen.findByText("1 trial");
+  fireEvent.click(screen.getByRole("button", { name: /submit team/i }));
+  expect(await screen.findByRole("link", { name: "team-group" })).toBeVisible();
+  expect(submit.mock.calls[0][0].selection).toEqual({ mode: "subset", taskIds: [teamTask.id] });
+});
 
 it("blocks a team launch when the selected lane lacks team support", async () => {
   lanes.supported = false;
