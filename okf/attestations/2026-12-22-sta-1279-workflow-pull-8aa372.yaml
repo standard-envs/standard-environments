@@ -1,0 +1,35 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-1279-workflow-pull"
+  at: "2026-12-22T23:07:55.410443Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for the new download route and its OpenAPI, router and resolver identifiers; none matched. Other note text was not re-read."
+  details: "OpenAPI adds the saved-workflow file download route; these dependency-only notes do not describe that route."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1279-workflow-pull"
+  at: "2026-12-22T23:07:55.410443Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for the new download route and its OpenAPI, router and resolver identifiers; none matched. Other note text was not re-read."
+  details: "OpenAPI adds the saved-workflow file download route; these dependency-only notes do not describe that route."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/sta-1279-workflow-pull"
+  at: "2026-12-22T23:07:55.410443Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for the new download route and its OpenAPI, router and resolver identifiers; none matched. Other note text was not re-read."
+  details: "OpenAPI adds the saved-workflow file download route; these dependency-only notes do not describe that route."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/sta-1279-workflow-pull"
+  at: "2026-12-22T23:07:55.410443Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for the new download route and its OpenAPI, router and resolver identifiers; none matched. Other note text was not re-read."
+  details: "OpenAPI adds the saved-workflow file download route; these dependency-only notes do not describe that route."
+- note: "okf/schemas/agent-roster.md"
+  by: "codex/sta-1279-workflow-pull"
+  at: "2026-12-22T23:07:55.410443Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for the new download route and its OpenAPI, router and resolver identifiers; none matched. Other note text was not re-read."
+  details: "OpenAPI adds the saved-workflow file download route; these dependency-only notes do not describe that route."
