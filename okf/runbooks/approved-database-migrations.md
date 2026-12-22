@@ -128,13 +128,14 @@ The job exchanges GitHub's OIDC token for the dedicated Cloud SQL
 migrator identity. When `pending` selects a paired hosted SHA from Build's
 `hosted-image-build` record (and checks private `migrations/versions/`,
 `ge_hosted/features.toml`, or `hosted_web/**/zero/**` changes alongside public
-changes), `migrate` checks out `.hosted` using the same read-only GitHub App
-steps as Build (`actions/create-github-app-token`, `persist-credentials: false`,
-`scripts/hosted_checkout.py verify`), verifies `require-migration-head.sh`
+changes via `require-migration-head.sh --hosted-changed`), the `migrate` job
+mints a read-only GitHub App token (`actions/create-github-app-token`), checks
+out `.hosted` with `persist-credentials: false`, verifies roots and revisions
+with `scripts/hosted_checkout.py verify`, runs `require-migration-head.sh`
 against both repositories (public behind-main plus CI; hosted behind-main
-without a duplicate CI query since Build already qualified the pair), records
-`{public_commit, private_commit}` on the `task=database-migration` Deployment
-payload, and stages the two-chain tree via `.hosted/scripts/assemble_migrations.py`
+schema-relevant paths without a duplicate CI query since Build already qualified
+the pair), records `{public_commit, private_commit}` on the `task=database-migration`
+Deployment payload, and stages the two-chain tree via `.hosted/scripts/assemble_migrations.py`
 before upgrading (and removes `.hosted` under `always()`). When no hosted pair
 is recorded, the workflow runs public-only as before. The job starts the pinned
 Cloud SQL Auth Proxy, installs the locked API environment, runs `scripts/migrate.py`
@@ -199,8 +200,9 @@ starts again on a fresh connection (`ge_api.db.migration_retry`, called from `mi
   literal values into migrate logs. If the lookup itself fails, the line says
   "lock holder unknown" and the retry goes ahead.
 
-The release runner targets `head`, so each completed revision commits with its Alembic
-stamp. A retry reads the stored head and resumes with the first unapplied revision.
+The release runner targets `heads` (matching `context.get_head_revisions()`), so each
+completed revision commits with its Alembic stamp. A retry reads the stored heads and
+resumes with the first unapplied revision.
 Older and relative targets keep one outer transaction, so a refused downgrade rolls
 back its earlier steps. Standalone version-table setup commits in its outer transaction.
 If an autocommit block already committed part of the failed revision,

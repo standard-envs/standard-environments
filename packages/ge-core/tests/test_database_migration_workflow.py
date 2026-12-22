@@ -804,6 +804,9 @@ def test_hosted_only_migration_triggers_migrate_while_hosted_docs_skip(
     script = main / "infra" / "main-vm" / "last-release.sh"
     script.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(LAST_RELEASE, script)
+    guard = main / "infra" / "main-vm" / "require-migration-head.sh"
+    shutil.copy2(ROOT / "infra" / "main-vm" / "require-migration-head.sh", guard)
+    guard.chmod(0o755)
     helper = main / "scripts" / "retry_network.sh"
     helper.parent.mkdir(parents=True, exist_ok=True)
     shutil.copy2(ROOT / "scripts" / "retry_network.sh", helper)
@@ -860,6 +863,7 @@ def test_hosted_only_migration_triggers_migrate_while_hosted_docs_skip(
         return output.read_text().strip()
 
     assert run_check(["docs/migrations.md"]) == "migrate=false"
+    assert run_check(["hosted_web/features/sandbox/web/styles.css"]) == "migrate=false"
     assert run_check(["migrations/versions/20261222_new.py"]) == "migrate=true"
     assert run_check(["hosted_web/features/x/zero/publication.ts"]) == "migrate=true"
     assert run_check([f"docs/f{i}.md" for i in range(300)]) == "migrate=true"
@@ -949,6 +953,8 @@ def test_migrate_hosted_checkout_and_assembly_match_build_contract() -> None:
     assert reader["with"]["private-key"] == "${{ secrets.HOSTED_READER_PRIVATE_KEY }}"
     assert reader["with"]["permission-contents"] == "read"
     checkout = steps["Check out the hosted revision"]
+    assert checkout["with"]["repository"] == "${{ env.HOSTED_REPOSITORY }}"
+    assert checkout["with"]["ref"] == "${{ env.HOSTED_MIGRATION_SHA }}"
     assert checkout["with"]["path"] == ".hosted"
     assert checkout["with"]["persist-credentials"] == "false"
     verify = steps["Verify both checkout roots and revisions"]

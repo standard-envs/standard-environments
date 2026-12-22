@@ -34,7 +34,14 @@ def test_runtime_schema_revision_is_the_single_alembic_head() -> None:
     config = Config(str(API_ROOT / "alembic.ini"))
     config.set_main_option("script_location", str(API_ROOT / "migrations"))
 
-    assert tuple(ScriptDirectory.from_config(config).get_heads()) == alembic_heads()
+    assert (
+        tuple(
+            sorted(
+                ScriptDirectory.from_config(config).get_heads(consider_depends_on=True)
+            )
+        )
+        == alembic_heads()
+    )
 
 
 def test_no_downgrade_commits_part_way() -> None:

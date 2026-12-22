@@ -199,7 +199,13 @@ def main(argv: list[str] | None = None) -> int:
             instance = migrate.in_process_instance(url) if runtime else None
             current = database_revisions(migrate.alembic_url(url), instance)
             applied = applied_revisions(scripts, current)
-            shown_db = ", ".join(current) if current else "no alembic_version table"
+            shown_db = (
+                ", ".join(current)
+                if current
+                else "no applied revisions"
+                if current is not None
+                else "no alembic_version table"
+            )
             print(f"database ({source}): {shown_db}")
         except ValueError as exc:
             print(str(exc), file=sys.stderr)

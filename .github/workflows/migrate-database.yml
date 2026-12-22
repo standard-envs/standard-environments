@@ -211,18 +211,8 @@ jobs:
               exit 0
             fi
             if [ "$applied_hosted" != "$hosted_sha" ]; then
-              compare_json="$(GH_TOKEN="${HOSTED_GH_TOKEN:?}" scripts/retry_network.sh gh api \
-                "repos/${HOSTED_REPOSITORY:?}/compare/${applied_hosted}...${hosted_sha}")"
-              hosted_files="$(jq -r '(.files // []) | length' <<< "$compare_json")"
-              if [ "$hosted_files" -ge 300 ]; then
-                echo "Hosted compare reached ${hosted_files} files (API truncation limit); migrating."
-                echo "migrate=true" >> "$GITHUB_OUTPUT"
-                exit 0
-              fi
-              hosted_changed="$(jq -r \
-                '[(.files // [])[].filename | select(startswith("migrations/versions/") or . == "ge_hosted/features.toml" or test("^hosted_web/.*/zero/"))] | length' \
-                <<< "$compare_json")"
-              if [ "$hosted_changed" -gt 0 ]; then
+              hosted_state="$(infra/main-vm/require-migration-head.sh --hosted-changed "$applied_hosted" "$hosted_sha")"
+              if [ "$hosted_state" = changed=true ]; then
                 echo "Hosted migration or Zero files changed since ${applied_hosted}; migrating."
                 echo "migrate=true" >> "$GITHUB_OUTPUT"
                 exit 0

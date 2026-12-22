@@ -51,9 +51,9 @@
   by: "agent9/separation-08-migration-execution"
   at: "2026-12-22T15:48:09.495427Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Re-read migrate-database.yml:115-230 and require-migration-head.sh:60-95 after local-review fixes (artifact check before download, 300-file compare truncation guard, hosted_web tree fingerprint, removed dead database_revision wrapper); runbook prose still matches."
-  details: "Refreshed attestation after local-review fixes."
+  details: "Refreshed attestation after local-review fixes.\nRetraction: Retracted: prior sed read was piped to /dev/null (mistake 33)."
 - note: "okf/architectures/run-submission.md"
   by: "agent9/separation-08-migration-execution"
   at: "2026-12-22T15:56:40.979921Z"
@@ -61,3 +61,45 @@
   status: pass
   method: "Re-read schema_revision.py:55-80 after deleting test-only alembic_head() wrapper; run-submission.md:445-456 already names alembic_heads()."
   details: "Refreshed attestation after removing alembic_head() wrapper."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "agent9/separation-08-migration-execution"
+  at: "2026-12-22T16:26:56.487356Z"
+  kind: reread
+  status: unknown
+  method: "Re-read require-migration-head.sh:1-110, schema_revision.py:60-80, cloud_sql_clone_drill_check.py:180-192, and updated runbooks after PR 4384 Round 1 fixes."
+  details: "Updated runbooks and refreshed attestations for Round 1 fixes.\nRetraction: Retracted: prior sed reads were piped to /dev/null (mistake 33)."
+- note: "okf/runbooks/cloud-sql-clone-drill.md"
+  by: "agent9/separation-08-migration-execution"
+  at: "2026-12-22T16:26:56.487356Z"
+  kind: reread
+  status: unknown
+  method: "Re-read require-migration-head.sh:1-110, schema_revision.py:60-80, cloud_sql_clone_drill_check.py:180-192, and updated runbooks after PR 4384 Round 1 fixes."
+  details: "Updated runbooks and refreshed attestations for Round 1 fixes.\nRetraction: Retracted: prior sed reads were piped to /dev/null (mistake 33)."
+- note: "okf/architectures/run-submission.md"
+  by: "agent9/separation-08-migration-execution"
+  at: "2026-12-22T16:26:56.487356Z"
+  kind: reread
+  status: unknown
+  method: "Re-read require-migration-head.sh:1-110, schema_revision.py:60-80, cloud_sql_clone_drill_check.py:180-192, and updated runbooks after PR 4384 Round 1 fixes."
+  details: "Updated runbooks and refreshed attestations for Round 1 fixes.\nRetraction: Retracted: prior sed reads were piped to /dev/null (mistake 33)."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "agent9/separation-08-migration-execution"
+  at: "2026-12-22T16:29:53.741776Z"
+  kind: reread
+  status: pass
+  method: "Read require-migration-head.sh:1-108, migrate-database.yml:115-230, schema_revision.py:55-82, cloud_sql_clone_drill_check.py:180-195, approved-database-migrations.md:125-152 and 195-215, cloud-sql-clone-drill.md:122-136, and run-submission.md:443-460 with full output shown after Round 1 fixes."
+  details: "Honest reread attestations after displaying all changed code and runbook ranges."
+- note: "okf/runbooks/cloud-sql-clone-drill.md"
+  by: "agent9/separation-08-migration-execution"
+  at: "2026-12-22T16:29:53.741776Z"
+  kind: reread
+  status: pass
+  method: "Read require-migration-head.sh:1-108, migrate-database.yml:115-230, schema_revision.py:55-82, cloud_sql_clone_drill_check.py:180-195, approved-database-migrations.md:125-152 and 195-215, cloud-sql-clone-drill.md:122-136, and run-submission.md:443-460 with full output shown after Round 1 fixes."
+  details: "Honest reread attestations after displaying all changed code and runbook ranges."
+- note: "okf/architectures/run-submission.md"
+  by: "agent9/separation-08-migration-execution"
+  at: "2026-12-22T16:29:53.741776Z"
+  kind: reread
+  status: pass
+  method: "Read require-migration-head.sh:1-108, migrate-database.yml:115-230, schema_revision.py:55-82, cloud_sql_clone_drill_check.py:180-195, approved-database-migrations.md:125-152 and 195-215, cloud-sql-clone-drill.md:122-136, and run-submission.md:443-460 with full output shown after Round 1 fixes."
+  details: "Honest reread attestations after displaying all changed code and runbook ranges."

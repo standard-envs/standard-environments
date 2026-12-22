@@ -183,7 +183,7 @@ async def app(conn: Any, out: dict[str, Any]) -> None:
         rows = await conn.fetch(
             f'SELECT version_num FROM "{schema}".alembic_version ORDER BY 1'
         )
-        revisions = [str(row[0]) for row in rows if row[0]]
+        revisions = sorted(str(row[0]) for row in rows if row[0])
         out["alembic_version"] = ",".join(revisions) if revisions else None
     except asyncpg.UndefinedTableError:
         out["read_grant"] = "not tried: public has no alembic_version"

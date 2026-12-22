@@ -124,9 +124,11 @@ which returns nothing for a wrong key or a plaintext value. The legacy cipher ne
 
 **App.** The check prints `alembic_version` (all rows of `"public".alembic_version`
 sorted and comma-joined, covering both one-head and two-chain states) and the database list.
-The operator compares the version with `uv run alembic heads` on main, which matches only
-when no migration merged after the restore point, and checks that the databases `ge`,
-`temporal`, `temporal_visibility` and `alert_triage` exist. The check counts the tables in `public`
+For combined two-chain releases, the operator compares the version with the assembled
+migration tree's sorted effective heads (`uv run python -m ge_api.db.schema_revision
+<staged-migrations-dir>`, or `uv run alembic heads` on public-only checkouts), which
+matches only when no migration merged after the restore point, and checks that the
+databases `ge`, `temporal`, `temporal_visibility` and `alert_triage` exist. The check counts the tables in `public`
 and prints each one's row estimate from `pg_class.reltuples`, because the statistics views
 read zero on a fresh clone. It finds the newest `max(created_at)` over every table that has
 the column. The newest-row result covers only tables with a timestamp; at the time of the

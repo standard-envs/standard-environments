@@ -248,3 +248,24 @@ def test_two_branch_chains_render_effective_heads_and_collapse(tree: Path) -> No
     assert m.render(ordered2, applied2, heads=heads2).endswith(
         "6 migrations, head h3, 0 pending"
     )
+
+
+@pytest.mark.parametrize(
+    ("db_value", "expected_label"),
+    [
+        ((), "no applied revisions"),
+        (None, "no alembic_version table"),
+    ],
+)
+def test_main_distinguishes_empty_version_table_from_missing_table(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    db_value: tuple[str, ...] | None,
+    expected_label: str,
+) -> None:
+    """An existing empty alembic_version table is not reported as a missing table."""
+    report = _load()
+    monkeypatch.setattr(report, "database_revisions", lambda _u, _i=None: db_value)
+    assert report.main(["--url", "postgresql+psycopg://m@localhost:5432/ge"]) == 0
+    first_line = capsys.readouterr().out.splitlines()[0]
+    assert first_line == f"database (--url): {expected_label}"

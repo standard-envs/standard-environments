@@ -77,7 +77,7 @@ class FakeConn:
             if self.alembic is None:
                 return []
             if isinstance(self.alembic, tuple):
-                return [(rev,) for rev in sorted(self.alembic)]
+                return [(rev,) for rev in self.alembic]
             return [(self.alembic,)]
         if "alembic_version" in query:
             return [(schema,) for schema in self.schemas]

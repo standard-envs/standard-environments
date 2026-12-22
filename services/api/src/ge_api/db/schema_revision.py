@@ -64,6 +64,9 @@ def alembic_heads(migrations: Path | None = None) -> tuple[str, ...]:
         raise RuntimeError(f"no {MIGRATIONS} beside this code or under {Path.cwd()}")
     versions = directory / "versions"
     try:
+        # Review (PR 4384), shown invalid: in Alembic 1.19.1 (revision.py:762-769),
+        # get_revisions("heads") resolves to _real_heads (effective heads after
+        # depends_on), matching ScriptDirectory.get_heads(consider_depends_on=True).
         revisions = RevisionMap(lambda: _revisions(versions)).get_revisions("heads")
     except RevisionError as exc:
         raise CommandError(str(exc)) from exc
