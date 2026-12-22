@@ -96,3 +96,10 @@
   status: pass
   method: "After the rebase onto b5bce6705, printed the two neighbouring sentences and the guide blocks they name, and read the opening-group sentence against its block. The shared-board sentence is the parent's and was not checked. Other sections were not re-read."
   details: "Resolved by hand: both sentences kept."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/STA-1240"
+  at: "2026-12-22T11:15:02.224341Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph's sentences on what openOnResults keeps for the visit, on a cached list and on deciding again against listStands and the opening block in leaderboard-group-bar.tsx, on 05d515db4. The rest of the note was not read."
+  details: "STA-1240: a visit whose first list names no group stays on the first group when results land elsewhere later."
