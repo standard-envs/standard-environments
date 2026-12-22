@@ -625,3 +625,18 @@ def test_every_ssh_call_has_a_connect_deadline_and_a_keepalive(vm: VM) -> None:
     ssh = [call for call in calls if call.startswith("compute ssh ")]
     assert len(ssh) == 2
     assert all(call.startswith(SSH) for call in ssh), ssh
+
+
+@pytest.mark.parametrize("value", ["30; id", "0", "1e3", "30 -E 0"])
+def test_a_timeout_that_is_not_whole_seconds_is_refused_before_any_call(
+    vm: VM, value: str
+) -> None:
+    """Review (PR 4210): the VM's shell parses TIMEOUT inside the SSH command, so
+    anything but a whole number of seconds stops the script before it calls gcloud."""
+    vm.env["GE_RELEASE_TIMEOUT_SECONDS"] = value
+
+    done = _run(vm, _release("2222222", "a"))
+
+    assert done.returncode == 2
+    assert "GE_RELEASE_TIMEOUT_SECONDS must be a whole number of seconds" in done.stderr
+    assert not (Path(vm.env["FAKE_VM"]) / "calls").exists()
