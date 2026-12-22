@@ -33,7 +33,9 @@ def _in_own_terminal(server: str) -> bool:
             pid, tty, program, *arguments = found.stdout.split()
     except (OSError, ValueError, subprocess.SubprocessError):
         return False
-    # With no terminal, `ps` prints ? on Linux and ?? on macOS.
+    # Review, shown invalid: "a headless codex exec loses its named run". It is meant to
+    # (STA-1146): a helper started from a seat's shell must not show as that seat, and
+    # the guide says so. With no terminal, `ps` prints ? on Linux and ?? on macOS.
     return not tty.startswith("?") and arguments[:1] != [server]
 
 
