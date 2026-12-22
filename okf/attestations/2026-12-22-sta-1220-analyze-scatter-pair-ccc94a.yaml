@@ -1,20 +1,20 @@
 - note: "okf/architectures/analyze-board.md"
   by: "claude/sta-1220-analyze-scatter-pair"
-  at: "2026-12-22T02:17:26.337540Z"
+  at: "2026-12-22T02:31:42.308241Z"
   kind: reread
   status: pass
-  method: "Checked lines 3066-3084 (the frontier scatters, their names and axes, and which cards are half width) against CARDS in board-cards.tsx, frontierScatter, nameWidths and fittedLogAxis in board-charts.ts, and alone and CardBody in analyze-board.tsx. Lines 2930-3065 were read for a contradiction with the change and not checked against the code; the rest was not re-read."
+  method: "Checked lines 3069-3087 (the frontier scatters, their names and axes, and which cards are half width) against CARDS in board-cards.tsx, frontierScatter, nameWidths and fittedLogAxis in board-charts.ts, and alone and CardBody in analyze-board.tsx. The 136 lines above them were read for a contradiction with the change and not checked against the code; the rest was not re-read."
   details: "STA-1220: both reward scatters and Time to first token are half-width cards, and each scatter names its run groups in a column right of the plot on an x axis fitted to them."
 - note: "okf/architectures/docs-authoring.md"
   by: "claude/sta-1220-analyze-scatter-pair"
-  at: "2026-12-22T02:17:30.107231Z"
+  at: "2026-12-22T02:31:46.028380Z"
   kind: reread
   status: pass
   method: "Checked line 181's clauses on analyze-cost-p and analyze-time-p against those paragraphs in docs_seed/analyze.json. The rest of the note was not checked."
   details: "STA-1220: names the sentences both paragraphs gained on the reward scatters' names and fitted axes."
 - note: "okf/architectures/campaigns.md"
   by: "claude/sta-1220-analyze-scatter-pair"
-  at: "2026-12-22T02:17:33.185728Z"
+  at: "2026-12-22T02:31:49.832235Z"
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched campaigns.md for scatter, frontier, half-width, Reward against, board-cards and board-charts and found none. The note was not re-read."
