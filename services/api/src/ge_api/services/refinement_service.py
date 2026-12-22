@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections import deque
 from collections.abc import Sequence
 from typing import Any
 
@@ -22,9 +21,6 @@ UNAVAILABLE = "Refinement is unavailable. Try again later."
 #: For Google's token, then for the call, as `LiteLlmProxyClient` gives each of its two
 #: to the app's other private service.
 STEP_SECONDS = 10.0
-#: Calls one request has open at a time, as many as a request reads rubrics
-#: (`routers/trials.py`) and the app reads documentation images (`routers/docs.py`).
-OPEN_CALLS = 4
 #: What the service calls a claim it refuses: a wrong key, or a wrong clock.
 _CLAIM_CODES = ("claim_refused", "claim_expired")
 
@@ -76,29 +72,9 @@ class RefinementService:
     async def read_each(
         self, viewer_id: str, parts: Sequence[OwnedWorkflows], path: str
     ) -> list[dict[str, Any]]:
-        """What `read` gives for each of *parts*, in their order. The first that fails
-        fails them all: the calls still open are cancelled and no other one starts."""
-        waiting = deque(enumerate(parts))
-        records: list[dict[str, Any]] = [{} for _ in parts]
-
-        async def read_in_turn() -> None:
-            """Read one part after another, until none waits."""
-            while waiting:
-                place, part = waiting.popleft()
-                try:
-                    records[place] = await self.read(viewer_id, part, path)
-                except BaseException:
-                    # Before this reader ends: another could take the next part first.
-                    waiting.clear()
-                    raise
-
-        try:
-            async with asyncio.TaskGroup() as readers:
-                for _ in range(OPEN_CALLS):
-                    readers.create_task(read_in_turn())
-        except ExceptionGroup as failed:
-            raise failed.exceptions[0] from None
-        return records
+        """What `read` gives for each of *parts*, in their order, up to the first that
+        fails. One call follows another, so a long list never has two open."""
+        return [await self.read(viewer_id, part, path) for part in parts]
 
     async def _headers(
         self, viewer_id: str, workflows: OwnedWorkflows
@@ -134,6 +110,8 @@ class RefinementService:
                 asyncio.timeout(STEP_SECONDS),
                 httpx.AsyncClient(transport=self._transport, timeout=None) as client,
             ):
+                # Read whole and with no limit on its size (Code rule 12): it comes from
+                # a private service of the app's own, as what LiteLlmProxyClient reads.
                 reply = await client.get(
                     self._url + path, params=params, headers=headers
                 )

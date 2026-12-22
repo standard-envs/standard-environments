@@ -326,11 +326,11 @@ The app passes on what the refinement service knows (STA-1380,
 its events, a page at a time. `_read_access` decides first, so a workflow the caller can't
 read answers 404 and the service is never asked. Each call carries a signed claim with the
 caller, the owner and the workflows; only the owner's says they may act. The list makes one
-call for each owner and each 200 of their workflows, and answers with the service's
-documents as they came. If the service fails, is slow or refuses, all three answer 503 with
-one sentence, and the reason goes to the log. They answer 404 while
-`GE_API_REFINEMENT_SERVICE_URL` is empty. No page calls them yet. The settings and the key
-are in [the runbook](../runbooks/refinement-service.md).
+call for each owner and each 200 of their workflows, one after another, and answers with
+the service's documents as they came. If the service fails, is slow or refuses, all three
+answer 503 with one sentence, and the reason goes to the log; the list makes no further
+call. They answer 404 while `GE_API_REFINEMENT_SERVICE_URL` is empty. No page calls them
+yet. The settings and the key are in [the runbook](../runbooks/refinement-service.md).
 
 Creation and rename trim surrounding whitespace and reject an empty name.
 Sharing returns an empty 204 for an eligible recipient or an unknown account.
