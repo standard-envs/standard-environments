@@ -350,7 +350,7 @@ compose_with_images() {
 # Wait until a slot's zero-cache answers, else logs from then on that it listens and answers once more (its stream ends
 # if the container exits, moby monitor.go Reset); a slot not running first waits for Docker's next start, in one ready_seconds.
 slot_ready() {
-  local name since read_at rc=1 fd end left
+  local name since read_at rc=1 end left
   name="$(slot_container "$1")"
   # Review note (PR 4210, 2026-12-22), shown invalid: end is set before the start-event wait, so the log wait
   # below gets only what that wait left (the 600/100 harness test); the event wait is the first, so it has it all.
@@ -369,12 +369,13 @@ slot_ready() {
   request 5 -fsS -o /dev/null "http://127.0.0.1:$(slot_port "$1")/keepalive" 2>/dev/null && return 0
   # What the start and that read left of the deadline, at least 1 s, since timeout 0 never ends.
   left=$((end - $(date +%s))); [ "$left" -gt 0 ] || left=1
-  # Opened by exec so $! names the stream, which grep leaves running once it has the line.
+  # On fd 7, which nothing else here opens, as macOS bash 3.2 (release-harness.test.ts) has no {fd}. Opened by exec
+  # so $! names the stream on bash 4.4+, where grep leaves it running; older bash leaves $! empty and the stream to its timeout.
   # Review note (PR 4210, 2026-12-21), shown invalid: the pinned @rocicorp/zero 1.12.0 logs this line,
   # `${this.id} listening at` (http-service.js:52) with id `zero-dispatcher` (zero-dispatcher.js:11).
-  exec {fd}< <(exec timeout "$left" docker logs --follow --since "$read_at" "$name" 2>&1)
-  grep -qF 'zero-dispatcher listening' <&"$fd" && rc=0
-  exec {fd}<&-
+  exec 7< <(exec timeout "$left" docker logs --follow --since "$read_at" "$name" 2>&1)
+  grep -qF 'zero-dispatcher listening' <&7 && rc=0
+  exec 7<&-
   kill "$!" 2>/dev/null
   # A line logged while that read was in flight may come from a listener that drained since (SelfDrain answers
   # /keepalive 503, http-service.js:44, run-worker.js:55), so it counts only if one more read answers.

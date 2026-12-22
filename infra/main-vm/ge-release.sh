@@ -70,6 +70,9 @@ report() {
 
 # Send every kept report in one publish and drop them once Pub/Sub takes it; a refused send keeps them.
 # A line a failed keep cut short is skipped, as its report was sent once when it was made.
+# Review finding (PR 4210, over 1,000 kept reports exceed one publish's limit), shown invalid: a line is kept per
+# release write during one publish outage, so 1,000 needs about six weeks of hourly writes, whose Deploys timed out
+# long before; a batch size would be a cap with no incident behind it (CLAUDE.md Code 12).
 publish_owed() {
   local body
   [[ -s "${OWED}" ]] || return 0
@@ -171,12 +174,13 @@ ready_line() {
 # Wait up to $3 seconds (one past a spent deadline, as timeout 0 never ends) for service $1's container $2
 # to log its ready line. Its log stream ends if it exits first (moby monitor.go Reset).
 logged() {
-  local started rc=1 fd seconds=$(($3 > 0 ? $3 : 1))
+  local started rc=1 seconds=$(($3 > 0 ? $3 : 1))
   started="$(docker inspect -f '{{.Id}} {{.State.StartedAt}}' "$2")" || return 1
-  # Opened by exec so $! names the stream, which grep leaves running once it has the line.
-  exec {fd}< <(exec timeout "${seconds}" docker logs --follow --since "${started#* }" "$2" 2>&1)
-  grep -qF -- "$(ready_line "$1")" <&"${fd}" && rc=0
-  exec {fd}<&-
+  # On fd 7, which nothing else here opens, since bash before 4.1 has no {fd}. Opened by exec so $! names the stream
+  # on bash 4.4+, where grep leaves it running; older bash leaves $! empty and the stream to its timeout.
+  exec 7< <(exec timeout "${seconds}" docker logs --follow --since "${started#* }" "$2" 2>&1)
+  grep -qF -- "$(ready_line "$1")" <&7 && rc=0
+  exec 7<&-
   kill "$!" 2>/dev/null || true
   return "${rc}"
 }
