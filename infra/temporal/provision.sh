@@ -40,7 +40,8 @@ fetch() {
 place() {
   local source="$1" target="$2" mode="$3"
   if ! cmp -s "${source}" "${target}" 2>/dev/null; then
-    install -D -m "${mode}" "${source}" "${target}"
+    mkdir -p "$(dirname "${target}")"
+    install -m "${mode}" "${source}" "${target}"
     changed "${target}"
   fi
 }
