@@ -666,6 +666,20 @@ def test_code_review_title_or_body_edit_leaves_the_review_check_alone() -> None:
     assert rereview["permissions"] == review["permissions"]
 
 
+def test_the_coderabbit_request_never_runs_pull_request_code() -> None:
+    """The job that comments on a pull request runs one command, takes no code or secret
+    from it, and holds no right but commenting."""
+    path = Path(__file__).parents[2] / ".github" / "workflows" / "ask-coderabbit.yml"
+    workflow = yaml.safe_load(path.read_text(encoding="utf-8"))
+    assert workflow["permissions"] == {}
+    (job,) = workflow["jobs"].values()
+    assert job["permissions"] == {"pull-requests": "write"}
+    (step,) = job["steps"]
+    assert "uses" not in step
+    assert "${{" not in step["run"]  # a title or branch name never reaches the shell
+    assert "secrets." not in path.read_text(encoding="utf-8")
+
+
 def test_no_file_is_tracked_under_docs() -> None:
     """okf/ is the only documentation; plans and working notes go to .notes."""
     repo = Path(__file__).parents[2]

@@ -1,0 +1,14 @@
+- note: "okf/architectures/code-review-plugin.md"
+  by: "claude/ask-coderabbit"
+  at: "2026-12-22T20:12:39.908901Z"
+  kind: reread
+  status: pass
+  method: "Read the new Asking CodeRabbit section against ask-coderabbit.yml, and the 10-star rule and command against CodeRabbit's plans and review-commands pages. The rest of the note was not re-read."
+  details: "Names the workflow that asks CodeRabbit for a review of each new pull request."
+- note: "okf/runbooks/pre-push-reviews.md"
+  by: "claude/ask-coderabbit"
+  at: "2026-12-22T20:13:20.945125Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the runbook for test_repo_tooling, coderabbit and the review workflows. The change adds one test for ask-coderabbit.yml and alters no hook, gate or selection rule the runbook describes. The runbook was not re-read."
+  details: "None: the note is named only because it covers cli/tests/test_repo_tooling.py."
