@@ -2054,7 +2054,7 @@ model group` beside `Create group` (2026-12-22); ADR-0063 states who is offered 
 draft opens. Standard view reads neither the setup summary nor the editor's choices for it. A
 dataset's Leaderboard and its SE Analyze have no group bar.
 Leaderboard and Analyze share `ModelGroupControls`. Each tab supplies its own summary and
-score rows. Opening an editor loads the current model choices and save token. Saving
+score rows. Opening an editor loads the current model choices and save token. Once they arrive, the editor's section scrolls into view once (`scroll-mt-24` sets its margin); typing, a list refresh and newer settings do not scroll it again, while opening, replacing an open draft and Reload each remount it and scroll once. Saving
 refreshes the setup, its existing Analyze board and the custom benchmark's Task QA choices.
 In the Model groups view, setup sits behind one `Manage model groups` button that shows the
 group count. Its panel holds the explanation, the shared-task count, `Create model group`,
