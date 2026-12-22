@@ -12,6 +12,7 @@ from uuid import UUID
 import sqlalchemy as sa
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import (
@@ -50,6 +51,23 @@ class RefinementJobMissing(LookupError):
     """No admitted job has this id and key; the two cases read the same."""
 
 
+#: Text Postgres can store: at least one character, and no NUL.
+Text = Annotated[str, Field(pattern=r"^[^\x00]+$")]
+
+#: What the owner deleted while a round was being started, by the foreign key it broke.
+_GONE = {
+    "fk_refinement_rounds_source_id": (
+        "disconnected",
+        "the repository is no longer connected",
+    ),
+    "fk_refinement_rounds_workflow_id": (
+        "workflow_missing",
+        "this account has no such workflow",
+    ),
+    "fk_refinement_rounds_user_id": ("user_inactive", "this account is not active"),
+}
+
+
 class JobAdmission(BaseModel):
     """What the service asks the app to admit. It names no repository: the app takes
     the one the workflow's owner linked."""
@@ -59,9 +77,11 @@ class JobAdmission(BaseModel):
     job_id: UUID
     #: The round or eval the job belongs to; its jobs share one commit.
     round_id: UUID
-    user_id: Annotated[str, Field(min_length=1)]
+    user_id: Text
     workflow_id: UUID
-    machine_type: Annotated[str, Field(min_length=1)]
+    machine_type: Text
+    #: Whether the job may push to the repository; one that only reads never may.
+    may_write: bool
     #: The SHA-256 of a key the service hands to this job alone.
     key_sha256: Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 
@@ -133,6 +153,7 @@ async def admit_job(
             round_id=asked.round_id,
             organization_id=organization_id,
             machine_type=asked.machine_type,
+            may_write=asked.may_write,
             key_sha256=asked.key_sha256,
         )
         .on_conflict_do_nothing(index_elements=["job_id"])
@@ -166,20 +187,26 @@ async def _start_round(
         raise RefinementRefused(
             "folder_missing", f"{name} has no folder {folder} at {commit[:12]}"
         )
-    await session.execute(
-        insert(RefinementRound)
-        .values(
-            round_id=asked.round_id,
-            workflow_id=asked.workflow_id,
-            user_id=asked.user_id,
-            source_id=source.source_id,
-            github_repo_id=source.github_repo_id,
-            full_name=name,
-            folder=folder,
-            commit_sha=commit,
+    try:
+        await session.execute(
+            insert(RefinementRound)
+            .values(
+                round_id=asked.round_id,
+                workflow_id=asked.workflow_id,
+                user_id=asked.user_id,
+                source_id=source.source_id,
+                github_repo_id=source.github_repo_id,
+                full_name=name,
+                folder=folder,
+                commit_sha=commit,
+            )
+            .on_conflict_do_nothing(index_elements=["round_id"])
         )
-        .on_conflict_do_nothing(index_elements=["round_id"])
-    )
+    except IntegrityError as exc:
+        for key, (code, message) in _GONE.items():
+            if key in str(exc.orig):
+                raise RefinementRefused(code, message) from exc
+        raise
 
 
 async def _holds(
@@ -204,9 +231,16 @@ def _repeated(known: _Known, asked: JobAdmission) -> AdmittedJob:
     """The answer the job was first given, unless it ended or *asked* differs; a round
     whose workflow was deleted names none to compare."""
     job, started = known.job, known.round
-    if (job.round_id, job.machine_type, job.key_sha256, started.user_id) != (
+    if (
+        job.round_id,
+        job.machine_type,
+        job.may_write,
+        job.key_sha256,
+        started.user_id,
+    ) != (
         asked.round_id,
         asked.machine_type,
+        asked.may_write,
         asked.key_sha256,
         asked.user_id,
     ) or started.workflow_id not in (asked.workflow_id, None):
@@ -225,6 +259,15 @@ def _check_running(job: RefinementJob) -> None:
     """Refuse a job that has ended."""
     if job.ended_at is not None:
         raise RefinementRefused("job_ended", "this job has ended")
+
+
+def _check_may_write(known: _Known) -> None:
+    """Refuse a push token to a job admitted only to read, or once the workflow its
+    pull request is for was deleted."""
+    if not known.job.may_write:
+        raise RefinementRefused("read_only", "this job was admitted only to read")
+    if known.round.workflow_id is None:
+        raise RefinementRefused("workflow_deleted", "this job's workflow was deleted")
 
 
 async def _known_job(session: AsyncSession, job_id: UUID) -> _Known | None:
@@ -265,6 +308,8 @@ async def job_token(
     owner may still read, or for `write` push to, that repository on GitHub."""
     known = await _job_for(session, job_id, key)
     _check_running(known.job)
+    if access == "write":
+        _check_may_write(known)
     if not await parties_active(session, known.round.user_id):
         raise RefinementRefused("user_inactive", "this account is not active")
     source, _ = await _kept(session, known.round)

@@ -49,15 +49,15 @@ another: every job's machine runs as the same Google account.
 ## Decision
 
 1. **The app admits each job.** The service names a job, its round, the person, the
-   workflow, the machine type and the hash of a new key. The app checks that the
-   account is active, that it owns the workflow, and that its organization may launch
-   ([ADR-0046](adr-0046-prepaid-launch-gate.md)). A refusal records nothing.
+   workflow, the machine type, whether the job may push, and the hash of a new key. The app
+   checks that the account is active, that it owns the workflow, and that its organization
+   may launch ([ADR-0046](adr-0046-prepaid-launch-gate.md)). A refusal records nothing.
 2. **The app chooses the repository and commit.** The service never names either. A
    round's first job fixes the linked repository, the folder and the default branch's
-   newest commit, and the round's other jobs get the same ones. Linking the workflow
-   elsewhere changes the next round only. Every new job asks GitHub again whether the
-   App is installed and the person may read the round's repository. If not, or once the
-   repository is disconnected, the job is refused before a machine starts.
+   newest commit, and the round's other jobs get the same ones. Unlinking the workflow, or
+   linking it elsewhere, changes the next round only. Every new job asks GitHub again
+   whether the App is installed and the person may read the round's repository. If not, or
+   once the repository is disconnected, the job is refused before a machine starts.
 3. **Asking again is safe.** The same job with the same details gets the same answer.
    With any other detail it is refused, so a second key cannot take a job over.
 4. **Each job has a key of its own.** The app stores its SHA-256, and a job sends the key
@@ -74,17 +74,20 @@ another: every job's machine runs as the same Google account.
    | `POST /workflows/{id}/github-token`: read token, no job | yes | no |
 
 6. **Tokens are for one repository and never stored.** A job says whether it will read or
-   write, and gets no more than that. Each request checks again that the job runs, that
-   the account is active and still connects the repository, and that GitHub lets that
-   person read it, or push to it for a write token.
+   write, and gets no more than that. A job admitted only to read never gets a token that
+   can push, and no job does once the workflow is deleted; reading goes on until the job
+   ends. Each request checks again that the job runs, that the account is active and still
+   connects the repository, and that GitHub lets that person read it, or push to it for a
+   write token.
 7. **A job that ends gets no more tokens.** The service says when a job has ended, also
    when its machine died. A job may say it itself. The first end stands. A token already
    given still works until GitHub ends it, an hour after it was made.
 8. **These routes face the internet.** The API listens only inside its own machine, so the
    web app passes on these four routes and no other. No session guards them. The check of
    the Google identity is the only door: Google's signature, its expiry, the app's own
-   address as the audience, and one of the two account names. With an account's setting
-   empty, the routes answer 404.
+   address as the audience, and one of the two account names. A token that does not name
+   them is refused without a call to Google. With an account's setting empty, the routes
+   answer 404.
 
 ## Alternatives considered
 

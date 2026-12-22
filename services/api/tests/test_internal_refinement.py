@@ -67,6 +67,7 @@ def _asked(**changed: Any) -> dict[str, Any]:
         "user_id": OWNER,
         "workflow_id": str(WORKFLOW),
         "machine_type": "n2-standard-4",
+        "may_write": True,
         "key_sha256": _sha256(KEY),
     } | changed
 
@@ -95,6 +96,8 @@ class Store:
         self.now = NOW
         #: Rows another request commits just before this one's first write.
         self.rivals: list[Any] = []
+        #: The foreign key a row deleted meanwhile breaks at this one's first write.
+        self.broken: str | None = None
 
     def of(self, entity: type) -> list[Any]:
         """Each stored row of one table."""
@@ -115,6 +118,15 @@ class Store:
         if isinstance(statement, sa.sql.dml.Insert):
             self.rows += self.rivals
             self.rivals = []
+            if self.broken is not None:
+                raise sa.exc.IntegrityError(
+                    "INSERT",
+                    {},
+                    Exception(
+                        f'insert or update on table "refinement_rounds" violates '
+                        f'foreign key constraint "{self.broken}"'
+                    ),
+                )
             entity = statement.entity_description["entity"]
             values = {c.key: v.value for c, v in statement._values.items()}
             conflict = statement._post_values_clause
@@ -343,6 +355,7 @@ async def test_admitting_a_job_again_changes_nothing(store, github, call):
     for changed in (
         {"key_sha256": _sha256(OTHER_KEY)},
         {"machine_type": "n2-standard-32"},
+        {"may_write": False},
         {"round_id": str(NEXT_ROUND)},
         {"workflow_id": str(SECOND_WORKFLOW)},
         {"user_id": STRANGER},
@@ -351,6 +364,7 @@ async def test_admitting_a_job_again_changes_nothing(store, github, call):
         assert _code(refused) == (409, "job_taken"), changed
     (job,) = store.of(RefinementJob)
     assert (job.key_sha256, job.organization_id) == (_sha256(KEY), ORGANIZATION)
+    assert job.may_write is True
 
 
 async def test_a_deleted_workflow_still_repeats_its_running_jobs_answer(store, call):
@@ -441,6 +455,72 @@ async def test_a_later_job_of_a_round_asks_github_like_the_first(
     github.asked.clear()
     assert (await call("/jobs", _asked())).json() == first.json()
     assert github.asked == []
+
+
+@pytest.mark.parametrize(
+    ("column", "refusal"),
+    [
+        ("source_id", (409, "disconnected")),
+        ("workflow_id", (404, "workflow_missing")),
+        ("user_id", (403, "user_inactive")),
+    ],
+)
+async def test_what_is_deleted_during_admission_is_named(store, call, column, refusal):
+    """The owner may disconnect or delete while GitHub is asked; the service hears the
+    same reason as a moment later."""
+    store.broken = f"fk_refinement_rounds_{column}"
+    assert _code(await call("/jobs", _asked())) == refusal
+    assert store.of(RefinementRound) + store.of(RefinementJob) == []
+
+
+@pytest.mark.parametrize("field", ["user_id", "machine_type"])
+async def test_text_postgres_cannot_store_is_refused(store, github, call, field):
+    """Postgres text holds no NUL character."""
+    refused = await call("/jobs", _asked(**{field: "a\0b"}))
+    assert refused.status_code == 422
+    assert (store.of(RefinementJob), github.asked) == ([], [])
+
+
+async def test_a_job_must_say_whether_it_may_write(store, call):
+    """The service decides it for every job; leaving it out is a mistake, not a no."""
+    asked = _asked()
+    del asked["may_write"]
+    assert (await call("/jobs", asked)).status_code == 422
+    assert store.of(RefinementJob) == []
+
+
+async def test_a_job_admitted_to_read_never_gets_a_push_token(github, call):
+    """A planner's machine works on text an agent wrote; it can ask, and gets no token
+    that pushes, by its own key or through the service."""
+    await call("/jobs", _asked(may_write=False))
+    path = f"/jobs/{FIRST}/github-token"
+    github.asked.clear()
+    for who in ({"account": JOB, "key": KEY}, {}):
+        refused = await call(path, {"access": "write"}, **who)
+        assert _code(refused) == (403, "read_only")
+    assert github.asked == []
+    read = await call(path, {"access": "read"}, account=JOB, key=KEY)
+    assert read.json()["token"] == READ_TOKEN
+
+
+async def test_a_deleted_workflow_ends_push_tokens_and_unlinking_does_not(
+    store, github, call
+):
+    """A round's plan was approved for its repository, so unlinking changes the next
+    round only; with the workflow deleted, a running job may still read."""
+    await call("/jobs", _asked())
+    path, ask = f"/jobs/{FIRST}/github-token", {"account": JOB, "key": KEY}
+    store.rows.remove(store.of(WorkflowRepository)[0])
+    assert (await call(path, {"access": "write"}, **ask)).status_code == 200
+    second = _asked(job_id=str(SECOND), key_sha256=_sha256(OTHER_KEY))
+    assert (await call("/jobs", second)).status_code == 200
+    store.rows.remove(await store.get(TraceFolder, WORKFLOW))
+    store.of(RefinementRound)[0].workflow_id = None  # what the foreign key does
+    github.asked.clear()
+    refused = await call(path, {"access": "write"}, **ask)
+    assert _code(refused) == (409, "workflow_deleted")
+    assert github.asked == []
+    assert (await call(path, {"access": "read"}, **ask)).status_code == 200
 
 
 async def test_two_first_jobs_at_once_share_the_commit_that_was_stored(store, call):

@@ -34,6 +34,7 @@ _REFUSAL_STATUS = {
     BALANCE_EXHAUSTED: status.HTTP_402_PAYMENT_REQUIRED,
     "user_inactive": status.HTTP_403_FORBIDDEN,
     "no-access": status.HTTP_403_FORBIDDEN,
+    "read_only": status.HTTP_403_FORBIDDEN,
     "workflow_missing": status.HTTP_404_NOT_FOUND,
 }
 

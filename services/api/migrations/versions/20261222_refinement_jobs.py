@@ -65,6 +65,7 @@ def upgrade() -> None:
             sa.ForeignKey("organizations.organization_id", ondelete="RESTRICT"),
         ),
         sa.Column("machine_type", sa.Text(), nullable=False),
+        sa.Column("may_write", sa.Boolean(), nullable=False),
         sa.Column("key_sha256", sa.Text(), nullable=False),
         sa.Column(
             "admitted_at",

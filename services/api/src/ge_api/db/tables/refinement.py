@@ -68,6 +68,8 @@ class RefinementJob(Base):
         sa.Uuid, sa.ForeignKey("organizations.organization_id", ondelete="RESTRICT")
     )
     machine_type: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    #: Whether the service said this job may push; no other job gets a write token.
+    may_write: Mapped[bool] = mapped_column(sa.Boolean, nullable=False)
     #: The SHA-256 of the key the service gave this job alone, never the key.
     key_sha256: Mapped[str] = mapped_column(sa.Text, nullable=False)
     admitted_at: Mapped[datetime] = created_at()

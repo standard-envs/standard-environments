@@ -166,3 +166,24 @@
   status: pass
   method: "Re-read decision 2 against admit_job, _check_round and _repeated in refinement_jobs.py. The rest was not re-read."
   details: "Once the repository is disconnected, no new job joins the round."
+- note: "okf/adrs/adr-0089-refinement-job-admission.md"
+  by: "claude/sta-1381-job-admission"
+  at: "2026-12-22T22:04:32.329281Z"
+  kind: reread
+  status: pass
+  method: "Re-read all eight decisions against admit_job, _kept, _repeated, _check_may_write and job_token in refinement_jobs.py, google_callers.py and tables/refinement.py. The alternatives were not re-read."
+  details: "A job says at admission whether it may push; every new job asks GitHub; a deleted workflow ends push tokens; a token naming no caller costs no call to Google."
+- note: "okf/architectures/security-threat-model.md"
+  by: "claude/sta-1381-job-admission"
+  at: "2026-12-22T22:04:33.816918Z"
+  kind: reread
+  status: pass
+  method: "Read only the refinement service row against google_callers.py and refinement_jobs.py. The rest was not re-read."
+  details: "What is refused before Google is asked, and which jobs can push."
+- note: "okf/architectures/repo-sources.md"
+  by: "claude/sta-1381-job-admission"
+  at: "2026-12-22T22:04:35.250977Z"
+  kind: reread
+  status: pass
+  method: "Read only the write token paragraph against job_token in refinement_jobs.py. The rest was not re-read."
+  details: "Only a job admitted to write gets the write token, while its workflow exists."
