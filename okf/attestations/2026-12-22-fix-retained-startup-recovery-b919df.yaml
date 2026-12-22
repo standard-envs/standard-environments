@@ -46,3 +46,15 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: Searched for automatic retries, run_group_retries, image builds and setup failure policy. Credential ownership, substitution, prepaid admission and grader identity do not change. Did not reread the full decisions or security spec."
+- note: "okf/architectures/capacity-model.md"
+  by: "codex/sta-1425-retained"
+  at: "2026-12-22T21:46:09.975818Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched retry, replacements, seed and verification references in capacity-model and docs-authoring. No full reread. No changes to capacity, seed lifecycle or publication."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1425-retained"
+  at: "2026-12-22T21:46:09.975818Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched retry, replacements, seed and verification references in capacity-model and docs-authoring. No full reread. No changes to capacity, seed lifecycle or publication."
