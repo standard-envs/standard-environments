@@ -735,7 +735,7 @@ async def resume_run(
         or prior.error_code != "dataset_upload_deferred"
         or prior.stage != "publish"
         or not prior.manifest_digest
-        or not prior.task_total
+        or prior.task_total is None
         or prior.finished_at is None
         or prior.publication_dataset_id is not None
     ):

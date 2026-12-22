@@ -967,7 +967,7 @@ async def test_deferred_publish_releases_parent_and_fires_one_timer(
     if temporal_bin is None:
         pytest.skip("the temporal CLI (mise.toml) is not installed")
     # The time-skipping server can leave an abandoned child's clock locked.
-    monkeypatch.setattr("ge_orchestrator.dataset_workflow._retry_delay", lambda _: 1.0)
+    monkeypatch.setattr("ge_orchestrator.dataset_workflow._retry_delay", lambda _: 0.5)
     a = Interrupted()
     request = _workflow_input()
     async with (

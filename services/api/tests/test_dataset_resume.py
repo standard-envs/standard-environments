@@ -61,7 +61,8 @@ async def test_refuse_invalid_automatic_resume(reason, monkeypatch) -> None:
     workflow.start.assert_not_awaited()
 
 
-async def test_manual_and_timer_share_successor(monkeypatch) -> None:
+@pytest.mark.parametrize("count", [0, 4])
+async def test_manual_and_timer_share_successor(monkeypatch, count) -> None:
     """A lost reply redrives only the durable successor workflow."""
     from ge_api.services import dataset_pipelines as pipelines
 
@@ -73,7 +74,7 @@ async def test_manual_and_timer_share_successor(monkeypatch) -> None:
         status="failed",
         error_code="dataset_upload_deferred",
         manifest_digest="manifest",
-        task_total=4,
+        task_total=count,
         definition_digest="pin",
         retry_at=datetime.now(UTC),
         finished_at=datetime.now(UTC),
@@ -88,7 +89,7 @@ async def test_manual_and_timer_share_successor(monkeypatch) -> None:
         status="queued",
         resume_of=run.run_id,
         manifest_digest=run.manifest_digest,
-        task_total=4,
+        task_total=count,
         retry_attempt=1,
         definition_digest="pin",
         definition_id=run.definition_id,
@@ -108,6 +109,10 @@ async def test_manual_and_timer_share_successor(monkeypatch) -> None:
     second = await resume_run(session, workflow, run_id=run.run_id, requested_by=None)
     assert first.run_id == second.run_id
     assert workflow.start.await_count == 2
+    assert all(
+        call.kwargs["resume"]["task_total"] == count
+        for call in workflow.start.await_args_list
+    )
     assert {c.kwargs["run_id"] for c in workflow.start.await_args_list} == {
         successor.run_id
     }
