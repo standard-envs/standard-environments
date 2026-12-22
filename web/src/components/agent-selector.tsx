@@ -1608,17 +1608,20 @@ export function AgentSelector({
             agent.gatewayModels?.freshness !== "fresh" &&
             !firstSelfHostedModel(agent);
           // Every route the card can take; `name` is the short form the drop-down's button shows.
-          const routeOptions: { value: string; label: string; name: string; refusal?: string }[] = [
-            ...(routeChoices.length > 0
-              ? routeChoices.map((credential) => ({
-                  value: credential.id,
-                  label: credentialRouteLabel(credential),
-                  name: credential.label,
-                  refusal: routeRefusals.get(credential.id),
-                }))
-              : offersNativeRoute
-                ? [{ value: "credential", label: nativeRouteLabel(agent), name: nativeRouteLabel(agent) }]
-                : []),
+          type RouteOption = { value: string; label: string; name: string; refusal?: string };
+          let credentialOptions: RouteOption[] = [];
+          if (routeChoices.length > 0) {
+            credentialOptions = routeChoices.map((credential) => ({
+              value: credential.id,
+              label: credentialRouteLabel(credential),
+              name: credential.label,
+              refusal: routeRefusals.get(credential.id),
+            }));
+          } else if (offersNativeRoute) {
+            credentialOptions = [{ value: "credential", label: nativeRouteLabel(agent), name: nativeRouteLabel(agent) }];
+          }
+          const routeOptions: RouteOption[] = [
+            ...credentialOptions,
             ...byokRoutes.map((route) => {
               const refusal = byokRouteRefusal(
                 route,
@@ -1733,20 +1736,21 @@ export function AgentSelector({
             ownKeyRouteLacksModel(agent, target.providerModelId, target.credentialId) ||
             gatewayPickNotOffered(agent, target.providerModelId, target.gateway, target.credentialId) ||
             (!searchesOpenRouter && !pickIsAnOption && provenAbsent);
+          /** The route part of the drop-down's button: the picked route, or what it lacks. */
+          const routeSummary = () => {
+            if (needsOwnRoute) return "choose your API key or sign-in";
+            if (routeValue === "credential" && (choiceMissing || currentCredentialGone)) return "choose a credential";
+            const route = routeOptions.find((option) => option.value === routeValue);
+            if (route) return `${route.name}${route.refusal ? ` (${route.refusal})` : ""}`;
+            return routeChoices.length > 0 ? "choose a credential" : "no credential";
+          };
           /** What the drop-down's button says about the card: its picks, or what it lacks. */
           const pickSummary = () => {
-            const route = routeOptions.find((option) => option.value === routeValue);
-            const key = needsOwnRoute
-              ? "choose your API key or sign-in"
-              : routeValue === "credential" && (choiceMissing || currentCredentialGone)
-                ? "choose a credential"
-                : route
-                  ? `${route.name}${route.refusal ? ` (${route.refusal})` : ""}`
-                  : routeChoices.length > 0 ? "choose a credential" : "no credential";
+            const mark = notOfferedPick ? " — not offered" : "";
             const model = target.providerModelId
-              ? `${selectedModel?.displayName ?? target.providerModelId}${notOfferedPick ? " — not offered" : ""}`
+              ? `${selectedModel?.displayName ?? target.providerModelId}${mark}`
               : "choose a model";
-            return `${target.harness} · ${key} · ${model}`;
+            return `${target.harness} · ${routeSummary()} · ${model}`;
           };
           if (picksInDropdown) {
             const lead = (
@@ -1944,7 +1948,8 @@ export function AgentSelector({
                       onChange={changeTarget}
                     />
                   </>
-                ) : targetLocked ? (
+                ) : null}
+                {!picksInDropdown && (targetLocked ? (
                   <>
                     <p className="font-mono text-[12px] text-text">{target.providerModelId}</p>
                     <LaunchOptionControls agent={agent} target={target} model={selectedModel} onChange={onLockedOption} />
@@ -2158,7 +2163,7 @@ export function AgentSelector({
                       }
                     />
                   </>
-                ) : null}
+                ) : null)}
               </fieldset>
               {offerCompaction && !ownRoutesOnly && offersCompaction(agent, target) ? (
                 <label
@@ -2297,6 +2302,8 @@ export function AgentSelector({
   );
 
   const cardPick = cardPicks[0];
+  const loadingModels = loadingHarnesses.length > 0 ? `loading ${loadingHarnesses.join(", ")} models…` : null;
+  const loadingAgents = isLoading ? "loading harnesses…" : loadingModels;
 
   return (
     <fieldset
@@ -2305,13 +2312,12 @@ export function AgentSelector({
       disabled={isLoading}
     >
       <legend className="sr-only">Ordered run targets</legend>
-      {targetLocked ? refusalAlert : picksInDropdown ? (
+      {targetLocked ? refusalAlert : null}
+      {!targetLocked && picksInDropdown ? (
         // One instance for every state, so a harness pick keeps the list open and the keyboard in it.
         <div data-launch-step="harness" className="grid w-full min-w-0 gap-1">
           <AgentDropdown
-            summary={loadingHarnesses.length > 0
-              ? `loading ${loadingHarnesses.join(", ")} models…`
-              : cardPick?.summary ?? (isLoading ? "loading harnesses…" : "Choose a CLI, credential and model")}
+            summary={loadingModels ?? cardPick?.summary ?? (isLoading ? "loading harnesses…" : "Choose a CLI, credential and model")}
             disabled={isLoading || (agents.length === 0 && unreadable.length === 0)}
             beside={cardPick?.beside}
             note={refusalAlert}
@@ -2319,7 +2325,8 @@ export function AgentSelector({
             {cardPick?.list ?? harnessList}
           </AgentDropdown>
         </div>
-      ) : (
+      ) : null}
+      {!targetLocked && !picksInDropdown ? (
         <div data-launch-step="harness" className="grid gap-1">
           <label
             htmlFor="add-harness"
@@ -2338,13 +2345,7 @@ export function AgentSelector({
             disabled={isLoading || (agents.length === 0 && unreadable.length === 0)}
           >
             <option value="">
-              {isLoading
-                ? "loading harnesses…"
-                : loadingHarnesses.length > 0
-                  ? `loading ${loadingHarnesses.join(", ")} models…`
-                  : targets.length > 0 && !atCap
-                  ? "add another harness…"
-                  : "add harness…"}
+              {loadingAgents ?? (targets.length > 0 && !atCap ? "add another harness…" : "add harness…")}
             </option>
             {addable.map(({ agent, reason }) => (
               <option
@@ -2354,7 +2355,7 @@ export function AgentSelector({
                 title={reason}
               >
                 {agent.name}
-                {reason ? ` — ${agent.state === "unavailable" ? "unavailable" : reason}` : ""}
+                {reason && ` — ${agent.state === "unavailable" ? "unavailable" : reason}`}
               </option>
             ))}
             {unreadable.map((row) => (
@@ -2368,14 +2369,14 @@ export function AgentSelector({
               </option>
             ))}
           </select>
-          {loadingHarnesses.length > 0 ? (
+          {loadingModels ? (
             <p role="status" className="font-mono text-[10.5px] text-faint">
-              loading {loadingHarnesses.join(", ")} models…
+              {loadingModels}
             </p>
           ) : null}
           {refusalAlert}
         </div>
-      )}
+      ) : null}
       {!atCap && !targetLocked && !picksInDropdown && addable.length > 0 ? (
         <details className="max-w-full font-mono text-[10px] text-faint">
           <summary className="cursor-pointer">Harness compatibility</summary>

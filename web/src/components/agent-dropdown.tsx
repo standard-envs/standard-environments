@@ -97,7 +97,8 @@ export function AgentDropdown({
       root.current?.querySelectorAll<HTMLButtonElement>('[role="option"]:not(:disabled)') ?? [],
     );
     const typing = event.target === search.current;
-    // A letter typed on a row goes to the search box, which takes this keystroke.
+    // A letter typed on a row goes to the search box: the browser types it there once focus moves,
+    // so adding event.key to the search here would double it.
     if (!typing && event.key.length === 1 && event.key !== " " && !event.ctrlKey && !event.metaKey && !event.altKey) {
       search.current?.focus();
       return;
@@ -112,7 +113,9 @@ export function AgentDropdown({
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
     event.preventDefault();
     const at = rows.indexOf(event.target as HTMLButtonElement);
-    const to = event.key === "ArrowDown" ? at + 1 : typing ? rows.length - 1 : at - 1;
+    // ArrowUp from the search box wraps to the last row.
+    let to = typing ? rows.length - 1 : at - 1;
+    if (event.key === "ArrowDown") to = at + 1;
     if (to < 0) search.current?.focus();
     else rows[Math.min(to, rows.length - 1)]?.focus();
   }

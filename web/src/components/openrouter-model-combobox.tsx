@@ -513,18 +513,21 @@ export function OpenRouterModelCombobox({
     ...idOnlyOption(value, liveRoute),
     provider: OWNER_KEYS_PROVIDER,
   });
+  /** The rebuilt pin as shown: unselectable, with the search's reason, while the live verdict blocks it. */
+  const shownPin = (): OpenRouterModelOption => {
+    if (!liveDirectBlocked) return livePin();
+    return {
+      ...livePin(),
+      available: false,
+      availabilityReason: liveResult?.reason,
+      availabilityReasonFromLive: Boolean(liveResult?.reason),
+    };
+  };
   // Without a live search a drop-down holds no rebuilt pin: its kept row shows the pick.
   const pinnedOpenRouter =
     pinnedFromMerged ??
     (!namedKey && !pinnedFromSelfHosted && value && (!hosted || fetcher)
-      ? liveDirectBlocked
-        ? {
-            ...livePin(),
-            available: false,
-            availabilityReason: liveResult?.reason,
-            availabilityReasonFromLive: Boolean(liveResult?.reason),
-          }
-        : livePin()
+      ? shownPin()
       : undefined);
   const pinnedOpenRouterVisible = Boolean(
     pinnedOpenRouter &&
