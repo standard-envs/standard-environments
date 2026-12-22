@@ -2044,8 +2044,8 @@ no pass@1 (below), so their unfinished rows show none. Details retains each
 attempt's executed version, original configuration and retry/regrade evidence.
 On Standard, the group bar of a custom benchmark's Leaderboard and of Analyze offers `Create
 model group` beside `Create group` (2026-12-22); ADR-0063 states who is offered it and when a
-draft opens. Standard view reads no model setup for it. A dataset's Leaderboard and its SE
-Analyze have no group bar.
+draft opens. Standard view reads neither the setup summary nor the editor's choices for it. A
+dataset's Leaderboard and its SE Analyze have no group bar.
 Leaderboard and Analyze share `ModelGroupControls`. Each tab supplies its own summary and
 score rows. Opening an editor loads the current model choices and save token. Saving
 refreshes the setup, its existing Analyze board and the custom benchmark's Task QA choices.
