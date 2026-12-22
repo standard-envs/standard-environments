@@ -518,6 +518,7 @@ def test_replay_from_zero_after_two_off_on_cycles_matches_first_pass() -> None:
         switches: tuple[float, ...],
         extra_stops: list[dict[str, int]] | None = None,
     ) -> None:
+        """Project one incremental chunk with any newly delivered idle markers."""
         nonlocal offset, next_id, saved, pass1_tokens
         stops = list(saved.get("idle_stops", [])) + list(extra_stops or [])
         piece = project_antigravity_session(
