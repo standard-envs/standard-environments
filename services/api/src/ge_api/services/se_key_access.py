@@ -54,6 +54,7 @@ __all__ = [
     "se_key_reaches_models",
     "se_key_reaches_models_expr",
     "se_key_works_expr",
+    "settle_ask",
     "settle_record_switch",
     "settle_saved_key",
     "stop_se_key",
@@ -628,6 +629,29 @@ async def settle_record_switch(
     raise RuntimeError(f"call-record switch for {user_id} kept changing; retried")
 
 
+async def settle_ask(
+    sessions: async_sessionmaker[AsyncSession],
+    row: Any,
+    ids: Any,
+    settle: Callable[[AsyncSession, Any], Awaitable[None]],
+    pending: Callable[[Any, Exception], None],
+) -> bool:
+    """Settle one grouped ask in its own session and delete its ids; True on error."""
+    try:
+        async with sessions() as session:
+            await settle(session, row)
+            await session.execute(
+                sa.delete(ids.class_).where(
+                    ids == sa.any_(sa.literal(row[-1], sa.ARRAY(sa.BigInteger)))
+                )
+            )
+            await session.commit()
+    except Exception as exc:  # noqa: BLE001 -- one subject must not hold up the rest
+        pending(row, exc)
+        return True
+    return False
+
+
 async def drain_asks_by_subject(
     sessions: async_sessionmaker[AsyncSession],
     asked: Any,
@@ -641,17 +665,7 @@ async def drain_asks_by_subject(
         rows = (await session.execute(asked)).all()
     failed = False
     for row in rows:
-        try:
-            async with sessions() as session:
-                await settle(session, row)
-                await session.execute(
-                    sa.delete(ids.class_).where(
-                        ids == sa.any_(sa.literal(row[-1], sa.ARRAY(sa.BigInteger)))
-                    )
-                )
-                await session.commit()
-        except Exception as exc:  # noqa: BLE001 -- one subject must not hold up the rest
-            pending(row, exc)
+        if await settle_ask(sessions, row, ids, settle, pending):
             failed = True
     return bool(rows), failed
 

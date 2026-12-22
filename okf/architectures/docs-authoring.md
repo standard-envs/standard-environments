@@ -221,7 +221,9 @@ Its runs list and bounds paragraphs (`tasks-agent-traces-runs-p` and
 `tasks-agent-traces-run-bounds-p`, STA-1143) cover the lane-grouped runs list, each run's
 estimated cost (left out when a step's model has no price, STA-1308), Show more
 paging, live updates without timers, the owner-only End run confirmation (closing the run
-here without stopping the agent; later steps are saved and the run stays ended), and the
+here without stopping the agent; later steps are saved and the run stays ended), the
+ATIF and `run.json` save in the workflow's private folder when a run with recorded steps ends
+(STA-1144), and the
 CLI's `SE_WORKFLOW_RUN`, `SE_WORKFLOW_LANE`, and `se workflow done` behavior.
 Its sessions paragraph (`tasks-agent-traces-live-run-sessions-p`) says the open session's
 cost shows in the transcript header, marked estimated, that the server estimates a

@@ -28,7 +28,7 @@ from ge_api.services.se_key_access import (
     FIRST_BACKOFF_SECONDS,
     SYNC_RECONCILE_SUBJECT,
     SYNC_SUBJECT,
-    drain_asks_by_subject,
+    settle_ask,
 )
 from ge_api.services.worker_wakes import wait_for_change, worker_wakes
 from ge_cli_core.scrubber import scrub
@@ -201,15 +201,21 @@ async def settle_storage_work(
     settings: WorkerSettings,
     core: Settings,
 ) -> None:
-    """Route folder deletes to the private store even without a gateway bucket."""
+    """Route workflow deletes and ended-run saves without needing a gateway bucket."""
     if kind == "workflow":
         from ge_api.deps import build_workflow_trace_store
 
-        owner, workflow = json.loads(subject)
-        prefix = workflow_prefix(owner, UUID(workflow))
+        parts = json.loads(subject)
         store = build_workflow_trace_store(core)
         try:
-            await store.delete_prefix(prefix)
+            if len(parts) == 3:
+                from ge_core.gcp_batch.objects import WorkflowSaveStore
+                from ge_worker.run_save import settle_run_save
+
+                await settle_run_save(session, subject, cast(WorkflowSaveStore, store))
+            else:
+                owner, workflow = parts
+                await store.delete_prefix(workflow_prefix(owner, UUID(workflow)))
         finally:
             if hasattr(store, "close"):
                 await store.close()
@@ -430,24 +436,87 @@ async def reconcile_tombstones(session: AsyncSession) -> int:
     return len(owners)
 
 
+def _is_run_save_ask(kind: str, subject: str) -> bool:
+    """True when a `GatewayCallWork` ask is a 3-element ended-run save."""
+    if kind != "workflow":
+        return False
+    try:
+        parsed = json.loads(subject)
+    except ValueError:
+        return False
+    return isinstance(parsed, list) and len(parsed) == 3
+
+
 async def drain_record_work(
     sessions: async_sessionmaker[AsyncSession],
     handle: Callable[[AsyncSession, str, str], Awaitable[None]],
 ) -> tuple[bool, bool]:
-    """Process each recorded ask separately, retaining failures for the retry."""
-    return await drain_asks_by_subject(
-        sessions,
-        sa.select(
-            GatewayCallWork.kind,
-            GatewayCallWork.subject,
-            sa.func.array_agg(GatewayCallWork.work_id),
-        ).group_by(GatewayCallWork.kind, GatewayCallWork.subject),
-        GatewayCallWork.work_id,
-        lambda session, row: handle(session, row[0], row[1]),
-        lambda _row, exc: logger.warning(
-            "gateway call-record work still pending: %s", scrub(str(exc))
-        ),
-    )
+    """Settle non-save asks first and again before each save so deletions wait at most
+    one save; each subject settles separately, retaining failures for the retry."""
+    asked = sa.select(
+        GatewayCallWork.kind,
+        GatewayCallWork.subject,
+        sa.func.array_agg(GatewayCallWork.work_id),
+    ).group_by(GatewayCallWork.kind, GatewayCallWork.subject)
+
+    async def read_rows() -> list[Any]:
+        """Read grouped work asks in a short read-only session."""
+        async with sessions() as session:
+            return list((await session.execute(asked)).all())
+
+    async def settle_one(row: Any) -> bool:
+        """Settle one grouped record-work row through the shared ask helper."""
+        return await settle_ask(
+            sessions,
+            row,
+            GatewayCallWork.work_id,
+            lambda session, item: handle(session, item[0], item[1]),
+            lambda _row, exc: logger.warning(
+                "gateway call-record work still pending: %s", scrub(str(exc))
+            ),
+        )
+
+    rows = await read_rows()
+    if not rows:
+        return False, False
+    other = [row for row in rows if not _is_run_save_ask(row[0], row[1])]
+    saves = [row for row in rows if _is_run_save_ask(row[0], row[1])]
+    failed = False
+    failed_other: set[tuple[str, str]] = set()
+    ran_work = False
+
+    async def drain_other(batch: list[Any]) -> None:
+        """Settle non-save rows not already failed in this drain pass."""
+        nonlocal failed, ran_work
+        for row in batch:
+            key = (row[0], row[1])
+            if key in failed_other:
+                continue
+            ran_work = True
+            if await settle_one(row):
+                failed_other.add(key)
+                failed = True
+
+    async def drain_pending_other() -> None:
+        """Re-read and settle newly queued non-save asks before the next save."""
+        pending = [
+            row
+            for row in await read_rows()
+            if not _is_run_save_ask(row[0], row[1])
+            and (row[0], row[1]) not in failed_other
+        ]
+        await drain_other(pending)
+
+    await drain_other(other)
+    for save in saves:
+        if ran_work:
+            await drain_pending_other()
+        ran_work = True
+        if await settle_one(save):
+            failed = True
+    if failed and saves:
+        await drain_pending_other()
+    return True, failed
 
 
 async def run_record_work(

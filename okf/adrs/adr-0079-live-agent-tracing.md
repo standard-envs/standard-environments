@@ -148,7 +148,8 @@ and trace-to-skill without slowing the single-process API.
      a lead it ended locally so a new prompt can recover a lost resume hook.
      Ending on the page leaves that local checkpoint unchanged.
 6. **Live ingest, placement, storage, and transfer metering (ingest, `live/` batches and
-   metering implemented in STA-1139, deletion in STA-1207, conversion planned for STA-1144).**
+   metering implemented in STA-1139, deletion in STA-1207, ended-run ATIF save in
+   STA-1144).**
    - `GET /workflows/{workflow_id}` returns the ID and name using the same key check as
      batch uploads. After authentication, a missing workflow, an unmapped or mismatched
      key and a browser session without a key receive the same 403.
@@ -172,11 +173,19 @@ and trace-to-skill without slowing the single-process API.
        (written once, create-only, with no database connection held during storage I/O;
        STA-1139; session folder stays a server UUID; client cursors are zeroed so local
        paths and inodes are not stored)
-     - `.claude/projects/...`, `.codex/sessions/...` (masked finished logs),
-       `atif/<cli log folder>/...` (the finished logs converted to ATIF by the existing
-       `packages/ge-core/src/ge_core/trace_convert.py`, keeping raw logs and `live/` batches if conversion
-       fails), and `run.json` (written last) under the same run folder once the run
-       ends (STA-1144, with additional CLIs in STA-1145 to STA-1148)
+     - `atif/<cli>/<session>.json` (one `ATIF-v1.8` `Trajectory` per session,
+       including subagents, streamed by the control worker straight from the stored
+       double-masked `live/` batches — one conversion done once on the user's machine —
+       using the percent-encoded CLI name and session id, or its SHA-256 when that name
+       passes 200 bytes) and `run.json` (written last
+       whenever any session had steps, carrying its lane and folder, per-session `session_batches`
+       counters and `without_atif` reasons) under the same run folder once the run ends
+       (STA-1144). One worker saves a run at a time, under a Postgres advisory lock that is
+       tried, never waited for; a worker that finds it taken leaves the ask for a later try.
+       `live/` stays intact so the run page plays as before; late batches and resumed runs
+       rewrite only changed sessions' `atif/` files plus `run.json` under version checks
+       without a second upload or migration. Raw masked logs and checksums are deferred to
+       a separate ticket.
      - If the workflow disappears during a write, `add_batch` tries to delete the
        batch, queues a fresh cleanup if that fails and returns 403.
    - Live batches skip the prepaid credit check; session-end uploads (`se traces push`

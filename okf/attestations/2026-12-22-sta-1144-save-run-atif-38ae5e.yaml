@@ -1,0 +1,119 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "agy/sta-1144-save-run-atif"
+  at: "2026-12-22T17:45:31.869659Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 6 dependency-only notes with rg for run_save, workflow-traces, run.json, gateway_call_work, settle_run_save; 0 matches, full note text not re-read."
+  details: "No downstream claims affected by ended-run ATIF save under workflow-traces."
+- note: "okf/architectures/campaigns.md"
+  by: "agy/sta-1144-save-run-atif"
+  at: "2026-12-22T17:45:31.869659Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 6 dependency-only notes with rg for run_save, workflow-traces, run.json, gateway_call_work, settle_run_save; 0 matches, full note text not re-read."
+  details: "No downstream claims affected by ended-run ATIF save under workflow-traces."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "agy/sta-1144-save-run-atif"
+  at: "2026-12-22T17:45:31.869659Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 6 dependency-only notes with rg for run_save, workflow-traces, run.json, gateway_call_work, settle_run_save; 0 matches, full note text not re-read."
+  details: "No downstream claims affected by ended-run ATIF save under workflow-traces."
+- note: "okf/architectures/task-qa.md"
+  by: "agy/sta-1144-save-run-atif"
+  at: "2026-12-22T17:45:31.869659Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 6 dependency-only notes with rg for run_save, workflow-traces, run.json, gateway_call_work, settle_run_save; 0 matches, full note text not re-read."
+  details: "No downstream claims affected by ended-run ATIF save under workflow-traces."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agy/sta-1144-save-run-atif"
+  at: "2026-12-22T17:45:31.869659Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 6 dependency-only notes with rg for run_save, workflow-traces, run.json, gateway_call_work, settle_run_save; 0 matches, full note text not re-read."
+  details: "No downstream claims affected by ended-run ATIF save under workflow-traces."
+- note: "okf/runbooks/worker-loop.md"
+  by: "agy/sta-1144-save-run-atif"
+  at: "2026-12-22T17:45:31.869659Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 6 dependency-only notes with rg for run_save, workflow-traces, run.json, gateway_call_work, settle_run_save; 0 matches, full note text not re-read."
+  details: "No downstream claims affected by ended-run ATIF save under workflow-traces."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1144-save-run-atif"
+  at: "2026-12-22T19:29:28.904606Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:645-684, adr-0079:164-180 and run-submission.md:3456-3468 against run_save.py (whole file) and LocalNamedObjectStore and GcsNamedObjectStore in objects.py. The rest of each note was not read."
+  details: "Long CLI and session names are saved under their SHA-256; the local version check locks the folder."
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "claude/sta-1144-save-run-atif"
+  at: "2026-12-22T19:29:28.904606Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:645-684, adr-0079:164-180 and run-submission.md:3456-3468 against run_save.py (whole file) and LocalNamedObjectStore and GcsNamedObjectStore in objects.py. The rest of each note was not read."
+  details: "Long CLI and session names are saved under their SHA-256; the local version check locks the folder."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1144-save-run-atif"
+  at: "2026-12-22T19:29:28.904606Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:645-684, adr-0079:164-180 and run-submission.md:3456-3468 against run_save.py (whole file) and LocalNamedObjectStore and GcsNamedObjectStore in objects.py. The rest of each note was not read."
+  details: "Long CLI and session names are saved under their SHA-256; the local version check locks the folder."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1144-save-run-atif"
+  at: "2026-12-22T19:58:00.973304Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:655-664 against _MetricsTotals in run_save.py, _record in trace_ingest.py and _session_read in trace_reads.py. The rest was not read again."
+  details: "The saved token total and cost are the session row's own."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1144-save-run-atif"
+  at: "2026-12-22T20:05:03.836563Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:645-692 and adr-0079:160-186 against run_save.py:455-585 (_requeue, _run_lock, settle_run_save, _save_run), _summary in the same file, settle_ask in se_key_access.py and drain_record_work in call_record_deletion.py. The rest of each note was not read again."
+  details: "One worker saves a run at a time under an advisory lock, what a dropped lock connection does, and run.json names its folder."
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "claude/sta-1144-save-run-atif"
+  at: "2026-12-22T20:05:03.836563Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:645-692 and adr-0079:160-186 against run_save.py:455-585 (_requeue, _run_lock, settle_run_save, _save_run), _summary in the same file, settle_ask in se_key_access.py and drain_record_work in call_record_deletion.py. The rest of each note was not read again."
+  details: "One worker saves a run at a time under an advisory lock, what a dropped lock connection does, and run.json names its folder."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1144-save-run-atif"
+  at: "2026-12-22T20:08:41.194803Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:680-696 against _run_lock and _save_run in run_save.py, control_lease.py (whole file), main.py:585-636, 1085-1255 and wind_down, and GatewayCallWork in gateway_routes.py. The rest was not read again."
+  details: "Says when two workers can save one run: a dropped control lease, or two deployments on one database."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1144-save-run-atif"
+  at: "2026-12-22T20:53:12.172239Z"
+  kind: reread
+  status: pass
+  method: "Read run-submission.md:3455-3466 and 3674-3685 and docs-authoring.md:212-222 against _summary and _save_run in run_save.py and the guide paragraph tasks-agent-traces-runs-p in tasks.json. The rest of each note was not read."
+  details: "A run with no recorded steps gets no ATIF file and no run.json."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1144-save-run-atif"
+  at: "2026-12-22T20:53:12.172239Z"
+  kind: reread
+  status: pass
+  method: "Read run-submission.md:3455-3466 and 3674-3685 and docs-authoring.md:212-222 against _summary and _save_run in run_save.py and the guide paragraph tasks-agent-traces-runs-p in tasks.json. The rest of each note was not read."
+  details: "A run with no recorded steps gets no ATIF file and no run.json."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1144-save-run-atif"
+  at: "2026-12-22T21:18:23.804743Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:751-769 against _stream_session_atif, _run_lock, settle_run_save and _save_run in run_save.py. The rest was not read again."
+  details: "A save checks its lock's connection before it closes an ATIF file and before run.json."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1144-save-run-atif"
+  at: "2026-12-22T22:00:00.546323Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:726-744 against _AbortableTextWriter and _AtomicTextWriter in gcp_batch/objects.py and _stream_session_atif in run_save.py. The rest was not read again."
+  details: "A close that fails cancels the cloud upload, and an abort sends none of the text still held."

@@ -1329,3 +1329,35 @@ def test_antigravity_cached_input_is_priced(monkeypatch: pytest.MonkeyPatch) -> 
     piece = project_antigravity_session(data)
     assert piece.total_tokens == 16495
     assert trace_ingest._step_cost(piece.steps[0]) == pytest.approx(0.0060254)
+
+
+async def test_run_end_and_late_batches_queue_workflow_run_save(
+    database: Database, store: LocalNamedObjectStore
+) -> None:
+    """Ending a session or repeating a run end asks nothing; ending the run, a late
+    batch after it, and a resumed run's second end each queue one save ask."""
+    await _add(database, store, _batch(1, 1))
+    await trace_ingest.end_run(
+        database,  # type: ignore[arg-type]
+        WORKFLOW,
+        "r",
+        cli="claude-code",
+        cli_session_id="s",
+    )
+    assert database.work == []
+
+    for _ in range(2):
+        ended = await trace_ingest.end_run(database, WORKFLOW, "r")  # type: ignore[arg-type]
+    expected = ("workflow", [OWNER, str(WORKFLOW), str(ended.run_id)])
+    assert [(ask.kind, json.loads(ask.subject)) for ask in database.work] == [expected]
+
+    # A late batch while the run stays ended queues another save.
+    await _add(database, store, _batch(2, 2))
+    assert len(database.work) == 2
+
+    # Reopening queues nothing while running; the second end queues another save.
+    await _add(database, store, _batch(3, 3, reopen=True))
+    assert len(database.work) == 2
+    await trace_ingest.end_run(database, WORKFLOW, "r")  # type: ignore[arg-type]
+    assert len(database.work) == 3
+    assert all((ask.kind, json.loads(ask.subject)) == expected for ask in database.work)
