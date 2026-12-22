@@ -120,8 +120,10 @@ function CardBody({ card, v: board, judge, hub, toggle, tau, setTau, alone = fal
   /** Fit the selected rows, checking the same measure under All if they have no bars. */
   const buildUpright = useCallback((fit: Fit) => scopedChart(v, card.upright!(v, state, fit),
     () => card.upright!(board, { ...state, scope: "all" }, fit)), [card, board, v, state]);
+  /** The card's classes: a wide card, or one with no neighbour, spans the row whether or not it draws a chart. */
+  const frame = `min-w-0 space-y-2 rounded border border-border-soft bg-panel p-4 ${card.wide || alone ? "xl:col-span-2" : ""}`;
   // The card can offer none of its measures and at least one holds one value everywhere, so it keeps its title and says why instead of drawing.
-  if (card.list && !list.length) return <article className="min-w-0 space-y-2 rounded border border-border-soft bg-panel p-4"><h3 className="font-medium">{say(v.m, card.title)}</h3>{flatNote}{thinNote}</article>;
+  if (card.list && !list.length) return <article className={frame}><h3 className="font-medium">{say(v.m, card.title)}</h3>{flatNote}{thinNote}</article>;
   // Review finding (`draw` is a new closure each render) does not hold: EChart gets the props it got inline, lambdas included.
   /** A built chart with its key and notes under it. Chart cards draw theirs through it, and `table` cards are handed it. */
   const draw = (b: Built) => b.outside && !v.lineup.length ? <OutsideLineup v={v} /> : <>
@@ -144,7 +146,7 @@ function CardBody({ card, v: board, judge, hub, toggle, tau, setTau, alone = fal
     return built ? draw(built) : null;
   };
   /** A toggle chip's classes, pressed or not. */
-  return <article className={`min-w-0 space-y-2 rounded border border-border-soft bg-panel p-4 ${card.wide || alone ? "xl:col-span-2" : ""}`}>
+  return <article className={frame}>
     <div className="flex flex-wrap items-start justify-between gap-2">
       {/* A card's own (i) explains the chart; one with none explains the measure it shows. */}
       <div className="min-w-0"><h3 className="font-medium">{say(v.m, card.title)}<Info m={v.m} infoKey={card.info ?? metric} detail={detail} /></h3></div>

@@ -4,7 +4,7 @@ import { displayModelName } from "@/lib/self-hosted";
 import { allEqual, bad, failedBy, fmt, fp, gapN, meta, pIs, rawP, say, setName, signed, whatWhy } from "./board-model";
 import { alpha, PALETTE } from "./board-theme";
 import {
-  base, empty, esc, fitted, hot, tooltip, uprightBarOption, uprightLabels,
+  base, drawnText, empty, esc, fitted, hot, measurePen, richSpan, tooltip, uprightBarOption, uprightLabels,
   type Built, type Fit, type KeyItem, type Option, type Params, type View,
 } from "./chart-primitives";
 
@@ -55,7 +55,7 @@ const CHAR_PX = 6.5;
 function nameMarkup(v: View, id: string | undefined): string {
   if (!id) return "";
   const k = PALETTE.indexOf(v.colorOf(id) ?? ""), swatch = k < 0 ? "{g|}" : `{s${k}|}`, style = hot(v, id) ? "b" : "n";
-  return `${swatch}{${style}|${v.m.label[id]}}`;
+  return `${swatch}${richSpan(style, v.m.label[id])}`;
 }
 
 /** The what/why note under a tooltip. */
@@ -98,6 +98,28 @@ function valueAxis(v: View, unit: string, x: AxisOpts = {}): Option {
     name: x.name, nameLocation: x.nameEnd ? "end" : "middle", nameGap: x.nameEnd ? 10 : (x.nameGap ?? 28),
     nameTextStyle: { color: v.T.muted, fontSize: 11.5, align: x.nameEnd ? "left" : "center" },
   };
+}
+/** 1, 2 and 5 of each power of ten from the one at or under *lo* to the one at or over *hi*. */
+function decades(lo: number, hi: number): number[] {
+  const from = Math.floor(Math.log10(lo)), to = Math.ceil(Math.log10(hi));
+  return Array.from({ length: to - from + 1 }, (_, i) => [1, 2, 5].map((n) => n * 10 ** (from + i))).flat();
+}
+/** The ticks a log axis in *unit* may print from *lo* to *hi*: `decades`, but in time 1, 2, 5, 10 and 30 of each second and
+    minute between `decades` of a second below 1 s and of an hour from 1 h. */
+function logTicks(unit: string, lo: number, hi: number): number[] {
+  if (unit !== "seconds") return decades(lo, hi);
+  return [...decades(Math.min(lo, 1), 1).filter((t) => t < 1), ...[1, 60].flatMap((u) => [1, 2, 5, 10, 30].map((n) => n * u)),
+    ...decades(1, Math.max(hi / 3600, 1)).map((h) => h * 3600)];
+}
+/** A log axis over *values* with 15% to spare at each end, or out to the nearest ticks when fewer than two fall inside. */
+function fittedLogAxis(v: View, unit: string, name: string, values: number[]): Option {
+  const lo = Math.min(...values) / 1.15, hi = Math.max(...values) * 1.15, ticks = logTicks(unit, lo, hi);
+  const holds = ticks.filter((t) => t >= lo && t <= hi).length > 1;
+  const axis = valueAxis(v, unit, { log: true, name, nameGap: 30, min: holds ? lo : ticks.findLast((t) => t <= lo) ?? lo, max: holds ? hi : ticks.find((t) => t >= hi) ?? hi });
+  // The grid lines follow the axis ticks, so the ticks take the same values though none is drawn.
+  // Review finding (PR 4290, ECharts 6 ignores `customValues` here) does not hold: 6.1.0 reads it for labels and ticks
+  // (`axisTickLabelBuilder.js`), and the tick tests in `scatter-names.test.ts` fail without it.
+  return { ...axis, axisLabel: { ...(axis.axisLabel as Option), customValues: ticks }, axisTick: { show: false, customValues: ticks } };
 }
 /** A category axis of run groups, top to bottom, with coloured names. */
 const configAxis = (v: View, ids: string[]): Option => ({
@@ -368,6 +390,17 @@ export function stacked(v: View, parts: Part[], o: { scope: string; sortKey?: st
     })) } };
 }
 
+/** The scatters' name column in pixels: a name's line, its swatch with the gap after it, and the space its guide line crosses. */
+const NAME_LINE = 15, NAME_SWATCH = 15, NAME_LEAD = 22;
+/** How wide each of *ids*' names prints in a scatter's column, in pixels, before any cut. */
+function nameWidths(v: View, ids: string[]): number[] {
+  const pen = measurePen();
+  if (pen) pen.font = `600 12px ${v.T.font}`;
+  // Review finding (PR 4290, the estimate can undercount wide glyphs) does not apply to the page: it draws with ECharts'
+  // canvas renderer (`echart.tsx`), so where there is no canvas to measure on, no chart is drawn either.
+  return ids.map((id) => drawnText(v.m.label[id])).map((name) => (pen ? pen.measureText(name).width : name.length * CHAR_PX));
+}
+
 /** Reward against a cost on a log axis, with the frontier of run groups nothing beats. */
 export function frontierScatter(v: View, field: "cost" | "wall", flag: "cost_frontier" | "time_frontier", o: { scope: string; unit: string; xName: string }): Built {
   const all = scopeIds(v, o.scope).flatMap((id) => v.m.frontier(id) ?? []);
@@ -393,18 +426,18 @@ export function frontierScatter(v: View, field: "cost" | "wall", flag: "cost_fro
     : o.scope === "lineup" ? "No frontier: no complete run group in the lineup to rank." : "No frontier yet: no complete run group to rank.");
   /** Run group *id*'s stored reward row. */
   const rw = (id: string) => v.m.row("reward", id);
-  const series: Option[] = rows.map((r) => ({
-    // A label layout is a series option; on the chart option ECharts ignores it, and names overlapped.
-    // Every point is named; only a name outside the lineup and off the frontier gives way where names collide.
-    labelLayout: { hideOverlap: !(hot(v, r.config) || r[flag]), moveOverlap: "shiftY", dy: -11 },
+  const widths = nameWidths(v, rows.map((r) => r.config)), room = Math.ceil(Math.min(NAME_WIDTH, Math.max(...widths))) + NAME_SWATCH;
+  const series: Option[] = rows.map((r, i) => ({
+    // A label layout is a series option; on the chart option ECharts ignores it. It moves names apart only when it also sets
+    // their x or y, so every name stands in one column at the right, by reward, with a line to its dot.
+    labelLayout: { x: "100%", dx: -room, align: "left", verticalAlign: "middle", moveOverlap: "shiftY" },
+    // Review finding (PR 4290, scatter series draw no `labelLine`) does not hold: ECharts 6.1.0 draws it for any series' data
+    // labels (`LabelManager.js`), and the test that ties each name to its dot fails without it.
+    labelLine: { show: true, length2: 8, lineStyle: { color: v.colorOf(r.config) ?? v.T.grey, width: 1, opacity: 0.7 } },
     type: "scatter", id: r.config, name: v.m.label[r.config], z: 3, symbol: v.m.cfg[r.config].complete ? "circle" : "emptyCircle", symbolSize: hot(v, r.config) ? 13 : 9,
     itemStyle: { color: v.colorOf(r.config) ?? v.T.dot, borderColor: v.T.panel, borderWidth: 1.4 }, emphasis: { scale: 1.4, itemStyle: { borderColor: v.T.ink } },
-    // The layout's `dy` lifts a name above its point's frontier step, overriding a label's own offset; a
-    // panel-coloured backing keeps the dashed line out of the text.
-    label: { show: true, position: "right", distance: 6, fontSize: hot(v, r.config) ? 11.5 : 10.5, fontWeight: hot(v, r.config) ? 600 : 400,
-      color: hot(v, r.config) ? v.T.ink : v.T.muted, backgroundColor: v.T.panel, padding: [1, 3], borderRadius: 2,
-      // ECharts judges overlap on a fixed width's box, so a short name given one hid its neighbour.
-      ...(v.m.label[r.config].length * CHAR_PX > NAME_WIDTH ? { width: NAME_WIDTH, overflow: "truncate" } : {}), formatter: () => v.m.label[r.config] },
+    label: { show: true, position: "right", lineHeight: NAME_LINE, formatter: () => nameMarkup(v, r.config), rich: richNames(v),
+      ...(widths[i] > NAME_WIDTH ? { width: NAME_WIDTH + NAME_SWATCH, overflow: "truncate" } : {}) },
     data: [{ value: [r[field], r.reward], name: v.m.label[r.config], cfg: r.config }],
   }));
   series.unshift({
@@ -421,10 +454,10 @@ export function frontierScatter(v: View, field: "cost" | "wall", flag: "cost_fro
     },
   });
   series.push({ type: "line", name: "Frontier", silent: true, z: 2, step: "end", symbol: "none", lineStyle: { color: v.T.ink, width: 1.6, type: [6, 4] }, data: front.map((r) => [r[field], r.reward]) });
-  return { h: 440, skipped, missing, key, note, opt: { ...base(v),
-    grid: { left: 20, right: 40, top: 34, bottom: 36, containLabel: true },
+  return { h: Math.max(440, (rows.length + 1) * NAME_LINE), skipped, missing, key, note, opt: { ...base(v),
+    grid: { left: 20, right: room + NAME_LEAD, top: 34, bottom: 36, containLabel: true },
     // The reward axis fits the points, a tenth past each, so five groups between 0.62 and 0.73 do not share one band.
-    xAxis: valueAxis(v, o.unit, { log: true, name: o.xName, nameGap: 30 }), yAxis: valueAxis(v, "fraction", { min: (e) => Math.max(0, Math.floor(e.min * 10) / 10 - 0.1),
+    xAxis: fittedLogAxis(v, o.unit, o.xName, rows.map((r) => r[field]!)), yAxis: valueAxis(v, "fraction", { min: (e) => Math.max(0, Math.floor(e.min * 10) / 10 - 0.1),
       max: (e) => Math.min(1, Math.ceil(e.max * 10) / 10 + 0.1), name: "Mean reward", nameEnd: true }),
     tooltip: tooltip(v, { formatter: (p: Params) => {
       const cfg = item(p)?.cfg; if (!cfg) return "";

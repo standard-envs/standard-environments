@@ -1062,12 +1062,14 @@ it("prints axis ticks to their own precision, so 0.010 and 0.015 never both read
   expect([0.01, 0.015].map(axis.axisLabel.formatter)).toEqual(["0.01", "0.015"]);
 });
 
-it("names every point on the cost frontier, over a backing the dashed step cannot run through", () => {
+it("names every point on the cost frontier, in a column right of the plot the dashed step cannot run through", () => {
   const v = { ...patched({}), lineup: [] };
-  const points = (frontierScatter(v, "cost", "cost_frontier", { scope: "all", unit: "usd", xName: "Cost" }).opt.series as Option[]).filter((s) => s.type === "scatter");
+  const { opt } = frontierScatter(v, "cost", "cost_frontier", { scope: "all", unit: "usd", xName: "Cost" });
+  const points = (opt.series as Option[]).filter((s) => s.type === "scatter");
   expect(points.map((s) => (s.label as { show: boolean }).show)).toEqual([true, true]);
-  expect(points.map((s) => (s.label as { backgroundColor: string }).backgroundColor)).toEqual([T.panel, T.panel]);
-  // A fixed width is the box ECharts judges overlap on, so a short name takes none and hides no neighbour.
+  // The plot stops short of the column, and a short name takes no fixed width.
+  const right = (opt.grid as { right: number }).right;
+  expect(points.map((s) => { const at = s.labelLayout as { x: string; dx: number }; return at.x === "100%" && right > -at.dx; })).toEqual([true, true]);
   expect(points.map((s) => (s.label as { width?: number }).width)).toEqual([undefined, undefined]);
 });
 
@@ -1551,6 +1553,27 @@ it("measures upright two-line label widths with canvas measureText so wide glyph
     expect(fonts.some((f) => f.startsWith("400 10.5px "))).toBe(true);
     expect(built.h).toBe(expectedH);
     expect(built.fit?.lean).toBe(expectedLean);
+  } finally {
+    spy.mockRestore();
+  }
+});
+
+it("measures a name holding braces as it is drawn, in full-width braces, under a bar and beside a scatter", () => {
+  const [a, b] = stored.configurations;
+  // A full-width brace is twice as wide as a typed one, as in the fonts the board uses.
+  const spy = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(() => ({ font: "",
+    measureText: (text: string) => ({ width: [...text].reduce((n, c) => n + (c > "\uFF00" ? 12 : 6), 0) }) }) as unknown as CanvasRenderingContext2D);
+  /** The bar name's lean and the scatter's space right of its plot, with one run group's model named *model*. */
+  const room = (model: string) => {
+    const v = patched({ configurations: [{ ...a, model }, b] });
+    return { lean: ranked(v, [{ config: a.key, value: 1 }, { config: b.key, value: 2 }], "cost_usd", { unit: "usd", upright: wide }).fit?.lean,
+      right: (frontierScatter(v, "cost", "cost_frontier", { scope: "all", unit: "usd", xName: "Cost" }).opt.grid as { right: number }).right };
+  };
+  try {
+    const typed = room("{{odd}}model"), drawn = room("\uFF5B\uFF5Bodd\uFF5D\uFF5Dmodel"), plain = room("((odd))model");
+    expect(typed).toEqual(drawn);
+    expect(typed.lean).toBeGreaterThan(plain.lean!);
+    expect(typed.right).toBeGreaterThan(plain.right);
   } finally {
     spy.mockRestore();
   }

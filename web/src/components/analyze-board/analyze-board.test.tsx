@@ -678,6 +678,19 @@ it("keeps a single selectable first-token configuration measure beside a flat pe
   expect(card.getByRole("img")).toHaveAttribute("data-values", "1400");
 });
 
+it("offers no first-token percentile recorded on under half of a run group's scored tasks, and lists it with its count", async () => {
+  const board = firstTokenBoard(), one = board.cells.find((c) => c.key === "ttft_p50_ms");
+  serve({ board: { ...board, cells: board.cells.filter((c) => c.key !== "ttft_p50_ms" || c === one),
+    configs: board.configs.map((r) => r.key === "ttft_p50_ms" ? { ...r, n: 1, attempts: 1 } : r) } });
+  mount([]);
+  await screen.findByRole("region", { name: "Time and speed" });
+  const card = configurationCard();
+  expect(card.queryByRole("button", { name: "Time to first token, p50" })).toBeNull();
+  expect(card.getByRole("img")).toHaveAttribute("data-values", "1400");
+  fireEvent.click(card.getByText(/recorded on under half of the tasks/));
+  expect(card.getByText(/Time to first token, p50 \(1 of 3 tasks\)/)).toBeVisible();
+});
+
 it("omits the first-token configuration card when only the registry names the measures", async () => {
   serve({ board: { ...stored, metrics: [...stored.metrics, tokenMetric(50), tokenMetric(90)] } });
   mount([]);
@@ -872,6 +885,20 @@ it("keeps a card whose every measure holds one value, naming them instead of dro
   const count = within(section).getByText("1 measure not offered: the same value wherever measured");
   expect(count.tagName).toBe("SUMMARY");
   expect(count.closest("details")!.textContent).toContain("Agent failure rate (0.00)");
+});
+
+it("spans the row with a wide card whose every measure holds one value, as when it draws a chart", async () => {
+  const flat = { key: "flat_count", label: "Flat count", unit: "count", direction: "neutral" as const, group: "Behaviour", method: "One value everywhere.", config_aggregate: "mean" as const };
+  const like = stored.configs.find((r) => r.key === "cost_usd")!;
+  serve({ board: { ...stored, metrics: [...stored.metrics.filter((r) => r.group !== "Behaviour"), flat],
+    configs: [...stored.configs, ...stored.configurations.map((c) => ({ ...like, config: c.key, key: flat.key, value: 3, mean: 3 }))],
+    cells: [...stored.cells, ...stored.configurations.flatMap((c) => stored.tasks.map((t) => ({ config: c.key, task: t.task, key: flat.key, mean: 3, n: 1, lo: 3, hi: 3, sd: null })))] } });
+  mount([row(A)]);
+  const behaviour = await screen.findByRole("region", { name: "Behaviour" });
+  /** The Behaviour card titled *name*, which draws no chart here. */
+  const card = (name: RegExp) => { const el = within(behaviour).getByRole("heading", { name }).closest("article")!; expect(within(el).queryByRole("img")).toBeNull(); return el; };
+  expect(card(/^By task/)).toHaveClass("xl:col-span-2");
+  expect(card(/^Ranked/)).not.toHaveClass("xl:col-span-2");
 });
 
 it("explains a grader-pair card in its (i), since the pair it shows has no description of its own", async () => {

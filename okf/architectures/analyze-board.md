@@ -3076,6 +3076,20 @@ explains the card, since the pair it shows has no description of its own. A fron
 plot says why. An empty lineup offers Show all when another group can be plotted and
 asks for a group otherwise. Values all zero or missing say a log axis needs a value above zero. The waiting-time frontier's caption and axis name its x value
 as the stored frontier row holds it: the median across tasks of each task's mean wall time.
+Since 2026-12-22 (STA-1220) both frontier scatters are half-width cards, and so is Time to first token by
+configuration, so on a board that draws every Cost and Time card each half card has a neighbour. A half card with
+none spans the row (`alone` in `analyze-board.tsx`), and a wide or lone card keeps that span when it can offer none of its
+measures and draws no chart. Each scatter names every run group it draws in one column right of the
+plot (`frontierScatter` in `board-charts.ts`), highest reward first, with the group's swatch and a line in its colour
+to its dot. ECharts' `moveOverlap: "shiftY"` keeps the names apart, but only when a label's layout also sets x or y.
+The scatters' labels set neither before this change, so names printed over each other. A name is cut at 180 px
+(`NAME_WIDTH`) at every width. The chart is 440 px tall, and taller from the 29th run group drawn, at 15 px a name
+(`NAME_LINE`). A name outside the lineup and off the frontier used to be hidden where names collided; now every name
+is drawn. The x axis runs from the lowest to the highest drawn value with 15% to spare at each end (`fittedLogAxis`),
+or out to the nearest ticks when fewer than two fall inside. Cost ticks are 1, 2 and 5 of each power of ten. Time
+ticks are 1, 2, 5, 10 and 30 of each second and minute, and 1, 2 and 5 of each power of ten of a second below 1 s and
+of an hour from 1 h (`logTicks`). This holds on Standard and Model groups, for custom benchmarks and public datasets
+alike.
 
 ## Rules that hide or relabel results
 
