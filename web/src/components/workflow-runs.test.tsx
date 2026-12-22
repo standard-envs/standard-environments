@@ -68,6 +68,21 @@ it("groups runs by lane, newest first, and hides End run from someone the workfl
   expect(screen.queryByRole("button", { name: "End run" })).not.toBeInTheDocument();
 });
 
+it("refreshes a run past the first page from its own page, not the first", async () => {
+  const first = Array.from({ length: 50 }, (_, index) =>
+    run({ run_id: `r-${index}`, name: `run-${index}`, started_at: `2026-12-22T0${Math.floor(index / 10)}:00:00Z` }),
+  );
+  const later = run({ run_id: "r-later", name: "later-run", started_at: "2026-12-21T00:00:00Z" });
+  const fetch = vi.spyOn(runsApi, "fetchWorkflowRuns").mockImplementation(async (_id, before) =>
+    before ? [later] : first,
+  );
+
+  renderList(false);
+  await userEvent.click(await screen.findByRole("button", { name: "Show more" }));
+  expect(await screen.findByRole("link", { name: "later-run" })).toBeInTheDocument();
+  expect(fetch).toHaveBeenCalledWith(WORKFLOW, "r-49", expect.anything());
+});
+
 it("asks before ending a run and shows it ended once the server accepts", async () => {
   vi.spyOn(runsApi, "fetchWorkflowRuns").mockResolvedValue([run({ name: "nightly" })]);
   const end = vi.spyOn(runsApi, "endWorkflowRun").mockResolvedValue({

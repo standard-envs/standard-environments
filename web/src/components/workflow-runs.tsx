@@ -2,7 +2,7 @@
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import Link from "next/link";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 import { Chip } from "@/components/ui/chip";
 import {
@@ -38,7 +38,10 @@ export function WorkflowRuns({
     queryFn: ({ signal }) => fetchWorkflowRuns(workflowId, undefined, signal),
   });
   useLiveSubjects([liveSubject.traceFolder(workflowId)], key);
-  if (list.data) onRuns?.(list.data.length);
+  const count = list.data?.length;
+  useEffect(() => {
+    if (count !== undefined) onRuns?.(count);
+  }, [count, onRuns]);
 
   /** Re-read every page now shown, so a run ending past the first page leaves "running". */
   const rereadShown = () => {
@@ -115,15 +118,21 @@ function WorkflowRunPages({
     queryFn: ({ signal }) => loadPages(workflowId, firstPage, pages, signal),
     enabled: pages > 1,
   });
-  const runs = [...firstPage, ...(rest.data ?? [])];
   return (
     <>
-      {lanesOf(runs).map((lane) => (
+      {lanesOf(pagesOf(firstPage, rest.data ?? [])).map((lane) => (
         <section key={lane.name} aria-label={`${lane.name} lane`}>
           <h4 className="font-mono text-[10.5px] text-muted">{lane.name}</h4>
           <ul className="space-y-1">
-            {lane.runs.map((run) => (
-              <WorkflowRunRow key={run.run_id} run={run} owned={owned} onEnded={onEnded} />
+            {lane.runs.map(({ run, before }) => (
+              <WorkflowRunRow
+                key={run.run_id}
+                run={run}
+                userId={userId}
+                before={before}
+                owned={owned}
+                onEnded={onEnded}
+              />
             ))}
           </ul>
         </section>
@@ -158,40 +167,66 @@ async function loadPages(
   return loaded;
 }
 
+/** Each run with the cursor of the page it was loaded from, so a refresh asks for that page. */
+function pagesOf(
+  firstPage: readonly WorkflowRun[],
+  rest: readonly WorkflowRun[],
+): { run: WorkflowRun; before?: string }[] {
+  const placed: { run: WorkflowRun; before?: string }[] = firstPage.map((run) => ({ run }));
+  let cursor = firstPage[firstPage.length - 1]?.run_id;
+  let counted = 0;
+  for (const run of rest) {
+    placed.push({ run, before: cursor });
+    counted += 1;
+    if (counted === PAGE_LIMIT) {
+      cursor = run.run_id;
+      counted = 0;
+    }
+  }
+  return placed;
+}
+
 /** One lane and its runs, lanes ordered by their newest run. */
-function lanesOf(runs: readonly WorkflowRun[]): { name: string; runs: WorkflowRun[] }[] {
-  const byLane = new Map<string, WorkflowRun[]>();
-  for (const run of runs) {
-    const lane = byLane.get(run.lane) ?? [];
-    lane.push(run);
-    byLane.set(run.lane, lane);
+function lanesOf(
+  placed: readonly { run: WorkflowRun; before?: string }[],
+): { name: string; runs: { run: WorkflowRun; before?: string }[] }[] {
+  const byLane = new Map<string, { run: WorkflowRun; before?: string }[]>();
+  for (const entry of placed) {
+    const lane = byLane.get(entry.run.lane) ?? [];
+    lane.push(entry);
+    byLane.set(entry.run.lane, lane);
   }
   return [...byLane.entries()]
     .map(([name, laneRuns]) => ({
       name,
-      runs: [...laneRuns].sort((a, b) => b.started_at.localeCompare(a.started_at)),
+      runs: [...laneRuns].sort((a, b) => b.run.started_at.localeCompare(a.run.started_at)),
     }))
-    .sort((a, b) => (b.runs[0]?.started_at ?? "").localeCompare(a.runs[0]?.started_at ?? ""));
+    .sort((a, b) => (b.runs[0]?.run.started_at ?? "").localeCompare(a.runs[0]?.run.started_at ?? ""));
 }
 
 /** One run: its name, state, sessions, tokens, last event and, for the owner, End run. */
 function WorkflowRunRow({
   run,
+  userId,
+  before,
   owned,
   onEnded,
 }: {
   run: WorkflowRun;
+  userId: string;
+  before?: string;
   owned: boolean;
   onEnded: () => void;
 }) {
-  const key = ["workflow-run-row", run.workflow_id, run.run_id];
+  const key = [...workflowKeys.runs(userId, run.workflow_id), "row", run.run_id];
   const detail = useQuery({
     queryKey: key,
-    queryFn: ({ signal }) => fetchWorkflowRuns(run.workflow_id, undefined, signal)
-      .then((runs) => runs.find((row) => row.run_id === run.run_id) ?? run),
+    queryFn: ({ signal }) => fetchWorkflowRuns(run.workflow_id, before, signal)
+      .then((runs) => runs.find((row) => row.run_id === run.run_id) ?? null),
     initialData: run,
   });
-  useLiveSubjects(run.ended_at === null ? [liveSubject.traceRun(run.run_id)] : [], key);
+  // An ended run drops its subscription; a reopen arrives as trace_folder and re-reads the list.
+  useLiveSubjects(detail.data?.ended_at === null ? [liveSubject.traceRun(run.run_id)] : [], key);
   const shown = detail.data ?? run;
   return (
     <li aria-label={shown.name} className="flex flex-wrap items-center gap-2">

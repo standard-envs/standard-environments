@@ -2,7 +2,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
-import { useState, type ReactNode } from "react";
+import { useCallback, useState, type ReactNode } from "react";
 
 import { Chip, type ChipProps } from "@/components/ui/chip";
 import { DatasetRequestError } from "@/data/dataset-client";
@@ -82,6 +82,7 @@ export function AgentTraces() {
 /** One folder and its groups, re-read when its own `trace_folder` subject changes. */
 function TraceFolderRow({ folder, userId }: { folder: TraceFolder; userId: string }) {
   const [runsShown, setRunsShown] = useState(false);
+  const reportRuns = useCallback((count: number) => setRunsShown(count > 0), []);
   const key = traceKeys.folder(userId, folder.folder_id);
   // Review note: one read per folder, kept without a measured cost (CLAUDE.md Code 12, Evidence 4):
   // a folder's notice re-reads only that folder, and no incident has shown a caller with many folders.
@@ -108,7 +109,7 @@ function TraceFolderRow({ folder, userId }: { folder: TraceFolder; userId: strin
           workflowId={folder.folder_id}
           userId={userId}
           owned={folder.owner_id === userId}
-          onRuns={(count) => setRunsShown(count > 0)}
+          onRuns={reportRuns}
         />
       ) : null}
       {detail.data?.groups.length ? (
