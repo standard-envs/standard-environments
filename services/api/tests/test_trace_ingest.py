@@ -944,18 +944,18 @@ def test_a_step_id_past_its_column_is_invalid() -> None:
 
 def test_every_float_of_the_live_tables_must_be_finite() -> None:
     """Postgres sorts NaN and Infinity above every number, so `>= 0` alone would store
-    them; one check of the column has to refuse all three."""
-    refused = ("'NaN'", "'Infinity'", "'-Infinity'")
+    them; each float column has a check that is exactly this one."""
+    refused = "('NaN'::float8, 'Infinity'::float8, '-Infinity'::float8)"
     unguarded = [
         f"{table.name}.{column.name}"
         for table in (TraceRun.__table__, TraceSession.__table__)
         for column in table.columns
         if isinstance(column.type, sa.Numeric)
-        and not any(
-            f"{column.name} NOT IN (" in str(check.sqltext)
-            and all(value in str(check.sqltext) for value in refused)
+        and f"{column.name} NOT IN {refused}"
+        not in [
+            str(check.sqltext)
             for check in table.constraints
             if isinstance(check, sa.CheckConstraint)
-        )
+        ]
     ]
     assert unguarded == []
