@@ -1,0 +1,14 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1227-analyze-help-texts"
+  at: "2026-12-22T02:05:19.875662Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for the four changed texts and their terms (Share of attempts, Whiskers, Tool calls in the primary trajectory, Read plus search, Codex script, pass rate, Rasch, read:edit). None states them as written. Read lines 1057-1063, 2302-2330, 3248-3256, 3333-3346 and 3366-3396. Not read: the rest of the note; the rules in unread lines were not re-verified."
+  details: "Nothing in the note changed. It was named because board-model.ts changed (the pass-rate and Rasch ability help texts, lines 48 and 51); the note states neither text."
+- note: "okf/adrs/adr-0035-gateway-ttft-read-time-attribution.md"
+  by: "claude/sta-1227-analyze-help-texts"
+  at: "2026-12-22T02:05:22.358936Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the ADR for the changed method texts and their terms (tool calls, read:edit, Codex script, primary trajectory, Share of, Whiskers). None found; the only mention of metric_registry.py is its sources list (line 12). Read lines 1-12 (front matter). Not read: the ADR body and the TTFT rows it covers."
+  details: "Nothing in the ADR changed. It was named because metric_registry.py changed (the tool_calls and read_edit_ratio method strings, lines 690 and 775), which the ADR does not describe."
