@@ -89,6 +89,8 @@ class Session:
     row: dict[str, Any]
     #: Files the session filled before `file`; the byte cursor runs through them all.
     earlier: tuple[Path, ...] = ()
+    #: When the parent's turns began, which a sub-agent's own log never says.
+    parent_turns: list[str] | None = None
     #: Zero-cursor fields shared by a new session and a rewind to the start.
     INITIAL_CURSOR: ClassVar[dict[str, Any]] = {
         "offset": 0,
@@ -190,9 +192,6 @@ class Session:
                 base_step=self.row["last_step_id"],
             )
         )
-        parent = (self.row.get("carried") or {}).get("parent")
-        if rewind and parent is not None:
-            changes["carried"] = {"parent": parent}
         saved = self.row.get("saved")
         if target.cli.reset_saved is not None and isinstance(saved, dict):
             changes["saved"] = target.cli.reset_saved(saved, rewind)
@@ -224,6 +223,9 @@ class Session:
         data = self.reset_history(target, data)
         while True:
             pending = row.get("pending")
+            if self.parent_turns is not None and not pending:
+                known = row.get("carried") or {}
+                row["carried"] = {**known, "parent": self.parent_turns}
             length = pending["length"] if pending else len(data)
             if length > len(data):
                 raise UploadFailed("transcript shortened during retry")

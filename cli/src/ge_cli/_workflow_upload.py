@@ -106,11 +106,7 @@ def _flush(lead: Session, target: Destination, batches: list[list[str]]) -> None
             with active.record_refusal():
                 data = active.reset_history(target, data)
                 parent = rows.get(active.row.get("parent_session"), {})
-                turns = (parent.get("carried") or {}).get("turns")
-                if turns is not None and not active.row.get("pending"):
-                    # Its own log never says whether its parent's turn was private.
-                    known = active.row.get("carried") or {}
-                    active.row["carried"] = {**known, "parent": turns}
+                active.parent_turns = (parent.get("carried") or {}).get("turns")
                 if target.cli.prepare_read is not None:
                     data = target.cli.prepare_read(lead, active, target, data)
                 active.send(

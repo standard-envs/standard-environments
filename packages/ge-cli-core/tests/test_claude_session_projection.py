@@ -483,6 +483,13 @@ def test_a_subagent_shows_only_what_its_parents_turn_does(
     assert [step["message"] for step in piece.steps] == expected
 
 
+def test_a_message_does_not_reopen_a_private_subagent() -> None:
+    """Its own work goes on around the message its parent's public turn sends it."""
+    known = {"parent": [f"1970-01-01T00:00:{at:02}.000Z" for at in (3, 7)]}
+    lines = [_said("task", 5), _said("more", 8), _reply("work", 9)]
+    assert _shown(lines, 2, 4, carried=known) == []
+
+
 def test_a_repaired_history_keeps_the_open_turn_private() -> None:
     """The repair renumbers the intervals; the prompt's own time still tells."""
     first = project_claude_session(

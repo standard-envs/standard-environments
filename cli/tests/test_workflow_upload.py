@@ -1174,6 +1174,39 @@ def test_prompt_and_end_in_one_burst(transcript, sent, end_first):
     assert [route for route, _ in sent[3:]] == ([] if end_first else ["end"])
 
 
+def test_a_replayed_subagent_then_reads_its_parents_newer_turn(transcript, monkeypatch):
+    """The retry keeps what it first knew; the bytes after it must not."""
+    from ge_cli._workflow_upload import upload
+
+    requests: list[tuple[str, dict]] = []
+
+    def accept(request):
+        """Lose the first reply about the sub-agent and take everything else."""
+        body = json.loads(request.content)
+        first = all(sent.get("session") != "child" for _, sent in requests)
+        requests.append((request.url.path.rsplit("/", 1)[-1], body))
+        if body.get("session") == "child" and first:
+            raise httpx.ReadError("lost")
+        steps = body.get("steps")
+        return _receipt(body.get("batch", 0), steps[-1]["step_id"] if steps else 0)
+
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(accept))
+    )
+    transcript.write_text(_dated(_line("user", "ask"), 0) + _dated(_spawn("call"), 0))
+    _subagents(transcript, child=("call", _dated(_line("user", "task"), 1)))
+    upload(_event(transcript, "PostToolUse"))
+    _switch(monkeypatch, 2, off=True)
+    _switch(monkeypatch, 4, off=False)
+    with transcript.open("a") as stream:
+        stream.write(_dated(_line("user", "next"), 5))
+    child = transcript.with_suffix("") / "subagents" / "agent-child.jsonl"
+    with child.open("a") as stream:
+        stream.write(_dated(_line("user", "message"), 6))
+    upload(_event(transcript, "PostToolUse"))
+    assert _texts_by_session(requests)["child"] == ["task", "task", "message"]
+
+
 def test_off_during_read_never_submits_a_private_session(transcript, sent, monkeypatch):
     """A stale worker must not record a pending request for newly private data."""
     from ge_cli._workflow_batches import Session

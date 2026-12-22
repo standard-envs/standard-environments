@@ -466,12 +466,13 @@ class TracingPeriods:
         return None if instant is None else bisect_right(self.boundaries, instant)
 
     def open_turn(self, known: dict[str, Any], now: Any) -> None:
-        """Keep the first prompt of each interval in *known*. A sub-agent's counts
-        only after one of its parent's in the same interval."""
+        """Keep the first prompt of each interval in *known*. A sub-agent's counts only
+        after one of its parent's there, and never once its first one did not."""
         here, at = self.interval(now), _instant(now)
-        if at is None or self._within(here, known.get("turns")):
+        turns, parent = known.get("turns"), known.get("parent")
+        if at is None or turns == [] or self._within(here, turns):
             return
-        turns, parent = known.setdefault("turns", []), known.get("parent")
+        turns = known.setdefault("turns", [])
         if parent is None or any(
             (_instant(turn) or 0) <= at for turn in self._within(here, parent)
         ):

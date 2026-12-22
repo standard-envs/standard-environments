@@ -19,3 +19,10 @@
   status: pass
   method: "Read docs-authoring.md:130-146 against the switch sentences of cli-workflow-p in docs_seed/cli.json. The rest was not read again."
   details: "The workflow tracing section says what a switch in the middle of a turn keeps back."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1443-switch-turns"
+  at: "2026-12-22T22:25:43.105567Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:460-486 against TracingPeriods in claude_code_projection.py, Session.send in _workflow_batches.py and _flush in _workflow_upload.py. The rest was not read again."
+  details: "A sub-agent started in a private turn stays private, and a recap is held back when no prompt is known."
