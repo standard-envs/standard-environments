@@ -2182,7 +2182,7 @@ start-up pass against the same database, or the live drain), so the pass goes on
 later start-up marks. It sets no class: `queue_failure_classes`, a later step of the same
 start-up pass, applies `class_of_failure` to every stored failed outcome and queues each
 family holding one stored under another class or none, so the ordinary drain re-projects it
-and marks its boards (STA-1222; 883 of 1,996 failed outcomes in 205 families, 2026-12-22).
+and marks its boards (STA-1222; 1,530 of 1,996 failed outcomes in 469 families, 2026-12-22).
 A corrected family no longer matches. One an older worker projects after the pass waits for
 the family's next change or a worker restart.
 
@@ -3327,14 +3327,22 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   None counts in reward, cost, tokens, wall time, reward Sectors cells, or the public `measures`, `bytask`, and sectors parts (which read reward cells and `MEASURED` only).
   Only a failed attempt takes a failure
   class, so a scored attempt in a job with a reason stays plain
-  scored. The first rule that matches decides, on every lane: `system` when the payer rule
-  (`payer.failure_class`) names the job's reason the platform's; `grader` when the job is a
-  regrade (`retry_of_trial_id`), which runs no agent, or the attempt recorded phase
-  `verifier`; `system` when its code says the task's image never came up
-  (`task_image_build_failed`, `environment_image_unavailable`); else `agent`, a failed
-  attempt with no reason or record included (STA-1222). `agent_environment_error` stays
-  `agent`, since its rows do not record which were the platform's fault. The payer rule
-  itself is unchanged, so no charge moves. An `agent` failure counts in the outcome
+  scored. The first rule that matches decides, on every lane (`class_of_failure`, STA-1222):
+  1. `system` when the payer rule (`payer.failure_class`) names the job's reason the
+     platform's, whatever phase the attempt recorded.
+  2. `grader` when the job is a regrade (`retry_of_trial_id`), which runs no agent, or the
+     attempt recorded phase `verifier`.
+  3. `system` when its code says the task's image never came up (`IMAGE_FAILURES`:
+     `task_image_build_failed`, `task_image_build_setup_failed`,
+     `environment_image_unavailable`).
+  4. `system` when the agent wrote nothing (`agent_wrote_nothing`): `trials.n_output_tokens`
+     is exactly 0, or it is null and neither the trial nor any step records an agent start.
+  5. `agent` for the rest, an attempt whose agent started with no output count recorded and
+     one with no reason or record included.
+
+  Rule 4 reads no message or exception name, so a harness that crashes before its first token
+  is `system` too, and a quota, billing or network stop after output began stays `agent`.
+  The payer rule itself is unchanged, so no charge moves. An `agent` failure counts in the outcome
   breakdown and the agent failure rate; a void, unscored, grading-failed or platform-failed
   attempt shows in the outcome breakdown only, a grading failure as Failed (grading). Reward, cost, tokens, time and criteria come from scored attempts, as the
   leaderboard's usage does.

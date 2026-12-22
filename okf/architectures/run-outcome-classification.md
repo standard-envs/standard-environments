@@ -301,9 +301,11 @@ file creates no execution, trial evidence, grading event, or outcome projection.
 | ungraded agent error | a finished attempt where every recorded exception is an exhausted budget (`error_policy.exhausted_budget`: its row counts the reward and grades; Harbor's `AGENT_EXHAUSTED_BUDGET` cause before 0.28), the verifier started at the root or a step, and there is no reward at either level and no reward error | ingestion scores `reward` 0 (`scored`) and marks a timeout-only zero with `_ge_timeout_zero` or another budget zero with `_ge_budget_zero` |
 | void | Harbor raised an exception other than a successfully graded agent error, or a reward dimension is `errored`, and the attempt is not a failed attempt; decided by the trial-outcome query in `run_groups.py`, not by `attempt_outcome.py` | `exception_type` set or an `errored` reward row |
 
-The Analyze board splits failed attempts into `agent`, `grader` and `system` from the
-recorded phase and code and the regrade link (`board_inputs.class_of_failure`), and only
-`agent` raises its agent failure rate; [Analyze board](analyze-board.md) lists the rule.
+The Analyze board splits failed attempts into `agent`, `grader` and `system`
+(`board_inputs.class_of_failure`) from, in this order, the job's failure reason, the regrade
+link and recorded phase, the recorded image code, and whether the agent started and what
+output it recorded. Only `agent` raises its agent failure rate; [Analyze board](analyze-board.md)
+lists the rule.
 
 The SFT and DPO export on both benchmark pages excludes failed attempts, no answers, refusals and errored rewards. A graded zero can serve as a rejected completion if the agent answered and the verifier scored it. The export leaves the original classification unchanged.
 

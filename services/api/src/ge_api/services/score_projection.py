@@ -1857,9 +1857,9 @@ async def queue_refusal_labels(sessions: async_sessionmaker[AsyncSession]) -> in
 
 
 async def queue_failure_classes(sessions: async_sessionmaker[AsyncSession]) -> int:
-    """Queue each family whose stored failure classes predate the grading class, so its
+    """Queue each family whose stored failure classes predate `class_of_failure`, so its
     projection corrects them and marks its boards; returns how many."""
-    # Read-only on production (2026-12-22): 883 of 1,996 failed outcomes, 205 families;
+    # Read-only on production (2026-12-22): 1,530 of 1,996 failed outcomes, 469 families;
     # a re-projected family no longer matches, so each is queued once.
     async with sessions() as session:
         families = await misclassed_families(session)
