@@ -1,0 +1,33 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1235-cards-say-something"
+  at: "2026-12-22T09:15:47.559677Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited passages after the edit: leaders and reversal, Retries per round, the By task opening, thin sectors, the one-value figure, Where the order changes, and the printed-value rule. Read them against ranked, retriedTotals, typicalTask, frontierScatter, headToHead and referenceJudgeBars in board-charts.ts, termScores, SectorRanks, ranking and alike in board-cards.tsx, and Figure in board-ui.tsx. The RandomBench counts are from scripts run on a saved copy of its board on 2026-12-22. The rest of the note was not read."
+  details: "Cards that would draw one bar show a figure; thin sectors draw no bars; By task opens on the typical task; Where the order changes names only a tested change of leader; a ranking leaves out a measure whose bars print one value."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-1235-cards-say-something"
+  at: "2026-12-22T09:15:50.820007Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited passages after the edit: the thin flag of the analysis part, the tile's thin term and one-model figure, See more under a thin term, By task's opening task and the one-group tile. Read them against sectorShown, fewTasks, oneFigure, render, place and tell in landing analysis.ts and typicalTask, taskPicker and barTile in analysis-more.ts. The rest of the note was not read."
+  details: "The public page draws no figures for a thin term, shows one group's value as a figure, and opens By task on the typical task."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1235-cards-say-something"
+  at: "2026-12-22T09:15:54.637688Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence on the Custom benchmarks guide's See more entry against that guide entry and barTile.draw in landing analysis-more.ts, and the two other passages a search for By task, See more, thin and Retries per round found. The rest was not read."
+  details: "The See more entry also covers thin terms."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-1235-cards-say-something"
+  at: "2026-12-22T09:15:58.687754Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched both notes for analyze-board/, By task, See more, thin term or sector, Where the order, Retries per round, analysis-more, typical task and oneFigure. One hit, main-vm's sentence on the public Benchmarks page's See more tiles, was read and still holds. Neither note was read otherwise."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1235-cards-say-something"
+  at: "2026-12-22T09:15:58.687754Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched both notes for analyze-board/, By task, See more, thin term or sector, Where the order, Retries per round, analysis-more, typical task and oneFigure. One hit, main-vm's sentence on the public Benchmarks page's See more tiles, was read and still holds. Neither note was read otherwise."

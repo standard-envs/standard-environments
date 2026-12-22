@@ -22,6 +22,8 @@ function patched(patch: Record<string, unknown> = {}): View {
 
 /** The last chart drawn, as run group and value per bar, left to right. */
 const bars = () => ((drawn.at(-1)!.opt.series as { data: { cfg: string; value: number }[] }[])[0].data.map((d) => [d.cfg, d.value]));
+/** The last figure drawn in place of one bar, as its name and printed value. */
+const figure = () => { const { name, values } = drawn.at(-1)!.figure!; return [name, values[0][1]]; };
 /** The stored mean reward of each run group on *task*, best first, as By task's bars draw it. */
 const means = (task: string) => stored.cells.filter((c) => c.key === "reward" && c.task === task).map((c) => [c.config, c.mean]).sort((a, b) => (b[1] as number) - (a[1] as number));
 /** The task select and its options' tasks, in order. */
@@ -29,14 +31,15 @@ const taskSelect = () => screen.getByRole("combobox", { name: "Task" }) as HTMLS
 const options = () => [...taskSelect().options].map((o) => o.value);
 const [t0, t1, t2] = stored.tasks.map((t) => t.task);
 
-it("opens By task's chart on the task where the run groups differ most, the table's order, and redraws the task picked", () => {
+it("opens By task's chart on the typical task, lists the widest gap first, and redraws the task picked", () => {
   render(<TaskBars v={patched()} metric="reward" draw={draw} />);
   // Rewards 1.0 and 0.4 differ by 0.6 on the first task, 0.2 on the others, which keep the board's task order.
   expect(options()).toEqual([t0, t1, t2]);
-  expect(taskSelect().value).toBe(t0);
-  expect(bars()).toEqual(means(t0));
-  fireEvent.change(taskSelect(), { target: { value: t2 } });
+  // The groups' medians are 0.6 and 0.4, which the third task holds exactly.
+  expect(taskSelect().value).toBe(t2);
   expect(bars()).toEqual(means(t2));
+  fireEvent.change(taskSelect(), { target: { value: t0 } });
+  expect(bars()).toEqual(means(t0));
 });
 
 it("narrows the task select to the search, picks its first match, and draws no bars when nothing matches", () => {
@@ -108,7 +111,8 @@ it("opens pass@k on the largest k every reran run group stores, and redraws on t
   fireEvent.click(screen.getByRole("button", { name: "pass^k" }));
   expect(bars()).toEqual([["c0", 0.3], ["c1", 0.25]]);
   fireEvent.click(screen.getByRole("button", { name: "3" }));
-  expect(bars()).toEqual([["c0", 0.2]]);
+  expect(drawn.at(-1)!.figure!.config).toBe("c0");
+  expect(figure()[1]).toBe("0.20");
 });
 
 it("lets the viewer pick a named reference judge and switch between ROC-AUC, Precision and Recall", () => {
@@ -134,17 +138,15 @@ it("lets the viewer pick a named reference judge and switch between ROC-AUC, Pre
   render(<ReferenceJudgeBars v={patched({ stats: { ...stored.stats, judging } })} draw={draw} />);
   const select = screen.getByRole("combobox", { name: "Reference judge" }) as HTMLSelectElement;
   expect([...select.options].map((o) => o.value)).toEqual(["claude-code claude-haiku-5-5", "codex gpt-6-luna"]);
-  /** Return the drawn upright bars as [candidateName, value] pairs. */
-  const firstBar = () => ((drawn.at(-1)!.opt.series as { data: { name: string; value: number }[] }[])[0].data.map((d) => [d.name, d.value]));
-  expect(firstBar()).toEqual([["codex gpt-6-luna", 0.5]]);
+  expect(figure()).toEqual(["codex gpt-6-luna", "0.50"]);
 
   fireEvent.click(screen.getByRole("button", { name: "Precision" }));
-  expect(firstBar()).toEqual([["codex gpt-6-luna", 0.67]]);
+  expect(figure()).toEqual(["codex gpt-6-luna", "0.67"]);
 
   fireEvent.change(select, { target: { value: "codex gpt-6-luna" } });
   expect(drawn.at(-1)!.empty).toContain("Precision is unavailable");
   fireEvent.click(screen.getByRole("button", { name: "ROC-AUC" }));
-  expect(firstBar()).toEqual([["claude-code claude-haiku-5-5", 0.75]]);
+  expect(figure()).toEqual(["claude-code claude-haiku-5-5", "0.75"]);
   expect(screen.getByText("Ref ≥ 0.50")).toBeTruthy();
   expect(screen.getByText("Ref < 0.50")).toBeTruthy();
   expect(screen.getByText("–")).toBeTruthy();

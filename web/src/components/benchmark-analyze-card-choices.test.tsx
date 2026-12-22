@@ -149,7 +149,7 @@ async function pickInChart(read = firstTokenRead()) {
 /** The By task card's article as drawn now. */
 const byTaskArticle = () => within(screen.getByRole("region", { name: "Time and speed" })).getByRole("heading", { name: /^By task/ }).closest("article")!;
 
-it("opens By task's chart on its first task with no search after the same return, as either could name a task now hidden", async () => {
+it("opens By task's chart on its opening task with no search after the same return, as either could name a task now hidden", async () => {
   const { replica, pages, first, chosen } = await pickInChart();
   withdraw(replica);
   act(() => pages[0]());
@@ -173,7 +173,7 @@ it("keeps the first-token configuration card's measure and rows across the same 
   expect(card().getAllByRole("button", { pressed: true }).map((b: HTMLElement) => b.textContent)).toEqual(chosen);
 });
 
-it("reopens By task's chart on the first listed task when the picked one is gone", async () => {
+it("reopens By task's chart on the task it opens on when the picked one is gone", async () => {
   vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.test");
   window.history.replaceState(null, "", "/?view=analyze");
   const replica = pageReplica((args) => pageRow(args, { total: 81 }));
@@ -191,8 +191,7 @@ it("reopens By task's chart on the first listed task when the picked one is gone
   withdraw(replica);
   act(() => pages[0]());
   const back = choices(await byTask());
-  expect(back.task).not.toBe(other);
-  expect(back.task).toBe((within(screen.getByRole("region", { name: "Time and speed" })).getAllByRole("combobox", { name: "Task" })[0] as HTMLSelectElement).options[0].value);
+  expect(back.task).toBe(first);
 });
 
 it("reopens By task's choices on what the returned board still offers", async () => {

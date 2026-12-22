@@ -341,3 +341,21 @@ test("a group the term scores zero keeps its zero bar and table row under Score 
   assert.equal(rows.length, 3, "the zero group keeps its table row");
   assert.ok(rows.some(/** Whether *row* is the zero group's. */ row => row.textContent.includes(content.models[0].model)), "and the row is the zero group's");
 });
+
+test("a picked thin term says why in each See more tile and asks for no part, while By task still draws the term's tasks one at a time", /** Fails if a sector of under five tasks draws a sum or a median, or hides its tasks. */ async () => {
+  const content = termContent();
+  content.domains[0].thin = true;
+  const { root, view, charts, more } = await opened(listing(undefined, content));
+  view.setByTask("input_tokens", partOf("input_tokens"));
+  const asked = more.asks.length, few = "Software & Computing has 3 tasks, too few to compare models on.";
+  chip(root, "Software").click();
+  for (const title of ["Per round", "Ranked", "Median wall time per trial", "Score per $100"]) {
+    const node = tile(root, title);
+    assert.deepEqual([node.hidden, node.querySelector(".noPairs")?.textContent, node.querySelector(".barFrame").hidden, node.querySelectorAll("tbody tr").length], [false, few, true, 0], title);
+  }
+  assert.deepEqual(more.asks.slice(asked), []);
+  // Rows 0, 1 and 3 ran a and c; a lies 1,000 to 4,000 from each one's median and c 2,000 to 6,000, so it opens on a.
+  close(drawn(root, charts, BY_TASK), [1000, 2000, 4000], BY_TASK);
+  chip(root, "All").click();
+  assert.equal(tile(root, "Per round").querySelector(".noPairs"), null);
+});

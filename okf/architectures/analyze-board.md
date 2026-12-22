@@ -1580,15 +1580,15 @@ The board build adds three sections to the document, and the status read adds on
     its larger axis). The web shows a dash on a board without `shuffled_marks`;
   - the compared configurations' order per term on the tasks they all ran, with Kendall tau-b
     over their reward values against their overall ones (a tie counts as a tie). `leaders`
-    names the ones sharing the term's top value. `reversal` (the web's "Leader differs") is
+    names the ones sharing the term's top value. `reversal` (the web's "Place changes") is
     true only when none of them leads overall and each is really ahead of every overall leader
     on those tasks (STA-1225, 2026-12-22): `analyze_statistics.pair`'s paired t p, or its sign
     test p when every difference is equal and not zero, the largest of the pairs on a tie, then
-    Benjamini-Hochberg over the axis's terms with another leader, q below 0.10. Any other lead
-    shows an empty cell. With RandomBench's rewards shuffled between groups 400 times, so no
+    Benjamini-Hochberg over the axis's terms with another leader, q below 0.10. The web
+    names no other move ("Where the order changes" under "Rules that hide"). With RandomBench's rewards shuffled between groups 400 times, so no
     lead was real, this said yes on 9% of the boards and a paired bootstrap on 83%. On the real
-    board it says yes in 0 of 26 terms, where the untested rule said 21. The web shows a dash
-    for a row without `leaders`, stored before the test;
+    board it says yes in 0 of 26 terms, where the untested rule said 21. A row without `leaders`
+    was stored before the test, so the web reads no change from it;
   - the sector-balanced score beside the task-weighted one.
 
   The overall order and the task-weighted score are taken over the board's shared tasks
@@ -3061,6 +3061,7 @@ were deleted with `PassLineField` moved into `benchmark-analyze.tsx`. `t-spread`
 bar with Highest/Upper quartile/Lower quartile/Lowest spread lines in the hover tooltip. Per round
 still sums each task's mean over counted attempts (`usage.rounds`) with "Tasks summed" on hover,
 and Retries per round still shows only when some run group retried (`retried_tasks > 0`) in a round that covers half of its scored tasks.
+Since 2026-12-22 (STA-1235) it draws only the run groups that retried, a recorded $0 included, and counts the rest under the chart ("9 run groups did not retry.").
 By task's chart draws upright bars from 0 on a linear axis, as the public page's By task does
 (2026-12-01, STA-109); its table still compares by ratio where `logScale` holds over the values it shows (`taskGaps`). Where the time goes draws each part as
 its share of the run group's total, with that total printed at the bar's end (it
@@ -3099,7 +3100,7 @@ names one (`card.info`), and the measure it draws otherwise. A card that draws s
 run groups but not others names the missing ones under it ("No value here for: …"), and
 so does a card that draws none of them; one the half rule leaves out has its count
 beside its name ("Argon 4 high (57 of 362 tasks)", STA-1218). Upright bar rows give these notes the row's width while
-the chart keeps its fitted width, so a single bar does not narrow the text. A Ranked row of a run
+the chart keeps its fitted width, so few bars do not narrow the text. A Ranked row of a run
 group scored on only some tasks prints no coverage note beside its value; its hover card's subtitle
 carries "(n/N tasks)". One whose
 measure passes the half rule on fewer tasks than it was scored on (368 stored rows of complete run groups, mostly cost and
@@ -3109,7 +3110,8 @@ or leaving the lineup never repaints it. The lineup adds weight instead: its mem
 drawn heavier and labelled, and stacked bars dim the rest.
 A card with an All/Lineup switch draws only the lineup while the lineup holds at least
 one run group but fewer than the board, and every run group when the lineup is empty or
-holds them all, so narrowing the lineup to one run group shows that run group on its own.
+holds them all, so narrowing the lineup to one run group shows that run group on its own, as a figure
+("One value is a figure" under "Rules that hide").
 Pressing All or Lineup on a card keeps that card's choice as the lineup changes; the other
 cards keep following the lineup. With no lineup chosen, the lineup bar says every chart
 shows every run group "except one set to Lineup". Coverage, both By task cards, Tools called,
@@ -3180,8 +3182,11 @@ reference line (2026-12-01, STA-109; an interaction plot per task, a coverage cu
 search box over a task select and one upright bar per measured group in scope, its mean on the task picked
 (`board-charts.taskBars`), sized by `rowFit` as a ringless row; hover gives its trials there and, where the
 board stores them, the field's median and range on the task. The select lists the tasks some group in scope
-has a value for, in the table's "Where they differ most" order (`taskGaps`), so both views open on
-one task; a pick stays while the search lists it. Coverage (`CoverBars`) is a Line τ select of every
+has a value for, in the table's "Where they differ most" order (`taskGaps`). The chart opens on the typical task
+(`typicalTask`, 2026-12-22, STA-1235): of the tasks the most groups in scope have a value on, the one where those values lie
+closest to each group's own stored median. A search opens on its first match, and a pick stays while the search lists it.
+The task of largest gap, where it opened before, is an outlier by construction: on RandomBench its longest wall time bar was 172
+times the middle one, against 3.5 times on the typical task. The table still opens on that order, which its pressed button names. Coverage (`CoverBars`) is a Line τ select of every
 stored line, opening at 0.50, over each lineup run group's share of tasks reaching it (`coverBars`).
 pass@k (`PassBars`) is a pass@k / pass^k switch and a chip per stored k over each lineup run group's
 rate at the board's pass line (`passBars`), opening on the largest k every lineup run group that reran
@@ -3256,8 +3261,10 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   so the projector and the board compute none of them, on every lane.
 - **The Sector section shows only on a board with 30 tasks labelled by domain and three
   domains of five or more tasks (2026-11-04).** Otherwise the board says so with its counts.
-  A sector under five tasks is shown, marked thin, and never marked strong or weak, ranked or
-  counted in the balanced score. For a viewer who cannot see one of a sector's tasks, a
+  A sector under five tasks keeps its chip and slice, marked thin, and is never marked strong or weak, ranked or
+  counted in the balanced score. Since 2026-12-22 (STA-1235) picking it on What the benchmark is made of draws no bars: the card says how many tasks it has
+  and how many it needs, on every measure. The public page draws none too, in the Analysis tile or in See more's tiles but By
+  task. RandomBench has two such capabilities, of 3 and 2 tasks. This holds on every lane. For a viewer who cannot see one of a sector's tasks, a
   sector of fewer than three tasks keeps its count and loses its figures
   (`analyze_stats._trim_hidden_sectors`), since a mean over so few would reveal that task.
 - **"What the benchmark is made of" is one card: a measure switch, an axis switch and term chips, then a row of the ring beside the
@@ -3296,7 +3303,7 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   own `value` over the board (`overallScores`), so a term, All and the ranking cards use the registry's aggregate for a measure
   (STA-1224). A board stored before 2026-12-22 has no `value` on its cells, so its bars, on a term and on All, are means until it is rebuilt. A term bar's hover names its scored tasks for reward or tasks
   measured otherwise, and its 95% interval where the cell stores one. The sector table, the card naming one sector under
-  the ring and the slice pick are gone; a thin term's bar values print in the muted colour (`termScores`), as its chip is greyed. Every sector is a slice, plus a grey "No label" slice for unlabelled tasks, so the
+  the ring and the slice pick are gone; a thin term draws no bars and gives its task count and the least it needs instead (`termScores`, 2026-12-22, STA-1235). Every sector is a slice, plus a grey "No label" slice for unlabelled tasks, so the
   slices sum to the board's tasks (`chart-primitives.sectorSlices`), and that total sits in the
   ring's middle. `chart-primitives.sectorPie(v, axis, size, definitions)` draws the ring from 56%
   to 88% of its radius, starting at 90 degrees, `size` pixels square, the `ring` `rowFit`
@@ -3580,15 +3587,30 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   - **Exempt: By task,** which shows one task's own mean, with the measure's other tasks one pick away.
   - The reward, pass, rank and pairwise figures rest on the scored tasks themselves.
   - This applies to every lane, harness and board kind alike.
+- **One value is a figure, not a chart (2026-12-22, STA-1235).** Where a card would draw one bar or one dot (a board or lineup
+  of one run group, one run group with a value, one candidate judge), it shows that value in large type with the run group's
+  swatch and name and the hover card's other lines, the 95% interval and task counts among them (`Built.figure`,
+  `board-ui.Figure`). The two frontier cards show reward beside cost or time. The name is a button that adds the run group to the
+  lineup or takes it out. Notes on run groups left out stay. Stacked bars, tables and rings are drawn as before, since they
+  show several values. The public page does the same in its Analysis tile and See more (`oneFigure`), hidden from a screen
+  reader, which reads the hidden table. This holds on every lane and board kind.
+- **Where the order changes names only a tested change of leader (2026-12-22, STA-1235).** Each row gives the sector, its
+  shared tasks, who leads it and Kendall tau. Place changes lists the places of the run groups in a `reversal`, and the column
+  is left out when no sector of the axis has one, as on RandomBench. The line above the table names the overall leader, and says
+  no sector's leader is ahead of it by more than chance when every row was tested and none is. The build tests no other place, so
+  none is named: 10 to 16 of RandomBench's 16 model groups change place in each of its 26 ranked sectors. A board of one compared run group
+  says it needs two, as Gap on shared tasks does. This holds on every lane.
 - **A measure with one value everywhere is not offered.** Ranked, By task,
   Time to first token by configuration and Failure signals omit a measure from the picker
   when it has at least two cells and every measured trial across those cells has the same
   value. The board compares the lowest and highest trial values. Equal cell means alone
   leave the measure selectable, as does a single cell on By task. The same rule applies to a single
-  model group across tasks. The card lists each omitted measure and its value under
-  "the same value wherever measured". If all measures are omitted, the card keeps its
-  title and that list. On RandomBench (2026-11-01)
-  one such Behaviour measure is models used (1). Failure signals says how many of all run groups
+  model group across tasks. Since 2026-12-22 (STA-1235) Ranked, Time to first token by configuration and Failure signals
+  also leave out a measure two or more run groups have when every bar would print the same text (`alike`, on the text
+  `uprightLabels` puts over a bar), as RandomBench's models used, 1.000 to 1.039, prints 1.0 sixteen times. By task still offers
+  such a measure, since single tasks can differ. The card lists each omitted measure and its value under
+  "the same value for every run group". If all measures are omitted, the card keeps its
+  title and that list. Failure signals says how many of all run groups
   record its measure. This applies to every lane alike.
 - **A recorded zero cannot sit on a log axis**, so the log frontier scatters (`cost_frontier`,
   `time_frontier`) leave a `$0` or `0 s` run group off the axis and name it under the chart in

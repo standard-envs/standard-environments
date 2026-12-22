@@ -5,7 +5,7 @@ import {
   frontierScatter, headToHead, judgeCases, judgeDumbbell, metricRows, outcomes,
   pairName, rankChart, ranked, retriedTotals, roundTotals, scopeIds, spread, stacked, taskDifficulty, taskQuality, tenthRow, thinRow,
 } from "./board-charts";
-import type { Built, Fit, View } from "./chart-primitives";
+import { uprightLabels, type Built, type Fit, type View } from "./chart-primitives";
 import { CoverBars, PassBars, ReferenceJudgeBars, TaskBars } from "./board-bars";
 import { bad, coversHalf, failedBy, fewN, fmt, INFO, isFullRounds, isMatched, meta, pIs, say, setName, type Model } from "./board-model";
 import { JudgesCompared, TaskTable, ToolTable, WeakTasks } from "./board-tables";
@@ -109,10 +109,17 @@ function bestCount(v: View, count: (id: string) => number | undefined): string {
 /** The measures of a list no run group covers half of its scored tasks with, each with its best count. */
 const thinOf = (v: View, keys: (v: View) => string[]) =>
   keys(v).filter((k) => v.m.has(k) && !covered(v, k)).map((k): [string, string] => [k, bestCount(v, (id) => v.m.stored(k, id)?.n)]);
-/** A ranking card's measures: those it offers, those left out for one value everywhere (`flat`) and those left out for too few tasks (`thin`);
-    one that is both is `thin` alone. */
+/** The value each run group's bar of a measure prints, one per run group a ranking draws. */
+const printed = (v: View, k: string) => v.m.ids.flatMap((id) => { const x = v.m.row(k, id)?.value; return bad(x) ? [] : [uprightLabels(meta(v.m, k).unit, x)[0]]; });
+/** The one value a measure left out as flat has, as its bars would print it. */
+export const flatValue = (v: View, k: string) => printed(v, k)[0] ?? fmt(meta(v.m, k).unit, v.m.peak(k));
+/** Whether two or more run groups' bars would all print one value, as RandomBench's 16 at 1.000 to 1.039 models used print 1.0 (2026-12-22). */
+const alike = (v: View, k: string) => { const all = printed(v, k); return all.length > 1 && new Set(all).size === 1; };
+/** A ranking card's measures: those it offers, those left out because every run group has or prints one value (`flat`) and those left
+    out for too few tasks (`thin`); one that is both is `thin` alone. */
 const ranking = (keys: (v: View) => string[]): Pick<Card, "list" | "flat" | "thin"> => ({
-  list: (v) => avail(v, keys).filter((k) => covered(v, k)), flat: (v) => flatOf(v, keys).filter((k) => covered(v, k)), thin: (v) => thinOf(v, keys) });
+  list: (v) => avail(v, keys).filter((k) => covered(v, k) && !alike(v, k)),
+  flat: (v) => keys(v).filter((k) => v.m.has(k) && covered(v, k) && (dropped(v, k) || alike(v, k))), thin: (v) => thinOf(v, keys) });
 /** The usage measures the board totals per round, in reading order. */
 const USAGE = ["cost_usd", "total_tokens", "input_tokens", "cached_tokens", "output_tokens", "reasoning_tokens"];
 /** The usage measures this board has covered totals for; one stored before them lists cost alone, so its cards say it is rebuilding. */

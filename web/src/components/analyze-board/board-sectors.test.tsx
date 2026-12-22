@@ -64,7 +64,7 @@ function view({ axes = true, scores = true } = {}): View {
 const rows = () => screen.getAllByRole("row").slice(1).map((r) => within(r).getAllByRole("cell").map((c) => c.textContent));
 
 /** What a table card is handed to draw a chart with; the stand-in records the chart and says only its row count. */
-const draw = (built: Built) => { handed.push(built); return <div role="img" aria-label="Bars" data-rows={(built.opt.series as { data: unknown[] }[])[0].data.length} />; };
+const draw = (built: Built) => { handed.push(built); return <div role="img" aria-label="Bars" data-rows={(built.opt.series as { data: unknown[] }[] | undefined)?.[0].data.length} />; };
 /** Whether a recorded chart option is the ring, which the composition card draws beside the bars. */
 const isRing = (b: unknown) => ((b as Built).opt.series as { type: string }[] | undefined)?.[0]?.type === "pie";
 
@@ -90,17 +90,47 @@ it("shows no mark from a board stored before the marks were tested by shuffling"
   expect(rows()[0].slice(1)).toEqual(["–", "–", "2"]);
 });
 
-it("orders the sectors whose order disagrees with the overall first", () => {
+/** The sector board with every axis's fields replaced by what *change* returns. */
+function withAxes(change: (axis: NonNullable<Board["sectors"]>["axes"][number]) => object, more: Partial<Board> = {}): View {
   const v = view();
+  const axes = v.m.d.sectors!.axes.map((x) => ({ ...x, ...change(x) }));
+  return { ...v, m: buildModel({ ...v.m.d, ...more, sectors: { ...v.m.d.sectors!, axes } } as Board) };
+}
+/** The order table's column names. */
+const columns = () => screen.getAllByRole("columnheader").map((c) => c.textContent);
+
+it("names each sector's leader and only the groups a tested change of leader moved, lowest agreement first", () => {
+  const v = view(), [a, b] = v.m.order.map((id) => v.m.label[id]);
   render(<SectorRanks v={v} />);
-  expect(rows().map((r) => [r[0], r[3], r[4]])).toEqual([["Second sector", "-1.00", "yes"], ["First sector", "1.00", ""]]);
+  expect(columns()).toEqual(["Sector", "Shared tasks", "Leader", "Place changes", "Kendall τ with overall"]);
+  expect(rows()).toEqual([["Second sector", "8", b, `${b} 2 to 1, ${a} 1 to 2`, "-1.00"], ["First sector", "20", a, "", "1.00"]]);
+  expect(screen.getByText(`${a} leads overall.`)).toBeTruthy();
 });
 
-it("says no answer yet, not yes, for a leader stored before leads were tested", () => {
-  const v = view();
-  const axes = v.m.d.sectors!.axes.map((x) => ({ ...x, ranks: x.ranks.map((r) => ({ ...r, leaders: undefined })) }));
-  render(<SectorRanks v={{ ...v, m: buildModel({ ...v.m.d, sectors: { ...v.m.d.sectors!, axes } } as Board) }} />);
-  expect(rows().map((r) => [r[0], r[4]])).toEqual([["Second sector", "–"], ["First sector", "–"]]);
+it("leaves Place changes out when no leader is really ahead, says so, and still names tied leaders", () => {
+  const v = withAxes((x) => ({ ranks: x.ranks.map((r) => ({ ...r, reversal: false, leaders: r.term === "s1" ? [...r.order] : r.leaders })) }));
+  const [a, b] = v.m.order.map((id) => v.m.label[id]);
+  render(<SectorRanks v={v} />);
+  expect(columns()).not.toContain("Place changes");
+  expect(rows().map((r) => [r[0], r[2]])).toEqual([["Second sector", b], ["First sector", `${a}, ${b}`]]);
+  expect(screen.getByText(`${a} leads overall. No sector has a leader ahead of it by more than chance.`)).toBeTruthy();
+});
+
+it("names the first stored group and claims no test for a board stored before leads were tested", () => {
+  const v = withAxes((x) => ({ ranks: x.ranks.map((r) => ({ ...r, leaders: undefined })) })), [a, b] = v.m.order.map((id) => v.m.label[id]);
+  render(<SectorRanks v={v} />);
+  expect(columns()).not.toContain("Place changes");
+  expect(rows().map((r) => [r[0], r[2]])).toEqual([["Second sector", b], ["First sector", a]]);
+  expect(screen.queryByText(/by more than chance/)).toBeNull();
+});
+
+it("says a one-group board needs a second group, and keeps the task reason for two groups with no shared sector", () => {
+  const one = stored as unknown as Board;
+  render(<SectorRanks v={withAxes(() => ({ ranks: [] }), { configurations: one.configurations.slice(0, 1) })} />);
+  expect(screen.getByText("Needs two or more compared run groups.")).toBeTruthy();
+  cleanup();
+  render(<SectorRanks v={withAxes(() => ({ ranks: [] }))} />);
+  expect(screen.getByText("No sector has five or more tasks every compared run group ran.")).toBeTruthy();
 });
 
 it("puts the sector-balanced score beside the task-weighted one", () => {
@@ -178,6 +208,8 @@ const barChars = () => {
 };
 /** The bars last drawn, as run group and value, best first. */
 const bars = () => ((handed.filter((b) => !isRing(b)).at(-1) as Built).opt.series as { data: { cfg: string; value: number }[] }[])[0].data.map((d) => [d.cfg, d.value]);
+/** The last figure the card was handed in place of one bar, as run group and printed value. */
+const figure = () => { const { config, values } = (handed.filter((b) => !isRing(b)).at(-1) as Built).figure!; return [config, values[0][1]]; };
 /** The chips of the shown axis, All first; the group is named for the axis. */
 const chips = (axis = "Domain") => within(screen.getByRole("group", { name: axis })).getAllByRole("button");
 /** Each chip's text and whether it is pressed. */
@@ -443,12 +475,14 @@ it("offers All first with the board's tasks, then a chip per term with a reward 
   expect(screen.getByRole("button", { name: "Second sector, 8 tasks" })).toBe(chips()[2]);
 });
 
-it("greys a thin term's chip even when it is pressed, as its bar values print muted", () => {
+it("greys a thin term's chip even when it is pressed, and gives the reason in place of its bars", () => {
   const v = view();
-  v.m.d.sectors!.axes[0].terms[1].thin = true;
+  Object.assign(v.m.d.sectors!.axes[0].terms[1], { thin: true, tasks: 3 });
   render(<SectorMix v={v} metric="reward" scope="all" draw={draw} />);
   fireEvent.click(chips()[2]);
   expect(chips()[2].className.split(" ")).toContain("text-muted");
+  const last = handed.filter((b) => !isRing(b)).at(-1) as Built;
+  expect([last.empty, last.opt.series]).toEqual(["Only 3 tasks; a sector's scores need 5", undefined]);
   fireEvent.click(chips()[1]);
   expect(chips()[1].className.split(" ")).toContain("text-text");
 });
@@ -473,7 +507,7 @@ it("redraws the bars for the term clicked from its reward cells, best first, and
   axis.cells = axis.cells.filter((c) => !(c.config === b && c.term === "s1"));
   render(<SectorMix v={v} metric="reward" scope="all" draw={draw} />);
   fireEvent.click(chips()[1]);
-  expect(bars()).toEqual([[a, 0.8]]);
+  expect(figure()).toEqual([a, "0.80"]);
   fireEvent.click(chips()[2]);
   expect(chips().map((c) => c.getAttribute("aria-pressed"))).toEqual(["false", "false", "true"]);
   expect(bars()).toEqual([[b, 0.7], [a, 0.3]]);
@@ -496,7 +530,7 @@ it("follows the lineup as every ranked chart does: only its run groups under Lin
   const { rerender } = render(<SectorMix v={v} metric="reward" scope="all" draw={draw} />);
   fireEvent.click(chips()[2]);
   rerender(<SectorMix v={only} metric="reward" scope="lineup" draw={draw} />);
-  expect(bars()).toEqual([[b, 0.7]]);
+  expect(figure()).toEqual([b, "0.70"]);
   rerender(<SectorMix v={only} metric="reward" scope="all" draw={draw} />);
   expect(bars()).toEqual([[b, 0.7], [a, 0.3]]);
 });
