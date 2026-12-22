@@ -107,8 +107,9 @@ The callback page posts `code` and `state` to `POST /repo-sources/github/connect
 `authorize_source_write` returns a second token, which can push a branch and open a pull
 request in that one repository as the App (`GithubApp.write_token`: `contents: write`,
 `pull_requests: write`, `metadata: read`). It is minted after the read checks below and
-only while the owner's permission on GitHub is `write` or `admin`; otherwise the source
-reads as `no-access`. When the installation's account has not approved the write
+only while the owner's permission on GitHub is `write` or `admin`; otherwise this call
+alone is refused as `no-access`, and an owner who can still read the repository keeps every
+read. When the installation's account has not approved the write
 permissions, `GithubPermissionsNotApproved` names the account and links the page that
 approves them. Every read keeps the read token, and nothing calls this one yet
 ([ADR-0085](../adrs/adr-0085-app-write-token.md)).
