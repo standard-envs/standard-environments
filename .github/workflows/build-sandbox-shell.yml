@@ -1,0 +1,70 @@
+name: Build sandbox shell image
+run-name: Build sandbox shell ${{ github.sha }}
+
+# Manual build and publish of our Ubuntu 26.04 sandbox shell base image (ACP-BASE).
+# Runs on beast, pushes to the dedicated public Artifact Registry repository, verifies an
+# anonymous pull by digest, and uploads shell.digest as an artifact for a digest-pin PR.
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: build-sandbox-shell
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main' && github.actor_id == '130847618'
+    runs-on: [self-hosted, beast]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build and push se-sandbox-shell for linux/amd64
+        id: build
+        run: |
+          set -euo pipefail
+          image="us-east1-docker.pkg.dev/general-envs-poc-20260824/se-sandbox-public/se-sandbox-shell"
+          tag="${image}:sha-${GITHUB_SHA}"
+          docker buildx build \
+            --platform linux/amd64 \
+            --file sandbox_image/shell.Dockerfile \
+            --tag "$tag" \
+            --push \
+            .
+          digest="$(docker buildx imagetools inspect --format '{{json .Manifest}}' "$tag" | jq -er '.digest')"
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || {
+            echo "unexpected manifest digest: $digest" >&2
+            exit 1
+          }
+          ref="${image}@${digest}"
+          printf '%s\n' "$ref" > "$RUNNER_TEMP/shell.digest"
+          echo "ref=${ref}" >> "$GITHUB_OUTPUT"
+      - name: Verify anonymous pull by digest
+        env:
+          DIGEST_REF: ${{ steps.build.outputs.ref }}
+        run: |
+          set -euo pipefail
+          anon_config="$RUNNER_TEMP/anon-docker-config"
+          rm -rf -- "$anon_config"
+          mkdir -p -- "$anon_config"
+          trap 'rm -rf -- "$anon_config"' EXIT
+          DOCKER_CONFIG="$anon_config" docker pull --platform linux/amd64 "$DIGEST_REF"
+      - name: Print pushed digest in step summary
+        run: |
+          set -euo pipefail
+          {
+            echo "### Published se-sandbox-shell"
+            echo ""
+            echo '```'
+            cat "$RUNNER_TEMP/shell.digest"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload shell.digest artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sandbox-shell-digest
+          overwrite: true
+          path: ${{ runner.temp }}/shell.digest
