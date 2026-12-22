@@ -181,12 +181,18 @@ and kinds, the launch form's route select lists each one (the same
 travels on the launch; with no list it falls back to the server's preferred
 credential (PR 346).
 
+**Hosted team credentials.** [ADR-0082](../adrs/adr-0082-team-credentials.md)
+lists the executable versions, routes and effort arguments for hosted teams.
+`resolve_team_seat` and `resolve_team_judge` check role-specific selections
+against the supplied catalogs. Compatibility alone grants no launch access.
+
 **460:** DeepSeek is the second `LITELLM_BYOK` row (`ModelProvider` in
 `model_providers.py`). A stored DeepSeek key adds a `byo_api_key` route exactly
 as CheaperInference's does, under the same `GE_CHEAPERINFERENCE_BYOK_ENABLED`
 switch, with the same OpenAI-compatible Harbor channel and no new credential
-channel; its models are `deepseek/<model>`. DeepSeek is run-surface only; the
-judge dropdown does not offer it. Its static prices include DeepSeek's peak cache-hit
+channel. Its models are `deepseek/<model>`. The provider registry also
+accepts `openai/byok/deepseek/<model>` for a keyed judge.
+Its static prices include DeepSeek's peak cache-hit
 rate (`ProviderPrice.input_cache_read_usd_per_million`, re-read 2026-11-17),
 which reaches both the catalog route price and the gateway registration.
 

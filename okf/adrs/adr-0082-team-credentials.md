@@ -1,0 +1,100 @@
+---
+type: adr
+title: "ADR-0082: Resolve each team seat and judge independently"
+description: "Match an exact executable version and route to a role's saved credential, model and reasoning level."
+resource: "packages/ge-core/src/ge_core/harbor/provider_support.py"
+tags: [adr, harbor, teams, credentials]
+status: stable
+timestamp: "2026-12-22"
+sources:
+  - "packages/ge-cli-core/src/ge_cli_core/models/model_providers.py"
+  - "packages/ge-cli-core/src/ge_cli_core/models/job_env.py"
+  - "packages/ge-cli-core/src/ge_cli_core/team.py"
+  - "packages/ge-core/src/ge_core/cli_listing.py"
+  - "packages/ge-core/src/ge_core/harbor/launch_options.py"
+  - "packages/ge-core/src/ge_core/harbor/provider_support.py"
+  - "packages/ge-core/tests/test_team_credentials.py"
+  - "services/api/src/ge_api/routers/team_plans.py"
+  - "services/api/tests/test_team_plans.py"
+related:
+  - "okf/adrs/adr-0040-cli-api-proxy.md"
+  - "okf/adrs/adr-0066-grader-credential-boundary.md"
+  - "okf/adrs/adr-0068-reasoning-effort-on-every-gateway-route.md"
+  - "okf/adrs/adr-0070-compaction-and-window-outside-scoring.md"
+  - "okf/adrs/adr-0080-hosted-team-harness-execution.md"
+links:
+  - "https://linear.app/standard-environments/issue/STA-1073"
+  - "https://linear.app/standard-environments/issue/STA-1070"
+---
+
+# ADR-0082: Resolve each team seat and judge independently
+
+For [STA-1073](https://linear.app/standard-environments/issue/STA-1073),
+each model-backed seat needs its own funding choice, including a seat
+that starts on a message. Two seats using the same model may spend on
+different accounts. The judge has a separate selection and lifetime.
+
+## Decision
+
+`resolve_team_seat` takes a member and either a saved credential ID or a
+complete catalog selection. A credential alone keeps the task's runtime.
+A replacement supplies the harness, model and reasoning together. A script
+takes no model, reasoning or credential. The caller must supply the chosen
+ID and role explicitly. There is no host login or first-seat fallback.
+
+`TEAM_CLI_CAPABILITIES` records the exact versions the resolver recognizes.
+These rows describe compatibility. The operator still needs to approve
+the executable and prove its credential transport before launch.
+
+| Executable and version | Funding and protocol | Explicit effort |
+| --- | --- | --- |
+| `claude` or `claude-code` 2.1.348 | Anthropic key, subscription or proxy over Messages | `--effort` |
+| `codex` 0.178.0 | OpenAI key, subscription or proxy over Responses | `-c model_reasoning_effort=…` |
+| `agy` or `antigravity-cli` 1.4.2 | Google key for native `gemini-api://gemini-…`, Antigravity subscription, Antigravity proxy or gateway with an OpenAI key. The last two use the OpenAI wire. | `--effort` |
+| `cursor-agent`, `grok` or `grok-build` 2.0.21 | xAI login over Responses or xAI proxy over chat completions | `--reasoning-effort` |
+| `pi` 1.10.0 | DeepSeek key through the gateway or DeepSeek proxy over chat completions | `--thinking` |
+
+Keep Claude and Codex keys on their native routes. A replacement must
+name `litellm` for a gateway key and omit it for other modes. A proxy
+requires explicit protocol evidence as well as its model list
+([ADR-0040](adr-0040-cli-api-proxy.md)). A gateway or proxy uses the
+harness's registered channel, including Grok and Pi's chat settings.
+
+Match a fresh catalog without a reported failure to the selected provider
+and credential ID. When several logins share a stored listing, the API
+returns a catalog with the selected sign-in's ID.
+
+Codex and Antigravity CLI listings must name the requested release.
+When `agy` uses a Google key for Gemini, the resolver still checks the
+executable version but reads an HTTP listing. HTTP and proxy listings
+have no release and must name the provider on the model.
+
+Require one available match by full ID or canonical Harbor name.
+Keep the original request alongside the resolved ID. Reject self-hosted
+aliases even inside provider and judge routes.
+
+A listed set of tiers requires an explicit selection. A Grok or Antigravity
+login can name a listed tier in the model suffix, as can a Grok proxy.
+A conflicting effort fails. Native Gemini keeps the suffix in its model ID.
+Apply Harbor's option checks and intersect gateway and proxy choices with
+the model's tiers ([ADR-0068](adr-0068-reasoning-effort-on-every-gateway-route.md)).
+Only `reasoning_effort` maps to a team seat option. Keep compaction and
+context windows out of the team picker and scoring ([ADR-0070](adr-0070-compaction-and-window-outside-scoring.md)).
+
+## Judge and execution boundary
+
+`resolve_team_judge` uses the reviewed RewardKit selectors and a judge
+credential. A CLI judge needs a supported judge harness, version and model.
+Grok's run support grants no judge access. A routed judge names its key's
+model through `openai/byok/<provider>/<model>` and uses the judge effort
+selector. It has no CLI version. Neither path fills in a default effort.
+
+[ADR-0066](adr-0066-grader-credential-boundary.md) still governs raw judge
+credentials. Submission and the worker must check ownership of the task or
+draft, review acceptance or curated benchmark status, with no admin bypass.
+A mode choice alone cannot establish private proxy or gateway protection.
+
+These helpers check supplied facts offline. They do not check vault ownership,
+persist bindings, mint keys or start trials. Team preview uses stored prices
+and leaves self-hosted seats and judges unpriced. It cannot prove access.
+[ADR-0080](adr-0080-hosted-team-harness-execution.md) keeps hosted execution disabled.

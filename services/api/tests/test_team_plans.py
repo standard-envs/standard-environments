@@ -1035,6 +1035,47 @@ async def test_own_key_judge_keeps_its_selected_public_rate(
     assert plan.pricing.judge.output_usd_per_million == "8.000000"
 
 
+@pytest.mark.parametrize(
+    "model",
+    [
+        "self-hosted/gpt-4.1",
+        "openai/sh-deadbeef-model",
+        "openrouter/openai/sh-deadbeef-model",
+    ],
+)
+@pytest.mark.parametrize("keyed", [False, True])
+def test_reserved_team_price_routes(model, keyed, monkeypatch):
+    """A provider prefix must not turn a private endpoint into a public quote."""
+    from ge_api.services import jobs
+    from ge_core.models.credential import CredentialProvider
+
+    monkeypatch.setattr(jobs, "native_agent_definitions", lambda: ())
+    seat = team_plans.SeatTarget(
+        harness="codex",
+        provider_model_id=model,
+        credential_id=uuid4() if keyed else None,
+        gateway="litellm",
+    )
+    provider = CredentialProvider.OPENROUTER if keyed else None
+    assert team_plans._price_route(seat, provider) is None
+
+
+@pytest.mark.parametrize(
+    "selector",
+    [
+        "openai/byok/openai/sh-deadbeef-model",
+        "openai/byok/openrouter/openai/sh-deadbeef-model",
+        "openai/byok/gradiated/self-hosted/model",
+    ],
+)
+def test_reserved_team_price_routes_for_judges(selector):
+    """A keyed judge must not borrow a public rate for a wrapped endpoint."""
+    judge = team_plans.TeamJudge(
+        env={"REWARDKIT_JUDGE": selector}, credential_id=uuid4()
+    )
+    assert team_plans._price_route(judge) is None
+
+
 @pytest.mark.parametrize("provider_id", MODEL_PROVIDERS)
 def test_price_routes_follow_the_provider_registry(monkeypatch, provider_id):
     """Keyed seats and judges keep the same provider ID, including slashed IDs."""
