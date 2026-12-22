@@ -8,8 +8,9 @@ set -euo pipefail
 # Every read goes through the helper, which retries a transient network failure (STA-198).
 retry_network="$(dirname "${BASH_SOURCE[0]}")/../../scripts/retry_network.sh"
 
-# The schema-relevant hosted paths, which pending reads through --hosted-changed.
-HOSTED_SCHEMA_FILTER='[(.files // [])[].filename | select(startswith("migrations/versions/") or . == "ge_hosted/features.toml" or test("^hosted_web/.*/zero/"))] | length'
+# The schema-relevant hosted paths, which pending reads through --hosted-changed; a rename
+# counts under its old name too.
+HOSTED_SCHEMA_FILTER='[(.files // [])[] | .filename, (.previous_filename // empty) | select(startswith("migrations/versions/") or . == "ge_hosted/features.toml" or test("^hosted_web/.*/zero/"))] | length'
 
 hosted_compare_has_schema_change() {
   local compare_json="$1"

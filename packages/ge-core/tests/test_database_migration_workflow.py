@@ -835,13 +835,19 @@ def test_hosted_only_migration_triggers_migrate_while_hosted_docs_skip(
         s for s in workflow()["jobs"]["pending"]["steps"] if s.get("id") == "check"
     ]
 
-    def run_check(hosted_files: list[str], *, status: str = "ahead") -> str:
+    def run_check(
+        hosted_files: list[str], *, status: str = "ahead", renamed_from: str = ""
+    ) -> str:
         """Run pending check with stubbed hosted compare files and status."""
+        renamed = {"status": "renamed", "previous_filename": renamed_from}
         (api / hosted_compare).write_text(
             json.dumps(
                 {
                     "status": status,
-                    "files": [{"filename": f} for f in hosted_files],
+                    "files": [
+                        {"filename": f, **(renamed if renamed_from else {})}
+                        for f in hosted_files
+                    ],
                 }
             )
         )
@@ -876,6 +882,9 @@ def test_hosted_only_migration_triggers_migrate_while_hosted_docs_skip(
     assert run_check(["ge_hosted/features.toml"]) == "migrate=true"
     assert run_check(["hosted_web/features/x/zero/publication.ts"]) == "migrate=true"
     assert run_check([f"docs/f{i}.md" for i in range(300)]) == "migrate=true"
+    assert run_check(["docs/new.md"], renamed_from="docs/old.md") == "migrate=false"
+    versions = "migrations/versions/20261222_new.py"
+    assert run_check(["docs/old.py"], renamed_from=versions) == "migrate=true"
 
 
 def test_pair_step_distinguishes_absent_artifact_from_download_failure(
