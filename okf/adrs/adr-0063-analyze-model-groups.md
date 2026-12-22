@@ -36,3 +36,6 @@ click switches the grouping and requests a draft. The draft opens only once the 
 reads editable, not archived and holding at least one visible task family; otherwise none opens.
 The bar reads neither the setup summary nor the editor's choices, so it can offer the button
 where no draft opens.
+
+The click resets the setup's cached summary and saved choices, and opening a draft with none open
+resets the choices, so the panel decides on reads asked for after the click (STA-1233).

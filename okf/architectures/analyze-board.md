@@ -1936,7 +1936,7 @@ was pending. A failed read keeps the remembered choice, falling back to Standard
 is none. On datasets, `leaderboard_models_audience` can select which Model groups to show.
 Metrics reads the setup's `/summary` under the Leaderboard's own
 query key, and under Model groups draws the setup's board with its own lineup
-(`model_lineup`, ids `group:<saved group id>`, matched to the board's rows by their stored `group_id`, which a rename leaves unchanged, or by name on a board stored before it; a lineup saved before 2026-11-03 names each row by its board key, `group:c<prefix of the group id without dashes>` (eight characters, more when two ids share them), and is read as that saved group and rewritten once in the URL and the remembered selection) and no Standard group bar. An empty lineup ticks the model page's top row with graded attempts (its best-ranked group, as Standard ticks its top leaderboard row), on benchmarks and datasets alike, since a group not run yet has none to hand over. The board is drawn once the model page has loaded, and a failed page read shows its error instead of a board.
+(`model_lineup`, ids `group:<saved group id>`, matched to the board's rows by their stored `group_id`, which a rename leaves unchanged, or by name on a board stored before it; a lineup saved before 2026-11-03 names each row by its board key, `group:c<prefix of the group id without dashes>` (eight characters, more when two ids share them), and is read as that saved group and rewritten once in the URL and the remembered selection) and no Standard group bar. Before the viewer chooses (2026-12-22, STA-1233), that is while the address and the remembered selection name no rows, a custom board under either grouping and a dataset's Model groups board draw every row of the leaderboard page they read (`boardLineup` in `benchmark-analyze.tsx`), and the board keeps the first 20 it holds, in the page's order. The default is never written; adding, removing or clearing writes the viewer's choice. A public dataset's Standard board starts on an empty `lineup`, which draws every run group. `selected` still holds one row then: the first, or under Model groups the first with graded attempts. It feeds a custom benchmark's Task QA handoff (that row and its ready report) and a dataset's run list, baseline, reports and launch; custom SE Analyze shows the report of the row whose View analysis was clicked. Until 2026-12-22 the board drew that one row too, to show what Task QA received, and Analyze opened on one group of many. The board is drawn once the model page has loaded, and a failed page read shows its error instead of a board.
 When the viewer selects Model groups, Metrics and custom SE Analyze show the same
 `Manage model groups` panel as Leaderboard. The panel uses the summary even before
 the first group or stored board exists. Dataset Metrics offers Yours and Public.
@@ -2106,8 +2106,8 @@ replaces only the kept order. Other controls are not among these choices.
 The lineup lives in the address (`lineup` on a public dataset board and `model_lineup` on a model
 setup's, through `selectLineup`; `compare` on a custom benchmark board, through `select`) and in
 the viewer's remembered selection for the benchmark (`rememberSelection`, browser storage), which
-fills an address that names none; whether the lineup is collapsed is kept in browser storage per
-viewer. The pass line, Show detailed statistics and the Add run group panel are `AnalyzeBoard`
+fills an address that names none; the viewer's Collapse lineup or Expand lineup choice is kept in
+browser storage. The pass line, Show detailed statistics and the Add run group panel are `AnalyzeBoard`
 state: they last while Metrics keeps it mounted and open on 0.5 and closed when it mounts again.
 The sector axis and term, coverage's line, pass@k's k and switch, and the reference judge and its
 measure (defaults: the first reference judge offered and ROC-AUC) are each card's own state: a pick
@@ -3018,13 +3018,20 @@ while scores updated. A zero-cache stopped for 18 s and restarted under an open 
 sent it nothing new and left its rows complete. Neither figure has been measured over a
 hosted network.
 The lineup's Collapse lineup / Expand lineup button hides or restores the selector and
-export controls while keeping its guidance and sector links visible on every board kind.
+export controls on every board kind. At 1280 px and wider a closed lineup keeps its guidance
+and sector links. Below that width (`BELOW_DESKTOP`, STA-1233) it draws one line, the lineup's
+count or that no row is chosen, and the button, so the pinned bar leaves the charts in view. There a
+sector link, which shows only in the open lineup, closes it before the jump without saving
+that: only the button writes the stored choice.
 The controls stay mounted, preserving the open picker and export settings, and the choice
-is remembered per signed-in user in this browser across boards, starting expanded.
+is remembered per signed-in user in this browser across boards. With none saved the lineup
+starts open at 1280 px and wider and closed below it, following a resize across that width.
 When storage is unavailable the toggle still works for the current visit.
 The sticky bar sits below the workspace header; ResizeObserver measures both heights
 so section jumps account for wrapping and the current expanded or collapsed height.
 The board omits the former final calculation-method paragraph and source citations.
+
+What the lineup and `selected` hold before the viewer chooses is stated under [Reading a board](#reading-a-board) (STA-1233).
 
 Selection changes only change the lineup drawn from the stored document, up to 20
 run groups, and a restored or shared selection naming more keeps the first 20 for
@@ -3409,7 +3416,7 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   After a complete round, `_selection` collects digests, tasks, board-wide sampled `(task_id, task_version)` pairs, runs, and per-row `row_runs` only from `included=True` evidence.
   Analyze `meta` derives `harness` and `harness_version` from included `original_configurations` via `merged_field_label`, and `effort_label` from a build-only `PrivateAttr` (`BenchmarkLeaderboardRow.included_effort_label`) computed in `merge_original_configurations` from `observed` levels of included digests only (retained across `_model_rows` rewrap, never serialized on `row.page`).
   A partial next round does not freeze every board field unconditionally: same-pool unpositioned failures/voids (below), global per-digest `ConfigurationObservedEfforts` updates on an already-included `PROVIDER_DEFAULT` digest, and upstream graded replacements for an existing ordinal (`eligible_round_trials(ungraded=False)` regrades or Dataset existing-ordinal higher-version replacements) still update the board, while partial next-ordinal graded samples (`included=False`) stay out until the next round completes.
-  On the web Analyze board, legacy boards without `full_rounds` keep their truthful legacy wording and `All compared` model preset; rebuilt `full_rounds: true` boards use `All complete` and complete-group wording and render `No complete round yet.` in `text-warn` (matching the four board notices) only when zero configurations exist and no run-in-progress, recalculation/mark, out-of-date, or refresh-error notice is active.
+  On the web Analyze board, legacy boards without `full_rounds` keep their truthful legacy wording and `All compared` model preset; rebuilt `full_rounds: true` boards use `All complete` and complete-group wording and render `No complete round yet.` in `text-warn` (matching the four board notices) only when zero configurations exist and no run-in-progress, recalculation/mark, out-of-date, or refresh-error notice is active. A `full_rounds` board with zero configurations, group, dataset or model setup alike, draws no lineup, Export or card under any of those notices (`noRunGroup` in `analyze-board.tsx`, 2026-12-22).
 - **A failed attempt changes only the failure figures.** The leaderboard samples graded
   attempts, so the board adds each complete configuration's errored attempts (the failed
   or void ones of the run scores' `ungraded` set; a failed job's scored sibling is no

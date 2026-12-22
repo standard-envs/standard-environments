@@ -2,7 +2,7 @@
 
 import { useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { CustomBenchmarkEditReset } from "@/lib/custom-benchmark-edit-reset";
-import { hashKey, useQuery, useQueryClient } from "@tanstack/react-query";
+import { hashKey, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { accessFailure, useBenchmarkQuery } from "@/lib/benchmark-query";
 import { useLeaderboardGrouping, type LeaderboardGroupingMode } from "@/lib/leaderboard-grouping";
 import { useLeaderboardSort } from "@/lib/leaderboard-sort";
@@ -107,8 +107,14 @@ function mayChangeAudience(ownerKind: GroupOwnerKind, audience: ModelGroupAudien
   return ownerKind !== "dataset" || audience !== "public" || isAdmin;
 }
 
+/** Reset a setup's saved choices, cancelling a read in flight, so the next draft takes a later one. */
+function forgetChoices(queryClient: QueryClient, ownerKey: readonly unknown[]) {
+  void queryClient.resetQueries({ queryKey: modelGroupScopes.settings(ownerKey), exact: true });
+}
+
 /** Use a remembered choice for the same opening setup, otherwise follow the setup's opening view. */
 export function useGroupingChoice(props: Props) {
+  const queryClient = useQueryClient();
   const urlAudience = useSyncExternalStore(subscribeAudience, readAudience, serverAudience);
   // With no owner there is no setup to ask about (Task QA outside a benchmark).
   const opening = useOpeningAudience(props, Boolean(props.benchmarkId));
@@ -124,8 +130,15 @@ export function useGroupingChoice(props: Props) {
   const waiting = models === undefined || (models && props.ownerKind === "dataset" && !urlAudience && opening === undefined);
   const audience = urlAudience ?? opening?.audience ?? "custom";
   const takeCreateRequest = useCallback(/** Drop a request the model panel now holds. */ () => setCreateRequest(undefined), []);
-  /** Switch to Model groups and ask its panel for a new group. */
-  const startModelGroup = () => { chooseGrouping("models"); setCreateRequest(Date.now()); };
+  /** Switch to Model groups and ask its panel for a new group, decided only by reads asked for after this click. */
+  const startModelGroup = () => {
+    for (const each of modelGroupAudienceSchema.options) {
+      const ownerKey = modelGroupKey(props.ownerKind ?? "custom", props.devUserId, props.benchmarkId, each);
+      void queryClient.resetQueries({ queryKey: modelGroupScopes.summary(ownerKey), exact: true });
+      forgetChoices(queryClient, ownerKey);
+    }
+    chooseGrouping("models"); setCreateRequest(Date.now());
+  };
   // An audience still being read counts as Public for the offer, so only a dataset's non-admin waits for it.
   const asked = urlAudience ?? (opening ? audience : "public");
   // Offered without reading the setup summary: the panel opens no draft if the setup turns out not writable.
@@ -286,7 +299,8 @@ export function ModelGroupControls({ benchmarkId, devUserId, ownerKind, audience
   const editReset = useContext(CustomBenchmarkEditReset);
   const editorScope = JSON.stringify([ownerScope, editReset]);
   if (editing && editing.scope !== editorScope) setEditing(undefined);
-  // The request this panel mounted with, held until the summary says whether the setup may change.
+  // The request this panel mounted with, held until there is a summary. The click reset it (STA-1233), so
+  // the one seen says whether the setup may change now.
   // Review findings (a failed read holds it; a mounted panel misses a later one) shown invalid: Retry here
   // opens what was asked, leaving Model groups drops it, and the bar that asks shows only without this panel.
   const [requested, setRequested] = useState(createRequest);
@@ -327,6 +341,8 @@ export function ModelGroupControls({ benchmarkId, devUserId, ownerKind, audience
 
   /** Open a draft, or replace the open one, which keeps the choices already read. */
   function openDraft(draft: { groupId?: string; copyId?: string; create?: boolean }) {
+    // A closed draft's read may still be running, and would answer this one.
+    if (!editing) forgetChoices(queryClient, ownerKey);
     const now = Date.now();
     setEditing({ ...draft, key: now, since: editing?.since ?? now, scope: editorScope });
   }

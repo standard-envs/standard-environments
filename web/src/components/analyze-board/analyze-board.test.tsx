@@ -1021,21 +1021,29 @@ it("shows 'No complete round yet.' only for known new empty statistics and never
   };
   serve({ board: emptyStats });
   const view = render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-    <AnalyzeBoard source={SOURCE} userId="u1" limit={8} selected={[]} select={vi.fn()} rowIdOf={row} />
+    <AnalyzeBoard source={SOURCE} userId="u1" limit={8} selected={[]} select={vi.fn()} rowIdOf={row} attention={() => <p>Worth analyzing</p>} />
   </QueryClientProvider>);
   const emptyNotice = await screen.findByText("No complete round yet.");
+  // The host's block counts the board's rows, and there are none.
+  expect(screen.queryByText("Worth analyzing")).toBeNull();
   expect(emptyNotice).toBeInTheDocument();
   expect(emptyNotice.className).toContain("text-warn");
   expect(emptyNotice.className).not.toContain("text-muted");
-  expect(view.container.querySelector("section#analyze-sectors[data-docs-target='analyze-sectors']")).toBeTruthy();
+  // A board with no run group draws that one sentence, with no lineup and no card (STA-1233).
+  expect(screen.queryByRole("region", { name: "Lineup" })).toBeNull();
+  expect(view.container.querySelector("section[data-docs-target], article")).toBeNull();
   cleanup();
 
   // Legacy board without full_rounds marker (empty or partial) must not show the empty-complete notice.
   const legacyEmpty = { ...emptyStats, full_rounds: undefined };
   serve({ board: legacyEmpty });
-  mount([]);
+  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <AnalyzeBoard source={SOURCE} userId="u1" limit={8} selected={[]} select={vi.fn()} rowIdOf={row} attention={() => <p>Worth analyzing</p>} />
+  </QueryClientProvider>);
   await screen.findByRole("region", { name: "Lineup" });
   expect(screen.queryByText("No complete round yet.")).toBeNull();
+  // A board that keeps its lineup keeps the host's block.
+  expect(screen.getByText("Worth analyzing")).toBeInTheDocument();
   cleanup();
 
   const legacyPartial = {
@@ -1060,6 +1068,9 @@ it("shows 'No complete round yet.' only for known new empty statistics and never
   mount([]);
   await screen.findByText(/A run is in progress/);
   expect(screen.queryByText("No complete round yet.")).toBeNull();
+  // The notice says why, so this empty board draws no lineup or card either.
+  expect(screen.queryByRole("region", { name: "Lineup" })).toBeNull();
+  expect(document.querySelector("section[data-docs-target], article")).toBeNull();
   cleanup();
 
   // Marked replica board alone (scores_updating=false, scores_stale=false) hides it.
@@ -1262,6 +1273,100 @@ it("keeps collapse usable when browser storage is unavailable", async () => {
   fireEvent.click(await screen.findByRole("button", { name: "Collapse lineup" }));
   fireEvent.click(screen.getByRole("button", { name: "Expand lineup" }));
   expect(screen.getByRole("button", { name: "+ Add run group" })).toBeTruthy();
+});
+
+/** Stand in for a window below the board's desktop width, or at it, that can be resized. */
+function atWidth(narrow: boolean) {
+  const listeners = new Set<() => void>();
+  let below = narrow;
+  vi.stubGlobal("matchMedia", (query: string) => ({ get matches() { return below && query === "(max-width: 1279px)"; },
+    addEventListener: (_: string, heard: () => void) => listeners.add(heard), removeEventListener: (_: string, heard: () => void) => listeners.delete(heard) }));
+  return (next: boolean) => act(() => { below = next; listeners.forEach((heard) => heard()); });
+}
+
+it("starts the lineup as one line below the desktop width and opens it in full, as it is then left", async () => {
+  atWidth(true);
+  serve();
+  mount([row(A), row(B)]);
+  const expand = await screen.findByRole("button", { name: "Expand lineup" });
+  const lineup = screen.getByRole("region", { name: "Lineup" });
+  expect(expand.parentElement?.textContent).toBe("2 run groupsExpand lineup");
+  expect(within(lineup).queryByRole("navigation", { name: "Sectors" })).toBeNull();
+  expect(within(lineup).queryByText(/mark or name/)).toBeNull();
+  expect(within(lineup).queryByRole("button", { name: "+ Add run group" })).toBeNull();
+  fireEvent.click(expand);
+  expect(within(lineup).getByRole("button", { name: "+ Add run group" })).toBeTruthy();
+  expect(within(lineup).getByRole("navigation", { name: "Sectors" })).toBeTruthy();
+  expect(within(lineup).getByText(/mark or name/)).toBeTruthy();
+  cleanup();
+  serve();
+  mount([row(A)]);
+  expect(await screen.findByRole("button", { name: "Collapse lineup" })).toBeTruthy();
+});
+
+it("closes the lineup for a sector jump without saving that as the viewer's choice", async () => {
+  const resize = atWidth(true);
+  serve();
+  mount([row(A)]);
+  fireEvent.click(await screen.findByRole("button", { name: "Expand lineup" }));
+  fireEvent.click(within(screen.getByRole("navigation", { name: "Sectors" })).getByRole("link", { name: "Time and speed" }));
+  expect(localStorage.getItem("analyze-lineup-collapsed:owner")).toBe("false");
+  resize(false);
+  expect(screen.getByRole("button", { name: "Collapse lineup" })).toBeTruthy();
+  // Back below the width, the button still opens what the jump closed.
+  resize(true);
+  fireEvent.click(screen.getByRole("button", { name: "Expand lineup" }));
+  expect(screen.getByRole("button", { name: "Collapse lineup" })).toBeTruthy();
+});
+
+it.each([
+  ["closes the open lineup below the desktop width before the jump", true, "Expand lineup", "122px"],
+  ["leaves the lineup open at the desktop width", false, "Collapse lineup", "692px"],
+])("on a sector link, %s", async (_, narrow, button, margin) => {
+  atWidth(narrow);
+  // The open lineup is 638 px and the closed one 68, under a 42 px header.
+  vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+    const closed = !!this.querySelector(":scope > div[hidden]");
+    return { height: this.matches("header") ? 42 : closed ? 68 : 638 } as DOMRect;
+  });
+  serve();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><section><header className="workspace-header sticky">Heading</header>
+    <AnalyzeBoard source={SOURCE} userId="owner" selected={[row(A)]} select={vi.fn()} limit={20} /></section></QueryClientProvider>);
+  if (narrow) fireEvent.click(await screen.findByRole("button", { name: "Expand lineup" }));
+  const link = within(await screen.findByRole("navigation", { name: "Sectors" })).getByRole("link", { name: "Time and speed" });
+  // Heard on the window, after React's own handler and before the browser follows the link.
+  let landing = "";
+  const heard = vi.fn(() => { landing = document.getElementById("analyze-time")!.style.scrollMarginTop; });
+  window.addEventListener("click", heard, { once: true });
+  fireEvent.click(link);
+  expect(landing).toBe(margin);
+  expect(screen.getByRole("button", { name: button })).toBeTruthy();
+});
+
+it.each([
+  ["one row", [row(A)], {}, "1 run group"],
+  ["no row", [], {}, "No run group chosen"],
+  ["a model board", [`group:${A.key}`], { board: MODEL_BOARD }, "1 model group"],
+])("counts %s on the narrow lineup's one line", async (_, selected, board, line) => {
+  atWidth(true);
+  serve(board);
+  if ("board" in board) {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}><AnalyzeBoard source={{ kind: "custom", id: BENCHMARK, settingsId: "model-setup" }} userId="owner" selected={selected} select={vi.fn()} limit={20} /></QueryClientProvider>);
+  } else mount(selected);
+  expect((await screen.findByRole("button", { name: "Expand lineup" })).parentElement?.textContent).toBe(`${line}Expand lineup`);
+});
+
+it("follows the window across the desktop width while no choice is saved", async () => {
+  const resize = atWidth(false);
+  serve();
+  mount([row(A)]);
+  expect(await screen.findByRole("button", { name: "Collapse lineup" })).toBeTruthy();
+  resize(true);
+  expect(screen.getByRole("button", { name: "Expand lineup" })).toBeTruthy();
+  resize(false);
+  expect(screen.getByRole("button", { name: "Collapse lineup" })).toBeTruthy();
 });
 
 it("measures the nearest workspace header and resized lineup for sticky and sector offsets", async () => {

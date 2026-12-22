@@ -1,6 +1,6 @@
 import { BOARD_READ, CANCELLED, clickWhenEnabled, DATASET_GROUPS, FIRST, groupsResponse, LOW_ROW, mount, openAnalyze, OWNED_GROUPS_PATH, PUBLIC_GROUP_MODELS, RECORDED_RUN_GROUPS, SECOND, synced, XHIGH_ROW } from "./benchmark-analyze.test-support";
 import { QueryClient } from "@tanstack/react-query";
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it, onTestFinished, vi } from "vitest";
 import * as identityStore from "@/lib/identity-store";
@@ -354,10 +354,23 @@ it.each([
   expect(Boolean(screen.queryByRole("link", { name: /Comparison synthesis/ }))).toBe(!cleared);
 });
 
+/** Keep Export's one-second revoke off the real clock, so none fires inside a later test; returns the held call. */
+function holdRevoke() {
+  const realSetTimeout = globalThis.setTimeout;
+  let revoke: (() => void) | undefined;
+  const timers = vi.spyOn(globalThis, "setTimeout").mockImplementation(((handler: () => void, delay?: number, ...rest: unknown[]) => {
+    if (delay === 1000 && String(handler).includes("revokeObjectURL")) { revoke = handler; return 0; }
+    return realSetTimeout(handler, delay, ...rest);
+  }) as unknown as typeof setTimeout);
+  onTestFinished(() => { timers.mockRestore(); });
+  return () => revoke;
+}
+
 it("exports a run group's counted trials under the run and job the stored board names", async () => {
   Object.assign(URL, { createObjectURL: vi.fn(() => "blob:export"), revokeObjectURL: vi.fn() });
   vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
   const xhigh = groupPage.items.find((row) => row.configuration.reasoning_effort === "xhigh")!;
+  holdRevoke();
   const user = userEvent.setup();
   window.history.replaceState(null, "", `/?view=analyze&compare=${XHIGH_ROW}&baseline=${XHIGH_ROW}`);
   mount("custom");
@@ -375,6 +388,7 @@ it.each([["custom", true], ["dataset", false]] as const)("marks an attempt a ret
   const early = BOARD_READ.board.configurations.map((c) => c.trial_ids[0]);
   vi.mocked(fetchAnalyzeBoard).mockResolvedValue({ ...BOARD_READ, board: { ...BOARD_READ.board, configurations: BOARD_READ.board.configurations.map(({ trial_runs, ...c }, i) => (
     { ...c, replaced: [early[i]], ...(named ? { trial_runs } : {}) })) } } as never);
+  holdRevoke();
   const user = userEvent.setup();
   window.history.replaceState(null, "", `/?view=analyze&${kind === "custom" ? "compare" : "lineup"}=${encodeURIComponent(XHIGH_ROW)}`);
   mount(kind);
@@ -391,14 +405,7 @@ it.each([["custom", true], ["dataset", false]] as const)("marks an attempt a ret
 it("exports only the lineup's run groups of a custom benchmark, adding criterion text only when asked", async () => {
   Object.assign(URL, { createObjectURL: vi.fn(() => "blob:export"), revokeObjectURL: vi.fn() });
   const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
-  // Hold the one-second revoke instead of racing a real timer; every other timer runs as usual.
-  const realSetTimeout = globalThis.setTimeout;
-  let revoke: (() => void) | undefined;
-  const timers = vi.spyOn(globalThis, "setTimeout").mockImplementation(((handler: () => void, delay?: number, ...rest: unknown[]) => {
-    if (delay === 1000 && String(handler).includes("revokeObjectURL")) { revoke = handler; return 0; }
-    return realSetTimeout(handler, delay, ...rest);
-  }) as unknown as typeof setTimeout);
-  onTestFinished(() => { timers.mockRestore(); });
+  const heldRevoke = holdRevoke();
   const user = userEvent.setup();
   window.history.replaceState(null, "", `/?view=analyze&compare=${XHIGH_ROW}&compare=${LOW_ROW}&baseline=${XHIGH_ROW}`);
   mount("custom");
@@ -408,6 +415,7 @@ it("exports only the lineup's run groups of a custom benchmark, adding criterion
   expect(vi.mocked(buildExport).mock.calls[0][0]).toHaveLength(2);
   expect(buildExport).toHaveBeenLastCalledWith(expect.any(Array), expect.objectContaining({ runIds: ["a6f63170-5bc1-4773-8131-f7fdfbb0e7d2", "2bb1c913-8002-4c1a-bafc-d2b12f5deedf"], includeCriterionText: false }));
   // The blob URL outlives click() so a browser that starts the download late still gets it.
+  const revoke = heldRevoke();
   expect(revoke).toBeDefined();
   expect(URL.revokeObjectURL).not.toHaveBeenCalled();
   revoke!();
@@ -1678,4 +1686,94 @@ it("draws a dataset group's delete and its confirm as buttons, the removing ones
   await user.click(remove);
   expect(screen.getByRole("button", { name: `Delete “${own.name}”` })).toHaveClass("border-err/50", "bg-err-dim");
   expect(screen.getByRole("button", { name: "Cancel" })).toHaveClass("border", "border-border");
+});
+
+/** The lineup's chips, by the names of their Remove buttons. */
+async function lineupChips() {
+  const lineup = await screen.findByRole("region", { name: "Lineup" });
+  return within(lineup).queryAllByRole("button", { name: /^Remove / }).map((button) => button.getAttribute("aria-label"));
+}
+
+/** The contributor's remembered Analyze selection for FIRST, as its query string. */
+const remembered = () => localStorage.getItem(`ge.analyze-selection:dev-contributor:custom:${FIRST}`);
+/** The Task QA handoff Analyze saved for FIRST, or null. */
+const savedHandoff = () => JSON.parse(localStorage.getItem(`ge.task-qa-analyze:dev-contributor:${FIRST}`) ?? "null");
+
+it("opens a custom board on every run group it holds when nothing is chosen, while Task QA takes the first row", async () => {
+  window.history.replaceState(null, "", "/?view=analyze");
+  mount("custom");
+  expect(await screen.findByText(/2 run groups: every chart compares them/)).toBeInTheDocument();
+  expect(await lineupChips()).toHaveLength(2);
+  expect(screen.getByRole("button", { name: "Export CSV (2)" })).toBeEnabled();
+  // The intro ends at when it was calculated: with every group chosen it asks for no choice.
+  expect(screen.getByText(/when this group's scores last changed\.$/)).toBeInTheDocument();
+  await waitFor(() => expect(savedHandoff()?.candidate_ids).toEqual([XHIGH_ROW]));
+  // The default is drawn, never written as the viewer's choice.
+  expect(new URL(window.location.href).searchParams.has("compare")).toBe(false);
+  expect(remembered()).toBeNull();
+});
+
+it("takes a removed chip from the groups shown and remembers the rest as the viewer's choice", async () => {
+  window.history.replaceState(null, "", "/?view=analyze");
+  const user = userEvent.setup();
+  mount("custom");
+  const lineup = await screen.findByRole("region", { name: "Lineup" });
+  await user.click(await within(lineup).findByRole("button", { name: /^Remove .*xhigh/ }));
+  await waitFor(() => expect(new URL(window.location.href).searchParams.getAll("compare")).toEqual([LOW_ROW]));
+  expect(new URLSearchParams(remembered()!).getAll("compare")).toEqual([LOW_ROW]);
+  expect(await lineupChips()).toEqual([expect.stringMatching(/low/)]);
+  await waitFor(() => expect(savedHandoff()?.candidate_ids).toEqual([LOW_ROW]));
+});
+
+it("keeps Clear and Select all as the viewer's choice over the default", async () => {
+  window.history.replaceState(null, "", "/?view=analyze");
+  const user = userEvent.setup();
+  mount("custom");
+  const lineup = await screen.findByRole("region", { name: "Lineup" });
+  await user.click(within(lineup).getByRole("button", { name: "+ Add run group" }));
+  await user.click(within(lineup).getByRole("button", { name: "Clear" }));
+  await waitFor(() => expect(new URL(window.location.href).searchParams.getAll("compare")).toEqual([""]));
+  expect(await lineupChips()).toEqual([]);
+  // A visit whose address names nothing keeps the cleared choice, not the default.
+  cleanup();
+  window.history.replaceState(null, "", "/?view=analyze");
+  mount("custom");
+  const reopened = await screen.findByRole("region", { name: "Lineup" });
+  expect(await lineupChips()).toEqual([]);
+  await user.click(within(reopened).getByRole("button", { name: "Select all 2" }));
+  await waitFor(() => expect(new URL(window.location.href).searchParams.getAll("compare")).toEqual([XHIGH_ROW, LOW_ROW]));
+  expect(await lineupChips()).toHaveLength(2);
+});
+
+it.each([
+  ["a link", () => window.history.replaceState(null, "", `/?view=analyze&compare=${encodeURIComponent(LOW_ROW)}`)],
+  ["a remembered choice", () => {
+    localStorage.setItem(`ge.analyze-selection:dev-contributor:custom:${FIRST}`, new URLSearchParams({ compare: LOW_ROW }).toString());
+    window.history.replaceState(null, "", "/?view=analyze");
+  }],
+])("opens a custom board on the one group %s names", async (_from, choose) => {
+  choose();
+  mount("custom");
+  await screen.findByRole("region", { name: "Lineup" });
+  expect(await lineupChips()).toEqual([expect.stringMatching(/low/)]);
+  await waitFor(() => expect(savedHandoff()?.candidate_ids).toEqual([LOW_ROW]));
+});
+
+it("reads SE Analyze reports for the first row alone when nothing is chosen", async () => {
+  window.history.replaceState(null, "", "/?view=analyze");
+  const user = userEvent.setup();
+  mount("custom");
+  await screen.findByRole("region", { name: "Lineup" });
+  await user.click(screen.getByRole("tab", { name: "SE Analyze" }));
+  await waitFor(() => expect(savedHandoff()?.analysis_ids).toHaveLength(1));
+  expect(savedHandoff().candidate_ids).toEqual([XHIGH_ROW]);
+  expect(new Set(vi.mocked(fetchAnalyses).mock.calls.map(([target]) => JSON.stringify(target))).size).toBe(1);
+});
+
+it("resolves the default at once on a group with more rows than one page", async () => {
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path: string) => path.endsWith("/leaderboard/groups/summary") ? groupsSummary : { ...groupPage, total: 51, limit: 50 });
+  window.history.replaceState(null, "", "/?view=analyze");
+  mount("custom");
+  await waitFor(() => expect(savedHandoff()?.candidate_ids).toEqual([XHIGH_ROW]));
+  expect(screen.queryByText(/Load the remaining pages/)).not.toBeInTheDocument();
 });
