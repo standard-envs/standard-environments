@@ -821,7 +821,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   const handoff = handoffRows ? JSON.stringify(handoffRows) : null;
   const handoffTrials = JSON.stringify([...new Set(available.flatMap((c) => c.trialIds ?? []))].sort());
   const preference = grouping.models ? "models" : "standard";
-  const draft = split && (selected.length || params.has(rowField)) ? JSON.stringify({ grouping: "standard", group_id: standardGroup,
+  const draft = split ? JSON.stringify({ grouping: "standard", group_id: standardGroup,
     partition_id: split.partition_id ?? null, revision: split.revision, candidate_ids: selected, analysis_ids: [], urlRows, metricsPage: group.live.row?.pageId }) : null;
   const reserved = useRef<{key: string; value?: string} | null>(null);
   useEffect(/** Reserve early picks for Task QA, then publish attempts only if this selection still owns the handoff. */ () => {

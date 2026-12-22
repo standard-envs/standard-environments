@@ -402,6 +402,28 @@ it("keeps Task QA unresolved when the last selected row is on the second page af
   expect(localStorage.getItem(qaKey)).toBe(previous);
 });
 
+it.each(["opening", "replacement"])("clears the prior QA handoff on an empty split page at %s", async phase => {
+  const {replica, split} = holdIncompletePage();
+  const empty = {...split, pageId: "00000000-0000-4000-8000-000000000002", partitionId: "", computedAt: 2000,
+    page: {...split.page, partition_id: null, partitions: [], incomplete: []}};
+  const preview = vi.spyOn(qa, "qaRequest").mockRejectedValue(new Error("Unexpected preview"));
+  vi.mocked(fetchAnalyzeBoardStatus).mockReturnValue(Promise.withResolvers<never>().promise);
+  if (phase === "opening") replica.publish(() => empty);
+  const view = mount("custom");
+  if (phase === "replacement") {
+    await waitFor(() => expect(localStorage.getItem(`${qaKey}:pending`)).toBeTruthy());
+    act(() => replica.publish(() => empty));
+  }
+  await waitFor(() => expect(fetchAnalyzeBoardStatus).toHaveBeenCalledWith(
+    {kind: "custom", id: FIRST, groupId: split.groupId, partitionId: null}, expect.any(AbortSignal)));
+  expect(new URL(location.href).searchParams.has("compare")).toBe(false);
+  view.rerender(<QaSelection />);
+  expect(screen.getByText("None")).toBeInTheDocument();
+  expect(localStorage.getItem(qaKey)).toBeFalsy();
+  expect(localStorage.getItem(`${qaKey}:pending`)).toBeNull();
+  expect(preview).not.toHaveBeenCalled();
+});
+
 it("discards the previous handoff on an explicit clear before evidence", async () => {
   const preview = await openQaEarly("&compare=");
   await screen.findByText("None");

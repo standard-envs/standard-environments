@@ -575,8 +575,10 @@ and reject intervening edits or turns before saving. Pending off-page selections
 handoff until every selected row is resolved; clearing the active group resolves its
 canonical default before preview or creation. Public dataset Analyze has no handoff.
 
-For custom Standard Metrics, the browser keeps rows awaiting trial evidence
-separate from the last confirmed handoff. While those rows are pending, Task QA
+When a custom Standard Metrics split page leaves no rows selected, the
+browser clears the previous handoff, even if the page has no default row.
+It keeps rows awaiting trial evidence separate from the last confirmed
+handoff. While those rows are pending, Task QA
 withholds the old preview. If Analyze closes first, opening Task QA reads the
 named group's first page for the selected partition, including an explicit
 partition. A pending selection's read uses the stored page version in its

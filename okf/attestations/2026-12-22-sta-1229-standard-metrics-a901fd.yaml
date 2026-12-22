@@ -76,3 +76,15 @@
   kind: reread
   status: pass
   method: "Compared the split Metrics paragraphs with useLeaderboardComparison, BenchmarkAnalyze, useAnalyzeBoardStatus, the first-read wait and LiveEvents readiness on 04137c049 plus edits. Checked the early status subscription, deadline, change handling, refusal and lineup. Other sections were not rechecked."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-1229-standard-metrics"
+  at: "2026-12-22T06:39:20.437696Z"
+  kind: reread
+  status: pass
+  method: "Compared the Standard Metrics handoff and lineup guide entry with analyze-standard-lineup, the split page and selection in Analyze and the Task QA reader and writer on 8fcf31ee6 plus edits. Checked clearing an empty selection, resolving pending rows and withholding the preview. Other sections were not rechecked."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1229-standard-metrics"
+  at: "2026-12-22T06:39:20.437696Z"
+  kind: reread
+  status: pass
+  method: "Compared the Standard Metrics handoff and lineup guide entry with analyze-standard-lineup, the split page and selection in Analyze and the Task QA reader and writer on 8fcf31ee6 plus edits. Checked clearing an empty selection, resolving pending rows and withholding the preview. Other sections were not rechecked."
