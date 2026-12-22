@@ -342,8 +342,9 @@ def test_extension_text_registers_three_handlers_and_skips_no_session(
     assert content.count("pi.on(") == 3
     for event in ("session_start", "turn_end", "session_shutdown"):
         assert f'pi.on("{event}"' in content
-    assert '"workflow", "hook", "pi"' in content
+    assert "workflow hook pi" in content
     assert 'spawn("se"' not in content
+    assert "shell: true" in content
     assert "detached: true" in content
     assert "getSessionFile()" in content
     assert "if (!file) return;" in content
@@ -370,37 +371,30 @@ def test_installed_extension_uses_the_connect_installation(
     )
     path, content = _workflow_cli.WORKFLOW_CLIS["pi"].add_hooks()
     assert path == pi.home / "extensions" / "se-workflow.ts"
-    assert f"spawn({json.dumps(str(started))}" in content
-    assert '"workflow", "hook", "pi"' in content
+    command = _workflow_cli.hook_command("pi")
+    assert json.dumps(command) in content
+    assert str(started) in command
     assert 'spawn("se"' not in content
 
 
-@pytest.mark.parametrize(
-    "prefix",
-    ["PYTHONPATH= {se}", "/usr/bin/env -u PYTHONPATH {se}"],
-    ids=["assignment", "env"],
-)
-def test_installed_extension_carries_hook_command_prefixes(
-    pi: Pi,
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    prefix: str,
+def test_installed_extension_holds_hook_command_as_shell_command(
+    pi: Pi, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A hook_command prefix becomes env or argv rather than a program name."""
+    """The extension passes the whole prefixed hook_command line to a shell."""
     from ge_cli import _workflow_cli
 
-    se = tmp_path / "install" / "se"
+    se = tmp_path / "se install" / "se"
     se.parent.mkdir(parents=True)
     se.touch()
-    command = prefix.format(se=shlex.quote(str(se))) + " workflow hook pi"
+    command = (
+        "PYTHONPATH= PYTHONHOME= PYTHONPYCACHEPREFIX= "
+        f"{shlex.quote(str(se))} workflow hook pi"
+    )
     monkeypatch.setattr(_workflow_cli, "hook_command", lambda cli: command)
     _, content = _workflow_cli.WORKFLOW_CLIS["pi"].add_hooks()
-    assert json.dumps(str(se)) in content
-    assert "spawn(\n" not in content
-    if prefix.startswith("PYTHONPATH="):
-        assert '"PYTHONPATH": ""' in content
-    else:
-        assert f"spawn({json.dumps('/usr/bin/env')}" in content
+    assert f"spawn({json.dumps(command)}, {{" in content
+    assert "shell: true" in content
+    assert "detached: true" in content
 
 
 def test_connect_installs_only_our_extension_and_is_idempotent(
@@ -422,7 +416,7 @@ def test_connect_installs_only_our_extension_and_is_idempotent(
     path = extensions / "se-workflow.ts"
     assert path.is_file()
     content = path.read_bytes()
-    assert b'["workflow", "hook", "pi"]' in content
+    assert b"workflow hook pi" in content
     assert other.read_bytes() == before_other
     assert settings.read_bytes() == before_settings
     assert json.loads((project / ".se" / "workflow.json").read_text()) == {
@@ -454,7 +448,7 @@ def test_connect_replaces_an_older_marked_copy_and_keeps_its_link(
     assert result.exit_code == 0, result.output
     assert path.is_symlink()
     assert "old" not in target.read_text()
-    assert '["workflow", "hook", "pi"]' in target.read_text()
+    assert "workflow hook pi" in target.read_text()
     assert target.stat().st_mode & 0o777 == 0o640
 
 

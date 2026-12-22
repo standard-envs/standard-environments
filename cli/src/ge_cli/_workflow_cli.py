@@ -627,7 +627,7 @@ ANTIGRAVITY = WorkflowCli(
 )
 
 _PI_EXTENSION_MARKER = "// Managed by se workflow connect --cli pi."
-_PI_EXTENSION_TEMPLATE = """import { spawn } from "node:child_process";
+_PI_EXTENSION = """import { spawn } from "node:child_process";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 type SessionContext = {
@@ -652,9 +652,10 @@ function send(event: string, reason: string | undefined, ctx: SessionContext): v
   };
   if (typeof reason === "string") payload.reason = reason;
   try {
-    const child = spawn(__PI_PROGRAM__, __PI_ARGUMENTS__, {
+    const child = spawn(__PI_COMMAND__, {
+      shell: true,
       detached: true,
-      stdio: ["pipe", "ignore", "ignore"],__PI_ENV_LINE__
+      stdio: ["pipe", "ignore", "ignore"],
     });
     child.on("error", () => {});
     if (child.stdin) {
@@ -675,36 +676,6 @@ export default function seWorkflow(pi: ExtensionAPI): void {
   );
 }
 """
-
-
-def _pi_hook_argv(command: str) -> tuple[str, list[str], dict[str, str]]:
-    """Split a hook command into the spawn program, arguments and env overrides."""
-    tokens = shlex.split(command)
-    overrides: dict[str, str] = {}
-    while tokens and re.match(r"[A-Za-z_][A-Za-z0-9_]*=", tokens[0]):
-        name, _, value = tokens.pop(0).partition("=")
-        overrides[name] = value
-    if not tokens:
-        raise ValueError("hook command names no program")
-    return tokens[0], tokens[1:], overrides
-
-
-def _pi_extension(command: str) -> str:
-    """Render the extension to run the installation's own hook command."""
-    program, arguments, overrides = _pi_hook_argv(command)
-    env_line = ""
-    if overrides:
-        env = ", ".join(
-            f"{json.dumps(name)}: {json.dumps(value)}"
-            for name, value in overrides.items()
-        )
-        env_line = f"\n      env: {{ ...process.env, {env} }},"
-    body = (
-        _PI_EXTENSION_TEMPLATE.replace("__PI_PROGRAM__", json.dumps(program))
-        .replace("__PI_ARGUMENTS__", json.dumps(arguments))
-        .replace("__PI_ENV_LINE__", env_line)
-    )
-    return _PI_EXTENSION_MARKER + "\n" + body
 
 
 def _pi_agent_home() -> Path:
@@ -809,7 +780,12 @@ def _pi_add_hooks() -> tuple[Path, str]:
             raise ValueError(
                 f"{path} already exists and is not an se workflow extension"
             )
-    return path, _pi_extension(hook_command("pi"))
+    content = (
+        _PI_EXTENSION_MARKER
+        + "\n"
+        + _PI_EXTENSION.replace("__PI_COMMAND__", json.dumps(hook_command("pi")))
+    )
+    return path, content
 
 
 PI = WorkflowCli(
