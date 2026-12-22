@@ -1,0 +1,7 @@
+- note: "okf/architectures/campaigns.md"
+  by: "agent8/er-mode-read-hidden-standard"
+  at: "2026-12-22T01:44:36.507093Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: read analyze-board.md lines 224-231, the one link to campaigns.md, about campaign tile repair after a score follow. Searched campaigns.md for analyze, Standard and grouping. Did not read the campaign convert, reconcile or completion sections."
+  details: "analyze-board.md changed the Standard comparison read gate. The campaigns.md link is the tile repair, which this change does not touch."

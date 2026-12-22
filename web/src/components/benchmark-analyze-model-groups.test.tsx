@@ -515,10 +515,9 @@ async function openLiveModelRows(kind: "custom" | "dataset", subject: string) {
   return client;
 }
 
-/** Standard comparison reads Analyze starts: the group summary and a Standard page. */
-/** Standard comparison reads on either surface: the summary, a custom page, or a dataset group page. */
+/** Standard comparison reads on either surface: the summary, the dataset group list, a custom page, or a dataset group page. */
 function standardReads() {
-  return vi.mocked(fetchCustomBenchmarkJson).mock.calls.map(([path]) => String(path)).filter((path) => path.endsWith("/leaderboard/groups/summary") || /\/leaderboard\?/.test(path) || /\/leaderboard\/groups\/[^/]+\/leaderboard/.test(path));
+  return vi.mocked(fetchCustomBenchmarkJson).mock.calls.map(([path]) => String(path)).filter((path) => path.endsWith("/leaderboard/groups/summary") || path.endsWith("/leaderboard/groups") || /\/leaderboard\?/.test(path) || /\/leaderboard\/groups\/[^/]+\/leaderboard/.test(path));
 }
 
 /** Model groups is on screen, so neither the Standard summary nor its page is read. */
@@ -603,16 +602,21 @@ it("opens a saved Standard group from the address on a Standard choice", async (
   await waitFor(() => expect(standardReads().some((path) => path.includes(`group_id=${saved}`))).toBe(true));
 });
 
-/** A dataset on Model groups reads no Standard comparison until the viewer switches. */
-it("reads no Standard comparison on a dataset Model groups load, and reads it after switching", async () => {
+/** The dataset group list ends at `/leaderboard/groups`, so a counter that skips that exact path misses it. */
+it("counts the dataset group list and its page after a Standard switch, and neither under Model groups", async () => {
   window.history.replaceState(null, "", "/?view=analyze&leaderboard_models_audience=public");
   withSetup({ audience: "public" });
   const user = userEvent.setup();
   mount("dataset");
   await screen.findByText(/when this setup's scores last changed/);
+  const calls = () => vi.mocked(fetchCustomBenchmarkJson).mock.calls.map(([path]) => String(path));
+  const list = () => calls().filter((path) => path.endsWith("/leaderboard/groups"));
+  expect(list()).toEqual([]);
   expect(standardReads()).toEqual([]);
   await user.click(screen.getByRole("button", { name: "Standard" }));
-  await waitFor(() => expect(standardReads().some((path) => /\/leaderboard\?/.test(path) || path.includes("/leaderboard/groups/"))).toBe(true));
+  await waitFor(() => expect(list().length).toBeGreaterThan(0));
+  await waitFor(() => expect(standardReads().some((path) => /\/leaderboard\/groups\/[^/]+\/leaderboard/.test(path))).toBe(true));
+  expect(list().every((path) => standardReads().includes(path))).toBe(true);
 });
 
 /** A shown model board that is then refused starts the Standard reads, and a recovered board stops them. */
@@ -638,7 +642,10 @@ it("reads Standard after a shown model board is refused, and stops after it reco
   await user.click(screen.getByRole("button", { name: "Refresh" }));
   await waitFor(() => expect(screen.queryByText(/showing Standard groups/)).not.toBeInTheDocument());
   await screen.findByText(/when this setup's scores last changed/);
-  expect(standardReads().length).toBeLessThanOrEqual(during + 1);
+  const recovered = standardReads().length;
+  await user.click(screen.getByRole("button", { name: "Refresh" }));
+  await screen.findByText(/when this setup's scores last changed/);
+  expect(standardReads()).toHaveLength(recovered);
 });
 
 /** A live definition notice refreshes the model page and starts no Standard read. */
