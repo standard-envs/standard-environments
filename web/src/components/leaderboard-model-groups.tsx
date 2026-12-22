@@ -120,8 +120,10 @@ export function useGroupingChoice(props: Props) {
   const takeCreateRequest = useCallback(/** Drop a request the model panel now holds. */ () => setCreateRequest(undefined), []);
   /** Switch to Model groups and ask its panel for a new group. */
   const startModelGroup = () => { chooseGrouping("models"); setCreateRequest(Date.now()); };
+  // An audience still being read counts as Public for the offer, so only a dataset's non-admin waits for it.
+  const asked = urlAudience ?? (opening ? audience : "public");
   // Offered without reading the setup summary: the panel opens no draft if the setup turns out not writable.
-  const createModelGroup = mayChangeAudience(props.ownerKind ?? "custom", audience, props.isAdmin) ? startModelGroup : undefined;
+  const createModelGroup = mayChangeAudience(props.ownerKind ?? "custom", asked, props.isAdmin) ? startModelGroup : undefined;
   return { models, waiting, opening: opening?.audience ?? "custom", audience, chooseGrouping, createModelGroup, createRequest, takeCreateRequest };
 }
 

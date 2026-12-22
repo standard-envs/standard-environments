@@ -31,7 +31,8 @@ SE Analyze workspace continues to list runs.
 
 A Standard group bar also offers `Create model group` (2026-12-22). The bar offers it with
 Edit access on a setup that is not archived (only a custom benchmark can be), and not to a
-non-admin on a dataset whose Model groups would open on Public. One click switches the grouping
-and requests a draft. The draft opens only once the setup summary reads editable, not archived
-and holding at least one visible task family; otherwise none opens. The bar reads neither the
-setup summary nor the editor's choices, so it can offer the button where no draft opens.
+non-admin on a dataset whose Model groups would open on Public or until that is known. One
+click switches the grouping and requests a draft. The draft opens only once the setup summary
+reads editable, not archived and holding at least one visible task family; otherwise none opens.
+The bar reads neither the setup summary nor the editor's choices, so it can offer the button
+where no draft opens.

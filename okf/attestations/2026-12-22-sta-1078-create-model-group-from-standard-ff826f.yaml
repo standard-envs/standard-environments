@@ -59,12 +59,19 @@
   at: "2026-12-22T04:41:55.099489Z"
   kind: reread
   status: pass
-  method: "Printed the reworded sentence in each note and read it against useGroupingChoice and useOpeningAudience in web/src/components/leaderboard-model-groups.tsx and the callers of the summary and settings reads"
+  method: "Printed the reworded sentence in each note and read it against useGroupingChoice and useOpeningAudience in web/src/components/leaderboard-model-groups.tsx and the callers of the summary and settings reads; the rest of the note was not re-read"
   details: "The Standard view does read /leaderboard/model-groups/default (the opening audience); it reads neither the setup summary (useModelGroupSummary, enabled only in the model view) nor the editor's choices (settings query, enabled only with a draft open)."
 - note: "okf/datasets/custom-benchmarks.md"
   by: "claude/STA-1078"
   at: "2026-12-22T04:41:55.099489Z"
   kind: reread
   status: pass
-  method: "Printed the reworded sentence in each note and read it against useGroupingChoice and useOpeningAudience in web/src/components/leaderboard-model-groups.tsx and the callers of the summary and settings reads"
+  method: "Printed the reworded sentence in each note and read it against useGroupingChoice and useOpeningAudience in web/src/components/leaderboard-model-groups.tsx and the callers of the summary and settings reads; the rest of the note was not re-read"
   details: "The Standard view does read /leaderboard/model-groups/default (the opening audience); it reads neither the setup summary (useModelGroupSummary, enabled only in the model view) nor the editor's choices (settings query, enabled only with a draft open)."
+- note: "okf/adrs/adr-0063-analyze-model-groups.md"
+  by: "claude/STA-1078"
+  at: "2026-12-22T04:57:30.157990Z"
+  kind: reread
+  status: pass
+  method: "Printed the paragraph and read its offer sentence against useGroupingChoice (asked, mayChangeAudience) in web/src/components/leaderboard-model-groups.tsx; the rest of the note was not re-read"
+  details: "With no URL audience and the opening read pending the audience counts as Public for the offer, so a dataset's non-admin sees no Create model group until it answers."
