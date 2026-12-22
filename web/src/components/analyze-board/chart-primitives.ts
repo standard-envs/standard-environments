@@ -109,8 +109,8 @@ const CELL_PAD = 12, MATRIX_NAMES = 100;
 
 /** The fields of an axis and of a series that `narrowed` reads; an option holds more, which it keeps. */
 interface Axis {
-  type?: string; inverse?: boolean; position?: string; name?: string; data?: string[]; nameTextStyle?: Option;
-  axisLabel?: Option & { formatter?: (name: string) => string; rich?: Option };
+  type?: string; inverse?: boolean; position?: string; name?: string; data?: string[];
+  axisLabel?: Option & { formatter?: (name: string) => string; rich?: Option }; tooltip?: Option & { formatter?: unknown };
 }
 interface Series { type?: string; name?: string; yAxisIndex?: number; data?: unknown[];
   label?: { show?: boolean; position?: string; color?: string; fontFamily?: string; fontSize?: number; formatter?: (p: Option) => string } }
@@ -122,6 +122,14 @@ function wide(text: string, size: number, family = "sans-serif"): number {
   const pen = measurePen();
   if (pen) pen.font = `${size}px ${family}`;
   return pen ? pen.measureText(text).width : text.length * NAME_CHAR;
+}
+
+/** *text* broken at its spaces into lines that each fit *room* px, a longer word keeping a line to itself. */
+function wrapped(text: string, room: number, size: number, family: string): string[] {
+  return text.split(" ").reduce<string[]>((lines, word) => {
+    const joined = lines.length ? `${lines.at(-1)} ${word}` : word;
+    return lines.length && wide(joined, size, family) <= room ? [...lines.slice(0, -1), joined] : [...lines, word];
+  }, []);
 }
 
 /** A row chart redrawn with each name above its row, the figures desktop prints beside it under the name, and a full-width plot. */
@@ -150,15 +158,18 @@ function narrowRows(built: Built, width: number, [names, right]: Axis[], x: Axis
   }
   const grid = built.opt.grid as { top: number; bottom: number; right: number };
   const zoom = list<{ startValue: number; endValue: number }>(built.opt.dataZoom)[0];
-  const titled = x.name ? Math.ceil(wide(x.name, 11.5, font) / (width - 24)) - 1 : 0;
+  // ECharts never wraps an axis title and runs a long one off the canvas, so its lines are broken here.
+  const title = x.name ? wrapped(x.name, width - 24, 11.5, font) : [];
   // The top margin grows by the part of the first name that the first row's upper half cannot hold.
-  const top = grid.top + Math.max(0, lines * ROW_LINE + 8 - row / 2) + wraps * LEGEND_LINE, bottom = grid.bottom + titled * ROW_LINE;
+  const top = grid.top + Math.max(0, lines * ROW_LINE + 8 - row / 2) + wraps * LEGEND_LINE, bottom = grid.bottom + Math.max(0, title.length - 1) * ROW_LINE;
   const own = names.axisLabel?.formatter ?? drawnText;
+  // A names axis with no hover formatter shows the drawn label, markup and all, so it is given the name alone.
+  const hover = names.tooltip && !names.tooltip.formatter ? { tooltip: { ...names.tooltip, formatter: (p: { value: string }) => esc(p.value) } } : {};
   return { ...built, h: top + bottom + 18 + (zoom ? Math.min(labels.length, zoom.endValue - zoom.startValue + 1) : labels.length) * row, opt: { ...built.opt,
     grid: { ...grid, left: 8, right: zoom ? 28 : unique ? 12 : grid.right, top, bottom },
-    xAxis: x.name ? { ...x, nameTextStyle: { ...x.nameTextStyle, width: width - 24, overflow: "break" } } : x,
+    xAxis: x.name ? { ...x, name: title.join("\n") } : x,
     // Names sit inside the plot's left edge, not on the zero line a gap chart crosses.
-    yAxis: { ...names, axisLine: { show: false, onZero: false }, axisLabel: { ...names.axisLabel, inside: true, margin: 2, interval: 0, align: "left",
+    yAxis: { ...names, ...hover, axisLine: { show: false, onZero: false }, axisLabel: { ...names.axisLabel, inside: true, margin: 2, interval: 0, align: "left",
       verticalAlign: "bottom", padding: [0, 0, 8, 0], lineHeight: ROW_LINE, width: width - 24, overflow: "truncate",
       rich: { ...names.axisLabel?.rich, figure: { color, fontFamily, fontSize, align: "left" } },
       formatter: (name: string) => [own(name), ...(unique ? at.get(name)!.map((line) => richSpan("figure", line)) : [])].join("\n") } },
@@ -169,7 +180,7 @@ function narrowRows(built: Built, width: number, [names, right]: Axis[], x: Axis
 function narrowMatrix(built: Built, width: number, x: Axis, y: Axis, { data, label }: Series): Built {
   const lines = data!.flatMap((d) => label!.formatter!({ data: d }).split("\n"));
   const cell = Math.ceil(Math.max(...lines.map((line) => wide(line, label!.fontSize!, label!.fontFamily)))) + CELL_PAD;
-  const w = MATRIX_NAMES + y.data!.length * cell + 40, wrap = { overflow: "break", interval: 0 };
+  const w = MATRIX_NAMES + y.data!.length * cell + 24, wrap = { overflow: "break", interval: 0 };
   return { ...built, h: built.h + 40, w: w > width ? w : undefined, opt: { ...built.opt,
     grid: { ...(built.opt.grid as Option), left: 8, right: 8 },
     xAxis: { ...x, axisLabel: { ...x.axisLabel, ...wrap, rotate: 0, width: cell - 6 } },

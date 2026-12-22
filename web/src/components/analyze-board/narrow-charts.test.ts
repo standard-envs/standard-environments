@@ -120,6 +120,13 @@ it("keeps each name's colour swatch, its click value, the hover text and the dat
   expect((built.opt.series as { data: unknown }[]).map((s) => s.data)).toEqual((desktop.opt.series as { data: unknown }[]).map((s) => s.data));
 });
 
+it("names a task in full on hover, never the label's markup, which ECharts shows where an axis has no formatter", () => {
+  const built = narrowed(card("k-disc", view()), PHONE), name = names(built)[0];
+  const [axis] = ([] as { tooltip: { formatter?: (p: unknown) => string } }[]).concat(built.opt.yAxis as never);
+  // ECharts hands the category as `value` and the drawn label as `name`.
+  expect(axis.tooltip.formatter?.({ value: name, name: `${name}\n{figure|-0.40}` })).toBe(name);
+});
+
 it("keeps the figure of a row whose last bar part is missing", () => {
   const v = view(16, { config: 3, key: "agent_execution_seconds" }), desktop = card("t-split", v);
   const label = v.m.label.g3, at = names(desktop).indexOf(label);
@@ -133,6 +140,15 @@ it("keeps the figure of a row whose last bar part is missing", () => {
 it("breaks a figure wider than the card at its gaps, cutting none of it", () => {
   const desktop = card("s-gap", view(1)), drew = drawn(narrowed(desktop, 200), 200).texts.map((t) => t.text);
   for (const part of figures(desktop)[0].split(/ {2,}/)) expect(drew).toContain(part);
+});
+
+it("breaks a long axis title into lines the card holds, since ECharts runs it off the canvas", () => {
+  const desktop = card("s-gap", view(1)), title = ([] as { name: string }[]).concat(desktop.opt.xAxis as never)[0].name;
+  const { texts, plot } = drawn(narrowed(desktop, PHONE), PHONE);
+  const lines = texts.filter((t) => t.y > plot.y + plot.height && t.text.includes(" ") && title.includes(t.text)).map((t) => t.text);
+  expect(lines.join(" ")).toBe(title);
+  // 7 px a character is what the chart wraps by where there is no canvas.
+  for (const line of lines) expect(line.length * 7).toBeLessThanOrEqual(PHONE - 24);
 });
 
 it("starts a wrapped legend's rows above the first name", () => {
@@ -151,9 +167,9 @@ it("draws the gap matrix in cells wide enough to read, scrolling in its card, wi
   expect(plot.width / 16).toBeGreaterThanOrEqual(longest * 6.6);
   expect(texts.filter((t) => t.text.endsWith("..."))).toEqual([]);
   expect((built.opt.visualMap as { left: unknown }).left).toBe(8);
-  // Three groups need 449 px (names 100, three cells of 103, 40 of margins): a narrower card scrolls, a wider one has nothing to.
+  // Three groups need 433 px (names 100, three cells of 103, 24 of margins): a narrower card scrolls, a wider one has nothing to.
   expect(narrowed(card("s-gap", view(3)), 420).w).toBeGreaterThan(420);
-  expect(narrowed(card("s-gap", view(3)), 460).w).toBeUndefined();
+  expect(narrowed(card("s-gap", view(3)), 440).w).toBeUndefined();
 });
 
 it("returns the very chart it was given on a desktop card, before the card is measured and after a phone turns back", () => {

@@ -3137,7 +3137,7 @@ not name, the builder's option is drawn unchanged (at a 1440 px window a half ca
 A row chart (an inverse category y axis, one value x axis, and bar, scatter or custom series) stands each name above
 its row with the row's figures under it, taken from the right-hand value column or else from the bars' end labels,
 which are then hidden, so the plot spans the card. A figure wider than the card less 24 px breaks at its double
-spaces; a name wider than that is cut and shows whole on hover. Where two rows share a name no figure moves: end
+spaces and a longer axis title at its spaces; a name wider than that is cut and shows whole on hover. Where two rows share a name no figure moves: end
 labels stay at their bars, and a chart with a right-hand column is drawn unchanged. The gap matrix makes each cell as
 wide as its longest line plus 12 px, wraps its names in a 100 px column, and scrolls sideways in its card when wider
 than it. Below 640 px a card's (i) box spans the card's header. Upright bars, rings and scatters are drawn as before.
