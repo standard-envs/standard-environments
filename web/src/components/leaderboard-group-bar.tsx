@@ -338,7 +338,7 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   // Once Standard Analyze needs REST, keep hearing the owner's changes while the summary picks
   // a group or Zero checks the next one. Dropping coverage here would force a catch-up read.
   const [coveredOwner, setCoveredOwner] = useState<string>();
-  const coverSelection = completeEvidence && summaryWake && !summaryRefused && !pageRefused && !live.row
+  const coverSelection = openOnResults && summaryWake && !summaryRefused && !pageRefused && !live.row
     && (live.fallbackReady || coveredOwner === ownerScope);
   const nextOwner = coverSelection ? ownerScope : undefined;
   if (nextOwner !== coveredOwner) setCoveredOwner(nextOwner);
