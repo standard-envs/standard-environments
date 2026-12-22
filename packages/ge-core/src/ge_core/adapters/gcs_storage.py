@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import dataclasses
+import errno
 import gzip
 import hashlib
 import io
@@ -44,6 +45,7 @@ from google.api_core.exceptions import (
     NotFound,
     PreconditionFailed,
     RequestRangeNotSatisfiable,
+    RetryError,
     ServiceUnavailable,
     TooManyRequests,
     from_http_response,
@@ -52,6 +54,7 @@ from google.auth.credentials import Credentials
 from google.auth.exceptions import RefreshError, TransportError
 from google.auth.transport.requests import Request
 
+from ge_core.adapters.gcs_upload_window import UploadStats, UploadWindow
 from ge_core.adapters.local_storage import LocalFileStorage, _HashingWriter
 from ge_core.gcs_http import DEFAULT_HTTP_POOL_SIZE, gcs_client
 from ge_core.gcs_locations import (
@@ -127,13 +130,24 @@ def _backoff_delay(attempt: int) -> float:
 
 
 def _transient(error: BaseException) -> bool:
-    """One of `TRANSIENT_ERRORS`, or a token refresh that failed on one: compute-engine
-    credentials wrap the metadata server's `TransportError` in `RefreshError`."""
-    if isinstance(error, TRANSIENT_ERRORS):
+    """Unwrap known retry and credential wrappers without following policy errors."""
+    seen: set[int] = set()
+    while isinstance(error, (RefreshError, RetryError)):
+        if id(error) in seen:
+            return False
+        seen.add(id(error))
+        cause = error.cause if isinstance(error, RetryError) else error.__cause__
+        if not isinstance(cause, BaseException):
+            return False
+        error = cause
+    if isinstance(error, requests.exceptions.SSLError):
+        return False
+    if isinstance(error, OSError) and error.errno in {
+        errno.ENETUNREACH,
+        errno.EHOSTUNREACH,
+    }:
         return True
-    return isinstance(error, RefreshError) and isinstance(
-        error.__cause__, TRANSIENT_ERRORS
-    )
+    return isinstance(error, TRANSIENT_ERRORS + (TimeoutError,))
 
 
 def _key_for(digest: str) -> str:
@@ -366,7 +380,7 @@ class GcsStorage:
         #: Limit open temporary copies across concurrent tree walks.
         self._layer_staging = asyncio.Semaphore(upload_concurrency)
         #: Each distinct file or manifest transfer takes one slot after deduplication.
-        self._object_uploads = asyncio.Semaphore(upload_concurrency)
+        self._object_uploads = UploadWindow(upload_concurrency)
         self._upload_concurrency = upload_concurrency
         self._credential_refresh = threading.Lock()
         self._materialisations = asyncio.Semaphore(2)
@@ -458,6 +472,11 @@ class GcsStorage:
         """The `StorageSettings.upload_concurrency` this store was opened with."""
         return self._upload_concurrency
 
+    @property
+    def upload_stats(self) -> UploadStats:
+        """Report the active upload limit independently of the configured ceiling."""
+        return self._object_uploads.stats
+
     def is_transient(self, error: BaseException) -> bool:
         """A provider 5xx/429 or transport failure, the set `_call` retries."""
         return _transient(error)
@@ -530,7 +549,12 @@ class GcsStorage:
                 async with self._operations:
                     return await run_blocking(function, *args, **kwargs)
             except Exception as exc:
-                if not _transient(exc) or attempt + 1 == attempts:
+                if not _transient(exc):
+                    raise
+                retrying = attempt + 1 < attempts
+                if self._object_uploads.writing:
+                    self._object_uploads.failure(exc, retrying=retrying)
+                if not retrying:
                     raise
                 await asyncio.sleep(_backoff_delay(attempt))
         raise AssertionError("unreachable retry state")
@@ -787,8 +811,10 @@ class GcsStorage:
 
         async def upload() -> bool:
             """The shared write keeps its slot even if a waiter is cancelled."""
-            async with self._object_uploads:
-                return await self._upload_bytes(digest, data, content_type)
+            async with self._object_uploads.slot():
+                written = await self._upload_bytes(digest, data, content_type)
+                self._object_uploads.success(len(data) if written else 0)
+                return written
 
         created = await self._active_uploads.create(digest, upload, claim=newly_stored)
         if record := self._receipts.get():
@@ -809,8 +835,10 @@ class GcsStorage:
 
         async def upload() -> bool:
             """Count a file once, including probes, retries and receipt verification."""
-            async with self._object_uploads:
-                return await self._upload_file(digest, source, size, content_type)
+            async with self._object_uploads.slot():
+                written = await self._upload_file(digest, source, size, content_type)
+                self._object_uploads.success(size if written else 0)
+                return written
 
         created = await self._active_uploads.create(
             digest, upload, claim=newly_stored, retain_source=True

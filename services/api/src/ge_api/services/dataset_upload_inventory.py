@@ -14,6 +14,7 @@ from uuid import UUID
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import insert
 
+from ge_api.db.tables.dataset_pipelines import DatasetPipelineRun
 from ge_api.db.tables.dataset_pipelines import DatasetUploadObject as Object
 from ge_api.db.tables.dataset_pipelines import DatasetUploadRun as Binding
 from ge_api.services.dataset_cas_generation_proofs import verify_carried_generations
@@ -21,6 +22,8 @@ from ge_core.ports.storage import InventoryStorage
 from ge_core.storage_stream import CorruptObject
 
 if TYPE_CHECKING:
+    from sqlalchemy.ext.asyncio import AsyncSession
+
     from ge_api.services.harbor_dataset_import import HarborDatasetManifestV1
     from ge_api.services.harbor_dataset_publish import SessionScope
 
@@ -37,9 +40,15 @@ class UploadInventory:
     """Track sources by envelope digest. Only proven live generations skip staging."""
 
     def __init__(
-        self, storage: InventoryStorage, sessions: SessionScope, manifest_digest: str
+        self,
+        storage: InventoryStorage,
+        sessions: SessionScope,
+        manifest_digest: str,
+        *,
+        run_id: UUID | None = None,
     ) -> None:
         """Share the object inventory across runs of the same immutable input."""
+        self.run_id = run_id
         self.storage = storage
         self.sessions = sessions
         self.manifest_digest = manifest_digest
@@ -225,6 +234,62 @@ class UploadInventory:
                     )
                 )
 
+            await self._project(session)
+
+    async def _project(self, session: AsyncSession) -> None:
+        """Refresh the active run from durable rows, including prior attempts."""
+        if self.run_id is None:
+            return
+        run = DatasetPipelineRun
+        live = sa.and_(
+            run.run_id == self.run_id,
+            run.finished_at.is_(None),
+            run.manifest_digest == self.manifest_digest,
+        )
+        # Serialize summaries before taking a fresh READ COMMITTED aggregate.
+        await session.execute(sa.select(run.run_id).where(live).with_for_update())
+        present = Object.confirmed_at.is_not(None)
+        failed = Object.error_class.is_not(None) & ~present
+        progress = (
+            sa.select(
+                sa.func.json_build_object(
+                    "declared",
+                    sa.func.count(),
+                    "confirmed",
+                    sa.func.count().filter(present),
+                    "pending",
+                    sa.func.count().filter(~present),
+                    "retrying",
+                    sa.func.count().filter(failed & Object.retry_at.is_not(None)),
+                    "failed",
+                    sa.func.count().filter(failed & Object.retry_at.is_(None)),
+                    "verified_bytes",
+                    sa.func.coalesce(
+                        sa.func.sum(Object.size_bytes).filter(
+                            present & Object.generation.is_not(None)
+                        ),
+                        0,
+                    ),
+                    "last_progress",
+                    sa.func.max(Object.confirmed_at),
+                    "next_retry",
+                    sa.func.min(Object.retry_at).filter(failed),
+                    "error_class",
+                    sa.func.min(Object.error_class).filter(failed),
+                    "failed_digest",
+                    sa.func.min(Object.digest).filter(failed),
+                )
+            )
+            .select_from(Object)
+            .where(self.scope)
+        )
+        await session.execute(
+            sa.update(run)
+            .where(live)
+            .values(upload_progress=progress.scalar_subquery())
+            .execution_options(synchronize_session=False)
+        )
+
     async def recover(self, manifest: HarborDatasetManifestV1) -> frozenset[str] | None:
         """Reconcile even unacknowledged creates; never trust a timestamp as proof."""
         async with self.sessions() as session:
@@ -289,6 +354,9 @@ class UploadInventory:
         if not verified:
             raise OSError("CAS generation changed while recovering uploads")
         await self._checkpoint(sizes, live)
+        if self.run_id is not None:
+            async with self.sessions() as session:
+                await self._project(session)
         return available
 
     async def _checkpoint(

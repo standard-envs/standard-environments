@@ -1222,13 +1222,15 @@ export function useZeroRows<Row>(id: string | undefined, open: (zero: Zero<Schem
 /** Definition timestamps arrive from Zero as epoch milliseconds. */
 type PipelineDefinitionRow = Omit<DatasetPipelineDefinition, "observedAt"> & { observedAt: number };
 /** Run timestamps arrive from Zero as epoch milliseconds. */
-type PipelineRunRow = Omit<DatasetPipelineRun, "createdAt" | "startedAt" | "finishedAt"> & { createdAt: number; startedAt: number | null; finishedAt: number | null };
+type PipelineRunRow = Omit<DatasetPipelineRun, "createdAt" | "startedAt" | "finishedAt" | "retryAt"> & { retryAt?: number | null; createdAt: number; startedAt: number | null; finishedAt: number | null };
 /** Copy the definition's REST-visible fields and timestamp. */
 const pipelineDefinition = (row: PipelineDefinitionRow): DatasetPipelineDefinition => ({ ...row, blockedReasons: [...row.blockedReasons], observedAt: new Date(row.observedAt).toISOString() });
 // Review (nullable run fields arrive as undefined) does not hold: Zero's optional schema columns return SQL NULL as null
 // (`dataset-pipelines.test.ts` runs the real Zero query delegate with null metrics).
 /** Copy the run's REST-visible fields and timestamps. */
-const pipelineRun = (row: PipelineRunRow): DatasetPipelineRun => ({ ...row, createdAt: new Date(row.createdAt).toISOString(),
+const pipelineRun = (row: PipelineRunRow): DatasetPipelineRun => ({ ...row,
+  retryAt: row.retryAt == null ? row.retryAt : new Date(row.retryAt).toISOString(),
+  createdAt: new Date(row.createdAt).toISOString(),
   startedAt: row.startedAt === null || row.startedAt === undefined ? null : new Date(row.startedAt).toISOString(),
   finishedAt: row.finishedAt === null || row.finishedAt === undefined ? null : new Date(row.finishedAt).toISOString() });
 // Review (a second listener overwrites the first) does not hold: this private view is opened by `useZeroRowsAnswer`,

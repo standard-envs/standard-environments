@@ -296,6 +296,7 @@ const datasetPipelineRuns = table('datasetPipelineRuns').from('dataset_pipeline_
   publicationDatasetId: string().from('publication_dataset_id').optional(), taskTotal: number().from('task_total').optional(),
   failureTotal: number().from('failure_total').optional(), logicalBytes: number().from('logical_bytes').optional(),
   uniqueBytes: number().from('unique_bytes').optional(), dedupRatio: number().from('dedup_ratio').optional(),
+  uploadProgress: json().from('upload_progress').optional(), retryAt: number().from('retry_at').optional(),
   walkSeconds: number().from('walk_seconds').optional(), uploadSeconds: number().from('upload_seconds').optional(),
   replayVerified: boolean().from('replay_verified').optional(), errorCode: string().from('error_code').optional(),
   errorDetail: string().from('error_detail').optional(), createdAt: number().from('created_at'),

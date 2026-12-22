@@ -1,0 +1,216 @@
+- note: "okf/adrs/adr-0078-dataset-recovery.md"
+  by: "codex/sta-1112"
+  at: "2026-12-22T00:27:25.040544Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0078. Checked the new retry state machine, run ownership, admission, timer, identity and cancellation against worker, service and 499 focused tests including a local Temporal server. Generated offline migration SQL both ways."
+- note: "okf/adrs/adr-0074-dataset-upload-stalls.md"
+  by: "codex/sta-1112"
+  at: "2026-12-22T00:27:26.427295Z"
+  kind: reread
+  status: pass
+  method: "Read the alert decision and consequences. Traced the worker transaction, listener reconnect filter and critical log routing. No new alert channel or change to the 60 second rule. No live alert exercise."
+- note: "okf/adrs/adr-0076-independent-dataset-transfers.md"
+  by: "codex/sta-1112"
+  at: "2026-12-22T00:27:27.789274Z"
+  kind: reread
+  status: pass
+  method: "Read only the transfer pass, deferral and consequence paragraphs. Compared the four passes and the Temporal handoff with the new workflow test. No broader review of object staging."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "codex/sta-1112"
+  at: "2026-12-22T00:27:29.129620Z"
+  kind: reread
+  status: pass
+  method: "Read only the upload, retry and commit fence sections. Checked retry and resume command names and stage sequence against the API, CLI, timer and retained workflow tests. Excluded other stages and commands."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/sta-1112"
+  at: "2026-12-22T00:27:30.483158Z"
+  kind: reread
+  status: pass
+  method: "Read only dataset publish, predecessor and deferral paragraphs. Checked patched deferral, parent closure and child timer on a local Temporal dev server. No broader Temporal review."
+- note: "okf/architectures/content-addressed-storage.md"
+  by: "codex/sta-1112"
+  at: "2026-12-22T00:27:31.845356Z"
+  kind: reread
+  status: pass
+  method: "Read only the GCS concurrency and same digest paragraphs. Checked adaptive limits and independent HTTP and layer bounds against adapter and focused tests. No other storage contracts covered."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "codex/sta-1112"
+  at: "2026-12-22T00:27:33.222893Z"
+  kind: reread
+  status: pass
+  method: "Read only Dataset imports fields, audience and fallback paragraphs. Checked progress and retry columns in publication and both display paths with focused Zero and web tests. Other read surfaces excluded."
+- note: "okf/adrs/adr-0002-content-addressed-task-store.md"
+  by: "codex/sta-1112"
+  at: "2026-12-22T00:27:34.566126Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for dataset imports, dataset_pipeline_runs, dataset_publish, upload slots, upload_concurrency and DatasetPublishWorkflow. The changed run metadata, recovery timer and GCS window leave the publication commit fence, store inventory identity, owner key checks, taxonomy inputs and other read surfaces in place. No full review of unrelated APIs, jobs, runbooks or security controls."
+- note: "okf/adrs/adr-0005-temporal-workflow-orchestration.md"
+  by: "codex/sta-1112"
+  at: "2026-12-22T00:27:34.566126Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for dataset imports, dataset_pipeline_runs, dataset_publish, upload slots, upload_concurrency and DatasetPublishWorkflow. The changed run metadata, recovery timer and GCS window leave the publication commit fence, store inventory identity, owner key checks, taxonomy inputs and other read surfaces in place. No full review of unrelated APIs, jobs, runbooks or security controls."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "codex/sta-1112"
+  at: "2026-12-22T00:27:34.566126Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for dataset imports, dataset_pipeline_runs, dataset_publish, upload slots, upload_concurrency and DatasetPublishWorkflow. The changed run metadata, recovery timer and GCS window leave the publication commit fence, store inventory identity, owner key checks, taxonomy inputs and other read surfaces in place. No full review of unrelated APIs, jobs, runbooks or security controls."
+- note: "okf/adrs/adr-0032-gateway-call-record-deletion-status.md"
+  by: "codex/sta-1112"
+  at: "2026-12-22T00:27:34.566126Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for dataset imports, dataset_pipeline_runs, dataset_publish, upload slots, upload_concurrency and DatasetPublishWorkflow. The changed run metadata, recovery timer and GCS window leave the publication commit fence, store inventory identity, owner key checks, taxonomy inputs and other read surfaces in place. No full review of unrelated APIs, jobs, runbooks or security controls."
+- note: "okf/adrs/adr-0053-stored-dataset-rounds-withdrawal.md"
+  by: "codex/sta-1112"
+  at: "2026-12-22T00:27:34.566126Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for dataset imports, dataset_pipeline_runs, dataset_publish, upload slots, upload_concurrency and DatasetPublishWorkflow. The changed run metadata, recovery timer and GCS window leave the publication commit fence, store inventory identity, owner key checks, taxonomy inputs and other read surfaces in place. No full review of unrelated APIs, jobs, runbooks or security controls."
+- note: "okf/adrs/adr-0054-deferred-settlement-lock-order.md"
+  by: "codex/sta-1112"
+  at: "2026-12-22T00:27:34.566126Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for dataset imports, dataset_pipeline_runs, dataset_publish, upload slots, upload_concurrency and DatasetPublishWorkflow. The changed run metadata, recovery timer and GCS window leave the publication commit fence, store inventory identity, owner key checks, taxonomy inputs and other read surfaces in place. No full review of unrelated APIs, jobs, runbooks or security controls."
+- note: "okf/adrs/adr-0057-document-start-token-mint.md"
+  by: "codex/sta-1112"
+  at: "2026-12-22T00:27:34.566126Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for dataset imports, dataset_pipeline_runs, dataset_publish, upload slots, upload_concurrency and DatasetPublishWorkflow. The changed run metadata, recovery timer and GCS window leave the publication commit fence, store inventory identity, owner key checks, taxonomy inputs and other read surfaces in place. No full review of unrelated APIs, jobs, runbooks or security controls."
+- note: "okf/adrs/adr-0060-api-startup-gc-freeze.md"
+  by: "codex/sta-1112"
+  at: "2026-12-22T00:27:34.566126Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for dataset imports, dataset_pipeline_runs, dataset_publish, upload slots, upload_concurrency and DatasetPublishWorkflow. The changed run metadata, recovery timer and GCS window leave the publication commit fence, store inventory identity, owner key checks, taxonomy inputs and other read surfaces in place. No full review of unrelated APIs, jobs, runbooks or security controls."
+- note: "okf/adrs/adr-0075-dataset-upload-inventory.md"
+  by: "codex/sta-1112"
+  at: "2026-12-22T00:27:34.566126Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for dataset imports, dataset_pipeline_runs, dataset_publish, upload slots, upload_concurrency and DatasetPublishWorkflow. The changed run metadata, recovery timer and GCS window leave the publication commit fence, store inventory identity, owner key checks, taxonomy inputs and other read surfaces in place. No full review of unrelated APIs, jobs, runbooks or security controls."
+- note: "okf/adrs/adr-0077-dataset-publication-commit.md"
+  by: "codex/sta-1112"
+  at: "2026-12-22T00:27:34.566126Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for dataset imports, dataset_pipeline_runs, dataset_publish, upload slots, upload_concurrency and DatasetPublishWorkflow. The changed run metadata, recovery timer and GCS window leave the publication commit fence, store inventory identity, owner key checks, taxonomy inputs and other read surfaces in place. No full review of unrelated APIs, jobs, runbooks or security controls."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "codex/sta-1112"
+  at: "2026-12-22T00:27:34.566126Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for dataset imports, dataset_pipeline_runs, dataset_publish, upload slots, upload_concurrency and DatasetPublishWorkflow. The changed run metadata, recovery timer and GCS window leave the publication commit fence, store inventory identity, owner key checks, taxonomy inputs and other read surfaces in place. No full review of unrelated APIs, jobs, runbooks or security controls."
+- note: "okf/architectures/live-events.md"
+  by: "codex/sta-1112"
+  at: "2026-12-22T00:27:34.566126Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for dataset imports, dataset_pipeline_runs, dataset_publish, upload slots, upload_concurrency and DatasetPublishWorkflow. The changed run metadata, recovery timer and GCS window leave the publication commit fence, store inventory identity, owner key checks, taxonomy inputs and other read surfaces in place. No full review of unrelated APIs, jobs, runbooks or security controls."
+- note: "okf/architectures/oidc-byok-vaulting.md"
+  by: "codex/sta-1112"
+  at: "2026-12-22T00:27:34.566126Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for dataset imports, dataset_pipeline_runs, dataset_publish, upload slots, upload_concurrency and DatasetPublishWorkflow. The changed run metadata, recovery timer and GCS window leave the publication commit fence, store inventory identity, owner key checks, taxonomy inputs and other read surfaces in place. No full review of unrelated APIs, jobs, runbooks or security controls."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "codex/sta-1112"
+  at: "2026-12-22T00:27:34.566126Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for dataset imports, dataset_pipeline_runs, dataset_publish, upload slots, upload_concurrency and DatasetPublishWorkflow. The changed run metadata, recovery timer and GCS window leave the publication commit fence, store inventory identity, owner key checks, taxonomy inputs and other read surfaces in place. No full review of unrelated APIs, jobs, runbooks or security controls."
+- note: "okf/architectures/repo-sources.md"
+  by: "codex/sta-1112"
+  at: "2026-12-22T00:27:34.566126Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for dataset imports, dataset_pipeline_runs, dataset_publish, upload slots, upload_concurrency and DatasetPublishWorkflow. The changed run metadata, recovery timer and GCS window leave the publication commit fence, store inventory identity, owner key checks, taxonomy inputs and other read surfaces in place. No full review of unrelated APIs, jobs, runbooks or security controls."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-1112"
+  at: "2026-12-22T00:27:34.566126Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for dataset imports, dataset_pipeline_runs, dataset_publish, upload slots, upload_concurrency and DatasetPublishWorkflow. The changed run metadata, recovery timer and GCS window leave the publication commit fence, store inventory identity, owner key checks, taxonomy inputs and other read surfaces in place. No full review of unrelated APIs, jobs, runbooks or security controls."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1112"
+  at: "2026-12-22T00:27:34.566126Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for dataset imports, dataset_pipeline_runs, dataset_publish, upload slots, upload_concurrency and DatasetPublishWorkflow. The changed run metadata, recovery timer and GCS window leave the publication commit fence, store inventory identity, owner key checks, taxonomy inputs and other read surfaces in place. No full review of unrelated APIs, jobs, runbooks or security controls."
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/sta-1112"
+  at: "2026-12-22T00:27:34.566126Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for dataset imports, dataset_pipeline_runs, dataset_publish, upload slots, upload_concurrency and DatasetPublishWorkflow. The changed run metadata, recovery timer and GCS window leave the publication commit fence, store inventory identity, owner key checks, taxonomy inputs and other read surfaces in place. No full review of unrelated APIs, jobs, runbooks or security controls."
+- note: "okf/architectures/task-metadata-documents.md"
+  by: "codex/sta-1112"
+  at: "2026-12-22T00:27:34.566126Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for dataset imports, dataset_pipeline_runs, dataset_publish, upload slots, upload_concurrency and DatasetPublishWorkflow. The changed run metadata, recovery timer and GCS window leave the publication commit fence, store inventory identity, owner key checks, taxonomy inputs and other read surfaces in place. No full review of unrelated APIs, jobs, runbooks or security controls."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-1112"
+  at: "2026-12-22T00:27:34.566126Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for dataset imports, dataset_pipeline_runs, dataset_publish, upload slots, upload_concurrency and DatasetPublishWorkflow. The changed run metadata, recovery timer and GCS window leave the publication commit fence, store inventory identity, owner key checks, taxonomy inputs and other read surfaces in place. No full review of unrelated APIs, jobs, runbooks or security controls."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "codex/sta-1112"
+  at: "2026-12-22T00:27:34.566126Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for dataset imports, dataset_pipeline_runs, dataset_publish, upload slots, upload_concurrency and DatasetPublishWorkflow. The changed run metadata, recovery timer and GCS window leave the publication commit fence, store inventory identity, owner key checks, taxonomy inputs and other read surfaces in place. No full review of unrelated APIs, jobs, runbooks or security controls."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "codex/sta-1112"
+  at: "2026-12-22T00:27:34.566126Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for dataset imports, dataset_pipeline_runs, dataset_publish, upload slots, upload_concurrency and DatasetPublishWorkflow. The changed run metadata, recovery timer and GCS window leave the publication commit fence, store inventory identity, owner key checks, taxonomy inputs and other read surfaces in place. No full review of unrelated APIs, jobs, runbooks or security controls."
+- note: "okf/runbooks/controlled-taxonomy-rollout.md"
+  by: "codex/sta-1112"
+  at: "2026-12-22T00:27:34.566126Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for dataset imports, dataset_pipeline_runs, dataset_publish, upload slots, upload_concurrency and DatasetPublishWorkflow. The changed run metadata, recovery timer and GCS window leave the publication commit fence, store inventory identity, owner key checks, taxonomy inputs and other read surfaces in place. No full review of unrelated APIs, jobs, runbooks or security controls."
+- note: "okf/runbooks/dataset-image-readiness.md"
+  by: "codex/sta-1112"
+  at: "2026-12-22T00:27:34.566126Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for dataset imports, dataset_pipeline_runs, dataset_publish, upload slots, upload_concurrency and DatasetPublishWorkflow. The changed run metadata, recovery timer and GCS window leave the publication commit fence, store inventory identity, owner key checks, taxonomy inputs and other read surfaces in place. No full review of unrelated APIs, jobs, runbooks or security controls."
+- note: "okf/runbooks/incident-response.md"
+  by: "codex/sta-1112"
+  at: "2026-12-22T00:27:34.566126Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for dataset imports, dataset_pipeline_runs, dataset_publish, upload slots, upload_concurrency and DatasetPublishWorkflow. The changed run metadata, recovery timer and GCS window leave the publication commit fence, store inventory identity, owner key checks, taxonomy inputs and other read surfaces in place. No full review of unrelated APIs, jobs, runbooks or security controls."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "codex/sta-1112"
+  at: "2026-12-22T00:27:34.566126Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched these notes for dataset imports, dataset_pipeline_runs, dataset_publish, upload slots, upload_concurrency and DatasetPublishWorkflow. The changed run metadata, recovery timer and GCS window leave the publication commit fence, store inventory identity, owner key checks, taxonomy inputs and other read surfaces in place. No full review of unrelated APIs, jobs, runbooks or security controls."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1112"
+  at: "2026-12-22T00:28:03.661140Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched Dataset imports, dataset_pipeline_runs, dataset upload deferral, dataset workers and queue capacity. The added display columns and a sleeping timer do not change campaign admission, comparison queries or configured queue sizing. Excluded broader review."
+- note: "okf/architectures/capacity-model.md"
+  by: "codex/sta-1112"
+  at: "2026-12-22T00:28:03.661140Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched Dataset imports, dataset_pipeline_runs, dataset upload deferral, dataset workers and queue capacity. The added display columns and a sleeping timer do not change campaign admission, comparison queries or configured queue sizing. Excluded broader review."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "codex/sta-1112"
+  at: "2026-12-22T00:28:03.661140Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched Dataset imports, dataset_pipeline_runs, dataset upload deferral, dataset workers and queue capacity. The added display columns and a sleeping timer do not change campaign admission, comparison queries or configured queue sizing. Excluded broader review."

@@ -278,3 +278,25 @@ async def test_generation_changed_during_cold_read_vs_corrupt_bytes(
     session.execute.return_value = []
     with pytest.raises(CorruptObject if change == "unchanged" else OSError):
         await _inventory(storage, session).recover(manifest)
+
+
+async def test_upload_projection_uses_rows_and_verified_generations() -> None:
+    """Retries recompute unique receipts from storage facts for only this run."""
+    run_id = uuid4()
+    session = AsyncMock()
+    inv = _inventory(Mock(generation_namespace="bucket"), session)
+    inv.run_id = run_id
+    await inv._project(session)
+    lock, write = session.execute.await_args_list
+    assert "FOR UPDATE" in str(lock.args[0])
+    query = _compiled(write.args[0])
+    assert "generation IS NOT NULL" in str(query)
+    assert "upload_progress" in str(query)
+    assert {
+        run_id,
+        HEADER,
+        "bucket",
+        "verified_bytes",
+        "pending",
+        "failed_digest",
+    } <= set(query.params.values())

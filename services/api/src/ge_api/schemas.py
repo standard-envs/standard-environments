@@ -3230,6 +3230,10 @@ class DatasetPipelineDefinitionRead(ORMModel):
 
 
 class DatasetPipelineRunRead(ORMModel):
+    resume_of: UUID | None = None
+    retry_at: datetime | None = None
+    retry_attempt: int | None = None
+    upload_progress: dict[str, object] | None = None
     run_id: UUID
     definition_id: UUID
     workflow_id: str | None

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 import re
 from dataclasses import dataclass
@@ -56,6 +58,7 @@ class DatasetWorkflowClient(Protocol):
         run_id: UUID,
         definition_id: UUID,
         definition: PipelineContract,
+        resume: dict[str, str | int] | None = None,
     ) -> str:
         """Start the run's workflow or attach to its running execution; raises
         `PipelineWorkflowClosed` once closed, `PipelineWorkflowRefused` if refused."""
@@ -299,6 +302,14 @@ async def list_cli_run_followup_candidates(
     )
 
 
+def definition_digest(definition: PipelineContract) -> str:
+    """Pin all admission, source and mapping inputs across workflow executions."""
+    encoded = json.dumps(
+        definition.model_dump(mode="json"), sort_keys=True, separators=(",", ":")
+    )
+    return "sha256:" + hashlib.sha256(encoded.encode()).hexdigest()
+
+
 async def start_run(
     session: AsyncSession,
     workflow: DatasetWorkflowClient,
@@ -350,6 +361,7 @@ async def start_run(
             requested_by=requested_by,
             force_add=force_add,
             conversion_identity=identity,
+            definition_digest=definition_digest(definition_snapshot),
             status="queued",
             stage="queued",
         )
@@ -443,7 +455,11 @@ async def _redrivable_run(
     assert run is not None, "a conflicting insert leaves its run in place"
     state = (run.finished_at, run.started_at, run.status)
     asked = (run.requested_by, run.force_add, run.conversion_identity)
-    if state == (None, None, "queued") and asked == (requested_by, force_add, identity):
+    if (
+        run.resume_of is None
+        and state == (None, None, "queued")
+        and asked == (requested_by, force_add, identity)
+    ):
         return run
     # A run whose execution closed with the row unfinished holds the definition until a
     # cancel, which finds the execution closed and finishes the row.
@@ -546,6 +562,20 @@ async def request_cancel(
     if run is None:
         raise PipelineRunNotFound(run_id)
     if run.status in _TERMINAL_RUN_STATUSES:
+        if run.retry_at is not None:
+            cancelled = await session.scalar(
+                sa.update(DatasetPipelineRun)
+                .where(
+                    DatasetPipelineRun.run_id == run_id,
+                    DatasetPipelineRun.retry_at.is_not(None),
+                )
+                .values(retry_at=None, error_code="dataset_retry_cancelled")
+                .returning(DatasetPipelineRun)
+                .execution_options(populate_existing=True)
+            )
+            if cancelled is not None:
+                await session.commit()
+                return cancelled
         raise PipelineRunTerminal(run.status)
     # Intent precedes the fallible network dispatch. A process crash therefore
     # leaves an observable, retryable state rather than losing the request.
@@ -687,3 +717,117 @@ __all__ = [
     "request_cancel",
     "start_run",
 ]
+
+
+async def resume_run(
+    session: AsyncSession,
+    workflow: DatasetWorkflowClient,
+    *,
+    run_id: UUID,
+    requested_by: str | None,
+) -> DatasetPipelineRun:
+    """Serialize automatic and manual requests on the failed attempt's row."""
+    prior = await session.get(DatasetPipelineRun, run_id, with_for_update=True)
+    if prior is None:
+        raise PipelineRunNotFound(run_id)
+    if (
+        prior.status != "failed"
+        or prior.error_code != "dataset_upload_deferred"
+        or prior.stage != "publish"
+        or not prior.manifest_digest
+        or not prior.task_total
+        or prior.finished_at is None
+        or prior.publication_dataset_id is not None
+    ):
+        raise PipelineBlocked(["not_resumable"])
+    if requested_by is not None and requested_by != prior.requested_by:
+        raise PipelineBlocked(["requester_changed"])
+    definition = await session.get(
+        DatasetPipelineDefinition, prior.definition_id, with_for_update=True
+    )
+    if definition is None or not definition.active:
+        raise PipelineBlocked(["catalog_definition_drift"])
+    snapshot = _definition_contract(definition)
+    if definition_digest(snapshot) != prior.definition_digest:
+        raise PipelineBlocked(["catalog_definition_drift"])
+    model = DatasetPipelineRun
+    child = await session.scalar(sa.select(model).where(model.resume_of == run_id))
+    if child is None:
+        if prior.retry_at is None:
+            raise PipelineBlocked(["retry_cancelled"])
+        latest = await session.scalar(
+            sa.select(model.run_id)
+            .where(model.definition_id == prior.definition_id)
+            .order_by(model.created_at.desc(), model.run_id.desc())
+            .limit(1)
+        )
+        if latest != run_id:
+            raise PipelineBlocked(["superseded"])
+        new_id = uuid4()
+        facts = {
+            field: getattr(prior, field)
+            for field in (
+                "definition_id",
+                "definition_digest",
+                "requested_by",
+                "force_add",
+                "conversion_identity",
+                "manifest_digest",
+                "admission_report",
+                "admission_report_digest",
+                "admission_report_body_digest",
+                "taxonomy_report_digest",
+                "task_total",
+                "failure_total",
+                "classification_total",
+                "classification_unresolved_total",
+                "source_published_at",
+                "logical_bytes",
+                "unique_bytes",
+                "dedup_ratio",
+                "walk_seconds",
+                "reuse_base_decided",
+                "reuse_base_dataset_id",
+                "reuse_base_manifest_digest",
+                "upload_progress",
+            )
+        }
+        child = await session.scalar(
+            pg_insert(model)
+            .values(
+                **facts,
+                run_id=new_id,
+                workflow_id=f"dataset-publish-{new_id}",
+                resume_of=run_id,
+                envelope_run_id=prior.envelope_run_id or run_id,
+                retry_attempt=(prior.retry_attempt or 0) + 1,
+                status="queued",
+                stage="queued",
+            )
+            .on_conflict_do_nothing()
+            .returning(model)
+        )
+        if child is None:
+            raise PipelineBlocked(["superseded"])
+        prior.retry_at = None
+    await session.commit()
+    if child.status != "queued" or child.started_at is not None:
+        return child
+    try:
+        await workflow.start(
+            run_id=child.run_id,
+            definition_id=child.definition_id,
+            definition=snapshot,
+            resume={
+                "manifest_digest": prior.manifest_digest,
+                "task_total": prior.task_total,
+                "attempt": child.retry_attempt,
+            },
+        )
+    except PipelineWorkflowClosed:
+        await session.refresh(child)
+    except PipelineWorkflowRefused as exc:
+        await _fail_refused_start(session, child, exc)
+    except Exception as exc:
+        raise PipelineWorkflowDispatchFailed(str(exc), run_id=child.run_id) from exc
+    return child

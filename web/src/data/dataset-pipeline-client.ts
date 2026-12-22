@@ -43,7 +43,22 @@ const definitionWireSchema = z.object({
   observed_at: z.string().datetime({ offset: true }),
 });
 
+const uploadProgress = z.object({
+  declared: z.number().int().nonnegative(),
+  confirmed: z.number().int().nonnegative(),
+  pending: z.number().int().nonnegative(),
+  retrying: z.number().int().nonnegative(),
+  failed: z.number().int().nonnegative(),
+  verified_bytes: z.number().nonnegative(),
+  last_progress: z.string().nullable(),
+  next_retry: z.string().nullable(),
+  error_class: z.string().nullable(),
+  failed_digest: z.string().nullable(),
+});
+
 const runWireSchema = z.object({
+  upload_progress: uploadProgress.nullish(),
+  retry_at: z.string().nullish(),
   run_id: z.string().uuid(),
   definition_id: z.string().uuid(),
   workflow_id: z.string().nullable(),
@@ -145,6 +160,8 @@ export interface DatasetPipelineRun {
   readonly dedupRatio: number | null;
   readonly walkSeconds: number | null;
   readonly uploadSeconds: number | null;
+  readonly uploadProgress?: z.infer<typeof uploadProgress> | null;
+  readonly retryAt?: string | null;
   readonly replayVerified: boolean | null;
   readonly errorCode: string | null;
   readonly errorDetail: string | null;
@@ -248,6 +265,8 @@ function runFromWire(wire: z.infer<typeof runWireSchema>): DatasetPipelineRun {
     dedupRatio: wire.dedup_ratio,
     walkSeconds: wire.walk_seconds,
     uploadSeconds: wire.upload_seconds,
+    uploadProgress: wire.upload_progress,
+    retryAt: wire.retry_at,
     replayVerified: wire.replay_verified,
     errorCode: wire.error_code,
     errorDetail: wire.error_detail ?? null,

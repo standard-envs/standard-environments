@@ -1127,7 +1127,7 @@ class PostgresDatasetPublisher:
             raise InventoryConflict("registered upload source unavailable")
         storage = self._storage
         inventory = UploadInventory(
-            storage, self._session_scope, validated.manifest_digest
+            storage, self._session_scope, validated.manifest_digest, run_id=self._run_id
         )
         objects = {
             record.digest: record
@@ -1285,7 +1285,10 @@ class PostgresDatasetPublisher:
             raise InventoryConflict("registered upload storage unavailable")
         manifest = validated.manifest
         inventory = UploadInventory(
-            self._storage, self._session_scope, validated.manifest_digest
+            self._storage,
+            self._session_scope,
+            validated.manifest_digest,
+            run_id=self._run_id,
         )
         if repair:
             await inventory.declare(self._run_id, manifest)

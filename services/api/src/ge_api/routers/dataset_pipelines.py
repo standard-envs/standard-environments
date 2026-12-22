@@ -31,6 +31,7 @@ from ge_api.services.dataset_pipelines import (
     list_definitions,
     list_runs,
     request_cancel,
+    resume_run,
     start_run,
 )
 from ge_api.services.owner_key_spend import (
@@ -198,6 +199,38 @@ async def create_dataset_pipeline_run(
                 "code": "workflow_dispatch_failed",
                 "run_id": None if exc.run_id is None else str(exc.run_id),
             },
+        ) from exc
+    return DatasetPipelineRunRead.model_validate(run)
+
+
+@router.post(
+    "/runs/{run_id}/resume",
+    response_model=DatasetPipelineRunRead,
+    status_code=status.HTTP_202_ACCEPTED,
+)
+async def resume_dataset_pipeline_run(
+    principal: Admin,
+    session: DbSession,
+    services: CoreServices,
+    workflow: WorkflowClient,
+    run_id: UUID,
+) -> DatasetPipelineRunRead:
+    """Join a retained publication after an interrupted upload."""
+    if not may_spend_owner_keys(principal, services.settings):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, OWNER_KEYS_SPEND_REFUSAL)
+    try:
+        run = await resume_run(
+            session, workflow, run_id=run_id, requested_by=principal.user_id
+        )
+    except PipelineRunNotFound as exc:
+        raise HTTPException(404, "dataset pipeline run not found") from exc
+    except PipelineBlocked as exc:
+        raise HTTPException(
+            409, {"code": "pipeline_blocked", "reasons": exc.reasons}
+        ) from exc
+    except PipelineWorkflowDispatchFailed as exc:
+        raise HTTPException(
+            503, {"code": "workflow_dispatch_failed", "run_id": str(exc.run_id)}
         ) from exc
     return DatasetPipelineRunRead.model_validate(run)
 

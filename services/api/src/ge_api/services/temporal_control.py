@@ -111,6 +111,7 @@ class TemporalDatasetWorkflowClient(RunnerPublicationClient):
         run_id: UUID,
         definition_id: UUID,
         definition: DatasetPipelineDefinition,
+        resume: dict[str, str | int] | None = None,
     ) -> str:
         """Start the run's one execution or attach to it; a closed one is never rerun
         (`PipelineWorkflowClosed`), and a refusal raises `PipelineWorkflowRefused`."""
@@ -125,6 +126,7 @@ class TemporalDatasetWorkflowClient(RunnerPublicationClient):
                     "definition": definition.model_dump(mode="json"),
                     "auto_publish_images": self._settings.dataset_auto_publish_images,
                     "taxonomy_task_budget": definition.task_count,
+                    **({"resume": resume} if resume is not None else {}),
                 },
                 id=workflow_id,
                 task_queue=self._settings.dataset_task_queue,

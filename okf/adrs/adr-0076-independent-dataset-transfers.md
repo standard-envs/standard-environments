@@ -50,8 +50,7 @@ checkpoints interrupted batches. A lost batch is recovered from live generations
 ## Consequences
 
 Exhausted transient errors retain their exception class and a two-minute due
-time. The activity requests the same delay from Temporal and still uses the
-existing finite workflow retry policy. [STA-1123](https://linear.app/standard-environments/issue/STA-1123)
-covers longer recovery outside an active workflow. A missing receipt or held
+time. [ADR-0078](adr-0078-dataset-recovery.md) replaces the finite publish
+activity retry policy for these deferrals with a separate timer. A missing receipt or held
 claim prevents a partial commit. Local stores, standalone imports, dry runs
 and replay keep their prior behavior.
