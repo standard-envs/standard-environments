@@ -1,4 +1,4 @@
-"""scripts/release_report_wait.py: Deploy's and the operator's wait on a VM's report."""
+"""scripts/release_report_wait.py: Deploy's wait on a VM's report."""
 
 from __future__ import annotations
 

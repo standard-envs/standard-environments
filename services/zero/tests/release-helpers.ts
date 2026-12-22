@@ -299,8 +299,11 @@ case "$verb" in
     exit 0 ;;
   events) [ -f "$TEST_STATE/never-starts-$service" ] || echo "container start $service"; exit 0 ;;
   logs)
-    # The readiness stream: zero-cache's listening line, unless the test made it unready.
+    # The readiness stream: zero-cache's listening line, unless the test made it unready; a drained slot
+    # logged that line at its start (StartedAt) and has stopped accepting since, so a later --since misses it.
     if [[ " $* " == *" --follow "* ]]; then
+      prev=; for a in "$@"; do [ "$prev" = --since ] && since="$a"; prev="$a"; done
+      if [ -f "$TEST_STATE/drained-$service" ] && [[ "$since" != 2026-12-17T10:* ]]; then echo "zero log of $service, draining"; exit 0; fi
       [ -f "$TEST_STATE/unhealthy-$service" ] && echo "zero log of $service, never listening" || echo "zero-dispatcher listening at http://[::]:4848"
       exit 0
     fi

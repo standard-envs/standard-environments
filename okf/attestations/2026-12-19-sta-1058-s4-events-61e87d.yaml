@@ -187,3 +187,31 @@
   status: pass
   method: "Re-record after the checker's mistake 17: read in this command ge-zero-release.sh:766-774 (line 772, a non-empty stale marker or pending-retire sets retry_pass=1) and :632-650 (cleanup_stale_standby tears the recorded standby down on that retry pass), which the README and zero-display-sync cleanup sentences rest on. The rest of the 02:46 record's method stands: the PR's added deadline, readiness, report and cleanup sentences in these notes were reread against slot_ready :349-376, set-zero-release.sh :12-20 and :60-72, set-release.sh :44-47 and ge-release.sh :12 and :181-193 at this head; sentences on other topics were not re-read."
   details: "Same changes as the 02:46 record; this record adds the read of the retry arm the earlier method named."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent1/sta-1058-s4-events"
+  at: "2026-12-22T14:09:00.379399Z"
+  kind: reread
+  status: pass
+  method: "Read in this command: this round's changed sentences in the four notes (SSH deadlines, readiness log read from the keepalive read on, active-slot restore after the standby teardown, the deployer's Zero report grant only while the Zero pilot is on), against set-release.sh:36-43 and set-zero-release.sh:30-37 (on_vm passes ConnectTimeout=30, ServerAliveInterval=15, ServerAliveCountMax=4 on every SSH call), ge-zero-release.sh:368-377 (read_at taken just before the /keepalive read; docker logs --since read_at), :424-434 (abandon_standby returns 1 without restore_slot when teardown returns 1), :644-651 (cleanup_stale_standby calls abandon_standby again on the retry pass), release_events.tf:31-35 (the zero reader exists only with the Zero pilot and main VM) and :87-92 (the deployer subscribes on each reader's report subscription). Only the sentences this round changed were reread; the rest of each note was not."
+  details: "PR 4210 round 3: SSH connect deadline and keepalive in both set scripts; Zero readiness log read from the keepalive read on; active-slot restore waits for the standby teardown; deployer reads Zero reports only while the Zero pilot is on."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "agent1/sta-1058-s4-events"
+  at: "2026-12-22T14:09:00.379399Z"
+  kind: reread
+  status: pass
+  method: "Read in this command: this round's changed sentences in the four notes (SSH deadlines, readiness log read from the keepalive read on, active-slot restore after the standby teardown, the deployer's Zero report grant only while the Zero pilot is on), against set-release.sh:36-43 and set-zero-release.sh:30-37 (on_vm passes ConnectTimeout=30, ServerAliveInterval=15, ServerAliveCountMax=4 on every SSH call), ge-zero-release.sh:368-377 (read_at taken just before the /keepalive read; docker logs --since read_at), :424-434 (abandon_standby returns 1 without restore_slot when teardown returns 1), :644-651 (cleanup_stale_standby calls abandon_standby again on the retry pass), release_events.tf:31-35 (the zero reader exists only with the Zero pilot and main VM) and :87-92 (the deployer subscribes on each reader's report subscription). Only the sentences this round changed were reread; the rest of each note was not."
+  details: "PR 4210 round 3: SSH connect deadline and keepalive in both set scripts; Zero readiness log read from the keepalive read on; active-slot restore waits for the standby teardown; deployer reads Zero reports only while the Zero pilot is on."
+- note: "okf/architectures/live-events.md"
+  by: "agent1/sta-1058-s4-events"
+  at: "2026-12-22T14:09:00.379399Z"
+  kind: reread
+  status: pass
+  method: "Read in this command: this round's changed sentences in the four notes (SSH deadlines, readiness log read from the keepalive read on, active-slot restore after the standby teardown, the deployer's Zero report grant only while the Zero pilot is on), against set-release.sh:36-43 and set-zero-release.sh:30-37 (on_vm passes ConnectTimeout=30, ServerAliveInterval=15, ServerAliveCountMax=4 on every SSH call), ge-zero-release.sh:368-377 (read_at taken just before the /keepalive read; docker logs --since read_at), :424-434 (abandon_standby returns 1 without restore_slot when teardown returns 1), :644-651 (cleanup_stale_standby calls abandon_standby again on the retry pass), release_events.tf:31-35 (the zero reader exists only with the Zero pilot and main VM) and :87-92 (the deployer subscribes on each reader's report subscription). Only the sentences this round changed were reread; the rest of each note was not."
+  details: "PR 4210 round 3: SSH connect deadline and keepalive in both set scripts; Zero readiness log read from the keepalive read on; active-slot restore waits for the standby teardown; deployer reads Zero reports only while the Zero pilot is on."
+- note: "okf/runbooks/main-vm.md"
+  by: "agent1/sta-1058-s4-events"
+  at: "2026-12-22T14:09:00.379399Z"
+  kind: reread
+  status: pass
+  method: "Read in this command: this round's changed sentences in the four notes (SSH deadlines, readiness log read from the keepalive read on, active-slot restore after the standby teardown, the deployer's Zero report grant only while the Zero pilot is on), against set-release.sh:36-43 and set-zero-release.sh:30-37 (on_vm passes ConnectTimeout=30, ServerAliveInterval=15, ServerAliveCountMax=4 on every SSH call), ge-zero-release.sh:368-377 (read_at taken just before the /keepalive read; docker logs --since read_at), :424-434 (abandon_standby returns 1 without restore_slot when teardown returns 1), :644-651 (cleanup_stale_standby calls abandon_standby again on the retry pass), release_events.tf:31-35 (the zero reader exists only with the Zero pilot and main VM) and :87-92 (the deployer subscribes on each reader's report subscription). Only the sentences this round changed were reread; the rest of each note was not."
+  details: "PR 4210 round 3: SSH connect deadline and keepalive in both set scripts; Zero readiness log read from the keepalive read on; active-slot restore waits for the standby teardown; deployer reads Zero reports only while the Zero pilot is on."

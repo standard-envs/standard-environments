@@ -367,7 +367,7 @@ apply() {
 }
 
 # One read of the release object; ifGenerationNotMatch answers 304 while it is unchanged.
-# Clears retry_pass only for an answer it finished with: 200 applied, 304 or 404.
+# Clears retry_pass only for an answer it finished with: a 200 it applied or reported failed, 304 or 404.
 read_release() {
   local bucket="$1" status body headers auth answered
   auth="$(auth_file)" || { echo "ge-release: no access token from the metadata server" >&2; return 0; }

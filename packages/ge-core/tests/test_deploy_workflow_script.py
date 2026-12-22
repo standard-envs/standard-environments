@@ -1844,8 +1844,8 @@ def test_a_forward_release_moves_zero_before_the_web_and_a_rollback_after() -> N
 
 
 def test_deploys_release_steps_wait_on_the_deployers_own_report_subscription() -> None:
-    """A hand release reads the operator's copy of a VM's reports (release_events.tf),
-    so Deploy's two waits name the deployer's and never take a report it needs."""
+    """Only Deploy reads a VM's reports (release_events.tf), so both its release steps
+    say so, and a hand release, which sets no reader, waits on none."""
     steps = {s.get("name"): s for s in _workflow(WORKFLOW)["jobs"]["apply"]["steps"]}
 
     for name in (ZERO_FIRST, "Release to the main VM and wait for its report"):

@@ -28,7 +28,7 @@ def wait_for_report(
     timeout: float,
 ) -> tuple[str | None, str]:
     """The report *answers* accepts, or None at *timeout*, and the last text seen;
-    StreamEnded if the stream ends first. Each message is acked, never sent again."""
+    StreamEnded if the stream ends first. Each message is acked as it arrives."""
     found = threading.Event()
     seen: dict[str, str | None] = {"match": None, "last": ""}
 

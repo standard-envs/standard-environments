@@ -1827,6 +1827,7 @@ authorization and durable evidence rules.
   `scripts/release_report_wait.py` until one deadline, still matching the
   generation or the attempt, or until the stream itself fails (a refused grant), which ends the
   wait at once with its error. Since 2026-12-18 both scripts first stop the agent over IAP SSH
+  (each SSH call ends if it cannot connect within 30 s or its session goes 60 s unanswered (2026-12-22))
   under its lock (`/run/ge-release.lock`, held by each main VM pass, or Zero's swap lock), write,
   then restart it, so its start pass reads the object itself. Each wait on that lock, and the report
   wait after them, takes up to the script's report deadline on its own (`flock -w`, exit 75); a pass still holding it leaves the agent running,

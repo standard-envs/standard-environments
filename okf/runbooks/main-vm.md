@@ -819,7 +819,7 @@ through the API. [Zero 1.12 release notes](https://zero.rocicorp.dev/docs/releas
 `~/.cache/ge-ops/`, removed on exit (a killed run's files are cleared by the next run: by the owner pid in their names, or once they are a day old), and writes `release.json` only if its generation is still the one it read,
 so a Mac release and a merge's never overwrite each other (the loser exits with
 "another release was written"). Before the write it stops `ge-release` over IAP SSH as your own
-login (in Deploy, beast's), with `sudo flock -w <deadline> -E 75 /run/ge-release.lock systemctl stop
+login (in Deploy, beast's; each SSH call ends if it cannot connect within 30 s or its session goes 60 s unanswered (2026-12-22)), with `sudo flock -w <deadline> -E 75 /run/ge-release.lock systemctl stop
 ge-release`, which waits for a pass under way up to the script's report deadline
 (`GE_RELEASE_TIMEOUT_SECONDS`, 900 s), as the restart's wait on that lock and the report wait each
 do on their own, so one run can take several times 900 s. A pass still holding

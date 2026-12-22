@@ -25,7 +25,7 @@ resource "google_compute_instance_iam_member" "deployer" {
   member        = "serviceAccount:${google_service_account.deployer[each.key].email}"
 }
 
-# Deploy reads where the Zero VM's reports arrive; a hand release reads none (set-zero-release.sh).
+# Deploy reads where the Zero VM's reports arrive; a hand release waits on no report (set-zero-release.sh).
 resource "google_compute_instance_iam_member" "deployer_reads_zero" {
   for_each      = length(local.main_vm) > 0 ? local.zero_pilot : toset([])
   project       = var.project_id
@@ -35,6 +35,7 @@ resource "google_compute_instance_iam_member" "deployer_reads_zero" {
   member        = "serviceAccount:${google_service_account.deployer["ge-dev-main"].email}"
 }
 
+# The operator's hand release finds the Zero VM to stop and restart its agent (`gcloud compute ssh`).
 resource "google_compute_instance_iam_member" "operator_reads_zero_report" {
   for_each      = length(local.main_vm) > 0 ? local.zero_pilot : toset([])
   project       = var.project_id

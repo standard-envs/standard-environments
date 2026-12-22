@@ -115,6 +115,6 @@ run "zero_pilot_contract" {
       && google_compute_instance_iam_member.operator_reads_zero_report["ge-dev-zero"].instance_name == "ge-dev-zero"
       && google_compute_instance_iam_member.operator_reads_zero_report["ge-dev-zero"].member == var.operator_impersonator_member
     )
-    error_message = "Deploy, and the operator releasing by hand, read where the Zero VM's reports arrive."
+    error_message = "Deploy reads where the Zero VM's reports arrive, and the operator releasing by hand reads the VM it stops."
   }
 }

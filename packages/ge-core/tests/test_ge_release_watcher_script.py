@@ -301,8 +301,8 @@ def _handler(state: Vm) -> type[BaseHTTPRequestHandler]:
                 self._send(404)
 
         def _publish(self, messages: list[dict[str, Any]]) -> None:
-            """Record each report; one not naming this VM is refused, as the deployer's
-            subscription filter would never deliver it."""
+            """Record each report; one not marked as this VM's (attribute `vm`) is
+            refused, so every report the agent sends must carry it."""
             if state.refuse_reports or any(
                 m["attributes"].get("vm") != "main" for m in messages
             ):
@@ -1193,8 +1193,8 @@ def _no_bucket(watcher: Watcher, tmp_path: Path) -> None:
 def test_a_pass_runs_again_unless_its_read_finished(
     watcher: Watcher, tmp_path: Path, setup, pulls_before_the_wait: int
 ) -> None:
-    """A finished read (200 applied, 304, 404) with no report kept goes on to pull; any
-    other waits the retry interval first. A pull past the fake's queue answers 503."""
+    """A finished read (200 applied or reported failed, 304, 404) with no report kept
+    pulls next; any other waits the retry interval. A pull past the queue gets 503."""
     setup(watcher, tmp_path)
 
     sleeps = _loop(watcher, tmp_path, stop_after=1)
