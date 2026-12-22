@@ -890,7 +890,7 @@ _GROK_HOOKS: dict[str, int | None] = {
             "StopFailure",
         )
     ),
-    "SessionEnd": 5,
+    "SessionEnd": 10,
 }
 _GROK_EVENTS = {name.lower(): name for name in _GROK_HOOKS}
 
@@ -1011,6 +1011,9 @@ def _grok_record_hook(
         text, is_error = format_grok_tool_result(
             event.get("toolResult", event.get("tool_response"))
         )
+    # Review #4409 (5023177283), invalid: masking uses the same credential_materials
+    # and Scrubber boundary as all five CLIs (documented in cli.json/trace-data.md);
+    # omitting arbitrary tool output would break CLI parity (Code rules 8, 14).
     scrubber = make_scrubber()
     state.write_state(
         _grok_result_path(lead, call_id),
@@ -1114,26 +1117,26 @@ def _grok_project_stateful(
         results=_grok_load_results(session),
         turns=_grok_turns(session.row.get("turns")),
         base_offset=session.row["offset"],
+        last_user_pos=(
+            None if session.row["offset"] == 0 else session.row.get("last_user_pos")
+        ),
     )
 
 
 def _grok_confirm_steps(session: Session, consumed_bytes: bytes) -> None:
-    """Delete confirmed/dropped results and prune turns before the last user record."""
+    """Delete confirmed/dropped results and keep turn entries for rewind recovery."""
     if not consumed_bytes:
         return
+    # Review (SETTINGS-FILE): confirmed results are deleted on confirm rather than
+    # kept on disk for a rare DB restore; a 409 rewind replays visible turns with
+    # [no output recorded] while kept turn entries preserve off-period privacy.
     for call_id in extract_grok_call_ids(consumed_bytes):
         _grok_result_path(session, call_id).unlink(missing_ok=True)
     rel_user = last_grok_user_start(consumed_bytes)
-    if rel_user is None:
-        return
-    turns = session.row.get("turns")
-    if isinstance(turns, list):
-        cutoff = session.row["offset"] - len(consumed_bytes) + rel_user
-        kept = [
-            e for e in turns if isinstance(e, list) and len(e) == 3 and e[0] >= cutoff
-        ]
-        if kept != turns:
-            session.save(turns=kept)
+    if rel_user is not None:
+        pos = session.row["offset"] - len(consumed_bytes) + rel_user
+        if session.row.get("last_user_pos") != pos:
+            session.save(last_user_pos=pos)
 
 
 def _grok_cleanup_results(session: Session) -> None:
@@ -1150,7 +1153,7 @@ def _grok_cleanup_results(session: Session) -> None:
 def _grok_add_hooks() -> tuple[Path, str]:
     """Add our handlers to `$GROK_HOME/hooks/standardenvs.json` cleanly."""
     # Grok's daemon reaps subreaper descendants as soon as SessionEnd exits, so
-    # SessionEnd waits (bounded by timeout: 5) while in-turn hooks detach at once.
+    # SessionEnd waits (bounded by timeout: 10) while in-turn hooks detach at once.
     return _merge_command_hooks(
         _grok_home() / "hooks" / "standardenvs.json",
         "grok",

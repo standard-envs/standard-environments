@@ -461,8 +461,9 @@ folder: open Grok in the project and accept the folder trust prompt, run
 
 The hooks run at session start, at each prompt, before and after each tool call (and on
 tool dispatch or MCP failures), at turn stop (including cancelled and failed turns), and
-at session end (in-turn hooks detach at once; `SessionEnd` uses `--wait` with a 5-second
-timeout so the final end request finishes before Grok's daemon exits). Grok's transcript
+at session end (in-turn hooks detach at once; `SessionEnd` uses `--wait` with a
+10-second timeout so the final end request finishes before Grok's daemon exits, and
+exit can wait up to 10 seconds when the server does not answer). Grok's transcript
 holds prompts, assistant text and tool calls, never tool results, and rewrites the
 active assistant record in place as calls are added. The worker therefore holds the
 trailing assistant record until `Stop` (`end_turn`) or until a later record follows it

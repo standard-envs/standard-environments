@@ -291,8 +291,9 @@ modifying other hook files. Installed hooks keep the Python, `se` package and us
 package folder that `connect` ran with (`hook_command("grok")`), and reconnecting
 updates existing entries in place via `is_hook_command(command, "grok")` (stripping a
 trailing `--wait` on `SessionEnd` before matching). In-turn hooks detach at once;
-`SessionEnd` adds `--wait` (bounded by `timeout: 5`) because Grok's daemon reaps
-subreaper descendants as soon as `SessionEnd` exits. Each Grok terminal runs its own
+`SessionEnd` adds `--wait` (bounded by `timeout: 10`; exit can wait up to 10 seconds
+when the server does not answer) because Grok's daemon reaps subreaper descendants as
+soon as `SessionEnd` exits. Each Grok terminal runs its own
 per-PID agent-host process, so Grok is not in `SHARED_SERVERS`, hooks inherit their
 terminal's `SE_WORKFLOW_` variables, and folder trust is required before hooks run.
 Grok's transcript under `agent-host/projects/<project>/agent-transcripts/<session>/<session>.jsonl`
@@ -304,9 +305,10 @@ KEY, SECRET, TOKEN or PASSWORD) before writing it privately (mode `0600`) under 
 session's state folder, joins it by `toolUseId` once a later record follows (with all
 calls answered) or at `Stop` (`end_turn`), `StopCancelled`, `StopFailure` or
 `SessionEnd`, deletes result files once the byte cursor advances past their confirmed or
-dropped bytes (and deletes any unjoined results when session end is confirmed), and
-excludes turns in or crossing off periods using one `[pos, prompt_ts, stop_ts]` entry per
-`UserPromptSubmit`, closed by `Stop` on the latest earlier open entry (holding an
+dropped bytes (keeping turn entries and `last_user_pos` so a 409 rewind still hides
+private turns, and deleting unjoined results on `SessionEnd` only when no batch is
+pending), and excludes turns in or crossing off periods using one `[pos, prompt_ts, stop_ts]`
+entry per `UserPromptSubmit`, closed by `Stop` on the latest earlier open entry (holding an
 unmarked trailing user record until its hook arrives, another turn follows, or session
 end, and rechecking switches after reading the transcript). Sub-agents were not observed
 and are not tracked.

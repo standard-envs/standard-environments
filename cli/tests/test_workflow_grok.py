@@ -996,7 +996,7 @@ def test_connect_writes_standardenvs_hooks_preserving_other_files_and_entries(
     command = _workflow_cli.hook_command("grok")
     assert {h["command"] for ev, h in ours.items() if ev != "SessionEnd"} == {command}
     assert ours["SessionEnd"]["command"] == f"{command} --wait"
-    assert ours["SessionEnd"]["timeout"] == 5
+    assert ours["SessionEnd"]["timeout"] == 10
 
     before = real.read_bytes()
     assert _connect("--cli", "grok").exit_code == 0
@@ -1050,7 +1050,7 @@ def test_hooks_name_the_full_path_of_the_se_that_connected(
         {"hooks": [{"type": "command", "command": expected}]}
     ]
     assert saved["hooks"]["SessionEnd"] == [
-        {"hooks": [{"type": "command", "command": f"{expected} --wait", "timeout": 5}]}
+        {"hooks": [{"type": "command", "command": f"{expected} --wait", "timeout": 10}]}
     ]
 
 
@@ -1152,3 +1152,241 @@ def test_connect_write_failure_and_damaged_history(
         res = _connect("--cli", "grok")
     assert res.exit_code == 1
     assert "the project is connected, but the grok hooks were not added" in res.output
+
+
+@pytest.mark.parametrize("status", [413, 422])
+def test_end_after_413_or_422_keeps_pending_results_for_retry(
+    grok: Grok, monkeypatch: pytest.MonkeyPatch, status: int
+) -> None:
+    """A 413/422 refusal on the last batch keeps its tool results across end."""
+    refuse_once = True
+    accepted: list[tuple[str, dict[str, Any]]] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        """Refuse the first batch with 413/422, accept end, then accept retry."""
+        nonlocal refuse_once
+        route = request.url.path.rsplit("/", 1)[-1]
+        body = json.loads(request.content)
+        if (
+            route == "batches"
+            and refuse_once
+            and any(s["message"] == "calling" for s in body["steps"])
+        ):
+            refuse_once = False
+            return httpx.Response(status, json={"detail": "refused"})
+        accepted.append((route, body))
+        if route == "end":
+            return httpx.Response(200, json={"run_id": "run", "ended_at": "now"})
+        return httpx.Response(
+            200,
+            json={
+                "run_id": "run",
+                "session_id": "srv",
+                "stored": True,
+                "last_batch": body["batch"],
+                "last_step_id": sum(
+                    len(b["steps"]) for r, b in accepted if r == "batches"
+                ),
+            },
+        )
+
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(handle))
+    )
+    path = grok.file()
+    grok.hook("user_prompt_submit", None, prompt="check")
+    grok.user(path, "check")
+    grok.assistant(path, _text("calling"), _call("c1", "Read", path="a.txt"))
+    grok.hook(
+        "post_tool_use",
+        path,
+        toolName="read_file",
+        toolUseId="c1",
+        toolResult={"type": "ReadFile", "FileContent": {"content": "real output"}},
+    )
+    grok.hook("session_end", path, reason="shutdown", wait=True)
+    # The final batch was refused while end succeeded; result file must remain.
+    assert accepted[-1][0] == "end"
+    assert len(_result_files(Path.cwd())) == 1
+    [(_, row)] = state.sessions(Path.cwd(), WORKFLOW)
+    assert row.get("pending") is not None
+    assert row["last_error"]["status"] == status
+
+    # Retrying later still joins the real tool output, then cleans up on end.
+    grok.hook("session_end", path, reason="shutdown", wait=True)
+    steps = [s for r, b in accepted if r == "batches" for s in b["steps"]]
+    assert [s["message"] for s in steps] == ["check", "calling"]
+    assert steps[1]["observation"]["results"] == [
+        {"source_call_id": "c1", "content": "real output"}
+    ]
+    assert _result_files(Path.cwd()) == []
+
+
+@pytest.mark.parametrize("stored_before_kill", [False, True])
+def test_session_end_ten_second_timeout_and_kill_recovery(
+    grok: Grok, monkeypatch: pytest.MonkeyPatch, stored_before_kill: bool
+) -> None:
+    """SessionEnd uses a 10s hook timeout and loses nothing if killed mid-POST."""
+    from ge_cli import _workflow_cli
+
+    assert _workflow_cli._GROK_HOOKS["SessionEnd"] == 10
+    kill_once = True
+    batches: dict[int, dict[str, Any]] = {}
+    ends: list[dict[str, Any]] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        """Simulate SIGKILL after pending is saved, before reply returns."""
+        nonlocal kill_once
+        route = request.url.path.rsplit("/", 1)[-1]
+        body = json.loads(request.content)
+        if route == "end":
+            ends.append(body)
+            return httpx.Response(200, json={"run_id": "run", "ended_at": "now"})
+        num = body["batch"]
+        fresh = num not in batches
+        if kill_once and any(s["message"] == "working" for s in body["steps"]):
+            kill_once = False
+            if stored_before_kill:
+                batches[num] = body
+            raise SystemExit(137)
+        batches.setdefault(num, body)
+        return httpx.Response(
+            200,
+            json={
+                "run_id": "run",
+                "session_id": "srv",
+                "stored": fresh,
+                "last_batch": num,
+                "last_step_id": sum(len(b["steps"]) for b in batches.values()),
+            },
+        )
+
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(handle))
+    )
+    path = grok.file()
+    grok.hook("user_prompt_submit", None, prompt="final")
+    grok.user(path, "final")
+    grok.assistant(path, _text("working"), _call("c1", "Read", path="a.txt"))
+    grok.hook(
+        "post_tool_use",
+        path,
+        toolName="read_file",
+        toolUseId="c1",
+        toolResult={"type": "ReadFile", "FileContent": {"content": "saved output"}},
+    )
+    with pytest.raises(SystemExit):
+        grok.hook("session_end", path, reason="shutdown", wait=True)
+    [(_, row)] = state.sessions(Path.cwd(), WORKFLOW)
+    assert row.get("ending") is True
+    assert row.get("pending") is not None
+    assert len(_result_files(Path.cwd())) == 1
+    assert ends == []
+
+    # A subsequent hook sends the pending batch once and ends the session.
+    grok.hook("stop", path, reason="end_turn")
+    steps = [s for _, b in sorted(batches.items()) for s in b["steps"]]
+    assert [(s["step_id"], s["message"]) for s in steps] == [
+        (1, "final"),
+        (2, "working"),
+    ]
+    assert steps[1]["observation"]["results"] == [
+        {"source_call_id": "c1", "content": "saved output"}
+    ]
+    assert ends == [{"run": SID}]
+    assert _result_files(Path.cwd()) == []
+
+
+def test_409_rewind_keeps_turns_replays_visible_and_hides_private(
+    grok: Grok, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Keeping turn boundaries lets a 409 rewind replay visible turns and hide off."""
+    t = 1_766_400_001.0
+    monkeypatch.setattr(time, "time", lambda: t)
+    rewind_once = True
+    accepted: list[dict[str, Any]] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        """Accept batches until Turn 3 triggers one 409 rewind to step 0."""
+        nonlocal rewind_once
+        route = request.url.path.rsplit("/", 1)[-1]
+        body = json.loads(request.content)
+        if route == "end":
+            return httpx.Response(200, json={"run_id": "run", "ended_at": "now"})
+        if rewind_once and any(s["message"] == "public 3" for s in body["steps"]):
+            rewind_once = False
+            accepted.clear()
+            return httpx.Response(
+                409,
+                json={
+                    "detail": {
+                        "code": "step_gap",
+                        "message": "restored",
+                        "last_batch": 0,
+                        "last_step_id": 0,
+                    }
+                },
+            )
+        accepted.append(body)
+        return httpx.Response(
+            200,
+            json={
+                "run_id": "run",
+                "session_id": "srv",
+                "stored": True,
+                "last_batch": body["batch"],
+                "last_step_id": sum(len(b["steps"]) for b in accepted),
+            },
+        )
+
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(handle))
+    )
+    path = grok.file()
+    grok.hook("user_prompt_submit", None, ts=t + 8.0)
+    grok.user(path, "public 1")
+    grok.assistant(path, _text("call 1"), _call("c1", "Read", path="a.txt"))
+    grok.hook(
+        "post_tool_use",
+        path,
+        toolName="read_file",
+        toolUseId="c1",
+        toolResult={"type": "ReadFile", "FileContent": {"content": "orig out"}},
+        ts=t + 9.0,
+    )
+    grok.assistant(path, _text("ans 1"))
+    grok.hook("stop", path, reason="end_turn", ts=t + 12.0)
+    assert [(s["step_id"], s["message"]) for b in accepted for s in b["steps"]] == [
+        (1, "public 1"),
+        (2, "call 1"),
+        (3, "ans 1"),
+    ]
+    assert _result_files(Path.cwd()) == []
+
+    # Turn 2 runs while tracing is off.
+    t = 1_766_400_016.0
+    with state.tracing_switch(Path.cwd(), off=True):
+        pass
+    grok.hook("user_prompt_submit", path, ts=t + 2.0)
+    grok.user(path, "private 2")
+    grok.assistant(path, _text("private ans 2"))
+    grok.hook("stop", path, reason="end_turn", ts=t + 4.0)
+    t = 1_766_400_026.0
+    with state.tracing_switch(Path.cwd(), off=False):
+        pass
+
+    # Turn 3 triggers a 409 rewind to 0; kept turns preserve privacy and replay once.
+    grok.hook("user_prompt_submit", path, ts=t + 4.0)
+    grok.user(path, "public 3")
+    grok.assistant(path, _text("ans 3"))
+    grok.hook("stop", path, reason="end_turn", ts=t + 8.0)
+    steps = [s for b in accepted for s in b["steps"]]
+    assert [(s["step_id"], s["message"]) for s in steps] == [
+        (1, "public 1"),
+        (2, "call 1"),
+        (3, "ans 1"),
+        (4, "public 3"),
+        (5, "ans 3"),
+    ]
+    assert "private" not in json.dumps(accepted)
+    assert steps[1]["observation"]["results"][0]["content"] == "[no output recorded]"

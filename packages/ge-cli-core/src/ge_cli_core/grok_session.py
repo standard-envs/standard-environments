@@ -104,6 +104,9 @@ def record_turn_event(row: dict[str, Any], wake: dict[str, Any]) -> bool:
         )
         return True
     if kind == "Stop":
+        # Review #4409 (5023260586), invalid: Grok 2.0.25 fires stop(end_turn)
+        # before a queued user_prompt_submit (39 ms in capture), so entry[1] < ts
+        # excludes racing queued prompts while reversed() avoids closing killed turns.
         turns = row.get("turns")
         if isinstance(turns, list):
             for entry in reversed(turns):
@@ -171,14 +174,19 @@ def _entry_private(entry: GrokTurnEntry, periods: TracingPeriods) -> bool:
 
 
 def _matching_entries(
-    turn: _Turn, *, turns: Sequence[GrokTurnEntry], base_offset: int
+    turn: _Turn,
+    *,
+    turns: Sequence[GrokTurnEntry],
+    base_offset: int,
+    last_user_pos: int | None = None,
 ) -> list[GrokTurnEntry]:
     """Return the prompt entries covering *turn*."""
     if turn.starts_with_user:
         abs_start = base_offset + turn.records[0].start
         abs_end = base_offset + turn.records[0].stop
         return [e for e in turns if abs_start <= e.pos <= abs_end]
-    anchor = max((e.pos for e in turns if e.pos <= base_offset), default=None)
+    floor = last_user_pos if last_user_pos is not None else 0
+    anchor = max((e.pos for e in turns if floor <= e.pos <= base_offset), default=None)
     return [e for e in turns if e.pos == anchor] if anchor is not None else []
 
 
@@ -302,6 +310,7 @@ def project_grok_session(
     results: Mapping[str, GrokToolResult] | None = None,
     turns: Sequence[GrokTurnEntry] = (),
     base_offset: int = 0,
+    last_user_pos: int | None = None,
 ) -> SessionPiece:
     """Hold mutable records and unanswered calls until a later record and results
     arrive or a stop or forced flush covers them."""
@@ -324,7 +333,9 @@ def project_grok_session(
 
     for t_idx, turn in enumerate(groups):
         is_last = t_idx == len(groups) - 1
-        matched = _matching_entries(turn, turns=turns, base_offset=base_offset)
+        matched = _matching_entries(
+            turn, turns=turns, base_offset=base_offset, last_user_pos=last_user_pos
+        )
         if (
             is_last
             and not force
@@ -340,6 +351,11 @@ def project_grok_session(
             if matched
             else not bool(periods.boundaries)
         )
+        turn_stopped = (
+            not is_last
+            and bool(matched)
+            and all(e.stop_ts is not None for e in matched)
+        )
         if force or (not is_last and not visible):
             ready = len(turn.records)
         else:
@@ -348,7 +364,7 @@ def project_grok_session(
                 if rec.role == "user":
                     ready = idx + 1
                     continue
-                stopped = (
+                stopped = turn_stopped or (
                     final
                     and whole
                     and (final_before is None or rec.start < final_before)

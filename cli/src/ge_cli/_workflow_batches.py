@@ -149,8 +149,8 @@ class Session:
             raise _refused("end", response.status_code)
         if not self.row.get("pending"):
             self.save(last_error=None)
-        if target.cli.on_ended is not None:
-            target.cli.on_ended(self)
+            if target.cli.on_ended is not None:
+                target.cli.on_ended(self)
 
     def _discard_pending(self, target: Destination, data: bytes) -> bytes:
         """Recover the server position without resending discarded text."""
