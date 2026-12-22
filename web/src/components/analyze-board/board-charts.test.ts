@@ -893,6 +893,41 @@ it("draws Behaviour Ranked as upright linear-from-0 bars even for counts spannin
   expect(axis("mcp_calls", 0, 66)).toMatchObject({ type: "value", min: 0 });
 });
 
+/** The Behaviour measures the shell-read rule covers, and two it leaves alone. */
+const SHELL_READS = ["share_read", "share_search", "share_run", "read_edit_ratio"], COUNTED = ["tool_calls", "share_edit"];
+/** A board of three run groups, one per entry of *harnesses*, whose read share climbs in stored order. */
+const readers = (harnesses: string[]) => {
+  const [t0, t1] = modelTasks(), [a, b] = stored.configurations;
+  const keys = harnesses.map((_, i) => `c${i}`);
+  return patched({
+    configurations: harnesses.map((harness, i) => ({ ...(i ? b : a), id: `sha256:${i}`, key: keys[i], model: `model-${i}`, harness })),
+    configs: [...SHELL_READS, ...COUNTED].flatMap((key) => keys.map((c, i) => configRow(key, c, 0.1 + i / 10))),
+    cells: [...SHELL_READS, ...COUNTED].flatMap((key) => keys.flatMap((c, i) => [taskCell(key, c, t0, 0.1 + i / 10), taskCell(key, c, t1, 0.2 + i / 10)])),
+  });
+};
+
+it("offers the measures built on shell reads only where every run group runs one harness", () => {
+  for (const id of ["b-rank", "b-task"]) {
+    const card = CARDS.find((c) => c.id === id)!;
+    /** The measures the card offers or names, in the sorted order both lists compare in. */
+    const offered = (harnesses: string[]) => [...card.list!(readers(harnesses), null), ...card.flat!(readers(harnesses))].sort();
+    expect([id, offered(["codex", "codex", "codex"])]).toEqual([id, [...SHELL_READS, ...COUNTED].sort()]);
+    expect([id, offered(["codex", "goose", "codex"])]).toEqual([id, [...COUNTED].sort()]);
+  }
+});
+
+it("orders Tool mix by read share on a one-harness board and as the lineup stands on a mixed one", () => {
+  const card = CARDS.find((c) => c.id === "b-mix")!;
+  /** The run groups Tool mix draws, top to bottom, with the lineup set to *lineup*. */
+  const drawn = (harnesses: string[], lineup: string[]) => {
+    const v = { ...readers(harnesses), lineup };
+    const axis = card.build!(v, { scope: "lineup", metric: "", tau: "0.5" }, null).opt.yAxis as { data: string[] };
+    return axis.data.map((label) => v.m.byLabel[label]);
+  };
+  expect(drawn(["codex", "codex", "codex"], ["c1", "c0", "c2"])).toEqual(["c2", "c1", "c0"]);
+  expect(drawn(["codex", "goose", "codex"], ["c1", "c0", "c2"])).toEqual(["c1", "c0", "c2"]);
+});
+
 it("draws By task's bars from 0 on a linear axis, even for a count spanning ten times or more, as the public page does", () => {
   const [t0] = modelTasks();
   const v = patched({ cells: [...stored.cells, taskCell("turns", "c0", t0, 4), taskCell("turns", "c1", t0, 400)] });

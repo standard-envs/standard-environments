@@ -18,12 +18,14 @@ from ge_api.db.tables import (
     TrialMetricValue,
     TrialOutcome,
 )
-from ge_api.services import score_projection
+from ge_api.services import analyze_stats, board_inputs, score_projection
 from ge_api.services.board_inputs import (
+    _backfill_call_counts,
     agent_failure_value,
     class_of_failure,
     retry_spend,
 )
+from ge_api.services.trace_metrics import compact_trajectory
 from ge_core.harbor.attempt_outcome import ATTEMPT_FAILURE_KEY, ATTEMPT_OUTCOME_KEY
 from ge_core.metering.payer import AttemptOutcome, Payer, payer_for
 
@@ -232,6 +234,152 @@ async def test_the_start_pass_queues_each_misclassed_family_once():
     # A payload can be large and every failure is read, so none is loaded whole.
     [read] = [call.args[0] for call in Session.execute.await_args_list]
     assert not [c for c in read.selected_columns if isinstance(c.type, JSONB)]
+
+
+def _scripted(*scripts: str) -> dict[str, Any]:
+    """The stored trace of a Codex run whose steps each ran one of *scripts*."""
+    return compact_trajectory(
+        {
+            "schema_version": "ATIF-v1.6",
+            "agent": {"name": "codex"},
+            "steps": [
+                {
+                    "step_id": i,
+                    "source": "agent",
+                    "tool_calls": [
+                        {
+                            "tool_call_id": f"c{i}",
+                            "function_name": "exec",
+                            "arguments": {"input": script},
+                        }
+                    ],
+                }
+                for i, script in enumerate(scripts, 1)
+            ],
+        }
+    )
+
+
+class _CountSession:
+    """A session answering the correction's two reads, in the order things happened."""
+
+    def __init__(self, families: list[Any], traces: list[Any]) -> None:
+        """Hold the families found and the stored traces read under their locks."""
+        self.families, self.traces = families, traces
+        self.log: list[tuple[str, Any]] = []
+
+    @asynccontextmanager
+    async def begin(self):
+        """One transaction, whose commit is logged."""
+        yield
+        self.log.append(("commit", None))
+
+    async def execute(self, statement: Any) -> Rows:
+        """Answer the read of families."""
+        self.log.append(("families", None))
+        return Rows(self.families)
+
+    async def stream(self, statement: Any) -> Any:
+        """Answer the read of stored traces."""
+        self.log.append(("traces", None))
+
+        async def rows():
+            """Each trace row in turn."""
+            for row in self.traces:
+                yield row
+
+        return rows()
+
+
+async def _corrected(
+    monkeypatch: pytest.MonkeyPatch, families: list[Any], traces: list[Any]
+) -> tuple[int, list[tuple[str, Any]]]:
+    """What the correction returns and, in order, what it read, locked and wrote."""
+    session = _CountSession(families, traces)
+
+    def noted(step: str):
+        """A stand-in noting the families *step* was given."""
+
+        async def call(_session: Any, given: Any) -> None:
+            """Note them."""
+            session.log.append((step, sorted(given)))
+
+        return call
+
+    async def write(_session: Any, model: Any, rows: dict[Any, Any]) -> None:
+        """Note the stored values the projector's writer is given."""
+        assert model is TrialMetricValue
+        session.log.append(("write", list(rows.values())))
+
+    monkeypatch.setattr(score_projection, "_write_projection", write)
+    monkeypatch.setattr(board_inputs, "lock_families", noted("lock"))
+    monkeypatch.setattr(analyze_stats, "mark_family_boards", noted("mark"))
+
+    @asynccontextmanager
+    async def sessions():
+        """The one session."""
+        yield session
+
+    return await _backfill_call_counts(sessions), session.log  # type: ignore[arg-type]
+
+
+async def test_the_start_pass_counts_stored_script_calls_and_marks_their_boards(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """The calls each stored script writes are counted again, one naming no tool as its
+    own call, and the boards are marked in the commit that stores the counts."""
+    mail = "await tools.mcp__mail__send({to:1});"
+    families = [("org", "a"), ("org", "b")]
+    written, log = await _corrected(
+        monkeypatch,
+        families,
+        [
+            (
+                UUID(int=1),
+                "codex",
+                _scripted(mail + mail, 'await tools.exec_command({cmd:"ls"});'),
+            ),
+            (UUID(int=2), "codex", _scripted("text(1 + 1);")),
+        ],
+    )
+    [rows] = [value for step, value in log if step == "write"]
+    assert {(r["trial_id"].int, r["metric_key"]): r["value"] for r in rows} == {
+        (1, "tool_calls"): 3.0,
+        (1, "mcp_calls"): 2.0,
+        (2, "tool_calls"): 1.0,
+        (2, "mcp_calls"): 0.0,
+    }
+    assert all(r["complete"] for r in rows)
+    assert written == 4
+    # Read under the lock a projection takes, and marked before the commit.
+    assert [step for step, _ in log] == [
+        "families",
+        "lock",
+        "traces",
+        "write",
+        "mark",
+        "commit",
+    ]
+    assert dict(log)["lock"] == dict(log)["mark"] == families
+
+
+async def test_a_start_with_every_call_counted_locks_and_marks_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """The second start finds no family, so it takes no lock and marks no board."""
+    written, log = await _corrected(monkeypatch, [], [])
+    assert written == 0
+    assert [step for step, _ in log] == ["families", "commit"]
+
+
+async def test_a_trace_another_writer_replaced_writes_and_marks_nothing(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """A trace no longer fully read has no count to store; its refresh projects it."""
+    gone = (UUID(int=1), "codex", {"trace_status": "unavailable"})
+    written, log = await _corrected(monkeypatch, [("org", "a")], [gone])
+    assert written == 0
+    assert [step for step, _ in log] == ["families", "lock", "traces", "commit"]
 
 
 def test_retry_spend_sums_each_earlier_receipt_once_and_skips_unreadable_ones():

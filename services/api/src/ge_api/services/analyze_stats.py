@@ -675,17 +675,32 @@ def _described(m: MetricRow) -> dict[str, Any]:
 TOTAL_TOKENS = "total_tokens"
 
 
+def _server_spellings(names: Iterable[str]) -> dict[str, str]:
+    """The one other name each MCP server name equals with `_` for its punctuation, as
+    a harness that allows only `_` writes it; a name two others match stays itself."""
+    # Read-only on production (2026-12-22): 11 servers had two names, and none of the
+    # 4,551 names tasks declare equals another this way.
+    spelled: dict[str, set[str]] = defaultdict(set)
+    for name in names:
+        if (plain := re.sub(r"[^A-Za-z0-9_]", "_", name)) != name:
+            spelled[plain].add(name)
+    return {plain: min(found) for plain, found in spelled.items() if len(found) == 1}
+
+
 def tool_names(rows: Iterable[Any]) -> list[dict[str, Any]]:
     """Each configuration's tool names and MCP servers with mean calls per read trace,
     and a tool's class under its harness, the busier one's where two use a name."""
+    rows = list(rows)
+    spelling = _server_spellings(row.name for row in rows if row.kind == "server")
     by: dict[tuple[str, str, str], dict[str, Any]] = {}
     for row in rows:
+        name = spelling.get(row.name, row.name) if row.kind == "server" else row.name
         entry = by.setdefault(
-            (row.config, row.kind, row.name),
+            (row.config, row.kind, name),
             {
                 "config": row.config,
                 "kind": row.kind,
-                "name": row.name,
+                "name": name,
                 "calls": 0.0,
                 "trials": 0,
                 "lead": -1.0,
@@ -996,6 +1011,7 @@ async def _document(
         "matched_intervals": True,
         "tested_leaders": True,
         "shuffled_marks": True,
+        "written_calls": True,
     }
     runs = chosen["runs"] if source.runs else []
     changes = (SCORED.get() or {}).get(board) if board is not None else None
@@ -2609,6 +2625,7 @@ BOARD_SECTIONS = (
     "matched_intervals",
     "tested_leaders",
     "shuffled_marks",
+    "written_calls",
 )
 #: The fields the current build writes into every usage round, held to the same rule: a
 #: round without `retried` summed its retried attempts into its total.
