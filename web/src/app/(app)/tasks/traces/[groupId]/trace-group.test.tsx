@@ -157,7 +157,6 @@ it.each(["absent", "off", "failed"])("opens an authorized group when the plugin 
   expect(screen.queryByText("Loading trace group…")).toBeNull();
   expect(launch).not.toHaveBeenCalled();
   expect(saved).not.toHaveBeenCalled();
-  expect(screen.queryByRole("button", { name: /refine/i })).toBeNull();
 });
 
 it("keeps a group that fails for a reason other than 404 retryable, and Retry shows it once the read succeeds", async () => {

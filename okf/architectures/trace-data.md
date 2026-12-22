@@ -68,8 +68,9 @@ Every signed-in user can create folders and read and upload to their own folders
 Contributors and lab accounts can also read folders shared with them. Admins and
 devs get 404 for another user's folder, even with a grant from before a role
 change. This keeps other users' private traces out of operator access (STA-1136).
-`_read_access` applies that rule to the folder list, folder details, groups, lane
-displays and live subscriptions. A denied ID and a missing ID both return 404.
+`_read_access` checks the folder list, folder details, groups and lane displays
+on each read. The REST routes return 404 for both missing and denied IDs.
+The stream checks `trace_folder` access when the subscription opens.
 Only the owner can rename or delete a folder, grant or revoke a share, upload
 a group or delete one.
 
@@ -295,7 +296,7 @@ with no lanes says so in the viewer pane.
 `services/live_changes.py` registers two kinds:
 
 - `trace_folder:<folder_id>` is a `rest` kind admitted by `readable_trace_folders`.
-  It applies the same folder read rule as the routes.
+  It applies the routes' folder read rule at subscription time.
 - `trace_folders:<user_id>` is a `self` kind for the folder list.
 
 `notify_trace_folder(session, folder_id)` queues `trace_folder:<id>` and one
@@ -318,8 +319,8 @@ What re-reads on each notice:
 - It re-reads each folder on that folder's `trace_folder:<id>`.
 - The group page re-reads on its folder's subject.
 
-Like every `rest` kind, `trace_folder` is checked only when a tab subscribes
-(`live-events.md`). A sharee whose share is withdrawn while the page is open keeps
-hearing the subject name, never data, until the page drops it. The unshare
-notice on `trace_folders:<sharee>` makes the list re-read without that folder,
-so the page stops subscribing.
+If a share is revoked or its recipient becomes an admin or dev, an open
+stream can still report the folder ID and the timing of changes until the
+tab drops the subscription or reconnects. The notice contains no trace data.
+The next read of that folder returns 404. On unshare, the `trace_folders:<sharee>`
+notice makes the page reload the list and drop the folder's subscription.

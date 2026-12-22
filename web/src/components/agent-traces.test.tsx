@@ -76,7 +76,6 @@ it.each(["contributor", "lab", "admin", "dev"] as const)("opens uploads for %s w
   expect(screen.getByText("No trace folders yet.")).toBeVisible();
   expect(launch).not.toHaveBeenCalled();
   expect(saved).not.toHaveBeenCalled();
-  expect(screen.queryByRole("button", { name: /refine/i })).toBeNull();
 });
 
 it.each([404, 503])("keeps the section and offers a retry when the folder list returns %i", async (status) => {

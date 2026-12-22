@@ -40,7 +40,6 @@ from ge_core.ports.storage import ObjectStorage, StoredObject
 from ge_core.storage_stream import CorruptObject
 
 OWNER = Principal(user_id="owner", role=Role.CONTRIBUTOR)
-SHAREE = Principal(user_id="sharee", role=Role.CONTRIBUTOR)
 FOLDER_ID = UUID(int=10)
 GROUP_ID = UUID(int=20)
 SESSION_ID = UUID(int=30)
@@ -420,7 +419,7 @@ async def test_finalize_refuses_missing_or_unowned_folder_id_and_cleans_up(
     role: Role, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Finalize refuses a deleted or unowned folder_id (404) and clears staging."""
-    caller = Principal(user_id=SHAREE.user_id, role=role)
+    caller = Principal(user_id=f"{role.value}-reader", role=role)
     billing = AsyncMock()
     monkeypatch.setattr(trace_upload_finalize, "admit_launch", billing)
     lead_bytes = b'{"type":"user"}\n'
@@ -458,6 +457,16 @@ async def test_finalize_refuses_missing_or_unowned_folder_id_and_cleans_up(
         )
     assert exc.value.status_code == 404
     assert exc.value.detail == "Trace folder not found"
+    session_lookup, folder_lookup = session.scalar.await_args_list[:2]
+    assert f"upload_sessions.owner_id = '{caller.user_id}'" in _sql(
+        session_lookup.args[0]
+    )
+    assert folder_lookup.args[0].whereclause.compare(
+        sa.and_(
+            TraceFolder.folder_id == FOLDER_ID,
+            TraceFolder.owner_id == caller.user_id,
+        )
+    )
     billing.assert_not_awaited()
     assert storage.published == {}
     assert storage.cleared == [f"{SESSION_ID.hex}-"]
