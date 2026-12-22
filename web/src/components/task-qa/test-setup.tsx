@@ -5,6 +5,7 @@ import * as qa from "@/data/task-qa-client";
 import { TaskQa } from "../task-qa";
 import { rememberQaAnalyzeSelection } from "@/data/task-qa-analyze";
 import type { TaskQaProps } from "./types";
+import { evidenceGroups, evidencePreview } from "./evidence-test-support";
 
 export const context = {
   task_ids: ["task"],
@@ -126,6 +127,8 @@ export function setupTaskQaTest(
     setRow(emptyQaSession());
     vi.mocked(qa.qaRequest).mockImplementation(async (path, method, body) => {
       const row = getRow();
+      if (path.endsWith("/evidence-groups")) return evidenceGroups({ groups: [], executions: [] });
+      if (path.endsWith("/evidence-selection")) return evidencePreview({ groups: [], executions: [] }, body);
       if (path === "/sessions") return { items: [row] };
       if (path.endsWith("/prompts")) return [];
       if (path.includes("/refinements?")) return [];

@@ -7,6 +7,57 @@ export interface QaEvidenceFilter {
   model_keys?: string[] | null;
   task_ids?: string[] | null;
 }
+export interface QaEvidenceGroups {
+  max_selected_runs: number;
+  groups: { id: string; name: string; unavailable: boolean; parts: { id: string; name: string }[] | null }[];
+}
+export interface QaEvidenceSelection {
+  max_selected_runs: number;
+  unavailable: boolean;
+  models: { key: string; model: string; model_name: string | null; model_provider: string | null; reasoning_effort: string | null }[];
+  parts: { id: string; name: string }[] | null;
+  tasks: { task_id: string; task_org: string; task_name: string; task_version: number }[];
+  harnesses: string[];
+  versions: string[];
+  runs: { run_id: string; created_at: string; index: number }[];
+  selected_run: { run_id: string; created_at: string; index: number } | null;
+  runs_total: number;
+  runs_next_offset: number | null;
+  run_count: number;
+  task_count: number;
+  job_count: number;
+  trial_count: number;
+  oversized: boolean;
+  selection_digest: string | null;
+  selection: { group_ids: string[]; selected_jobs: Record<string, string[]>; trial_ids: string[]; task_ids: string[] } | null;
+}
+
+/** Read group metadata without the benchmark's execution inventory. */
+export function qaEvidenceGroups(benchmarkId: string, signal?: AbortSignal, request = qaRequest) {
+  return request<QaEvidenceGroups>(`/benchmarks/${benchmarkId}/evidence-groups`, "GET", undefined, signal);
+}
+
+/** Preview one group and its filters, recovering facets when the selection is too large. */
+export async function qaEvidenceSelection(benchmarkId: string, filter: QaEvidenceFilter, runOffset = 0, signal?: AbortSignal, request = qaRequest) {
+  try {
+    const data = await qaEvidenceSelectionPage(benchmarkId, filter, true, runOffset, signal, request);
+    return { data, capacity: false };
+  } catch (error) {
+    if (!qaEvidenceCapacity(error)) throw error;
+    const data = await qaEvidenceSelectionPage(benchmarkId, filter, false, runOffset, signal, request);
+    return { data, capacity: true };
+  }
+}
+
+/** Read one scoped preview page with or without its frozen identities. */
+export function qaEvidenceSelectionPage(benchmarkId: string, filter: QaEvidenceFilter, includeSelection: boolean, runOffset: number, signal?: AbortSignal, request = qaRequest) {
+  return request<QaEvidenceSelection>(`/benchmarks/${benchmarkId}/evidence-selection`, "POST", { filter, include_selection: includeSelection, run_offset: runOffset }, signal);
+}
+
+/** Identify a response that allows a facets-only recovery read. */
+export function qaEvidenceCapacity(error: unknown) {
+  return error instanceof ApiRequestError && error.status === 413;
+}
 export interface QaAnalyzeSelection {
   /** Which row source the ids belong to; absent on selections frozen before Model groups. */
   grouping?: "standard" | "models";

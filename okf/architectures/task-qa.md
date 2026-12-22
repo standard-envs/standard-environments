@@ -534,7 +534,13 @@ and setup ID match. A switch during the read takes effect immediately. If the re
 the picker uses the remembered choice or, without one, Standard.
 Choosing Model groups switches to that grouping. Choosing a Standard group switches back
 when Model groups is available. Choosing All leaves the grouping unchanged. The picker reads
-evidence choices directly. A new chat
+group metadata and previews the selected group and filter, paging matching runs on request.
+A full-selection 413 reads facets separately so the user can narrow or retry; Clear remains
+available and retained sources stay unchanged until a matching preview is staged. Selection
+and facets have distinct cache keys under the saved-group invalidation prefix. While a staged
+group read is pending, task, report and prompt edits and Update from Analyze are disabled;
+Clear cancels the choice. A failure restores those controls but leaves Apply disabled until
+the choice is retried, narrowed or cleared. A new chat
 with no Analyze handoff starts from the same grouping: under Model groups, the saved
 model groups' executions. The Start conversation and New buttons wait until that grouping is known. Saving a model group reads the choices again, as a Standard save does.
 Apply is required to change a retained chat.
@@ -626,7 +632,7 @@ with an unknown identity, unless trial privacy excludes it.
 Job and trial privacy predicates apply even for admins. Visible sibling trials remain
 selectable, but any hidden indexed trial disables inferred job-agent choices for that
 job so its identity cannot return as a trial-less fallback.
-Choices read their eligible trials, execution inventory and legacy projection through
+The legacy evidence-choices endpoint reads eligible trials, execution inventory and legacy projection through
 one `ReadBudget`, with a 10,000-choice expansion limit, a 250,000-cell projection limit
 and an 8 MiB serialized response limit. The Model groups choice has no cell limit of its own,
 since none was measured for it; the 8 MiB response limit still bounds it.

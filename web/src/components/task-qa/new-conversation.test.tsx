@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
 import { analyzePreview, chatAccess, context, modelsPreview, mount, queryClient, setupTaskQaTest } from "./test-setup";
 import { TaskQa } from "../task-qa";
+import { evidenceGroups, evidencePreview } from "./evidence-test-support";
 import * as qa from "@/data/task-qa-client";
 import * as modelGroups from "@/data/leaderboard-model-groups";
 
@@ -17,7 +18,7 @@ setupTaskQaTest(() => row, (value) => { row = value; });
 const HANDOFF = "ge.task-qa-analyze:admin:benchmark";
 const REFUSAL = "Select the completed run underlying this analysis first";
 
-/** One completed run in the active group, as `/evidence-choices` returns it. */
+/** One completed run in the active group for the scoped preview fixture. */
 const inventory = { groups: [{ id: "comparison", name: "Active group", unavailable: false, choices: [0] }],
   executions: [{ run_id: "run", job_id: "job", task_id: "task", task_name: "Task", trial_id: "trial",
     model: "gpt-6-luna", harness: "codex", version: "1", status: "completed", created_at: "2026-10-30" }] };
@@ -31,7 +32,8 @@ function serveBenchmark(preview: () => Promise<qa.QaContext>) {
   vi.mocked(qa.qaRequest).mockImplementation(async (path, method, body, ...args) => {
     if (path.endsWith("/analyze-context")) return preview();
     if (path.startsWith("/sessions?")) return { items: [opened], next_offset: null };
-    if (path.endsWith("/evidence-choices")) return inventory;
+    if (path.endsWith("/evidence-groups")) return evidenceGroups(inventory);
+    if (path.endsWith("/evidence-selection")) return evidencePreview(inventory, body);
     if (path.endsWith("/refinement-targets")) return [];
     if (path === "/sessions" && method === "POST") {
       row = { ...opened, session_id: "fresh", title: "Task QA", turns: [], context: (body as { context: qa.QaContext }).context };
@@ -94,11 +96,15 @@ it("holds New until the opening grouping resolves, then starts from the model gr
   let open!: (opening: { audience: "custom"; settings_ids: object }) => void;
   vi.mocked(modelGroups.fetchModelGroupDefault).mockReturnValueOnce(new Promise((done) => { open = done; }));
   const served = vi.mocked(qa.qaRequest).getMockImplementation()!;
-  vi.mocked(qa.qaRequest).mockImplementation(async (path, ...args) => path.endsWith("/evidence-choices") ? { groups: [
+  const modelInventory = { groups: [
     { id: "comparison", name: "Standard group", unavailable: false, choices: [0] },
     { id: "models", name: "Model groups", unavailable: false, choices: [1] },
-  ], executions: ["standard", "model"].map((id) => ({ ...inventory.executions[0], run_id: `${id}-run`, job_id: `${id}-job`, trial_id: `${id}-trial` })) }
-    : served(path, ...args));
+  ], executions: ["standard", "model"].map((id) => ({ ...inventory.executions[0], run_id: `${id}-run`, job_id: `${id}-job`, trial_id: `${id}-trial` })) };
+  vi.mocked(qa.qaRequest).mockImplementation(async (path, method, body, ...args) => {
+    if (path.endsWith("/evidence-groups")) return evidenceGroups(modelInventory);
+    if (path.endsWith("/evidence-selection")) return evidencePreview(modelInventory, body);
+    return served(path, method, body, ...args);
+  });
   const user = userEvent.setup();
   mount("benchmark");
   await user.click(screen.getByRole("button", { name: "Task QA" }));
@@ -281,8 +287,8 @@ it.each(["pick", "closed"] as const)("skips benchmark evidence while %s blocks s
   const picker = await screen.findByRole("combobox", { name: "Conversation history" });
   await waitFor(() => expect(within(picker).getByRole("option", { name: "Question" })).toBeInTheDocument());
   expect(picker).toHaveValue("");
-  /** Count QA evidence-choices reads by request path; the blocked start panel must issue none. */
-  const evidenceCalls = () => vi.mocked(qa.qaRequest).mock.calls.filter(([path]) => path.endsWith("/evidence-choices"));
+  /** Count scoped QA evidence reads; the blocked start panel must issue none. */
+  const evidenceCalls = () => vi.mocked(qa.qaRequest).mock.calls.filter(([path]) => path.endsWith("/evidence-groups") || path.endsWith("/evidence-selection"));
   /** Find the workspace start-evidence query in the client cache. */
   const startQuery = () => queryClient.getQueryCache().findAll({ predicate: (query) => query.queryKey[0] === "task-qa-start-evidence" })[0];
   await waitFor(() => expect(startQuery()).toBeDefined());
@@ -335,8 +341,11 @@ it("keeps an open precreate evidence read alive when blocked and the evidence ke
   let inventory = overBudget;
   serveBenchmark(async () => { throw new Error("no handoff"); });
   const served = vi.mocked(qa.qaRequest).getMockImplementation()!;
-  vi.mocked(qa.qaRequest).mockImplementation(async (path, method, body, ...args) =>
-    path.endsWith("/evidence-choices") ? inventory : served(path, method, body, ...args));
+  vi.mocked(qa.qaRequest).mockImplementation(async (path, method, body, ...args) => {
+    if (path.endsWith("/evidence-groups")) return evidenceGroups(inventory);
+    if (path.endsWith("/evidence-selection")) return evidencePreview(inventory, body);
+    return served(path, method, body, ...args);
+  });
   localStorage.removeItem("ge.task-qa:admin:benchmark");
   const user = userEvent.setup();
   const view = mount("benchmark");
