@@ -1192,6 +1192,89 @@ it("moves a gateway pick whose key is gone onto the same model under another key
   expect(save.mock.calls[0]![1]).toMatchObject({ rolePicks: { triage: { credentialId: ANTHROPIC_KEY_ID, model: "anthropic/claude-haiku-5-5" } } });
 });
 
+const PROXY_MODEL: AgentCatalogModel = {
+  ...AGY_MODEL, providerModelId: "gpt-6-luna", harborModelName: "openai/gpt-6-luna", displayName: "GPT 6 Luna",
+  isFree: false, provider: "openai",
+};
+
+const PROXY_CREDENTIAL: Credential = {
+  ...ANTHROPIC_KEY, id: SPARE_KEY_ID, provider: "openai", kind: "api_proxy", label: "team_cli_proxy",
+  fingerprint: "proxy-fixture-fingerprint", isDefault: false, listsModels: true,
+};
+
+/** A CLI that takes no sign-in, as `GET /agents?plugin_picks=true` answered OpenCode and Pi on
+ *  2026-12-22: a CLI API proxy as a credential, an API key as a gateway route. */
+const onProxyOrKey = (name: "opencode" | "pi"): AgentRosterEntry => ({
+  ...LANGGRAPH_ROSTER,
+  name,
+  credentialChoiceRequired: true,
+  credentialChoices: [{
+    credentialId: PROXY_CREDENTIAL.id, provider: "openai", kind: "api_proxy", source: "byo_api_key",
+    label: PROXY_CREDENTIAL.label, preferred: false,
+    modelCatalog: { state: "credential_derived", freshness: "fresh", choices: [PROXY_MODEL.harborModelName], models: [PROXY_MODEL] },
+  }],
+  launchOptions: [{ name: "reasoning_effort", kind: "enum", choices: ["low", "medium", "high"], source: "cli_flag", required: true, gatewayProviders: ["openai", "anthropic"] }],
+  routing: {
+    classification: "shared-routing", routingMechanism: "resolved_model_connection", acceptedProviders: ["anthropic", "openai"],
+    modelNameSeparator: "/", credentialChannel: "model_connection", sourceSha256: "cli-fixture", evidenceFreshness: "fresh",
+  },
+  modelRoutes: [{ ...LANGGRAPH_ROSTER.modelRoutes![0]!, catalog: { state: "gateway_proven", freshness: "fresh", choices: ["anthropic/claude-haiku-5-5"] } }],
+});
+
+const PROXY_LISTING: api.CredentialModelListing = { total: 1, freshness: "fresh", items: [PROXY_MODEL] };
+
+const ON_PROXY = { row: /team_cli_proxy — /, model: /GPT 6 Luna/, shown: "team_cli_proxy · GPT 6 Luna", gateway: null,
+  pick: { credentialId: PROXY_CREDENTIAL.id, model: "openai/gpt-6-luna", pickedModel: "gpt-6-luna" } };
+const ON_KEY = { row: /^Anthropic · anthropic_api_key_main/, model: /Claude Haiku 5\.5/, shown: "Anthropic · anthropic_api_key_main · Claude Haiku 5.5", gateway: "litellm" as const,
+  pick: { credentialId: ANTHROPIC_KEY_ID, model: "anthropic/claude-haiku-5-5", pickedModel: "anthropic/claude-haiku-5-5" } };
+
+/** Open Code Review's card with OpenCode and Pi (STA-1427). Breaks caught: a pick of either that saves
+ *  another credential, model or effort, or a saved one the card can't show again. */
+it.each([
+  { cli: "opencode", ...ON_PROXY },
+  { cli: "opencode", ...ON_KEY },
+  { cli: "pi", ...ON_PROXY },
+  { cli: "pi", ...ON_KEY },
+] as const)("saves and shows again $cli picked on $shown", async ({ cli, row, model, shown, gateway, pick }) => {
+  const user = userEvent.setup();
+  const role = { role: "reviewer", clis: ["opencode", "pi"], agent: null, model: null, pickedModel: null, credentialId: null, agentOptions: {} };
+  let card: pluginsApi.PluginSettings = {
+    ...UNSET, plugin: "open-code-review", title: "Open Code Review", external: true, launch: "admins", clis: role.clis, roles: [role],
+  };
+  vi.spyOn(pluginsApi, "fetchPluginSettings").mockImplementation(async () => [card]);
+  const save = vi.spyOn(pluginsApi, "savePluginSettings").mockImplementation(async (_name, write) => {
+    card = { ...card, roles: [{ ...role, ...write.rolePicks!.reviewer!, gateway }] };
+    return card;
+  });
+  vi.spyOn(api, "fetchCredentials").mockResolvedValue([PROXY_CREDENTIAL, { ...ANTHROPIC_KEY, listsModels: true }]);
+  vi.spyOn(api, "fetchCredentialModels").mockImplementation(async (id) => id === PROXY_CREDENTIAL.id
+    ? PROXY_LISTING
+    : { ...ANTHROPIC_LISTING, items: ANTHROPIC_LISTING.items.map((item) => ({ ...item, efforts: AGY_MODEL.efforts, provider: "anthropic" })) });
+  stubAgentRoster({ items: [onProxyOrKey("opencode"), onProxyOrKey("pi")] });
+  identityStore.setIdentity(identityStore.PRESETS.admin);
+  nav.go("/settings?section=plugins&plugin=open-code-review");
+  const first = renderPage();
+
+  const reviewer = await screen.findByRole("group", { name: "How the reviewer role runs" });
+  const { button, choices } = await openPicker(user, within(reviewer));
+  await user.click(await choices.findByRole("option", { name: cli }));
+  await user.click(await choices.findByRole("option", { name: row }));
+  await user.click(await choices.findByRole("option", { name: model }));
+  await waitFor(() => expect(button).toHaveAccessibleName(`Agent: ${cli} · ${shown}`));
+  await user.selectOptions(screen.getByRole("combobox", { name: `${cli} reasoning effort` }), "low");
+  await user.click(screen.getByRole("button", { name: "Save" }));
+
+  expect(save).toHaveBeenCalledWith("open-code-review", expect.objectContaining({
+    rolePicks: { reviewer: { agent: cli, ...pick, agentOptions: { reasoning_effort: "low" } } },
+  }));
+  expect(await screen.findByText("Saved.")).toBeInTheDocument();
+
+  first.unmount();
+  renderPage();
+  expect(await screen.findByRole("button", { name: `Agent: ${cli} · ${shown}` })).toBeInTheDocument();
+  expect(screen.getByRole("combobox", { name: `${cli} reasoning effort` })).toHaveValue("low");
+});
+
 /** A stored langgraph card carries either the whole key list or the first page and a total. */
 function serveLanggraphCard(key: Credential, choices: string[], listing: Record<string, unknown>[] | number, userId = "dev-admin") {
   const card = {
