@@ -179,10 +179,13 @@ function WorkflowRunBody({
 
   const [picked, setPicked] = useState<string | null>(initialSessionId ?? null);
   const sessions = useMemo(() => run.data?.sessions ?? [], [run.data?.sessions]);
-  const selectedId = useMemo(() => {
-    if (picked && sessions.some((session) => session.session_id === picked)) return picked;
-    return pickDefaultSessionId(sessions);
-  }, [picked, sessions]);
+  const hasPicked =
+    picked !== null && sessions.some((session) => session.session_id === picked);
+  const selectedId = hasPicked ? picked : pickDefaultSessionId(sessions);
+  // Latch the initial default so later `trace_run` updates never switch lanes mid-read.
+  if (!hasPicked && selectedId !== null && selectedId !== picked) {
+    setPicked(selectedId);
+  }
   const selectedSession = useMemo(
     () => sessions.find((session) => session.session_id === selectedId),
     [selectedId, sessions],

@@ -136,13 +136,14 @@ export function useWorkflowSessionStream(
     const onEvent = (event: WorkflowSessionStreamEvent) => {
       if (!active) return;
       connected = true;
-      retry = 0;
       if (event.type === "state") {
         flushSteps();
         state = event.data;
         publish();
         return;
       }
+      // Reset backoff only when a new step arrives, not on a bare state frame.
+      retry = 0;
       cursor = event.id;
       pending.push(event.data);
       schedulePreview();
@@ -166,9 +167,10 @@ export function useWorkflowSessionStream(
             previewTimer = undefined;
           }
           flushSteps();
+          connected = false;
           if (error instanceof WorkflowStreamError && error.retryable) {
             retry += 1;
-            publish({ reconnecting: true });
+            publish({ connected: false, reconnecting: true });
             await retryDelay(
               Math.min(100 * 2 ** (retry - 1), 2_000),
               controller.signal,
@@ -182,6 +184,7 @@ export function useWorkflowSessionStream(
               ? error
               : new Error("Workflow session stream failed");
           publish({
+            connected: false,
             notFound,
             error: notFound ? null : cause,
           });

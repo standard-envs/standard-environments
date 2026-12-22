@@ -356,3 +356,101 @@ it("promotes an orphan subagent under its parent after trace_run notice and keep
   expect(activeSignals[1]?.aborted).toBe(false);
   expect(new URL(window.location.href).searchParams.get("session")).toBe(SUB_SESSION_ID);
 });
+
+it("latches the initial default lane when another running lane becomes newer", async () => {
+  const laneA = makeSession({
+    session_id: LEAD_SESSION_ID,
+    seat: "alpha",
+    last_event_at: "2026-12-22T00:01:00Z",
+    ended_at: null,
+  });
+  const laneB = makeSession({
+    session_id: OTHER_SESSION_ID,
+    seat: "beta",
+    last_event_at: "2026-12-22T00:05:00Z",
+    ended_at: null,
+  });
+  let runRead = 0;
+  let streamOpens = 0;
+  const firstSse = openableSse();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => {
+      if (url.endsWith("/stream")) {
+        streamOpens += 1;
+        return firstSse.response;
+      }
+      runRead += 1;
+      const updatedA =
+        runRead === 1
+          ? laneA
+          : { ...laneA, last_event_at: "2026-12-22T00:10:00Z", step_count: 9 };
+      return Response.json(makeRun({ sessions: [updatedA, laneB] }));
+    }),
+  );
+
+  renderRun();
+
+  const nav = await screen.findByRole("navigation", { name: "Sessions" });
+  expect(within(nav).getByRole("button", { name: /beta/ })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await waitFor(() => expect(streamSubjects()).toContain(`trace_run:${RUN_ID}`));
+  expect(streamOpens).toBe(1);
+
+  act(() => {
+    emitChange([`trace_run:${RUN_ID}`]);
+  });
+
+  await waitFor(() =>
+    expect(within(nav).getByRole("button", { name: /alpha/ })).toHaveTextContent("9 steps"),
+  );
+  expect(within(nav).getByRole("button", { name: /beta/ })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  expect(streamOpens).toBe(1);
+  expect(new URL(window.location.href).searchParams.get("session")).toBe(OTHER_SESSION_ID);
+});
+
+it("grows reconnect backoff when the stream sends only state before closing", async () => {
+  const session = makeSession({ step_count: 1 });
+  const delays: number[] = [];
+  const origSetTimeout = window.setTimeout.bind(window);
+  vi.spyOn(window, "setTimeout").mockImplementation(((
+    handler: TimerHandler,
+    timeout?: number,
+    ...args: unknown[]
+  ) => {
+    if (timeout === 100 || timeout === 200 || timeout === 400) {
+      delays.push(timeout);
+      return origSetTimeout(handler, 5, ...args);
+    }
+    return origSetTimeout(handler, timeout, ...args);
+  }) as typeof window.setTimeout);
+
+  let streamCalls = 0;
+  const third = openableSse();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => {
+      if (url.endsWith("/stream")) {
+        streamCalls += 1;
+        if (streamCalls <= 2) {
+          const sse = openableSse();
+          sse.push(sseFrame("state", session));
+          sse.close();
+          return sse.response;
+        }
+        return third.response;
+      }
+      return Response.json(makeRun({ sessions: [session] }));
+    }),
+  );
+
+  renderRun();
+
+  await waitFor(() => expect(streamCalls).toBe(3));
+  expect(delays.slice(0, 2)).toEqual([100, 200]);
+});
