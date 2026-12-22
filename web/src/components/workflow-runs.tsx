@@ -58,11 +58,7 @@ export function WorkflowRuns({
   if (!list.data) return <p className="font-mono text-[11px] text-faint">Loading runs…</p>;
   const runs = list.data.pages.flat();
   if (runs.length === 0) {
-    return (
-      <p className="font-mono text-[11px] text-faint">
-        No runs yet. {owned ? "Setup above shows how a run starts." : ""}
-      </p>
-    );
+    return <p className="font-mono text-[11px] text-faint">No runs yet.</p>;
   }
   return (
     <div className="space-y-2">

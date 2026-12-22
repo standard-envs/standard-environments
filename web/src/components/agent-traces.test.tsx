@@ -58,7 +58,7 @@ it("hides 'No uploads yet' when the workflow has a live run and no uploaded grou
 
   const folder = await screen.findByRole("listitem", { name: "Refactors" });
   expect(await within(folder).findByRole("link", { name: "live-run" })).toBeInTheDocument();
-  expect(within(folder).queryByText("No uploads yet")).not.toBeInTheDocument();
+  expect(within(folder).queryByText("No uploads yet.")).not.toBeInTheDocument();
 });
 
 it("lists each folder's groups with a colored status, the failure reason and a button to the group", async () => {
