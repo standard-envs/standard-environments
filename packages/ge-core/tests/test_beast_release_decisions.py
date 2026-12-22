@@ -74,6 +74,8 @@ systemctl() {
       fi
       cat "$GE_RELEASE_STATE/release-pending" >>"$TEST_LOG" ;;
     *'show -p NRestarts'*) printf '0\n' ;;
+    *'is-active --quiet ge-release-healer.timer'*)
+      [[ "${TEST_TIMER_STATE:-inactive}" == active ]] ;;
     *'show -p LoadState'*)
       [[ "${TEST_HEALER_LOOKUP_FAIL:-}" != 1 ]] || return 1
       printf '%s\n' "${TEST_HEALER_LOAD:-loaded}" ;;
@@ -86,9 +88,8 @@ systemctl() {
         other-lock) printf '%s%s\n' \
           'ExecStart={ path=/usr/bin/flock ; argv[]=/usr/bin/flock ' \
           '/other/lock python scripts/release_healer.py ; }' ;;
+        *) printf 'unknown healer fixture\n' >&2; return 1 ;;
       esac ;;
-    *'is-active --quiet ge-release-healer.timer'*)
-      [[ "${TEST_TIMER_ACTIVE:-1}" == 1 ]] ;;
     *'stop ge-release-healer.service'*)
       [[ "${TEST_HEALER_STOP_FAIL:-}" != 1 ]] || return 1 ;;
     *'restart ge-dataset-orchestrator'*)
@@ -369,7 +370,9 @@ def test_release_retires_an_installed_healer_timer(release_box, tmp_path: Path) 
     units.mkdir(parents=True)
     (units / "ge-release-healer.timer").symlink_to(healer.with_suffix(".timer"))
 
-    result = run("", XDG_CONFIG_HOME=str(tmp_path / "config"))
+    result = run(
+        "", XDG_CONFIG_HOME=str(tmp_path / "config"), TEST_TIMER_STATE="active"
+    )
 
     assert result.returncode == 0, result.stderr
     calls = log.read_text()
@@ -466,6 +469,31 @@ def test_release_stops_a_healer_using_a_different_lock(release_box) -> None:
     ) < calls.index("checkout --quiet --detach")
 
 
+def test_release_stops_active_timer_without_unit_file(release_box) -> None:
+    """A running timer without its file must stop before checkout."""
+    _, log, run = release_box
+
+    result = run("", TEST_TIMER_STATE="active")
+
+    assert result.returncode == 0, result.stderr
+    calls = log.read_text()
+    assert calls.index("systemctl <--user stop ge-release-healer.timer>") < calls.index(
+        "checkout --quiet --detach"
+    )
+
+
+def test_unknown_healer_fixture_fails_before_checkout(release_box) -> None:
+    """A misspelled ExecStart fixture must not mimic a legacy unit."""
+    _, log, run = release_box
+
+    result = run("", TEST_HEALER_EXEC="misspelled")
+
+    assert result.returncode == 1
+    calls = log.read_text()
+    assert "systemctl <--user show -p ExecStart ge-release-healer.service>" in calls
+    assert "checkout --quiet --detach" not in calls
+
+
 @pytest.mark.parametrize(
     "failure", ["TEST_HEALER_LOOKUP_FAIL", "TEST_HEALER_STOP_FAIL"]
 )
@@ -512,7 +540,9 @@ def test_release_disables_an_inactive_healer_timer(release_box, tmp_path: Path) 
     units.mkdir(parents=True)
     (units / "ge-release-healer.timer").symlink_to(timer)
 
-    result = run("", XDG_CONFIG_HOME=str(tmp_path / "config"), TEST_TIMER_ACTIVE="0")
+    result = run(
+        "", XDG_CONFIG_HOME=str(tmp_path / "config"), TEST_TIMER_STATE="inactive"
+    )
 
     assert result.returncode == 0, result.stderr
     calls = log.read_text()
@@ -534,7 +564,9 @@ def test_release_removes_dangling_healer_timer_links(
         (units / "ge-release-healer.timer").symlink_to(tmp_path / "missing")
     (wants / "ge-release-healer.timer").symlink_to(units / "ge-release-healer.timer")
 
-    result = run("", XDG_CONFIG_HOME=str(tmp_path / "config"), TEST_TIMER_ACTIVE="0")
+    result = run(
+        "", XDG_CONFIG_HOME=str(tmp_path / "config"), TEST_TIMER_STATE="inactive"
+    )
 
     assert result.returncode == 0, result.stderr
     assert "systemctl <--user disable ge-release-healer.timer>" not in log.read_text()

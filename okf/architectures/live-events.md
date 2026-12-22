@@ -1574,7 +1574,9 @@ authorization and durable evidence rules.
   retire its installed user unit and retain the one-shot service:
 
   ```bash
-  if timer_load="$(systemctl --user show -p LoadState --value ge-cli-run-followup.timer)" && \
+  if timer_state="$(systemctl --user show -p ActiveState --value ge-cli-run-followup.timer)" && \
+    { case "$timer_state" in active|activating|reloading) systemctl --user stop ge-cli-run-followup.timer ;; *) true ;; esac; } && \
+    timer_load="$(systemctl --user show -p LoadState --value ge-cli-run-followup.timer)" && \
     { [ "$timer_load" = not-found ] || systemctl --user disable --now ge-cli-run-followup.timer; }; then
     units="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
     { [ ! -L "$units/ge-cli-run-followup.timer" ] || rm "$units/ge-cli-run-followup.timer"; } && \
@@ -1582,7 +1584,7 @@ authorization and durable evidence rules.
       systemctl --user daemon-reload && \
       systemctl --user link "$HOME/Projects/general-environments/infra/systemd/user/ge-cli-run-followup.service"
   else
-    printf '%s\n' 'Timer lookup or disable failed; leave the checkout unchanged.' >&2
+    printf '%s\n' 'Timer lookup, stop or disable failed; leave the checkout unchanged.' >&2
     false
   fi
   ```

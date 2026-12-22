@@ -172,10 +172,10 @@ flock -w 240 8
 # Retire the old timer before checkout removes the linked unit file.
 units="${XDG_CONFIG_HOME:-${HOME}/.config}/systemd/user"
 timer="${units}/ge-release-healer.timer"
+if systemctl --user is-active --quiet ge-release-healer.timer; then
+  systemctl --user stop ge-release-healer.timer
+fi
 if [[ -e "${timer}" || -L "${timer}" || -L "${units}/timers.target.wants/ge-release-healer.timer" ]]; then
-  if systemctl --user is-active --quiet ge-release-healer.timer; then
-    systemctl --user stop ge-release-healer.timer
-  fi
   if [[ -e "${timer}" ]]; then
     systemctl --user disable ge-release-healer.timer
   fi

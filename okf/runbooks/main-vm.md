@@ -867,7 +867,8 @@ unless `DEPLOY_PAUSED` is `true`.
 When `main`'s tip has no successful Build images run once its chain stops, start
 `systemctl --user start ge-release-healer.service` on beast to attempt a repair.
 The service runs from `~/ge-release` and stops at 4 minutes. `infra/beast/release.sh`
-stops and disables the old timer before checkout, removes its links, and links the
+stops an active old timer even if its file is gone, disables an installed timer,
+removes its links before checkout, and links the
 one-shot service when present. No timer starts it. The healer dispatches CI, Build images
 or landing deploys, not Migrate; the hourly schedule, a release or a dispatch starts
 Migrate (ADR-0028). A Migrate run waiting for review is not repaired by the healer.
