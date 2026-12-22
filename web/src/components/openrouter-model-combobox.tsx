@@ -841,7 +841,8 @@ export function OpenRouterModelCombobox({
       >
         {lead}
         {keptPick ? (
-          <DropdownRow label={value} detail={notOffered ? "not offered" : undefined} selected disabled />
+          // Free only can hide a pick the list holds, which still has its name.
+          <DropdownRow label={selectedOption?.displayName ?? value} detail={notOffered ? "not offered" : undefined} selected disabled />
         ) : null}
         {liveUnavailable ? (
           <p role="status" className="px-1 py-1 font-mono text-[10.5px] text-warn">

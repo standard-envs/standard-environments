@@ -1720,6 +1720,7 @@ export function AgentSelector({
               }),
             );
           };
+          /** Puts `next` in this card's place. */
           const changeTarget = (next: RunTargetSelection) =>
             onTargetsChange(targets.map((item, itemIndex) => (itemIndex === index ? next : item)));
           const searchable = searchesOpenRouter &&

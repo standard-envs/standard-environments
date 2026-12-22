@@ -85,6 +85,8 @@ export function AgentDropdown({
 
   /** Arrows walk the search box and the rows, Enter takes a match, Escape closes. */
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    // An input method's Enter or Escape ends its own composition, not the pick.
+    if (event.nativeEvent.isComposing) return;
     if (event.key === "Escape") {
       event.preventDefault();
       close();

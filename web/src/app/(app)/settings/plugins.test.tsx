@@ -587,6 +587,58 @@ it("keeps a saved effort the model no longer offers, beside the drop-down", asyn
   expect(within(effort).getByRole("option", { name: "ultra (no longer offered)" })).toBeDisabled();
 });
 
+it("shows every option the harness has, effort beside the drop-down and the rest under it", async () => {
+  const options: NonNullable<AgentRosterEntry["launchOptions"]> = [
+    ...AGY_ROSTER.launchOptions!,
+    ...["disable_web_search", "kill_leftover_processes"].map((name) => ({ name, kind: "bool" as const, choices: [], source: "cli_flag" as const })),
+    ...["thinking_display", "reasoning_summary", "web_search"].map((name) => ({ name, kind: "enum" as const, choices: ["a", "b"], source: "cli_flag" as const })),
+    ...["max_turns", "max_thinking_tokens", "background_wait_sec"].map((name) => ({ name, kind: "int" as const, choices: [], source: "cli_flag" as const })),
+  ];
+  vi.spyOn(pluginsApi, "fetchPluginSettings").mockResolvedValue([{
+    ...UNSET, clis: ["antigravity-cli"], agent: "antigravity-cli", model: AGY_MODEL.harborModelName,
+    credentialId: CREDENTIAL_ID, agentOptions: { reasoning_effort: "medium" }, pickedModel: AGY_MODEL.providerModelId,
+  }]);
+  vi.spyOn(api, "fetchCredentials").mockResolvedValue([AGY_CREDENTIAL, AGY_SECOND_CREDENTIAL]);
+  stubAgentRoster({ items: [{ ...agyListing(listedModels([AGY_MODEL])), launchOptions: options }] });
+  renderPage();
+
+  await screen.findByRole("button", { name: "Agent: antigravity-cli · AGY sign-in · Gemini 3.8 Flash" });
+  for (const { name } of options) {
+    expect(screen.getByLabelText(`antigravity-cli ${name.replaceAll("_", " ")}`)).toBeVisible();
+  }
+});
+
+it("leaves an input method's Enter to the input method", async () => {
+  const user = userEvent.setup();
+  renderSavedAgyPick(AGY_MODEL, CREDENTIAL_ID);
+  const { button, choices } = await openPicker(user);
+
+  await user.type(choices.getByRole("searchbox"), "Pro");
+  fireEvent.keyDown(choices.getByRole("searchbox"), { key: "Enter", isComposing: true });
+
+  expect(button).toHaveAccessibleName("Agent: antigravity-cli · AGY sign-in · Gemini 3.8 Flash");
+  expect(button).toHaveAttribute("aria-expanded", "true");
+});
+
+it("names a saved paid model in the list while Free only hides it", async () => {
+  const user = userEvent.setup();
+  const paid = { ...AGY_PRO, isFree: false };
+  vi.spyOn(pluginsApi, "fetchPluginSettings").mockResolvedValue([{
+    ...UNSET, clis: ["antigravity-cli"], agent: "antigravity-cli", model: paid.harborModelName,
+    credentialId: CREDENTIAL_ID, agentOptions: { reasoning_effort: "medium" }, pickedModel: paid.providerModelId,
+  }]);
+  vi.spyOn(api, "fetchCredentials").mockResolvedValue([AGY_CREDENTIAL, AGY_SECOND_CREDENTIAL]);
+  stubAgentRoster({ items: [agyListing(listedModels([AGY_MODEL, paid]))] });
+  renderPage();
+  const { choices } = await openPicker(user);
+
+  await user.click(choices.getByRole("checkbox", { name: "Free only" }));
+
+  const kept = choices.getByRole("option", { name: /Gemini 3\.8 Pro/ });
+  expect(kept).toHaveAttribute("aria-selected", "true");
+  expect(kept).toBeDisabled();
+});
+
 /** A run-analysis page whose saved pick is `model` on `credentialId`, both sign-ins listing Flash and Pro. */
 function renderSavedAgyPick(model: AgentCatalogModel, credentialId: string, userListed = false) {
   const saved: pluginsApi.PluginSettings = {
