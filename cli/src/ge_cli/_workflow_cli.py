@@ -309,7 +309,8 @@ def _codex_read_group(
             data = session.read()
         except (FileNotFoundError, ConfinedReadRefusedError, NotADirectoryError):
             continue
-        if child and not session.started:
+        if child and "parent_session" not in session.row:
+            # Only the log's first line names it, and later reads start further on.
             parent = _codex_parent(data)
             if parent is None:
                 continue
@@ -361,7 +362,7 @@ CODEX = WorkflowCli(
     add_hooks=_codex_add_hooks,
     approval=(
         "Codex sends nothing until you approve the hooks: open Codex in this project "
-        "and, when it asks or under /hooks, trust the eight that run "
+        "and, when it asks or under /hooks, trust each one that runs "
         "`se workflow hook codex`."
     ),
 )

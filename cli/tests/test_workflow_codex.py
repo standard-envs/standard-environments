@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import sys
 import time
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -16,6 +17,7 @@ from typer.testing import CliRunner
 from ge_cli import _entry, _push
 from ge_cli import _workflow_state as state
 from ge_cli.main import app
+from ge_cli_core.claude_code_projection import TracingPeriods
 from ge_cli_core.models.credential import PROVIDER_CREDENTIAL_ENV_NAMES
 
 WORKFLOW = "12345678-1234-4234-8234-123456789abc"
@@ -33,6 +35,7 @@ class Codex:
         """Use *home* as the Codex folder."""
         self.home = home
         self.ordinals: dict[Path, int] = {}
+        self.second = 16
 
     def file(self, name: str, rewind: str = "") -> Path:
         """The log Codex would keep for *name*, or the one a rewind starts."""
@@ -48,7 +51,7 @@ class Codex:
                 ordinal = self.ordinals.get(path, 0)
                 self.ordinals[path] = ordinal + 1
                 record = dict(
-                    timestamp="2026-12-22T10:05:16.000Z",
+                    timestamp=f"2026-12-22T10:05:{self.second}.000Z",
                     ordinal=ordinal,
                     type=kind,
                     payload=payload,
@@ -221,6 +224,25 @@ def test_children_are_live_under_their_real_parent(
     assert [body for route, body in sent if route == "end"] == [
         {"run": LEAD, "cli": "codex", "session": GRANDCHILD}
     ]
+
+
+def test_grandchild_with_private_work_first_keeps_its_parent(
+    codex: Codex, sent: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The log names the parent on its first line, read long before the first send."""
+    off = datetime.fromisoformat("2026-12-22T10:05:00Z").timestamp()
+    periods = TracingPeriods((off, off + 30))
+    monkeypatch.setattr(state, "off_periods", lambda project: periods)
+    grand = codex.file(GRANDCHILD)
+    codex.open(grand, GRANDCHILD, CHILD)
+    codex.turn(grand, "private", "private")
+    codex.hook("PostToolUse", grand, GRANDCHILD)
+    assert not sent
+    codex.second = 45
+    codex.turn(grand, "ask", "answer")
+    codex.hook("PostToolUse", grand, GRANDCHILD)
+    assert _shown(sent, GRANDCHILD) == ["ask", "answer"]
+    assert sent[0][1]["parent_session"] == CHILD
 
 
 def test_child_is_sent_before_the_lead_file_is_known(
