@@ -127,6 +127,25 @@ resource "google_storage_bucket_iam_member" "main_vm_plugin_run_cleanup" {
   }
 }
 
+# API confirmation deletes live workflow batches under users/<owner>/workflows/.
+# extract() returns empty when the template is absent, so other users/ objects stay.
+resource "google_storage_bucket_iam_member" "main_vm_workflow_batch_cleanup" {
+  for_each = merge(
+    { for name in local.main_vm : name => local.runtime_sa_member },
+    { for name, member in local.developer_members : "developer-${name}" => member },
+  )
+  bucket = "${var.project_id}-cas"
+  role   = google_project_iam_custom_role.plugin_run_api_cleanup.id
+  member = each.value
+  condition {
+    title = "api-workflow-batch-cleanup"
+    expression = join(" && ", [
+      "resource.name.startsWith(\"projects/_/buckets/${var.project_id}-cas/objects/users/\")",
+      "resource.name.extract(\"/objects/users/{owner}/workflows/\") != \"\"",
+    ])
+  }
+}
+
 resource "google_service_account_iam_member" "main_vm_signs_urls" {
   for_each           = local.main_vm
   service_account_id = "projects/${var.project_id}/serviceAccounts/ge-poc-storage@${var.project_id}.iam.gserviceaccount.com"

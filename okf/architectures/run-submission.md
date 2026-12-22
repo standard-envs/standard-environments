@@ -5351,7 +5351,9 @@ the same account, as model listing decides) as a new secret version, and writes
 `plugin-runs/<analysis_id>/result.json`: exit code, report layer, token counts, error tail.
 The worker named-object client uses its impersonated credentials for late-output cleanup.
 The worker and API VM runtime each have a custom `storage.objects.delete` grant restricted
-to CAS `plugin-runs/`; these grants do not authorize deletion under `sha256/`.
+to CAS `plugin-runs/`; these grants do not authorize deletion under `sha256/`. The API
+runtime's same role also deletes under `users/<owner>/workflows/`
+(`main_vm_workflow_batch_cleanup`).
 A plugin with several roles repeats the HOME and the sandbox for each role that runs, in order
 (2026-11-08): a later role runs only if the role before wrote its `prompt_file`, the report is the
 first role's files with the later roles' laid over them, the token counts add up, and the plugin's

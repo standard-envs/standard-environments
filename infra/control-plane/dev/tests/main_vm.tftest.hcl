@@ -411,6 +411,17 @@ run "api_deletes_named_plugin_run_files" {
     )
     error_message = "The API runtime may delete only named plugin-run objects with this custom grant."
   }
+
+  assert {
+    condition = (
+      google_storage_bucket_iam_member.main_vm_workflow_batch_cleanup["ge-dev-main"].role == google_project_iam_custom_role.plugin_run_api_cleanup.id
+      && google_storage_bucket_iam_member.main_vm_workflow_batch_cleanup["ge-dev-main"].member == "serviceAccount:ge-dev-runtime@test.iam.gserviceaccount.com"
+      && google_storage_bucket_iam_member.main_vm_workflow_batch_cleanup["ge-dev-main"].bucket == "${var.project_id}-cas"
+      && google_storage_bucket_iam_member.main_vm_workflow_batch_cleanup["ge-dev-main"].condition[0].expression == "resource.name.startsWith(\"projects/_/buckets/${var.project_id}-cas/objects/users/\") && resource.name.extract(\"/objects/users/{owner}/workflows/\") != \"\""
+      && toset(keys(google_storage_bucket_iam_member.main_vm_workflow_batch_cleanup)) == toset(keys(google_storage_bucket_iam_member.main_vm_plugin_run_cleanup))
+    )
+    error_message = "The API runtime may delete CAS objects only under users/<owner>/workflows/."
+  }
 }
 
 run "every_production_alert_reaches_the_operator" {
