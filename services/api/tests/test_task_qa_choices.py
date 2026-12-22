@@ -505,7 +505,13 @@ async def test_evidence_selection_runs_real_load_owned_owner_and_admin_predicate
     )
     admin_db = AsyncMock()
     admin_db.scalar.return_value = published_bench
-    monkeypatch.setattr(task_qa_choices, "_candidate_runs", AsyncMock(return_value=[]))
+
+    async def empty_batches(*_args, **_kwargs):
+        """Yield no candidate run batches for the published admin SQL check."""
+        if False:
+            yield []
+
+    monkeypatch.setattr(task_qa_choices, "_iter_run_batches", empty_batches)
     monkeypatch.setattr(
         task_qa_choices,
         "_load_executions",
@@ -574,15 +580,15 @@ async def test_evidence_selection_scopes_one_group_without_repeated_inventories(
 
     seen_pinned: list[object] = []
 
-    async def fake_candidates(_db, _principal, _benchmark, pinned=None):
+    async def fake_batches(_db, _principal, _benchmark, pinned=None, **_kwargs):
         """Record the pinned run filter passed for the active scope."""
         seen_pinned.append(pinned)
-        return [(run_id, 1)]
+        yield [run_id]
 
     monkeypatch.setattr(
         task_qa_choices, "load_owned", AsyncMock(return_value=benchmark)
     )
-    monkeypatch.setattr(task_qa_choices, "_candidate_runs", fake_candidates)
+    monkeypatch.setattr(task_qa_choices, "_iter_run_batches", fake_batches)
     monkeypatch.setattr(task_qa_choices, "_iter_batch_records", fake_iter)
     monkeypatch.setattr(
         task_qa_choices,
@@ -752,14 +758,14 @@ async def test_evidence_selection_enforces_response_byte_limit_with_facets_recov
         """Yield the single synthetic batch of execution rows."""
         yield batch_rows
 
+    async def single_batch(*_args, **_kwargs):
+        """Yield one synthetic run batch for the response-byte 413 test."""
+        yield [run_id]
+
     monkeypatch.setattr(
         task_qa_choices, "load_owned", AsyncMock(return_value=benchmark)
     )
-    monkeypatch.setattr(
-        task_qa_choices,
-        "_candidate_runs",
-        AsyncMock(return_value=[(run_id, 15)]),
-    )
+    monkeypatch.setattr(task_qa_choices, "_iter_run_batches", single_batch)
     monkeypatch.setattr(task_qa_choices, "_iter_batch_records", fake_iter)
     full_ok = await task_qa_choices.evidence_selection(
         AsyncMock(),
@@ -868,11 +874,12 @@ async def test_evidence_selection_returns_unavailable_for_stale_and_unavailable_
             )
         ),
     )
-    monkeypatch.setattr(
-        task_qa_choices,
-        "_candidate_runs",
-        AsyncMock(side_effect=AssertionError("Unavailable groups skip run queries")),
-    )
+
+    def fail_batches(*_args, **_kwargs):
+        """Unavailable groups must never start candidate-run streaming."""
+        raise AssertionError("Unavailable groups skip run queries")
+
+    monkeypatch.setattr(task_qa_choices, "_iter_run_batches", fail_batches)
     for cid in ("missing", str(unavailable_gid), "models"):
         result = await task_qa_choices.evidence_selection(
             AsyncMock(),

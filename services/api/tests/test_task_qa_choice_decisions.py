@@ -753,18 +753,105 @@ async def test_load_model_catalog_handles_unsaved_unavailable_and_parts(
     }
 
 
-def test_pack_run_batches_preserves_order_and_isolates_giant_runs() -> None:
-    """Disjoint run batches pack losslessly without dropping or reordering runs."""
-    from ge_api.services.task_qa_choices import _pack_run_batches
+async def test_iter_run_batches_streams_keyset_pages_preserving_order_and_packing() -> (
+    None
+):
+    """_iter_run_batches keyset-pages runs and preserves cross-page batch packing."""
+    from datetime import timedelta
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
 
-    r1, r2, r3, r4 = uuid4(), uuid4(), uuid4(), uuid4()
-    batches = _pack_run_batches(
-        [(r1, 1000), (r2, 1200), (r3, 5000), (r4, 100)],
-        max_runs=2,
-        target_trials=2500,
+    from sqlalchemy.dialects import postgresql
+
+    from ge_api.services.task_qa_choices import _iter_run_batches
+    from ge_core.ports.identity import Principal, Role
+
+    t0 = datetime(2026, 12, 10, 12, 0, tzinfo=UTC)
+    r1, r4, r5 = uuid4(), uuid4(), uuid4()
+    r2, r3 = sorted((uuid4(), uuid4()))
+    # Page 1 ends with r2 (400), page 2 starts with r3 (500): [r2, r3] pack together.
+    pages = [
+        [(r1, t0 + timedelta(hours=4), 2200), (r2, t0 + timedelta(hours=3), 400)],
+        [(r3, t0 + timedelta(hours=3), 500), (r4, t0 + timedelta(hours=2), 5000)],
+        [(r5, t0 + timedelta(hours=1), 100)],
+    ]
+    seen_sql: list[str] = []
+    seen_params: list[set[object]] = []
+
+    async def fake_execute(stmt):
+        """Capture compiled SQL + bind values and serve the next synthetic page."""
+        compiled = stmt.compile(dialect=postgresql.dialect())
+        seen_sql.append(str(compiled))
+        seen_params.append(set(compiled.params.values()))
+        return SimpleNamespace(all=lambda: pages.pop(0))
+
+    db = AsyncMock()
+    db.execute.side_effect = fake_execute
+    benchmark = SimpleNamespace(benchmark_id=uuid4(), owner_id="owner-1")
+    principal = Principal(user_id="owner-1", role=Role.CONTRIBUTOR)
+
+    streamed = [
+        batch
+        async for batch in _iter_run_batches(
+            db,
+            principal,
+            benchmark,
+            None,
+            page_runs=2,
+            max_runs=2,
+            target_trials=2500,
+        )
+    ]
+    assert streamed == [[r1], [r2, r3], [r4], [r5]]
+    assert len(seen_sql) == 3
+    for sql in seen_sql:
+        assert "ORDER BY run_groups.created_at DESC, run_groups.group_id ASC" in sql
+        assert "LIMIT" in sql
+    assert "run_groups.created_at <" not in seen_sql[0]
+    assert "run_groups.created_at <" in seen_sql[1]
+    assert "run_groups.group_id >" in seen_sql[1]
+    assert {t0 + timedelta(hours=3), r2} <= seen_params[1]
+    assert r1 not in seen_params[1]
+    assert "run_groups.created_at <" in seen_sql[2]
+    assert {t0 + timedelta(hours=2), r4} <= seen_params[2]
+    assert r3 not in seen_params[2]
+
+    # Exact-size final page followed by an empty page still flushes the open batch.
+    exact_pages = [
+        [(r1, t0 + timedelta(hours=2), 100), (r2, t0 + timedelta(hours=1), 100)],
+        [],
+    ]
+    exact_db = AsyncMock()
+    exact_db.execute.side_effect = lambda _stmt: SimpleNamespace(
+        all=lambda: exact_pages.pop(0)
     )
-    assert batches == [[r1, r2], [r3], [r4]]
-    assert _pack_run_batches([]) == []
+    exact_streamed = [
+        batch
+        async for batch in _iter_run_batches(
+            exact_db, principal, benchmark, None, page_runs=2, max_runs=5
+        )
+    ]
+    assert exact_streamed == [[r1, r2]]
+
+    # Unpinned query returning zero rows yields nothing after one DB page.
+    empty_unpinned_db = AsyncMock()
+    empty_unpinned_db.execute.return_value = SimpleNamespace(all=lambda: [])
+    empty_unpinned = [
+        batch
+        async for batch in _iter_run_batches(
+            empty_unpinned_db, principal, benchmark, None
+        )
+    ]
+    assert empty_unpinned == []
+    assert empty_unpinned_db.execute.await_count == 1
+
+    # Empty pinned_run_ids yields nothing without touching the database.
+    empty_db = AsyncMock()
+    empty_batches = [
+        batch async for batch in _iter_run_batches(empty_db, principal, benchmark, [])
+    ]
+    assert empty_batches == []
+    empty_db.execute.assert_not_awaited()
 
 
 async def test_iter_batch_records_keeps_split_job_complete_across_pages(
@@ -806,6 +893,8 @@ async def test_iter_batch_records_keeps_split_job_complete_across_pages(
         _as_rows(
             [
                 hidden_job2,
+                # Review (PR 4337, r5014992516): SUCCEEDED + trial_id=None has
+                # observed=[], so _execution_choices emits a choice (:579-584).
                 _row(run_id=run_id, created_at=ts, job_id=job3, trial_id=None),
             ]
         ),

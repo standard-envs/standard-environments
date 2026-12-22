@@ -1,7 +1,7 @@
 """Saved leaderboard filters over retained executions, including unscored failures."""
 
 import json
-from collections.abc import AsyncIterator, Iterable
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from datetime import datetime
 from itertools import groupby
@@ -763,27 +763,71 @@ async def evidence_groups(
     return {"max_selected_runs": MAX_SELECTED_RUNS, "groups": groups}
 
 
-def _pack_run_batches(
-    runs: Iterable[tuple[UUID, int]],
+def _run_cursor_clause(cursor: tuple[datetime, UUID]) -> sa.ColumnElement[bool]:
+    """Keyset predicate strictly after `(RunGroup.created_at DESC, group_id ASC)`."""
+    last_ts, last_run = cursor
+    return sa.or_(
+        RunGroup.created_at < last_ts,
+        sa.and_(RunGroup.created_at == last_ts, RunGroup.group_id > last_run),
+    )
+
+
+async def _iter_run_batches(
+    db: AsyncSession,
+    principal: Principal,
+    benchmark: CustomBenchmark,
+    pinned_run_ids: list[UUID] | None = None,
     *,
+    page_runs: int = _EXECUTION_PAGE_ROWS,
     max_runs: int = _RUN_BATCH_MAX_RUNS,
     target_trials: int = _RUN_BATCH_TARGET_TRIALS,
-) -> list[list[UUID]]:
-    """Pack ordered candidate runs into lossless disjoint batches without reordering."""
-    batches: list[list[UUID]] = []
+) -> AsyncIterator[list[UUID]]:
+    """Stream authorized benchmark runs in lossless keyset-paged disjoint batches."""
+    base_clauses: list[sa.ColumnElement[bool]] = [
+        RunGroup.custom_benchmark_id == benchmark.benchmark_id,
+        RunGroup.submitted_by == benchmark.owner_id,
+        run_group_evidence_allowed(principal),
+    ]
+    if pinned_run_ids is not None:
+        if not pinned_run_ids:
+            return
+        base_clauses.append(RunGroup.group_id == sa.any_(uuid_array(pinned_run_ids)))
     current: list[UUID] = []
     planned = 0
-    for run_id, planned_trials in runs:
-        weight = max(int(planned_trials), 1)
-        if current and (len(current) >= max_runs or planned + weight > target_trials):
-            batches.append(current)
-            current = []
-            planned = 0
-        current.append(run_id)
-        planned += weight
+    cursor: tuple[datetime, UUID] | None = None
+    while True:
+        clauses = list(base_clauses)
+        if cursor is not None:
+            clauses.append(_run_cursor_clause(cursor))
+        rows = (
+            await db.execute(
+                sa.select(
+                    RunGroup.group_id,
+                    RunGroup.created_at,
+                    RunGroup.planned_trial_count,
+                )
+                .where(*clauses)
+                .order_by(RunGroup.created_at.desc(), RunGroup.group_id.asc())
+                .limit(page_runs)
+            )
+        ).all()
+        if not rows:
+            break
+        for run_id, _created_at, planned_trials in rows:
+            weight = max(int(planned_trials), 1)
+            if current and (
+                len(current) >= max_runs or planned + weight > target_trials
+            ):
+                yield current
+                current = []
+                planned = 0
+            current.append(run_id)
+            planned += weight
+        if len(rows) < page_runs:
+            break
+        cursor = (rows[-1][1], rows[-1][0])
     if current:
-        batches.append(current)
-    return batches
+        yield current
 
 
 def _execution_cursor_clause(
@@ -1188,32 +1232,6 @@ async def _legacy_members_and_families(
     return members, {(row[1], row[2]) for row in rows}
 
 
-async def _candidate_runs(
-    db: AsyncSession,
-    principal: Principal,
-    benchmark: CustomBenchmark,
-    pinned_run_ids: list[UUID] | None = None,
-) -> list[tuple[UUID, int]]:
-    """List authorized benchmark run ids and planned trial counts, newest first."""
-    clauses: list[sa.ColumnElement[bool]] = [
-        RunGroup.custom_benchmark_id == benchmark.benchmark_id,
-        RunGroup.submitted_by == benchmark.owner_id,
-        run_group_evidence_allowed(principal),
-    ]
-    if pinned_run_ids is not None:
-        if not pinned_run_ids:
-            return []
-        clauses.append(RunGroup.group_id == sa.any_(uuid_array(pinned_run_ids)))
-    rows = (
-        await db.execute(
-            sa.select(RunGroup.group_id, RunGroup.planned_trial_count)
-            .where(*clauses)
-            .order_by(RunGroup.created_at.desc(), RunGroup.group_id.asc())
-        )
-    ).all()
-    return [(row[0], int(row[1])) for row in rows]
-
-
 async def evidence_selection(
     db: AsyncSession,
     principal: Principal,
@@ -1266,11 +1284,14 @@ async def evidence_selection(
         include_selection=body.include_selection,
         run_offset=body.run_offset,
     )
-    candidates = await _candidate_runs(db, principal, benchmark, pinned_runs)
-    for batch_run_ids in _pack_run_batches(candidates):
+    async for batch_run_ids in _iter_run_batches(db, principal, benchmark, pinned_runs):
         async for records in _iter_batch_records(
             db, principal, benchmark, batch_run_ids
         ):
+            # Review (PR 4337, r5015048756): Code rules 12 and 14 forbid adding
+            # unrequested refusal caps or admission gates; STA-1132 requires lossless
+            # reads. `_iter_run_batches` and `_iter_batch_records` bound per-query
+            # work; `MAX_SELECTED_RUNS` and `MAX_RESPONSE_BYTES` still bound responses.
             batch_choices = _execution_choices(records, enforce_budget=False)
             if not batch_choices:
                 continue
