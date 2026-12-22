@@ -1,13 +1,13 @@
 import type { Role } from "@/contracts";
 import { accessFailure, ownAccessFailure, useBenchmarkQuery } from "@/lib/benchmark-query";
-import { hashKey, type QueryClient, type QueryFilters, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, type QueryFilters, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { benchmarkFlags, isAdminRole, MEMBER_KEY } from "../../../services/zero/src/benchmark-flags";
 import { useIdentity } from "@/lib/identity";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { ZERO_PENDING } from "@/lib/zero-connection";
-import { useLeaderboardRestEnabled } from "@/lib/zero-leaderboard-page";
+import { useScoreReadEnabled } from "@/lib/zero-leaderboard-page";
 import {
   isZeroRevoked,
   useZeroCommunityBenchmarks,
@@ -946,17 +946,7 @@ export function useMembersRefreshOnSettle(devUserId: string, source: BenchmarkSo
  *  scores commit, and `useMembersRefreshOnSettle` re-reads them as each listed group settles. */
 export function useCustomBenchmarkRounds(devUserId: string, benchmarkId: string) {
   const queryKey = customBenchmarkKeys.rounds(devUserId, benchmarkId);
-  const key = hashKey(queryKey);
-  const subjects = useMemo(/** Wait on the same subjects that refresh the rounds. */ () => {
-    const runs = liveSubject.userRuns(devUserId);
-    return runs ? [liveSubject.scores, runs] : [liveSubject.scores];
-  }, [devUserId]);
-  const enabled = useLeaderboardRestEnabled({
-    key, scope: key, subject: subjects, enabled: true, eligible: true, hasRow: false,
-  });
-  // The open scores subject stays on while scores are settled: a rounds store
-  // that marks no board never sets scoresUpdating, and that commit is the event.
-  useLiveSubjects(subjects, queryKey);
+  const enabled = useScoreReadEnabled(queryKey, devUserId);
   return useQuery({
     queryKey, enabled,
     queryFn: /** Read the benchmark rounds. */ ({ signal }) => fetchCustomBenchmarkRounds(benchmarkId, signal),

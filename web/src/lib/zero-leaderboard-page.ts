@@ -9,7 +9,7 @@ import { storedPageSchema, type BenchmarkLeaderboardPage } from "@/data/custom-b
 import { storedModelGroupPageSchema, type ModelGroupPage } from "@/data/leaderboard-model-groups";
 import { isPurged } from "@/lib/benchmark-query";
 import { useIdentity } from "@/lib/identity";
-import { afterCurrentQueryReads, useLiveEvents } from "@/lib/live-events";
+import { afterCurrentQueryReads, liveSubject, useLiveEvents, useLiveSubjects } from "@/lib/live-events";
 import { useZeroReadClient, zeroReadQueries } from "@/lib/zero-reads";
 import { markFirstRows, useReportFallback, ViewShown, type FallbackReason } from "@/lib/page-reads";
 import { isQueryAccessRefused } from "@/lib/zero-revocation-gate";
@@ -244,7 +244,7 @@ const LEADERBOARD_READY_DEADLINE_MS = 1_000;
 
 type FirstPageRead = { scope: string; key: string; selection: string | null; waiting: boolean };
 
-/** Keep a cold leaderboard, summary, model rows or Run scores query disabled
+/** Keep a cold read disabled
  *  until its live subscription settles or the opening deadline expires. */
 export function useLeaderboardRestEnabled({ key, subject, scope, selection = null, enabled, eligible, hasRow }: {
   key: string; subject: string | readonly string[] | null; scope: string; selection?: string | null;
@@ -292,6 +292,19 @@ export function useLeaderboardRestEnabled({ key, subject, scope, selection = nul
   }, [waiting, current, live, cache, key, subject]);
 
   return enabled && !waiting;
+}
+
+/** Open Run scores and imported history after subscribing to the viewer's runs and stored scores. */
+export function useScoreReadEnabled(queryKey: QueryKey, viewer: string, active = true): boolean {
+  const key = hashKey(queryKey);
+  const subjects = useMemo(/** Both reads follow score commits even when no board is marked. */ () => {
+    const runs = liveSubject.userRuns(viewer);
+    return runs ? [liveSubject.scores, runs] : [liveSubject.scores];
+  }, [viewer]);
+  useLiveSubjects(active ? subjects : [], queryKey);
+  return useLeaderboardRestEnabled({
+    key, scope: key, subject: subjects, enabled: active, eligible: true, hasRow: false,
+  });
 }
 
 /** Re-read a REST page each time the stored row it stands in for changes: a page Zero cannot cut

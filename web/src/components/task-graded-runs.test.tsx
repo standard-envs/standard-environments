@@ -4,8 +4,9 @@ import { afterEach, expect, it, vi } from "vitest";
 import { useState, type ComponentProps } from "react";
 import * as api from "@/data/runs-client";
 import type { Run } from "@/data/runs-client";
+import { createQueryClient } from "@/lib/query-client";
 import { ZERO_PENDING } from "@/lib/zero-connection";
-import { emitChange, installFakeEventSource, LiveQueryProvider, markReady, streamSubjects } from "@/lib/live-events.test-support";
+import { emitChange, FakeSource, installFakeEventSource, LiveQueryProvider, markReady, streamSubjects } from "@/lib/live-events.test-support";
 import { useZeroRunsByFamily } from "@/lib/zero-reads";
 import type { ZeroRunRow } from "@/lib/zero-run-types";
 import { TaskRunExpansion, useGradedRunExpansion } from "./task-graded-runs";
@@ -114,6 +115,7 @@ function setup(props: Partial<ComponentProps<typeof TaskRunExpansion>> = {}) {
 }
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.mocked(useZeroRunsByFamily).mockReset();
 });
@@ -496,6 +498,85 @@ function BulkHarness({ active = true, includeHistory = false }: { active?: boole
     </div>
   );
 }
+
+/** Flush the live subscription and the query notifications following a frame. */
+async function deliver(frame?: () => void, elapsed = 1) {
+  await act(/** Dispatch one event. */ async () => { frame?.(); });
+  await act(/** Let observers see the response. */ async () => { await vi.advanceTimersByTimeAsync(elapsed); });
+}
+
+/** A completed family row can paint before the viewer's imported attempts arrive. */
+function openHistory() {
+  installFakeEventSource();
+  vi.useFakeTimers({ toFake: ["Date", "performance", "setTimeout", "clearTimeout"] });
+  vi.mocked(useZeroRunsByFamily).mockReturnValue([zeroRow(1, { outcomes: { [TRIALS[0]]: outcome(true) } })]);
+  return vi.spyOn(api, "fetchImportedAttempts").mockResolvedValue([]);
+}
+
+it.each(["manual", "bulk"])("opens imported history once on %s expansion without delaying the table", /** Exercise the real subscription. */ async (mode) => {
+  const observer = installControlledObserver();
+  const history = openHistory();
+  render(<LiveQueryProvider client={createQueryClient()}><BulkHarness includeHistory /></LiveQueryProvider>);
+  fireEvent.click(screen.getByRole("button", { name: mode === "bulk" ? "Show all graded runs" : "Toggle task-1" }));
+  if (mode === "bulk") observer.intersect(0);
+  await deliver();
+  expect(screen.getByRole("table", { name: "Graded runs" })).toBeVisible();
+  expect(streamSubjects()).toEqual(["scores", "user_runs:viewer"]);
+  const early = history.mock.calls.length;
+  await deliver(markReady);
+  expect(history).toHaveBeenCalledTimes(1);
+  expect(early).toBe(0);
+  expect(history).toHaveBeenCalledWith("task-1", expect.any(AbortSignal));
+  await deliver(/** The user started a run. */ () => emitChange(["user_runs:viewer"]));
+  expect(history).toHaveBeenCalledTimes(2);
+  await deliver(/** The score committed. */ () => emitChange(["scores"]));
+  expect(history).toHaveBeenCalledTimes(3);
+});
+
+it("keeps imported history scoped to the current viewer during startup", /** Switch accounts before the first ready. */ async () => {
+  const history = openHistory();
+  const client = createQueryClient();
+  /** Render the same task for the signed-in viewer. */
+  const expansion = (viewer: string) => <LiveQueryProvider client={client}>
+    <TaskRunExpansion taskId={TASK_ID} family="apex-agents/apex-1" devUserId={viewer} includeHistory />
+  </LiveQueryProvider>;
+  const view = render(expansion("first"));
+  await deliver();
+  view.rerender(expansion("second"));
+  await deliver();
+  expect(streamSubjects()).toEqual(["scores", "user_runs:second"]);
+  await deliver(markReady);
+  expect(history).toHaveBeenCalledTimes(1);
+  expect(client.getQueryData(["runs", "imported", "first", TASK_ID])).toBeUndefined();
+  expect(client.getQueryData(["runs", "imported", "second", TASK_ID])).toEqual([]);
+});
+
+it("recovers imported history after a late ready and a refused refresh", /** Only the late stream needs a catch-up. */ async () => {
+  const item = {
+    trial_id: TRIALS[1], job_id: zeroRow(1).jobId, source_trial_id: null, version: 1, executed: null,
+    grader: null, revision: null, status: "partial", agent: "codex", models: [], started_at: null,
+    earned: 3, available: 4, cost_usd: null, unpriced: null, comparison: null, pass_at_k: {},
+  };
+  const history = openHistory().mockResolvedValueOnce([item])
+    .mockRejectedValueOnce(new api.RunRequestError("Access lost", 403))
+    .mockResolvedValueOnce([{ ...item, earned: 4 }]);
+  render(<LiveQueryProvider client={createQueryClient()}>
+    <TaskRunExpansion taskId={TASK_ID} family="apex-agents/apex-1" devUserId="viewer" includeHistory />
+  </LiveQueryProvider>);
+  await deliver(undefined, 999);
+  expect(history).not.toHaveBeenCalled();
+  await deliver();
+  expect(history).toHaveBeenCalledTimes(1);
+  await deliver();
+  expect(screen.getByText("3/4")).toBeVisible();
+  expect(screen.queryByRole("link", { name: "View run" })).toBeNull();
+  await deliver(markReady);
+  expect(screen.getByRole("alert")).toHaveTextContent("Could not load imported attempts.");
+  expect(screen.queryByText("3/4")).toBeNull();
+  await deliver(/** The stream reports a gap after access returns. */ () => FakeSource.instances[0].emit("resync"));
+  expect(screen.getByText("4/4")).toBeVisible();
+  expect(history).toHaveBeenCalledTimes(3);
+});
 
 it("demand-loads bulk expansions only when intersecting, including late rows", async () => {
   const observer = installControlledObserver();
