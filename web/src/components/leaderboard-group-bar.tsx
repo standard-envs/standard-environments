@@ -20,7 +20,7 @@ import { type BenchmarkLeaderboardPage, type ComparisonGroup, type LeaderboardGr
 /** Saved comparison group, its scores and the shared editor, read by the Leaderboard and Analyze tabs alike. */
 // Review: only Analyze requests complete evidence; that read shares the selection,
 // viewer and reconnect lifecycle with Standard, so extracting it splits those invariants.
-export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", isAdmin = false, devUserId, canEdit = true, showEditing = true, enabled = true, sort = [], completeEvidence = false, keepComparisonFocus = false }: {
+export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", isAdmin = false, devUserId, canEdit = true, showEditing = true, enabled = true, sort = [], completeEvidence = false, keepComparisonFocus = false, onCreateModelGroup }: {
   /** The owner's id: a custom benchmark's, or a public dataset's when `ownerKind` is "dataset". */
   benchmarkId: string;
   ownerKind?: GroupOwnerKind;
@@ -37,6 +37,8 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   /** Analyze derives its targets from every row's evidence. */
   completeEvidence?: boolean;
   keepComparisonFocus?: boolean;
+  /** Opens a new model group; absent where the viewer is offered none. */
+  onCreateModelGroup?: () => void;
 }) {
   const queryClient = useQueryClient();
   const owner = GROUP_OWNERS[ownerKind];
@@ -318,6 +320,7 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
       <div className="flex flex-wrap items-center gap-4">{groupSettings.groups.length > 0 && <label>Leaderboard group <select aria-label="Leaderboard group" value={groupId ?? groupSettings.groups[0]?.group_id} onChange={/** Select a group and reset its partition and page. */ (e) => chooseComparison(e.target.value)}>{groupSettings.groups.map(/** Render each saved group as a selector option, naming a dataset group's audience. */ (group) => <option key={group.group_id} value={group.group_id}>{group.name}{group.kind ? ` · ${group.kind === "public" ? "public" : "yours"}` : ""}</option>)}</select></label>}
         {showEditing && <>
           <button disabled={!canEdit || groupSettings.archived || editorLoading} onClick={/** Load choices for a new group. */ () => void prepareEditor("create")}>Create group</button>
+          {onCreateModelGroup && canEdit && !groupSettings.archived && <button disabled={editorLoading} onClick={onCreateModelGroup}>Create model group</button>}
           <button disabled={!canEdit || !selectedGroup || selectedGroup.editable === false || editorLoading} onClick={/** Load choices for the selected group. */ () => void prepareEditor("edit", selectedGroup)}>Edit group</button>
           <button disabled={!canEdit || groupSettings.archived || !selectedGroup || editorLoading} onClick={/** Load choices for a copy of the selected group. */ () => void prepareEditor("duplicate", selectedGroup)}>Duplicate group</button>
           {owner.remove && <button disabled={!canEdit || !selectedGroup || selectedGroup.editable === false || editorLoading || deleteBusy} onClick={/** Ask to confirm removing the selected group. */ () => setConfirmDelete(selectedGroup?.group_id)}>Delete group</button>}

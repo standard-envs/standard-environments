@@ -1211,3 +1211,41 @@ it("keeps a custom reader's model controls read-only even when the summary allow
   expect(screen.getByRole("button", { name: "Edit Reliable model" })).toBeDisabled();
   expect(screen.getByRole("button", { name: "Create model group" })).toBeDisabled();
 });
+
+/** An owner with no saved model group, whose editor choices answer too. */
+function noModelGroups(audience: "custom" | "public" | null = null) {
+  withSetup({ audience, settings: settings({ groups: [] }) });
+  const answered = vi.mocked(fetchCustomBenchmarkJson).getMockImplementation()!;
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path, init) => path.includes("/model-groups/settings") ? settings({ groups: [] }) : answered(path, init));
+}
+
+/** Every model setup read the page made, leaving out the opening view's. */
+const modelReads = () => vi.mocked(fetchCustomBenchmarkJson).mock.calls.map(([path]) => String(path)).filter((path) => path.includes("/model-groups/") && !path.endsWith("/default"));
+
+it("offers Create model group on Standard Analyze and opens a new one, reading no setup before the click", async () => {
+  window.history.replaceState(null, "", "/?view=analyze");
+  noModelGroups();
+  const user = userEvent.setup();
+  mount("custom", undefined, undefined, false, true);
+  const model = await screen.findByRole("button", { name: "Create model group" });
+  expect(screen.getByRole("button", { name: "Create group" }).nextElementSibling).toBe(model);
+  expect(modelReads()).toEqual([]);
+  await user.click(model);
+  expect(await screen.findByRole("heading", { name: "Create model group" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Model groups" })).toHaveAttribute("aria-pressed", "true");
+});
+
+it.each([
+  ["the viewer's own setup", null, PRESETS.contributor, true],
+  ["the public setup to a non-admin", "public", PRESETS.contributor, false],
+  ["the public setup to an admin", "public", PRESETS.admin, true],
+] as const)("offers a dataset's model group under %s", async (_, audience, identity, offered) => {
+  window.history.replaceState(null, "", "/?view=analyze");
+  noModelGroups(audience);
+  // Standard as a hand switch stores it under this opening setup.
+  localStorage.setItem(`ge.leaderboard-grouping:${identity.userId}:dataset:${FIRST}`, JSON.stringify({ mode: "standard", opening: JSON.stringify([audience, null]) }));
+  mount("dataset", undefined, identity);
+  await screen.findByRole("button", { name: "Create group" });
+  expect(screen.getByRole("button", { name: "Standard" })).toHaveAttribute("aria-pressed", "true");
+  expect(screen.queryByRole("button", { name: "Create model group" }) !== null).toBe(offered);
+});
