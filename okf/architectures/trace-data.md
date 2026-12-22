@@ -29,6 +29,8 @@ sources:
   - resource: "services/api/src/ge_api/routers/workflows.py"
   - resource: "services/api/src/ge_api/services/trace_ingest.py"
   - resource: "services/api/src/ge_api/services/trace_reads.py"
+  - resource: "services/api/migrations/versions/20261222_workflow_deletion.py"
+  - resource: "services/worker/src/ge_worker/call_record_deletion.py"
   - resource: "packages/ge-core/src/ge_core/live_relay.py"
   - resource: "packages/ge-core/src/ge_core/gcp_batch/objects.py"
   - resource: "services/api/src/ge_api/services/trace_upload_finalize.py"
@@ -51,6 +53,7 @@ covers:
   - "services/api/tests/test_traces.py"
   - "services/api/tests/test_trace_ingest.py"
   - "services/api/tests/test_workflow_reads.py"
+  - "services/worker/tests/test_workflow_deletion.py"
   - "packages/ge-core/tests/test_named_object_store_names.py"
   - "services/api/tests/test_trace_display_projection.py"
   - "services/api/tests/test_trace_lane_tree.py"
@@ -420,8 +423,10 @@ listener disconnect or server shutdown.
 If the API stops between 4 and 5, the retry finds the object there. The row then takes its
 steps, tokens, cost and model from that object and not from the retry, because the object is
 what readers get. Its `byte_count` grows by the retry's own request size. If
-the workflow was deleted meanwhile, step 5 finds no rows, deletes the object it wrote and
-answers 403.
+the workflow was deleted meanwhile, step 5 finds no rows and answers 403 after deleting the late
+object or queuing another prefix cleanup if deletion fails.
+One gap stays: when the prefix was swept before a late write and step 5 then never finishes, because the
+API stops or cannot reach the database, that batch's object remains.
 
 A run stays ended when a late batch arrives; the batch is still stored. A batch with
 `reopen: true` clears the end of its session and run. Ending twice returns the first time.
@@ -455,9 +460,18 @@ other than letters, digits and `-`, or when another run in the lane already has 
 Batches are in that folder at `live/<session_id>/batches/NNNNNNNN.jsonl`, one
 `LiveStepBatch` each, readable by `LiveRelayReader` with the run's prefix plus `live/` and a
 session id. Its `trials()` is not for these: a run's sessions are its `trace_sessions` rows. An
-app that stores files locally keeps them under `<data_dir>/workflow-traces`. Deleting a
-workflow deletes its run and session rows by cascade. Its stored batches stay until STA-1207
-deletes them.
+app that stores files locally keeps them under `<data_dir>/workflow-traces`.
+
+**Deletion (STA-1207).** Deleting a trace folder directly or through a hard delete of
+its owner's `users` row cascades the runs and sessions. A user delete blocked by
+a reference such as `organizations.created_by` leaves the workflows intact.
+The `trace_folder_deletion_ask`
+trigger records the owner and folder IDs in `gateway_call_work` before commit, including
+for empty folders. The control worker deletes everything under `workflow_prefix` in
+the private store. It acknowledges the work after success, so a failed listing,
+partial delete or worker restart leaves a retry that lists the prefix again.
+A WorkOS deletion writes a tombstone and requests removal of recorded gateway calls
+through `gateway_call_deletion_identity`. It leaves trace folders and their files in place.
 
 **Volume.** Each accepted batch adds its request's size to `trace_sessions.byte_count`. Each end
 of a session, alone or with its run, records the bytes since its last end as one zero-charge

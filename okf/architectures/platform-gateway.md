@@ -1949,7 +1949,9 @@ one waits adds no row and no wake. Each legacy insert lacking a creation time qu
 backfill row: a pass reads its NULL rows once, so a row inserted mid-pass keeps an ask the drain
 did not read. Record work and the `gateway_sync_asks` drain share one `drain_asks_by_subject`: each subject
 settles in its own session, which deletes the ask ids it read only after the settle succeeds, so a
-failure keeps them for the retry.
+failure keeps them for the retry. The same queue carries private [workflow file
+deletions](trace-data.md) as kind `workflow` (STA-1207). The worker handles these
+before opening the gateway bucket, even when call recording is unconfigured.
 
 The index insert excludes a tombstoned owner and an object at or before its owner's deletion
 cutoff. A notice lacking its creation time is still indexed. The post-commit check marks its owner's deletion request pending, and that pass deletes the object only if its GCS creation time is at or before the cutoff, then removes the row only if the object is gone. A post-commit check requeues a deletion that raced the insert; a generation compare-and-set

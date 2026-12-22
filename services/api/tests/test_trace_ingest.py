@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta, timezone
 from operator import and_, eq
@@ -24,6 +25,7 @@ from sqlalchemy.sql.dml import Insert
 
 from ge_api import deps
 from ge_api.db.tables import TraceFolder, TraceRun, TraceSession
+from ge_api.db.tables.gateway_routes import GatewayCallWork
 from ge_api.main import _validation_error_without_echo
 from ge_api.routers import workflows
 from ge_api.services import trace_ingest
@@ -36,7 +38,7 @@ from ge_api.services.trace_ingest import (
     WorkflowGone,
     run_folder,
 )
-from ge_core.config import Settings, StorageBackend
+from ge_core.config import Settings, StorageBackend, StorageSettings
 from ge_core.gcp_batch.objects import GcsNamedObjectStore, LocalNamedObjectStore
 from ge_core.live_relay import (
     _BATCH_NAME,
@@ -86,6 +88,7 @@ class Database:
         self.subjects: list[str] = []
         self.uploads: list[int] = []
         self.failing_uploads = 0
+        self.work: list[GatewayCallWork] = []
         self.open = 0
 
     @property
@@ -114,6 +117,10 @@ class Database:
 
     begin_nested = begin
 
+    def add(self, row: GatewayCallWork) -> None:
+        """Capture a cleanup request made after the workflow is gone."""
+        self.work.append(row)
+
     async def flush(self) -> None:
         """Rows are the live objects, so a flush changes nothing."""
 
@@ -123,10 +130,11 @@ class Database:
             return [{source.name: row} for row in self.rows[source.name]]
         assert source.isouter, "the fake knows outer joins only"
         joined = []
+        other: Any = source.right
         for left in self._joined(source.left):
-            both = [left | right for right in self._joined(source.right)]
+            both = [left | right for right in self._joined(other)]
             matches = [rows for rows in both if _holds(source.onclause, rows)]
-            joined += matches or [left | {source.right.name: None}]
+            joined += matches or [left | {other.name: None}]
         return joined
 
     def _select(self, statement: Any) -> list[tuple[Any, ...]]:
@@ -552,6 +560,29 @@ async def test_a_workflow_deleted_during_the_write_leaves_no_object(
     assert await _names(store) == []
 
 
+async def test_late_batch_queues_cleanup_when_the_bucket_refuses_delete(
+    database: Database, store: LocalNamedObjectStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Even after the prefix sweep finished, a failed late delete needs a retry."""
+    write = store.write_new
+
+    async def late(name: str, data: bytes) -> bool:
+        """Let the workflow disappear before the batch reaches storage."""
+        for rows in database.rows.values():
+            rows.clear()
+        return await write(name, data)
+
+    monkeypatch.setattr(store, "write_new", late)
+    monkeypatch.setattr(store, "delete_prefix", AsyncMock(side_effect=Forbidden("no")))
+    with pytest.raises(WorkflowGone):
+        await _add(database, store, _batch(1, 1))
+
+    assert await _names(store) == ["00000001.jsonl"]
+    (request,) = database.work
+    assert request.kind == "workflow"
+    assert json.loads(request.subject) == [OWNER, str(WORKFLOW)]
+
+
 async def test_an_object_swept_with_its_workflow_is_a_deleted_workflow(
     database: Database, store: LocalNamedObjectStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -852,12 +883,9 @@ async def test_the_storage_backend_alone_picks_where_batches_go(
     cloud app writes none to the CAS bucket, which the Batch runner account reads."""
     settings = Settings(
         data_dir=tmp_path,
-        storage={
-            "backend": backend,
-            "bucket": "cas",
-            "project": "p",
-            "signing_service_account": "signer",
-        },
+        storage=StorageSettings(
+            backend=backend, bucket="cas", project="p", signing_service_account="signer"
+        ),
     )
     opened: list[str] = []
 
@@ -948,9 +976,10 @@ def test_every_float_of_the_live_tables_must_be_finite() -> None:
     """Postgres sorts NaN and Infinity above every number, so `>= 0` alone would store
     them; each float column has a check that is exactly this one."""
     refused = "('NaN'::float8, 'Infinity'::float8, '-Infinity'::float8)"
+    tables: tuple[Any, ...] = (TraceRun.__table__, TraceSession.__table__)
     unguarded = [
         f"{table.name}.{column.name}"
-        for table in (TraceRun.__table__, TraceSession.__table__)
+        for table in tables
         for column in table.columns
         if isinstance(column.type, sa.Numeric)
         and f"{column.name} NOT IN {refused}"

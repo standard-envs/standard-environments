@@ -1049,6 +1049,11 @@ ask waits, and that ends it; a consumer with nothing failing wakes on either not
 other timer. The listing, display and compute-usage consumers still end a failure wait on any
 notice, as they did before, which is why the gateway sync wake ends its backoff.
 
+The same wake reaches `run_record_work` on control workers. A trace folder delete
+queues a `workflow` row in `gateway_call_work`, whose insert sends the notice.
+The worker drains these requests on startup and wake, keeping failed ones for the
+existing failure backoff and shared reconcile (STA-1207).
+
 The control worker's [Stripe usage consumer](../adrs/adr-0047-stripe-usage-meter-delivery.md)
 subscribes to `queue:stripe-usage` before its startup read. A metering close
 with an enrolled charge inserts a pending delivery and sends the notice in

@@ -790,30 +790,15 @@ async def _serve(settings: WorkerSettings, **options: Unpack[WorkerOptions]) -> 
     from ge_api.services.trial_records import refresh_stale_records
     from ge_api.services.vault_endpoint_rows import vault_endpoint_rows
     from ge_worker.call_record_deletion import (
-        bucket_for_subscription,
         run_record_work,
-        settle_record_work,
+        settle_storage_work,
     )
 
     async def handle_record_work(
         session: AsyncSession, kind: str, subject: str
     ) -> None:
         """Settle record work as the configured worker without blocking key sync."""
-        # Review (pre-push), shown invalid: a client per ask has no measured cost to fix
-        # (Evidence rule 4); record work drains one subject at a time.
-        bucket = await bucket_for_subscription(
-            settings.gateway_calls_subscription,
-            services.settings,
-            settings.gateway_calls_bucket,
-        )
-        # Review (pre-push), shown invalid: with no bucket, records stay in GCS
-        # unindexed, so the request stays pending instead of reading as done; a failed
-        # pass backs off, then retries once at each reconcile wake.
-        if bucket is None:
-            raise RuntimeError("call-record bucket is not configured")
-        await settle_record_work(
-            session, kind, subject, bucket, settings.gateway_calls_retention_days
-        )
+        await settle_storage_work(session, kind, subject, settings, services.settings)
 
     stop = asyncio.Event()
     loop = asyncio.get_running_loop()
