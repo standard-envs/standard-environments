@@ -842,3 +842,49 @@ it("locks Setup, Close, Create workflow, and Create key while a key request is p
   expect(setupToggle).toBeEnabled();
   expect(createWorkflowBtn).toBeEnabled();
 });
+
+it("disables Create key in the row Setup panel when a key request starts in the creation banner", async () => {
+  const created = {
+    folder_id: "f0000000-0000-4000-8000-000000000040",
+    owner_id: USER,
+    name: "Two panels",
+    created_at: "2026-12-22T01:00:00Z",
+  };
+  let resolveSecond!: (value: CreatedApiKey) => void;
+  const secondKey = new Promise<CreatedApiKey>((resolve) => { resolveSecond = resolve; });
+  vi.spyOn(tracesApi, "createTraceFolder").mockResolvedValue(created);
+  vi.spyOn(apiKeysApi, "createApiKey")
+    .mockResolvedValueOnce(createdKey("ge-sk-first.secret", { prefix: "first", startsWith: "ge-sk-first", workflowId: created.folder_id, label: "Two panels" }))
+    .mockReturnValueOnce(secondKey);
+  vi.spyOn(tracesApi, "fetchTraceFolders").mockResolvedValue([created]);
+  vi.spyOn(tracesApi, "fetchTraceFolder").mockResolvedValue({ ...created, groups: [] });
+
+  renderSection();
+
+  fireEvent.click(await screen.findByRole("button", { name: "Create workflow" }));
+  fireEvent.change(screen.getByLabelText("Workflow name"), { target: { value: "Two panels" } });
+  fireEvent.click(screen.getByRole("button", { name: "Create" }));
+
+  const banner = await screen.findByRole("region", { name: "Workflow setup" });
+  fireEvent.click(within(banner).getByRole("button", { name: "I have copied it" }));
+
+  const row = await screen.findByRole("listitem", { name: "Two panels" });
+  fireEvent.click(within(row).getByRole("button", { name: "Setup" }));
+  const rowPanel = within(row).getByRole("region", { name: "Workflow setup" });
+
+  fireEvent.change(within(banner).getByLabelText("Key name"), { target: { value: "banner-key" } });
+  fireEvent.change(within(rowPanel).getByLabelText("Key name"), { target: { value: "row-key" } });
+  fireEvent.click(within(banner).getByRole("button", { name: "Create key" }));
+
+  await waitFor(() => expect(within(rowPanel).getByRole("button", { name: "Creating…" })).toBeDisabled());
+  expect(within(banner).getByRole("button", { name: "Close" })).toBeDisabled();
+  expect(within(row).getByRole("button", { name: "Setup" })).toBeDisabled();
+
+  await act(async () => {
+    resolveSecond(createdKey("ge-sk-second.secret", { prefix: "second", startsWith: "ge-sk-second", workflowId: created.folder_id, label: "banner-key" }));
+    await secondKey;
+  });
+
+  expect(await within(banner).findByText("ge-sk-second.secret")).toBeVisible();
+  expect(within(rowPanel).getByRole("button", { name: "Create key" })).toBeDisabled();
+});
