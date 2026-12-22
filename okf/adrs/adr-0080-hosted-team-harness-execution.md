@@ -16,6 +16,10 @@ sources:
   - "packages/ge-core/src/ge_core/gcp_batch/handle.py"
   - "packages/ge-core/src/ge_core/gcp_batch/manifest.py"
   - "packages/ge-core/src/ge_core/gcp_batch/runner.py"
+  - "packages/ge-core/src/ge_core/gcp_batch/operator_exec.py"
+  - "packages/ge-core/src/ge_core/adapters/local_runner.py"
+  - "packages/ge-core/src/ge_core/runner_images.py"
+  - "packages/ge-core/tests/test_gcp_batch_operator_exec.py"
   - "packages/ge-core/tests/test_gcp_batch_team_wire.py"
   - "services/api/src/ge_api/services/run_group_lanes.py"
   - "services/api/src/ge_api/services/team_submission.py"
@@ -108,7 +112,7 @@ preparation selects the `tests` role and rejects separate step verifiers.
 Keep verifier-only dependencies out of the task
 build policy. The [image preparation helper](../architectures/two-vm-gcp-batch.md#hosted-team-image-preparation)
 returns the local Docker image ID for the hub and members and keeps the
-verifier pins separate. Submission and execution remain disabled.
+verifier pins separate.
 
 ## Capacity for one attempt
 
@@ -152,5 +156,15 @@ the same validation the contract runs, then stores each job's lineup and seat ke
 Neither creates a contract.
 Batch refuses a fresh hosted team submission before writing a manifest or
 secret. A worker can recover the handle but cannot place a hosted team VM.
-The VM runner can decode the wire format and refuses hosted execution
-before staging inputs. Launch awaits the private operator runtime.
+
+The VM entry point `run_phase` takes an optional `TeamOperatorBinding`
+from the installed runtime. It binds the full descriptor to the runner
+image and a different operator image. Both references must name canonical
+registry digests. Before accessing the CAS, the VM checks the supplied
+runner reference, descriptor, trial configuration and private grants.
+The Batch CLI supplies no binding, so hosted execution remains disabled.
+
+The VM [supervises the attached operator](../architectures/two-vm-gcp-batch.md#hosted-team-operator)
+through a dedicated `LocalHarborRunner`. Keep the operator image, Docker
+socket and role files out of task and verifier containers. The trusted
+operator owns that isolation and the private Harbor integration.

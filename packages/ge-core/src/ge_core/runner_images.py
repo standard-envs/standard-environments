@@ -8,7 +8,7 @@ import re
 from collections.abc import Awaitable, Callable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 from uuid import UUID
@@ -28,7 +28,7 @@ from ge_core.runner_contract import (
 )
 
 if TYPE_CHECKING:
-    from ge_core.ports.runner import JobRunner
+    from ge_core.ports.runner import JobRunner, TeamExecutionDescriptor
 
 
 @runtime_checkable
@@ -228,6 +228,25 @@ def configured_references(provider: str, settings: Any) -> tuple[str, ...]:
     """Authorize build destinations from the provider's registered operator settings."""
     reference = getattr(getattr(settings, provider, None), "runner_image", None)
     return (reference,) if reference else ()
+
+
+@dataclass(frozen=True)
+class TeamOperatorBinding:
+    """An installed runtime's approval, supplied independently of the phase manifest."""
+
+    descriptor: TeamExecutionDescriptor
+    runner_image: str
+    operator_image: str = field(repr=False)
+
+    def __post_init__(self) -> None:
+        """Require distinct digests even across different registries."""
+        from ge_core.harbor.source_approval import image_digest, pinned_image
+
+        if image_digest(self.runner_image) == image_digest(self.operator_image):
+            raise ValueError("the operator and runner require distinct image digests")
+        for reference in (self.runner_image, self.operator_image):
+            if pinned_image(reference) != reference:
+                raise ValueError("expected a canonical registry digest reference")
 
 
 @dataclass(frozen=True)

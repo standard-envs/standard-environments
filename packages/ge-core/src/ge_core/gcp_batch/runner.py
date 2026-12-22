@@ -28,10 +28,11 @@ from collections.abc import (
     Awaitable,
     Callable,
     Collection,
+    Coroutine,
     Iterable,
     Mapping,
 )
-from contextlib import asynccontextmanager, nullcontext, suppress
+from contextlib import AsyncExitStack, asynccontextmanager, nullcontext, suppress
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from functools import partial
@@ -77,6 +78,12 @@ from ge_core.gcp_batch.manifest import (
     usage_object,
 )
 from ge_core.gcp_batch.objects import NamedObjectStore
+from ge_core.gcp_batch.operator_exec import (
+    matches_operator,
+    operator_container,
+    pull_operator,
+    recover_operator,
+)
 from ge_core.gcp_batch.registry import (
     _DEFAULT_VARIANT,
     _FULL_DIGEST,
@@ -84,6 +91,7 @@ from ge_core.gcp_batch.registry import (
     _requested_platform,
     registry_region_for,
 )
+from ge_core.gcp_batch.shape import declared_task
 from ge_core.gcp_batch.usage import (
     PhaseUsage,
     UsageSampler,
@@ -106,8 +114,9 @@ from ge_core.models.sandbox_images import CENTRAL_REGISTRY_PLATFORM
 from ge_core.ports.model_gateway import ModelRoute
 from ge_core.ports.runner import JobSpec, RunHandle, RunStatus
 from ge_core.ports.storage import ObjectStorage
+from ge_core.runner_images import TeamOperatorBinding
 from ge_core.source_token_channel import PullToken, SourceTokenChannel
-from ge_core.thread_work import joined
+from ge_core.thread_work import joined, shielded_thread
 
 logger = logging.getLogger(__name__)
 
@@ -1221,8 +1230,9 @@ async def hosted_team_image(
     task_cas: ObjectStorage,
     work: Path,
     *,
-    timeout: float,
+    timeout: float | None = None,
     source_build_gcp_registry_host: str | None = None,
+    channel: SourceTokenChannel | None = None,
 ) -> AsyncIterator[HostedTeamImage]:
     """Prepare one attempt's image without starting the hosted operator or a trial."""
     from ge_core.harbor.image_build import TaskImageBuilder, make_task_image_builder
@@ -1238,17 +1248,19 @@ async def hosted_team_image(
     approved = await asyncio.to_thread(
         approved_team_images, root, digest, team, manifest.images
     )
+    if timeout is None:
+        timeout = declared_task((root / "task.toml").read_bytes()).build_sec
     job = str(manifest.job_id)
+    host = channel.host if channel else source_build_gcp_registry_host
     builder = await make_task_image_builder(
         TaskImageBuilder,
         approved,
         "environment",
         work / "runner" / job / "image-build-environment.jsonl",
         state=work / "runner" / ".image-builds" / job,
-        registry_hosts=(source_build_gcp_registry_host,)
-        if source_build_gcp_registry_host
-        else (),
-        gcp_registry_host=source_build_gcp_registry_host,
+        registry_hosts=(host,) if host else (),
+        gcp_registry_host=None if channel else source_build_gcp_registry_host,
+        registry_token_path=str(channel.path) if channel and channel.path else None,
     )
     completed = False
     try:
@@ -1266,6 +1278,59 @@ async def hosted_team_image(
             logger.exception("hosted team image cleanup failed during error handling")
 
 
+async def _operator_step[T](
+    operation: Coroutine[Any, Any, T],
+    stop: asyncio.Event | None,
+    channel: SourceTokenChannel | None = None,
+) -> T:
+    """Interrupt setup on Stop or failed token renewal and drain it before teardown."""
+    events = [stop] if stop is not None else []
+    if channel is not None:
+        events.append(channel.failure)
+    if not events:
+        return await operation
+    work = asyncio.create_task(operation)
+    waits = [asyncio.create_task(event.wait()) for event in events]
+    try:
+        if not any(event.is_set() for event in events):
+            await asyncio.wait([work, *waits], return_when=asyncio.FIRST_COMPLETED)
+        if any(event.is_set() for event in events):
+            raise PhaseSetupError("operator stopped before submission")
+        return work.result()
+    finally:
+        for task in (work, *waits):
+            task.cancel()
+        await joined(asyncio.gather(work, *waits, return_exceptions=True))
+
+
+@asynccontextmanager
+async def _operator_submission(
+    runner: LocalHarborRunner, spec: JobSpec, exited: asyncio.Event
+) -> AsyncIterator[RunHandle]:
+    """Join the submit thread and its owned supervisor even on outer cancellation."""
+    submit = asyncio.create_task(runner.submit(spec))
+
+    async def finish(cancel: bool) -> None:
+        """A cancelled waiter cannot prevent the submission thread from launching."""
+        try:
+            try:
+                handle = await submit
+            except (Exception, asyncio.CancelledError):
+                return
+            if cancel and not exited.is_set():
+                await runner.cancel(handle)
+            await exited.wait()
+        finally:
+            runner.on_supervisor_exit = None
+
+    completed = False
+    try:
+        yield await asyncio.shield(submit)
+        completed = True
+    finally:
+        await joined(asyncio.create_task(finish(not completed)))
+
+
 async def run_phase(
     *,
     job_id: UUID,
@@ -1279,6 +1344,7 @@ async def run_phase(
     live_poll_seconds: float = 1.0,
     stop: asyncio.Event | None = None,
     runner_image: str | None = None,
+    operator: TeamOperatorBinding | None = None,
     source_build_gcp_registry_host: str | None = None,
     source_build_token_source: Callable[[], Awaitable[PullToken]] | None = None,
     collect_image_digests: ImageDigestCollector = image_digests,
@@ -1294,19 +1360,42 @@ async def run_phase(
     manifest = PhaseManifest.model_validate_json(raw)
     if manifest.job_id != job_id or manifest.phase is not phase:
         raise PhaseSetupError("manifest does not describe this job and phase")
-    if manifest.team_execution is not None or (
-        secret and secret.team_roles is not None
-    ):
-        raise PhaseSetupError("hosted team execution is not enabled")
-    validate_digest_aliases(manifest.images)
-
-    work = Path(work)
+    work = Path(work).resolve() if operator is not None else Path(work)
     bundle_root = work / "bundles"
     source_root = work / "source"
+
+    def phase_spec() -> JobSpec:
+        """Resolve paths without storage access so grants can be checked first."""
+        config = resolve_job_config(
+            manifest, bundle_root=bundle_root, source_root=source_root
+        )
+        return _build_spec(manifest, config, secret)
+
+    spec = None
+    team = manifest.team_execution
+    if (
+        operator is not None
+        or team is not None
+        or (secret and secret.team_roles is not None)
+    ):
+        if (
+            operator is None
+            or team is None
+            or operator.runner_image != runner_image
+            or not matches_operator(manifest, operator)
+        ):
+            raise PhaseSetupError("hosted team execution is not enabled for this phase")
+        spec = phase_spec()
+    validate_digest_aliases(manifest.images)
+
     task_cas = task_cas_for(manifest.task_cas)
     if manifest.tree_cas is None:
         raise PhaseSetupError("manifest names no shared CAS for its trees")
     tree_cas = task_cas_for(manifest.tree_cas)
+    build_state = work / "runner" / ".image-builds" / str(job_id)
+    if operator is not None:
+        await joined(asyncio.create_task(recover_operator(work, job_id)))
+        await joined(asyncio.create_task(cleanup_image_builds(build_state)))
     from ge_core.gcp_batch.egress import sidecar_local_name
     from ge_core.harbor.image_sources import ImageSourceError, inspect_image_sources
     from ge_core.harbor.source_approval import (
@@ -1333,6 +1422,8 @@ async def run_phase(
             dependency_hosts.update(ref.split("/", 1)[0] for ref in images.values())
         else:
             shared_tasks = True
+    if operator is not None and not approvals:
+        raise PhaseSetupError("hosted team execution requires source approvals")
     staged_images = manifest.images
     if approvals:
         if shared_tasks:
@@ -1372,10 +1463,8 @@ async def run_phase(
                 trial, target_is_directory=True
             )
 
-    config = resolve_job_config(
-        manifest, bundle_root=bundle_root, source_root=source_root
-    )
-    spec = _build_spec(manifest, config, secret)
+    if spec is None:
+        spec = phase_spec()
     digest_aliases = {
         local: remote
         for local, remote in staged_images.items()
@@ -1384,7 +1473,11 @@ async def run_phase(
     if digest_aliases:
         spec.environment_kwargs["images"] = digest_aliases
     # Task source dependencies are fetched only inside the isolated builder.
-    await asyncio.to_thread(stage, staged_images)
+    if operator is None:
+        await asyncio.to_thread(stage, staged_images)
+    else:
+        await _operator_step(shielded_thread(stage, staged_images), stop)
+        await _operator_step(pull_operator(operator), stop)
     disk_used = {"staged": _disk_gib(work)[0]}
 
     token_channel = (
@@ -1396,9 +1489,29 @@ async def run_phase(
     cleanup_error: str | None = None
     observer_cancelled = False
     measured: PhaseUsage | None = None
-    async with token_channel if token_channel is not None else nullcontext() as channel:
+    async with (
+        token_channel if token_channel is not None else nullcontext() as channel,
+        AsyncExitStack() as resources,
+    ):
+        launch = None
+        if operator is not None:
+            build = hosted_team_image(
+                manifest,
+                task_cas,
+                work,
+                source_build_gcp_registry_host=source_build_gcp_registry_host,
+                channel=channel,
+            )
+            image = await _operator_step(
+                resources.enter_async_context(build), stop, channel
+            )
+            container = operator_container(work, operator, spec, image)
+            launch = await _operator_step(
+                resources.enter_async_context(container), stop, channel
+            )
         runner = LocalHarborRunner(
             work / "runner",
+            operator=launch,
             harbor_bin=harbor_bin,
             environment="docker",
             n_concurrent_trials=manifest.n_concurrent_trials,
@@ -1433,7 +1546,14 @@ async def run_phase(
                 usage.start()
             if before_submit is not None:
                 await before_submit()
-            handle: RunHandle = await runner.submit(spec)
+            if operator is None:
+                handle: RunHandle = await runner.submit(spec)
+            else:
+                if (stop and stop.is_set()) or (channel and channel.failed):
+                    raise PhaseSetupError("operator stopped before submission")
+                handle = await resources.enter_async_context(
+                    _operator_submission(runner, spec, exited)
+                )
         except BaseException:
             runner.on_supervisor_exit = None
             await initial_changes.close()
@@ -1465,7 +1585,8 @@ async def run_phase(
                 try:
                     await on_started(handle)
                 except BaseException:
-                    await runner.cancel(handle)
+                    if operator is None:
+                        await runner.cancel(handle)
                     raise
             cancelled = False
             exit_seen = False
@@ -1566,7 +1687,8 @@ async def run_phase(
             if channel is not None and channel.failed:
                 cleanup_error = "source registry authentication renewal failed"
         finally:
-            runner.on_supervisor_exit = None
+            if operator is None:
+                runner.on_supervisor_exit = None
             try:
                 if group is not None:
                     group.cancel()
@@ -1601,9 +1723,8 @@ async def run_phase(
                     disk_used["before_cleanup"] = _disk_gib(work)[0]
                     measured = await usage.stop() if usage is not None else None
                     try:
-                        await cleanup_image_builds(
-                            work / "runner" / ".image-builds" / str(job_id)
-                        )
+                        if operator is None:
+                            await cleanup_image_builds(build_state)
                     except Exception as exc:
                         cleanup_error = "; ".join(
                             filter(

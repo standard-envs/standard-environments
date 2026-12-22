@@ -25,6 +25,8 @@ sources:
   - resource: "packages/ge-cli-core/src/ge_cli_core/scrubber.py"
   - resource: "packages/ge-core/tests/test_live_team_redaction.py"
   - resource: "packages/ge-core/src/ge_core/gcp_batch/objects.py"
+  - resource: "packages/ge-core/src/ge_core/gcp_batch/operator_exec.py"
+  - resource: "packages/ge-core/tests/test_gcp_batch_operator_exec.py"
   - resource: "services/api/src/ge_api/services/runner_handles.py"
   - resource: "services/api/src/ge_api/services/run_purge.py"
 verified:
@@ -1405,9 +1407,9 @@ regrade, the worker omits the seat map and agent channels when it
 serializes the secret. The VM rejects seat grants paired with a grader manifest.
 Ordinary regrades retain their existing gateway fields.
 
-These codecs do not enable execution. Fresh hosted submissions stop
-before writes, recovered team handles cannot enter placement, and
-`run_phase` stops before materializing a team task.
+Fresh hosted submissions stop before writes. Recovered team handles cannot
+enter placement. Without an approved operator binding, `run_phase` refuses
+the team before materializing the task.
 
 ## Hosted team image preparation
 
@@ -1443,8 +1445,35 @@ image ID and separate verifier pins. It closes the builder by tag on exit.
 A cleanup error propagates on normal exit. During failure or cancellation
 the helper logs the cleanup error and preserves the original exception.
 
-These helpers have no launch path. The VM's `run_phase` still refuses
-hosted teams before it reads the task archive.
+## Hosted team operator
+
+The installed runtime must pass `run_phase` a [binding](../adrs/adr-0080-hosted-team-harness-execution.md#implementation-boundary)
+that matches the runner reference and the complete team descriptor.
+`matches_operator` requires protocol 3, the descriptor's CAS task and
+one `team-harness` agent without options. Attempts and concurrency default
+to one and must equal one. The VM ignores `debug` and refuses other config
+keys, skill overlays, shared model routes and gateway channels. The operator
+digest cannot appear in the manifest's image map as a pin on either side.
+
+The VM stages the egress sidecar and pulls the operator separately.
+The source builder keeps any registry token on the VM. The operator
+receives the local task image ID, verifier pins and selectors in
+`request.json`. Separate `seats.json` and `judge.json` files hold the role
+payloads. These owner-only files live outside the job and task trees.
+The VM mounts their directory at `/run/ge-operator` read-only. It also
+mounts the task read-only and gives the trusted operator access to the
+Docker socket and writable `jobs` and `evidence` directories. The container
+has a read-only root, a temporary `/tmp` and Docker logging disabled.
+
+Docker creates the container with `--pull=never`. The supervisor starts
+it by ID using `docker start --attach --interactive`. The operator reads
+the single-trial YAML on stdin. The supervisor forwards TERM and INT to
+the attached client and records the exit code. If the supervisor dies
+without a receipt, the runner stops a surviving client group after matching
+the launch nonce and kernel process identity. The VM waits for submission
+and supervisor exit before removing the container and retiring its files.
+Recovery and teardown find containers by job UUID even if Docker lost
+the create response. The builder keeps the task image until teardown.
 
 ## Hosted team sizing
 
