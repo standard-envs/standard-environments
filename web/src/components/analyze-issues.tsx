@@ -71,7 +71,7 @@ function IssueRow({ issue, refinable }: { issue: ImprovementIssue; refinable: bo
     url.searchParams.set("view", "qa");
     replaceUrl(`${url.pathname}${url.search}`);
   }
-  return <li className="space-y-1 rounded border border-border-soft p-3">
+  return <li className="space-y-1 rounded border border-border-soft p-3 [overflow-wrap:anywhere]">
     <div className="flex flex-wrap items-baseline gap-2">
       <span className="text-xs font-medium uppercase text-muted">{STATE_LABEL[issue.state]}</span>
       <span className="text-sm text-muted">{issueScope(issue)}</span>
