@@ -445,7 +445,7 @@ def shell_class(line: str) -> str | None:
     parsed = command_words(line)
     if parsed is None:
         return None
-    classes = []
+    classes: list[str | None] = []
     for words in parsed:
         keywords = {
             "if",
