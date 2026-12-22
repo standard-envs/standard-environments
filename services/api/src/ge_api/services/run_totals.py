@@ -248,6 +248,8 @@ async def task_run_totals(
         if row.task_id is not None and row.imported and row.imported.comparison
     }
     if compared:
+        # Review (local, STA-1077): no import key can replace a hosted one. Both are
+        # SHA-256 of a document, and only an import's has `executed` and `grader`.
         totals |= await _import_totals(session, principal, sorted(compared))
     grades = await _grade_counts(session, principal, trial_ids) if trial_ids else {}
     result: dict[UUID, TaskRunTotals] = {}

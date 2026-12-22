@@ -242,7 +242,11 @@ async def test_a_row_and_the_history_read_say_the_same(meta, changes, label):
     assert old.source_trial_id == read.source_trial_id
     if job.status == RunStatus.SUCCEEDED:
         assert old.comparison == read.comparison
-        assert (read.comparison is None) is (not job.imported_history["comparable"])
+        assert (read.comparison is None) is (not _meta(**meta)["comparable"])
+    # Both key by the trial's own digest; the outcome's copy can lag it.
+    sql = _sql(session.execute.call_args.args[0])
+    assert "trials.evaluation_config_digest" in sql
+    assert "trial_outcomes.evaluation_config_digest" not in sql
 
 
 def test_an_import_shows_its_points_and_never_bills_them():

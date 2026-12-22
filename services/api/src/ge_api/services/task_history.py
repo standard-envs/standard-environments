@@ -470,6 +470,7 @@ async def history_rows(
             Trial.model_name,
             Trial.started_at,
             Trial.cost_usd,
+            Trial.evaluation_config_digest,
             JobSubmission.status,
             JobSubmission.imported_history,
             JobSubmission.retry_of_trial_id,
@@ -477,7 +478,6 @@ async def history_rows(
             TrialOutcome.outcome_class,
             TrialOutcome.score_reward,
             TrialOutcome.solved,
-            TrialOutcome.evaluation_config_digest,
         )
         .select_from(Task)
         .join(Trial, Trial.task_id == Task.task_id)
