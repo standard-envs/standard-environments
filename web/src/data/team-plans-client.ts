@@ -27,7 +27,7 @@ export type TeamRequest = {
 };
 
 /** Keep the credential reference and the chosen launch values, never a catalog snapshot. */
-function wirePick(pick: SeatPick) {
+export function wirePick(pick: SeatPick) {
   if (!("harness" in pick)) return { credential_id: pick.credentialId };
   return {
     harness: pick.harness, provider_model_id: pick.providerModelId, credential_id: pick.credentialId,
