@@ -14,7 +14,12 @@ from uuid import UUID, uuid4
 import pytest
 from sqlalchemy.dialects import postgresql
 
-from ge_api.services import analyze_stats, score_projection, stored_dataset_rounds
+from ge_api.services import (
+    analyze_parts,
+    analyze_stats,
+    score_projection,
+    stored_dataset_rounds,
+)
 
 MIGRATION = (
     Path(__file__).parents[1]
@@ -233,6 +238,72 @@ async def test_rebuild_rounds_header_fences_withdrawal_seq(
     # `_rebuild_rounds_header` no longer calls `marks_of` inside `refresh`; only
     # `_owner_marks` and `_rebuild_step`'s pre-scoring `seen` read call it.
     assert call_order[-1] == "score"
+
+
+async def test_rebuild_rounds_header_takes_the_mark_before_the_header(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The store takes the dataset key, the board's mark row, then the header: a score
+    marks the board before its commit locks the header, so they never cross."""
+    dataset_id, board_id = uuid4(), uuid4()
+    took: list[str] = []
+    header = SimpleNamespace(
+        dataset_id=dataset_id, board_id=board_id, published=True, public_rows=True
+    )
+
+    async def execute(statement: Any) -> Any:
+        """Record a locking read of the header board's mark row."""
+        compiled = statement.compile(dialect=postgresql.dialect())
+        if "FOR UPDATE" in str(compiled):
+            assert "FROM analyze_board_parts" in str(compiled)
+            assert [board_id] in compiled.params.values()
+            took.append("mark")
+        return MagicMock(all=MagicMock(return_value=[header]))
+
+    def step(name: str, result: Any = None) -> AsyncMock:
+        """A stand-in that records when the store reaches it."""
+        return AsyncMock(side_effect=lambda *a, **kw: took.append(name) or result)
+
+    session = MagicMock(
+        execute=execute, get=AsyncMock(), scalar=AsyncMock(return_value=7)
+    )
+
+    @asynccontextmanager
+    async def _sessions() -> Any:
+        """Yield the one session double."""
+        yield session
+
+    session.begin = _sessions
+    marks = {board_id: ("d1", "data")}
+    monkeypatch.setattr(analyze_stats, "reading", lambda s: s)
+    monkeypatch.setattr(analyze_stats, "marks_of", AsyncMock(return_value=marks))
+    monkeypatch.setattr(analyze_stats, "scored_changes", AsyncMock(return_value={}))
+    monkeypatch.setattr(analyze_stats, "dataset_rounds_for_store", AsyncMock())
+    monkeypatch.setattr(analyze_stats, "_remarked", AsyncMock(return_value=False))
+    monkeypatch.setattr(analyze_stats, "_lock_dataset", step("dataset"))
+    monkeypatch.setattr(analyze_stats, "_moved", step("moved", False))
+    monkeypatch.setattr(analyze_stats, "_lock_header", step("header", 7))
+    monkeypatch.setattr(analyze_stats, "write_dataset_rounds", step("store"))
+    monkeypatch.setattr(analyze_stats, "clear_mark", step("clear"))
+
+    result = await analyze_stats._rebuild_rounds_header(_sessions, dataset_id)  # type: ignore[arg-type]
+    assert result.failed is False
+    assert took == ["dataset", "mark", "moved", "header", "store", "clear"]
+
+
+async def test_lock_marks_takes_rows_in_board_order() -> None:
+    """Boards given out of order are locked by board id, as `mark_boards` writes them,
+    so a score marking two boards and a rebuild holding both never cross."""
+    low, high = sorted((uuid4(), uuid4()))
+    session = MagicMock(execute=AsyncMock())
+
+    await analyze_parts.lock_marks(session, [high, low])
+
+    compiled = session.execute.await_args.args[0].compile(dialect=postgresql.dialect())
+    sql = " ".join(str(compiled).split())
+    assert sql.endswith("ORDER BY analyze_board_parts.board_id FOR UPDATE")
+    assert [high, low] in compiled.params.values()
+    assert analyze_parts.MARK in compiled.params.values()
 
 
 async def test_marked_owners_and_rebuild_recover_withdrawn_unmarked_header(

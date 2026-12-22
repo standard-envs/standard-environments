@@ -600,6 +600,20 @@ async def marks_of(
     return {b: (digest, (value or {}).get("why", DATA)) for b, digest, value in rows}
 
 
+async def lock_marks(session: AsyncSession, board_ids: Sequence[UUID]) -> None:
+    """Hold these boards' mark rows until the commit, in the order `mark_boards` writes
+    them; a board with no mark has no row to hold, and its rebuild settles none."""
+    await session.execute(
+        sa.select(AnalyzeBoardPart.board_id)
+        .where(
+            AnalyzeBoardPart.board_id == sa.any_(uuid_array(board_ids)),
+            AnalyzeBoardPart.part == MARK,
+        )
+        .order_by(AnalyzeBoardPart.board_id)
+        .with_for_update()
+    )
+
+
 async def scored_changes(
     session: AsyncSession, board_ids: Sequence[UUID]
 ) -> dict[UUID, list[tuple[str, str, list[str]]]]:
