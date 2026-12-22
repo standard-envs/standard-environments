@@ -590,7 +590,14 @@ async def test_a_rewarded_trial_stores_its_grade_with_its_run_and_count(
     counted when it ranked as eligible."""
     run = await _compute(
         monkeypatch,
-        [_loaded(A), _loaded(B)],
+        [
+            _loaded(
+                A,
+                grader_task_digest="sha256:" + "a" * 64,
+                rubric_revision="rubric-v2",
+            ),
+            _loaded(B),
+        ],
         eligible={A: _ranked(A)},
         rewards=[reward_row(trial_id=A), reward_row(value=0.0, trial_id=B)],
     )
@@ -603,6 +610,8 @@ async def test_a_rewarded_trial_stores_its_grade_with_its_run_and_count(
             "status": SCORED,
             "submitted_at": NOON,
             "counted": True,
+            "grader_task_digest": "sha256:" + "a" * 64,
+            "rubric_revision": "rubric-v2",
         },
         B: {
             "grade_trial_id": B,
@@ -612,6 +621,8 @@ async def test_a_rewarded_trial_stores_its_grade_with_its_run_and_count(
             "status": SCORED,
             "submitted_at": NOON,
             "counted": False,
+            "grader_task_digest": None,
+            "rubric_revision": None,
         },
     }
 
@@ -632,6 +643,8 @@ async def test_a_regrade_without_a_reward_is_stored_as_a_missing_grade_of_its_ru
             "status": "missing",
             "submitted_at": NOON,
             "counted": False,
+            "grader_task_digest": None,
+            "rubric_revision": None,
         }
     }
 

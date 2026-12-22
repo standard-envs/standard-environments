@@ -31,7 +31,14 @@ from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from ge_api.db.base import Base, Timestamp, created_at, current_deployment, pg_enum
+from ge_api.db.base import (
+    Base,
+    Timestamp,
+    created_at,
+    current_deployment,
+    digest_check,
+    pg_enum,
+)
 from ge_api.db.job_env_sql import render_exact_selector_check
 from ge_core.gcp_batch.manifest import GRADED_IN_PLACE
 from ge_core.models.credential import CredentialRole
@@ -158,6 +165,102 @@ class JobCredential(Base):
     created_at: Mapped[datetime] = created_at()
 
     job: Mapped[JobSubmission] = relationship(back_populates="credentials")
+
+
+class JobTeamLineup(Base):
+    """Frozen effective team lineup snapshot attached to one team-harness job."""
+
+    __tablename__ = "job_team_lineups"
+    __table_args__ = (
+        digest_check("lineup_digest"),
+        digest_check("source_task_digest"),
+        sa.CheckConstraint("n_seats >= 1", name="n_seats_positive"),
+        sa.CheckConstraint(
+            "jsonb_typeof(effective_team) = 'object'",
+            name="effective_team_is_object",
+        ),
+    )
+
+    job_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("job_submissions.job_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    lineup_digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    source_task_digest: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    #: Secret-free resolved `metadata.team` snapshot frozen at submission.
+    effective_team: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    n_seats: Mapped[int] = mapped_column(sa.Integer, nullable=False)
+
+
+class JobTeamSeat(Base):
+    """One frozen resolved seat configuration within a team-harness job."""
+
+    __tablename__ = "job_team_seats"
+    __table_args__ = (
+        sa.CheckConstraint("length(btrim(seat_name)) > 0", name="seat_name_nonempty"),
+        sa.CheckConstraint("length(btrim(cli)) > 0", name="cli_nonempty"),
+        sa.CheckConstraint(
+            "harness_version IS NULL OR length(harness_version) BETWEEN 1 AND 64",
+            name="harness_version_bounded",
+        ),
+        sa.CheckConstraint(
+            "gateway IS NULL OR gateway = 'litellm'", name="gateway_supported"
+        ),
+        sa.CheckConstraint(
+            "jsonb_typeof(options) = 'object'", name="options_is_object"
+        ),
+    )
+
+    job_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("job_team_lineups.job_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    seat_name: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    role: Mapped[str | None] = mapped_column(sa.Text)
+    cli: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    model: Mapped[str | None] = mapped_column(sa.Text)
+    reasoning: Mapped[str | None] = mapped_column(sa.Text)
+    harness_version: Mapped[str | None] = mapped_column(sa.Text)
+    gateway: Mapped[str | None] = mapped_column(sa.Text)
+    options: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default=sa.text("'{}'::jsonb")
+    )
+    is_scripted: Mapped[bool] = mapped_column(
+        sa.Boolean, nullable=False, default=False, server_default=sa.false()
+    )
+    is_override: Mapped[bool] = mapped_column(
+        sa.Boolean, nullable=False, default=False, server_default=sa.false()
+    )
+
+
+class JobSeatCredential(Base):
+    """One credential bound to one named seat of a team-harness job."""
+
+    __tablename__ = "job_seat_credentials"
+    __table_args__ = (
+        sa.ForeignKeyConstraint(
+            ("job_id", "seat_name"),
+            ("job_team_seats.job_id", "job_team_seats.seat_name"),
+            ondelete="CASCADE",
+        ),
+        sa.CheckConstraint("length(btrim(seat_name)) > 0", name="seat_name_nonempty"),
+    )
+
+    job_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("job_submissions.job_id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    seat_name: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    credential_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("user_credentials.credential_id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    created_at: Mapped[datetime] = created_at()
 
 
 class JobSandboxImage(Base):

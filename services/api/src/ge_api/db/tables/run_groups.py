@@ -424,6 +424,7 @@ class RunGroupTarget(Base):
             "harness_version IS NULL OR length(harness_version) BETWEEN 1 AND 64",
             name="harness_version_bounded",
         ),
+        digest_check("lineup_digest"),
     )
 
     group_id: Mapped[UUID] = mapped_column(
@@ -436,6 +437,63 @@ class RunGroupTarget(Base):
     model_name: Mapped[str | None] = mapped_column(sa.Text)
     #: The harness CLI release frozen at launch; None when it ran unpinned.
     harness_version: Mapped[str | None] = mapped_column(sa.Text)
+    #: Frozen canonical team lineup digest; None for non-team targets.
+    lineup_digest: Mapped[str | None] = mapped_column(sa.Text)
+    #: Optional human-readable team lineup label; None for non-team targets.
+    lineup_label: Mapped[str | None] = mapped_column(sa.Text)
+
+
+class RunGroupTeamTargetSeat(Base):
+    """One frozen resolved seat configuration for a team run-group target."""
+
+    __tablename__ = "run_group_team_target_seats"
+    __table_args__ = (
+        sa.ForeignKeyConstraint(
+            ("group_id", "target_ordinal"),
+            ("run_group_targets.group_id", "run_group_targets.ordinal"),
+            ondelete="CASCADE",
+        ),
+        sa.CheckConstraint("target_ordinal >= 0", name="target_ordinal_nonnegative"),
+        sa.CheckConstraint("length(btrim(seat_name)) > 0", name="seat_name_nonempty"),
+        sa.CheckConstraint("length(btrim(cli)) > 0", name="cli_nonempty"),
+        sa.CheckConstraint(
+            "harness_version IS NULL OR length(harness_version) BETWEEN 1 AND 64",
+            name="harness_version_bounded",
+        ),
+        sa.CheckConstraint(
+            "gateway IS NULL OR gateway = 'litellm'", name="gateway_supported"
+        ),
+        sa.CheckConstraint(
+            "jsonb_typeof(options) = 'object'", name="options_is_object"
+        ),
+    )
+
+    group_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True)
+    target_ordinal: Mapped[int] = mapped_column(sa.Integer, primary_key=True)
+    seat_name: Mapped[str] = mapped_column(sa.Text, primary_key=True)
+    role: Mapped[str | None] = mapped_column(sa.Text)
+    cli: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    model: Mapped[str | None] = mapped_column(sa.Text)
+    reasoning: Mapped[str | None] = mapped_column(sa.Text)
+    command_bound_model: Mapped[bool] = mapped_column(
+        sa.Boolean, nullable=False, default=False, server_default=sa.false()
+    )
+    command_bound_reasoning: Mapped[bool] = mapped_column(
+        sa.Boolean, nullable=False, default=False, server_default=sa.false()
+    )
+    harness_version: Mapped[str | None] = mapped_column(sa.Text)
+    #: Nullable without FK so credential erasure never blocks historical reads.
+    credential_id: Mapped[UUID | None] = mapped_column(sa.Uuid)
+    gateway: Mapped[str | None] = mapped_column(sa.Text)
+    options: Mapped[dict[str, Any]] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default=sa.text("'{}'::jsonb")
+    )
+    is_scripted: Mapped[bool] = mapped_column(
+        sa.Boolean, nullable=False, default=False, server_default=sa.false()
+    )
+    is_override: Mapped[bool] = mapped_column(
+        sa.Boolean, nullable=False, default=False, server_default=sa.false()
+    )
 
 
 class RunGroupEnv(Base):

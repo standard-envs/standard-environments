@@ -332,6 +332,8 @@ def _trial_detail(org: str, name: str, scope: Sequence[UUID] | None) -> sa.Selec
             Trial.job_id,
             Trial.task_id,
             Trial.task_digest,
+            Trial.grader_task_digest,
+            Trial.rubric_revision,
             Trial.exception_type,
             Trial.finished_at,
             Trial.cost_usd,
@@ -633,6 +635,8 @@ async def compute_family(
         }
         # A regrade's trial is a grade even without a reward: stored, not counted.
         if trial_rewards or trial.retry_of_trial_id is not None:
+            # Review (PR 4301), shown invalid: STA-1075B wires Trial ingest; copying
+            # these nullable columns keeps `_write_projection` from raising KeyError.
             grades[trial.trial_id] = {
                 "grade_trial_id": trial.trial_id,
                 "run_trial_id": root,
@@ -641,6 +645,8 @@ async def compute_family(
                 "status": _grade_status(trial_rewards),
                 "submitted_at": trial.submitted_at,
                 "counted": trial.trial_id in eligible,
+                "grader_task_digest": trial.grader_task_digest,
+                "rubric_revision": trial.rubric_revision,
             }
     # Usage is read once per scored run here, so leaderboards never rebuild receipts.
     usage = await usage_by_root(

@@ -235,6 +235,7 @@ from ge_api.db.tables.harbor import (
     TrialKey,
     TrialMetricProjection,
     TrialReward,
+    TrialTeamMember,
     TrialTranscriptProjection,
 )
 from ge_api.db.tables.harness_catalog import HarnessCatalogRow
@@ -286,7 +287,10 @@ from ge_api.db.tables.jobs import (
     JobProviderPhase,
     JobSandboxGpu,
     JobSandboxImage,
+    JobSeatCredential,
     JobSubmission,
+    JobTeamLineup,
+    JobTeamSeat,
     RunnerHandle,
 )
 from ge_api.db.tables.leaderboard_groups import LeaderboardGroup
@@ -350,6 +354,7 @@ from ge_api.db.tables.run_groups import (
     RunGroupTarget,
     RunGroupTask,
     RunGroupTaskRevision,
+    RunGroupTeamTargetSeat,
 )
 from ge_api.db.tables.run_list_rows import (
     RunListAsk,
@@ -649,7 +654,10 @@ __all__ = [
     "RunnerContractCheck",
     "RunnerPreparationPolicy",
     "JobSandboxImage",
+    "JobSeatCredential",
     "JobSubmission",
+    "JobTeamLineup",
+    "JobTeamSeat",
     "LeaderboardGroup",
     "LeaderboardTaskTotals",
     "LeaderboardTotalsAudience",
@@ -698,6 +706,7 @@ __all__ = [
     "RunGroupTarget",
     "RunGroupTask",
     "RunGroupTaskRevision",
+    "RunGroupTeamTargetSeat",
     "RunListAsk",
     "RunListKey",
     "RunListPart",
@@ -783,6 +792,7 @@ __all__ = [
     "TrialRecordText",
     "TrialStep",
     "TrialReward",
+    "TrialTeamMember",
     "TrialTranscriptProjection",
     "HarnessRegistrySnapshot",
     "User",
