@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import io
 import os
 import threading
@@ -260,6 +261,31 @@ async def test_local_write_new_keeps_the_first_bytes(tmp_path: Path) -> None:
     assert (first, second) == (True, False)
     assert await store.read("users/u/a.jsonl") == b"first"
     assert [name async for name in store.names("users/")] == ["users/u/a.jsonl"]
+
+
+@pytest.mark.parametrize("written", [b"par", None])
+async def test_local_write_new_cleans_up_after_a_failed_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, written: bytes | None
+) -> None:
+    """A full disk leaves no temp file, and its own error reaches the caller whether
+    or not the file was made; the name stays free for the retry."""
+    store = LocalNamedObjectStore(tmp_path)
+    write_bytes = Path.write_bytes
+
+    def full(path: Path, data: bytes) -> int:
+        """Write at most a part of the data, then run out of space."""
+        if written is not None:
+            write_bytes(path, written)
+        raise OSError(errno.ENOSPC, "no space left on device")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "write_bytes", full)
+        with pytest.raises(OSError) as raised:
+            await store.write_new("users/u/a.jsonl", b"partial")
+
+    assert raised.value.errno == errno.ENOSPC
+    assert [file for file in tmp_path.rglob("*") if file.is_file()] == []
+    assert await store.write_new("users/u/a.jsonl", b"again") is True
 
 
 async def test_local_write_new_leaves_the_event_loop_free(

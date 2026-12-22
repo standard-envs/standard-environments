@@ -98,13 +98,13 @@ class LocalNamedObjectStore:
         # A link fails on a taken name, and no reader ever sees a half-written file. A
         # crash may leave the temp file; `LiveRelayReader` skips names it does not know.
         tmp = path.with_name(f".{uuid4().hex}.tmp")
-        tmp.write_bytes(data)
         try:
+            tmp.write_bytes(data)
             os.link(tmp, path)
         except FileExistsError:
             return False
         finally:
-            tmp.unlink()
+            tmp.unlink(missing_ok=True)
         return True
 
     def open_read(self, name: str) -> IO[bytes]:

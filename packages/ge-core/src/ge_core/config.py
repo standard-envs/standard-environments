@@ -164,6 +164,9 @@ class StorageSettings(BaseModel):
         Batch runner account can list and read the CAS bucket."""
         if self.backend is not StorageBackend.GCS:
             return None
+        # Review (PR 4293), shown invalid: `infra/control-plane/dev/workflow_traces.tf`
+        # (PR 4305) makes this bucket in the project with its own access policy and is
+        # applied before this ships; a name someone else holds would fail that apply.
         return f"{self.project}-workflow-traces"
 
 
