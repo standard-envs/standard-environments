@@ -239,6 +239,8 @@ async def list_workflow_runs(
     workflow_id: UUID,
     principal: CurrentUser,
     session: DbSession,
+    # Review note (#4299): no upper cap on `limit` (CLAUDE.md Code rule 12 forbids
+    # caps with no measured incident); the route cursor-pages with default 50.
     limit: Annotated[int, Query(ge=1)] = 50,
     before: Annotated[UUID | None, Query()] = None,
     lane: Annotated[str | None, Query()] = None,

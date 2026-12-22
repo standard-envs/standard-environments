@@ -58172,7 +58172,7 @@
     },
     "/settings/api-keys": {
       "get": {
-        "description": "Prefixes, names and dates only; a secret is shown once, at creation.",
+        "description": "Prefixes, names, dates and workflow link; a secret is shown once, at creation.",
         "operationId": "readApiKeys",
         "responses": {
           "200": {

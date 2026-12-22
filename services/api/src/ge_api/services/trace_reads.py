@@ -171,6 +171,8 @@ async def list_workflow_runs(
                 ),
             )
         )
+    # Review note (#4311): no upper clamp on `limit` (CLAUDE.md Code rule 12 forbids
+    # caps with no measured incident); callers cursor-page with default 50.
     runs = list(
         await session.scalars(
             stmt.order_by(TraceRun.started_at.desc(), TraceRun.run_id.asc()).limit(

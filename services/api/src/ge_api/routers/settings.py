@@ -1136,7 +1136,7 @@ def _key_read(
 async def read_api_keys(
     principal: SessionUser, session: DbSession, services: CoreServices
 ) -> list[ApiKeyRead]:
-    """Prefixes, names and dates only; a secret is shown once, at creation."""
+    """Prefixes, names, dates and workflow link; a secret is shown once, at creation."""
     key_prefix = services.settings.identity.api_key_prefix
     return [
         _key_read(row, key_prefix, reaches_models=reaches_models)
