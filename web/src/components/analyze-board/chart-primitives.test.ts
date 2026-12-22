@@ -2,7 +2,7 @@ import { PieChart } from "echarts/charts";
 import * as echarts from "echarts/core";
 import { LabelLayout } from "echarts/features";
 import { SVGRenderer } from "echarts/renderers";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { boardSchema } from "@/data/analyze-board";
 import { buildModel } from "./board-model";
 import { contrast, PALETTE, RING_SHADES } from "./board-theme";
@@ -126,6 +126,22 @@ it("never breaks a word on a phone: a slice whose name does not fit keeps its sh
   const printed = ringLabels(326, 326).map(named).filter(Boolean);
   expect(printed.length).toBeGreaterThan(0);
   for (const name of printed) for (const word of name.split(" ")) expect(words, name).toContain(word);
+});
+
+it("measures a ring name at the weight it prints, so no word breaks beside the ring", () => {
+  // A bold face is wider than a normal one: 8 px a character here, against 6.
+  const spy = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockImplementation(() => {
+    const pen = { font: "", measureText: (text: string) => ({ width: text.length * (pen.font.startsWith("600 ") ? 8 : 6) }) };
+    return pen as unknown as CanvasRenderingContext2D;
+  });
+  try {
+    const axis = tenSectors();
+    [axis.terms[0].label, axis.terms[1].label] = ["Cybersecurity", "Math"];
+    // In a 400 px box the ring's 94 px radius leaves each side 90 px: 13 characters are 78 px at 6 and 104 px at 8.
+    const [series] = sectorPie(view(), axis, 320, undefined, 400).opt.series as Ring[];
+    const at = (name: string) => series.data.find((d) => d.name === name)!.label.position;
+    expect([at("Cybersecurity"), at("Math")]).toEqual([undefined, "outside"]);
+  } finally { spy.mockRestore(); }
 });
 
 it("colours the ring in shades no model bar wears, each at 3:1 on the card, with no shade beside itself", () => {

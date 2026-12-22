@@ -186,6 +186,10 @@ it("prints a rare-event rate as a percent", () => {
   expect(fmt("percent", 0)).toBe("0%");
 });
 
+it("never prints a rare rate or count as zero", () => {
+  expect([fmt("percent", 0.0004), fmt("count", 0.003), fmt("count", 0), fmt("count", 0.4)]).toEqual(["0.04%", "0.003", "0.00", "0.40"]);
+});
+
 it("drops a run group with under half of its scored attempts' traces read from Tools called, and names it with its count", () => {
   const base = view(), [a, b] = base.m.order;
   const row = (config: string, name: string, traced: number) => ({ config, kind: "tool" as const, name, class: "run", calls: 9, trials: 3, traced, per_trial: 3 });

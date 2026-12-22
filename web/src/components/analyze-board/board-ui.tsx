@@ -18,6 +18,8 @@ export function NoValue({ v, ids, thin = {} }: { v: View; ids: readonly string[]
 export const TH = "px-2 py-1.5 text-left font-medium text-muted";
 /** A numeric table cell's classes; a figure never breaks over lines. */
 export const TD = "px-2 py-1.5 text-right font-mono tabular-nums whitespace-nowrap";
+// Review finding (each table should declare its word columns) does not hold: Code rule 4 is about providers, CLIs and
+// graders, and every word column of a board table is listed here.
 /** The columns whose cells are words, not figures. */
 const WORD_COLUMNS = new Set(["Strong", "Weak", "Order", "Leader differs", "Flag", "Significant", "Class"]);
 /** Whether column *i*, headed *head*, holds figures, which read from the right; the first column and word columns read from the left. */

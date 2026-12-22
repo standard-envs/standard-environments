@@ -89,8 +89,8 @@ test("hovering or tapping a slice shows its domain's name, definition, tasks and
   assert.deepEqual([slice.label.position, slice.labelLine.show, slice.label.formatter()], ["outside", true, "Mathematics 7.9%"]);
 });
 
-/** A page whose Analysis row is *width* px wide, on the Capability axis, with its ring drawn. */
-async function capabilityRing(width) {
+/** A page whose Analysis row is *width* px wide, on the Capability axis, with its ring drawn, measuring with *pen* if given. */
+async function capabilityRing(width, pen) {
   const observers = [];
   const kept = globalThis.ResizeObserver;
   globalThis.ResizeObserver = class {
@@ -99,6 +99,9 @@ async function capabilityRing(width) {
     /** Watch nothing; the helper fires the callback itself. */
     observe() {}
   };
+  // The page takes its pen as it mounts, so a given one goes on the canvas prototype first.
+  const canvas = parseHTML("<html></html>").HTMLCanvasElement.prototype, getContext = canvas.getContext;
+  if (pen) canvas.getContext = /** The given pen. */ () => pen;
   try {
     const built = page();
     built.view.setParts([...parts(), analysisPart()], true);
@@ -109,6 +112,7 @@ async function capabilityRing(width) {
     return built;
   } finally {
     globalThis.ResizeObserver = kept;
+    canvas.getContext = getContext;
   }
 }
 
@@ -128,6 +132,16 @@ test("on a phone a slice whose name does not fit keeps its share, and a thin one
   for (const slice of series.data.filter(each => each.label.position !== "outside")) {
     assert.equal(slice.label.show, slice.value / total >= 28 / (2 * Math.PI * 64.5), slice.name);
   }
+});
+
+test("a ring name is measured at the weight it prints, so no word breaks beside the ring", /** Fails if names are measured lighter than they are drawn. */ async () => {
+  // A bold face is wider than a normal one: 9px a character here, against 5.
+  const pen = { font: "", measureText: /** *text* at the set weight. */ text => ({ width: text.length * (pen.font.startsWith("600 ") ? 9 : 5) }) };
+  const { charts } = await capabilityRing(ROW[390], pen);
+  // Each side has 63px: a word of 8 characters fits at 5px a character and not at 9.
+  const { data } = chartOf(charts, "pie").last.series[0];
+  for (const slice of data) assert.equal(slice.label.position === "outside", Math.max(...slice.name.split(" ").map(word => word.length)) * 9 <= 63, slice.name);
+  assert.ok(data.some(slice => slice.label.position === "outside"));
 });
 
 test("after All, every domain is a chip, biggest first, naming it and its tasks, none picked, one no model has a mean on too", async () => {

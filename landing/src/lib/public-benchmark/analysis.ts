@@ -335,7 +335,7 @@ function pieOption(analysis: PublicAnalysis, axis: Axis, t: Tokens, pick: string
   // The ring is sized by *size*, so it keeps one size at any bar count; a narrow box shrinks it to leave its names room.
   const outer = Math.round(Math.max(size * RING_EDGE[0], Math.min(size * RING_EDGE[1], width / 2 - RING_NAME - RING_LEAD)));
   const inner = Math.round(outer * RING_HOLE), room = Math.floor(width / 2 - outer - RING_LEAD);
-  if (pen) pen.font = `11px ${t.font}`;
+  if (pen) pen.font = `600 11px ${t.font}`;
   /** Whether every word of *name* fits the column beside the ring, so none breaks. */
   const fits = (name: string) => name.split(" ").every(word => (pen ? pen.measureText(word).width : word.length * NAME_CHAR) <= room);
   // The angle a share's width spans on the ring's middle circle; a narrower slice with no name beside it shows no label.

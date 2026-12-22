@@ -3120,7 +3120,8 @@ chart names it (on RandomBench, environment setup for three run groups). A part 
 (STA-1218) is not drawn either: the bar shares out the others, and the hover and the note give its count.
 A part that passes it on fewer tasks than the run group's other parts is a different sample, and the note
 names it with both counts. A fraction under 0.1 keeps
-a third decimal and one under 0.001 a significant digit, so a stored edit share of 0.0002 does not
+a third decimal and one under 0.001 a significant digit (a count under 0.005 and a percent under 0.05% keep one too,
+2026-12-22, STA-1234), so a stored edit share of 0.0002 does not
 print as 0.000, nor one of 0.0005 as 0.001, and RandomBench's failure rates of 0.0121 and 0.0144 no
 longer both print 0.01 (2026-11-02). Axis ticks print to three significant digits, so ticks at
 0.010 and 0.015 are told apart too.

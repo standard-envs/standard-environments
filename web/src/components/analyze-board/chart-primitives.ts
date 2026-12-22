@@ -95,6 +95,8 @@ function uprightWidthPx(line1: string, line2: string, font: string): number {
 }
 /** The units whose decimals `fmt` picks value by value, so one chart could read "0.00" beside "1.0". */
 const SIZED = new Set(["count", "fraction", "percent", "reward"]);
+// Review finding (a whole count should stay whole beside a fraction) does not hold: one chart prints one form (STA-1234),
+// and no count card on RandomBench mixes values under 1 with values of 10 or more.
 /** The decimals a chart of *values* in *unit* prints each in: those `fmt` gives its finest nonzero one. */
 const sharedPlaces = (unit: string, values: number[]) => Math.max(0, ...values.filter(Boolean).map((x) => fmt(unit, x).match(/\.(\d+)/)?.[1].length ?? 0));
 /** *value* to *places* decimals in a unit `SIZED` holds. */
@@ -262,11 +264,11 @@ const RING_SHARE = 0.28;
 export const ROW_GAP = 40;
 /** The px bars beside a sector ring leave it past its size, for the names on both sides: a layout size. */
 export const RING_NAMES = 120;
-/** A run group's slot under upright bars, least and most: layout sizes that limit no data, since past the least the bars
-    scroll sideways in their own frame. */
+/** A run group's slot under upright bars, least and most: layout sizes that limit no data, since past the least the bars scroll.
+    The least is 38 px, as at 40, 16 bars and their names' lean ran 10 px past a 1440 px card (2026-12-22). */
 // Review finding (a canvas per run group grows past canvas limits at about a thousand) does not hold: no board has
 // come near it, Code rule 12 allows no cap or window without a measured incident, and the ranked charts grow per run group
-// the same way (46 px a row). The least is 38: at 40, 16 bars and their names' lean ran 10 px past a 1440 px card (2026-12-22).
+// the same way (46 px a row).
 const SLOT_MIN = 38, SLOT_MAX = 64;
 /** The upright plot's left and right sides together, in pixels. */
 const BARS_PAD = 16;
@@ -293,9 +295,8 @@ const nameDrop = (chars: number) => Math.cos(LEAN) * chars * NAME_CHAR + Math.si
 export interface RowFit { beside: boolean; slot: number; bar: number; gap: number; lean: number; chart: number; bars: number; ring: number; scrolls: boolean }
 /** Fits upright bars of *n* run groups whose names are *chars* long. */
 export type Fit = (n: number, chars: number[]) => RowFit;
-/** The row for *n* bars named *chars* long, or a *notice* in their place, in *width* px. A ring (when *ringed*) sized by the width
-    alone sits left of them once the row holds twice its least size and the gap, else over them; the bars thin to fit, then scroll.
-    Beside a ring they also thin to leave it *spare* px for its sector names, though never into scrolling. */
+/** The row for *n* bars named *chars* long, or a *notice*, in *width* px: a ring (when *ringed*) sits left of them if the row holds
+    two least rings and the gap, else over them. Bars thin to fit and to leave it *spare* px for names, and scroll only if they must. */
 export function rowFit(n: number, width: number, { ringed = true, chars = [], notice = false, spare = 0 }: { ringed?: boolean; chars?: number[]; notice?: boolean; spare?: number } = {}): RowFit {
   // With neither bars nor a notice the ring stands alone, as wide as the row allows, as on the public page.
   const beside = ringed && (n > 0 || notice) && width >= 2 * RING_MIN + ROW_GAP;
@@ -405,7 +406,7 @@ export function sectorPie(v: View, axis: SectorAxis, size: number, definitions?:
   const outer = Math.round(Math.max(size * RING_EDGE[0], Math.min(size * RING_EDGE[1], width / 2 - RING_NAME - RING_LEAD)));
   const inner = Math.round(outer * RING_HOLE), room = Math.floor(width / 2 - outer - RING_LEAD);
   const pen = measurePen();
-  if (pen) pen.font = `11px ${v.T.font}`;
+  if (pen) pen.font = `600 11px ${v.T.font}`;
   /** Whether every word of *name* fits the column beside the ring, so none breaks. */
   const fits = (name: string) => name.split(" ").every((word) => (pen ? pen.measureText(word).width : word.length * NAME_CHAR) <= room);
   // The angle a share's width spans on the ring's middle circle; a narrower slice with no name beside it shows no label.
