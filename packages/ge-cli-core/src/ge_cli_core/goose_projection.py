@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import logging
 from datetime import UTC, datetime
 from typing import Any
 
@@ -13,9 +12,6 @@ from ge_cli_core.codex_projection import (
     ProjectionState,
     join_loose_parts,
 )
-
-logger = logging.getLogger(__name__)
-
 
 _FALLBACK_RESULT = "[no output recorded]"
 
