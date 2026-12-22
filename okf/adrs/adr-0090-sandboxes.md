@@ -38,7 +38,7 @@ host image and a Docker disk made from the setup's image.
 ### Configuration
 
 Read `[sandbox]` in `se.toml` on its own, like `[harness]`, so it works beside `[tasks]`
-and `[team]`. It holds secret names, never values. A launch may override size, stop time,
+and `[team]`. It holds secret names, never values. A launch may override size, expiry,
 prompt, repository, branch, secrets, MCP servers, network and `privileged`. `stop_after`
 defaults to one hour when nothing names it.
 
@@ -102,8 +102,8 @@ workflows remain familiar. These include `create`, `run`, `ls`, `inspect`, `exec
 `ttl`, `stop`, `attach`, `rm` and `setup ssh`, as well as commands for secrets,
 ports, schedules, MCP, templates and copying files. `check`, `build`, `files`, `ssh`
 and `resume` are also available; `check` is local and needs no server. `ttl` shows time
-left or adds time without shortening it. Stop and resume are introduced by ticket 44b,
-and attach by ticket 44c. Commands that need a server print "This server does not
+left or adds time without shortening it. Stop and resume come with STA-1186, and attach
+after it. Commands that need a server print "This server does not
 run sandboxes." when the server has no `/sandboxes` route.
 
 ### Sidebar
