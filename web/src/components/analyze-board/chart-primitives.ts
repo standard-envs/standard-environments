@@ -120,9 +120,9 @@ export function uprightLabels(unit: string, value: number): string[] {
   return [fmt(unit, value), ...compact()];
 }
 
-/** The composition card's row height, its bars' chart and its ring's largest size: a layout size that limits no data,
-    keeping the card on one 1440x900 screen with the lineup collapsed. */
-const UPRIGHT_HEIGHT = 472;
+/** The ring's largest size: a layout size that limits no data, keeping the composition card on one 1440x900 screen with the
+    lineup collapsed. */
+const RING_MAX = 472;
 /** The ring's least size beside the bars: a layout size that limits no data. */
 const RING_MIN = 320;
 /** The ring's share of the row beside the bars at any run group count, as the public page's `RING_SHARE`. Measured live
@@ -138,20 +138,23 @@ export const ROW_GAP = 40;
 const SLOT_MIN = 40, SLOT_MAX = 64;
 /** The upright plot's left and right sides together, in pixels. */
 const BARS_PAD = 16;
-/** The upright plot's least height under the means, in pixels: a layout size that limits no data, since a longer name
-    makes the chart taller instead. */
-const PLOT_MIN = 200;
+/** Every upright plot's height under the means, in pixels, as the public page's `PLOT_MIN`: a layout size that limits no data,
+    since a longer name makes the chart taller. The ring beside it is drawn at about 282 px or more. */
+const PLOT_HEIGHT = 240;
 /** How far each upright name leans off vertical, in degrees: it reads up and a little to the right, ending at its swatch. */
 const NAME_LEAN = 20;
 /** About the px one character of a 12 px upright name takes, the px its gap and swatch add, and its line's px across. */
 const NAME_CHAR = 7, NAME_PAD = 6 + 9, NAME_LINE = 14;
+/** The px across each of an upright name's two printed lines. */
+const NAME_ROW = 13;
 /** The px between the axis and the row of swatches. */
 const NAME_MARGIN = 10;
-/** How far a leaning name of *chars* characters reaches left of its tick and down from its swatch, in pixels. */
-function nameReach(chars: number) {
-  const lean = (NAME_LEAN * Math.PI) / 180, len = chars * NAME_CHAR + NAME_PAD;
-  return { left: Math.sin(lean) * len + Math.cos(lean) * NAME_LINE / 2, down: Math.cos(lean) * len + Math.sin(lean) * NAME_LINE / 2 };
-}
+/** `NAME_LEAN` in radians. */
+const LEAN = (NAME_LEAN * Math.PI) / 180;
+/** How far a leaning name of *chars* characters reaches left of its tick, in pixels. */
+const nameReach = (chars: number) => Math.sin(LEAN) * (chars * NAME_CHAR + NAME_PAD) + Math.cos(LEAN) * NAME_LINE / 2;
+/** How far a leaning two-line name of *chars* characters drops under its row's top, in pixels. */
+const nameDrop = (chars: number) => Math.cos(LEAN) * chars * NAME_CHAR + Math.sin(LEAN) * 2 * NAME_ROW;
 
 /** How the composition card's row is laid out: ring beside the bars or over them, each slot's bar and gap, the px the names
     lean past the bars' left side, the bars' chart and frame widths, the ring's size, and whether the bars scroll. */
@@ -166,10 +169,10 @@ export function rowFit(n: number, width: number, { ringed = true, chars = [], no
   // Review finding (the 320 px ring floor wants a dated incident under Code rule 12) does not hold: main's ring beside the
   // bars had the same floor, since its bars got the row less `RING_MIN` and the gap, and only a long name's lean took the
   // ring under it, to 280 px. It is a layout size that limits no data: the ring draws every slice at any size.
-  const sized = Math.min(UPRIGHT_HEIGHT, Math.max(RING_MIN, Math.round(width * RING_SHARE)));
+  const sized = Math.min(RING_MAX, Math.max(RING_MIN, Math.round(width * RING_SHARE)));
   const room = beside ? width - sized - ROW_GAP : width;
   /** How far the first names, a *slot* px slot apart, lean past the plot's left side. */
-  const reach = (slot: number) => Math.max(0, Math.ceil(Math.max(0, ...chars.map((c, i) => nameReach(c).left - slot * (i + 0.5))) - BARS_PAD / 2));
+  const reach = (slot: number) => Math.max(0, Math.ceil(Math.max(0, ...chars.map((c, i) => nameReach(c) - slot * (i + 0.5))) - BARS_PAD / 2));
   /** The bars' width in *slot* px slots, the names' lean included, which comes out of the bars' room in every layout. */
   const chartOf = (slot: number) => n * slot + BARS_PAD + reach(slot);
   // The widest slot whose bars fit the room, never under 40 px. A slot 1 px wider adds *n* px and saves at most *n* px of
@@ -178,7 +181,7 @@ export function rowFit(n: number, width: number, { ringed = true, chars = [], no
   while (n && slot > SLOT_MIN && chartOf(slot) > room) slot--;
   const lean = reach(slot);
   const bar = Math.round(slot * 0.75), chart = n ? n * slot + BARS_PAD + lean : 0, bars = Math.min(chart, room);
-  const ring = !ringed ? 0 : beside ? sized : Math.min(UPRIGHT_HEIGHT, width);
+  const ring = !ringed ? 0 : beside ? sized : Math.min(RING_MAX, width);
   return { beside, slot, bar, gap: slot - bar, lean, chart, bars, ring, scrolls: chart > bars };
 }
 
@@ -204,16 +207,16 @@ export function uprightBarOption(
   };
   const chars = ids.map((id) => { const [a, b] = v.m.uprightLabel[id]; return uprightWidthPx(a, b, v.T.font) / NAME_CHAR; });
   const fit = o.fit(ids.length, chars);
-  // The row's height, or taller when the longest two-line name would leave the plot under its least height.
-  const names = NAME_MARGIN + nameReach(Math.max(0, ...chars)).down + 13;
+  // The names take what the longest needs under the plot, whose height never changes.
+  const names = NAME_MARGIN + nameDrop(Math.max(0, ...chars));
   const nonNegative = rows.every((r) => r.value >= 0);
-  return { h: Math.max(UPRIGHT_HEIGHT, Math.ceil(26 + PLOT_MIN + names)), w: fit.chart, fit, missing: o.missing, opt: { ...base(v),
+  return { h: Math.ceil(26 + PLOT_HEIGHT + names), w: fit.chart, fit, missing: o.missing, opt: { ...base(v),
     // The plot starts past the names' lean, and the names stay inside the canvas: the bottom gives way to them.
     grid: { left: BARS_PAD / 2 + fit.lean, right: BARS_PAD / 2, top: 26, bottom: 0, outerBoundsMode: "auto" },
     // Leaning to read up, each label prints model name above muted harness and reasoning.
     xAxis: { type: "category", data: ids.map((id) => v.m.label[id]), triggerEvent: true, tooltip: o.xAxisTooltip, axisTick: { show: false },
       axisLine: { onZero: false, lineStyle: { color: v.T.rule } },
-      axisLabel: { interval: 0, rotate: 90 - NAME_LEAN, lineHeight: 13, margin: NAME_MARGIN, overflow: "none", formatter: (name: string) => uprightMarkup(v, v.m.byLabel[name]), rich: uprightRich(v) } },
+      axisLabel: { interval: 0, rotate: 90 - NAME_LEAN, lineHeight: NAME_ROW, margin: NAME_MARGIN, overflow: "none", formatter: (name: string) => uprightMarkup(v, v.m.byLabel[name]), rich: uprightRich(v) } },
     // A 0 to 1 measure keeps its axis at 0 to 1 with a line every 0.25; any other non-negative measure starts linearly at 0.
     yAxis: { type: "value", min: o.bounded || nonNegative ? 0 : undefined, max: o.bounded ? 1 : undefined, interval: o.bounded ? 0.25 : undefined,
       axisLabel: { show: false }, axisLine: { show: false }, axisTick: { show: false }, splitLine: { lineStyle: { color: v.T.rule, type: "dotted" } } },

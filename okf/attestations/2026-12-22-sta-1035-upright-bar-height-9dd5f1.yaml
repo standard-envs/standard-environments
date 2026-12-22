@@ -1,0 +1,13 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1035-upright-bar-height"
+  at: "2026-12-22T01:50:24.009268Z"
+  kind: reread
+  status: pass
+  method: "Re-read the ring sizing sentence (RING_MIN, RING_MAX) and the upright bars paragraph (names, plot height, names' band, lean, grid) against rowFit, nameReach, nameDrop, uprightMarkup and uprightBarOption in chart-primitives.ts. The 343, 339 and 285 px figures were measured on the live RandomBench board on 2026-12-22. The rest of the note was not re-read."
+  details: "Every upright chart has a 240 px plot; the ring's largest size is its own constant; the sentence saying a swatch ends each upright name was wrong and is corrected."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1035-upright-bar-height"
+  at: "2026-12-22T01:50:26.546267Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named only because it lists analyze-board.md as a source. Searched it for upright, rowFit, PLOT_, UPRIGHT, swatch, analyze-board, composition, 472 and ring: the only mention of the board is its sources line. The note was not re-read."
