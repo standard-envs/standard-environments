@@ -1,6 +1,5 @@
--- Compares the roles and grants that are there with the one state grant_refinement.sql makes, and
--- stops on any difference. That script runs it before its first change and after its last. It allows
--- one other start: a new database, with none of the script's roles and no t2s_shared.
+-- Stops unless the roles and grants are exactly what grant_refinement.sql makes or, before its first
+-- change, a new database with none of its roles and no t2s_shared. It runs before and after that script.
 DO $$
 DECLARE
   after boolean := current_setting('t2s.changed', true) IS NOT DISTINCT FROM 'yes';
@@ -15,8 +14,7 @@ BEGIN
     SELECT oid, CASE WHEN oid = 10 THEN 'the first superuser' WHEN rolname = 'pg_database_owner' THEN 'cloudsqlsuperuser'
       ELSE rolname END FROM pg_roles
   ),
-  -- A role with a person's name is held to what make_owner gives one, so the name alone passes nothing:
-  -- Postgres itself records t2s_maker as its creator, in a membership granted by the first superuser.
+  -- A person's name alone passes nothing: Postgres itself records t2s_maker as the role's creator.
   person(name) AS (SELECT rolname FROM pg_roles WHERE rolname ~ '^t2s_[0-9a-f]{32}$'),
   ours(oid, name) AS (
     SELECT oid, rolname FROM pg_roles

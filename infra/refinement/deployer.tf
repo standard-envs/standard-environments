@@ -22,8 +22,8 @@ resource "google_iam_workload_identity_pool_provider" "deploy" {
   }
 }
 
-# Not attribute.repository_id, as control-plane/dev grants it: apply prints a grant's id, member
-# included, and Deploy's log is public. The provider's condition already admits one repository.
+# Not attribute.repository_id: apply prints a grant's id, member included, and Deploy's log is public.
+# The provider's condition already admits one repository.
 resource "google_service_account_iam_member" "github_deploys" {
   service_account_id = google_service_account.this["deployer"].name
   role               = "roles/iam.workloadIdentityUser"

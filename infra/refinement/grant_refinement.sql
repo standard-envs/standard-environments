@@ -42,9 +42,9 @@ GRANT t2s_maker TO CURRENT_USER WITH SET TRUE, INHERIT FALSE;
 -- t2s_logins may become any person's role, because the service answers for whoever the app's signed
 -- claim names. No job's login belongs in it: a job works on files an agent wrote.
 GRANT t2s_logins TO :"service_user" WITH SET TRUE, INHERIT TRUE;
-REVOKE ALL ON DATABASE :"database_name" FROM PUBLIC;
-GRANT CONNECT ON DATABASE :"database_name" TO t2s_logins;
-GRANT CREATE ON DATABASE :"database_name" TO t2s_maker;
+REVOKE ALL ON DATABASE :"DBNAME" FROM PUBLIC;
+GRANT CONNECT ON DATABASE :"DBNAME" TO t2s_logins;
+GRANT CREATE ON DATABASE :"DBNAME" TO t2s_maker;
 CREATE SCHEMA IF NOT EXISTS t2s_shared;
 GRANT USAGE ON SCHEMA t2s_shared TO PUBLIC;
 GRANT CREATE ON SCHEMA t2s_shared TO t2s_maker;

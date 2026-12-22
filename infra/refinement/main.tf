@@ -17,9 +17,8 @@ locals {
   api_member    = "serviceAccount:ge-dev-runtime@${var.project_id}.iam.gserviceaccount.com"
   worker_member = "serviceAccount:ge-batch-worker@${var.project_id}.iam.gserviceaccount.com"
 
-  # A project role reaches every resource of its kind, so files, images and secrets are never here.
-  # batch.jobsEditor has no narrower form: the service could cancel the app's own jobs (ADR-0086).
-  # All jobs run as one account, so it reaches no file or database: any job could then read them all.
+  # A project role reaches all of its kind, so no files, images or secrets here; batch.jobsEditor has no
+  # narrower form (ADR-0086). All jobs share one account: with files or rows, each could read them all.
   project_roles = {
     service = ["roles/batch.jobsEditor", "roles/cloudsql.client", "roles/cloudsql.instanceUser"]
     job     = ["roles/batch.agentReporter", "roles/logging.logWriter"]

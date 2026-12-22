@@ -34,7 +34,6 @@ cloud-sql-proxy --port 55432 --auto-iam-authn \
   --impersonate-service-account "$(terraform -chdir=infra/control-plane/dev output -raw migrator_service_account)" \
   "$(terraform -chdir=infra/control-plane/dev output -raw instance_connection_name)" &
 psql "host=127.0.0.1 port=55432 user=<migrator_database_user> dbname=refinement sslmode=disable" \
-  -v database_name=refinement \
   -v service_user=ge-refinement@general-envs-poc-20260824.iam \
   -f infra/refinement/grant_refinement.sql
 ```

@@ -133,8 +133,8 @@ def test_only_the_apply_step_gets_the_refinement_repository() -> None:
     """The private repository's name and id reach the step that plans and applies, and
     no other step, checkout and third-party actions included."""
     workflow = yaml.safe_load(WORKFLOW.read_text())
-    holders = {
-        k: part.get("name")
+    holders = [
+        (k, part.get("name"))
         for part in (
             workflow,
             *workflow["jobs"].values(),
@@ -142,11 +142,11 @@ def test_only_the_apply_step_gets_the_refinement_repository() -> None:
         )
         for k, v in part.get("env", {}).items()
         if "TF_VAR_REFINEMENT" in str(v)
-    }
-    assert holders == {
-        "TF_VAR_refinement_repository": "Plan, apply and re-plan each root",
-        "TF_VAR_refinement_repository_id": "Plan, apply and re-plan each root",
-    }
+    ]
+    assert holders == [
+        ("TF_VAR_refinement_repository", "Plan, apply and re-plan each root"),
+        ("TF_VAR_refinement_repository_id", "Plan, apply and re-plan each root"),
+    ]
 
 
 def test_the_gate_tests_each_root_with_a_tests_folder(tmp_path: Path) -> None:
