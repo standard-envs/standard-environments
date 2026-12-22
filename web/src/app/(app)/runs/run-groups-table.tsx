@@ -98,6 +98,12 @@ function WorkbenchAction({ label, open, inactiveLabel = label }: {
   ) : <span>{inactiveLabel}</span>;
 }
 
+/** Show a failed read unless the workbench recheck already announced that error. */
+function WorkbenchReadError({ error, notice, className }: { error: Error; notice: string | null; className?: string }) {
+  if (error.message === notice) return null;
+  return <p role="alert" className={cn("mt-1 text-err", className)}>{error.message}</p>;
+}
+
 /** A benchmark's run groups, one page at a time; ticking groups (or select-all) opens Add a judge for them. */
 export function RunGroupsTable({
   devUserId,
@@ -331,6 +337,7 @@ function GroupRow({
   // a read authorized when it arrived, and the refetch replaces them with the withheld read.
   /** The last detail read, or undefined once a re-read fails, so an old visibility marker is not trusted. */
   const freshDetail = detail.isError ? undefined : detail.data;
+  const needsDetail = Boolean(listed.summaryFacts && !freshDetail);
   const group = listed.summaryFacts && freshDetail ? freshDetail : listed;
   // Review finding (authorized viewers should see lineage) shown invalid: the shared row
   // carries one least-privileged verdict for everyone; per-viewer Zero detail is T83.
@@ -353,6 +360,7 @@ function GroupRow({
   const cohort = useRunGroupCohort(devUserId, group.groupId, expanded && showCohort, catchUp);
   const lineagePage = { limit: 50, cursor: lineageCursors[lineagePageIndex] ?? null };
   const lineage = useRunGroupLineage(devUserId, group.groupId, lineagePage, expanded && lineageVisible, catchUp);
+  const shownLineage = expanded && !lineage.error ? lineage.data : undefined;
   const lineageNavigation = useWorkbenchNavigation(
     runGroupLineageKey(devUserId, group.groupId, lineagePage.limit, lineagePage.cursor),
     lineage.refetch,
@@ -1113,15 +1121,13 @@ function GroupRow({
                 )
               ) : null}
             </div>
-            {listed.summaryFacts && !freshDetail ? (
-              // A replica row's jobs come from the detail read: say so while it pends or fails.
-              // The recheck's notice repeats this read's own error, so that alert stands down.
-              !expanded ? null : detail.error && detail.error.message !== detailNavigation.notice ? (
-                <p role="alert" className="mt-1 font-mono text-[11.5px] text-err">{detail.error.message}</p>
-              ) : detail.error ? null : (
-                <p className="mt-1 font-mono text-[11.5px] text-muted">Loading the group&apos;s jobs…</p>
-              )
-            ) : !group.trialDataVisible ? null : (
+            {needsDetail && expanded && detail.error && (
+              <WorkbenchReadError error={detail.error} notice={detailNavigation.notice} className="font-mono text-[11.5px]" />
+            )}
+            {needsDetail && expanded && !detail.error && (
+              <p className="mt-1 font-mono text-[11.5px] text-muted">Loading the group&apos;s jobs…</p>
+            )}
+            {!needsDetail && group.trialDataVisible && (
             <div className="mt-1"><FourRowScroll label={`Jobs in group ${group.groupId.slice(0, 8)}`} rowSelector="li[data-child-row]">
             <ul className="grid gap-1">
               {group.children.map((child) => (
@@ -1165,20 +1171,14 @@ function GroupRow({
             <div className="mt-3 border-t border-border-soft pt-2">
               <span className="section-label">execution lineage</span>
               {lineageNavigation.notice && <p role="alert" className="text-err">{lineageNavigation.notice}</p>}
-              {/* The recheck's notice repeats this read's own error, so that alert stands down. */}
-              {lineage.error && lineage.error.message !== lineageNavigation.notice ? (
-                <p role="alert" className="mt-1 text-err">
-                  {lineage.error.message}
-                </p>
-              ) : lineage.error ? null : !expanded || lineage.data === undefined ? (
-                <p className="mt-1">loading lineage…</p>
-              ) : lineage.data.items.length === 0 ? (
-                <p className="mt-1">No retained execution lineage.</p>
-              ) : (
+              {lineage.error && <WorkbenchReadError error={lineage.error} notice={lineageNavigation.notice} />}
+              {!lineage.error && !shownLineage && <p className="mt-1">loading lineage…</p>}
+              {shownLineage?.items.length === 0 && <p className="mt-1">No retained execution lineage.</p>}
+              {shownLineage && shownLineage.items.length > 0 && (
                 <>
                   <div className="mt-1"><FourRowScroll key={lineagePageIndex} label={`Execution lineage of group ${group.groupId.slice(0, 8)}`} rowSelector="li[data-lineage-row]">
                   <ul className="grid gap-1.5">
-                    {lineage.data.items.map((execution) => (
+                    {shownLineage.items.map((execution) => (
                       <li
                         data-lineage-row
                         key={`${execution.slotId}:${execution.attemptNumber}`}
@@ -1259,10 +1259,10 @@ function GroupRow({
                       </li>
                     ))}
                   </ul></FourRowScroll></div>
-                  {lineage.data.total > lineage.data.limit ? (
+                  {shownLineage.total > shownLineage.limit ? (
                     <div className="mt-2 flex items-center justify-end gap-2 text-[10.5px]">
                       <span>
-                        page {lineagePageIndex + 1} · {lineage.data.total} retained executions
+                        page {lineagePageIndex + 1} · {shownLineage.total} retained executions
                       </span>
                       <button
                         type="button"
@@ -1274,9 +1274,9 @@ function GroupRow({
                       </button>
                       <button
                         type="button"
-                        disabled={lineage.data.nextCursor === null}
+                        disabled={shownLineage.nextCursor === null}
                         onClick={() => {
-                          const nextCursor = lineage.data?.nextCursor;
+                          const nextCursor = shownLineage.nextCursor;
                           if (nextCursor === undefined || nextCursor === null) return;
                           setLineageCursors([
                             ...lineageCursors.slice(0, lineagePageIndex + 1),
