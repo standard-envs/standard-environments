@@ -34,7 +34,6 @@ from ge_api.db.tables import (
     TrialOutcome,
 )
 from ge_api.schemas import RunRead
-from ge_api.services.agent_receipts import replaced_by_retry
 from ge_api.services.ask_consumer import AskQueue, serve_asks
 from ge_api.services.board_keys import (
     store_board_keys,
@@ -52,6 +51,7 @@ from ge_api.services.run_visibility import (
     HARBOR_RUN_KIND,
     MEMBER_KEY,
     SHARE_KEYS,
+    listed_graded_run,
     run_audience_keys,
     run_family,
     run_lineage,
@@ -76,7 +76,6 @@ from ge_api.services.task_access import public_benchmark
 from ge_api.services.trial_keys import drop_trial_keys, store_trial_keys
 from ge_api.services.trial_policy import (
     authoritative_trial,
-    completed_graded_run,
     counted_trial,
 )
 from ge_api.services.visibility import job_evidence_allowed, public_task_trial_clause
@@ -93,7 +92,7 @@ def _bound(job_ids: Iterable[UUID]) -> sa.ColumnElement[Any]:
 RUN_LIST_SUBJECT = "queue:run-list"
 #: Bump when what the calculator stores changes with no change to the read models, so
 #: worker start asks for every stored row again.
-CALCULATION_VERSION = 9
+CALCULATION_VERSION = 10
 # Review finding (no test backfills `cb:open:` onto rows stored before it) shown
 # invalid: the start-ask test in `test_run_list_rows.py` holds that a row of another
 # shape is asked, and `store_runs` rewrites an asked run whose digest, which covers
@@ -575,7 +574,7 @@ def _facts(job_ids: Collection[UUID]) -> sa.Select[Any]:
                 JobSubmission.status,
             ).label("status_rank"),
             grouped.label("grouped"),
-            sa.and_(completed_graded_run(), ~replaced_by_retry()).label("graded"),
+            listed_graded_run().label("graded"),
             JobSubmission.job_id.in_(run_live_checks()).label("live_check"),
             sa.func.array_remove(
                 array([sa.func.lower(field) for field in search_fields()]),
@@ -1434,14 +1433,20 @@ async def record_built_shape(session: AsyncSession) -> None:
     if await session.scalar(sa.select(RunListState.shape)) == SHAPE:
         return
     built = sa.select(sa.true(), sa.literal(SHAPE)).where(~sa.exists(_stale_runs()))
-    await session.execute(
+    changed = await session.scalar(
         insert(RunListState)
         .from_select(["id", "shape"], built)
         .on_conflict_do_update(
             index_elements=[RunListState.id],
             set_={"shape": SHAPE, "built_at": sa.func.now()},
+            where=RunListState.shape.is_distinct_from(SHAPE),
         )
+        .returning(RunListState.id)
     )
+    if changed:
+        from ge_api.services.canonical_task_counts import queue_imported_member_counts
+
+        await queue_imported_member_counts(session)
 
 
 async def ask_for_stale_rows(factory: async_sessionmaker[AsyncSession]) -> None:

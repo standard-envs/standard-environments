@@ -293,10 +293,10 @@ export function useLeaderboardRestEnabled({ key, subject, scope, selection = nul
   return enabled && !waiting;
 }
 
-/** Open Run scores and imported history after subscribing to the viewer's runs and stored scores. */
+/** Open Run scores after subscribing to the viewer's runs and stored scores. */
 export function useScoreReadEnabled(queryKey: QueryKey, viewer: string, active = true): boolean {
   const key = hashKey(queryKey);
-  const subjects = useMemo(/** Both reads follow score commits even when no board is marked. */ () => {
+  const subjects = useMemo(/** Run scores follows score commits even when no board is marked. */ () => {
     const runs = liveSubject.userRuns(viewer);
     return runs ? [liveSubject.scores, runs] : [liveSubject.scores];
   }, [viewer]);

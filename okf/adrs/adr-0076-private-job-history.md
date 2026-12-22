@@ -36,6 +36,13 @@ source IDs to the owner and family. Preserve the execution and grader digests
 independently of the commit that supplied the files. Attach a regrade to
 the source execution and omit copied agent usage from its grade.
 
+## Graded attempts (2026-12-22)
+
+The owner sees imported grades and hosted grades in one count and table.
+An import is an ordinary private submission. Source metadata remains
+available through the owner API. The regular run list includes ungraded
+attempts. Public ranking and comparison eligibility remain separate.
+
 ## Consequences
 
 A history-only change keeps the task version. For an existing owner, family and

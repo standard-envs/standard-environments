@@ -1815,9 +1815,11 @@ the unchanged job `run_count`; task toggles label that explicit count as graded
 trials. Both counts use completed-grade eligibility and job visibility; the trial
 count additionally excludes superseded and caller-invisible trial evidence.
 
-`completed_graded_run()` in `trial_policy.py` is shared by dataset
-`scored_run_count`, membership `run_count`, and opt-in `/runs?graded_only=true`.
-All three, and the `POST /runs/by-tasks` list, also leave out a run that a later
+`complete_job_grade()` tests the full inventory and authoritative grade.
+`completed_graded_run()` also excludes uploads for platform ranking and
+publication. Membership counts, stored rows, `/runs?graded_only=true` and
+`POST /runs/by-tasks` use `listed_graded_run()` under the viewer's access
+rules. These lists include the owner's graded imports and leave out a run that a later
 succeeded run replaced and any regrade of it, on every lane (`agent_receipts.replaced_by_retry`).
 That rule lives in `replaces_its_ancestors`, and `family_round_rows` reads it too, so a
 member's counts, its graded-runs list and its rounds name the same runs. The full Runs list

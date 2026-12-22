@@ -4661,6 +4661,12 @@ signed-in account could, for admins too.
 
 ### Member counts (2026-11-18)
 
+Run-list calculation version 10 uses `listed_graded_run` for stored and live
+reads. A completed import counts for its submitter on the same terms as
+other attempts. When the build records its new shape, it queues member
+counts for families with imports, including the parents of returned forks.
+The existing score drain refreshes the viewer overrides.
+
 `graded_counts` (`services/run_list_reads.py`) gives `task_graded_counts`' per-family graded-run
 and graded-trial counts from the stored rows. The benchmark members list, dataset reads and
 catalog search call it through `run_visibility.graded_counts`, which imports it where it runs

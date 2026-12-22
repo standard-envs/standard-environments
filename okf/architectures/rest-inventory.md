@@ -99,9 +99,9 @@ STA-1070 marks `POST /tasks/team-plans` as a read. It takes versions, lineup
 choices and an optional judge in the request body. The caller in `web/src/data/team-plans-client.ts`
 makes it a page read.
 
-STA-1070 adds `GET /runs/imported/{task_id}` as a page read from
-`web/src/data/runs-client.ts`. Expanding a benchmark member reads the
-owner’s imported attempts across versions without fetching the raw traces.
+`GET /runs/imported/{task_id}` remains an API read for private provenance
+and source summaries. Benchmark members use the existing graded family
+read for all attempts (STA-1070).
 
 ## Drift
 

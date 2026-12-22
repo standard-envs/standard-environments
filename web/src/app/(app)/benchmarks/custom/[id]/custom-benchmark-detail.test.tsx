@@ -1965,6 +1965,7 @@ it("batches custom trial counts independently of zero or unknown job counts", as
   renderDetail();
   expect(await screen.findByRole("button", { name: "5 graded trials" })).toBeInTheDocument();
   expect(screen.getByLabelText("0 graded trials")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "History" })).toBeNull();
   await user.click(screen.getByRole("button", { name: "Show all graded runs" }));
   await waitFor(() => expect(batch).toHaveBeenCalledWith([first.task.id], 20, expect.anything(), 0));
   expect(screen.getAllByRole("table", { name: "Graded runs" })).toHaveLength(1);

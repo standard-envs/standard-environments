@@ -473,7 +473,7 @@ async def test_regrade_results_are_read_one_at_a_time_after_originals(monkeypatc
     source = str(uuid4())
     for name in ("a", "b", "original"):
         lock = {"source_trial": {"action": "regrade", "trial_id": source}}
-        documents = {
+        documents: dict[str, object] = {
             "result.json": {"id": source if name == "original" else str(uuid4())}
         }
         if name != "original":
@@ -511,3 +511,53 @@ async def test_regrade_results_are_read_one_at_a_time_after_originals(monkeypatc
     )
     assert counts["imported"] == 3
     assert events == ["read", "original", "read", "grade", "read", "grade"]
+
+
+def test_visible_graded_lists_use_the_same_trial_rules_for_imported_jobs():
+    """Live and stored grade lists count visible imports."""
+    from uuid import uuid4
+
+    from sqlalchemy.dialects.postgresql import dialect
+
+    from ge_api.services import run_list_rows, run_visibility, runs
+    from ge_api.services.visibility import trial_visible_to
+    from ge_core.ports.identity import Principal, Role
+
+    owner = Principal(user_id="one", role=Role.CONTRIBUTOR)
+    counts = run_visibility._graded_counts_select(
+        [("owner", "task")],
+        run_visibility.job_visible_to(owner),
+        trial_visible_to(owner),
+    )
+    for statement in (
+        counts,
+        runs.graded_run_conditions(owner),
+        runs.run_conditions(owner, runs.RunFilters(graded_only=True)),
+        run_list_rows._facts([uuid4()]).selected_columns.graded,
+    ):
+        sql = str(statement.compile(dialect=dialect()))
+        assert "job_submissions.imported_history IS NULL" not in sql
+        assert "jobs.n_total_trials" in sql
+        assert "trial_rewards" in sql
+    visitor = str(run_visibility.job_visible_to(None).compile(dialect=dialect()))
+    assert "job_submissions.imported_history IS NULL" in visitor
+
+
+async def test_run_list_rebuild_refreshes_imported_member_counts_once():
+    """A finished rebuild queues the owner counts that the replica reads."""
+    from unittest.mock import AsyncMock
+
+    from sqlalchemy.dialects.postgresql import dialect
+
+    from ge_api.services import run_list_rows
+
+    session = AsyncMock()
+    session.scalar.side_effect = ["previous", True, run_list_rows.SHAPE]
+    await run_list_rows.record_built_shape(session)
+    await run_list_rows.record_built_shape(session)
+    assert session.execute.await_count == 1
+    queue = session.execute.await_args.args[0]
+    sql = str(queue.compile(dialect=dialect()))
+    assert "INSERT INTO score_refresh_queue" in sql
+    assert "job_submissions.imported_history IS NOT NULL" in sql
+    assert "task_run_returns" in sql

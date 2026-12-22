@@ -51,6 +51,7 @@ from ge_api.services.organization_access import shared_organization
 from ge_api.services.task_access import QueryViewer, public_benchmark, visible_to
 from ge_api.services.trial_policy import (
     authoritative_trial,
+    complete_job_grade,
     completed_graded_run,
     counted_trial,
 )
@@ -601,6 +602,11 @@ async def graded_counts(
     return await stored(session, principal, tasks)
 
 
+def listed_graded_run() -> sa.ColumnElement[bool]:
+    """Apply the same grade and retry rules to all visible runs."""
+    return sa.and_(complete_job_grade(), ~replaced_by_retry())
+
+
 def _graded_counts_select(
     families: Sequence[tuple[str, str]],
     job_visibility: sa.ColumnElement[bool],
@@ -629,10 +635,9 @@ def _graded_counts_select(
         )
     graded = (
         JobSubmission.kind == HARBOR_RUN_KIND,
-        completed_graded_run(),
+        listed_graded_run(),
         JobSubmission.purged_at.is_(None),
         visibility,
-        ~replaced_by_retry(),
     )
     version_jobs = (
         sa.select(version.org, version.name, JobSubmission.job_id)

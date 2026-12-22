@@ -75,7 +75,6 @@ from ge_api.schemas import (
     SelfHostedReasoningRead,
     UnrecordedReasonCountRead,
 )
-from ge_api.services.agent_receipts import replaced_by_retry
 from ge_api.services.continuation import CONTINUATION_CONFIG_KEY
 from ge_api.services.dataset_reads import dataset_run_filter
 from ge_api.services.evaluation_config import (
@@ -105,6 +104,7 @@ from ge_api.services.run_visibility import (
     HARBOR_RUN_KIND,
     family_task_ids,
     job_visible_to,
+    listed_graded_run,
     pinned_version_of,
     run_family,
 )
@@ -112,7 +112,6 @@ from ge_api.services.sandbox_stage import sandbox_stage
 from ge_api.services.trial_policy import (
     agent_worked_sql,
     authoritative_trial,
-    completed_graded_run,
     counted_trial,
     leaderboard_counted_trial,
 )
@@ -804,7 +803,7 @@ def run_conditions(
         ~JobSubmission.adds_grade,
     ]
     if filters.graded_only:
-        conditions.extend((completed_graded_run(), ~replaced_by_retry()))
+        conditions.append(listed_graded_run())
     if not filters.include_purged:
         # 455: a purged run's files are gone; it is listed only when asked for.
         conditions.append(JobSubmission.purged_at.is_(None))
@@ -1091,8 +1090,7 @@ def graded_run_conditions(principal: Principal | None) -> sa.ColumnElement[bool]
     return sa.and_(
         JobSubmission.kind == HARBOR_RUN_KIND,
         job_visible_to(principal),
-        completed_graded_run(),
-        ~replaced_by_retry(),
+        listed_graded_run(),
         JobSubmission.purged_at.is_(None),
     )
 
