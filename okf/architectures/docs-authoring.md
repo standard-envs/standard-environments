@@ -250,6 +250,8 @@ missing, and links to a campaign holding the round.
 The Custom benchmarks guide's `custom-benchmarks-model-groups-stored` paragraph says which
 readers are served the stored Model groups page, lists each check and says which one a
 published, live benchmark skips (STA-880, 2026-12-17).
+The Custom benchmarks guide explains which earlier task versions a live published
+benchmark can include on stored Standard and Model groups pages (STA-1292).
 The guide's Run scores paragraph explains when stored rounds can include a readable
 trial on a task version the reader cannot open and when the tab calculates scores live.
 The Benchmarks guide lists the three fork destinations. It and the Custom benchmarks

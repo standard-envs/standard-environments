@@ -671,7 +671,7 @@ async def reads_stored_setup(
         return False
     if benchmark is not None:
         return await viewer_may_read_stored_page(
-            session, principal, benchmark, coverage
+            session, principal, benchmark, coverage, include_history=True
         )
     return await viewer_reads_dataset_page(session, principal, coverage)
 

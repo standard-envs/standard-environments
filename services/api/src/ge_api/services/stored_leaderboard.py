@@ -44,7 +44,7 @@ from ge_api.services.leaderboard_scoring import BenchmarkRevisionNotFound
 from ge_api.services.leaderboard_sort import COLUMNS, SortKey, sort_rows
 from ge_api.services.observability import authorize_trial_set, trial_set_readable
 from ge_api.services.score_state import scores_state
-from ge_api.services.visibility import visible_to
+from ge_api.services.visibility import public_history, visible_to
 from ge_core.ports.identity import Principal
 from ge_core.process_logging import info_line
 
@@ -193,9 +193,11 @@ async def viewer_may_read_stored_page(
     principal: Principal,
     benchmark: CustomBenchmark,
     coverage: StoredCoverage,
+    *,
+    include_history: bool = False,
 ) -> bool:
-    """Whether the viewer sees exactly the runs the page was built from and every trial
-    and task it covers; a task they cannot read is aliased in the live page."""
+    """Check the page's runs, trials and tasks. Run scores handles historical
+    versions separately through its counted trials."""
     if not await viewer_reads_all(
         session,
         principal,
@@ -208,19 +210,28 @@ async def viewer_may_read_stored_page(
         return False
     if not await viewer_sees_no_extra_run(session, principal, benchmark):
         return False
+    if include_history:
+        return await viewer_sees_every_task(
+            session, principal, coverage.task_ids, benchmark_id=benchmark.benchmark_id
+        )
     return await viewer_sees_every_task(session, principal, coverage.task_ids)
 
 
 async def viewer_sees_every_task(
-    session: AsyncSession, principal: Principal, task_ids: Iterable[UUID]
+    session: AsyncSession,
+    principal: Principal,
+    task_ids: Iterable[UUID],
+    *,
+    benchmark_id: UUID | None = None,
 ) -> bool:
-    """Whether the viewer may see every task a stored page covers; a page over one
-    they cannot is aliased in the live computation instead."""
+    """Check task visibility, including the named benchmark's public history."""
+    history = [] if benchmark_id is None else [~public_history(benchmark_id)]
     hidden = await session.scalar(
         sa.select(
             sa.exists().where(
                 Task.task_id == sa.any_(uuid_array(list(task_ids))),
                 ~visible_to(principal),
+                *history,
             )
         )
     )
@@ -591,7 +602,7 @@ async def stored_leaderboard_page(
                 return None
             # A viewer narrower than the page names partitions by their own aliases.
             if not await viewer_may_read_stored_page(
-                session, principal, benchmark, coverage
+                session, principal, benchmark, coverage, include_history=True
             ):
                 return None
             raise BenchmarkRevisionNotFound(UNKNOWN_PARTITION)
@@ -604,7 +615,9 @@ async def stored_leaderboard_page(
     return await answer_from_store(
         session,
         row,
-        await viewer_may_read_stored_page(session, principal, benchmark, coverage),
+        await viewer_may_read_stored_page(
+            session, principal, benchmark, coverage, include_history=True
+        ),
         BenchmarkLeaderboardPage,
         owner,
         flags,
@@ -704,7 +717,7 @@ async def stored_groups_summary(
         if row is None or (coverage := coverage_of(row)) is None:
             return None
         if not await viewer_may_read_stored_page(
-            session, principal, benchmark, coverage
+            session, principal, benchmark, coverage, include_history=True
         ):
             return None
         entries.append(LeaderboardComparisonGroup.model_validate(row.group_summary))

@@ -43,10 +43,11 @@ selection columns, `is_default`, `waiting`) for each live public board that gets
 no grant, with no relation to parts: `waiting=true` when an unbuilt partition
 falls back to another marked partition (`pending=true`), and `waiting=false` on
 `AnalyzeStatsUnavailable`, a non-pending partition mismatch, or a task alias.
-Since STA-1039 (2026-12-21) a covered task needs no alias when `public_history`
-(`analyze_stats.py`) holds: it has no `case_key`, is no unapproved generated task, and the
-live benchmark holds a later version of its `org/name` at the pinned digest that is no
-unapproved generated task either. A board whose only aliases were such tasks is granted.
+Since STA-1039 (2026-12-21), `public_history` exempts a covered task from aliasing
+when it has no `case_key`, neither version has an unapproved generated origin,
+and the live published benchmark holds a later version of its `org/name` at the pinned digest.
+A board whose only aliases were such tasks is granted.
+Stored leaderboard reads share this predicate in `visibility.py` (STA-1292).
 Keep the private input list and the queue out of Zero.
 
 The worker uses the existing contributor stand-in with a new identity and no

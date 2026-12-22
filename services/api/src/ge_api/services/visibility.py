@@ -398,6 +398,16 @@ def superseded_version(
     )
 
 
+def public_history(benchmark_id: Any) -> sa.ColumnElement[bool]:
+    """Whether this task is an approved, caseless earlier version of a task the
+    live published benchmark holds."""
+    return sa.and_(
+        Task.case_key.is_(None),
+        ~unapproved_origin(Task.task_id),
+        superseded_version(benchmark_id, public=True),
+    )
+
+
 def _trial_on(task_clause: sa.ColumnElement[bool]) -> sa.ColumnElement[bool]:
     """A Trial on a task meeting *task_clause*, with no private evidence, no draft run
     and no version awaiting security review."""
