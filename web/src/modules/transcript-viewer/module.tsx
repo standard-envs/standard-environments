@@ -743,7 +743,7 @@ function ToolRow({
         <button
           type="button"
           aria-expanded={open}
-          aria-controls={payloadId}
+          aria-controls={open ? payloadId : undefined}
           className={rowClass}
           onClick={() => setOpen((value) => !value)}
         >

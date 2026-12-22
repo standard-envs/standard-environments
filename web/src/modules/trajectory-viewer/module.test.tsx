@@ -497,8 +497,9 @@ describe("a step's thinking", () => {
     expect(row).toHaveTextContent("thinking· 22 chars");
     expect(screen.getByLabelText("thinking")).toBeInTheDocument();
     expect(screen.queryByText("weigh the ledger first")).not.toBeInTheDocument();
+    expect(row).not.toHaveAttribute("aria-controls");
     await userEvent.click(row);
-    expect(screen.getByText("weigh the ledger first")).toBeInTheDocument();
+    expect(document.getElementById(row.getAttribute("aria-controls")!)).toHaveTextContent("weigh the ledger first");
   });
 
   it("never loads an image the trace text points at", async () => {

@@ -42,7 +42,7 @@ export function ThinkingRow({
       <button
         type="button"
         aria-expanded={open}
-        aria-controls={payloadId}
+        aria-controls={open ? payloadId : undefined}
         onClick={() => setOpen((v) => !v)}
         className={cn(
           "flex w-full cursor-pointer items-center gap-2.5 px-3 text-left hover:bg-elev",

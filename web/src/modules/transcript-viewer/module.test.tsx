@@ -311,9 +311,10 @@ describe("step filtering", () => {
     const disclosure = screen.getByRole("button", { name: /sheets\.read/i });
 
     expect(disclosure).toHaveAttribute("aria-expanded", "false");
+    expect(disclosure).not.toHaveAttribute("aria-controls");
     await user.click(disclosure);
     expect(disclosure).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByText("row 1")).toBeInTheDocument();
+    expect(document.getElementById(disclosure.getAttribute("aria-controls")!)).toHaveTextContent("row 1");
   });
 
   it("drops only reasoning steps when showThinking is off", () => {

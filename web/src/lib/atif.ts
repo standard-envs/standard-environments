@@ -474,6 +474,8 @@ export function deriveRun(trajectory: AtifTrajectory): DerivedRun {
 
     const rawMessage = step.message ?? "";
     const message = redactSecrets(rawMessage);
+    // Review note: thinking is masked with the rest of the step, not when its row opens, because the
+    // closed step's credential chip needs the comparison and search must read only masked text.
     const rawReasoning = step.reasoning_content ?? "";
     const reasoning = redactSecrets(rawReasoning);
     const looseResults = loose.map((item) => redactSecrets(item));
