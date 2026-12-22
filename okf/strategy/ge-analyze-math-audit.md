@@ -100,8 +100,8 @@ the historical amounts above or establish provider billing.
   pass^k is C(c, k)/C(n, k) (Yao et al. 2025). A configuration's value is the mean over
   its tasks, at one k: the fewest counted runs on any of its tasks.
 - A configuration's mean pass rate and mean reward are the mean over its scored tasks of each task's
-  own mean, as the board's; a pair's delta is the mean over shared tasks of the two task means'
-  difference (STA-1299).
+  own mean, as on the board; a pair's delta is the mean over shared tasks of the candidate's task
+  mean minus the baseline's (STA-1299).
 - Each round (one run group's repeat ordinal) yields one pass rate and one mean reward over the tasks
   counted in every round; the estimate is the mean of rounds with sample SD (n − 1), SE = SD/√n and a
   95% Student's t interval at n − 1 degrees of freedom.

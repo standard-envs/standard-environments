@@ -32,3 +32,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named because analyze-board.md changed. Searched the note for the half rule, coversHalf, _round_ and Export CSV: the one match is the function name model_group_round_gap, not a column. The note was not read."
+- note: "okf/strategy/ge-analyze-math-audit.md"
+  by: "claude/sta-1299-export-covers-every-task"
+  at: "2026-12-22T13:16:06.742338Z"
+  kind: reread
+  status: pass
+  method: "Reread the bullet on a configuration's means and a pair's delta after editing it, against compare in analysis-stats.ts, whose delta takes candidate minus baseline on each shared task. The rest of the note was not re-read."
+  details: "Says the delta is the candidate's task mean minus the baseline's."
