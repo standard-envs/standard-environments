@@ -406,6 +406,7 @@ from ge_core.ports.runner import (
     RunnerPhaseAdmission,
     RunStatus,
     RuntimeState,
+    TeamExecutionDescriptor,
 )
 from ge_core.ports.secrets import EnumerableSecretStore
 from ge_core.ports.storage import ObjectStorage
@@ -455,6 +456,7 @@ from ge_worker.ingest import (
     record_job_spend_without_result,
 )
 from ge_worker.judge_inspection import proxy_judge, task_default_judge_for
+from ge_worker.launch_needs import launch_spec
 from ge_worker.local_supervisors import (
     adopt_and_mark_exited_supervisors,
     watch_local_supervisors,
@@ -2618,6 +2620,9 @@ class JobService:
         *,
         claimed_job: JobSubmission,
         run_id: str,
+        # Review note (#4312): ADR-0080 leaves stored binding to a later change.
+        # launch and mark_waiting omit the descriptor until admission supplies it.
+        team_execution: TeamExecutionDescriptor | None = None,
     ) -> JobSubmission:
         """Discard private task inputs when launch stops and no runtime needs them."""
         async with contextlib.AsyncExitStack() as unstarted_inputs:
@@ -2625,6 +2630,7 @@ class JobService:
                 session,
                 claimed_job=claimed_job,
                 run_id=run_id,
+                team_execution=team_execution,
                 unstarted_inputs=unstarted_inputs,
             )
 
@@ -2635,6 +2641,7 @@ class JobService:
         claimed_job: JobSubmission,
         run_id: str,
         unstarted_inputs: contextlib.AsyncExitStack,
+        team_execution: TeamExecutionDescriptor | None,
     ) -> JobSubmission:
         """Compose image builds, or persist a runner handle before post-launch work."""
         # The capacity reservation is committed before slow materialisation.
@@ -3043,8 +3050,10 @@ class JobService:
                     failure_retryable=False,
                 )
             return job
-        spec = JobSpec(
-            job_id=job.job_id,
+        spec = launch_spec(
+            job.job_id,
+            job,
+            team_execution=team_execution,
             # Rows name tasks by reference; only the local lane needs host paths.
             harbor_job_config=(
                 job.harbor_job_config
@@ -3055,7 +3064,6 @@ class JobService:
                     task_bundle_root=task_bundle_root,
                 )
             ),
-            environment=job.environment,
             environment_kwargs=environment_kwargs,
             submitted_by=job.submitted_by,
             organization_id=(
@@ -7200,7 +7208,13 @@ class JobService:
         except Exception as exc:  # noqa: BLE001 -- a missed note never fails a launch
             logger.warning("launched type of job %s not kept: %r", job_id, exc)
 
-    async def _keep_launch_need(self, job_id: UUID, run_id: str) -> None:
+    async def _keep_launch_need(
+        self,
+        job_id: UUID,
+        run_id: str,
+        *,
+        team_execution: TeamExecutionDescriptor | None = None,
+    ) -> None:
         """Keep a run-group child's launch need once its images bind, derived with no
         transaction open, so a pick reads each sibling's need and derives none."""
         async with self._sessionmaker() as session:
@@ -7226,12 +7240,7 @@ class JobService:
             spec = (
                 None
                 if row is None
-                else JobSpec(
-                    job_id=job_id,
-                    harbor_job_config=row.harbor_job_config,
-                    environment=row.environment,
-                    environment_kwargs=row.environment_kwargs,
-                )
+                else launch_spec(job_id, row, team_execution=team_execution)
             )
             if row is not None and spec is not None:
                 spec = await self._with_agent_disk(session, spec, row.submitted_by)

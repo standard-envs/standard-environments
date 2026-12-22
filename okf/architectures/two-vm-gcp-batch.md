@@ -10,7 +10,7 @@ tags:
   - sandbox
   - isolation
   - regrade
-timestamp: "2026-10-11T01:30:00Z"
+timestamp: "2026-12-22"
 status: stable
 sources:
   - resource: "packages/ge-core/src/ge_core/config.py"
@@ -58,6 +58,7 @@ covers:
   - "infra/gcpbatch/job_identities.tf"
   - "packages/ge-core/src/ge_core/gcp_batch/handle.py"
   - "packages/ge-core/tests/test_gcp_batch_runner_live.py"
+  - "packages/ge-core/tests/test_gcp_batch_compose_shape.py"
   - "packages/ge-core/src/ge_core/gcp_batch/usage.py"
   # Deleted in SN-U11; kept so a change at this path still maps here.
   - "packages/ge-core/src/ge_core/batch_scratch.py"
@@ -1367,6 +1368,58 @@ operator CLI (`ge-api gcpbatch reconcile`, which keeps default `live_only=False`
 ## Skill2Env (removed)
 
 Skill2Env conversion was removed on 2026-11-21 (see [Skill2Env](skill2env-authoring.md)), and no phase runner uses the Batch adapter for it. `GcpBatchRunner.client_channels()`, which shared the estate's client bundle with such runners, stays and only tests call it.
+
+## Hosted team sizing
+
+For [ADR-0080](../adrs/adr-0080-hosted-team-harness-execution.md),
+`JobSpec.team_execution` supplies a frozen roster count and optional operator
+requests. Batch can calculate the shape for one matching task and trial.
+A fresh submission stops before manifest and secret writes. An existing
+handle can still be adopted. The Bespoke runner below keeps its own formula.
+
+An absent environment Compose file adds no services. For a hosted team,
+a failed bundle read, an unparseable Compose file or an unreadable declared
+limit or replica count leaves no shape or kept quota need. Ordinary jobs
+keep the Compose fallback described above.
+
+`shape.hosted_team_shape` takes the largest vCPU, memory and storage totals
+independently across these intervals. Add each interval's operator requests
+times their replicas, including sidecars, caches, fixtures and evidence still
+on disk. Declare a retained file in each interval that holds it.
+
+| Interval | Compute before operator requests | Storage before operator requests |
+| --- | --- | --- |
+| Build and setup | One task environment | Writable space for each member and the hub |
+| Play | Hub and every seat, plus shared Compose demand above the declared main limits | Same writable space |
+| Seal and export | One task environment | Writable space and a collection copy |
+| Isolated verification | Verifier environment | Both copies and verifier storage |
+| Cleanup | Operator requests alone | Both copies |
+
+Each member and the hub use the task's limits, defaulting to 1 vCPU and
+2,048 MiB per missing limit. Deferred and scripted seats count. With
+`verifier_overlap`, play also includes the verifier's compute and storage.
+Eleven seats and a hub at 2 vCPUs and 4,096 MiB each need 24 vCPUs and
+49,152 MiB. A concurrent 1 vCPU, 2,048 MiB verifier raises that to 25 vCPUs
+and 51,200 MiB before host reserve.
+
+`sized_for` tries an extra 2,048 MiB once, then retries without that reserve.
+A named CPU type sets a floor. If any effective verifier pass omits CPU or
+memory, the configured type also serves as a floor when no type was named.
+Declared limits can still raise the size. An unsupported base family, an oversized
+request or a GPU request yields no hosted shape. For task declarations,
+count the task environment and the effective verifier of each pass. A step
+can override a root GPU verifier with a CPU environment. An explicit GPU
+request in the sandbox settings still rules out a CPU shape. The worker's
+[quota calculation](../runbooks/worker-loop.md) fits the selected host to
+each candidate. A GPU-led group keeps this trial on its own CPU host.
+
+The disk adds OS and image space under the existing Batch factors. The
+simultaneous storage peak already includes collection and must fit in full.
+The named or configured disk floor and measured or kept disk still apply.
+A missing task declaration file or unavailable image size leaves no kept
+need. The single agent deadline counts task and verifier builds, agent
+and verifier time with Harbor multipliers, phase overhead and the operator's
+unscaled setup and seal seconds. The usual Batch floor and ceiling apply.
 
 ## Multi-Sandbox Team Runner (`ge-docker`, 2026-12-07, STA-571)
 

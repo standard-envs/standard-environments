@@ -9,7 +9,7 @@ tags:
   - job-submission
   - trial-execution
   - temporal
-timestamp: "2026-10-12T11:52:40.731656+00:00"
+timestamp: "2026-12-22"
 status: stable
 sources:
   - resource: "services/api/migrations/versions/20261127_score_cost_authority.py"
@@ -19,6 +19,7 @@ sources:
   - resource: "packages/ge-core/src/ge_core/runner_build_events.py"
   - resource: "services/worker/src/ge_worker/runner_build_events.py"
   - resource: "services/worker/src/ge_worker/launch_needs.py"
+  - resource: "services/worker/tests/test_hosted_team_launch_need.py"
   - resource: "services/worker/tests/test_job_workflow_continue_decisions.py"
   - resource: "services/orchestrator/src/ge_orchestrator/runner_build_events.py"
   - resource: "services/orchestrator/src/ge_orchestrator/runner_build_executor.py"
@@ -710,6 +711,15 @@ and launches on it, so the disk its group's fit counted is the disk it gets, eve
 sibling raised the task's peak. Both read only the runs of the job's own
 account (`submitted_by`, the account the launch is metered to), so one account's runs
 never resize another's.
+
+For [hosted team sizing](../architectures/two-vm-gcp-batch.md#hosted-team-sizing),
+`launch_needs.launch_spec` accepts the same explicit operator descriptor
+at preflight and launch. Neither path loads a team binding from a job row yet.
+With that descriptor, one trial contributes one VM. Its kept need uses the
+sized CPU host as its floor, even when that host matches the configured type.
+Quota fit and the Batch shape calculation both use `launched_on` to fit that
+host to a group decision. The disk travels with the need. Remote team
+execution remains disabled.
 
 Since 2026-11-16 (#1898) that fit prices each sibling at its own launch. The
 runner's `launch_need(spec)` runs `submit`'s own shape rule and returns a
