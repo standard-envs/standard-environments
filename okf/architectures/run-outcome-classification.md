@@ -2995,37 +2995,31 @@ published, and the web app needs none: a comparable import that succeeded with a
 ## Hosted team-harness evidence, rubric revisions, and withheld grades
 
 Hosted `team-harness` ingest parses confined, non-symlink `agent/hub/{lifecycle,usage,messages}.json`,
-`agent/<seat>/trajectory.json` (`SEAT_PATH`, `MAX_INGEST_JSON_BYTES`), and `result.json`
-`agent_result.metadata.team.seats` via `packages/ge-core/src/ge_core/harbor/team_evidence.py`
-(`parse_team_evidence`). `results.ingest_trial_result` merges frozen `JobTeamSeat` rows
-(`source_agent_job_id or job_id`) through `merge_team_member_evidence` and replaces `trial_team_members`
-only when hub or payload seat evidence is present (preserving stored rows on evidence-absent re-ingest).
-When hub/trace evidence was observed, unlaunched seats with no activity store `"unassigned"`
-(`assigned = false`, `assignment_count = 0`; otherwise `"unknown"`), distinct from `"startup_failed"`
-(`startup_error`), `"errored"` (non-zero exit or seat error), `"timed_out"`, and `"completed"` (explicit
-status, exit 0, or launched with `exit = null`, `stop_checked = true`, and clean team end). Per-seat
-usage prefers `usage.json` under Harbor input semantics (`input + cache_read + cache_write +
-cache_write_1h`), keeping `cost_usd = null` when all requests are unpriced (`unpriced >= requests > 0`,
-`usd` 0/null), and falls back to ATIF trajectories without summing both; trial token totals fall back
-to `usage.json` `total` only as one coherent set when all three token totals are absent.
+`agent/<seat>/trajectory.json` (`SEAT_PATH`, `MAX_INGEST_JSON_BYTES`, skipping unfetched manifest files),
+and `result.json` `agent_result.metadata.team.seats` via `ge_core.harbor.team_evidence.parse_team_evidence`.
+`results.ingest_trial_result` merges frozen `JobTeamSeat` rows (`source_agent_job_id or job_id`) through
+`merge_team_member_evidence` and replaces `trial_team_members` only when hub or payload seat evidence is
+present. With hub/trace evidence observed, silent seats store `"unassigned"` (`assigned = false`,
+`assignment_count = 0`; else `"unknown"`), distinct from `"startup_failed"`, `"errored"`, `"timed_out"`,
+and `"completed"`. Usage prefers `usage.json` (Harbor input sum, failing closed to `null` if any present
+component is invalid; `cost_usd = null` when all requests are unpriced), falling back per token metric to
+ATIF; trial fallback runs after placeholder-zero cleanup when all three token totals are absent.
 
-`results._reward_withheld` honors `reward_valid is False` on `trial_result` or `verifier_result`:
-`_ingest_rewards` withholds scored `TrialReward` rows (clearing prior rows, keeping `reward_errors`),
-`_ingest_criterion_results` suppresses scored criteria, and `Trial.grade_status = "withheld"`.
+`results._reward_withheld` honors `reward_valid is False`: `_ingest_rewards` withholds scored rewards,
+`_ingest_criterion_results` suppresses scored criteria, and `Trial.grade_status = "withheld"`. Partial
+replays without an authoritative reward map preserve stored `Trial.grade_status` alongside stored rewards.
 `trial_policy.complete_grade` guards `Trial.grade_status` against `"withheld"`, `"incomplete"`, and
 `"errored"` (`IS DISTINCT FROM`, NULL-safe); `trial_policy.outcome_class` excludes `"withheld"` from
-`"scored"`. `score_projection.compute_family` projects withheld trials as `score_reward = null`,
-`display_reward = null`, `solved = null`, `eligible = false`, `ungraded = true`, and emits a
-`TrialGrade` row (`status = "withheld"`, `counted = false`) without adding empty-reward grade rows for
-non-withheld trials, while genuine `reward = 0.0` remains `grade_status = "complete"`, `score_reward = 0.0`,
-`solved = false`, `TrialGrade.status = "scored"`.
+`"scored"`. `score_projection.compute_family` projects withheld trials as unscored (`TrialGrade.status =
+"withheld"`, `counted = false`), preserves `"incomplete"` in `_grade_status`, and emits no empty-reward
+grade rows for non-withheld trials lacking rewards and a retry parent, while genuine `reward = 0.0` stays
+`grade_status = "complete"`, `score_reward = 0.0`, `solved = false`, `TrialGrade.status = "scored"`.
 
-`Trial.grader_task_digest` and `Trial.rubric_revision` prefer platform-read `lock.json` metadata first
-(falling back to `verifier_result` metadata only when `_sidecars_allowed` holds, then `task_digest`),
+`Trial.grader_task_digest` and `Trial.rubric_revision` prefer `lock.json` first (falling back to verifier
+metadata only when `_sidecars_allowed` holds; `rubric_revision` stays `null` without an explicit value),
 copy into `TrialGrade`, and project on `TrialDetail` with `grade_status` and `team_members`
-(`trial_projection.load_trial_detail` queries `TrialTeamMember` only for `team-harness` and masks
-`startup_error` when `detail.redacted` is true). `evaluation_config.evaluate_configuration` handles
-`team-harness` before `model_info`, validates config via `_safe_options`/`_safe_environment(allow_team=True)`,
-normalizes trusted seats via `_normalize_team_seats`, hashes `lineup_digest = team_digest(...)`, runs
-the shared judge check, and returns the 12-key document keyed by `round_identity_digest` without
-altering other harnesses' digests.
+(`load_trial_detail` queries `TrialTeamMember` only for `team-harness` and masks `startup_error` when
+redacted). `evaluation_config.evaluate_configuration` handles `team-harness` before `model_info`,
+validates config via `_safe_options`/`_safe_environment(allow_team=True)`, normalizes trusted seats
+(allowing omitted `model`), hashes `lineup_digest = team_digest(...)`, runs the shared judge check, and
+returns the configuration document keyed by `round_identity_digest` without altering other harnesses.

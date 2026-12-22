@@ -492,3 +492,104 @@ def test_parse_team_evidence_without_hub_uses_unknown_and_keeps_explicit_complet
     )
     explicit = parse_team_evidence(trial_dir, None)
     assert explicit.members[0].lifecycle_status == "completed"
+
+
+def test_parse_team_evidence_bounds_int32_rejects_bad_tokens_and_handles_not_fetched(
+    tmp_path: Path,
+) -> None:
+    """Enforce int32 bounds, fail closed on invalid token parts, and skip NotFetched."""
+    from ge_core.task_tree import NotFetched
+
+    trial_dir = tmp_path / "trial__edge"
+    _write_json(
+        trial_dir / "agent" / "agent1" / "trajectory.json",
+        _trajectory(
+            "agent1",
+            cli="codex",
+            model="gpt-6-luna",
+            steps=4,
+            prompt_tokens=9000,
+            cached_tokens=2000,
+            completion_tokens=300,
+            cost_usd=0.11,
+        ),
+    )
+    _write_json(
+        trial_dir / "agent" / "hub" / "lifecycle.json",
+        {
+            "ended": "all finished",
+            "seats": {
+                "agent1": {
+                    "cli": "codex",
+                    "model": "gpt-6-luna",
+                    "exit": 0,
+                    "assignment_count": (1 << 31),
+                },
+                "agent2": {
+                    "cli": "claude",
+                    "model": "claude-opus-5-5",
+                    "exit": 0,
+                    "assignment_count": 2,
+                },
+            },
+        },
+    )
+    _write_json(
+        trial_dir / "agent" / "hub" / "usage.json",
+        {
+            "total": {
+                "requests": (1 << 40),
+                "unpriced": (1 << 32),
+                "usd": 0.5,
+                "tokens": {"input": -5, "cache_read": 1000, "output": 50},
+            },
+            "agents": {
+                # Partial usage.json (no tokens block) must preserve ATIF token fallback
+                # while keeping all-unpriced cost_usd=None.
+                "agent1": {"requests": 3, "unpriced": 3, "usd": 0},
+                # Invalid input token field must produce n_input_tokens=None, not 1000.
+                "agent2": {
+                    "requests": 2,
+                    "unpriced": 0,
+                    "usd": 0.05,
+                    "tokens": {"input": "bad", "cache_read": 1000, "output": 40},
+                },
+            },
+        },
+    )
+
+    parsed = parse_team_evidence(trial_dir, None)
+    by_seat = {m.seat_name: m for m in parsed.members}
+    # 32-bit overflow rejected -> None rather than crashing Postgres Integer insert.
+    assert by_seat["agent1"].assignment_count is None
+    assert by_seat["agent2"].assignment_count == 2
+    assert parsed.usage is not None
+    assert parsed.usage.requests is None
+    assert parsed.usage.unpriced_requests is None
+    assert parsed.usage.n_input_tokens is None
+
+    # Partial usage.json falls back per token metric to ATIF, keeps unpriced cost None.
+    assert by_seat["agent1"].n_input_tokens == 9000
+    assert by_seat["agent1"].n_cache_tokens == 2000
+    assert by_seat["agent1"].n_output_tokens == 300
+    assert by_seat["agent1"].cost_usd is None
+    assert by_seat["agent1"].unpriced_requests == 3
+
+    # Invalid present token component produces None rather than silently undercounting.
+    assert by_seat["agent2"].n_input_tokens is None
+    assert by_seat["agent2"].n_cache_tokens == 1000
+    assert by_seat["agent2"].n_output_tokens == 40
+
+    # Unfetched manifest entry raising NotFetched (LookupError) is skipped cleanly.
+    class _UnfetchedPath:
+        """Fake ManifestPath raising NotFetched on stat/open."""
+
+        name = "lifecycle.json"
+
+        def stat(self) -> Any:
+            """Raise NotFetched to simulate an unfetched manifest entry."""
+            raise NotFetched("not fetched")
+
+    from ge_core.harbor.team_evidence import _read_json
+
+    assert _read_json(_UnfetchedPath(), trial_dir) is None  # type: ignore[arg-type]

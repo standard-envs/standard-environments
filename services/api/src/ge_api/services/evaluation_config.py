@@ -162,6 +162,8 @@ _SOURCE_BUILD_IMPORT = "ge_core.harbor.source_environment:SourceDockerEnvironmen
 _PINNED_IMPORT = "ge_core.harbor.pinned_environment:PinnedDockerEnvironment"
 _GUARDED_IMPORT = "ge_core.harbor.guarded_environment:GuardedDockerEnvironment"
 _DOCKER_IMPORTS = frozenset({_SOURCE_BUILD_IMPORT, _PINNED_IMPORT, _GUARDED_IMPORT})
+# Review (PR 4320): ADR-0063 team-harness uses team_harness.harbor with no kwargs;
+# legacy Bespoke team-agent (GeTeamEnvironment/multi_agent_harness) stays separate.
 _TEAM_AGENT_IMPORT = "team_harness.harbor:TeamAgent"
 _TEAM_ENVIRONMENT_IMPORT = "team_harness.harbor:TeamEnvironment"
 #: The runner's Docker SSH request: `stream` in Harbor 0.25, `enable_ssh` in 0.28.
@@ -1394,7 +1396,7 @@ def _normalize_team_seats(raw: object) -> dict[str, dict[str, object]] | None:
             return None
         scripted = entry.get("is_scripted") is True or cli == "script"
         ok_m, model = _opt_team_text(entry.get("model"))
-        if not ok_m or (not scripted and model is None):
+        if not ok_m:
             return None
         raw_r = next(
             (
@@ -1408,8 +1410,9 @@ def _normalize_team_seats(raw: object) -> dict[str, dict[str, object]] | None:
         ok_v, ver = _opt_team_text(entry.get("harness_version"), max_len=64)
         if not ok_r or not ok_v:
             return None
+        raw_opts = entry.get("options")
         opts: dict[str, object] = {}
-        if (raw_opts := entry.get("options")) is not None:
+        if raw_opts is not None:
             if not isinstance(raw_opts, Mapping):
                 return None
             for k, v in sorted(raw_opts.items()):
@@ -1425,18 +1428,14 @@ def _normalize_team_seats(raw: object) -> dict[str, dict[str, object]] | None:
                 if val is None:
                     return None
                 opts[k] = val
-        doc: dict[str, object] = {"cli": cli}
-        if model is not None:
-            doc["model"] = model
-        if reasoning is not None:
-            doc["reasoning"] = reasoning
-        if ver is not None:
-            doc["harness_version"] = ver
-        if scripted:
-            doc["is_scripted"] = True
-        if opts:
-            doc["options"] = opts
-        seats[seat_name] = doc
+        seats[seat_name] = {
+            "cli": cli,
+            **({"model": model} if model is not None else {}),
+            **({"reasoning": reasoning} if reasoning is not None else {}),
+            **({"harness_version": ver} if ver is not None else {}),
+            **({"is_scripted": True} if scripted else {}),
+            **({"options": opts} if opts else {}),
+        }
     return seats
 
 

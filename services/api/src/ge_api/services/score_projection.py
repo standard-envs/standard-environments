@@ -286,7 +286,7 @@ def _grade_status(rewards: Sequence[Any], trial_grade_status: str | None = None)
     if any(row.status == RewardStatus.ERRORED for row in rewards):
         return str(RewardStatus.ERRORED)
     primary = [row for row in rewards if row.dimension == PREFERRED_REWARD_DIMENSION]
-    if primary:
+    if primary and trial_grade_status != "incomplete":
         return str(primary[0].status)
     return "incomplete" if trial_grade_status == "incomplete" else "missing"
 

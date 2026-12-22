@@ -25,6 +25,7 @@ LifecycleStatus = Literal[
 ]
 _CLEAN_ENDINGS = frozenset({"all finished", "orchestrator finished"})
 _TIMEOUT_ENDINGS = frozenset({"timeout", "timed_out"})
+_MAX_INT32 = (1 << 31) - 1
 
 
 @dataclass(frozen=True, slots=True)
@@ -85,15 +86,17 @@ class TeamEvidence:
 
 def _text(*values: object) -> str | None:
     """Return the first stripped non-empty string among *values*, else None."""
-    for v in values:
-        if isinstance(v, str) and (s := v.strip()):
-            return s
-    return None
+    return next((s for v in values if isinstance(v, str) and (s := v.strip())), None)
 
 
 def _count(v: object) -> int | None:
-    """Return a non-negative integer count within signed 64-bit bounds, else None."""
+    """Return a non-negative 64-bit integer count, else None."""
     return n if isinstance(n := metric_number(v, count=True), int) else None
+
+
+def _int32(v: object) -> int | None:
+    """Return a non-negative 32-bit signed integer count, else None."""
+    return n if (n := _count(v)) is not None and n <= _MAX_INT32 else None
 
 
 def _is_linked(path: TaskPath, root: TaskPath) -> bool:
@@ -117,12 +120,10 @@ def _read_json(path: TaskPath, root: TaskPath) -> tuple[Any, bytes] | None:
             return None
         with open_confined_bytes(path, root=root) as stream:
             raw = stream.read(MAX_INGEST_JSON_BYTES + 1)
-        return (
-            None
-            if len(raw) > MAX_INGEST_JSON_BYTES
-            else (json.loads(raw.decode("utf-8")), raw)
-        )
-    except (OSError, ConfinedReadRefusedError, ValueError, RecursionError):
+        if len(raw) > MAX_INGEST_JSON_BYTES:
+            return None
+        return json.loads(raw.decode("utf-8")), raw
+    except (OSError, ConfinedReadRefusedError, ValueError, RecursionError, LookupError):
         return None
 
 
@@ -159,25 +160,22 @@ def _parse_usage(entry: object) -> TeamUsageSummary | None:
     if not isinstance(entry, Mapping):
         return None
     reqs, unpriced, raw = (
-        _count(entry.get("requests")),
-        _count(entry.get("unpriced")),
+        _int32(entry.get("requests")),
+        _int32(entry.get("unpriced")),
         metric_number(entry.get("usd")),
     )
     usd = float(raw) if raw is not None else None
     # All-unpriced requests with 0 USD mean no priced spend, never $0.00.
-    cost = (
-        None if reqs and unpriced is not None and unpriced >= reqs and not usd else usd
-    )
+    unpriced_all = bool(reqs and unpriced is not None and unpriced >= reqs and not usd)
+    cost = None if unpriced_all else usd
     tok = entry.get("tokens")
     n_in = n_cache = n_out = None
     if isinstance(tok, Mapping):
         n_cache, n_out = _count(tok.get("cache_read")), _count(tok.get("output"))
-        parts = [
-            p
-            for k in ("input", "cache_read", "cache_write", "cache_write_1h")
-            if (p := _count(tok.get(k))) is not None
-        ]
-        n_in = _count(sum(parts)) if parts else None
+        keys = ("input", "cache_read", "cache_write", "cache_write_1h")
+        parsed = [_count(tok[k]) for k in keys if k in tok and tok[k] is not None]
+        if parsed and all(p is not None for p in parsed):
+            n_in = _count(sum(p for p in parsed if p is not None))
     vals = (n_in, n_cache, n_out, cost, unpriced, reqs)
     return None if all(v is None for v in vals) else TeamUsageSummary(*vals)
 
@@ -220,8 +218,11 @@ def _classify(
         return "timed_out"
     raw_exit = life.get("exit") if "exit" in life else res.get("exit")
     code = raw_exit if type(raw_exit) is int else None
-    err = _text(life.get("error"), res.get("error"))
-    if exp == "errored" or err or code not in (None, 0):
+    if (
+        exp == "errored"
+        or _text(life.get("error"), res.get("error"))
+        or code not in (None, 0)
+    ):
         return "errored"
     if exp == "completed" or code == 0:
         return "completed"
@@ -243,9 +244,9 @@ def _trajectory_facts(path: TaskPath, root: TaskPath) -> dict[str, Any] | None:
     doc, raw = loaded
     agent = doc.get("agent") if isinstance(doc.get("agent"), Mapping) else {}
     final = doc.get("final_metrics")
-    n_steps = _count(final.get("total_steps")) if isinstance(final, Mapping) else None
+    n_steps = _int32(final.get("total_steps")) if isinstance(final, Mapping) else None
     if n_steps is None and isinstance(steps := doc.get("steps"), list):
-        n_steps = len(steps)
+        n_steps = _int32(len(steps))
     m = trajectory_metrics(doc)
     raw_usd = metric_number(m.get("total_cost_usd"))
     return {
@@ -314,9 +315,11 @@ def parse_team_evidence(
     members: list[TeamMemberEvidence] = []
     for seat in names:
         plan = planned.get(seat) or PlannedSeatSpec()
-        life = life_seats.get(seat, {})
-        res = res_seats.get(seat, {})
-        u = usage_map.get(seat)
+        life, res, u = (
+            life_seats.get(seat, {}),
+            res_seats.get(seat, {}),
+            usage_map.get(seat),
+        )
         t = (
             _trajectory_facts(trajs[seat], trial_dir)
             if seat in trajs and trial_dir is not None
@@ -324,20 +327,16 @@ def parse_team_evidence(
         )
         startup_err = _text(life.get("startup_error"), res.get("startup_error"))
         raw_asgn = life.get("assigned", res.get("assigned"))
-        cnt = _count(life.get("assignment_count"))
-        if cnt is None:
-            cnt = _count(res.get("assignment_count"))
+        cnt = _int32(life.get("assignment_count"))
+        cnt = _int32(res.get("assignment_count")) if cnt is None else cnt
         if cnt is None and msg_present:
-            cnt = inbound.get(seat, 0)
+            cnt = _int32(inbound.get(seat, 0))
         n_steps = (
-            t["steps"] if t and t["steps"] is not None else _count(res.get("steps"))
+            t["steps"] if t and t["steps"] is not None else _int32(res.get("steps"))
         )
+        has_reqs = bool(u and (u.requests or 0) > 0)
         active = bool(
-            (cnt or 0) > 0
-            or seat in senders
-            or (n_steps or 0) > 0
-            or (u and (u.requests or 0) > 0)
-            or t
+            (cnt or 0) > 0 or seat in senders or (n_steps or 0) > 0 or has_reqs or t
         )
         status = _classify(
             life,
@@ -353,11 +352,13 @@ def parse_team_evidence(
             assigned = False
         else:
             assigned = True if active else (False if msg_present else None)
-        if status == "unassigned" and cnt is None:
-            cnt = 0
+        cnt = 0 if status == "unassigned" and cnt is None else cnt
         tf = t or {}
         raw_ver = _text(tf.get("ver"), life.get("version"), res.get("version"))
         obs_ver = v if raw_ver and len(v := bare_version(raw_ver)) <= 64 else None
+        u_in = u.n_input_tokens if u else None
+        u_cache = u.n_cache_tokens if u else None
+        u_out = u.n_output_tokens if u else None
         members.append(
             TeamMemberEvidence(
                 seat_name=seat,
@@ -376,9 +377,9 @@ def parse_team_evidence(
                 startup_error=startup_err,
                 trajectory_path=f"agent/{seat}/trajectory.json" if t else None,
                 n_steps=n_steps,
-                n_input_tokens=u.n_input_tokens if u else tf.get("in"),
-                n_cache_tokens=u.n_cache_tokens if u else tf.get("cache"),
-                n_output_tokens=u.n_output_tokens if u else tf.get("out"),
+                n_input_tokens=tf.get("in") if u_in is None else u_in,
+                n_cache_tokens=tf.get("cache") if u_cache is None else u_cache,
+                n_output_tokens=tf.get("out") if u_out is None else u_out,
                 cost_usd=u.cost_usd if u else tf.get("usd"),
                 unpriced_requests=u.unpriced_requests if u else None,
                 trace_digest=tf.get("digest"),

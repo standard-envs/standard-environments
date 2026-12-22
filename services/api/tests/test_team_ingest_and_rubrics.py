@@ -139,6 +139,7 @@ class _MockIngestSession:
         """Initialize captured writes and optional frozen `JobTeamSeat` rows."""
         self.planned_seats = planned_seats or []
         self.trial_params: dict[str, Any] = {}
+        self.trial_update_columns: set[str] = set()
         self.team_members: list[dict[str, Any]] = []
         self.rewards: list[dict[str, Any]] = []
         self.criteria: list[dict[str, Any]] = []
@@ -182,19 +183,28 @@ class _MockIngestSession:
         return Mock(one_or_none=Mock(return_value=None))
 
     async def scalar(self, statement: Any) -> Any:
-        """Capture `trials` upsert params and return persisted `CredentialSource`."""
+        """Capture `trials` upsert params and update columns; return credential."""
         if isinstance(statement, sa.Insert) and statement.table.name == "trials":
             self.trial_params = dict(
                 statement.compile(dialect=postgresql.dialect()).params
             )
+            on_conflict = getattr(statement, "_post_values_clause", None)
+            update_map = getattr(on_conflict, "update_values_to_set", None) or ()
+            self.trial_update_columns = {
+                k.name if hasattr(k, "name") else str(k) for k, _ in update_map
+            }
             return self.trial_params["credential_source"]
         return None
 
     async def scalars(self, statement: Any) -> Any:
-        """Answer `JobTeamSeat` and `TrialReward.dimension` reads."""
+        """Answer `JobTeamSeat` (honoring job_id) and `TrialReward.dimension` reads."""
         sql = str(statement)
         if "job_team_seats" in sql:
-            return list(self.planned_seats)
+            params = statement.compile(dialect=postgresql.dialect()).params
+            wanted = next((v for k, v in params.items() if "job_id" in k), None)
+            return [
+                r for r in self.planned_seats if wanted is None or r.job_id == wanted
+            ]
         if "trial_rewards" in sql:
             return [row["dimension"] for row in self.rewards]
         return []
@@ -206,6 +216,7 @@ async def _run_ingest(
     *,
     evidence: results._TrialEvidence,
     planned_seats: list[JobTeamSeat] | None = None,
+    job_id: UUID | None = None,
 ) -> _MockIngestSession:
     """Execute `ingest_trial_result` against `_MockIngestSession`."""
     session = _MockIngestSession(planned_seats=planned_seats)
@@ -218,7 +229,7 @@ async def _run_ingest(
     await results.ingest_trial_result(
         cast(AsyncSession, session),
         payload,
-        job_id=uuid4(),
+        job_id=job_id or uuid4(),
         credential_source=CredentialSource.OWNER_KEYS,
         resolve_task_by_digest=False,
         _evidence=evidence,
@@ -483,6 +494,7 @@ async def test_four_way_distinction_unassigned_startup_failed_withheld_and_zero(
             reward_details_present=True,
         ),
         planned_seats=planned_rows,
+        job_id=job_id,
     )
     assert withheld_session.trial_params["grade_status"] == "withheld"
     assert withheld_session.rewards == []
@@ -511,6 +523,7 @@ async def test_four_way_distinction_unassigned_startup_failed_withheld_and_zero(
             team_members=observed_members,
         ),
         planned_seats=planned_rows,
+        job_id=job_id,
     )
     assert zero_session.trial_params["grade_status"] == "complete"
     reward_by_dim = {r["dimension"]: r for r in zero_session.rewards}
@@ -1017,9 +1030,17 @@ async def test_local_review_regression_guards(
     assert "trial_team_members" not in deletes
     assert session.team_members == []
 
-    # Finding 2 & 6: lock.json wins over payload verifier metadata; skip non-strings.
-    lock_path = tmp_path / "lock.json"
-    lock_path.write_text(
+    # Finding 2 & 6: lock.json wins over forged payload via _read_trial_results.
+    trial_dir = tmp_path / "roll-call__t2"
+    trial_dir.mkdir(parents=True)
+    forged_payload = _team_payload(
+        trial_id=B,
+        rewards={"reward": 1.0},
+        rubric_revision="forged-rev",
+        grader_task_digest=DIGEST_V2,
+    )
+    (trial_dir / "result.json").write_text(json.dumps(forged_payload))
+    (trial_dir / "lock.json").write_text(
         json.dumps(
             {
                 "task": {"digest": DIGEST_V1},
@@ -1028,27 +1049,100 @@ async def test_local_review_regression_guards(
             }
         )
     )
-    assert results._read_lock_metadata(lock_path, root=tmp_path) == (
-        DIGEST_V1,
-        "lock-rev-7",
-    )
-    forged_payload = _team_payload(
-        trial_id=B,
-        rewards={"reward": 1.0},
-        rubric_revision="forged-rev",
-        grader_task_digest=DIGEST_V2,
-    )
+    [candidate] = results._read_trial_results(tmp_path).candidates
+    assert isinstance(candidate.result, dict)
     lock_session = await _run_ingest(
         monkeypatch,
-        forged_payload,
-        evidence=results._TrialEvidence(
-            authority="batch_attested",
-            grader_task_digest=DIGEST_V1,
-            rubric_revision="lock-rev-7",
-        ),
+        candidate.result,
+        evidence=candidate.evidence,
     )
     assert lock_session.trial_params["grader_task_digest"] == DIGEST_V1
     assert lock_session.trial_params["rubric_revision"] == "lock-rev-7"
+
+    # Explicit-only rubric_revision: stays None when neither lock nor verifier sets one.
+    no_rev_session = await _run_ingest(
+        monkeypatch,
+        _team_payload(trial_id=B, rewards={"reward": 1.0}),
+        evidence=results._TrialEvidence(
+            authority="batch_attested", grader_task_digest=DIGEST_V1
+        ),
+    )
+    assert no_rev_session.trial_params["grader_task_digest"] == DIGEST_V1
+    assert no_rev_session.trial_params["rubric_revision"] is None
+
+    # Partial replay without verifier_result preserves stored grade_status on conflict!
+    partial_replay = _team_payload(trial_id=A, rewards=None)
+    partial_session = await _run_ingest(
+        monkeypatch,
+        partial_replay,
+        evidence=results._TrialEvidence(authority="batch_attested"),
+    )
+    assert "grade_status" not in partial_session.trial_update_columns
+
+    # Authoritative reward map updates grade_status on conflict.
+    auth_session = await _run_ingest(
+        monkeypatch,
+        _team_payload(trial_id=A, rewards={"reward": 1.0}),
+        evidence=results._TrialEvidence(authority="batch_attested"),
+    )
+    assert "grade_status" in auth_session.trial_update_columns
+
+    # Harbor placeholder 0.0 cost clears before adopting priced hub usage.json cost.
+    placeholder_payload = _team_payload(
+        trial_id=B,
+        rewards={"reward": 1.0},
+        agent_result_extra={"cost_usd": 0.0},
+    )
+    ph_session = await _run_ingest(
+        monkeypatch,
+        placeholder_payload,
+        evidence=results._TrialEvidence(
+            authority="batch_attested",
+            retained_metrics={
+                "total_trajectories": 2,
+                "observed_trajectories": 2,
+                "cost_usd_covered_trajectories": 0,
+                "trajectories": [],
+            },
+            team_usage=TeamUsageSummary(cost_usd=0.63),
+        ),
+    )
+    assert ph_session.trial_params["cost_usd"] == 0.63
+
+    # Trace-less team run keeps 1-context fallback in harbor_inventory_matches.
+    traceless = _team_payload(
+        seats={
+            "orchestrator": {"cli": "claude", "model": "claude-opus-5-5"},
+            "agent1": {"cli": "codex", "model": "gpt-6-luna"},
+        }
+    )
+    assert (
+        retained_job_metrics.harbor_inventory_matches(
+            traceless, {"total_trajectories": 1}
+        )
+        is True
+    )
+
+    # Non-scripted seat with omitted model (fixed command) is admitted by eval config.
+    omitted_model_eval = evaluate_configuration(
+        _team_payload(
+            seats={
+                "orchestrator": {"cli": "claude", "model": "claude-opus-5-5"},
+                "runner": {"cli": "codex", "model": None},
+            }
+        ),
+        credential_source=CredentialSource.OWNER_KEYS,
+        judge_env={},
+    )
+    assert not isinstance(omitted_model_eval, UnrecordedReason)
+
+    # score_projection._grade_status preserves "incomplete" even with a primary row.
+    assert (
+        score_projection._grade_status(
+            [reward_row("reward", 0.5, SCORED)], "incomplete"
+        )
+        == "incomplete"
+    )
 
     # Finding 3: non-team incomplete/errored trial without rewards emits no TrialGrade.
     plain_err = family_row(

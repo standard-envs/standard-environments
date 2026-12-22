@@ -178,7 +178,7 @@ def timeout_grade_evidence(authority: object) -> bool:
 
 def complete_grade(trial: type[Trial] = Trial) -> sa.ColumnElement[bool]:
     """A trial whose primary `reward` scored, no dimension errored, and grade is not
-    withheld or incomplete."""
+    withheld, incomplete, or errored."""
     primary_score = (
         sa.exists()
         .where(

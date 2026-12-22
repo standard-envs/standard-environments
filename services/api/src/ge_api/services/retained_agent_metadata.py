@@ -148,10 +148,12 @@ def _team_seat_directories(agent_root: TaskPath) -> list[TaskPath]:
             return []
         if (isinstance(entry, Path) and entry.is_symlink()) or not entry.is_dir():
             continue
-        if not SEAT_PATH.fullmatch(f"agent/{entry.name}/trajectory.json"):
-            continue
         trace = entry / "trajectory.json"
-        if not (isinstance(trace, Path) and trace.is_symlink()) and trace.is_file():
+        if (
+            SEAT_PATH.fullmatch(f"agent/{entry.name}/trajectory.json")
+            and not (isinstance(trace, Path) and trace.is_symlink())
+            and trace.is_file()
+        ):
             seats.append(entry)
     return sorted(seats)
 

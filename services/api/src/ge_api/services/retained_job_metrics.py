@@ -90,7 +90,7 @@ def harbor_inventory_matches(
                     isinstance(e, Mapping) and bool(e.get("trajectory"))
                     for e in seats.values()
                 )
-                contexts = traced or len(seats)
+                contexts = traced or 1
     return contexts == retained.get("total_trajectories") and not retained.get(
         "missing_trajectory_inventory", False
     )
