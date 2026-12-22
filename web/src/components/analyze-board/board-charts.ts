@@ -117,6 +117,8 @@ function fittedLogAxis(v: View, unit: string, name: string, values: number[]): O
   const holds = ticks.filter((t) => t >= lo && t <= hi).length > 1;
   const axis = valueAxis(v, unit, { log: true, name, nameGap: 30, min: holds ? lo : ticks.findLast((t) => t <= lo) ?? lo, max: holds ? hi : ticks.find((t) => t >= hi) ?? hi });
   // The grid lines follow the axis ticks, so the ticks take the same values though none is drawn.
+  // Review finding (PR 4290, ECharts 6 ignores `customValues` here) does not hold: 6.1.0 reads it for labels and ticks
+  // (`axisTickLabelBuilder.js`), and the tick tests in `scatter-names.test.ts` fail without it.
   return { ...axis, axisLabel: { ...(axis.axisLabel as Option), customValues: ticks }, axisTick: { show: false, customValues: ticks } };
 }
 /** A category axis of run groups, top to bottom, with coloured names. */
@@ -394,6 +396,8 @@ const NAME_LINE = 15, NAME_SWATCH = 15, NAME_LEAD = 22;
 function nameWidths(v: View, ids: string[]): number[] {
   const pen = measurePen();
   if (pen) pen.font = `600 12px ${v.T.font}`;
+  // Review finding (PR 4290, the estimate can undercount wide glyphs) does not apply to the page: it draws with ECharts'
+  // canvas renderer (`echart.tsx`), so where there is no canvas to measure on, no chart is drawn either.
   return ids.map((id) => drawnText(v.m.label[id])).map((name) => (pen ? pen.measureText(name).width : name.length * CHAR_PX));
 }
 
@@ -427,6 +431,8 @@ export function frontierScatter(v: View, field: "cost" | "wall", flag: "cost_fro
     // A label layout is a series option; on the chart option ECharts ignores it. It moves names apart only when it also sets
     // their x or y, so every name stands in one column at the right, by reward, with a line to its dot.
     labelLayout: { x: "100%", dx: -room, align: "left", verticalAlign: "middle", moveOverlap: "shiftY" },
+    // Review finding (PR 4290, scatter series draw no `labelLine`) does not hold: ECharts 6.1.0 draws it for any series' data
+    // labels (`LabelManager.js`), and the test that ties each name to its dot fails without it.
     labelLine: { show: true, length2: 8, lineStyle: { color: v.colorOf(r.config) ?? v.T.grey, width: 1, opacity: 0.7 } },
     type: "scatter", id: r.config, name: v.m.label[r.config], z: 3, symbol: v.m.cfg[r.config].complete ? "circle" : "emptyCircle", symbolSize: hot(v, r.config) ? 13 : 9,
     itemStyle: { color: v.colorOf(r.config) ?? v.T.dot, borderColor: v.T.panel, borderWidth: 1.4 }, emphasis: { scale: 1.4, itemStyle: { borderColor: v.T.ink } },
