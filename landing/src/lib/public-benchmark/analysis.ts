@@ -128,6 +128,8 @@ export const NAME_CHAR = 7.2;
 const META_CHAR = 6.2;
 /** The ring's outer edge as a share of its height, least and most, and its hole as a share of that edge, as the app's ring has them. */
 const RING_EDGE = [0.225, 0.33] as const, RING_HOLE = 56 / 88;
+// Review finding (PR 4366, reserve 77px so the 316px box keeps a 71px ring) does not hold: there 316 / 2 - 90 - 10 = 58 is
+// under the least ring, 316 * 0.225 = 71, so the radius is already 45 to 71 and each side 77, as the phone test asserts.
 /** The name column a ring makes room for on each side, and its leader line before the name, in px: layout sizes. */
 const RING_NAME = 90, RING_LEAD = 10;
 /** The px bars beside the ring leave it past its size, for the names on both sides: a layout size. */
@@ -199,9 +201,10 @@ const percent = (share: number) => (share === 0 ? "0%" : `${(share * 100).toFixe
 const ESCAPES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 /** *text* safe inside a hover card's markup. */
 const esc = (text: string) => text.replace(/[&<>"']/g, ch => ESCAPES[ch]);
-/** *text* as an ECharts rich-text span in *style*: rich text has no escape, so a brace shows full-width and a line break as a space. */
-const span = (style: string, text: string) =>
-  `{${style}|${text.replaceAll("{", "\uFF5B").replaceAll("}", "\uFF5D").replaceAll("\n", " ")}}`;
+/** *text* as a label draws it, and so as it is measured: braces, which would end a rich-text span, full width, and line breaks as spaces. */
+const drawnText = (text: string) => text.replaceAll("{", "\uFF5B").replaceAll("}", "\uFF5D").replaceAll("\n", " ");
+/** *text* as an ECharts rich-text span in *style*. */
+const span = (style: string, text: string) => `{${style}|${drawnText(text)}}`;
 /** A model group as a bar: its value, its colour slot and its hover card's figures. */
 export interface BarRow { model: string; harness: string; reasoning: string; value: number; slot: number; figures: string; }
 /** One bar's point: its row, its fill, and a label under a negative bar. */
@@ -339,7 +342,7 @@ function pieOption(analysis: PublicAnalysis, axis: Axis, t: Tokens, pick: string
   /** The px *text* prints in the names' face, estimated where there is no canvas. */
   const run = (text: string) => (pen ? pen.measureText(text).width : text.length * NAME_CHAR);
   /** Whether every word of *name* fits the column beside the ring, so none breaks. */
-  const fits = (name: string) => name.split(" ").every(word => run(word) <= room);
+  const fits = (name: string) => drawnText(name).split(" ").every(word => run(word) <= room);
   /** *text* broken at its spaces into lines that each fit that column. */
   const wrap = (text: string) => text.split(" ").reduce<string[]>(/** *done* with *word* on its last line, or a new one. */ (done, word) => {
     const joined = done.length ? `${done.at(-1)} ${word}` : word;
@@ -359,7 +362,7 @@ function pieOption(analysis: PublicAnalysis, axis: Axis, t: Tokens, pick: string
     const color = t.shades[meets ? 1 : index % t.shades.length];
     const name = labelOf(analysis, axis, sector.key);
     const slice = { name, value: sector.tasks, key: sector.key, itemStyle: { color, ...outline } };
-    const side = passed + sector.tasks / 2 < sum / 2 ? 0 : 1, lines = wrap(`${name} ${share(sector.tasks)}`);
+    const side = passed + sector.tasks / 2 < sum / 2 ? 0 : 1, lines = wrap(`${drawnText(name)} ${share(sector.tasks)}`);
     passed += sector.tasks;
     if (fits(name) && stacked[side] + lines.length * 12 <= size - 2) {
       stacked[side] += lines.length * 12;

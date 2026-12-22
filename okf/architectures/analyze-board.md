@@ -3096,7 +3096,9 @@ that previously drew log dot plots, horizontal boxplots or horizontal bars (`c-r
 print one chart's counts, fractions, percentages, rewards and times in one form (`uprightFormat` in `chart-primitives.ts`, 2026-12-22, STA-1234: the most
 precise that fits every bar's slot and shows no nonzero value as zero, else the most compact such one, with the decimals the finest value needs and a time on two
 lines on every bar where one needs it), while money, token and other units take each bar's most precise form that fits its slot; exact values are on hover. Ranked's
-other printed values and the judge bars share their decimals too (`chartFmt`). The bars print two-line rotated labels (`model` above muted
+other printed values and the judge bars share their decimals too (`chartFmt`). A count, fraction or percentage `fmt` writes
+with an exponent (under 0.000001 as printed) keeps that form in both, so it does not read 0; a reward under 0.005 still reads
+0.00, as `fmt` prints it. The bars print two-line rotated labels (`model` above muted
 `harness · reasoning`) via `chart-primitives.uprightBarOption`. Since 2026-12-11 (STA-801), layout (`rowFit`, `ROW_GAP`),
 label forms (`chartFmt`, `uprightFormat`), the upright bar option (`uprightBarOption`), and the sector ring
 (`sectorSlices`, `sectorPie`) live together in `web/src/components/analyze-board/chart-primitives.ts` while `board-theme.ts`
@@ -3248,9 +3250,10 @@ and the `Head to head and significance`, `Grader agreement` and `Tasks` sections
 `t-frontier` Pareto scatters stay in the main view). Folded section anchors (`data-docs-target`)
 stay mounted inside the `<details>` so `DocsProvider.showInApp` opens the ancestor `<details>`,
 which a `MutationObserver` on its `open` attribute syncs into React state, and clicking a folded
-sector's jump link under the lineup opens the fold as well. Output speed is drawn in the Time and speed sector. Every board table reads words from the left and figures from the right (`headClass`, `cellClass`), never
-breaks a figure over lines, and scrolls sideways in its frame, where `.table-scroll` (`globals.css`) undoes the app's thin scrollbar styling so a cut column does
-not look like the table's end; a head-to-head interval prints two decimals, or up to six where an end would otherwise read as zero (2026-12-22, STA-1234).
+sector's jump link under the lineup opens the fold as well. Output speed is drawn in the Time and speed sector. The tables built on `Table` and `PagedTable` read words from the left and figures from the right (`headClass`,
+`cellClass`) and never break a figure over lines. They and the grader table scroll sideways in a `.table-scroll` frame, where
+`globals.css` hands the bar to the app's `::-webkit-scrollbar` rules: Chromium draws that bar at all times (measured with overlay
+scrollbars on), and Firefox and Safari are unmeasured. In the head-to-head table an interval prints two decimals, or up to six where an end would otherwise read as zero (2026-12-22, STA-1234).
 Each chart gives screen readers its data (ECharts `aria`), or the
 reason it has none, under its card title, and a grader-pair card's (i)
 explains the card, since the pair it shows has no description of its own. A frontier card with nothing to

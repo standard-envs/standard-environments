@@ -162,7 +162,7 @@ it("gives screen readers each chart's data, or the reason it has none, under its
 
 // Review finding (PR 4358, assert the wrap) does not hold: jsdom has no layout, so no line breaks here;
 // the browser run measures it.
-it("says why a chart has nothing to draw in page text, which a narrow card wraps, and draws no chart", () => {
+it("says why a chart has nothing to draw in page text, and draws no chart", () => {
   const why = "None of these run groups reran every task. Run groups that did: Sonnet 5.5 high, Luna 6 high";
   const v = { m: { d: { group: { kind: "run" } } }, T: { ink: "#000", muted: "#666", rule: "#ccc", panel: "#fff", font: "sans-serif" } } as unknown as View;
   render(<EChart built={empty(v, why)} hub={new Set()} onPick={() => undefined} label="pass@k" configOf={() => null} labelOf={(key) => key} />);

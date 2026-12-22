@@ -6,7 +6,7 @@ import { expect, it, vi } from "vitest";
 import { boardSchema } from "@/data/analyze-board";
 import { buildModel } from "./board-model";
 import { contrast, PALETTE, RING_SHADES } from "./board-theme";
-import { rowFit, sectorPie, type SectorAxis, type View } from "./chart-primitives";
+import { chartFmt, rowFit, sectorPie, uprightFormat, type SectorAxis, type View } from "./chart-primitives";
 import stored from "./fixtures/stored-board.json";
 
 echarts.use([PieChart, LabelLayout, SVGRenderer]);
@@ -162,11 +162,34 @@ it("measures a ring name at the weight it prints, so no word breaks beside the r
   try {
     const axis = tenSectors();
     [axis.terms[0].label, axis.terms[1].label] = ["Cybersecurity", "Math"];
-    // In a 400 px box the ring's 94 px radius leaves each side 90 px: 13 characters are 78 px at 6 and 104 px at 8.
+    // In a 400 px box the ring's 100 px radius leaves each side 90 px: 13 characters are 78 px at 6 and 104 px at 8.
     const [series] = sectorPie(view(), axis, 320, undefined, 400).opt.series as Ring[];
     const at = (name: string) => series.data.find((d) => d.name === name)!.label.position;
     expect([at("Cybersecurity"), at("Math")]).toEqual([undefined, "outside"]);
   } finally { spy.mockRestore(); }
+});
+
+it("measures a ring name as drawn, a line break in it read as a space and a brace at its full width", () => {
+  // A full-width brace prints wider than a half-width one: 30 px here, any other character 6.
+  const spy = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ font: "",
+    measureText: (text: string) => ({ width: [...text].reduce((w, c) => w + ("｛｝".includes(c) ? 30 : 6), 0) }) } as unknown as CanvasRenderingContext2D);
+  try {
+    const axis = tenSectors();
+    [axis.terms[0].label, axis.terms[1].label] = ["Security\nAnalysis", "{Scripts}"];
+    // Each side has 90 px: raw, the first name is one 102 px word and the second 54 px; drawn, 48 px words and 102 px.
+    const [series] = sectorPie(view(), axis, 320, undefined, 400).opt.series as Ring[];
+    const at = (name: string) => series.data.find((d) => d.name === name)!.label.position;
+    expect([at("Security\nAnalysis"), at("{Scripts}")]).toEqual(["outside", undefined]);
+  } finally { spy.mockRestore(); }
+});
+
+it("prints a value under a millionth with its exponent, never as 0, beside values in the chart's places", () => {
+  const counts = chartFmt("count", [1e-7, 2e-7]);
+  expect([counts(1e-7), counts(2e-7), counts(0)]).toEqual(["1e-7", "2e-7", "0"]);
+  const rates = chartFmt("percent", [3e-9, 0.25]);
+  expect([rates(3e-9), rates(0.25)]).toEqual(["3e-7%", "25%"]);
+  const bars = uprightFormat("fraction", [1e-7, 0.5], Infinity, T.mono);
+  expect([bars(1e-7), bars(0.5)]).toEqual(["1e-7", "0.50"]);
 });
 
 it("names the biggest sectors of both axes whole, on a phone's ring and a 1024 px page's", () => {

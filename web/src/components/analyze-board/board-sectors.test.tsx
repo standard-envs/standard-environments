@@ -104,6 +104,9 @@ it("names each sector's leader and only the groups a tested change of leader mov
   render(<SectorRanks v={v} />);
   expect(columns()).toEqual(["Sector", "Shared tasks", "Leader", "Place changes", "Kendall τ with overall"]);
   expect(rows()).toEqual([["Second sector", "8", b, `${b} 2 to 1, ${a} 1 to 2`, "-1.00"], ["First sector", "20", a, "", "1.00"]]);
+  // Leader and Place changes hold words, so they read from the left; the figures beside them from the right.
+  const heads = screen.getAllByRole("columnheader"), cells = within(screen.getAllByRole("row")[1]).getAllByRole("cell");
+  for (const at of [heads, cells]) expect(at.map((c) => c.className.split(" ").includes("text-right"))).toEqual([false, true, false, false, true]);
   expect(screen.getByText(`${a} leads overall.`)).toBeTruthy();
 });
 

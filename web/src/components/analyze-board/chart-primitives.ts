@@ -100,8 +100,11 @@ const SIZED = new Set(["count", "fraction", "percent", "reward"]);
 /** The decimals a chart of *values* in *unit* prints each in: those `fmt` gives its finest nonzero one, or a zero when all are. */
 const sharedPlaces = (unit: string, values: number[]) => Math.max(0, ...(values.some(Boolean) ? values.filter(Boolean) : values)
   .map((x) => fmt(unit, x).match(/\.(\d+)/)?.[1].length ?? 0));
-/** *value* to *places* decimals in a unit `SIZED` holds. */
-const sized = (unit: string, value: number, places: number) => (unit === "percent" ? `${(value * 100).toFixed(places)}%` : value.toFixed(places));
+/** *value* to *places* decimals in a unit `SIZED` holds; one `fmt` writes with an exponent keeps that, so it never reads 0. */
+const sized = (unit: string, value: number, places: number) => {
+  const own = fmt(unit, value);
+  return own.includes("e") ? own : unit === "percent" ? `${(value * 100).toFixed(places)}%` : value.toFixed(places);
+};
 /** *unit*'s formatter for one chart of *values*: every value in one form, a missing one as a dash. */
 export function chartFmt(unit: string, values: (number | null | undefined)[]): (value: number | null | undefined) => string {
   if (!SIZED.has(unit)) return /** *value* as `fmt` prints it. */ (value) => fmt(unit, value);
@@ -437,7 +440,7 @@ export function sectorPie(v: View, axis: SectorAxis, size: number, definitions?:
   const outer = Math.round(Math.max(size * RING_EDGE[0], Math.min(size * RING_EDGE[1], width / 2 - RING_NAME - RING_LEAD)));
   const inner = Math.round(outer * RING_HOLE), room = Math.floor(width / 2 - outer - RING_LEAD);
   /** Whether every word of *name* fits the column beside the ring, so none breaks. */
-  const fits = (name: string) => name.split(" ").every((word) => wide(word, 11, v.T.font, 600) <= room);
+  const fits = (name: string) => drawnText(name).split(" ").every((word) => wide(word, 11, v.T.font, 600) <= room);
   // The angle a share's width spans on the ring's middle circle; a narrower slice with no name beside it shows no label.
   const least = (RING_LABEL_PX / ((outer + inner) / 2)) * (180 / Math.PI);
   // A side takes names while their 12 px lines fit its height less 2 px: past that ECharts squeezes two together and hides one,

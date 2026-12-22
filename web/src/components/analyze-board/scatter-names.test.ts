@@ -142,7 +142,7 @@ it("pairs every half-width Cost and Time card on a board that draws them all", (
 it.each([["a 390 px phone", 324], ["a smaller phone", 290]])("gives %s's card to the dots, apart from each other, and names every group under the plot", (_where, width) => {
   for (const card of SCATTERS) for (const lineup of [0, 16]) {
     const v = view(GROUPS, lineup), built = narrowed(scatter(card, v), width), { texts, dots, plot } = drawn(built, width);
-    const named = names(v, texts), inside = dots.filter((d) => d.at[1] <= plot.y + plot.height);
+    const named = names(v, texts), inside = dots.filter((d) => d.at[1] >= plot.y && d.at[1] <= plot.y + plot.height);
     // Two thirds of the card or more: all but the tick labels and the sides (the name column had left it under half).
     expect(plot.width).toBeGreaterThan((2 / 3) * width);
     expect(named.map((t) => t.text).sort()).toEqual(Object.values(v.m.label).sort());

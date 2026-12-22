@@ -154,6 +154,18 @@ test("a ring name is measured at the weight it prints, so no word breaks beside 
   assert.ok(data.some(slice => slice.label.position === "outside"));
 });
 
+test("a ring name is measured as drawn, a line break in it read as a space and a brace at its full width", /** Fails if a name is fitted in another form than the ring prints it. */ async () => {
+  const content = fixture("public-analysis-part.json");
+  content.terms.capability.coding_software_maintenance.label = "Security\nAnalysis";
+  content.terms.capability.analysis_reasoning.label = "{Scripts}";
+  // A full-width brace prints wider than a half-width one: 30px here, any other character 6.
+  const pen = { font: "", measureText: /** *text* at those widths. */ text => ({ width: [...text].reduce((w, c) => w + ("｛｝".includes(c) ? 30 : 6), 0) }) };
+  const { charts } = await capabilityRing(ROW[390], pen, content);
+  // Each side has 77px: raw, the first name is one 102px word and the second 54px; drawn, 48px words and 102px.
+  const at = name => chartOf(charts, "pie").last.series[0].data.find(slice => slice.name === name).label.position;
+  assert.deepEqual([at("Security\nAnalysis"), at("{Scripts}")], ["outside", undefined]);
+});
+
 test("the ring names every domain and the five biggest capabilities whole, on a phone and a 1024px page", /** Fails if one of those names is left off for want of room beside the ring. */ async () => {
   // The widest words' px as Chrome drew them on 2026-12-22 at 600 11px in the Arial-metric face; other words run 5.5px a character.
   const widths = { "Cross-domain": 74, Cybersecurity: 73.4, Mathematics: 66.6, Maintenance: 66.6, Engineering: 63.6, Accounting: 60.5,
@@ -476,6 +488,11 @@ const appShades = mode => readFileSync(new URL("../../web/src/components/analyze
 const BAR_HUES = {
   light: ["#2a78d6", "#eb6834", "#1baf7a", "#eda100", "#e87ba4", "#008300", "#6250d6", "#e34948"],
   dark: ["#3987e5", "#d95926", "#199e70", "#c98500", "#d55181", "#008300", "#9085e9", "#e66767"],
+};
+/** The second steps the bars past eight take, in each theme. */
+const SECOND_STEPS = {
+  light: ["#184276", "#812c04", "#006745", "#956a25", "#b10463", "#005200", "#8d85ff", "#ac011a"],
+  dark: ["#92c1fd", "#feb094", "#20f3ad", "#8a5d17", "#fc8caf", "#3cc637", "#6a49de", "#a24c4b"],
 };
 /** The bars' screen-reader table. */
 const scoreTable = root => section(root).querySelector("table[aria-label^='Mean score by model']");
@@ -927,7 +944,7 @@ test("neighbouring slices never share a shade, the last beside the first too, no
       styles.forEach((style, i) => {
         assert.equal(style.decal, undefined);
         assert.notEqual(style.color, styles[(i + 1) % styles.length].color, `${mode} ${axis} slice ${i}`);
-        assert.ok(!BAR_HUES[mode].includes(style.color), `${mode} ${axis} ${style.color}`);
+        assert.ok(![...BAR_HUES[mode], ...SECOND_STEPS[mode]].includes(style.color), `${mode} ${axis} ${style.color}`);
         assert.ok(contrast(style.color, tile(mode)) >= 3, `${mode} ${style.color} is ${contrast(style.color, tile(mode)).toFixed(2)}:1`);
       });
     }

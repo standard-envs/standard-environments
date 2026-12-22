@@ -90,7 +90,7 @@ Its `analyze-metrics-lineup` and `analyze-metrics-p` paragraphs (STA-1233) cover
 The Analyze and Custom benchmarks guides describe Create model group on the Standard group bar, including who is offered it, and say the form it opens scrolls into view (STA-1285).
 The Analyze guide's `analyze-cost-p` and `analyze-time-p` paragraphs also say which tasks the two reward scatters' dots, frontier and Cost per 0.1 reward use (STA-1223).
 The Analyze guide also says which measures the Sector card's bars take as a median and which as a mean, and why Where the time goes shows means (STA-1224).
-The Analyze and Custom benchmarks guides describe how the composition ring names and colours its sectors, and the Analyze guide that one chart's bar figures share one form, a lower-is-better rate axis fits its values, and how the stacked cards and board tables read (STA-1234).
+The Analyze and Custom benchmarks guides describe how the composition ring names and colours its sectors, and the Analyze guide that one chart's bar figures share one form, a lower-is-better rate axis fits its values, and how the stacked bars and board tables read (STA-1234).
 The Analyze guide also says which failed attempts raise the agent failure rate, that Trial outcomes splits failures into agent, grading and system (STA-1222), and how each figure treats an attempt a retry replaced (STA-1226).
 The `analyze-standard-lineup` paragraph (STA-1229) explains when the lineup can change while trial details load, which row Task QA receives by default and how it checks a new selection.
 The Analyze guide also says an attempt whose agent window overlaps sibling attempts throughout can have calls left unplaced even with a session header (STA-940).

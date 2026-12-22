@@ -218,7 +218,7 @@ it("drops a run group with under half of its scored attempts' traces read from T
   expect(screen.getByText(/under half of these run groups' scored attempts/)).toBeVisible();
 });
 
-it("reads word columns from the left and keeps figures on one line, in a table that shows its scrollbar", () => {
+it("reads word columns from the left and keeps figures on one line, in a table-scroll frame", () => {
   const tasks = view().m.tasks.map((task, i) => ({ task, field_mean: 0.5, spread: 0.1, discrimination: (i + 1) / 10, saturated: false }));
   render(<WeakTasks v={view({ stats: { ...(stored as unknown as Board).stats, tasks } })} />);
   const [task, discrimination, mean, flag, significant] = within(screen.getAllByRole("row")[1]).getAllByRole("cell");
