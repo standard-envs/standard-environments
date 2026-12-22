@@ -4,7 +4,7 @@ import { configurationLabels } from "./observability-labels";
 import { REQUESTED_FIELDS } from "./requested-target";
 
 /** Bumped whenever a column is renamed, removed or changes meaning; adding a column does not change it. */
-export const EXPORT_COLUMN_VERSION = 3;
+export const EXPORT_COLUMN_VERSION = 4;
 
 type Cell = string | number | boolean | null | undefined;
 /** One output column: its header and how to read it from a row context. A new metric is one more entry. */
@@ -201,8 +201,11 @@ export const TASK_SUMMARY_COLUMNS: Column<TaskSummary>[] = [
 ];
 
 export const CONFIGURATION_SUMMARY_COLUMNS: Column<ConfigurationSummary>[] = [
-  { name: "configuration", read: (c) => c.configuration }, { name: "tasks", read: (c) => c.tasks }, { name: "runs", read: (c) => c.runs }, { name: "rounds", read: (c) => c.passRate.n },
-  ...estimateColumns<ConfigurationSummary>("pass_rate", (c) => c.passRate), ...estimateColumns<ConfigurationSummary>("reward", (c) => c.reward),
+  { name: "configuration", read: (c) => c.configuration }, { name: "tasks", read: (c) => c.tasks }, { name: "scored_tasks", read: (c) => c.scoredTasks }, { name: "runs", read: (c) => c.runs },
+  { name: "rounds", read: (c) => c.passRate.n }, { name: "round_tasks", read: (c) => c.roundTasks },
+  // Over every scored task, where a pass rate is pass@1; the `_round_` columns carry their own mean, the one their interval sits around.
+  { name: "pass_rate_mean", read: (c) => c.passAt1 }, { name: "reward_mean", read: (c) => c.meanReward },
+  ...estimateColumns<ConfigurationSummary>("pass_rate_round", (c) => c.passRate), ...estimateColumns<ConfigurationSummary>("reward_round", (c) => c.reward),
   { name: "k", read: (c) => c.k }, { name: "pass_at_1", read: (c) => c.passAt1 }, { name: "pass_at_k", read: (c) => c.passAtK }, { name: "pass_hat_k", read: (c) => c.passHatK },
   // Large: retries rescue tasks. Large consistency gap: success depends on chance.
   { name: "retry_gain", read: (c) => (c.passAtK != null && c.passAt1 != null ? c.passAtK - c.passAt1 : null) },
@@ -227,8 +230,9 @@ export const JUDGE_MEAN_COLUMNS: Column<JudgeMean>[] = [
 ];
 
 export const COMPARISON_COLUMNS: Column<Comparison>[] = [
-  { name: "baseline", read: (c) => c.baseline }, { name: "candidate", read: (c) => c.candidate }, { name: "shared_tasks", read: (c) => c.sharedTasks },
-  ...differenceColumns("pass_rate", (c) => c.passRate), ...differenceColumns("reward", (c) => c.reward),
+  { name: "baseline", read: (c) => c.baseline }, { name: "candidate", read: (c) => c.candidate }, { name: "shared_tasks", read: (c) => c.sharedTasks }, { name: "round_tasks", read: (c) => c.roundTasks },
+  { name: "pass_rate_delta", read: (c) => c.passRateDelta }, { name: "reward_delta", read: (c) => c.rewardDelta },
+  ...differenceColumns("pass_rate_round", (c) => c.passRate), ...differenceColumns("reward_round", (c) => c.reward),
 ];
 
 /** Slot position of an execution: run order, then task, target, repeat and retry, so rows come out in a stable order. */
@@ -298,8 +302,11 @@ export function buildExport(reports: readonly MetricsReport[], options: ExportOp
       method: "Rates leave out four kinds of attempt, each counted in its own summary column: system_failures (failure_class=system), grading_failures (failure_class=grader), "
         + "ungraded (no grade, or status=failed with an empty failure_class) and retried (a later retry replaced it). agent_failures (failure_class=agent) stay in runs as reward 0. "
         + "A regraded run counts by the grade its board kept, and regrades counts every listed regrade, each of which is also in runs or in one of those four columns. "
-        + "Intervals are 95% Student's t over rounds (each run group's repeat ordinal, else the board's order of a task's attempts, where a regrade or a retry keeps the place of the run it stands for); comparisons are Welch's t on the tasks both configurations ran. "
-        + "pass@k (Chen et al. 2021) and pass^k (Yao et al. 2025) use one k per configuration: its fewest counted runs on any task. "
+        + "pass_rate_mean and reward_mean average each task's own mean over scored_tasks, the tasks with a counted run; in comparisons.csv pass_rate_delta and reward_delta average the difference over shared_tasks, the tasks both configurations have a counted run on. Every delta in comparisons.csv is candidate minus baseline. "
+        + "The page leaves failed attempts out and this export counts an agent failure as reward 0, so the two can differ; agent_failures gives the count. "
+        + "The _round_ columns are 95% intervals over rounds, Student's t and in comparisons.csv Welch's t, with their own mean or delta (a round is each run group's repeat ordinal, else the board's order of a task's attempts, where a regrade or a retry keeps the place of the run it stands for). "
+        + "They rest on round_tasks, the tasks counted in every round (of both configurations in comparisons.csv), and are empty when those are under half of scored_tasks or shared_tasks. "
+        + "pass@k (Chen et al. 2021) and pass^k (Yao et al. 2025) use one k per configuration: its fewest counted runs on any task, so one task run once makes k 1. "
         + "Rows with grading_purpose=additional are other judges' grades of a run, read only by the judge files. "
         + "Judge consistency counts an agent output judged two or more times (an original, its regrades and other judges' gradings) as one example: verdict flip rate is the share "
         + "with more than one verdict, mean pairwise disagreement averages 2s(n-s)/(n(n-1)), mean pairwise delta the mean |difference| of repeat rewards.",
