@@ -1,5 +1,5 @@
 import { BarChart, CustomChart, HeatmapChart, LineChart, PieChart, ScatterChart } from "echarts/charts";
-import { DataZoomComponent, GridComponent, LegendComponent, MarkLineComponent, TooltipComponent, VisualMapComponent } from "echarts/components";
+import { AriaComponent, DataZoomComponent, GridComponent, LegendComponent, MarkLineComponent, TooltipComponent, VisualMapComponent } from "echarts/components";
 import * as echarts from "echarts/core";
 import { LabelLayout } from "echarts/features";
 import { SVGRenderer } from "echarts/renderers";
@@ -11,7 +11,7 @@ import { PALETTE } from "./board-theme";
 import { narrowed, rowFit, sectorPie, type Built, type View } from "./chart-primitives";
 import stored from "./fixtures/stored-board.json";
 
-echarts.use([BarChart, CustomChart, HeatmapChart, LineChart, PieChart, ScatterChart, DataZoomComponent, GridComponent, LegendComponent,
+echarts.use([BarChart, CustomChart, HeatmapChart, LineChart, PieChart, ScatterChart, AriaComponent, DataZoomComponent, GridComponent, LegendComponent,
   MarkLineComponent, TooltipComponent, VisualMapComponent, LabelLayout, SVGRenderer]);
 
 const T = { ink: "#000", muted: "#666", rule: "#ccc", panel: "#fff", bg: "#fff", grey: "#999", dot: "#333", font: "sans-serif", mono: "Menlo" };
@@ -121,6 +121,24 @@ it("keeps each name's colour swatch, its click value, the hover text and the dat
   expect(now.tooltip).toBe(was.tooltip);
   expect(built.opt.tooltip).toBe(desktop.opt.tooltip);
   expect((built.opt.series as { data: unknown }[]).map((s) => s.data)).toEqual((desktop.opt.series as { data: unknown }[]).map((s) => s.data));
+});
+
+it.each([...ROWS, ["Gap on shared tasks", "s-gap", 16] as [string, string, number]])("%s reads the same to a screen reader on a phone, with the same hover", (_title, id, lineup) => {
+  /** The description ECharts writes on the chart's box for *built* in a frame *width* wide. */
+  const spoken = (built: Built, width: number) => {
+    const box = document.createElement("div");
+    const chart = echarts.init(box, null, { renderer: "svg", width: built.w ?? width, height: built.h });
+    chart.setOption({ ...built.opt, animation: false, aria: { enabled: true } } as never);
+    const said = box.getAttribute("aria-label");
+    chart.dispose();
+    return said;
+  };
+  const desktop = card(id, view(lineup)), built = narrowed(desktop, PHONE);
+  // The chart's hover formatter writes a row's "not recorded" and its count.
+  expect(built.opt.tooltip).toBe(desktop.opt.tooltip);
+  const said = spoken(desktop, DESKTOP);
+  expect(said).toBeTruthy();
+  expect(spoken(built, PHONE)).toBe(said);
 });
 
 it("names a task in full on hover, never the label's markup, which ECharts shows where an axis has no formatter", () => {
