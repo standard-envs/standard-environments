@@ -7,7 +7,7 @@ import { useBehindForksSummary } from "@/data/behind-forks-hooks";
 import { zeroCustomBenchmark } from "@/data/custom-benchmarks.test-support";
 import { SYNC_TOKEN_PATH } from "./early-mint";
 import { ZERO_PENDING, ZERO_WAIT_DEADLINE_MS } from "./zero-connection";
-import { UUID_PATTERN, isZeroRevoked, zeroPackage, ZeroReadProvider, useInvalidateZeroReadClient, useZeroActiveRuns, useZeroDisplay, useZeroRows, useZeroRunList, useZeroRunsByIds, useZeroBoardParts, useZeroCampaign, useZeroCustomBenchmark, useZeroCampaignCards, useZeroCampaignTasks, useZeroCanonicalMemberPage, useZeroReadClient, useZeroTaskDisplay, useZeroTrialDisplay, useZeroVaultCredentials, useZeroVaultEndpoints, useZeroPluginCards, useZeroPluginPicks, useZeroPluginSettings, useZeroPluginRoleSettings, useZeroPluginSources, useZeroOrganizationDetail, type DisplayView, type ZeroRowsOptions } from "./zero-reads";
+import { UUID_PATTERN, isZeroRevoked, zeroPackage, ZeroReadProvider, useInvalidateZeroReadClient, useZeroActiveRuns, useZeroDisplay, useZeroRows, useZeroRunList, useZeroRunsByIds, useZeroBoardParts, publicSelection, useZeroPublicAnalyze, useZeroCampaign, useZeroCustomBenchmark, useZeroCampaignCards, useZeroCampaignTasks, useZeroCanonicalMemberPage, useZeroReadClient, useZeroTaskDisplay, useZeroTrialDisplay, useZeroVaultCredentials, useZeroVaultEndpoints, useZeroPluginCards, useZeroPluginPicks, useZeroPluginSettings, useZeroPluginRoleSettings, useZeroPluginSources, useZeroOrganizationDetail, type DisplayView, type ZeroRowsOptions } from "./zero-reads";
 import { connectTo, heldZeroImport, openRows, pickRow, resetSync, runRow, sync, syncJwt } from "./zero-reads.test-support";
 import { useZeroNoClientReason } from "./zero-connection";
 
@@ -321,6 +321,40 @@ it("returns a board's parts once they arrive complete, and a revocation when the
   // Measured cold start: an empty "complete" comes before the grant replicates; still pending.
   act(() => sync.listeners[1](undefined, "complete"));
   expect(screen.getByTestId("parts")).toHaveTextContent("pending");
+});
+
+it("names a public selection by lower-cased ids, its empty partition as the default, and nothing for an id that is no UUID", () => {
+  const benchmark = "C01BEB85-F6C3-41D8-969C-CD36A344EF8E", group = "AAAAAAAA-0000-4000-8000-000000000000";
+  expect(publicSelection({ kind: "custom", id: benchmark, groupId: group, partitionId: "" }))
+    .toEqual({ benchmarkId: benchmark.toLowerCase(), groupId: group.toLowerCase(), partitionId: null });
+  expect(publicSelection({ kind: "custom", id: benchmark, groupId: group, partitionId: "p-1" })).toMatchObject({ partitionId: "p-1" });
+  expect(publicSelection({ kind: "custom", id: benchmark, settingsId: group })).toEqual({ benchmarkId: benchmark.toLowerCase(), settingsId: group.toLowerCase() });
+  expect(publicSelection({ kind: "custom", id: benchmark, settingsId: "" })).toBeUndefined();
+  expect(publicSelection({ kind: "custom", id: "not-a-uuid", groupId: group, partitionId: null })).toBeUndefined();
+});
+
+it("returns a public selection's grant with its parts and its outcome, and a withdrawal when the grant goes", async () => {
+  vi.stubEnv("NEXT_PUBLIC_GE_ZERO_URL", "https://sync.example.test");
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ token: syncJwt("sync-jwt"), expires_at: 9999999999 })));
+  const benchmark = "c01beb85-f6c3-41d8-969c-cd36a344ef8e", group = "aaaaaaaa-0000-4000-8000-000000000000";
+  /** Name one shared read's answer. */
+  const said = (answer: unknown) => (answer === ZERO_PENDING ? "pending" : answer === undefined ? "rest"
+    : typeof answer === "object" && answer && "zeroReadRevokedAt" in answer ? "revoked" : JSON.stringify(answer));
+  /** Show what the hook returns for the selection. */
+  function Probe() {
+    const { grant, state } = useZeroPublicAnalyze({ kind: "custom", id: benchmark, groupId: group, partitionId: "" }, true);
+    return <><span data-testid="grant">{said(grant)}</span><span data-testid="state">{said(state)}</span></>;
+  }
+  render(<ZeroReadProvider><Probe /></ZeroReadProvider>);
+  await waitFor(() => expect(sync.listeners).toHaveLength(2));
+  expect(sync.queries).toEqual([{ benchmarkId: benchmark, groupId: group, partitionId: null }, { benchmarkId: benchmark, groupId: group, partitionId: null }]);
+  const part = { boardId: "b1", part: '["board"]', digest: "d", content: { cells: [] } };
+  act(() => sync.listeners[0]({ boardId: "b1", key: "audience:signed_in", status: { board_id: "b1" }, parts: [part], judgeParts: [] }, "complete"));
+  expect(screen.getByTestId("grant")).toHaveTextContent(JSON.stringify({ status: { board_id: "b1" }, parts: [{ part: '["board"]', digest: "d", content: { cells: [] } }], judgeParts: [] }));
+  act(() => sync.listeners[1]({ boardId: "b1", key: "audience:signed_in", waiting: true }, "complete"));
+  expect(screen.getByTestId("state")).toHaveTextContent('{"waiting":true}');
+  act(() => sync.listeners[0](undefined, "complete"));
+  expect(screen.getByTestId("grant")).toHaveTextContent("revoked");
 });
 
 it("returns a campaign's tiles once they arrive complete, and a revocation when they go", async () => {

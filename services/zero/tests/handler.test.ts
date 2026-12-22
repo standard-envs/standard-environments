@@ -391,6 +391,59 @@ test('board parts open under one of the board\'s stored keys and nothing else, n
   assert.equal(malformed.status, 400);
 });
 
+/** The selection's shared answer: its own row under a held key, both boards' parts beside it, never a board id from the caller. */
+test('a public selection opens its shared answer and both boards\' parts under one held key', async () => {
+  for (const [args, guards] of [
+    [{benchmarkId, settingsId: taskId}, [['settings_id', '=', taskId]]],
+    [{benchmarkId, groupId: taskId}, [['group_id', '=', taskId], ['is_default', '=', true]]],
+    [{benchmarkId, groupId: taskId, partitionId: ''}, [['group_id', '=', taskId], ['is_default', '=', true]]],
+    [{benchmarkId, groupId: taskId, partitionId: 'p-1'}, [['group_id', '=', taskId], ['partition_id', '=', 'p-1']]],
+  ] as const) {
+    const response = await handleRequest(request('analyzeBoards.publicSelection', args));
+    assert.equal(response.status, 200);
+    const ast = (await response.json()).queries[0].ast as QueryAST & {limit?: number; related?: NonNullable<Predicate['related']>[]};
+    assert.equal(ast.table, 'public_analyze_boards');
+    requireScalar(ast, 'benchmark_id', '=', benchmarkId);
+    for (const [column, op, value] of guards) requireScalar(ast, column, op, value);
+    requireScalar(ast, 'key', 'IN', KEYS);
+    assert.equal(ast.limit, 1);
+    assert.equal(conjuncts(ast.where).some(condition => condition.type === 'or'), false, 'a selection opens by nothing else');
+    const related = (ast.related ?? []).filter(item => item.subquery.table === 'analyze_board_parts');
+    assert.deepEqual(related.map(item => item.correlation).sort((a, b) => a.parentField[0].localeCompare(b.parentField[0])),
+      [{parentField: ['board_id'], childField: ['board_id']}, {parentField: ['judge_board_id'], childField: ['board_id']}]);
+    for (const parts of related) requireScalar(parts.subquery, 'part', 'NOT LIKE', '["pageEvidence"%');
+  }
+});
+
+test('a public selection\'s stored outcome opens by the same selection and a held key, with no parts', async () => {
+  for (const [args, guards] of [
+    [{benchmarkId, settingsId: taskId}, [['settings_id', '=', taskId]]],
+    [{benchmarkId, groupId: taskId}, [['group_id', '=', taskId], ['is_default', '=', true]]],
+    [{benchmarkId, groupId: taskId, partitionId: ''}, [['group_id', '=', taskId], ['is_default', '=', true]]],
+    [{benchmarkId, groupId: taskId, partitionId: 'p-1'}, [['group_id', '=', taskId], ['partition_id', '=', 'p-1']]],
+  ] as const) {
+    const response = await handleRequest(request('analyzeBoards.publicState', args));
+    assert.equal(response.status, 200);
+    const ast = (await response.json()).queries[0].ast as QueryAST & {limit?: number; related?: unknown[]};
+    assert.equal(ast.table, 'public_analyze_states');
+    requireScalar(ast, 'benchmark_id', '=', benchmarkId);
+    for (const [column, op, value] of guards) requireScalar(ast, column, op, value);
+    requireScalar(ast, 'key', 'IN', KEYS);
+    assert.equal(ast.limit, 1);
+    assert.equal(conjuncts(ast.where).some(condition => condition.type === 'or'), false, 'a selection opens by nothing else');
+    assert.equal(ast.related, undefined);
+  }
+});
+
+test('a public selection naming a board, both a setup and a group, or neither is refused before the stored list is read', async () => {
+  for (const name of ['analyzeBoards.publicSelection', 'analyzeBoards.publicState']) {
+    for (const args of [{benchmarkId, boardId: taskId}, {benchmarkId, settingsId: taskId, groupId: taskId}, {benchmarkId}, {settingsId: taskId},
+      {benchmarkId: 'not-a-benchmark', settingsId: taskId}, {benchmarkId, settingsId: taskId, key: 'audience:signed_in'}]) {
+      assert.equal((await handleRequest(request(name, args), unread)).status, 400, `${name} ${JSON.stringify(args)}`);
+    }
+  }
+});
+
 for (const [query, owner, table] of [['leaderboards.modelPage', 'benchmark', 'analyze_model_stats'], ['leaderboards.datasetModelPage', 'dataset', 'analyze_dataset_model_stats']] as const) {
   test(`${query} reads its ${owner} setup's stored page by the page's stored keys`, /** The setup's row in its owner kind's table, key-matched. */ async () => {
     const response = await handleRequest(request(query, {settingsId: taskId}));
@@ -598,7 +651,8 @@ test('a runs query is open to the viewer\'s stored keys and nothing else', async
 /** The list is read for every transform, so a transform that kept an earlier one's keys would leave a revoked share readable. */
 test('a key taken from the stored list between two transforms is gone from the second, for every keyed query', async () => {
   const asked = [...everyRunsQuery, {name: 'jobs.viewport', args: {jobIds: [taskId]}}, ...everyGroupQuery, {name: 'tasks.display', args: {taskId}},
-    {name: 'trials.display', args: {trialId: taskId}}, {name: 'analyzeBoards.parts', args: {boardId: taskId}}, {name: 'viewer.generation', args: {}},
+    {name: 'trials.display', args: {trialId: taskId}}, {name: 'analyzeBoards.parts', args: {boardId: taskId}},
+    {name: 'analyzeBoards.publicSelection', args: {benchmarkId, settingsId: taskId}}, {name: 'analyzeBoards.publicState', args: {benchmarkId, groupId: taskId}}, {name: 'viewer.generation', args: {}},
     {name: 'viewer.profile', args: {}}, {name: 'apiKeys.own', args: {}}, {name: 'apiKeys.runs', args: {prefix: 'key-a'}}, {name: 'gatewayCallDeletions.own', args: {}}, {name: 'repoSources.own', args: {}}, {name: 'repoSources.imports', args: {sourceId: taskId}}, {name: 'agentVerdicts.list', args: {plugin: false}}, {name: 'agentPickCards.own', args: {}},
     {name: 'vault.credentials', args: {}}, {name: 'vault.options', args: {}}, {name: 'vault.endpoints', args: {}},
     {name: 'plugins.sources', args: {plugin: 'alert-triage'}}, {name: 'plugins.cards', args: {}}, {name: 'plugins.picks', args: {}}, {name: 'plugins.settings', args: {}}, {name: 'plugins.roleSettings', args: {}},
@@ -662,7 +716,7 @@ test('a key taken from the stored list between two transforms is gone from the s
     (await runsAsts(asked, undefined, viewer)).asts.map(ast => {
       const viaExists = keyTests(ast, 'IN').map(condition => keyTest(condition)!.right?.value);
       if (viaExists.length > 0) return viaExists;
-      return ['benchmark_facet_viewer_only_counts', 'analyze_board_keys'].includes(ast.table)
+      return ['benchmark_facet_viewer_only_counts', 'analyze_board_keys', 'public_analyze_boards', 'public_analyze_states'].includes(ast.table)
         ? conjuncts(ast.where)
           .filter(/** Match a direct root `key IN` filter on a key-rooted read. */ c => c.type === 'simple' && c.op === 'IN' && c.left?.name === 'key')
           .map(/** Extract the viewer key list tested on the root table. */ c => c.right?.value)

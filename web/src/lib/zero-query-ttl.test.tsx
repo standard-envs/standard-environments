@@ -520,6 +520,7 @@ it("passes a 1-minute TTL (never numeric 60 ms) from every Zero read hook and pr
     zeroReads.useZeroCustomMemberList(UUID, true);
     zeroReads.useZeroCommunityBenchmarks(true);
     zeroReads.useZeroBoardParts("board-1", true);
+    zeroReads.useZeroPublicAnalyze({ kind: "custom", id: UUID, groupId: UUID, partitionId: null }, true);
     zeroReads.useZeroCampaign("camp-1", true);
     zeroReads.useZeroCampaignList(true);
     zeroReads.useZeroCampaignCards(["camp-1"], true);

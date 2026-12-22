@@ -98,6 +98,9 @@ export const runFamilyArgs = z.object({family: z.string().regex(/^[^/]+\/.+$/)})
 const jobViewportArgs = z.object({jobIds: z.array(z.uuid()).min(1).max(100)});
 /** One stored Analyze board, by the id its parts carry. */
 const boardArgs = z.object({boardId: z.uuid()});
+/** A public benchmark's Analyze selection: its model setup, or a group and a partition (its default when null or empty, as REST reads it). */
+export const publicBoardArgs = z.union([z.object({benchmarkId: z.uuid(), settingsId: z.uuid()}).strict(),
+  z.object({benchmarkId: z.uuid(), groupId: z.uuid(), partitionId: leaderboardPageArgs.shape.partitionId}).strict()]);
 /** One campaign, by id. */
 const campaignArgs = z.object({campaignId: z.uuid()});
 /** The campaigns a page lists, so each card stays live. */
@@ -499,6 +502,26 @@ export const coreQueryDefinitions = {
       return (keys ? rows.where('key', 'IN', keys) : rows)
         .related('parts', /** The document's parts, never its evidence. */ parts => parts.where('part', 'NOT LIKE', `["${PAGE_EVIDENCE}"%`))
         .one();
+    }),
+    // A public benchmark's shared answer (ADR-0061): the stored status with its main and judge parts under one row,
+    // so the page never draws a status with another answer's parts; the selection, never a board id, names it.
+    publicSelection: defineQuery(publicBoardArgs, /** The selection's shared answer and both boards' parts, under one of the viewer's keys. */ ({args, ctx}) => {
+      const keys = ctx.keys;
+      let chosen = zql.publicAnalyzeBoards.where('benchmarkId', args.benchmarkId);
+      chosen = 'settingsId' in args ? chosen.where('settingsId', args.settingsId)
+        : chosen.where('groupId', args.groupId).where(({cmp}) => args.partitionId ? cmp('partitionId', args.partitionId) : cmp('isDefault', true));
+      return (keys ? chosen.where('key', 'IN', keys) : chosen)
+        .related('parts', /** The main board's document parts, never its evidence. */ parts => parts.where('part', 'NOT LIKE', `["${PAGE_EVIDENCE}"%`))
+        .related('judgeParts', /** The judge pairing's document parts, never its evidence. */ parts => parts.where('part', 'NOT LIKE', `["${PAGE_EVIDENCE}"%`))
+        .one();
+    }),
+    // A public selection with no shared answer: `waiting` while its partition is built; it carries no parts.
+    publicState: defineQuery(publicBoardArgs, /** The selection's stored non-grant outcome, under one of the viewer's keys. */ ({args, ctx}) => {
+      const keys = ctx.keys;
+      let chosen = zql.publicAnalyzeStates.where('benchmarkId', args.benchmarkId);
+      chosen = 'settingsId' in args ? chosen.where('settingsId', args.settingsId)
+        : chosen.where('groupId', args.groupId).where(({cmp}) => args.partitionId ? cmp('partitionId', args.partitionId) : cmp('isDefault', true));
+      return (keys ? chosen.where('key', 'IN', keys) : chosen).one();
     }),
   },
   campaigns: {
