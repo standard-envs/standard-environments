@@ -121,6 +121,8 @@ warns about a failed Zero build, and Deploy builds Zero again; if that build fai
 is on, Deploy stops at its Zero step without releasing the web, and the next release tries
 again.
 
+When `scripts/build_hosted_image.py` receives `--hosted-dir`, `--hosted-sha` and optional `--hosted-profile` (default `production`), the combined images (`control-plane`, `web`, `zero`) compose from that exact public+private commit pair while `runtime` and `plugin-run` ignore the hosted flags and stay byte-identical to standalone public builds. In paired mode, `control-plane` patches only the `if __name__ == "__main__":` tails of `ge_api.serve`, `ge_api.cli`, `ge_worker.main` and `ge_worker.billing_job` inside the staged wheels (keeping `main(...)` callable with no recursion and failing staging if any tail drifts), archives `ge_hosted/` at `--hosted-sha`, assembles both Alembic branches through the private checkout's `scripts/assemble_migrations.py`, passes `GE_HOSTED_PROFILE` into `images/control-plane/Dockerfile` (which registers `/app` via `ge_hosted_app.pth` and verifies `ge_hosted.{api,billing_job,cli,serve,worker}` imports at build time), and emits top-level `alembic_head` (sorted effective heads read from the assembled `HEAD` file, comma-joined), `private_commit`, `hosted_profile` and (in `--build-record` mode) `build_private_commit` on its JSON row; standalone public rows keep their existing shape. Paired `web` and `zero` stage through the private checkout's `scripts/assemble_web_zero.py`, hashing the composed `web` context and normalized staged `zero` inputs respectively so a web-only hosted change leaves `zero`'s tag unchanged. Paired builds never take the public-only `commit_tag` reuse shortcut and verify `hosted_profile`, `build_private_commit` and `alembic_head` on `--build-record` reuse.
+
 The tag is trusted because only the project's owners and editors can write the `ge` registry, and each
 of them can already write `zero.json`, which picks Zero's image. A record of built digests in the
 release bucket would have those same writers, so none is kept. Checked on 2026-11-16 with read-only
@@ -627,8 +629,11 @@ Git roots and revisions, and removes `.hosted/` after the image step. When no
 pair is set, the checkout and the verify step read an empty JSON object, so a
 skipped step still parses. The optional `pair` field records each repository,
 SHA and CI workflow run ID plus the Build run ID and attempt as `release_id`.
-This identifies a checkout. The image builder still archives public HEAD, and
-the record does not establish what was deployed.
+This identifies a checkout. When a pair is set, Build passes it to
+`scripts/build_hosted_image.py` for `control-plane`, `web` and `zero` (while
+`runtime` and `plugin-run` stay public-only); when no pair is set, every image
+builds standalone from public HEAD. The record does not establish what was
+deployed.
 
 Each lookup reads the pages of unexpired `hosted-image-build` Actions artifacts
 in order of creation, newest first. A no-op Build has no artifact and does not
