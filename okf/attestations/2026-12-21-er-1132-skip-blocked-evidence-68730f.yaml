@@ -1,10 +1,10 @@
 - note: "okf/architectures/task-qa.md"
   by: "agent10/er-1132"
-  at: "2026-12-21T23:43:45.000000Z"
+  at: "2026-12-21T23:09:10.999632Z"
   kind: reread
   status: pass
   method: "Scoped check: read the edited Task QA note paragraph (task-qa.md lines 306-313) against workspace.tsx lines 124-138 and task-qa.tsx lines 20-32 in this worktree; the rest of the note was not re-read."
-  details: "STA-1132: blocked values pick/closed for a normal start skip the start-evidence read; an open precreate keeps its read and guard; saved chats stay available and only the pick notice keeps its setup link."
+  details: "STA-1132: blocked normal start skips start-evidence read; an open precreate keeps its read and guard; saved chats stay available and only the pick notice keeps its setup link."
 - note: "okf/architectures/benchmark-builder.md"
   by: "agent10/er-1132"
   at: "2026-12-21T23:09:13.723330Z"
@@ -19,3 +19,10 @@
   status: unknown
   method: "Dependency-only: searched both notes for task-qa references and read matching lines earlier (benchmark-builder.md lines 1-35 and 258-262, task-qa-comparisons.md lines 1-45); did not re-read either note in full."
   details: "task-qa.md wording update for the blocked start-evidence skip; these two notes concern launch access and comparison preparation, not that read."
+- note: "okf/architectures/task-qa.md"
+  by: "agent10/er-1132"
+  at: "2026-12-22T00:03:57.857276Z"
+  kind: reread
+  status: pass
+  method: "Scoped check: read the edited Task QA note paragraph (task-qa.md lines 306-313) against workspace.tsx lines 124-138 and task-qa.tsx lines 20-32 in this worktree; the rest of the note was not re-read."
+  details: "Review round 2 wording fix: blocked values pick/closed for a normal start skip the start-evidence read; an open precreate keeps its read and guard; saved chats stay available and only the pick notice keeps its setup link."
