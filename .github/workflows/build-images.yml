@@ -45,6 +45,7 @@ jobs:
       deployments: read
     outputs:
       build: ${{ steps.check.outputs.deploy }}
+      pair: ${{ steps.resolve.outputs.pair }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -59,14 +60,45 @@ jobs:
           python3 scripts/deploy_decide.py build-admission --head "$HEAD_SHA" \
             --repository "$GITHUB_REPOSITORY" --summary "$GITHUB_STEP_SUMMARY" \
             --cancel-older >> "$GITHUB_OUTPUT"
+      - name: Read the hosted main ref and CI marker after admission
+        if: steps.admission.outputs.current == 'true' && vars.HOSTED_READER_APP_ID != ''
+        id: reader
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ vars.HOSTED_READER_APP_ID }}
+          private-key: ${{ secrets.HOSTED_READER_PRIVATE_KEY }}
+          owner: standard-envs
+          repositories: standard-environments-cloud
+          permission-contents: read
+          permission-actions: read
+      - name: Select the checked sources
+        id: resolve
+        if: steps.reader.outcome == 'success'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          PUBLIC_CHECK_ID: ${{ github.event.workflow_run.id }}
+          HOSTED_REPOSITORY: standard-envs/standard-environments-cloud
+          HOSTED_READER_TOKEN: ${{ steps.reader.outputs.token }}
+        run: |
+          set -euo pipefail
+          selection="$RUNNER_TEMP/hosted-sources.json"
+          python3 scripts/hosted_build_record.py "$selection" --resolve
+          jq -r '"private_changed=\(.private_changed)", (.pair // empty | "pair=\(tojson)")' \
+            "$selection" >> "$GITHUB_OUTPUT"
       - name: Decide whether anything the images carry changed since the last production release
         if: steps.admission.outputs.current == 'true'
         id: check
         env:
+          PRIVATE_CHANGED: ${{ steps.resolve.outputs.private_changed }}
           GH_TOKEN: ${{ github.token }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
         run: |
           set -euo pipefail
+          if [[ "$PRIVATE_CHANGED" == true ]]; then
+            echo "deploy=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           since="$(infra/main-vm/last-release.sh sha)"
           python3 scripts/deploy_decide.py pending \
             --since "$since" --head "$HEAD_SHA" >> "$GITHUB_OUTPUT"
@@ -88,12 +120,43 @@ jobs:
       # CodeQL alert 62 (cache poisoning) is a false positive: this job needs `pending`'s
       # admission and the main ref, and `build_admission` (deploy_decide.py) refuses a head
       # that is not main's tip, so the checkout above is main's own merged commit.
+      - name: Authorize checkout of the selected hosted revision
+        if: needs.pending.outputs.pair != ''
+        id: reader
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ vars.HOSTED_READER_APP_ID }}
+          private-key: ${{ secrets.HOSTED_READER_PRIVATE_KEY }}
+          owner: standard-envs
+          repositories: standard-environments-cloud
+          permission-contents: read
+      - name: Check out the hosted revision
+        id: hosted_checkout
+        if: needs.pending.outputs.pair != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ fromJSON(needs.pending.outputs.pair).private.repository }}
+          ref: ${{ fromJSON(needs.pending.outputs.pair).private.sha }}
+          token: ${{ steps.reader.outputs.token }}
+          path: .hosted
+          persist-credentials: false
+      - name: Verify both checkout roots and revisions
+        if: needs.pending.outputs.pair != ''
+        env:
+          PUBLIC_SHA: ${{ fromJSON(needs.pending.outputs.pair).public.sha }}
+          PRIVATE_SHA: ${{ fromJSON(needs.pending.outputs.pair).private.sha }}
+        run: |
+          set -euo pipefail
+          python3 scripts/hosted_checkout.py verify
+          test "$(git rev-parse HEAD)" = "$PUBLIC_SHA"
+          test "$(git -C .hosted rev-parse HEAD)" = "$PRIVATE_SHA"
       - name: Read the preceding successful Build's image record
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/hosted_build_record.py "$RUNNER_TEMP/previous-hosted-image-build.json"
       - name: Build and push the release images for this commit
         env:
+          HOSTED_PAIR: ${{ needs.pending.outputs.pair }}
           GE_RELEASES_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
@@ -116,7 +179,14 @@ jobs:
             echo "::warning title=Zero image not built::the next built commit retries"
           fi
           jq -s --argjson attempt "$GITHUB_RUN_ATTEMPT" \
-            '{run_attempt: $attempt, images: .}' "$rows"/*.json > "$RUNNER_TEMP/hosted-image-build.json"
+            '{run_attempt: $attempt, images: .}
+             | if ($ENV.HOSTED_PAIR // "") == "" then . else
+                 .pair = ($ENV.HOSTED_PAIR | fromjson)
+                 | .pair.release_id = "\($ENV.GITHUB_RUN_ID)-\($attempt)"
+               end' "$rows"/*.json > "$RUNNER_TEMP/hosted-image-build.json"
+      - name: Remove the hosted checkout from Beast
+        if: always() && steps.hosted_checkout.outcome != '' && steps.hosted_checkout.outcome != 'skipped'
+        run: rm -rf -- "${GITHUB_WORKSPACE:?}/.hosted"
       # Release-critical, immutable: a failed sidecar build fails Build, and a release of
       # that commit fails in Deploy's sidecar lookup. Deploy alone moves the live :main tag.
       - name: Build and push the egress sidecar

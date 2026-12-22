@@ -60,8 +60,10 @@ hour: four hours had been chosen only to deploy less often, and an hour is the w
 
 1. **A merge builds its images and stops.** CI and Build images run on every merge as
    before. Build pushes `sha-<commit>` images and the egress sidecar for the tip it admits;
-   it skips a commit a newer merge superseded, and its `build` job skips when nothing
-   changed since the last release. Migrate database no longer follows Build images.
+   it skips a commit a newer merge superseded. A newly checked hosted revision
+   also starts the build, even if the public image inputs are unchanged since the
+   last release. Otherwise the public diff decides whether to build. Migrate
+   database no longer follows Build images.
 2. **A published GitHub release ships its tag's commit.** The orchestrator cuts one with
    `gh release create "r$(date -u +%Y%m%d-%H%M)" --target <sha> --generate-notes`, where
    `<sha>` is the full 40-character SHA of a `main` commit whose Build images `build`
