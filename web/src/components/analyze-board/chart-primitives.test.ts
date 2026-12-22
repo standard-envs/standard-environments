@@ -89,13 +89,13 @@ const CAPABILITIES: [string, number][] = [["Coding & Software Maintenance", 90],
   ["Data Analysis & Modeling", 35], ["Research & Information Retrieval", 30], ["Planning & Optimization", 25], ["Tool & API Use", 20], ["Workflow Execution", 15],
   ["Perception & Multimodal Understanding", 12], ["Content Transformation", 10], ["Scientific Experimentation", 8], ["Communication & Support", 6],
   ["Computer & GUI Use", 5], ["Memory & Context Management", 4], ["Games & Simulation", 2], ["Safety & Robustness", 1]];
-/** A ring axis of those sixteen capabilities. */
-const capabilities = (): SectorAxis => ({ ...tenSectors(), axis: "capability", unlabelled: 0,
-  terms: CAPABILITIES.map(([label, tasks], i) => ({ key: `c${i}`, label, tasks, thin: false, task_keys: [] })) });
+/** A ring axis of *sectors*, those sixteen capabilities unless told. */
+const capabilities = (sectors = CAPABILITIES): SectorAxis => ({ ...tenSectors(), axis: "capability", unlabelled: 0,
+  terms: sectors.map(([label, tasks], i) => ({ key: `c${i}`, label, tasks, thin: false, task_keys: [] })) });
 
 /** Each label the ring draws in a *width* px wide card at *size*: its printed lines, and where they sit. */
-function ringLabels(width: number, size: number) {
-  const built = sectorPie(view(), capabilities(), size, undefined, width);
+function ringLabels(width: number, size: number, sectors = CAPABILITIES) {
+  const built = sectorPie(view(), capabilities(sectors), size, undefined, width);
   const chart = echarts.init(null, null, { renderer: "svg", ssr: true, width, height: built.h });
   chart.setOption({ ...built.opt, animation: false });
   const svg = new DOMParser().parseFromString(chart.renderToSVGString(), "image/svg+xml");
@@ -126,6 +126,14 @@ it("never breaks a word on a phone: a slice whose name does not fit keeps its sh
   const printed = ringLabels(326, 326).map(named).filter(Boolean);
   expect(printed.length).toBeGreaterThan(0);
   for (const name of printed) for (const word of name.split(" ")) expect(words, name).toContain(word);
+});
+
+it("leaves no slice wide enough for its share bare on a phone: a name the ring cannot stack clear gives way to the share", () => {
+  // Eight sectors whose names a phone's ring cannot all stack: one of 18 tasks in 173 was drawn with neither.
+  const crowded: [string, number][] = [["Computer & GUI Use", 45], ["Content Transformation", 37], ["Perception & Multimodal Understanding", 36],
+    ["Coding & Software Maintenance", 34], ["Analysis & Reasoning", 18], ["Knowledge & Question Answering", 1], ["Communication & Support", 1], ["Data Analysis & Modeling", 1]];
+  const shares = ringLabels(324, 324, crowded).map((label) => label.lines.join(" ").match(/[\d.]+%$/)![0]);
+  expect(shares.filter((share) => parseFloat(share) >= 10).sort()).toEqual(["10%", "20%", "21%", "21%", "26%"]);
 });
 
 it("measures a ring name at the weight it prints, so no word breaks beside the ring", () => {

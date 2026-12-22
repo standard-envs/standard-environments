@@ -103,9 +103,9 @@ const sharedPlaces = (unit: string, values: number[]) => Math.max(0, ...values.f
 const sized = (unit: string, value: number, places: number) => (unit === "percent" ? `${(value * 100).toFixed(places)}%` : value.toFixed(places));
 /** *unit*'s formatter for one chart of *values*: every value in one form, a missing one as a dash. */
 export function chartFmt(unit: string, values: (number | null | undefined)[]): (value: number | null | undefined) => string {
-  if (!SIZED.has(unit)) return (value) => fmt(unit, value);
+  if (!SIZED.has(unit)) return /** *value* as `fmt` prints it. */ (value) => fmt(unit, value);
   const places = sharedPlaces(unit, values.filter((x): x is number => !bad(x)));
-  return (value) => (bad(value) ? "–" : sized(unit, value!, places));
+  return /** *value* in the chart's one form. */ (value) => (bad(value) ? "–" : sized(unit, value!, places));
 }
 /** A chart narrower than this, in px, is laid out for a phone: a layout choice that limits no data. */
 const NARROW = 480;
@@ -125,18 +125,18 @@ interface Series { type?: string; name?: string; yAxisIndex?: number; data?: unk
 /** An option's one-or-many field as a list. */
 const list = <X,>(x: unknown): X[] => (x === undefined ? [] : ([] as X[]).concat(x as X));
 
-/** How wide *text* prints in *size* px *family*, estimated where there is no canvas. */
-function wide(text: string, size: number, family = "sans-serif"): number {
+/** How wide *text* prints in *size* px *family* at *weight*, estimated where there is no canvas. */
+function wide(text: string, size: number, family = "sans-serif", weight = 400): number {
   const pen = measurePen();
-  if (pen) pen.font = `${size}px ${family}`;
+  if (pen) pen.font = `${weight} ${size}px ${family}`;
   return pen ? pen.measureText(text).width : text.length * NAME_CHAR;
 }
 
 /** *text* broken at its spaces into lines that each fit *room* px, a longer word keeping a line to itself. */
-function wrapped(text: string, room: number, size: number, family: string): string[] {
+function wrapped(text: string, room: number, size: number, family: string, weight = 400): string[] {
   return text.split(" ").reduce<string[]>((lines, word) => {
     const joined = lines.length ? `${lines.at(-1)} ${word}` : word;
-    return lines.length && wide(joined, size, family) <= room ? [...lines.slice(0, -1), joined] : [...lines, word];
+    return lines.length && wide(joined, size, family, weight) <= room ? [...lines.slice(0, -1), joined] : [...lines, word];
   }, []);
 }
 
@@ -231,8 +231,8 @@ function uprightLabels(unit: string, value: number, places: number): string[] {
 }
 /** The units whose upright bars all take one form; money and token counts keep each bar's own significant digits. */
 const SHARED = new Set([...SIZED, "seconds", "milliseconds"]);
-/** Upright bar labels for a chart of *values*: in a `SHARED` unit, the most precise form that fits *room* px on every bar and
-    shows no nonzero value as zero, else the most compact such one; otherwise each bar's most precise that fits. */
+/** Upright bar labels for a chart of *values*: a `SHARED` unit takes one form, preferring one that prints no nonzero value
+    as zero: the most precise fitting *room* px on every bar, else the most compact; other units fit bar by bar. */
 export function uprightFormat(unit: string, values: number[], room: number, font: string): (value: number) => string {
   const pen = measurePen();
   /** Put the label's font on the shared pen, which other charts set to their own. */
@@ -240,6 +240,7 @@ export function uprightFormat(unit: string, values: number[], room: number, font
   /** Whether every line of *label* fits the slot. */
   const fits = (label: string) => label.split("\n").every((line) => (pen ? pen.measureText(line).width : line.length * NAME_CHAR) <= room);
   if (!SHARED.has(unit)) return (value) => {
+    /** *value*'s most precise label that fits the slot, else its most compact. */
     aim();
     const labels = uprightLabels(unit, value, 0);
     return labels.find(fits) ?? labels.at(-1)!;
@@ -249,7 +250,7 @@ export function uprightFormat(unit: string, values: number[], room: number, font
   const bars = values.map((value) => uprightLabels(unit, value, places));
   const honest = (bars[0] ?? []).map((_, i) => i).filter((i) => bars.every((labels, k) => !values[k] || /[1-9]/.test(labels[i])));
   const pick = honest.find((i) => bars.every((labels) => fits(labels[i]))) ?? honest.at(-1) ?? 0;
-  return (value) => uprightLabels(unit, value, places)[pick];
+  return /** *value* in the form picked for every bar. */ (value) => uprightLabels(unit, value, places)[pick];
 }
 
 /** The ring's largest size: a layout size that limits no data, keeping the composition card on one 1440x900 screen with the
@@ -386,6 +387,7 @@ export function sectorSlices(v: View, axis: SectorAxis, definitions?: ReadonlyMa
   const shades = RING_SHADES[isDark(v.T) ? "dark" : "light"];
   return [
     ...axis.terms.map((t, i) => {
+      /** *t*'s slice in the grey of its place. */
       // Shades cycle by place; a last slice that would meet the first in one shade takes the second.
       const meets = !axis.unlabelled && i > 0 && i === axis.terms.length - 1 && i % shades.length === 0;
       return { key: t.key, name: t.label, tasks: t.tasks, color: shades[meets ? 1 : i % shades.length], definition: definitions?.get(`${axis.axis}|${t.key}`) };
@@ -405,18 +407,27 @@ export function sectorPie(v: View, axis: SectorAxis, size: number, definitions?:
   // The ring is sized by *size*, so it keeps one size at any group count; a narrow box shrinks it to leave its names room.
   const outer = Math.round(Math.max(size * RING_EDGE[0], Math.min(size * RING_EDGE[1], width / 2 - RING_NAME - RING_LEAD)));
   const inner = Math.round(outer * RING_HOLE), room = Math.floor(width / 2 - outer - RING_LEAD);
-  const pen = measurePen();
-  if (pen) pen.font = `600 11px ${v.T.font}`;
   /** Whether every word of *name* fits the column beside the ring, so none breaks. */
-  const fits = (name: string) => name.split(" ").every((word) => (pen ? pen.measureText(word).width : word.length * NAME_CHAR) <= room);
+  const fits = (name: string) => name.split(" ").every((word) => wide(word, 11, v.T.font, 600) <= room);
   // The angle a share's width spans on the ring's middle circle; a narrower slice with no name beside it shows no label.
   const least = (RING_LABEL_PX / ((outer + inner) / 2)) * (180 / Math.PI);
+  // A ring shrunk for its names has no room for them along its curve: ECharts pushes one over the ring and hides it, share and all.
+  // So they stand in a column beside it, as many a side as its height holds, ECharts keeping 1 px clear above and below each.
+  const narrow = width / 2 - RING_NAME - RING_LEAD < size * RING_EDGE[1], stacked = [0, 0];
+  let passed = 0;
   // A share printed on its slice takes whichever of the text colour and the darker of the page and panel reads better
   // on it, as the landing ring does; the dark page is darker than its panel, the light page lighter.
   const data = slices.map((s) => {
+    /** One slice: named beside the ring where the name fits its side, else with its share on it. */
+    const side = passed + s.tasks / 2 < total / 2 ? 0 : 1, tall = wrapped(`${s.name} ${share(s.tasks)}`, room, 11, v.T.font, 600).length * 12 + 2;
+    passed += s.tasks;
     const slice = { name: s.name, value: s.tasks, definition: s.definition, itemStyle: { color: s.color } };
-    if (fits(s.name)) return { ...slice, labelLine: { show: true },
-      label: { position: "outside", color: v.T.ink, width: room, overflow: "break", formatter: () => `${drawnText(s.name)} ${share(s.tasks)}` } };
+    if (fits(s.name) && (!narrow || stacked[side] + tall <= size)) {
+      stacked[side] += tall;
+      return { ...slice, labelLine: { show: true },
+        label: { position: "outside", ...(narrow ? { alignTo: "edge", edgeDistance: 0, bleedMargin: 0 } : {}), color: v.T.ink, width: room, overflow: "break",
+          formatter: () => `${drawnText(s.name)} ${share(s.tasks)}` } };
+    }
     return { ...slice, label: { show: (s.tasks / total) * 360 >= least, color: inkOn(s.color, [darkest([v.T.panel, v.T.bg]), v.T.ink], v.T.panel) },
       emphasis: { label: { color: v.T.panel } } };
   });

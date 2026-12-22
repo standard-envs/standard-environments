@@ -585,7 +585,8 @@ export function headToHead(v: View): Built {
     if (bad(r.ci_low)) return "none";
     const ends = [r.ci_low, r.ci_high];
     // An end still zero at 6 decimals is rounding noise.
-    const places = [2, 3, 4, 5].find((p) => ends.every((x) => !x || Math.abs(x) >= 0.5 * 10 ** -p)) ?? 6;
+    const places = [2, 3, 4, 5].find(/** Whether *p* decimals keep each nonzero end from reading zero. */ (p) =>
+      ends.every(/** Whether *x* is zero or survives rounding. */ (x) => !x || Math.abs(x) >= 0.5 * 10 ** -p)) ?? 6;
     return ends.map((x) => signed(x, places)).join(" to ");
   };
   /** What a pair's interval is called: only a Holm family pair's is widened, and equal differences have none to widen. */

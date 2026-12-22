@@ -1,6 +1,7 @@
 // The public Benchmarks page's Analysis tile: the Domain / Capability switch, its chips and ring, and the picked term's scores, from the `analysis` part.
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { test } from "node:test";
 import { parseHTML } from "linkedom";
 import { analysisLayout } from "../src/lib/public-benchmark/analysis.ts";
@@ -89,8 +90,8 @@ test("hovering or tapping a slice shows its domain's name, definition, tasks and
   assert.deepEqual([slice.label.position, slice.labelLine.show, slice.label.formatter()], ["outside", true, "Mathematics 7.9%"]);
 });
 
-/** A page whose Analysis row is *width* px wide, on the Capability axis, with its ring drawn, measuring with *pen* if given. */
-async function capabilityRing(width, pen) {
+/** A page whose Analysis row is *width* px wide, on the Capability axis of *content*, with its ring drawn, measuring with *pen* if given. */
+async function capabilityRing(width, pen, content) {
   const observers = [];
   const kept = globalThis.ResizeObserver;
   globalThis.ResizeObserver = class {
@@ -104,7 +105,7 @@ async function capabilityRing(width, pen) {
   if (pen) canvas.getContext = /** The given pen. */ () => pen;
   try {
     const built = page();
-    built.view.setParts([...parts(), analysisPart()], true);
+    built.view.setParts([...parts(), analysisPart(content)], true);
     await settle();
     Object.defineProperty(section(built.root).querySelector(".analysisRow"), "clientWidth", { value: width, configurable: true });
     for (const callback of observers) callback([]);
@@ -988,6 +989,32 @@ test("drawn through the real chart module, a ring with too many slices drops the
   const shown = (chart.renderToSVGString().match(/>2\.5%</g) ?? []).length;
   chart.dispose();
   assert.ok(shown > 0 && shown < slices.length, `${shown} of ${slices.length} shares drawn`);
+});
+
+test("drawn through the real chart module, a phone's ring leaves no slice wide enough for its share bare", /** Fails if a name pushed over the ring takes a slice's name and share with it. */ async () => {
+  const content = fixture("public-analysis-part.json");
+  const crowded = { coding_software_maintenance: 66, safety_robustness: 42, content_transformation: 41, communication_support: 22,
+    research_information_retrieval: 14, memory_context_management: 3, analysis_reasoning: 2, knowledge_question_answering: 2, computer_gui_use: 2 };
+  content.capabilities = Object.entries(crowded).map(([key, tasks]) => ({ ...sectorAt(content, "capabilities", key), tasks }));
+  // The pen measures as the chart draws, so the names that fit here are the ones a browser would print.
+  const { platformApi } = createRequire(import.meta.resolve("echarts/core"))("zrender/lib/core/platform.js");
+  const pen = { font: "", measureText: /** *text* at the set font. */ text => platformApi.measureText(text, pen.font) };
+  const { root, charts } = await capabilityRing(ROW[390], pen, content);
+  const { use } = await import("echarts/core");
+  const { SVGRenderer } = await import("echarts/renderers");
+  use([SVGRenderer]);
+  const { init } = await import("../src/lib/public-benchmark/analysis-charts.ts");
+  const height = parseInt(section(root).querySelector(".pieFrame").style.height, 10);
+  const chart = init(null, null, { renderer: "svg", ssr: true, width: ROW[390], height });
+  chart.setOption({ ...chartOf(charts, "pie").last, animation: false });
+  const labelled = [];
+  chart._chartsViews[0].group.traverse(/** Note whether a slice draws its label. */ el => {
+    if (el.type === "sector") labelled.push(Boolean(el.getTextContent()) && !el.getTextContent().ignore);
+  });
+  chart.dispose();
+  // 28px of arc on the 64.5px middle circle is 6.9% of the ring: the first five slices of these 194 tasks.
+  assert.equal(labelled.length, 9);
+  assert.deepEqual(labelled.slice(0, 5), [true, true, true, true, true]);
 });
 
 test("the row's column gap comes from the layout, not a second copy in the stylesheet", async () => {

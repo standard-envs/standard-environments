@@ -3361,7 +3361,9 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   ring's middle. `chart-primitives.sectorPie(v, axis, size, definitions, width)` draws the ring `size` px tall in a `width` px box, the `ring` `rowFit`
   gives `SectorRing` and its box, starting at 90 degrees. Its outer radius is 25% to 33% of `size`, smaller in a narrow box to leave a 90 px name column and a
   16 px leader each side (`RING_EDGE`, `RING_NAME`, `RING_LEAD`), and its hole 56/88 of that (`RING_HOLE`). A slice whose name has every word fitting that column
-  is named outside the ring with its share; any other carries its share inside it where its arc spans a 28 px label (`RING_LABEL_PX`), printed in whichever
+  is named outside the ring with its share. Where the box shrinks the ring, those names are aligned to the box's edges, each taking its lines of 12 px and the 1 px ECharts keeps
+  above and below, up to `size` a side, since along a small ring ECharts pushed a name over it and `hideOverlap` then hid that slice's name and share;
+  any other slice carries its share inside it where its arc spans a 28 px label (`RING_LABEL_PX`), printed in whichever
   of the theme's text colour and the darker of its page (`--bg`, `Theme.bg`) and panel colours
   has the higher WCAG contrast on that slice (`board-theme.darkest` and `inkOn`, with `contrast`
   laying the translucent No label grey over the panel): the dark page is darker than its panel,

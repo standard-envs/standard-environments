@@ -336,11 +336,23 @@ function pieOption(analysis: PublicAnalysis, axis: Axis, t: Tokens, pick: string
   const outer = Math.round(Math.max(size * RING_EDGE[0], Math.min(size * RING_EDGE[1], width / 2 - RING_NAME - RING_LEAD)));
   const inner = Math.round(outer * RING_HOLE), room = Math.floor(width / 2 - outer - RING_LEAD);
   if (pen) pen.font = `600 11px ${t.font}`;
+  /** The px *text* prints in the names' face, estimated where there is no canvas. */
+  const run = (text: string) => (pen ? pen.measureText(text).width : text.length * NAME_CHAR);
   /** Whether every word of *name* fits the column beside the ring, so none breaks. */
-  const fits = (name: string) => name.split(" ").every(word => (pen ? pen.measureText(word).width : word.length * NAME_CHAR) <= room);
+  const fits = (name: string) => name.split(" ").every(word => run(word) <= room);
+  /** The lines *text* takes in that column, broken at its spaces. */
+  const lines = (text: string) => text.split(" ").reduce<string[]>(/** *done* with *word* on its last line, or a new one. */ (done, word) => {
+    const joined = done.length ? `${done.at(-1)} ${word}` : word;
+    return done.length && run(joined) <= room ? [...done.slice(0, -1), joined] : [...done, word];
+  }, []).length;
   // The angle a share's width spans on the ring's middle circle; a narrower slice with no name beside it shows no label.
   const least = (RING_LABEL_PX / ((outer + inner) / 2)) * (180 / Math.PI);
+  // A ring shrunk for its names has no room for them along its curve: ECharts pushes one over the ring and hides it, share and all.
+  // So they stand in a column beside it, as the app's do, as many a side as its height holds with 1 px clear above and below each.
+  const narrow = width / 2 - RING_NAME - RING_LEAD < size * RING_EDGE[1], stacked = [0, 0];
+  let passed = 0;
   const data = sectors.map((sector, index): Slice => {
+    /** One slice: named beside the ring where the name fits its side, else with its share on it. */
     // The pick is drawn as the slice's own outline, so it stays while another slice is hovered.
     const outline = sector.key === pick ? { borderColor: t.fg, borderWidth: 3 } : {};
     // Shades cycle by place; a last slice that would meet the first in one shade takes the second.
@@ -348,8 +360,14 @@ function pieOption(analysis: PublicAnalysis, axis: Axis, t: Tokens, pick: string
     const color = t.shades[meets ? 1 : index % t.shades.length];
     const name = labelOf(analysis, axis, sector.key);
     const slice = { name, value: sector.tasks, key: sector.key, itemStyle: { color, ...outline } };
-    if (fits(name)) return { ...slice, labelLine: { show: true },
-      label: { position: "outside", color: t.fg, width: room, overflow: "break", formatter: () => `${name} ${share(sector.tasks)}` } };
+    const side = passed + sector.tasks / 2 < sum / 2 ? 0 : 1, tall = lines(`${name} ${share(sector.tasks)}`) * 12 + 2;
+    passed += sector.tasks;
+    if (fits(name) && (!narrow || stacked[side] + tall <= size)) {
+      stacked[side] += tall;
+      return { ...slice, labelLine: { show: true },
+        label: { position: "outside", ...(narrow ? { alignTo: "edge", edgeDistance: 0, bleedMargin: 0 } : {}), color: t.fg, width: room, overflow: "break",
+          formatter: () => `${name} ${share(sector.tasks)}` } };
+    }
     // A share on its slice takes the theme's darkest or lightest token, whichever reads better on it.
     const [darker, lighter] = t.dark ? [t.bg, t.fg] : [t.fg, t.raised];
     const ink = luminance(color) > DARK_INK_ABOVE ? darker : lighter;

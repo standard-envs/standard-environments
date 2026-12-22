@@ -699,7 +699,8 @@ and a rebuild that moves a task in or out of the picked term moves its light. Th
 the app's reward text (`ABOUT` in `about.ts`, which a test holds equal to `metric_registry.py` and `board-model.ts`'s
 INFO, "run group" read as "model group").
 The ring counts each term's tasks in three neutral greys (`RING_SHADES`, a copy of the app's that a test holds equal), taken by place with a border between
-slices and never the same on neighbours. A slice whose name has every word fitting beside the ring is named there with its share; any other prints its share on
+slices and never the same on neighbours. A slice whose name has every word fitting beside the ring is named there with its share, in a shrunk ring only while its
+side's column has room, as in the app (names at the box's edges, 12 px a line and 1 px above and below each); any other prints its share on
 itself where it has room, in whichever of the theme's darkest and lightest tokens reads better there; labels that would collide are dropped. Its centre counts
 only the labelled tasks. It takes no click; a hover or tap, or a chip reached by keyboard, shows the term's name,
 definition, tasks and share (a keyboard focus first scrolls an off-screen ring into view), and the picked term's slice
