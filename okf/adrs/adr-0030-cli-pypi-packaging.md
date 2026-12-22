@@ -93,6 +93,10 @@ before production review. The [release runbook](../runbooks/cli-pypi-release.md)
 lists the four environments and both approvals for
 [STA-790](https://linear.app/standard-environments/issue/STA-790).
 
+On 2026-12-22 both distributions were set to version 0.2.0 in source, and `cli/pyproject.toml`
+pins `standardenvs-core==0.2.0`. The public and in-app install commands stay on 0.1.0
+until 0.2.0 is on PyPI and the smoke check passes.
+
 ## Status
 
 The import boundary was agreed on
