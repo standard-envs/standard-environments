@@ -15,7 +15,7 @@ import httpx
 import pytest
 from typer.testing import CliRunner
 
-from ge_cli import _entry, _push
+from ge_cli import _entry, _push, _workflow
 from ge_cli import _workflow_state as state
 from ge_cli.main import app
 from ge_cli_core.claude_code_projection import TracingPeriods
@@ -739,6 +739,46 @@ def test_connect_that_the_server_refuses_changes_nothing(
     assert key.read_text() == "old-key"
     assert json.loads(project.read_text()) == {"workflow_id": OTHER}
     assert not codex.home.exists()
+
+
+def _edit_during_check(monkeypatch: pytest.MonkeyPatch, path: Path, text: str) -> None:
+    """Have the user save *text* to *path* before the server's answer arrives."""
+    verify = _workflow._verify_workflow
+
+    def edit(*args: str) -> str:
+        """Save first, then let the check finish."""
+        path.write_text(text)
+        return verify(*args)
+
+    monkeypatch.setattr(_workflow, "_verify_workflow", edit)
+
+
+def test_connect_keeps_hooks_added_while_the_server_answers(
+    codex: Codex, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Writing back what was read before the check would drop the user's edit."""
+    codex.home.mkdir()
+    path = codex.home / "hooks.json"
+    path.write_text("{}")
+    theirs = {"hooks": [{"type": "command", "command": "mine"}]}
+    _edit_during_check(monkeypatch, path, json.dumps({"hooks": {"Stop": [theirs]}}))
+    assert _connect("--cli", "codex").exit_code == 0
+    stop = json.loads(path.read_text())["hooks"]["Stop"]
+    assert (len(stop), stop[0]) == (2, theirs)
+
+
+def test_connect_leaves_a_hooks_file_broken_while_the_server_answers(
+    codex: Codex, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An edit saved halfway is reported and left as it is."""
+    codex.home.mkdir()
+    path = codex.home / "hooks.json"
+    path.write_text("{}")
+    _edit_during_check(monkeypatch, path, '{"hooks":')
+    result = _connect("--cli", "codex")
+    assert result.exit_code == 1
+    assert "codex hooks were not added" in result.output
+    assert path.read_text() == '{"hooks":'
 
 
 def test_connect_that_cannot_write_the_project_adds_no_hooks(codex: Codex) -> None:

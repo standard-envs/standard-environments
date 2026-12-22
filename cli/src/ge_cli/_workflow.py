@@ -161,8 +161,9 @@ def connect(
     project = state.project_root(Path.cwd())
     path = project / ".se" / "workflow.json"
     try:
-        # Read every settings file before changing anything.
-        changes = {name: _INSTALLERS[name]() for name in chosen}
+        # Check every settings file before changing anything.
+        for name in chosen:
+            _INSTALLERS[name]()
         for relative in (".se", ".se/workflow.json"):
             if linked_path(project, relative):
                 raise _push.PushRefused(f"{project / relative} is a symlink")
@@ -188,11 +189,12 @@ def connect(
         typer.secho(f"error: {exc}", fg=typer.colors.RED, err=True)
         raise typer.Exit(1) from exc
     typer.echo(f"Connected workflow {workflow_name} ({workflow_id}) at {address}")
-    # Hooks go last, so a connection that fails never leaves them behind.
-    for name, (settings, content) in changes.items():
+    # Hooks go last, so a connection that fails never leaves them behind. The file is
+    # read again here, as the user can edit it while the server answers.
+    for name in chosen:
         try:
-            _replace_settings(settings, content)
-        except OSError as exc:
+            _replace_settings(*_INSTALLERS[name]())
+        except (OSError, ValueError) as exc:
             typer.secho(
                 f"error: the project is connected, but the {name} hooks were not "
                 f"added: {exc}",
