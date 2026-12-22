@@ -432,22 +432,25 @@ def test_an_indexed_choice_uses_the_trials_digest_and_status() -> None:
 async def test_load_standard_catalog_replaces_unreadable_alias_via_shared_helper(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Catalog reuses leaderboard_groups._visible_aliases for unreadable saved ids."""
+    """Catalog reuses _visible_aliases: unreadable ids map, readable ids stay put."""
     from types import SimpleNamespace
     from unittest.mock import AsyncMock
 
     from ge_api.services import task_qa_choices
     from ge_core.ports.identity import Principal, Role
 
-    saved_unreadable, visible_replacement = uuid4(), uuid4()
+    saved_unreadable, visible_replacement, saved_readable = uuid4(), uuid4(), uuid4()
     g_id = uuid4()
     stored = [
         {
             "group_id": str(g_id),
             "name": "Aliased",
             "legacy": False,
-            "task_ids": [str(saved_unreadable)],
-            "task_families": {str(saved_unreadable): ["acme", "alpha"]},
+            "task_ids": [str(saved_unreadable), str(saved_readable)],
+            "task_families": {
+                str(saved_unreadable): ["acme", "alpha"],
+                str(saved_readable): ["acme", "beta"],
+            },
             "task_version_from": 1,
             "task_version_to": 1,
             "run_group_ids": None,
@@ -463,10 +466,11 @@ async def test_load_standard_catalog_replaces_unreadable_alias_via_shared_helper
         archived_at=None,
         deletion_started_at=None,
     )
-    visible_task = SimpleNamespace(
+    visible_alpha = SimpleNamespace(
         task_id=visible_replacement, org="acme", name="alpha"
     )
-    saved_task = SimpleNamespace(task_id=saved_unreadable, org="acme", name="alpha")
+    saved_alpha = SimpleNamespace(task_id=saved_unreadable, org="acme", name="alpha")
+    saved_beta = SimpleNamespace(task_id=saved_readable, org="acme", name="beta")
     monkeypatch.setattr(
         task_qa_choices,
         "benchmark_owner",
@@ -475,22 +479,27 @@ async def test_load_standard_catalog_replaces_unreadable_alias_via_shared_helper
     monkeypatch.setattr(
         task_qa_choices,
         "visible_benchmark_group_tasks",
-        AsyncMock(return_value=[visible_task]),
+        AsyncMock(return_value=[visible_alpha, saved_beta]),
     )
     monkeypatch.setattr(
-        task_qa_choices, "fetch_rows", AsyncMock(return_value=[(saved_task, False)])
+        task_qa_choices,
+        "fetch_rows",
+        AsyncMock(return_value=[(saved_alpha, False), (saved_beta, True)]),
     )
     monkeypatch.setattr(
         task_qa_choices,
         "benchmark_member_families",
-        AsyncMock(return_value=frozenset({("acme", "alpha")})),
+        AsyncMock(return_value=frozenset({("acme", "alpha"), ("acme", "beta")})),
     )
     catalog = await task_qa_choices._load_standard_catalog(
         AsyncMock(), Principal(user_id="admin-1", role=Role.ADMIN), benchmark
     )
     aliased_group, allowed = catalog.standard[str(g_id)]
-    assert aliased_group.task_ids == [visible_replacement]
-    assert allowed == {("acme", "alpha"): str(visible_replacement)}
+    assert aliased_group.task_ids == [visible_replacement, saved_readable]
+    assert allowed == {
+        ("acme", "alpha"): str(visible_replacement),
+        ("acme", "beta"): str(saved_readable),
+    }
 
 
 async def test_load_standard_catalog_checks_pinned_runs_and_skips_unused_legacy(

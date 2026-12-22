@@ -214,14 +214,25 @@ async def test_evidence_groups_returns_404_when_benchmark_not_owned(
 
 
 @pytest.mark.parametrize(
-    ("published", "has_models"),
-    [(False, True), (False, False), (True, False)],
-    ids=["private-with-models", "private-without-models", "published-owner-admin"],
+    ("published", "has_models", "is_admin"),
+    [
+        (False, True, False),
+        (False, False, False),
+        (True, False, False),
+        (True, False, True),
+    ],
+    ids=[
+        "private-with-models",
+        "private-without-models",
+        "published-owner",
+        "published-admin",
+    ],
 )
 async def test_evidence_groups_assembles_catalog_with_db_boundary_mocks(
     monkeypatch: pytest.MonkeyPatch,
     published: bool,
     has_models: bool,
+    is_admin: bool,
 ):
     """Stage 1 assembles Standard and optional Model groups across private/published."""
     from datetime import UTC, datetime
@@ -314,10 +325,23 @@ async def test_evidence_groups_assembles_catalog_with_db_boundary_mocks(
         "setup_families",
         lambda _ctx: {("acme", "alpha"): str(task_id)},
     )
+    monkeypatch.setattr(
+        task_qa_choices,
+        "_load_executions",
+        AsyncMock(side_effect=AssertionError("Stage 1 must not read executions")),
+    )
+    monkeypatch.setattr(
+        task_qa_choices,
+        "read_groups",
+        AsyncMock(side_effect=AssertionError("Stage 1 must not call read_groups")),
+    )
     db = AsyncMock()
     db.scalars.return_value = [visible_run]
+    principal = Principal(user_id="admin-1", role=Role.ADMIN) if is_admin else _owner()
 
-    result = await task_qa_choices.evidence_groups(db, _owner(), benchmark.benchmark_id)
+    result = await task_qa_choices.evidence_groups(
+        db, principal, benchmark.benchmark_id
+    )
     expected_groups: list[dict[str, object]] = [
         {"id": "all", "name": "All benchmark runs", "unavailable": False},
         {"id": str(g_ok), "name": "Standard 1", "unavailable": False},
