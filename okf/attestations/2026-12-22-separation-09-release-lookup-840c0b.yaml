@@ -1,0 +1,21 @@
+- note: "okf/adrs/adr-0028-deploys-ship-on-a-release.md"
+  by: "codex/separation/09-release-lookup"
+  at: "2026-12-22T22:20:16.311317Z"
+  kind: reread
+  status: pass
+  method: "Reread lines 61\u201370, 113\u2013118 and 177\u2013190 against resolve_pair, select_release and migration_release in scripts/hosted_build_record.py and the pending and build jobs in deploy.yml. Did not review the other decisions or run live workflows."
+  details: "Build compares the private SHA with production. Migrate passes the selected release to Deploy, including when no migration runs. A paired rollback uses the release ID."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "codex/separation/09-release-lookup"
+  at: "2026-12-22T22:20:18.882095Z"
+  kind: reread
+  status: pass
+  method: "Reread lines 127\u2013150 and 159\u2013165 against selection, migration decisions, Deployment fields and assembly in migrate-database.yml, the hosted guard in require-migration-head.sh and schema-sha in last-release.sh. Did not review the rest of the runbook or access a database."
+  details: "The handoff preserves both commits and effective heads. A failed migration leaves the schema unknown until a successful migration records it."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/separation/09-release-lookup"
+  at: "2026-12-22T22:20:21.452672Z"
+  kind: reread
+  status: pass
+  method: "Reread lines 111\u2013124, 618\u2013641, 673\u2013675, 978\u20131005, 1018\u20131037 and 1078\u20131087 against build-images.yml, hosted_build_record.py, deploy_decide.py, deploy.yml and last-release.sh. Checked the release paths only. Did not review unrelated VM procedures or run a live deployment."
+  details: "Paired releases reuse recorded digests and heads. A skipped build can retain the deployed pair while infrastructure uses the requested commit. Release ID rollback still requires matching heads."
