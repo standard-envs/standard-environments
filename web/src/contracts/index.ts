@@ -1213,6 +1213,7 @@ export interface Transcript {
     | "harbor_context"
     | "atif_final_metrics"
     | "model_gateway_snapshot"
+    | "uploader_estimate"
     | null;
   readonly tokens: {
     readonly input: number | null;

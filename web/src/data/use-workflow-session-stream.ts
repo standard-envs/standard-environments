@@ -51,6 +51,7 @@ function buildTranscript(
       lane: session?.seat ?? null,
       sourceComplete: false,
       structured: true,
+      costMeasurementSource: "uploader_estimate",
     },
   );
 }

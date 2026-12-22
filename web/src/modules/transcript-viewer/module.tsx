@@ -34,6 +34,7 @@ const COST_SOURCE_LABEL = {
   harbor_context: "Harbor context",
   atif_final_metrics: "ATIF final metrics",
   model_gateway_snapshot: "Model gateway snapshot",
+  uploader_estimate: "estimated",
 } as const;
 
 const TIER_LABEL = {

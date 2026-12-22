@@ -34,7 +34,7 @@ vi.mock("@/modules/host", () => ({
   ModuleHost: ({ slot, resources }: ModuleHostProps) => {
     const transcript = resources.transcript;
     return (
-      <output aria-label={`${slot} viewer`}>
+      <output aria-label={`${slot} viewer`} data-cost-source={transcript?.costMeasurementSource ?? ""}>
         {transcript
           ? `${transcript.status}: ${transcript.steps.map((step) => `${step.kind}:${step.detail}`).join(" | ")}`
           : "empty"}
@@ -453,4 +453,26 @@ it("grows reconnect backoff when the stream sends only state before closing", as
 
   await waitFor(() => expect(streamCalls).toBe(3));
   expect(delays.slice(0, 2)).toEqual([100, 200]);
+});
+
+it("marks uploader-reported cost as an estimate instead of Harbor context", async () => {
+  const session = makeSession({ step_count: 1, estimated_cost_usd: 0.04 });
+  const sse = openableSse();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => {
+      if (url.endsWith("/stream")) {
+        sse.push(sseFrame("state", session));
+        sse.push(sseFrame("step", makeStep(1, "cost check", "agent"), 1));
+        return sse.response;
+      }
+      return Response.json(makeRun({ sessions: [session] }));
+    }),
+  );
+
+  renderRun();
+
+  const viewer = await screen.findByRole("status", { name: "transcript viewer" });
+  expect(viewer).toHaveAttribute("data-cost-source", "uploader_estimate");
+  expect(viewer).toHaveTextContent("cost check");
 });

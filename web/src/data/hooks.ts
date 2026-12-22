@@ -2576,6 +2576,8 @@ export interface TranscriptContext {
   readonly sourceComplete?: boolean;
   /** True when steps come from a structured projector, skipping the raw fallback. */
   readonly structured?: boolean;
+  /** Source label for `estimatedCost`; defaults to `"harbor_context"` for trials. */
+  readonly costMeasurementSource?: Transcript["costMeasurementSource"];
 }
 
 export function transcriptFromAtif(
@@ -2865,7 +2867,7 @@ function transcriptFromAtifView(
       atifCost !== null
         ? "atif_final_metrics"
         : estimatedCost != null
-          ? "harbor_context"
+          ? (context?.costMeasurementSource ?? "harbor_context")
           : null,
     tokens: {
       input: trajectory.final_metrics?.total_prompt_tokens ?? null,
