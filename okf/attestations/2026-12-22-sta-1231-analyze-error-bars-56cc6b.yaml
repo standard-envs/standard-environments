@@ -5,3 +5,17 @@
   status: unknown
   method: "Dependency-only: searched the note for analyze-board, Analyze board, Rasch, paired, Holm, interval and verdict. The only hits are its sources entry for analyze-board.md (line 12) and unrelated uses on lines 53, 63 and 148. Not read: the rest of the note; its rules were not re-verified."
   details: "Nothing in the note changed. It was named because analyze-board.md changed (gap intervals matched to the Holm p, Rasch error against the group average), which the note does not describe."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1231-analyze-error-bars"
+  at: "2026-12-22T03:55:22.709538Z"
+  kind: reread
+  status: pass
+  method: "Reread only the passages STA-1231 edits (irt_ability se, gap intervals, the parity goldens, the 2026-11-03 pairs bullet) against rasch, pair, _match_holm and group_statistics, BOARD_SECTIONS and isMatched. The rest of the note was not reread."
+  details: "Gap intervals follow the Holm p, any pair of equal non-zero differences stores none, and a Rasch error is against the average of all groups."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1231-analyze-error-bars"
+  at: "2026-12-22T03:55:27.753153Z"
+  kind: reread
+  status: pass
+  method: "Reread only the STA-1231 sentence against the analyze-outcome-p and analyze-significance-p paragraphs of analyze.json. The rest of the note was not reread."
+  details: "Names the two guide paragraphs that say what a Rasch bar and a gap interval measure."

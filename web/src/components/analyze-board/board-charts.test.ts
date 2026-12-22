@@ -1192,7 +1192,9 @@ it("calls only a Holm family pair's interval adjusted, and draws none for equal 
   expect(forest({}, false)[1]).toContain("95% paired t interval");
   const [none, equal] = forest({ ci_low: null, ci_high: null, mde: null, p_t: null, p_holm: 0.0625 });
   expect(none).toBeNull();
-  expect(equal).toContain("none");
+  // The sign test judged it, so no t interval is named as its own, adjusted or not.
+  expect(equal).toMatch(/>Paired t interval<.*none/);
+  expect(equal).not.toMatch(/Adjusted paired t|95% paired t/);
 });
 
 it("says how the two intervals are drawn, and keeps the old wording until a board is rebuilt", () => {

@@ -2770,9 +2770,9 @@ writes each output as JSON with repr floats, and `--module PATH` loads another r
 `analyze_statistics.py`, so two revisions compare byte for byte. `test_analyze_statistics_parity.py`
 holds eleven fixtures to digests recorded before the 2026-11-17 rewrites (floats to nine digits).
 STA-110 (2026-11-30) re-recorded them without the removed fields. The three-attempt fixture's rewards
-changed too, since the removed extra measures had drawn from its random stream. STA-1231 (2026-12-22)
-re-recorded only the `pairs` digests and each ability's `se`. In STA-110, run on the old
-fixtures, both builds wrote the same value for every kept key. The Rasch fit's `irt_ability` and `irt_difficulty` are compared by a
+changed too, since the removed extra measures had drawn from its random stream; run on the old
+fixtures, both builds wrote the same value for every kept key. STA-1231 (2026-12-22) re-recorded only
+the `pairs` digests and each ability's `se`. The Rasch fit's `irt_ability` and `irt_difficulty` are compared by a
 relative tolerance instead, since L-BFGS-B stops at its default tolerance and lands on different
 digits per platform (a Linux run moved `irt_difficulty` on one fixture). `IRT_RTOL` is 1e-9, about
 60 times the largest Mac-to-Linux gap measured on 2026-11-17 (1.6e-11), and `gap` prints the

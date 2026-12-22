@@ -466,8 +466,8 @@ export function headToHead(v: View): Built {
   const pHolm = (p: number | undefined | null) => (p === undefined || p === null ? undefined : p);
   /** A pair's interval as printed; equal differences on a rebuilt board have none. */
   const interval = (r: { ci_low: number | null; ci_high: number | null }) => (bad(r.ci_low) ? "none" : `${signed(r.ci_low)} to ${signed(r.ci_high)}`);
-  /** What a pair's interval is called: only a Holm family pair's is widened. */
-  const kind = (r: { p_holm?: number | null }) => (isMatched(v.m) && pHolm(r.p_holm) !== undefined ? "Adjusted paired t" : "95% paired t");
+  /** What a pair's interval is called: only a Holm family pair's is widened, and equal differences have none to widen. */
+  const kind = (r: { ci_low: number | null; p_holm?: number | null }) => (bad(r.ci_low) ? "Paired t" : isMatched(v.m) && pHolm(r.p_holm) !== undefined ? "Adjusted paired t" : "95% paired t");
   if (one(v)) {
     const s = v.lineup[0], col = v.colorOf(s)!;
     const rows = v.m.ids.filter((id) => id !== s).flatMap((id) => v.m.statPair(s, id) ?? []).sort((a, b) => b.delta - a.delta);
