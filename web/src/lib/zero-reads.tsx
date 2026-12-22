@@ -1642,7 +1642,7 @@ export function publicSelection(source: BoardSource): { benchmarkId: string; set
 export function useZeroPublicAnalyze(source: BoardSource, enabled: boolean): { grant: ZeroPublicAnswer<ZeroPublicBoard>; state: ZeroPublicAnswer<ZeroPublicState> } {
   const args = publicSelection(source);
   const named = args && JSON.stringify(args);
-  const openGrant = useCallback((zero: Zero<Schema>): DisplayView => {
+  const openGrant = useCallback(/** Materialize the selection's shared answer with both boards' parts. */ (zero: Zero<Schema>): DisplayView => {
     const view = zero.materialize(queries.analyzeBoards.publicSelection(JSON.parse(named!)), { ttl: ZERO_QUERY_TTL });
     return {
       /** Hand on the stored status and both boards' parts, as the board's own parts read picks them. */
@@ -1652,7 +1652,7 @@ export function useZeroPublicAnalyze(source: BoardSource, enabled: boolean): { g
       destroy: () => view.destroy(),
     };
   }, [named]);
-  const openState = useCallback((zero: Zero<Schema>): DisplayView => {
+  const openState = useCallback(/** Materialize the selection's stored outcome while it has no grant. */ (zero: Zero<Schema>): DisplayView => {
     const view = zero.materialize(queries.analyzeBoards.publicState(JSON.parse(named!)), { ttl: ZERO_QUERY_TTL });
     return {
       /** Hand on whether the owed answer is still being prepared. */

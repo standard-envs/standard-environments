@@ -509,7 +509,7 @@ export const coreQueryDefinitions = {
       const keys = ctx.keys;
       let chosen = zql.publicAnalyzeBoards.where('benchmarkId', args.benchmarkId);
       chosen = 'settingsId' in args ? chosen.where('settingsId', args.settingsId)
-        : chosen.where('groupId', args.groupId).where(({cmp}) => args.partitionId ? cmp('partitionId', args.partitionId) : cmp('isDefault', true));
+        : chosen.where('groupId', args.groupId).where(/** The named partition, or the group's default when none is named. */ ({cmp}) => args.partitionId ? cmp('partitionId', args.partitionId) : cmp('isDefault', true));
       return (keys ? chosen.where('key', 'IN', keys) : chosen)
         .related('parts', /** The main board's document parts, never its evidence. */ parts => parts.where('part', 'NOT LIKE', `["${PAGE_EVIDENCE}"%`))
         .related('judgeParts', /** The judge pairing's document parts, never its evidence. */ parts => parts.where('part', 'NOT LIKE', `["${PAGE_EVIDENCE}"%`))
@@ -520,7 +520,7 @@ export const coreQueryDefinitions = {
       const keys = ctx.keys;
       let chosen = zql.publicAnalyzeStates.where('benchmarkId', args.benchmarkId);
       chosen = 'settingsId' in args ? chosen.where('settingsId', args.settingsId)
-        : chosen.where('groupId', args.groupId).where(({cmp}) => args.partitionId ? cmp('partitionId', args.partitionId) : cmp('isDefault', true));
+        : chosen.where('groupId', args.groupId).where(/** The named partition, or the group's default when none is named. */ ({cmp}) => args.partitionId ? cmp('partitionId', args.partitionId) : cmp('isDefault', true));
       return (keys ? chosen.where('key', 'IN', keys) : chosen).one();
     }),
   },

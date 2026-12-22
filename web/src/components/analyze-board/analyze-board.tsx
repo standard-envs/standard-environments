@@ -372,6 +372,9 @@ export function AnalyzeBoard({ source, revision, scores, splitPage, userId, sele
   /** A parts read yields to REST when unavailable, revoked or still pending at its three-second deadline. */
   const restAnswers = (read: typeof parts) => read === undefined || (typeof read === "object" && !Array.isArray(read));
   // Either the board or its judge pairing can trigger fallback. Late live parts still take precedence over REST data.
+  // Review finding (a grant whose parts are still syncing reads REST), shown invalid: the grant read takes only complete
+  // answers (`useZeroDisplay` with `fallbackOnDisconnect`), which carry the row's parts with it, so a grant reads REST only
+  // when its main or named judge parts hold no built board; 32 grant loads in the 2026-12-22 local run made no board GET.
   const viaRest = !!ids && !ids.building && !live && (!!grant || !ids.replicated || restAnswers(parts) || (!!ids.judge_board_id && restAnswers(judgeParts)));
   // The board's one source: the viewer's own reads, REST for a grant whose parts are not drawn, or the grant; only
   // that source's data, error, refusal and refetch state count, and no REST answer carries over between the viewer and a grant.
