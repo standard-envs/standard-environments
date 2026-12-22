@@ -1,0 +1,126 @@
+- note: "okf/runbooks/worker-loop.md"
+  by: "agent9/separation-08-migration-execution"
+  at: "2026-12-22T15:25:37.025741Z"
+  kind: reread
+  status: pass
+  method: "Read worker-loop.md:970-995 against schema_gate.py:16-64; schema mismatch, unreadable revision, and drain/restart behavior remain head-count-agnostic; rest of body not re-read."
+  details: "No body edit needed: schema gate failure and restart prose holds under effective-head-set comparison."
+- note: "okf/architectures/campaigns.md"
+  by: "agent9/separation-08-migration-execution"
+  at: "2026-12-22T15:25:39.751943Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all four notes for schema_gate, schema_revision, alembic_head, alembic_version, DatabaseSchemaMismatch, assert_database_schema_current; only task-qa.md:99 frontmatter covers and temporal-orchestration.md:91 old attestation matched; bodies not re-read."
+  details: "Dependency-only attestation for run-submission.md effective-head update."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "agent9/separation-08-migration-execution"
+  at: "2026-12-22T15:25:39.751943Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all four notes for schema_gate, schema_revision, alembic_head, alembic_version, DatabaseSchemaMismatch, assert_database_schema_current; only task-qa.md:99 frontmatter covers and temporal-orchestration.md:91 old attestation matched; bodies not re-read."
+  details: "Dependency-only attestation for run-submission.md effective-head update."
+- note: "okf/architectures/task-qa.md"
+  by: "agent9/separation-08-migration-execution"
+  at: "2026-12-22T15:25:39.751943Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all four notes for schema_gate, schema_revision, alembic_head, alembic_version, DatabaseSchemaMismatch, assert_database_schema_current; only task-qa.md:99 frontmatter covers and temporal-orchestration.md:91 old attestation matched; bodies not re-read."
+  details: "Dependency-only attestation for run-submission.md effective-head update."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agent9/separation-08-migration-execution"
+  at: "2026-12-22T15:25:39.751943Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all four notes for schema_gate, schema_revision, alembic_head, alembic_version, DatabaseSchemaMismatch, assert_database_schema_current; only task-qa.md:99 frontmatter covers and temporal-orchestration.md:91 old attestation matched; bodies not re-read."
+  details: "Dependency-only attestation for run-submission.md effective-head update."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "agent9/separation-08-migration-execution"
+  at: "2026-12-22T15:30:07.999435Z"
+  kind: reread
+  status: pass
+  method: "Read approved-database-migrations.md:55-165 against migrate-database.yml, require-migration-head.sh, env.py:73-86, migrate.py:254, and migrations_report.py; updated release sequence paragraph for two-chain upgrade heads and paired .hosted checkout."
+  details: "Updated release sequence for paired hosted checkout, assembly, upgrade heads, and multi-head report."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "agent9/separation-08-migration-execution"
+  at: "2026-12-22T15:33:42.974183Z"
+  kind: reread
+  status: pass
+  method: "Re-read env.py:73-88 after typing raw_heads for str | tuple[str, ...] | None; approved-database-migrations.md release sequence still matches."
+  details: "Refreshed attestation after env.py typing guard."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "agent9/separation-08-migration-execution"
+  at: "2026-12-22T15:48:09.495427Z"
+  kind: reread
+  status: unknown
+  method: "Re-read migrate-database.yml:115-230 and require-migration-head.sh:60-95 after local-review fixes (artifact check before download, 300-file compare truncation guard, hosted_web tree fingerprint, removed dead database_revision wrapper); runbook prose still matches."
+  details: "Refreshed attestation after local-review fixes.\nRetraction: Retracted: prior sed read was piped to /dev/null (mistake 33)."
+- note: "okf/architectures/run-submission.md"
+  by: "agent9/separation-08-migration-execution"
+  at: "2026-12-22T15:56:40.979921Z"
+  kind: reread
+  status: pass
+  method: "Re-read schema_revision.py:55-80 after deleting test-only alembic_head() wrapper; run-submission.md:445-456 already names alembic_heads()."
+  details: "Refreshed attestation after removing alembic_head() wrapper."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "agent9/separation-08-migration-execution"
+  at: "2026-12-22T16:26:56.487356Z"
+  kind: reread
+  status: unknown
+  method: "Re-read require-migration-head.sh:1-110, schema_revision.py:60-80, cloud_sql_clone_drill_check.py:180-192, and updated runbooks after PR 4384 Round 1 fixes."
+  details: "Updated runbooks and refreshed attestations for Round 1 fixes.\nRetraction: Retracted: prior sed reads were piped to /dev/null (mistake 33)."
+- note: "okf/runbooks/cloud-sql-clone-drill.md"
+  by: "agent9/separation-08-migration-execution"
+  at: "2026-12-22T16:26:56.487356Z"
+  kind: reread
+  status: unknown
+  method: "Re-read require-migration-head.sh:1-110, schema_revision.py:60-80, cloud_sql_clone_drill_check.py:180-192, and updated runbooks after PR 4384 Round 1 fixes."
+  details: "Updated runbooks and refreshed attestations for Round 1 fixes.\nRetraction: Retracted: prior sed reads were piped to /dev/null (mistake 33)."
+- note: "okf/architectures/run-submission.md"
+  by: "agent9/separation-08-migration-execution"
+  at: "2026-12-22T16:26:56.487356Z"
+  kind: reread
+  status: unknown
+  method: "Re-read require-migration-head.sh:1-110, schema_revision.py:60-80, cloud_sql_clone_drill_check.py:180-192, and updated runbooks after PR 4384 Round 1 fixes."
+  details: "Updated runbooks and refreshed attestations for Round 1 fixes.\nRetraction: Retracted: prior sed reads were piped to /dev/null (mistake 33)."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "agent9/separation-08-migration-execution"
+  at: "2026-12-22T16:29:53.741776Z"
+  kind: reread
+  status: unknown
+  method: "Read require-migration-head.sh:1-108, migrate-database.yml:115-230, schema_revision.py:55-82, cloud_sql_clone_drill_check.py:180-195, approved-database-migrations.md:125-152 and 195-215, cloud-sql-clone-drill.md:122-136, and run-submission.md:443-460 with full output shown after Round 1 fixes."
+  details: "Honest reread attestations after displaying all changed code and runbook ranges.\nRetraction: Retracted: lines 195-215 had not been re-displayed after the Round 1 edit (mistake 34)."
+- note: "okf/runbooks/cloud-sql-clone-drill.md"
+  by: "agent9/separation-08-migration-execution"
+  at: "2026-12-22T16:29:53.741776Z"
+  kind: reread
+  status: pass
+  method: "Read require-migration-head.sh:1-108, migrate-database.yml:115-230, schema_revision.py:55-82, cloud_sql_clone_drill_check.py:180-195, approved-database-migrations.md:125-152 and 195-215, cloud-sql-clone-drill.md:122-136, and run-submission.md:443-460 with full output shown after Round 1 fixes."
+  details: "Honest reread attestations after displaying all changed code and runbook ranges."
+- note: "okf/architectures/run-submission.md"
+  by: "agent9/separation-08-migration-execution"
+  at: "2026-12-22T16:29:53.741776Z"
+  kind: reread
+  status: pass
+  method: "Read require-migration-head.sh:1-108, migrate-database.yml:115-230, schema_revision.py:55-82, cloud_sql_clone_drill_check.py:180-195, approved-database-migrations.md:125-152 and 195-215, cloud-sql-clone-drill.md:122-136, and run-submission.md:443-460 with full output shown after Round 1 fixes."
+  details: "Honest reread attestations after displaying all changed code and runbook ranges."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "agent9/separation-08-migration-execution"
+  at: "2026-12-22T16:45:54.941886Z"
+  kind: reread
+  status: pass
+  method: "Displayed approved-database-migrations.md:195-215 in this command after the Round 1 edit (and displayed 125-152, require-migration-head.sh:1-108, and migrate-database.yml:115-230 earlier after Round 1 edits); both release-sequence and heads-target paragraphs match the code."
+  details: "Honest reread of approved-database-migrations.md:195-215 after Round 1 edit."
+- note: "okf/runbooks/main-vm.md"
+  by: "agent1/separation-08-migration-execution"
+  at: "2026-12-22T19:41:45.333422Z"
+  kind: reread
+  status: pass
+  method: "Read main-vm.md:618-640 against build-images.yml:178-204 (record assembly and upload step) and migrate-database.yml:122-150 (pair step); the rest of the runbook was not re-read."
+  details: "Added that a paired Build fails when its record upload fails, and that a Build without a pair does not."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "agent1/separation-08-migration-execution"
+  at: "2026-12-22T22:20:36.626654Z"
+  kind: reread
+  status: pass
+  method: "Read approved-database-migrations.md:126-152 against require-migration-head.sh:1-42 and 88-110 and migrate-database.yml:200-224 and 300-346; the older-pair sentence was checked by running scripts/migrate.py on a scratch PostgreSQL 18 database; the rest of the runbook was not re-read."
+  details: "The hosted guard accepts a checked pair behind hosted main even when main has newer migrations; says what an older pair does against a newer hosted head."

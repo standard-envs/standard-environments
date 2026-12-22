@@ -562,6 +562,30 @@ async def test_a_cost_the_client_sends_wins(
     assert row is not None and row.estimated_cost_usd == pytest.approx(0.42)
 
 
+async def test_step_cost_usd_wins_over_estimate_and_bad_values_fall_back(
+    database: Database, store: LocalNamedObjectStore
+) -> None:
+    """A finite non-negative step metrics.cost_usd wins; bad values fall back."""
+    logged = _priced_step(1, "gemini-4-neon")
+    logged["metrics"]["cost_usd"] = 0.37
+    await _add(
+        database,
+        store,
+        SessionBatch(run="r", cli="pi", session="s", batch=1, steps=[logged]),
+    )
+    row = database.session
+    assert row is not None and row.estimated_cost_usd == pytest.approx(0.37)
+
+    explicit_zero = _priced_step(2, "gemini-4-neon")
+    explicit_zero["metrics"]["cost_usd"] = 0
+    assert trace_ingest._step_cost(explicit_zero) == 0.0
+
+    for bad in (-0.1, float("nan"), float("inf"), "0.5", True, 10**400):
+        bad_step = _priced_step(3, "claude-sonnet-5-6")
+        bad_step["metrics"]["cost_usd"] = bad
+        assert trace_ingest._step_cost(bad_step) == pytest.approx(2.0)
+
+
 async def test_a_crash_before_the_row_takes_steps_from_the_stored_object(
     database: Database, store: LocalNamedObjectStore
 ) -> None:
@@ -1329,3 +1353,35 @@ def test_antigravity_cached_input_is_priced(monkeypatch: pytest.MonkeyPatch) -> 
     piece = project_antigravity_session(data)
     assert piece.total_tokens == 16495
     assert trace_ingest._step_cost(piece.steps[0]) == pytest.approx(0.0060254)
+
+
+async def test_run_end_and_late_batches_queue_workflow_run_save(
+    database: Database, store: LocalNamedObjectStore
+) -> None:
+    """Ending a session or repeating a run end asks nothing; ending the run, a late
+    batch after it, and a resumed run's second end each queue one save ask."""
+    await _add(database, store, _batch(1, 1))
+    await trace_ingest.end_run(
+        database,  # type: ignore[arg-type]
+        WORKFLOW,
+        "r",
+        cli="claude-code",
+        cli_session_id="s",
+    )
+    assert database.work == []
+
+    for _ in range(2):
+        ended = await trace_ingest.end_run(database, WORKFLOW, "r")  # type: ignore[arg-type]
+    expected = ("workflow", [OWNER, str(WORKFLOW), str(ended.run_id)])
+    assert [(ask.kind, json.loads(ask.subject)) for ask in database.work] == [expected]
+
+    # A late batch while the run stays ended queues another save.
+    await _add(database, store, _batch(2, 2))
+    assert len(database.work) == 2
+
+    # Reopening queues nothing while running; the second end queues another save.
+    await _add(database, store, _batch(3, 3, reopen=True))
+    assert len(database.work) == 2
+    await trace_ingest.end_run(database, WORKFLOW, "r")  # type: ignore[arg-type]
+    assert len(database.work) == 3
+    assert all((ask.kind, json.loads(ask.subject)) == expected for ask in database.work)

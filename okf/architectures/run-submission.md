@@ -443,14 +443,17 @@ covers:
 # Run Submission and Durable Run Groups
 
 At startup, the worker's `assert_database_schema_current` checks that `alembic_version`
-contains exactly the head of the migration scripts the code ships with: `alembic_head()` in
-`services/api/src/ge_api/db/schema_revision.py` reads each script's `revision` and
-`down_revision` from `services/api/migrations` as literals, never running a script or
-following a symbolic link (a link refuses the read), and
-Alembic's `RevisionMap` names the head. The control-plane image stages those scripts under `/app`.
-More than one head refuses to start. `services/api/migrations/HEAD` repeats the head, and
-`test_the_head_file_names_the_scripts_head` keeps it equal, so two migration PRs made off
-one head conflict on that line instead of both merging (2026-11-07, Q3); the code never reads it.
+contains the exact effective head set of the migration scripts the code ships with:
+`alembic_heads()` in `services/api/src/ge_api/db/schema_revision.py` reads each script's
+`revision`, `down_revision`, `depends_on` and `branch_labels` from `services/api/migrations`
+as literals, never running a script or following a symbolic link (a link refuses the read),
+and Alembic's `RevisionMap.get_revisions("heads")` names the effective heads matching
+`alembic upgrade heads` (one revision on the public chain alone or when the `hosted` branch
+depends on the current public tip; two revisions otherwise, ADR-0083). The control-plane
+image stages those scripts under `/app`. `services/api/migrations/HEAD` repeats the public
+head, and `test_the_head_file_names_the_scripts_head` keeps it equal, so two public
+migration PRs made off one head conflict on that line instead of both merging (2026-11-07,
+Q3); the code never reads it.
 Since 2026-11-15 the pre-push hook runs that test for every new or changed file under
 `migrations/versions/` (`SHARED_GUARD_INPUTS`). Before then the hook never selected it for a
 revision, because no test names one. #1907 added `c7d2e5a19f43` without moving the file and
@@ -3460,6 +3463,10 @@ The [private workflow bucket](gcp-control-plane.md#live-workflow-traces)
 `<project>-workflow-traces` is reserved for external agents' live runs.
 The API in #4293 names each batch under its workflow, lane and dated run folder,
 `users/<owner>/workflows/<workflow>/<lane>/<YYYY-MM-DD-HHMMSS>-<id8>/live/<session_id>/batches/NNNNNNNN.jsonl`.
+When a run with recorded steps ends, the control worker streams each session's batches into
+`atif/<cli>/<session>.json`, for each session it can convert, and writes `run.json` last in that
+same folder while leaving `live/` intact (STA-1144). A run with no steps gets neither. A CLI or session name too long for a file
+is saved under its SHA-256, and `run.json` names the path.
 Existing `se traces push` uploads stay in the shared CAS.
 
 2026-12-21. Only the owner can read an imported job in the shared CAS.
@@ -3674,7 +3681,10 @@ The import records that store's scope beside its private snapshot digest; the co
   A live workflow run, which a user's own agents send and no lane runs, has a folder of
   named objects under `users/<owner>/workflows/<workflow>/` in the private
   `<project>-workflow-traces` bucket
-  ([trace data](trace-data.md#live-workflow-runs-sta-1139), STA-1139).
+  ([trace data](trace-data.md#live-workflow-runs-sta-1139), STA-1139). When a run with
+  recorded steps ends, the control worker streams each session's stored live batches into
+  `atif/<cli>/<session>.json`, for each session it can convert, and writes `run.json` last in that folder while
+  keeping `live/` intact (STA-1144).
   Hash-named files are written only through the CAS client; no batch-bucket store exists.
   Run-analysis reports now include `metrics.json`; comparison inputs pin source
   report manifests and copy their summary, metrics and recommendations into the
@@ -5222,6 +5232,12 @@ does. The row takes no sign-in. The runner writes `result.json`, `subagents.json
 chat-model packages through ge-core's `langgraph-runner` extra, which the API package
 requests. The row is offered only to a plugin one of whose `[skill] include` folders holds `langgraph.json`, and that folder is the project it runs
 (`[cli.run] project_file`); settings and launch refuse it for any other.
+
+Since 2026-12-22 the `opencode` and `pi` rows are `external_only` (`[cli.run]`, [ADR-0091](../adrs/adr-0091-runner-installed-clis.md)):
+an external plugin's runner installs them, so they pin no artifact, `pinned_clis` install and
+check skip them, and no image holds them. `plugin_harnesses_for(external=...)` offers them to
+an external plugin only; the settings and launch of a plugin the app runs refuse them
+(`cli_cannot_run`).
 `POST /analyses/launch` checks the settings, the credential's
 health, a live probe and the model against its catalog, then queues an analysis (status
 `queued`, no execution). A second launch of the same plugin on the same target while one is

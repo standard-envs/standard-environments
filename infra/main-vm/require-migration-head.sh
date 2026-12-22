@@ -1,11 +1,46 @@
 #!/usr/bin/env bash
 # Refuse a Migrate run unless $MIGRATION_SHA passed CI on main and holds main's migrations:
-# main itself, or a commit main has moved past with no migration since.
-# Usage: require-migration-head.sh (reads MIGRATION_SHA and GITHUB_REPOSITORY)
+# main itself, or a commit main has moved past with no migration since. When paired with
+# $HOSTED_MIGRATION_SHA, also require that commit to be hosted main or behind it.
+# Usage: require-migration-head.sh [--hosted-changed <base_sha> <head_sha>]
 set -euo pipefail
 
 # Every read goes through the helper, which retries a transient network failure (STA-198).
 retry_network="$(dirname "${BASH_SOURCE[0]}")/../../scripts/retry_network.sh"
+
+# The schema-relevant hosted paths, which pending reads through --hosted-changed; a rename
+# counts under its old name too.
+HOSTED_SCHEMA_FILTER='[(.files // [])[] | .filename, (.previous_filename // empty) | select(startswith("migrations/versions/") or . == "ge_hosted/features.toml" or test("^hosted_web/.*/zero/"))] | length'
+
+hosted_compare_has_schema_change() {
+  local compare_json="$1"
+  local status file_count changed
+  status="$(jq -r '.status // empty' <<< "$compare_json")"
+  if [ "$status" != ahead ] && [ "$status" != identical ]; then
+    return 0
+  fi
+  file_count="$(jq -r '(.files // []) | length' <<< "$compare_json")"
+  if [ "$file_count" -ge 300 ]; then
+    return 0
+  fi
+  changed="$(jq -r "$HOSTED_SCHEMA_FILTER" <<< "$compare_json")"
+  [ "$changed" -gt 0 ]
+}
+
+if [ "${1:-}" = "--hosted-changed" ]; then
+  base_sha="${2:?}"
+  head_sha="${3:?}"
+  hosted_repo="repos/${HOSTED_REPOSITORY:?}"
+  hosted_token="${HOSTED_GH_TOKEN:-${GH_TOKEN:?}}"
+  compare_json="$(GH_TOKEN="$hosted_token" "$retry_network" gh api "${hosted_repo}/compare/${base_sha}...${head_sha}")"
+  if hosted_compare_has_schema_change "$compare_json"; then
+    echo "changed=true"
+  else
+    echo "changed=false"
+  fi
+  exit 0
+fi
+
 repo="repos/${GITHUB_REPOSITORY:?}"
 sha="${MIGRATION_SHA:?}"
 current_main="$("$retry_network" gh api "${repo}/git/ref/heads/main" --jq .object.sha)"
@@ -53,4 +88,21 @@ conclusion="$("$retry_network" gh api --method GET \
 if [ "$conclusion" != success ]; then
   echo "CI on ${sha} ended '${conclusion}', not success" >&2
   exit 1
+fi
+
+hosted_sha="${HOSTED_MIGRATION_SHA:-}"
+if [ -n "$hosted_sha" ]; then
+  # Build qualified hosted_sha on private CI and keeps the last checked one when main's
+  # tip is not, so a newer hosted migration never refuses the pair (ADR-0083).
+  hosted_repo="repos/${HOSTED_REPOSITORY:?}"
+  hosted_token="${HOSTED_GH_TOKEN:?}"
+  hosted_main="$(GH_TOKEN="$hosted_token" "$retry_network" gh api "${hosted_repo}/git/ref/heads/main" --jq .object.sha)"
+  if [ "$hosted_sha" != "$hosted_main" ]; then
+    hosted_status="$(GH_TOKEN="$hosted_token" "$retry_network" gh api "${hosted_repo}/compare/${hosted_sha}...${hosted_main}" --jq .status)"
+    if [ "$hosted_status" != ahead ]; then
+      echo "hosted ${hosted_sha} is not behind main (${hosted_main}): ${hosted_status}" >&2
+      exit 1
+    fi
+    echo "hosted main is at ${hosted_main}; migrating Build's checked ${hosted_sha}"
+  fi
 fi

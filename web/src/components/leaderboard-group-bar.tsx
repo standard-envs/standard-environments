@@ -7,7 +7,7 @@ import { flushSync } from "react-dom";
 import { useBenchmarkQuery } from "@/lib/benchmark-query";
 import { isQueryAccessRefused, isQueryScopeAccessRefused, maskRefusedQueryResult, useQueryScopeAccessRefused } from "@/lib/zero-revocation-gate";
 import { CustomBenchmarkEditReset } from "@/lib/custom-benchmark-edit-reset";
-import { liveSubject, useLiveSubjects } from "@/lib/live-events";
+import { liveSubject, useLiveEvents, useLiveSubjects } from "@/lib/live-events";
 import { leaderboardPageKey } from "@/lib/comparison-query-keys";
 import { groupChangedAt, hiddenResult, pageReadResult, useLeaderboardRestEnabled, useReadRefusedAgain, useRefreshComparisonMetadata, useRestFollowsStoredRow, useZeroLeaderboardPage } from "@/lib/zero-leaderboard-page";
 import { useLeaderboardGroupSelection } from "@/lib/leaderboard-group-selection";
@@ -336,16 +336,13 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   }, [unsettledFullPage, restQuery.isFetching, restQuery.data, restQuery.error, fullScope]);
   useReadRefusedAgain(pageRefused && restEnabled, restQuery, live.row);
   useRestFollowsStoredRow(restKey, needsFullPage ? {...live, page: undefined} : live, revision, !unsettledFullPage && !pageRefused);
-  // Once Standard Analyze needs REST, keep hearing the owner's changes while the summary picks
-  // a group or Zero checks the next one. Dropping coverage here would force a catch-up read.
-  const [coveredOwner, setCoveredOwner] = useState<string>();
-  const coverSelection = openOnResults && summaryWake && !summaryRefused && !pageRefused && !live.row
-    && (live.fallbackReady || coveredOwner === ownerScope);
-  const nextOwner = coverSelection ? ownerScope : undefined;
-  if (nextOwner !== coveredOwner) setCoveredOwner(nextOwner);
-  useLiveSubjects([
-    (coverSelection || (restEnabled && (revision === null ? !live.row : !!restQuery.data?.building))) && leaderboardSubject,
-  ], restKey);
+  const followPage = restEnabled && (revision === null ? !live.row : !!restQuery.data?.building);
+  useLiveSubjects([followPage && leaderboardSubject], restKey);
+  const events = useLiveEvents();
+  const keepSubject = openOnResults && summaryWake && !summaryRefused && !pageRefused && !followPage && leaderboardSubject;
+  useEffect(/** Keep the owner covered for the next Analyze pick while Zero checks or supplies the current page. */ () => {
+    if (keepSubject) return events?.add([keepSubject], /** Stored evidence follows the row itself. */ () => undefined);
+  }, [events, keepSubject]);
   // Review finding (Zero's page shows over a refused key) shown invalid: a REST answer for any page
   // of the scope lifts its refusal, and REST does not re-read a key while Zero has its page.
   // Refresh calls refetch even on a disabled query. Until the catalog names a split page, refresh the catalog.
@@ -353,8 +350,13 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   const query = summaryRefused || unnamedSplit ? hiddenResult<BenchmarkLeaderboardPage>(summaryRead)
     : pageReadResult(maskRefusedQueryResult(queryClient, restKey, restQuery), needsFullPage ? undefined : live.page, freshAfter, live.updatedAt, pageRefused);
   const metricsPage = query.isPending && !summaryRefused && !pageRefused ? split : undefined;
-  // A first answer is the page itself arriving, not a change to it.
-  if (restQuery.dataUpdatedAt && restQuery.dataUpdatedAt !== rest.seen) setRest({ seen: restQuery.dataUpdatedAt, changedAt: rest.seen ? restQuery.dataUpdatedAt : 0 });
+  // A stored Analyze page takes over the change signal, even when REST supplies its evidence.
+  // The next fallback's first answer then brings the page itself. Later answers refresh the list.
+  if (openOnResults && live.page && !summaryRefused && !pageRefused) {
+    if (rest.seen) setRest({ seen: 0, changedAt: 0 });
+  } else if (restQuery.dataUpdatedAt && restQuery.dataUpdatedAt !== rest.seen) {
+    setRest({ seen: restQuery.dataUpdatedAt, changedAt: rest.seen ? restQuery.dataUpdatedAt : 0 });
+  }
   /** Read the list again and, once it answers, the page refused beside it. */
   const retryList = async () => {
     const list = await summaryRead.refetch();

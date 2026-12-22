@@ -300,6 +300,25 @@ def test_an_unreviewed_free_string_effort_stays_off(monkeypatch) -> None:
     )
 
 
+def test_a_plugin_card_offers_the_levels_opencodes_pinned_row_lists() -> None:
+    """Harbor types OpenCode's variant as any string, so a card reads the row's levels;
+    the run form keeps no control, and a harness with its own levels keeps those."""
+    from ge_core.harbor.launch_options import plugin_launch_options
+
+    assert "reasoning_effort" not in {
+        option.name for option in user_facing_launch_options("opencode")
+    }
+    (effort,) = [
+        option
+        for option in plugin_launch_options("opencode")
+        if option.name == "reasoning_effort"
+    ]
+    assert effort.choices == ("low", "medium", "high", "xhigh", "max")
+    assert effort.required
+    for harness in ("codex", "pi"):
+        assert plugin_launch_options(harness) == user_facing_launch_options(harness)
+
+
 def test_cursor_lists_no_second_effort_control() -> None:
     """`agent models` puts the level in the id, so reasoning_effort stays off."""
     assert provider_row_for_harness("cursor-cli") is not None

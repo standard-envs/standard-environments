@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import importlib.util
 import io
+import json
 import os
 import stat
 import subprocess
@@ -85,6 +86,10 @@ def test_every_row_pins_linux_builds_only_by_https_and_digest() -> None:
     for row in PINNED_CLIS:
         if row.run is not None and row.run.command:
             assert not row.artifacts, row.name  # the image holds its runner
+            continue
+        if row.name in ("opencode", "pi"):  # an external runner installs these from npm
+            assert row.run is not None and row.run.external_only
+            assert not row.artifacts, row.name
             continue
         assert "linux-x86_64" in row.artifacts, row.name
         assert set(row.artifacts) <= {"linux-x86_64", "linux-arm64"}, row.name
@@ -882,7 +887,69 @@ def test_only_rows_with_run_instructions_run_plugins() -> None:
         "claude-code",
         "grok",
         "langgraph",
+        "opencode",
+        "pi",
     ]
+
+
+def test_a_cli_an_external_runner_installs_stays_out_of_the_app(tmp_path) -> None:
+    """Only external plugins are offered an `external_only` row, and the app's images
+    neither fetch it nor ask it for a version."""
+    added = {"opencode", "pi"}
+    assert added <= set(plugin_harnesses())
+    in_app = pinned_clis.plugin_harnesses_for(())
+    assert not added & set(in_app)
+    assert (
+        set(pinned_clis.plugin_harnesses_for((), external=True)) == set(in_app) | added
+    )
+    rows = [row for row in PINNED_CLIS if row.name in added]
+    assert len(rows) == 2
+    # Neither call may reach the network or a binary: nothing is at `tmp_path`.
+    assert pinned_clis.install(rows, tmp_path, cache=tmp_path, target=TARGET) == []
+    pinned_clis.check(rows, tmp_path, home_base=tmp_path)
+
+
+def test_an_external_only_row_pins_no_artifact_and_a_vendor_row_still_must(
+    tmp_path: Path,
+) -> None:
+    """The runner installs an external-only CLI, so its row names a version alone."""
+    head = '[[cli]]\nname = "x"\nversion = "1.0.0"\n'
+    artifact = (
+        '[cli.artifacts.linux-x86_64]\nurl = "https://x.example/a"\n'
+        f'digest = "sha256:{"0" * 64}"\n'
+    )
+    run = '[cli.run]\nskills_dir = "s"\nargv = ["{prompt}"]\n'
+    path = tmp_path / "rows.toml"
+    path.write_text(f"{head}{run}external_only = true\n")
+    (row,) = load_rows(path)
+    assert row.run is not None and row.run.external_only and not row.artifacts
+
+    path.write_text(f"{head}{run}")
+    with pytest.raises(ValueError, match="no artifacts"):
+        load_rows(path)
+    path.write_text(f"{head}{artifact}{run}external_only = true\n")
+    with pytest.raises(ValueError, match="pins no artifacts"):
+        load_rows(path)
+
+
+def test_opencodes_gateway_config_names_every_effort_its_row_offers() -> None:
+    """OpenCode drops an effort its model has no variant for, so each has one."""
+    row = pinned_cli("opencode")
+    assert row is not None and row.run is not None and "xhigh" in row.run.efforts
+    (text,) = row.run.gateway_files.values()
+    model = json.loads(text)["provider"]["ge-gateway"]["models"]["{model}"]
+    assert model["reasoning"] is True
+    assert model["variants"] == {
+        level: {"reasoningEffort": level} for level in row.run.efforts
+    }
+
+
+def test_opencode_sessions_sharing_a_home_take_no_snapshots() -> None:
+    """Its snapshot repository is under HOME, so parallel sessions share one lock."""
+    row = pinned_cli("opencode")
+    assert row is not None and row.run is not None
+    (text,) = row.run.gateway_files.values()
+    assert json.loads(text)["snapshot"] is False
 
 
 def test_the_plugin_image_installs_every_row_with_run_instructions(
@@ -944,6 +1011,8 @@ def test_pinned_aliases_resolve_to_their_commands_and_listing_rows() -> None:
         "claude-code",
         "grok-build",
         "langgraph",
+        "opencode",
+        "pi",
     )
     for harness, listing in LISTING_ROWS.items():
         pinned = pinned_cli(harness)

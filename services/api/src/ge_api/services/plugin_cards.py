@@ -36,7 +36,9 @@ from ge_core.run_plugins import Plugin, published_skill_files
 def role_clis(found: Plugin, harnesses: Sequence[str]) -> list[str]:
     """What a role may pick: its own harnesses the plugin can run, or all it can."""
     runnable = plugin_clis(
-        conversational=False, skill_files=published_skill_files(found)
+        conversational=False,
+        skill_files=published_skill_files(found),
+        external=found.manifest.external,
     )
     names = {row.name for name in runnable if (row := pinned_cli(name)) is not None}
     if not harnesses:
@@ -67,6 +69,7 @@ def card_facts(found: Plugin) -> dict[str, Any]:
             plugin_clis(
                 conversational=manifest.conversational,
                 skill_files=published_skill_files(found),
+                external=manifest.external,
             )
         ),
         "sources": PluginSourcesRead.model_validate(

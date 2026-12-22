@@ -27,3 +27,21 @@ command = """GEMINI_CLI_TRUST_WORKSPACE=true AGY_CLI_DISABLE_AUTO_UPDATE=true \
 agy --dangerously-skip-permissions --print-timeout 24h --output-format stream-json \
 --add-dir "$PWD" --model {model} --effort {effort} --prompt={prompt} </dev/null"""
 traces = [".gemini/antigravity-cli/brain/**/transcript_full.jsonl", ".gemini/antigravity-cli/stream.jsonl"]
+
+# Each session's database is its own, in memory: eight sharing the one in HOME lost six to
+# `database is locked` (2026-12-22). So the trace is the JSON events the session prints.
+[opencode]
+command = """set -o pipefail; mkdir -p "$HOME/.opencode-sessions" && \
+OPENCODE_DB=:memory: OPENCODE_DISABLE_PROJECT_CONFIG=true OPENCODE_DISABLE_AUTOUPDATE=true \
+opencode run --auto --format json --model ge-gateway/{model} --variant {effort} -- {prompt} </dev/null \
+| tee "$HOME/.opencode-sessions/$(date +%s)-$$.jsonl\""""
+traces = [".opencode-sessions/*.jsonl"]
+# A session holds about 410 MB. The review tool's default of eight at once froze at 3 GB
+# (2026-12-22), and the review runner has 4 GB.
+sessions = 4
+
+# --no-approve: the pull request's own .pi settings and extensions are not loaded.
+[pi]
+command = """PI_OFFLINE=1 pi --print --mode json --no-approve --provider ge-gateway --model {model} \
+--thinking {effort} -- {prompt} </dev/null"""
+traces = [".pi/agent/sessions/**/*.jsonl"]

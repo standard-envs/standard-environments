@@ -734,14 +734,20 @@ def test_a_plugin_the_app_runs_still_needs_a_skill_and_a_time_limit(
         load_plugins(tmp_path)
 
 
-@pytest.mark.parametrize("name", ["code-review", "open-code-review"])
-def test_the_shipped_review_cards_are_external(name: str) -> None:
+@pytest.mark.parametrize(
+    ("name", "runner_only"),
+    [("code-review", ()), ("open-code-review", ("opencode", "pi"))],
+)
+def test_the_shipped_review_cards_are_external(
+    name: str, runner_only: tuple[str, ...]
+) -> None:
     """Both pull-request reviews run on GitHub Actions; the app ships their card."""
     found = plugin(name, REPO_PLUGINS)
 
     assert found.manifest.external
     (role,) = found.manifest.roles
-    assert role.harnesses == ("codex", "claude-code", "antigravity-cli")
+    shared = ("codex", "claude-code", "antigravity-cli")
+    assert role.harnesses == (*shared, *runner_only)
 
 
 def test_role_traces_accepts_relative_globs_and_refuses_unsafe_or_serving(

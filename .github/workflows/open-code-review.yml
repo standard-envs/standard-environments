@@ -77,6 +77,8 @@ jobs:
           llm_model: ${{ steps.card.outputs.model }}
           # Seconds for one whole session, which runs many model turns.
           llm_timeout: "1200"
+          # Set by a CLI whose agent-cli.toml row names `sessions`; empty is the tool's own eight.
+          review_concurrency: ${{ steps.card.outputs.concurrency }}
           # Each file's progress and failure goes to the job log.
           stream_progress: "true"
           github_token: ${{ github.token }}

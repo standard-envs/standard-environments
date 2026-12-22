@@ -1333,6 +1333,28 @@ def test_roster_launch_options_degrade_with_the_definition(monkeypatch) -> None:
         assert agents_service._launch_options(healthy) == []
 
 
+def test_only_a_plugin_picks_roster_lists_opencodes_effort_levels() -> None:
+    """A plugin card reads the pinned row's levels; the run form lists none."""
+    from ge_core.models.agent_roster import ModelCatalogState, NativeAgentDefinition
+
+    opencode = NativeAgentDefinition(
+        name="opencode",
+        credential_provider=None,
+        credential_kinds=(),
+        model_catalog_state=ModelCatalogState.RUNTIME_DEFAULT,
+    )
+    listed = {
+        picks: {
+            option.name: option.choices
+            for option in agents_service._launch_options(opencode, plugin_picks=picks)
+        }
+        for picks in (False, True)
+    }
+
+    assert "reasoning_effort" not in listed[False]
+    assert listed[True]["reasoning_effort"] == ["low", "medium", "high", "xhigh", "max"]
+
+
 def test_the_api_refreshes_provider_model_lists_on_the_shared_window() -> None:
     """2026-09-30: `catalog_refresh_days=7` kept a direct-API list a week old."""
     from ge_api.settings import ApiSettings

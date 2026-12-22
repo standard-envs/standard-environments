@@ -36,6 +36,7 @@ jobs:
     outputs:
       migrate: ${{ steps.check.outputs.migrate }}
       commit: ${{ steps.commit.outputs.sha }}
+      hosted_commit: ${{ steps.pair.outputs.hosted_sha }}
     steps:
       - name: Name the release's commit (a dispatch or a tick uses main's tip)
         id: commit
@@ -57,6 +58,7 @@ jobs:
       # self-hosted checkout, so an off-main or unbuilt commit migrates nothing, and
       # Deploy, which needs this run's success, never reaches beast.
       - name: Refuse a commit off main or without a built image
+        id: built
         if: github.event_name != 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -80,7 +82,10 @@ jobs:
             built="$(scripts/retry_network.sh gh run view "$id" -R "$repo" --json jobs \
               --jq '[.jobs[] | select(.name == "build") | .conclusion][0] // ""')"
             case "$built" in
-              success) exit 0 ;;
+              success)
+                [ -z "${GITHUB_OUTPUT:-}" ] || echo "run_id=${id}" >> "$GITHUB_OUTPUT"
+                exit 0
+                ;;
               skipped) skipped=true ;;
             esac
           done
@@ -100,25 +105,81 @@ jobs:
           fi
           echo "${SHA} has no Build images run whose build job succeeded; ship it once one does" >&2
           exit 1
+      - name: Read the paired hosted revision from the chosen Build record
+        id: pair
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ steps.commit.outputs.sha }}
+          BUILD_RUN_ID: ${{ steps.built.outputs.run_id }}
+          READER_APP_ID: ${{ vars.HOSTED_READER_APP_ID }}
+        run: |
+          set -euo pipefail
+          if [ -z "$READER_APP_ID" ]; then
+            echo "hosted_sha=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          run_id="$BUILD_RUN_ID"
+          if [ -z "$run_id" ]; then
+            run_id="$(scripts/retry_network.sh gh api --paginate \
+              "repos/${GITHUB_REPOSITORY}/actions/workflows/build-images.yml/runs?head_sha=${SHA}&branch=main&status=success&per_page=100" \
+              --jq "[.workflow_runs[] | select(.display_title == \"Build images ${SHA}\") | .id][0] // \"\"")"
+          fi
+          if [ -z "$run_id" ]; then
+            echo "hosted_sha=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          record_dir="$RUNNER_TEMP/build-record"
+          rm -rf -- "$record_dir"
+          artifact_count="$(scripts/retry_network.sh gh api \
+            "repos/${GITHUB_REPOSITORY}/actions/runs/${run_id}/artifacts?name=hosted-image-build" \
+            --jq '[.artifacts[] | select(.expired == false) | .id] | length')"
+          if [ "$artifact_count" -eq 0 ]; then
+            echo "hosted_sha=" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          scripts/retry_network.sh gh run download "$run_id" -R "$GITHUB_REPOSITORY" \
+            -n hosted-image-build -D "$record_dir"
+          hosted_sha="$(jq -r '.pair.private.sha // empty' "$record_dir/hosted-image-build.json")"
+          if [ -n "$hosted_sha" ] && [[ ! "$hosted_sha" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "Invalid paired hosted SHA in Build ${run_id}: ${hosted_sha}" >&2
+            exit 1
+          fi
+          echo "hosted_sha=${hosted_sha}" >> "$GITHUB_OUTPUT"
+      - name: Authorize reading hosted migration diffs
+        if: steps.pair.outputs.hosted_sha != '' && vars.HOSTED_READER_APP_ID != ''
+        id: pending_reader
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ vars.HOSTED_READER_APP_ID }}
+          private-key: ${{ secrets.HOSTED_READER_PRIVATE_KEY }}
+          owner: standard-envs
+          repositories: standard-environments-cloud
+          permission-contents: read
       - name: Decide whether main has a migration the last applied run has not seen
         id: check
         env:
           GH_TOKEN: ${{ github.token }}
           # The decision spans everything since the last run whose migrate job succeeded.
           TESTED_SHA: ${{ steps.commit.outputs.sha }}
+          HOSTED_MIGRATION_SHA: ${{ steps.pair.outputs.hosted_sha }}
+          HOSTED_REPOSITORY: standard-envs/standard-environments-cloud
+          HOSTED_GH_TOKEN: ${{ steps.pending_reader.outputs.token }}
         run: |
           set -euo pipefail
           applied=""
+          applied_hosted=""
           newest=""
           # Only migrate creates production task=database-migration Deployments (pinned to
           # MIGRATION_SHA); Actions' task=deploy in database-migration-dev names main's tip (STA-245).
           for deployment in $(scripts/retry_network.sh gh api --paginate "repos/${GITHUB_REPOSITORY}/deployments?environment=production&task=database-migration&per_page=100" \
-              --jq '.[] | "\(.id):\(.sha)"'); do
+              --jq '.[] | "\(.id):\(.sha):\(.payload.private_commit // "")"'); do
+            IFS=':' read -r dep_id dep_sha dep_hosted <<< "$deployment"
             # last-release.sh reads a retired run's `inactive` as the `success` it replaced.
-            state="$(infra/main-vm/last-release.sh state "${deployment%%:*}")"
+            state="$(infra/main-vm/last-release.sh state "$dep_id")"
             newest="${newest:-${state:-none}}"
             if [ "$state" = success ]; then
-              applied="${deployment#*:}"
+              applied="$dep_sha"
+              applied_hosted="$dep_hosted"
               break
             fi
           done
@@ -140,10 +201,26 @@ jobs:
           if [ "$changed" -gt 0 ]; then
             echo "Migration files changed since ${applied} was applied; migrating."
             echo "migrate=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "No migration since ${applied}; nothing to apply."
-            echo "migrate=false" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
+          hosted_sha="${HOSTED_MIGRATION_SHA:-}"
+          if [ -n "$hosted_sha" ]; then
+            if [ -z "$applied_hosted" ]; then
+              echo "No applied hosted migration revision on record; migrating ${hosted_sha}."
+              echo "migrate=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            if [ "$applied_hosted" != "$hosted_sha" ]; then
+              hosted_state="$(infra/main-vm/require-migration-head.sh --hosted-changed "$applied_hosted" "$hosted_sha")"
+              if [ "$hosted_state" = changed=true ]; then
+                echo "Hosted migration or Zero files changed since ${applied_hosted}; migrating."
+                echo "migrate=true" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+            fi
+          fi
+          echo "No migration since ${applied}; nothing to apply."
+          echo "migrate=false" >> "$GITHUB_OUTPUT"
 
   migrate:
     needs: pending
@@ -164,6 +241,8 @@ jobs:
       id-token: write
     env:
       MIGRATION_SHA: ${{ needs.pending.outputs.commit }}
+      HOSTED_MIGRATION_SHA: ${{ needs.pending.outputs.hosted_commit }}
+      HOSTED_REPOSITORY: standard-envs/standard-environments-cloud
       GCP_WORKLOAD_IDENTITY_PROVIDER: ${{ vars.GCP_WORKLOAD_IDENTITY_PROVIDER }}
       GCP_MIGRATOR_SERVICE_ACCOUNT: ${{ vars.GCP_MIGRATOR_SERVICE_ACCOUNT }}
       GCP_CLOUD_SQL_INSTANCE: ${{ vars.GCP_CLOUD_SQL_INSTANCE }}
@@ -186,6 +265,39 @@ jobs:
           persist-credentials: false
           ref: ${{ env.MIGRATION_SHA }}
 
+      - name: Authorize checkout of the selected hosted revision
+        if: needs.pending.outputs.hosted_commit != ''
+        id: reader
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ vars.HOSTED_READER_APP_ID }}
+          private-key: ${{ secrets.HOSTED_READER_PRIVATE_KEY }}
+          owner: standard-envs
+          repositories: standard-environments-cloud
+          permission-contents: read
+
+      - name: Check out the hosted revision
+        id: hosted_checkout
+        if: needs.pending.outputs.hosted_commit != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ env.HOSTED_REPOSITORY }}
+          ref: ${{ env.HOSTED_MIGRATION_SHA }}
+          token: ${{ steps.reader.outputs.token }}
+          path: .hosted
+          persist-credentials: false
+
+      - name: Verify both checkout roots and revisions
+        if: needs.pending.outputs.hosted_commit != ''
+        env:
+          PUBLIC_SHA: ${{ env.MIGRATION_SHA }}
+          PRIVATE_SHA: ${{ env.HOSTED_MIGRATION_SHA }}
+        run: |
+          set -euo pipefail
+          python3 scripts/hosted_checkout.py verify
+          test "$(git rev-parse HEAD)" = "$PUBLIC_SHA"
+          test "$(git -C .hosted rev-parse HEAD)" = "$PRIVATE_SHA"
+
       # The guard runs from the workflow's own main commit, never from the commit it judges,
       # which may also predate the script.
       - name: Check out the migration guard from the workflow's commit
@@ -204,6 +316,7 @@ jobs:
       - name: Require main's migrations and successful CI before setup
         env:
           GH_TOKEN: ${{ github.token }}
+          HOSTED_GH_TOKEN: ${{ steps.reader.outputs.token }}
         run: '"$GITHUB_WORKSPACE/.migration-guard/infra/main-vm/require-migration-head.sh"'
 
       # Record MIGRATION_SHA in production (no branch policy; matches deploy.yml's tasks).
@@ -214,9 +327,10 @@ jobs:
         run: |
           set -euo pipefail
           retry_network="$GITHUB_WORKSPACE/.migration-guard/scripts/retry_network.sh"
-          id="$(jq -n --arg ref "$MIGRATION_SHA" \
+          id="$(jq -n --arg ref "$MIGRATION_SHA" --arg hosted "${HOSTED_MIGRATION_SHA:-}" \
             '{ref: $ref, environment: "production", task: "database-migration", auto_merge: false,
-              required_contexts: [], description: "Database migration"}' \
+              required_contexts: [], description: "Database migration"}
+             | if $hosted == "" then . else . + {payload: {public_commit: $ref, private_commit: $hosted}} end' \
             | gh api "repos/${GITHUB_REPOSITORY}/deployments" --input - --jq .id)"
           echo "DEPLOYMENT_ID=$id" >> "$GITHUB_ENV"
           "$retry_network" gh api "repos/${GITHUB_REPOSITORY}/deployments/$id/statuses" -f state=in_progress >/dev/null
@@ -249,6 +363,18 @@ jobs:
       - name: Install the migration environment
         run: uv sync --locked --package ge-api --no-dev
 
+      - name: Assemble combined migrations
+        if: needs.pending.outputs.hosted_commit != ''
+        run: |
+          set -euo pipefail
+          staged="$RUNNER_TEMP/assembled-migrations"
+          rm -rf -- "$staged"
+          PYTHONPATH=".hosted:${PYTHONPATH:-}" uv run --no-sync python -m scripts.assemble_migrations \
+            "$staged" --repo-root .hosted --core-dir "$GITHUB_WORKSPACE" \
+            --core-sha "$MIGRATION_SHA" --private-commit "$HOSTED_MIGRATION_SHA"
+          rm -rf -- services/api/migrations
+          cp -a "$staged/services/api/migrations" services/api/migrations
+
       - name: Install the pinned Cloud SQL Auth Proxy
         env:
           PROXY_SHA256: 091a9a12eddab6c028b6c563a4f2dacd067e8f7689c25a3fb4afce397e1f0c60
@@ -265,6 +391,7 @@ jobs:
       - name: Require main's migrations and successful CI before authentication
         env:
           GH_TOKEN: ${{ github.token }}
+          HOSTED_GH_TOKEN: ${{ steps.reader.outputs.token }}
         run: '"$GITHUB_WORKSPACE/.migration-guard/infra/main-vm/require-migration-head.sh"'
 
       - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
@@ -308,6 +435,7 @@ jobs:
         working-directory: services/api
         env:
           GH_TOKEN: ${{ github.token }}
+          HOSTED_GH_TOKEN: ${{ steps.reader.outputs.token }}
         run: '"$GITHUB_WORKSPACE/.migration-guard/infra/main-vm/require-migration-head.sh"'
 
       - name: Upgrade and verify the database
@@ -317,9 +445,9 @@ jobs:
           uv run --no-sync python scripts/migrate.py
           report="$(uv run --no-sync python scripts/migrations_report.py)"
           printf '%s\n' "$report"
-          # The report's head is the single head of this commit's scripts, the one its code expects;
-          # none pending means the database is at it, whatever version of the code a queued run checked out.
-          tail -n 1 <<< "$report" | grep -E '^[0-9]+ migrations, head [^ ,]+, 0 pending$'
+          # The report's effective head(s) come from the staged scripts this run upgraded;
+          # none pending means every chain reached head, whatever a queued run checked out.
+          tail -n 1 <<< "$report" | grep -E '^[0-9]+ migrations, heads? [^ ,]+(,[^ ,]+)*, 0 pending$'
           {
             echo '### Database migration'
             echo '```text'
@@ -334,6 +462,10 @@ jobs:
       - name: Stop the migrator proxy
         if: always()
         run: kill "$CLOUD_SQL_PROXY_PID" 2>/dev/null || true
+
+      - name: Remove the hosted checkout
+        if: always() && steps.hosted_checkout.outcome != '' && steps.hosted_checkout.outcome != 'skipped'
+        run: rm -rf -- "${GITHUB_WORKSPACE:?}/.hosted"
 
       - name: Record the outcome
         if: always() && env.DEPLOYMENT_ID != ''

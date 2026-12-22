@@ -403,6 +403,7 @@ async def test_shared_standard_grants_only_what_every_reader_may_read(
     "case",
     [
         "publish",
+        "still granted",
         "judge left out",
         "late",
         "already served",
@@ -418,7 +419,8 @@ async def test_shared_standard_grants_only_what_every_reader_may_read(
 async def test_drain_never_publishes_over_a_new_generation(
     case: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Only the observed generation and document pair may publish and acknowledge."""
+    """Only the observed generation and document pair may publish and acknowledge, and
+    a line counts the boards granted that held no grant."""
     from contextlib import asynccontextmanager
 
     import sqlalchemy as sa
@@ -486,6 +488,8 @@ async def test_drain_never_publishes_over_a_new_generation(
                     if case == "already served"
                     else [(main, 8 if case == "late" else 7)]
                 )
+            if "FROM public_analyze_boards" in str(statement):
+                return [(main,)] if case == "still granted" else []
             stored = new if case == "replaced judge" else judge
             return _current(
                 [main],
@@ -539,7 +543,15 @@ async def test_drain_never_publishes_over_a_new_generation(
         assert events == ["read", "compute"]
         assert not writes
         return
+    lines: list[tuple[Any, ...]] = []
+    monkeypatch.setattr(
+        board_keys,
+        "_grant_line",
+        SimpleNamespace(info=lambda *line: lines.append(line)),
+    )
     await board_keys.drain_public_asks(factory)
+    restored = case in {"publish", "judge left out", "pruned input"}
+    assert lines == ([("public Analyze grants added boards=%d", 1)] if restored else [])
     ops = [(op, table) for op, table, _, _ in writes]
     if case == "new input":
         assert events == ["read", "write", "locked"]

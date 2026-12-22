@@ -35,3 +35,5 @@ cut -d= -f1 "$order/run.env" > "$order/env-names"
 cat "$order/run.env" >> "$GITHUB_ENV" && rm -f "$order/run.env"
 echo "OCR_AGENT_CLI_COMMAND=$session" >> "$GITHUB_ENV"
 echo "model=$(fact model)" >> "$GITHUB_OUTPUT"
+at_once=$(python3 -P open-code-review/agent_cli.py "$order/order.json" sessions)
+if [ -n "$at_once" ]; then echo "concurrency=$at_once" >> "$GITHUB_OUTPUT"; fi

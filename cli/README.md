@@ -292,7 +292,7 @@ have a saved key for, the project sends sessions there unless you run
 
 `se workflow off` stops tracing for this project for your user. Work done
 while it is off is never sent.
-Connect again to resume. Claude Code and Codex skip a turn that spans either
+Connect again to resume. Claude Code, Codex and Pi skip a turn that spans either
 switch, including its tool results. If an uploaded lead session ends while tracing
 is off, its next hook after reconnect sends the end unless the session resumes.
 Without another hook, end the run on the run page. A wholly private session
@@ -398,3 +398,32 @@ project file and its own run. `se workflow status` still reads `SE_WORKFLOW_ID`;
 or ending a run that ignored them. The installed hooks keep the Python, the `se`
 package and the user package folder that ran connect. Run connect again after moving
 installations. Anyone who can write to a project can change a package installed inside it.
+
+#### Pi
+
+Run `se workflow connect <workflow-id> --cli pi` to connect the project and write
+one extension to `~/.pi/agent/extensions/se-workflow.ts` (or
+`$PI_CODING_AGENT_DIR/extensions/se-workflow.ts`). Without `--cli`, `connect`
+leaves Pi alone, and other extensions and Pi's settings stay as they are. Pi
+loads the extension when it starts: start Pi again or run `/reload` in an open
+session to load it. There is no separate approval prompt. The extension keeps the
+Python, the `se` package and the user package folder that `connect` ran with, and
+ignores other Python settings. Run connect again after moving installations.
+Anyone who can write to a project can change a package installed inside it. The
+extension runs that hook command detached at session start, after each model or
+tool turn, and at shutdown, so finished replies reach the run page about a second
+later. A long command shows once it finishes. Quitting or `/new` sends the last
+steps and ends the run; resuming or `--continue` reopens it. A fork or clone does not
+resend records copied from the parent before its new session header. If a turn
+crosses a tracing switch, replies and tool results after the switch are skipped
+until your next prompt. The four
+`SE_WORKFLOW_` variables are seen by the extension's hooks, so named runs, lane
+and seat work as they do for Claude Code; the project comes from
+`.se/workflow.json`. The worker reads only the session file the extension names
+under `$PI_CODING_AGENT_SESSION_DIR` or the agent folder's `sessions`, never
+through a link. `--no-session` has no session file and sends nothing. Tracing has
+these Pi limits: a `--session-dir` passed only on the command line, or a
+`sessionDir` Pi setting, is not traced (set `PI_CODING_AGENT_SESSION_DIR`
+instead), a killed session stays open until
+you end it on the run page, `!` shell commands are not shown, and tokens spent on
+compaction are not counted.

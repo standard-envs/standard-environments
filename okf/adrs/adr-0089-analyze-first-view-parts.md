@@ -1,0 +1,99 @@
+---
+type: adr
+title: "ADR-0089: Compact task values are stored beside an Analyze board's cells"
+description: "Each run group's cell means and counts are stored once more in one compact part, and the board-wide part holds the few figures the first view reads from cells, so a page can open without them."
+resource: "services/api/src/ge_api/services/analyze_parts.py"
+tags:
+  - adr
+  - analyze
+  - zero
+  - performance
+status: stable
+timestamp: "2026-12-22"
+sources:
+  - "services/api/src/ge_api/services/analyze_parts.py"
+  - "services/api/src/ge_api/services/analyze_stats.py"
+  - "services/api/tests/test_analyze_board_text.py"
+  - "services/zero/src/queries.ts"
+  - "web/src/components/analyze-board/board-model.ts"
+related:
+  - "okf/adrs/adr-0061-public-analyze-boards.md"
+  - "okf/architectures/analyze-board.md"
+  - "okf/architectures/zero-display-sync.md"
+links:
+  - "https://linear.app/standard-environments/issue/STA-1392"
+---
+
+# ADR-0089: Compact task values are stored beside an Analyze board's cells
+
+## Status
+
+Accepted on 2026-12-22 for [STA-1392](https://linear.app/standard-environments/issue/STA-1392),
+in three changes. The first, this one, stores the new parts and shows a reader nothing new.
+The second adds the Zero queries that read them. The third has the page open from them.
+
+## Context
+
+A page that opens an Analyze board receives every part of its document. On RandomBench's
+board that is 6,172 parts and 34.5 MB decoded, of which 5,792 parts and 31.1 MB are cells, one
+part per run group and task. The first view needs two small things from the cells: each
+measure's range, and the task counts the frontier cards print for a group they leave out. The
+two By task cards, which sit further down, and the tasks under Worth analyzing, in a closed
+fold, read no more of a cell than its mean and count.
+
+A local test on 2026-12-22 gave a client the same board both ways, through zero-cache 1.12.0
+with this repo's settings (12 pairs of reads, medians). Reading every part took 1,907 ms to
+complete and index. Reading only the parts the first view needs took 242 ms, for 2.3 MB
+decoded. The board was synthetic, the client was Node, and the test read
+`analyzeBoards.parts`; `analyzeBoards.publicSelection` was not measured.
+
+## Decision
+
+1. **One values part per run group.** `["task_values", <config>]` holds the group's tasks and,
+   per measure, each task's mean and count at that task's place, null where there is no cell.
+2. **The board-wide part holds the rest under `first_view`:** each measure's cell count and
+   range (`cell_range`), each group's reward tasks and how many of them have each frontier
+   measure (`frontier_tasks`), each values part's digest (`task_values`), and one digest over
+   every part loaded after the first view (`later`).
+3. **The cells stay.** The REST board, the judge pairing and the public listing read them.
+4. **The new content is no part of the document.** Every document read leaves it out, so the
+   REST board does not change. The two existing Zero queries leave out the values parts, so
+   an open tab receives the parts it received before; `first_view` arrives inside the
+   board-wide part, and the page's schema drops it.
+5. **A values part is drawn only when its digest is the one `first_view` names.** This is the
+   rule for the page change. The page will read the two through separate queries, and the
+   digest keeps it from drawing the values of one build beside the board of another.
+6. **Boards stored before this are rebuilt once,** by the start-up pass that does so for
+   every such key (`BOARD_SECTIONS`).
+
+No migration and no publication change: the parts table takes any part name, and its
+published columns are the same.
+
+## Old and new releases together
+
+| Situation | What happens |
+| -- | -- |
+| A release goes forward | Zero is released before the workers, so it hides the values parts before one is written |
+| A worker from before this rebuilds a board | It deletes the values parts with every other part its document lacks, and writes the board-wide part without `first_view` |
+| Zero is rolled back while the parts are stored | An open tab receives the values parts too, and drops them when it checks the board |
+| A page from the third change opens a board without `first_view` | It reads every part, as pages do now |
+
+## Alternatives considered
+
+- **Send today's cells later instead.** Reaching a By task card would load about 34.7 MB,
+  against about 6.2 MB with values parts.
+- **One values part per measure.** One changed trial would rewrite every one of them, about
+  2.56 MB more, where one group's part is about 160 KB.
+- **Publish `analyze_board_cells` by row.** About 191,000 more replicated rows on a board of
+  this size, and a publication change.
+
+## Consequences
+
+- A changed cell writes one more part than before. A whole build of RandomBench's board
+  stores about 2.6 MB more.
+- Splitting takes longer, on the worker's event loop. On a synthetic board of that size, the
+  values parts added 185 ms to a 544 ms split and hash.
+- The one-time rebuild withdraws each public board's shared answer until the worker grants it
+  again, as every rebuild that changes a part does
+  ([ADR-0061](adr-0061-public-analyze-boards.md)). The last key added to every board marked
+  32 boards (production logs, 2026-12-22).

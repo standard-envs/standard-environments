@@ -311,3 +311,52 @@ copy_to = "{home}/.gemini/antigravity-cli/skills"
 sandbox = "none"
 writable_roots = ["{workdir}"]
 network = true
+
+
+# OpenCode and Pi, for Open Code Review's `install` alone, at pinned_clis.toml's releases. With no
+# reader for their session records (`metadata`), the code review launcher refuses both rows.
+[opencode-ci]
+argv = [
+  "opencode", "run", "--auto", "--format", "json", "--model", "ge-gateway/{model}",
+  "--variant", "{effort}", "--", "{prompt}",
+]
+stdin = "closed"
+harness = "opencode"
+credential = "api_key"
+cli = "OpenCode"
+team = "separate"
+install = "npm install -g opencode-ai@1.19.6"
+
+[opencode-ci.env]
+HOME = "{home}"
+
+[opencode-ci.skills]
+copy_to = "{home}/.config/opencode/skills"
+
+[opencode-ci.permissions]
+sandbox = "none"
+writable_roots = ["{workdir}"]
+network = true
+
+[pi-ci]
+argv = [
+  "pi", "--print", "--mode", "json", "--no-approve", "--provider", "ge-gateway",
+  "--model", "{model}", "--thinking", "{effort}", "--", "{prompt}",
+]
+stdin = "closed"
+harness = "pi"
+credential = "api_key"
+cli = "Pi"
+team = "separate"
+install = "npm install -g @earendil-works/pi-coding-agent@1.8.0"
+
+[pi-ci.env]
+HOME = "{home}"
+
+[pi-ci.skills]
+copy_to = "{home}/.pi/agent/skills"
+
+[pi-ci.permissions]
+sandbox = "none"
+writable_roots = ["{workdir}"]
+network = true

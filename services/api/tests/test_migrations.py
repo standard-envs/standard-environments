@@ -8,7 +8,7 @@ import pytest
 from alembic.config import Config
 from alembic.script import ScriptDirectory
 
-from ge_api.db.schema_revision import alembic_head
+from ge_api.db.schema_revision import alembic_heads
 from ge_api.testing import API_ROOT
 from scripts.repo_scans import scanned_files
 
@@ -34,7 +34,14 @@ def test_runtime_schema_revision_is_the_single_alembic_head() -> None:
     config = Config(str(API_ROOT / "alembic.ini"))
     config.set_main_option("script_location", str(API_ROOT / "migrations"))
 
-    assert ScriptDirectory.from_config(config).get_heads() == [alembic_head()]
+    assert (
+        tuple(
+            sorted(
+                ScriptDirectory.from_config(config).get_heads(consider_depends_on=True)
+            )
+        )
+        == alembic_heads()
+    )
 
 
 def test_no_downgrade_commits_part_way() -> None:

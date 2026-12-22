@@ -3,6 +3,7 @@ refusal says, with the registry seams faked."""
 
 from __future__ import annotations
 
+import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -644,6 +645,95 @@ def test_a_cli_that_cannot_run_plugins_is_refused_by_name(monkeypatch) -> None:
     plugin_runs._check_route("claude", None, skill_files=())
     with pytest.raises(PluginRunRefused, match="cannot run plugins yet; choose claude"):
         plugin_runs._check_route("cursor", None, skill_files=())
+
+
+@pytest.mark.parametrize("harness", ["opencode", "pi"])
+def test_a_cli_only_a_runner_installs_is_admitted_for_an_external_plugin_alone(
+    harness: str,
+) -> None:
+    """The app's images hold neither CLI, so a plugin the app runs refuses them."""
+    plugin_runs._check_route(harness, None, skill_files=(), external=True)
+    with pytest.raises(PluginRunRefused, match="cannot run plugins yet"):
+        plugin_runs._check_route(harness, None, skill_files=())
+
+
+@pytest.mark.parametrize("kind", [CredentialKind.API_KEY, CredentialKind.API_PROXY])
+@pytest.mark.parametrize(
+    ("harness", "config"),
+    [
+        ("opencode", ".config/opencode/opencode.json"),
+        ("pi", ".pi/agent/models.json"),
+    ],
+)
+async def test_opencode_and_pi_are_ordered_on_a_key_or_a_proxy(
+    monkeypatch, harness, config, kind
+) -> None:
+    """The order writes the CLI's model config at the credential's address, and the
+    secret itself is never in that file."""
+    credential = SimpleNamespace(
+        kind=kind,
+        provider=CredentialProvider.OPENAI,
+        user_id=ADMIN.user_id,
+        label="work",
+        proxy_models=["gpt-6-luna"],
+        proxy_url="https://proxy.example",
+        tailnet_id=None,
+        secret_ref="vault/cli",
+    )
+    found = _plugin(
+        external=True,
+        name="open-code-review",
+        roles=[SimpleNamespace(name="reviewer", harnesses=("codex", harness))],
+    )
+    monkeypatch.setattr(
+        plugin_runs, "read_credential", AsyncMock(return_value=credential)
+    )
+    monkeypatch.setattr(plugin_runs, "published_skill_files", lambda found: ())
+    pick = PluginPick(
+        harness, "openai/gpt-6-luna", "credential", {"reasoning_effort": "xhigh"}
+    )
+    session = AsyncMock()
+    given = await plugin_runs._checked_picks(
+        session, ADMIN, found, PluginPick(None, None, None), {"reviewer": pick}
+    )
+    monkeypatch.setattr(plugin_runs, "load", lambda name: found)
+    monkeypatch.setattr(plugin_runs, "saved_picks", AsyncMock(return_value=given))
+    monkeypatch.setattr(
+        plugin_runs,
+        "credential_health",
+        lambda row: next(iter(plugin_runs.RUNNABLE_HEALTH)),
+    )
+    session.get.side_effect = [SimpleNamespace(launch=PluginLaunch.ADMINS), credential]
+    monkeypatch.setattr(
+        plugin_runs,
+        "read_current_secret",
+        AsyncMock(return_value=("vault/cli", "client-secret")),
+    )
+
+    order = await plugin_runs.external_order(
+        session,
+        AsyncMock(),
+        ADMIN,
+        "open-code-review",
+        gateway_base_url="https://gateway.example",
+    )
+
+    proxied = kind is CredentialKind.API_PROXY
+    assert (order.harness, order.model, order.effort) == (
+        harness,
+        "gpt-6-luna",
+        "xhigh",
+    )
+    assert order.key_env == (None if proxied else "OPENAI_API_KEY")
+    assert order.env.get("OPENAI_API_KEY") == ("client-secret" if proxied else None)
+    assert set(order.files) == {config}
+    written = json.loads(order.files[config])
+    provider = (written.get("provider") or written["providers"])["ge-gateway"]
+    address = "https://proxy.example" if proxied else "https://gateway.example/k/work"
+    base_url = provider.get("baseUrl") or provider["options"]["baseURL"]
+    assert base_url == f"{address}{'' if proxied else '/gpt-6-luna'}/v1"
+    assert "gpt-6-luna" in json.dumps(provider["models"])
+    assert "client-secret" not in order.files[config]
 
 
 async def test_each_role_pick_is_checked_against_its_role_and_credential(

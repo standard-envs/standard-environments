@@ -32,8 +32,8 @@ PS_LINES = [
 
 def _load():
     spec = importlib.util.spec_from_file_location("migrate_script", SCRIPT)
+    assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
-    assert spec.loader is not None
     spec.loader.exec_module(module)
     return module
 
@@ -295,3 +295,84 @@ def test_an_explicit_migrator_url_is_not_read_as_cloud_sql(monkeypatch, tmp_path
             migrate.main()
     finally:
         get_api_settings.cache_clear()
+
+
+def test_migrate_runs_alembic_upgrade_heads(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """migrate.py invokes `alembic upgrade heads` (never singular `head`)."""
+    import subprocess
+
+    from ge_api.settings import get_api_settings
+
+    migrate = _load()
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv(
+        migrate.MIGRATOR_URL_ENV, "postgresql+psycopg://m@localhost:5432/ge"
+    )
+    monkeypatch.setattr(migrate, "_process_lines", lambda: [])
+    monkeypatch.setattr(migrate, "schema_access", lambda _url: ("m", True))
+    monkeypatch.setattr(migrate, "converge_zero_publication", lambda _url: None)
+    commands: list[list[str]] = []
+
+    def fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+        """Record each subprocess command without invoking Alembic."""
+        commands.append(list(cmd))
+        return subprocess.CompletedProcess(cmd, 0)
+
+    monkeypatch.setattr(migrate.subprocess, "run", fake_run)
+    get_api_settings.cache_clear()
+    try:
+        assert migrate.main() == 0
+    finally:
+        get_api_settings.cache_clear()
+    assert commands == [["alembic", "upgrade", "heads"], ["alembic", "current"]]
+
+
+@pytest.mark.parametrize(
+    ("destination", "head_revisions", "expected"),
+    [
+        ("a2", ("a2",), True),
+        (("a2",), ("a2",), True),
+        (("b2",), ("b2",), True),
+        (("a2", "b2"), ("a2", "b2"), True),
+        (("b2", "a2"), ("a2", "b2"), True),
+        ("a2", ("a2", "b2"), False),
+        ("-1", ("a2", "b2"), False),
+        ("a1", ("a2",), False),
+    ],
+)
+def test_env_targets_head_matches_single_and_multi_head_targets(
+    destination: str | tuple[str, ...],
+    head_revisions: tuple[str, ...],
+    expected: bool,
+) -> None:
+    """env.py enables per-revision transactions for head and heads targets only."""
+    import ast
+
+    env_path = Path(__file__).resolve().parents[1] / "migrations" / "env.py"
+    tree = ast.parse(env_path.read_text(), str(env_path))
+    fn = next(
+        node
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name == "_targets_head"
+    )
+
+    class _Ctx:
+        """Minimal Alembic context stand-in for _targets_head."""
+
+        @staticmethod
+        def get_revision_argument() -> str | tuple[str, ...]:
+            """Return the requested target revision(s)."""
+            return destination
+
+        @staticmethod
+        def get_head_revisions() -> tuple[str, ...]:
+            """Return the effective head revisions."""
+            return head_revisions
+
+    ns: dict[str, object] = {"context": _Ctx()}
+    exec(compile(ast.Module(body=[fn], type_ignores=[]), str(env_path), "exec"), ns)
+    targets_head = ns["_targets_head"]
+    assert callable(targets_head)
+    assert targets_head() is expected

@@ -25,6 +25,7 @@ sources:
   - resource: "packages/ge-cli-core/src/ge_cli_core/claude_code_projection.py"
   - resource: "packages/ge-cli-core/src/ge_cli_core/codex_session.py"
   - resource: "packages/ge-cli-core/src/ge_cli_core/antigravity_session.py"
+  - resource: "packages/ge-cli-core/src/ge_cli_core/pi_session.py"
   - resource: "services/api/src/ge_api/db/session.py"
   - resource: "services/api/src/ge_api/db/tables/traces.py"
   - resource: "services/api/src/ge_api/db/tables/uploads.py"
@@ -38,6 +39,7 @@ sources:
   - resource: "services/api/src/ge_api/services/trace_reads.py"
   - resource: "services/api/migrations/versions/20261222_workflow_deletion.py"
   - resource: "services/worker/src/ge_worker/call_record_deletion.py"
+  - resource: "services/worker/src/ge_worker/run_save.py"
   - resource: "packages/ge-core/src/ge_core/live_relay.py"
   - resource: "packages/ge-core/src/ge_core/gcp_batch/objects.py"
   - resource: "services/api/src/ge_api/services/trace_upload_finalize.py"
@@ -58,13 +60,16 @@ covers:
   - "cli/tests/test_workflow_cli_rows.py"
   - "cli/tests/test_workflow_upload.py"
   - "cli/tests/test_workflow_codex.py"
+  - "cli/tests/test_workflow_pi.py"
   - "packages/ge-core/tests/test_trace_layout.py"
   - "packages/ge-cli-core/tests/test_claude_session_projection.py"
   - "packages/ge-cli-core/tests/test_codex_session_projection.py"
+  - "packages/ge-cli-core/tests/test_pi_session_projection.py"
   - "services/api/tests/test_traces.py"
   - "services/api/tests/test_trace_ingest.py"
   - "services/api/tests/test_workflow_reads.py"
   - "services/worker/tests/test_workflow_deletion.py"
+  - "services/worker/tests/test_run_save.py"
   - "packages/ge-core/tests/test_named_object_store_names.py"
   - "services/api/tests/test_trace_display_projection.py"
   - "services/api/tests/test_trace_lane_tree.py"
@@ -166,7 +171,7 @@ its original stdin and inherited environment, with `-PE` as above for every CLI,
 package reached only through `PYTHONPATH` sends nothing; that uploader owns
 session state and dispatches per-CLI hook validation, child discovery and
 session projection through `ge_cli._workflow_cli.WORKFLOW_CLIS` (the
-`claude-code`, `codex` and `antigravity` rows). `se workflow hook <cli>` names
+`claude-code`, `codex`, `antigravity` and `pi` rows). `se workflow hook <cli>` names
 the row and no name means `claude-code`; the fast entry does not import that registry.
 
 For Claude Code, each worker records the hook event before trying the lead's
@@ -255,6 +260,23 @@ retained idle history and resets privacy and carried state to offset zero;
 history repair discards old session state and old-generation idle stops before
 transferring new idle wakes. A whole-second timestamp that overlaps a switch is
 private; a fractional timestamp is treated as an instant.
+
+For Pi, `connect --cli pi` writes one extension file under Pi's own `extensions`
+folder, leaving other extensions and its settings alone. The extension runs the
+hook command connect wrote, keeping the Python, `se` package and user package
+folder used by connect, detached with only the event, session id and session file;
+`turn_end` reads the completed turn. The worker reads only the named session file
+under `$PI_CODING_AGENT_SESSION_DIR` or the agent folder's `sessions`, never
+through a link. A clone or fork header names its parent file, and records dated
+before that header are copied parent history and are skipped. `session_shutdown`
+ends the run, a resume or `--continue` reopens it, and Pi has no built-in
+sub-agent event. If a turn crosses a tracing switch, replies and tool results are
+skipped until the next prompt; a queued prompt or reply whose `message.timestamp`
+and outer record sit in different periods is skipped with its turn. Pi usage is
+sent in the metric names the server prices, with reasoning tokens under
+`extra.reasoning_tokens` (already inside `output`), the one-hour cache-write
+subset under `extra.cache_creation`, and positive finite `usage.cost.total`
+under `metrics.cost_usd` (leaving zero or missing costs to server estimation).
 
 The worker resolves the configured Claude home once and accepts paths under
 either spelling. It refuses links below that root. When an enabled hook
@@ -645,7 +667,7 @@ rest on those two sources. A user step costs nothing. One step whose model or us
 no price, or a total that is not finite, clears the session's figure, and a session that stored a batch while it had no
 figure stays empty. A run has no total while any session has stored a batch and has no
 figure; a session with no batch yet does not blank it. A cost the client sends is stored
-as sent.
+as sent, including a finite non-negative `metrics.cost_usd` on an agent step.
 `GET /workflows/{workflow_id}/runs/{run_id}` orders sessions by `(started_at ASC, session_id ASC)`,
 resolves `parent_session_id` from `(cli, parent_cli_session_id)` in the same run (ignoring self-links
 and leaving it null when the parent has not arrived), and omits `se_key_prefix`.
@@ -721,6 +743,53 @@ Batches are in that folder at `live/<session_id>/batches/NNNNNNNN.jsonl`, one
 `LiveStepBatch` each, readable by `LiveRelayReader` with the run's prefix plus `live/` and a
 session id. Its `trials()` is not for these: a run's sessions are its `trace_sessions` rows. An
 app that stores files locally keeps them under `<data_dir>/workflow-traces`.
+
+**Saving an ended run (STA-1144).** Ending a run (`end_run` with no `cli_session_id` when
+`ended_at` was null) and any late batch accepted after `ended_at` is set (without `reopen: true`)
+queue a 3-element `workflow` row `[owner_id, workflow_id, run_id]` in `gateway_call_work` in the
+same transaction (no migration; an older worker unpacking 2 elements fails safely and leaves the
+row queued). Ending one session in a shared run, repeating an end, or reopening queues nothing.
+The control worker (`run_save.settle_run_save`) streams each session's stored `live/` batches
+one batch at a time into `atif/<cli>/<session>.json` (validating each step against
+`harbor.models.trajectories.step.Step`, sequential `step_id`, and `tool_calls` references, plus
+the `Trajectory` envelope and `FinalMetrics`, whose `extra.total_tokens` and `total_cost_usd` are
+the session's own figures as the run page shows them, while the prompt, completion and cached
+sums come from the steps; subfolder and file names are percent-encoded from
+`cli` and `cli_session_id` with no hardcoded CLI names; one over 200 bytes, `.json` included, is
+the value's SHA-256 plus `.sha256` instead, and `run.json` keeps the real id and names the path).
+On re-saves after late batches or a
+resume, any session already listed in `run.json` with the same `batches` count whose ATIF file
+streams to the recorded `sha256` is reused without reopening a writer. Stream writes (`open_write(..., atomic=True)`)
+commit atomically on clean close and abort on error, a failed close included (temp+replace
+locally; `BlobWriter.terminate()` on GCS, which sends none of the text still held), leaving
+`atomic=False` unchanged for `plugin_exec`. A session whose ATIF cannot be built (no steps, missing or oversized batch,
+or validation error) aborts cleanly and is listed in `without_atif` while sibling sessions still
+save. `run.json` is written last via a version-checked write (`read_versioned`/`write_versioned`;
+GCS checks the object's generation, a local disk compares the hash under a lock on the folder)
+whenever any session in the run had steps, with `workflow`, `workflow_id`, `lane`, `folder`, `run`,
+`session`, `seats` (each saved session naming `atif`, `sha256`, `batches`, `steps`, and optional
+`parent`, never nonexistent raw log files; failed sessions with steps keep their seat with an
+empty `sessions` list), `started_at`, `ended_at`, `saved_at`, `session_batches` (per-session
+`last_batch` counters), and `without_atif`; only a run with no steps at all gets no `run.json`. `live/` batches stay untouched. Stale passes whose `seen` lags an
+existing `run.json`'s `session_batches` exit without writing; passes that see a DB change or
+`run.json` version conflict re-queue a fresh `workflow` ask and raise `RunChanged`; passes that
+find the run or workflow deleted (locking `trace_folders` -> `trace_runs` -> `trace_sessions` in
+`delete_trace_folder` order) sweep the run folder or workflow prefix so nothing is left behind.
+
+One control worker serves a deployment at a time (`control_lease.py`) and ends this drain before
+it gives the lease up, so an ordinary deploy has no two savers. Two can still save one run when
+the lease's connection drops during a save, or when two deployments use one database, as an ask
+names no deployment. So each save holds a Postgres advisory lock for its run (`_run_lock`) from
+before its first read until it ends, on errors and in that sweep too. The lock sits on its own
+autocommit connection, so no transaction stays open. A worker that finds it taken raises
+`RunBusy` without waiting: the ask stays for the usual backoff, and the drain goes on to its
+other asks, deletions included. If the lock's connection drops mid-save, Postgres frees the lock
+and another worker can save the run and delete the shared ask while the first still streams. So
+the first asks that connection for an answer before it closes a finished ATIF file and before it
+writes `run.json`; with none it raises, and its unfinished file is dropped. Its unlock fails
+too, so it queues a fresh ask, and that save checks each file against its recorded `sha256` and
+writes again any that differs. A drop during the close itself can still leave an ATIF file that
+differs from `run.json` until then.
 
 **Deletion (STA-1207).** Deleting a trace folder directly or through a hard delete of
 its owner's `users` row cascades the runs and sessions. A user delete blocked by

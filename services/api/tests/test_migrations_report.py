@@ -25,12 +25,22 @@ def _load():
 
 
 # The header shape every file under migrations/versions carries (see 20260909_265_*.py).
-def _write(dir_: Path, name: str, rev: str, down: str | None, doc: str) -> None:
+def _write(
+    dir_: Path,
+    name: str,
+    rev: str,
+    down: str | None,
+    doc: str,
+    *,
+    branch_labels: tuple[str, ...] | None = None,
+    depends_on: str | None = None,
+) -> None:
     down_src = f'"{down}"' if down else "None"
     dir_.joinpath(name).write_text(
         f'"""{doc}"""\n\nfrom alembic import op\nimport sqlalchemy as sa\n\n'
-        f'revision = "{rev}"\ndown_revision = {down_src}\nbranch_labels = None\n'
-        "depends_on = None\n\n\ndef upgrade() -> None:\n    pass\n\n\n"
+        f'revision = "{rev}"\ndown_revision = {down_src}\n'
+        f"branch_labels = {branch_labels!r}\ndepends_on = {depends_on!r}\n\n\n"
+        "def upgrade() -> None:\n    pass\n\n\n"
         "def downgrade() -> None:\n    pass\n"
     )
 
@@ -78,13 +88,13 @@ def test_a_database_revision_outside_the_chain_is_an_error(tree: Path) -> None:
 
 
 def test_the_real_chain_ends_at_the_head_the_code_reads() -> None:
-    """The migration chain ends at the single head `alembic_head()` reads."""
-    from ge_api.db.schema_revision import alembic_head
+    """The migration chain ends at the sole head `alembic_heads()` reads."""
+    from ge_api.db.schema_revision import alembic_heads
 
     m = _load()
     scripts = m.script_directory(REAL_VERSIONS)
     ordered = m.chain(scripts)
-    assert ordered[-1].revision == alembic_head()
+    assert (ordered[-1].revision,) == alembic_heads()
     files = scanned_files(REPO, SCANS, untracked=True)
     assert len(ordered) == len(files)
     merges = [x.revision for x in ordered if "+" in x.down_revision]
@@ -125,9 +135,14 @@ def test_a_host_less_cloud_sql_url_reads_its_revision_in_process(
         """An asyncpg connection that answers the two status queries."""
 
         async def fetchval(self, sql: str) -> str | None:
-            """The table's regclass, then the revision."""
+            """The table's regclass."""
             queries.append(sql)
-            return "public.alembic_version" if "to_regclass" in sql else "30b1c2d3e4f5"
+            return "public.alembic_version"
+
+        async def fetch(self, sql: str) -> list[tuple[str]]:
+            """All alembic_version rows."""
+            queries.append(sql)
+            return [("30b1c2d3e4f5",), ("b6f2c8d41a90",)]
 
         async def close(self) -> None:
             """Record that the status read closed its connection."""
@@ -147,10 +162,10 @@ def test_a_host_less_cloud_sql_url_reads_its_revision_in_process(
     monkeypatch.setattr(cloud_sql, "connect_one", fake_connect_one)
     get_api_settings.cache_clear()
     try:
-        revision = _load().database_revision(
+        revisions = _load().database_revisions(
             runtime, instance="proj:us-east1:ge-dev-pg"
         )
-        assert revision == "30b1c2d3e4f5"
+        assert revisions == ("30b1c2d3e4f5", "b6f2c8d41a90")
     finally:
         get_api_settings.cache_clear()
     assert seen["instance"] == "proj:us-east1:ge-dev-pg"
@@ -179,12 +194,12 @@ def test_only_the_runtime_url_is_read_in_process(
     monkeypatch.setattr(report, "_migrate_module", lambda: migrate)
     seen: list[str | None] = []
 
-    def revision(url: str, instance: str | None = None) -> str:
+    def revisions(url: str, instance: str | None = None) -> tuple[str, ...]:
         """Record which instance the status read was given."""
         seen.append(instance)
-        return "30b1c2d3e4f5"
+        return ("30b1c2d3e4f5",)
 
-    monkeypatch.setattr(report, "database_revision", revision)
+    monkeypatch.setattr(report, "database_revisions", revisions)
     monkeypatch.chdir(tmp_path)
     monkeypatch.delenv(migrate.MIGRATOR_URL_ENV, raising=False)
     monkeypatch.setenv(
@@ -197,3 +212,60 @@ def test_only_the_runtime_url_is_read_in_process(
     finally:
         get_api_settings.cache_clear()
     assert seen == [expected]
+
+
+def test_two_branch_chains_render_effective_heads_and_collapse(tree: Path) -> None:
+    """Two-chain reports render `heads` for two effective heads, `head` on collapse."""
+    m = _load()
+    _write(
+        tree,
+        "20260904_h1.py",
+        "h1",
+        None,
+        "Hosted base.",
+        branch_labels=("hosted",),
+        depends_on="a1",
+    )
+    _write(tree, "20260905_h2.py", "h2", "h1", "Hosted child.")
+    scripts = m.script_directory(tree)
+    ordered = m.chain(scripts)
+    heads = m.effective_heads(scripts)
+    assert heads == ("c3", "h2")
+    applied = m.applied_revisions(scripts, ("c3", "h1"))
+    assert applied == {"a1", "b2", "c3", "h1"}
+    out = m.render(ordered, applied, heads=heads)
+    assert out.endswith("5 migrations, heads c3,h2, 1 pending")
+
+    _write(
+        tree, "20260906_h3.py", "h3", "h2", "Hosted depends on tip.", depends_on="c3"
+    )
+    scripts2 = m.script_directory(tree)
+    ordered2 = m.chain(scripts2)
+    heads2 = m.effective_heads(scripts2)
+    assert heads2 == ("h3",)
+    applied2 = m.applied_revisions(scripts2, ("h3",))
+    assert applied2 == {"a1", "b2", "c3", "h1", "h2", "h3"}
+    assert m.render(ordered2, applied2, heads=heads2).endswith(
+        "6 migrations, head h3, 0 pending"
+    )
+
+
+@pytest.mark.parametrize(
+    ("db_value", "expected_label"),
+    [
+        ((), "no applied revisions"),
+        (None, "no alembic_version table"),
+    ],
+)
+def test_main_distinguishes_empty_version_table_from_missing_table(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    db_value: tuple[str, ...] | None,
+    expected_label: str,
+) -> None:
+    """An existing empty alembic_version table is not reported as a missing table."""
+    report = _load()
+    monkeypatch.setattr(report, "database_revisions", lambda _u, _i=None: db_value)
+    assert report.main(["--url", "postgresql+psycopg://m@localhost:5432/ge"]) == 0
+    first_line = capsys.readouterr().out.splitlines()[0]
+    assert first_line == f"database (--url): {expected_label}"

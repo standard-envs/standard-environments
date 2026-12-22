@@ -23,6 +23,7 @@ _DECLARED = (
 )
 #: Every module the package ships; a module added or lost fails here until listed.
 _MODULES = (
+    "ge_cli_core.antigravity_session",
     "ge_cli_core.bounded_tar",
     "ge_cli_core.claude_code_projection",
     "ge_cli_core.codex_exec_projection",
@@ -59,6 +60,7 @@ _MODULES = (
     "ge_cli_core.models.platform_gateway_providers",
     "ge_cli_core.models.provider_upstreams",
     "ge_cli_core.native_projection_registry",
+    "ge_cli_core.pi_session",
     "ge_cli_core.repo_manifest",
     "ge_cli_core.scrub_cuts",
     "ge_cli_core.scrubber",

@@ -1064,9 +1064,16 @@ other timer. The listing, display and compute-usage consumers still end a failur
 notice, as they did before, which is why the gateway sync wake ends its backoff.
 
 The same wake reaches `run_record_work` on control workers. A trace folder delete
-queues a `workflow` row in `gateway_call_work`, whose insert sends the notice.
-The worker drains these requests on startup and wake, keeping failed ones for the
-existing failure backoff and shared reconcile (STA-1207).
+queues a 2-element `workflow` row `[owner_id, folder_id]` in `gateway_call_work`,
+whose insert sends the notice; ending a workflow run or storing a late batch after
+its end queues a 3-element `workflow` row `[owner_id, folder_id, run_id]` for
+[the run's ATIF save](trace-data.md) (STA-1144).
+The worker drains these requests on startup and wake (`drain_record_work`), settling
+non-save asks first and re-checking for newly queued non-save asks before each run
+save (and before returning into failure backoff when a save pass has failures) so a
+deletion waits for at most one save without running saves concurrently beside deletions;
+failed asks stay queued for the existing failure backoff and shared reconcile (STA-1207,
+STA-1144).
 
 The control worker's [Stripe usage consumer](../adrs/adr-0047-stripe-usage-meter-delivery.md)
 subscribes to `queue:stripe-usage` before its startup read. A metering close
@@ -1211,10 +1218,12 @@ delivery asks for no second Standard summary; a rebuild committed before that
 delivery waits for the next change. Analyze subscribes to the Model rows
 with the summary, so one ready can release both. On the Leaderboard tab,
 an unnamed Standard page subscribes after the summary answers. In
-Standard Analyze, a missing row can start the leaderboard subscription
-before the summary names a group, on a custom benchmark or a dataset
-(STA-1353). The stream keeps that subject through
-a group switch while Zero checks the next page. A visit has one such wait
+Standard Analyze, custom benchmarks and datasets request the leaderboard
+subject alongside the list after navigation is restored for the current revision
+(STA-1353, STA-1433). While Zero checks or supplies a page, a subscription
+keeps the subject without asking for the page or its evidence on a frame.
+A list or page refusal ends that extra subscription. A REST fallback listens
+on its own query key. A visit has one such wait
 for its page, and a later group that Analyze opens by itself gets one more
 (STA-1352). A manual choice skips the automatic group's stream wait even
 when Zero has yet to answer for that group. The usual catch-up still runs if

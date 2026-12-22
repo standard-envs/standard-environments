@@ -9,4 +9,4 @@ external = true
 # The CLIs the card offers.
 [[roles]]
 name = "reviewer"
-harnesses = ["codex", "claude-code", "antigravity-cli"]
+harnesses = ["codex", "claude-code", "antigravity-cli", "opencode", "pi"]
