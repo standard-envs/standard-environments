@@ -47,6 +47,10 @@ def test_the_gateway_runs_the_proxy_image_not_the_plain_mirror() -> None:
     assert match and "/litellm-proxy@sha256:" in match[1], match and match[1]
 
 
+#: Pure-Python overlay packages whose wheels need no per-test override.
+PURE_OVERLAY = {"dnspython": "2.9.2", "filelock": "4.3.3", "oauthlib": "4.0.1"}
+
+
 def _lock(
     fastapi_wheels: list[str] | None = None,
     pydantic_wheels: list[str] | None = None,
@@ -89,6 +93,10 @@ def _lock(
             _entry("pydantic-core", "2.50.5", core_wheels),
             _entry("typing-inspection", "0.4.4", typing_inspection_wheels),
             _entry("typing-extensions", "4.16.0", typing_extensions_wheels),
+            *(
+                _entry(name, version, [f"{name}-{version}-py3-none-any.whl"])
+                for name, version in PURE_OVERLAY.items()
+            ),
         ]
     }
 
@@ -104,6 +112,9 @@ def test_the_overlay_requirements_carry_universal_and_linux_x86_64_wheel_hashes(
         "--hash=sha256:pydantic-core-1\n"
         "typing-inspection==0.4.4 --hash=sha256:typing-inspection-0\n"
         "typing-extensions==4.16.0 --hash=sha256:typing-extensions-0\n"
+        "dnspython==2.9.2 --hash=sha256:dnspython-0\n"
+        "filelock==4.3.3 --hash=sha256:filelock-0\n"
+        "oauthlib==4.0.1 --hash=sha256:oauthlib-0\n"
     )
 
 
@@ -116,6 +127,7 @@ def test_check_overlay_derives_targets_from_staged_requirements() -> None:
         "pydantic-core": "2.50.5",
         "typing-inspection": "0.4.4",
         "typing-extensions": "4.16.0",
+        **PURE_OVERLAY,
     }
     assert not hasattr(overlay, "OVERLAY_ENV")
     dockerfile = (ROOT / build.DOCKERFILE).read_text()
@@ -301,6 +313,17 @@ def test_the_swap_leaves_one_dist_info_at_the_locked_version(
     assert (found is None) if problem is None else (problem in (found or ""))
 
 
+@pytest.mark.parametrize(
+    ("package", "module"),
+    [("dnspython", "dns"), ("pydantic-core", "pydantic_core"), ("fastapi", "fastapi")],
+)
+def test_the_swap_imports_a_package_by_its_module_name(
+    package: str, module: str
+) -> None:
+    """dnspython installs `dns`, so its distribution name cannot be imported."""
+    assert overlay.module_name(package) == module
+
+
 FASTAPI_REQUIRES = [
     "starlette>=0.46.0",
     "anyio>=4.1.0",
@@ -333,7 +356,7 @@ def test_the_swap_checks_fastapis_own_requirements_against_the_base(
 def test_check_after_verifies_requires_dist_for_every_overlaid_package(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """`_check_after` checks retained base deps across all five overlay packages."""
+    """`_check_after` checks retained base deps across every overlay package."""
     want = overlay.parse_requirements(build.overlay_requirements(_lock()))
     requires_map = {
         "fastapi": ["starlette>=0.46.0", "anyio>=4.1.0"],
@@ -346,6 +369,7 @@ def test_check_after_verifies_requires_dist_for_every_overlaid_package(
         "pydantic-core": ["typing-extensions>=4.14.1"],
         "typing-inspection": ["typing-extensions>=4.12.0"],
         "typing-extensions": [],
+        **{name: [] for name in PURE_OVERLAY},
     }
     checked: list[str] = []
 

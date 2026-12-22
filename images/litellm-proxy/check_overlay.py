@@ -115,10 +115,16 @@ def _site_entries() -> list[str]:
     return [entry.name for site in site_dirs for entry in site.iterdir()]
 
 
+def module_name(package: str) -> str:
+    """The module *package* installs, which for dnspython is `dns`."""
+    files = metadata.files(package) or []
+    return next(Path(file.parts[0]).stem for file in files if file.suffix == ".py")
+
+
 def _module_version(package: str) -> str | None:
     """Import *package*'s module and return its `__version__` string, if defined."""
     version = getattr(
-        importlib.import_module(package.replace("-", "_")), "__version__", None
+        importlib.import_module(module_name(package)), "__version__", None
     )
     return version if isinstance(version, str) else None
 

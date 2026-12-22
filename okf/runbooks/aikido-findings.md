@@ -26,6 +26,7 @@ related:
   - "okf/research/aikido-2026-10-25.md"
   - "okf/research/aikido-undici-2026-11-03.md"
   - "okf/research/aikido-grpcio-2026-12-06.md"
+  - "okf/research/dependabot-2026-12-22.md"
   - "okf/runbooks/pre-push-reviews.md"
 depends_on: []
 implements: []
@@ -106,8 +107,7 @@ Before touching the lockfiles, add or raise the package's rows in `cli/tests/tes
 - Node copies: a `(lockfile, package, floor, pinned)` row in `test_node_security_floor`; `pinned` says whether the manifest must carry a pin or override.
   `_node_manifest_pins` reads `dependencies`, `devDependencies` and both override sections; no tracked `package.json` declares `optionalDependencies`.
   It matches only the bare package key and reads the `package.json` beside the lock, so a package with major-scoped overrides (`pkg@^7`) gets no row here.
-- A package locked on several major lines gets a floor per major, so an affected copy on one line cannot pass on another line's minimum (`UNDICI_FLOORS` and `test_undici_security_floor` are the pattern, with `test_undici_floor_checks_nested_copies` for nested copies).
-  Those helpers name undici alone; the next package that needs per-major floors turns them into one table keyed by package (Code rule 3) instead of copying them.
+- A package locked on several major lines gets a floor per major, so an affected copy on one line cannot pass on another line's minimum. Add its floors to `MAJOR_FLOORS`, the majors each lock holds to `LOCK_MAJORS` and its overrides to `OVERRIDE_MAJORS`; `test_node_major_security_floor` and `test_node_major_scoped_overrides` read those tables, and `test_undici_floor_checks_nested_copies` covers nested copies.
 
 Run the test now, against the old lockfiles, and keep the failure (Tests rule 2).
 Run it as `uv run --frozen pytest cli/tests/test_aikido_dependency_floors.py`: after step 4 changes a pin, a plain `uv run` re-locks first, and the red run would read the new lock.

@@ -3,7 +3,7 @@ minimumReleaseAge: 20160
 confirmModulesPurge: false
 
 # next 16.4.5 fixes GHSA-mfr8-8qww-v76h as in web/ (principal approved 2026-11-16); solid-js 1.9.16 carries the seroval fix
-# (GHSA-p6vx-979v-rg4c); dompurify 3.4.17 fixes GHSA-cg2g-xh64-v4q7 (Critical), principal approved 2026-10-23.
+# (GHSA-p6vx-979v-rg4c).
 minimumReleaseAgeExclude:
   - next@16.4.5
   - '@next/env@16.4.5'
@@ -18,7 +18,6 @@ minimumReleaseAgeExclude:
   - '@next/swc-win32-arm64-msvc@16.4.5'
   - eslint-config-next@16.4.5
   - solid-js@1.9.16
-  - dompurify@3.4.17
   # STA-260: cross-spawn 7.1.2 fixes GHSA-ghv9-86vm-4v8m (critical), GHSA-m6qr-m48x-3xhh,
   # GHSA-w3gc-668g-rf8f and 7.1.0 %~dp0 bug; Dave approved <14d exception 2026-12-02.
   - cross-spawn@7.1.2

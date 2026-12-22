@@ -33,7 +33,7 @@ covers:
 
 # Runbook: Motion graphics from the app's own components
 
-`motion/` renders short videos with Remotion 4.0.539 from the web app's real components, so a
+`motion/` renders short videos with Remotion 4.0.549 from the web app's real components, so a
 video shows the UI as it ships and a re-render picks up any UI change. `how-it-starts` (30 s) plays
 in the Benchmarks guide's Start a campaign section; `landing-campaigns` (8 s, `1280×800`) renders
 the single-setup RandomBench campaign loop (`WorkspaceHeader`, `CampaignSetupFields`,

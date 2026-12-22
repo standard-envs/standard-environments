@@ -33,11 +33,11 @@ SCANS = {
         ("infra/litellm/uv.lock", "urllib3", "2.8.0"),
         ("uv.lock", "huggingface-hub", "1.32.0"),
         ("infra/litellm/uv.lock", "huggingface-hub", "1.32.0"),
-        ("uv.lock", "pypdf", "6.19.0"),
+        ("uv.lock", "pypdf", "7.2.0"),
         ("infra/litellm/uv.lock", "starlette", "1.3.1"),
         # GHSA-f56c-v883-vx8r: quadratic parameter parsing, fixed in 0.163.2.
         ("infra/litellm/uv.lock", "fastapi", "0.163.2"),
-        ("infra/litellm/uv.lock", "oauthlib", "4.0.0"),
+        ("infra/litellm/uv.lock", "oauthlib", "4.0.1"),
         # GHSA-3r8g-cqwr-jr29, GHSA-qpmf-fgh3-ff25: fixed in 2.14.2; 2.14.4 drops jiter
         # 0.18.0's memory issues. pydantic pins pydantic-core exactly: one row, both.
         ("uv.lock", "pydantic", "2.14.4"),
@@ -47,6 +47,23 @@ SCANS = {
         ("uv.lock", "pillow", "13.0.0"),
         # GHSA-2xm2-c8xx-p9vh: bundled roots trust compromised eMudhra intermediates.
         ("uv.lock", "grpcio", "1.83.2"),
+        # Dependabot 2026-12-22: okf/research/dependabot-2026-12-22.md.
+        ("uv.lock", "aiohttp", "3.14.4"),
+        ("infra/litellm/uv.lock", "aiohttp", "3.14.4"),
+        ("uv.lock", "dnspython", "2.9.2"),
+        ("infra/litellm/uv.lock", "dnspython", "2.9.2"),
+        ("uv.lock", "filelock", "4.3.0"),
+        ("infra/litellm/uv.lock", "filelock", "4.3.0"),
+        ("uv.lock", "multidict", "6.9.1"),
+        ("infra/litellm/uv.lock", "multidict", "6.9.1"),
+        ("uv.lock", "pyjwt", "2.15.0"),
+        ("infra/litellm/uv.lock", "pyjwt", "2.15.0"),
+        ("uv.lock", "mako", "1.4.2"),
+        ("uv.lock", "opentelemetry-api", "1.45.2"),
+        ("uv.lock", "pyasn1", "0.6.5"),
+        ("uv.lock", "semver", "3.1.3"),
+        ("uv.lock", "soupsieve", "4.0.0"),
+        ("uv.lock", "wcmatch", "13.0"),
     ],
 )
 def test_aikido_security_floor(lock: str, package: str, floor: str) -> None:
@@ -104,11 +121,30 @@ def _node_manifest_pins(manifest: Path, package: str) -> list[str]:
         ("web/pnpm-lock.yaml", "tinypool", "2.2.0", False),
         ("services/zero/package-lock.json", "tinypool", "2.2.0", False),
         ("landing/pnpm-lock.yaml", "tinypool", "2.2.0", False),
-        ("ramp-up/pnpm-lock.yaml", "seroval", "1.6.3", False),
-        ("ramp-up/pnpm-lock.yaml", "dompurify", "3.4.17", True),
+        ("ramp-up/pnpm-lock.yaml", "seroval", "1.6.11", False),
+        ("ramp-up/pnpm-lock.yaml", "dompurify", "3.5.0", True),
         ("motion/pnpm-lock.yaml", "zod", "4.6.6", True),
         ("web/pnpm-lock.yaml", "zod", "4.6.6", True),
         ("services/zero/package-lock.json", "zod", "4.6.6", True),
+        # Dependabot 2026-12-22: okf/research/dependabot-2026-12-22.md.
+        ("ramp-up/pnpm-lock.yaml", "zod", "4.6.6", True),
+        ("ramp-up/pnpm-lock.yaml", "@xmldom/xmldom", "0.9.12", True),
+        ("ramp-up/pnpm-lock.yaml", "katex", "0.18.2", True),
+        ("ramp-up/pnpm-lock.yaml", "minimatch", "11.0.8", True),
+        ("ramp-up/pnpm-lock.yaml", "parse5", "8.1.1", False),
+        ("landing/pnpm-lock.yaml", "css-what", "8.1.0", True),
+        ("landing/pnpm-lock.yaml", "uuid", "11.1.1", True),
+        ("web/pnpm-lock.yaml", "uuid", "11.1.1", True),
+        ("services/zero/package-lock.json", "uuid", "11.1.1", True),
+        ("landing/pnpm-lock.yaml", "ws", "8.23.0", False),
+        ("motion/pnpm-lock.yaml", "ws", "8.23.0", False),
+        ("web/pnpm-lock.yaml", "ws", "8.23.0", False),
+        ("services/zero/package-lock.json", "ws", "8.23.0", False),
+        ("web/pnpm-lock.yaml", "systeminformation", "5.33.16", False),
+        ("services/zero/package-lock.json", "systeminformation", "5.33.16", False),
+        ("motion/pnpm-lock.yaml", "terser", "5.51.3", False),
+        # GHSA-p4f5-76q4-ffq7 reopens on 8.3.0, so 8.2.5 is no floor for the 8.x line.
+        ("web/pnpm-lock.yaml", "vite", "8.3.7", False),
         # STA-260: GHSA-ghv9-86vm-4v8m, GHSA-m6qr-m48x-3xhh, GHSA-w3gc-668g-rf8f;
         # 7.1.2 also fixes 7.1.0's %~dp0 bug (Dave approved <14d 2026-12-02).
         ("motion/pnpm-lock.yaml", "cross-spawn", "7.1.2", False),
@@ -130,28 +166,61 @@ def test_node_security_floor(lock: str, package: str, floor: str, pinned: bool) 
     assert all(Version(version) >= Version(floor) for version in versions), versions
 
 
-UNDICI_FLOORS = {7: Version("7.30.1"), 8: Version("8.12.2")}
-UNDICI_LOCK_MAJORS = {
-    "web/pnpm-lock.yaml": (7, 8),
-    "services/zero/package-lock.json": (7,),
-    "landing/pnpm-lock.yaml": (7, 8),
+# A package locked on several majors gets a floor per major, so an affected copy on one
+# line cannot pass on another line's minimum.
+MAJOR_FLOORS = {
+    "undici": {7: Version("7.30.1"), 8: Version("8.12.2")},
+    "brace-expansion": {1: Version("1.1.21"), 5: Version("5.0.12")},
+    "fast-uri": {3: Version("3.1.9"), 4: Version("4.2.3")},
+    # 7.1.4 drops rimraf, which locked vulnerable glob 10 and minimatch 9.
+    "gaxios": {7: Version("7.1.4"), 8: Version("8.0.0")},
+    # No open advisory covers minimatch 3.x; its row keeps the copy ESLint locks.
+    "minimatch": {3: Version("3.1.5"), 11: Version("11.0.8")},
+    "semver": {6: Version("6.3.2"), 7: Version("7.8.6")},
 }
-UNDICI_OVERRIDE_MAJORS = {
-    "web/pnpm-lock.yaml": (7,),
-    "services/zero/package-lock.json": (7,),
-    "landing/pnpm-lock.yaml": (7, 8),
+LOCK_MAJORS = {
+    ("web/pnpm-lock.yaml", "undici"): (7, 8),
+    ("services/zero/package-lock.json", "undici"): (7,),
+    ("landing/pnpm-lock.yaml", "undici"): (7, 8),
+    ("web/pnpm-lock.yaml", "brace-expansion"): (1, 5),
+    ("web/pnpm-lock.yaml", "fast-uri"): (3, 4),
+    ("landing/pnpm-lock.yaml", "fast-uri"): (3, 4),
+    ("web/pnpm-lock.yaml", "gaxios"): (7,),
+    ("landing/pnpm-lock.yaml", "gaxios"): (7,),
+    ("services/zero/package-lock.json", "gaxios"): (7, 8),
+    ("web/pnpm-lock.yaml", "minimatch"): (3, 11),
+    ("scripts/polling_guard/parser/pnpm-lock.yaml", "minimatch"): (3, 11),
+    ("web/pnpm-lock.yaml", "semver"): (6, 7),
+    ("landing/pnpm-lock.yaml", "semver"): (7,),
+    ("motion/pnpm-lock.yaml", "semver"): (6, 7),
+    ("ramp-up/pnpm-lock.yaml", "semver"): (7,),
+    ("scripts/polling_guard/parser/pnpm-lock.yaml", "semver"): (7,),
+}
+OVERRIDE_MAJORS = {
+    ("web/pnpm-lock.yaml", "undici"): (7,),
+    ("services/zero/package-lock.json", "undici"): (7,),
+    ("landing/pnpm-lock.yaml", "undici"): (7, 8),
+    ("web/pnpm-lock.yaml", "gaxios"): (7,),
+    ("services/zero/package-lock.json", "gaxios"): (7,),
+    ("landing/pnpm-lock.yaml", "gaxios"): (7,),
+    ("motion/pnpm-lock.yaml", "semver"): (7,),
 }
 
 
 @pytest.mark.parametrize(
-    "lock,major",
-    [(lock, major) for lock, majors in UNDICI_LOCK_MAJORS.items() for major in majors],
+    "lock,package,major",
+    [
+        (lock, package, major)
+        for (lock, package), majors in LOCK_MAJORS.items()
+        for major in majors
+    ],
 )
-def test_undici_security_floor(lock: str, major: int) -> None:
-    """Require every shipped copy of each affected Undici major to be patched."""
-    all_versions = _node_locked_versions(ROOT / lock, "undici")
-    assert all_versions, f"undici missing from {lock}"
-    assert all(Version(version).major in UNDICI_FLOORS for version in all_versions), (
+def test_node_major_security_floor(lock: str, package: str, major: int) -> None:
+    """Require every shipped copy of each affected major to be patched."""
+    floors = MAJOR_FLOORS[package]
+    all_versions = _node_locked_versions(ROOT / lock, package)
+    assert all_versions, f"{package} missing from {lock}"
+    assert all(Version(version).major in floors for version in all_versions), (
         lock,
         all_versions,
     )
@@ -161,7 +230,7 @@ def test_undici_security_floor(lock: str, major: int) -> None:
         major,
         versions,
     )
-    assert all(version >= UNDICI_FLOORS[version.major] for version in versions), (
+    assert all(version >= floors[version.major] for version in versions), (
         lock,
         versions,
     )
@@ -202,14 +271,16 @@ def test_undici_floor_checks_nested_copies(
 
     if rejected:
         with pytest.raises(AssertionError):
-            test_undici_security_floor("services/zero/package-lock.json", 7)
+            test_node_major_security_floor(
+                "services/zero/package-lock.json", "undici", 7
+            )
     else:
-        test_undici_security_floor("services/zero/package-lock.json", 7)
+        test_node_major_security_floor("services/zero/package-lock.json", "undici", 7)
 
 
-@pytest.mark.parametrize("lock", UNDICI_OVERRIDE_MAJORS)
-def test_undici_major_scoped_overrides(lock: str) -> None:
-    """Keep corrective Undici overrides major scoped and above their floors."""
+@pytest.mark.parametrize("lock,package", OVERRIDE_MAJORS)
+def test_node_major_scoped_overrides(lock: str, package: str) -> None:
+    """Keep corrective overrides major scoped and above their floors."""
     import json
 
     manifest = ROOT / lock.replace("pnpm-lock.yaml", "package.json").replace(
@@ -224,14 +295,16 @@ def test_undici_major_scoped_overrides(lock: str) -> None:
     actual_overrides = {
         selector: version
         for selector, version in overrides.items()
-        if selector == "undici" or selector.startswith("undici@")
+        if selector == package or selector.startswith(f"{package}@")
     }
-    expected_selectors = {f"undici@^{major}" for major in UNDICI_OVERRIDE_MAJORS[lock]}
+    expected_selectors = {
+        f"{package}@^{major}" for major in OVERRIDE_MAJORS[lock, package]
+    }
     assert set(actual_overrides) == expected_selectors, (manifest, actual_overrides)
     for selector, version in actual_overrides.items():
-        major = int(selector.removeprefix("undici@^"))
+        major = int(selector.removeprefix(f"{package}@^"))
         pinned = Version(version)
-        assert pinned.major == major and pinned >= UNDICI_FLOORS[major], (
+        assert pinned.major == major and pinned >= MAJOR_FLOORS[package][major], (
             manifest,
             selector,
             version,

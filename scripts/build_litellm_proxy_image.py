@@ -28,6 +28,9 @@ OVERLAY_SPECS: tuple[tuple[str, bool], ...] = (
     ("pydantic-core", False),
     ("typing-inspection", True),
     ("typing-extensions", True),
+    ("dnspython", True),
+    ("filelock", True),
+    ("oauthlib", True),
 )
 
 
