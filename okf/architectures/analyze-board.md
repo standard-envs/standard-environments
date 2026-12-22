@@ -661,7 +661,7 @@ because a score marks the board first and locks the header when it commits. It a
 publication row, for the header's foreign-key check, which passes while a score holds that row
 `FOR NO KEY UPDATE` (`refresh_publication_run_counts`). Until STA-1287 (2026-12-22) the store
 took the header before the mark and the score held the publication `FOR UPDATE`, so the two
-could deadlock. That commit writes nothing when a mark the step saw is gone or a `definition`
+could deadlock. The store writes nothing when a mark the step saw is gone or a `definition`
 mark moved (`_rebuild_step`), or when the dataset is no longer published. A failed build keeps
 the old rows and the mark and reports the pass failed. A family event marks without the
 dataset lock, so it does not wait while a build scores. It does wait for a build's short store

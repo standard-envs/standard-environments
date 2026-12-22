@@ -40,3 +40,17 @@
   status: pass
   method: "Read the start-up correction paragraph after editing it, against _backfill_call_counts and FAMILIES_PER_COMMIT in board_inputs.py and the delete of values a projection no longer has in score_projection.py. The rest of the note was not re-read."
   details: "The correction commits fifty families at a time and marks their boards in the same commit."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1232-one-tool-count"
+  at: "2026-12-22T10:19:53.261123Z"
+  kind: reread
+  status: pass
+  method: "After the rebase onto eb4074a10: read the BOARD_SECTIONS sentences (lines 1014 to 1026) against BOARD_SECTIONS and backfill_board_sections in analyze_stats.py, and the dataset rounds sentence on when the store writes nothing against _moved, _rebuild_step and _rebuild_rounds_header. The rest of the note was not re-read."
+  details: "'That commit writes nothing' now reads 'The store writes nothing'; the written_calls sentence stands beside STA-1281's shuffled_marks."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1232-one-tool-count"
+  at: "2026-12-22T10:19:55.884346Z"
+  kind: reread
+  status: pass
+  method: "After the rebase onto eb4074a10: read the moved analyze-behaviour-p sentence (line 140) against that paragraph of docs_seed/analyze.json. The rest of the note was not re-read."
+  details: "The sentence moved beside the analyze-metrics-export one and names its paragraph."
