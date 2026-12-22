@@ -33,5 +33,10 @@ def downgrade() -> None:
         f"UPDATE {TABLE} SET failure_class = 'agent' WHERE failure_class = 'grader'"
     )
     op.create_check_constraint(
-        op.f(NAME), TABLE, "failure_class IN ('system','agent')"
+        op.f(NAME),
+        TABLE,
+        "failure_class IN ('system','agent')",
+        postgresql_not_valid=True,
     )
+    with op.get_context().autocommit_block():
+        op.execute(f"ALTER TABLE {TABLE} VALIDATE CONSTRAINT {NAME}")

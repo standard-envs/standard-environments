@@ -96,6 +96,22 @@ def test_a_failure_with_no_usable_record_stays_the_agents(failure: Any):
     assert class_of_failure("failed", "runner_image_stale", failure) == "system"
 
 
+@pytest.mark.parametrize(
+    "code",
+    [
+        "task_image_build_failed",
+        "task_image_build_setup_failed",
+        "environment_image_unavailable",
+    ],
+)
+def test_an_image_failure_with_no_job_reason_is_classed_by_its_phase(code: str):
+    """A job may record no reason (2 live rows), so the recorded code alone must say
+    that no agent ran; in the verifier phase the image was the grader's."""
+    agent, verifier = ({"phase": p, "code": code} for p in ("agent", "verifier"))
+    assert class_of_failure("failed", None, agent) == "system"
+    assert class_of_failure("failed", None, verifier) == "grader"
+
+
 def test_a_grading_failure_is_still_the_users_to_pay():
     """The statistics rule moves no charge: the payer rule reads the same reasons."""
     for code in ("verifier_not_scored", "task_image_build_failed"):

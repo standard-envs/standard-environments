@@ -26,6 +26,7 @@ from ge_core.harbor.attempt_outcome import (
     ATTEMPT_FAILURE_KEY,
     ENVIRONMENT_IMAGE_UNAVAILABLE,
     TASK_IMAGE_BUILD_FAILED,
+    TASK_IMAGE_BUILD_SETUP_FAILED,
 )
 from ge_core.metering.payer import failure_class
 
@@ -37,7 +38,13 @@ ROOTS_PER_COMMIT = 20
 
 
 #: Agent-phase failure codes that say the task's image never came up, so no agent ran.
-IMAGE_FAILURES = frozenset({TASK_IMAGE_BUILD_FAILED, ENVIRONMENT_IMAGE_UNAVAILABLE})
+IMAGE_FAILURES = frozenset(
+    {
+        TASK_IMAGE_BUILD_FAILED,
+        TASK_IMAGE_BUILD_SETUP_FAILED,
+        ENVIRONMENT_IMAGE_UNAVAILABLE,
+    }
+)
 
 
 def class_of_failure(
