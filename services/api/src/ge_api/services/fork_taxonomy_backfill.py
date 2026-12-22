@@ -10,12 +10,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
 from ge_api.db.base import uuid_array
-from ge_api.db.tables import Task
+from ge_api.db.tables import CustomBenchmark, CustomBenchmarkTask, Task
 from ge_api.services.controlled_taxonomy import (
     inherit_task_taxonomy,
     inheritable_labels,
+    mark_taxonomy_boards,
 )
 from ge_api.services.controlled_taxonomy_status import assigned_task
+from ge_api.services.custom_benchmarks import refresh_listings
 
 
 @dataclass(frozen=True, slots=True)
@@ -73,6 +75,8 @@ async def backfill_fork_taxonomy(
     # task read before its source is skipped; repeat until `selected` equals `skipped`.
     # Review (2026-12-06, pre-push): a fork labelled since the read is skipped, not
     # retried: the next run does not select it, so that loop still converges.
+    relabeled_ids: list[UUID] = []
+    relabeled_families: set[tuple[str, str]] = set()
     for task, source_id in rows:
         if (
             source_id is None
@@ -84,6 +88,19 @@ async def backfill_fork_taxonomy(
             )
         ):
             skipped.append(task.task_id)
+        elif apply:
+            relabeled_ids.append(task.task_id)
+            org = getattr(task, "org", None)
+            name = getattr(task, "name", None)
+            if org is not None and name is not None:
+                relabeled_families.add((org, name))
+    if apply and relabeled_ids:
+        members = sa.select(CustomBenchmarkTask.benchmark_id).where(
+            CustomBenchmarkTask.task_id == sa.any_(uuid_array(relabeled_ids))
+        )
+        await refresh_listings(session, CustomBenchmark.benchmark_id.in_(members))
+    if apply and relabeled_families:
+        await mark_taxonomy_boards(session, relabeled_families)
     return ForkTaxonomyBackfillReport(apply, len(rows), tuple(skipped))
 
 

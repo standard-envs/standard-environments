@@ -1,0 +1,105 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "agent9/sta-1409-align-analyze-sectors"
+  at: "2026-12-22T21:41:47.687568Z"
+  kind: reread
+  status: pass
+  method: "Read the edited sections of all four updated OKF notes against the edited code slices of analyze_sectors.py (lines 1-160), analyze_stats.py (lines 200-290, 1045-1135, 1625-1650, 2130-2270, 2715-2735), controlled_taxonomy.py (lines 175-395), controlled_taxonomy_backfill.py (lines 1170-1230), harbor_dataset_publish.py (lines 1460-1490, 1595-1650), fork_taxonomy_backfill.py (lines 1-107), and public_benchmarks.py (lines 300-320); unmodified sections of these notes were not re-read."
+  details: "STA-1409: Analyze board sectors use newest visible listed version via labels_query (custom benchmarks and datasets), listed_sectors added to BOARD_SECTIONS, and taxonomy edits mark affected app boards in lock_order.STAGES order."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "agent9/sta-1409-align-analyze-sectors"
+  at: "2026-12-22T21:41:47.687568Z"
+  kind: reread
+  status: pass
+  method: "Read the edited sections of all four updated OKF notes against the edited code slices of analyze_sectors.py (lines 1-160), analyze_stats.py (lines 200-290, 1045-1135, 1625-1650, 2130-2270, 2715-2735), controlled_taxonomy.py (lines 175-395), controlled_taxonomy_backfill.py (lines 1170-1230), harbor_dataset_publish.py (lines 1460-1490, 1595-1650), fork_taxonomy_backfill.py (lines 1-107), and public_benchmarks.py (lines 300-320); unmodified sections of these notes were not re-read."
+  details: "STA-1409: Analyze board sectors use newest visible listed version via labels_query (custom benchmarks and datasets), listed_sectors added to BOARD_SECTIONS, and taxonomy edits mark affected app boards in lock_order.STAGES order."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "agent9/sta-1409-align-analyze-sectors"
+  at: "2026-12-22T21:41:47.687568Z"
+  kind: reread
+  status: pass
+  method: "Read the edited sections of all four updated OKF notes against the edited code slices of analyze_sectors.py (lines 1-160), analyze_stats.py (lines 200-290, 1045-1135, 1625-1650, 2130-2270, 2715-2735), controlled_taxonomy.py (lines 175-395), controlled_taxonomy_backfill.py (lines 1170-1230), harbor_dataset_publish.py (lines 1460-1490, 1595-1650), fork_taxonomy_backfill.py (lines 1-107), and public_benchmarks.py (lines 300-320); unmodified sections of these notes were not re-read."
+  details: "STA-1409: Analyze board sectors use newest visible listed version via labels_query (custom benchmarks and datasets), listed_sectors added to BOARD_SECTIONS, and taxonomy edits mark affected app boards in lock_order.STAGES order."
+- note: "okf/runbooks/controlled-taxonomy-rollout.md"
+  by: "agent9/sta-1409-align-analyze-sectors"
+  at: "2026-12-22T21:41:47.687568Z"
+  kind: reread
+  status: pass
+  method: "Read the edited sections of all four updated OKF notes against the edited code slices of analyze_sectors.py (lines 1-160), analyze_stats.py (lines 200-290, 1045-1135, 1625-1650, 2130-2270, 2715-2735), controlled_taxonomy.py (lines 175-395), controlled_taxonomy_backfill.py (lines 1170-1230), harbor_dataset_publish.py (lines 1460-1490, 1595-1650), fork_taxonomy_backfill.py (lines 1-107), and public_benchmarks.py (lines 300-320); unmodified sections of these notes were not re-read."
+  details: "STA-1409: Analyze board sectors use newest visible listed version via labels_query (custom benchmarks and datasets), listed_sectors added to BOARD_SECTIONS, and taxonomy edits mark affected app boards in lock_order.STAGES order."
+- note: "okf/adrs/adr-0053-stored-dataset-rounds-withdrawal.md"
+  by: "agent9/sta-1409-align-analyze-sectors"
+  at: "2026-12-22T21:41:50.260126Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all ten notes with rg for LABELS, board_sectors, BOARD_SECTIONS, persist_controlled_taxonomy, mark_taxonomy_boards, fork_taxonomy_backfill, listed_sectors, and sectors (0 hits in 9 notes; 1 hit at security-threat-model.md:845 describing unchanged public_sectors). The bodies were not otherwise re-read."
+  details: "STA-1409: dependency-only check for notes mapped via analyze_stats.py or harbor_dataset_publish.py."
+- note: "okf/adrs/adr-0054-deferred-settlement-lock-order.md"
+  by: "agent9/sta-1409-align-analyze-sectors"
+  at: "2026-12-22T21:41:50.260126Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all ten notes with rg for LABELS, board_sectors, BOARD_SECTIONS, persist_controlled_taxonomy, mark_taxonomy_boards, fork_taxonomy_backfill, listed_sectors, and sectors (0 hits in 9 notes; 1 hit at security-threat-model.md:845 describing unchanged public_sectors). The bodies were not otherwise re-read."
+  details: "STA-1409: dependency-only check for notes mapped via analyze_stats.py or harbor_dataset_publish.py."
+- note: "okf/adrs/adr-0056-benchmark-reader-totals.md"
+  by: "agent9/sta-1409-align-analyze-sectors"
+  at: "2026-12-22T21:41:50.260126Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all ten notes with rg for LABELS, board_sectors, BOARD_SECTIONS, persist_controlled_taxonomy, mark_taxonomy_boards, fork_taxonomy_backfill, listed_sectors, and sectors (0 hits in 9 notes; 1 hit at security-threat-model.md:845 describing unchanged public_sectors). The bodies were not otherwise re-read."
+  details: "STA-1409: dependency-only check for notes mapped via analyze_stats.py or harbor_dataset_publish.py."
+- note: "okf/adrs/adr-0058-custom-benchmark-rounds-freshness.md"
+  by: "agent9/sta-1409-align-analyze-sectors"
+  at: "2026-12-22T21:41:50.260126Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all ten notes with rg for LABELS, board_sectors, BOARD_SECTIONS, persist_controlled_taxonomy, mark_taxonomy_boards, fork_taxonomy_backfill, listed_sectors, and sectors (0 hits in 9 notes; 1 hit at security-threat-model.md:845 describing unchanged public_sectors). The bodies were not otherwise re-read."
+  details: "STA-1409: dependency-only check for notes mapped via analyze_stats.py or harbor_dataset_publish.py."
+- note: "okf/adrs/adr-0061-public-analyze-boards.md"
+  by: "agent9/sta-1409-align-analyze-sectors"
+  at: "2026-12-22T21:41:50.260126Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all ten notes with rg for LABELS, board_sectors, BOARD_SECTIONS, persist_controlled_taxonomy, mark_taxonomy_boards, fork_taxonomy_backfill, listed_sectors, and sectors (0 hits in 9 notes; 1 hit at security-threat-model.md:845 describing unchanged public_sectors). The bodies were not otherwise re-read."
+  details: "STA-1409: dependency-only check for notes mapped via analyze_stats.py or harbor_dataset_publish.py."
+- note: "okf/adrs/adr-0074-dataset-upload-stalls.md"
+  by: "agent9/sta-1409-align-analyze-sectors"
+  at: "2026-12-22T21:41:50.260126Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all ten notes with rg for LABELS, board_sectors, BOARD_SECTIONS, persist_controlled_taxonomy, mark_taxonomy_boards, fork_taxonomy_backfill, listed_sectors, and sectors (0 hits in 9 notes; 1 hit at security-threat-model.md:845 describing unchanged public_sectors). The bodies were not otherwise re-read."
+  details: "STA-1409: dependency-only check for notes mapped via analyze_stats.py or harbor_dataset_publish.py."
+- note: "okf/adrs/adr-0076-independent-dataset-transfers.md"
+  by: "agent9/sta-1409-align-analyze-sectors"
+  at: "2026-12-22T21:41:50.260126Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all ten notes with rg for LABELS, board_sectors, BOARD_SECTIONS, persist_controlled_taxonomy, mark_taxonomy_boards, fork_taxonomy_backfill, listed_sectors, and sectors (0 hits in 9 notes; 1 hit at security-threat-model.md:845 describing unchanged public_sectors). The bodies were not otherwise re-read."
+  details: "STA-1409: dependency-only check for notes mapped via analyze_stats.py or harbor_dataset_publish.py."
+- note: "okf/adrs/adr-0077-dataset-publication-commit.md"
+  by: "agent9/sta-1409-align-analyze-sectors"
+  at: "2026-12-22T21:41:50.260126Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all ten notes with rg for LABELS, board_sectors, BOARD_SECTIONS, persist_controlled_taxonomy, mark_taxonomy_boards, fork_taxonomy_backfill, listed_sectors, and sectors (0 hits in 9 notes; 1 hit at security-threat-model.md:845 describing unchanged public_sectors). The bodies were not otherwise re-read."
+  details: "STA-1409: dependency-only check for notes mapped via analyze_stats.py or harbor_dataset_publish.py."
+- note: "okf/architectures/zero-display-sync.md"
+  by: "agent9/sta-1409-align-analyze-sectors"
+  at: "2026-12-22T21:41:50.260126Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all ten notes with rg for LABELS, board_sectors, BOARD_SECTIONS, persist_controlled_taxonomy, mark_taxonomy_boards, fork_taxonomy_backfill, listed_sectors, and sectors (0 hits in 9 notes; 1 hit at security-threat-model.md:845 describing unchanged public_sectors). The bodies were not otherwise re-read."
+  details: "STA-1409: dependency-only check for notes mapped via analyze_stats.py or harbor_dataset_publish.py."
+- note: "okf/architectures/security-threat-model.md"
+  by: "agent9/sta-1409-align-analyze-sectors"
+  at: "2026-12-22T21:41:50.260126Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all ten notes with rg for LABELS, board_sectors, BOARD_SECTIONS, persist_controlled_taxonomy, mark_taxonomy_boards, fork_taxonomy_backfill, listed_sectors, and sectors (0 hits in 9 notes; 1 hit at security-threat-model.md:845 describing unchanged public_sectors). The bodies were not otherwise re-read."
+  details: "STA-1409: dependency-only check for notes mapped via analyze_stats.py or harbor_dataset_publish.py."
+- note: "okf/architectures/campaigns.md"
+  by: "agent9/sta-1409-align-analyze-sectors"
+  at: "2026-12-22T21:42:37.497047Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched okf/architectures/campaigns.md with rg for LABELS, board_sectors, BOARD_SECTIONS, persist_controlled_taxonomy, mark_taxonomy_boards, fork_taxonomy_backfill, listed_sectors, and sectors (0 hits). The body was not otherwise re-read."
+  details: "STA-1409: dependency-only check for campaigns.md mapped via okf/architectures/analyze-board.md."

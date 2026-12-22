@@ -7,7 +7,7 @@ from decimal import Decimal
 from pathlib import PurePosixPath
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy.dialects import postgresql
@@ -446,7 +446,9 @@ async def test_controlled_labels_compare_against_the_reloaded_row(
     monkeypatch.setattr(controlled_taxonomy, "refresh_listings", relist)
     runs = MagicMock()
     runs.all.return_value = [
-        SimpleNamespace(task_id=task.task_id, classification_id=uuid4())
+        SimpleNamespace(
+            task_id=task.task_id, classification_id=uuid4(), taxonomy_version="v1"
+        )
     ]
     events: list[str] = []
     session = SimpleNamespace(
@@ -527,6 +529,7 @@ async def test_fork_backfill_skips_a_fork_labelled_after_its_read(
     monkeypatch.setattr(canonical_task_counts, "lock_task_writes", AsyncMock())
     inherit = AsyncMock(return_value=True)
     monkeypatch.setattr(fork_taxonomy_backfill, "inherit_task_taxonomy", inherit)
+    monkeypatch.setattr(fork_taxonomy_backfill, "refresh_listings", AsyncMock())
 
     async def scalars(statement):
         """The asked ids a recheck returns: those with an assignment when it asks for
@@ -544,3 +547,379 @@ async def test_fork_backfill_skips_a_fork_labelled_after_its_read(
     report = await fork_taxonomy_backfill.backfill_fork_taxonomy(session, apply=True)
     assert [call.args[2] for call in inherit.await_args_list] == [fresh]
     assert report.skipped == (fork.task_id,)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["scalar", "assignment_only", "unchanged"])
+async def test_persist_controlled_taxonomy_marks_app_boards_on_any_label_edit(
+    monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    """Primary or assignment-only edits refresh listings and mark app boards; no-op
+    rewrites with matching scalars and assignments mark neither."""
+    from ge_api.services import controlled_taxonomy
+    from ge_core.task_taxonomy import TaxonomyAssignment
+
+    task = SimpleNamespace(
+        task_id=uuid4(), org="org", name="task-1", domain="math", category="proof"
+    )
+    new_assignments = (
+        TaxonomyAssignment(TaxonomyAxis.DOMAIN, "math", 0.9, True),
+        TaxonomyAssignment(TaxonomyAxis.CAPABILITY, "proof", 0.9, True),
+        *(
+            (TaxonomyAssignment(TaxonomyAxis.ENVIRONMENT, "shell", 0.9, False),)
+            if case == "assignment_only"
+            else ()
+        ),
+    )
+    prior_rows = [
+        (task.task_id, "domain", "math", True),
+        (task.task_id, "capability", "proof", True),
+    ]
+    stored_scalars = ("code", "debugging") if case == "scalar" else ("math", "proof")
+    labels = controlled_taxonomy._Labels(
+        new_assignments, {TaxonomyAxis.DOMAIN: "math", TaxonomyAxis.CAPABILITY: "proof"}
+    )
+    monkeypatch.setattr(
+        controlled_taxonomy,
+        "taxonomy_report_from_document",
+        lambda report: SimpleNamespace(
+            document=report, taxonomy_version="v1", classifier_version="c"
+        ),
+    )
+    monkeypatch.setattr(
+        controlled_taxonomy, "_validated_labels", lambda *a, **k: labels
+    )
+    relist = AsyncMock()
+    mark = AsyncMock()
+    monkeypatch.setattr(controlled_taxonomy, "refresh_listings", relist)
+    monkeypatch.setattr(controlled_taxonomy, "mark_taxonomy_boards", mark)
+    runs = MagicMock()
+    runs.all.return_value = [
+        SimpleNamespace(
+            task_id=task.task_id, classification_id=uuid4(), taxonomy_version="v1"
+        )
+    ]
+
+    async def execute(statement):
+        """Return prior assignments on DELETE RETURNING and reload stored scalars."""
+        if statement.get_execution_options().get("populate_existing"):
+            task.domain, task.category = stored_scalars
+            return MagicMock()
+        result = MagicMock()
+        result.all.return_value = prior_rows
+        return result
+
+    session = SimpleNamespace(
+        add=MagicMock(),
+        scalars=AsyncMock(return_value=runs),
+        execute=execute,
+        flush=AsyncMock(),
+    )
+    document = {
+        "harbor_name": "t",
+        "assignments": [],
+        **dict.fromkeys(
+            ("evidence_digest", "provider", "requested_model", "resolved_model"), "x"
+        ),
+    }
+    changed: set[tuple[str, str]] = set()
+    await controlled_taxonomy.persist_controlled_taxonomy(
+        session,
+        tasks=[("t", task)],
+        report={"tasks": [document]},
+        report_digest="d",
+        changed_families=changed,
+    )
+    if case == "unchanged":
+        assert changed == set()
+        relist.assert_not_awaited()
+        mark.assert_not_awaited()
+    else:
+        assert changed == {("org", "task-1")}
+        relist.assert_awaited_once()
+        mark.assert_awaited_once_with(session, {("org", "task-1")})
+
+
+@pytest.mark.asyncio
+async def test_persist_controlled_taxonomy_defers_marking_when_mark_boards_false(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Multi-step callers pass `mark_boards=False` to collect families without taking
+    owner or mark locks early."""
+    from ge_api.services import controlled_taxonomy
+
+    task = SimpleNamespace(
+        task_id=uuid4(), org="org", name="task-2", domain="code", category="debugging"
+    )
+    labels = controlled_taxonomy._Labels(
+        (), {TaxonomyAxis.DOMAIN: "math", TaxonomyAxis.CAPABILITY: "proof"}
+    )
+    monkeypatch.setattr(
+        controlled_taxonomy,
+        "taxonomy_report_from_document",
+        lambda report: SimpleNamespace(
+            document=report, taxonomy_version="v1", classifier_version="c"
+        ),
+    )
+    monkeypatch.setattr(
+        controlled_taxonomy, "_validated_labels", lambda *a, **k: labels
+    )
+    relist = AsyncMock()
+    mark = AsyncMock()
+    monkeypatch.setattr(controlled_taxonomy, "refresh_listings", relist)
+    monkeypatch.setattr(controlled_taxonomy, "mark_taxonomy_boards", mark)
+    runs = MagicMock()
+    runs.all.return_value = [
+        SimpleNamespace(
+            task_id=task.task_id, classification_id=uuid4(), taxonomy_version="v1"
+        )
+    ]
+
+    async def execute(_statement):
+        """Return empty result rows for delete and reload."""
+        result = MagicMock()
+        result.all.return_value = []
+        return result
+
+    session = SimpleNamespace(
+        add=MagicMock(),
+        scalars=AsyncMock(return_value=runs),
+        execute=execute,
+        flush=AsyncMock(),
+    )
+    document = {
+        "harbor_name": "t",
+        "assignments": [],
+        **dict.fromkeys(
+            ("evidence_digest", "provider", "requested_model", "resolved_model"), "x"
+        ),
+    }
+    changed: set[tuple[str, str]] = set()
+    await controlled_taxonomy.persist_controlled_taxonomy(
+        session,
+        tasks=[("t", task)],
+        report={"tasks": [document]},
+        report_digest="d",
+        mark_boards=False,
+        changed_families=changed,
+    )
+    assert changed == {("org", "task-2")}
+    relist.assert_awaited_once()
+    mark.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_mark_taxonomy_boards_preserves_lock_order_after_task_writes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`mark_taxonomy_boards` takes owner locks before marks through `project_then_mark`
+    and requests taxonomy rebuilds, keeping `lock_order.STAGES` monotonic."""
+    from score_drain_support import SyncSession
+
+    from ge_api.services import (
+        analyze_rebuild,
+        analyze_stats,
+        controlled_taxonomy,
+        lock_order,
+        score_projection,
+    )
+
+    owner_low, owner_high = UUID(int=10), UUID(int=20)
+    sync = SyncSession()
+    session = SimpleNamespace(sync_session=sync, info=sync.info)
+    # Simulate `lock_task_writes` having already completed stages tasks..members.
+    lock_order.reach(session, "tasks", "t")
+    lock_order.reach(session, "members", "m")
+
+    events: list[str] = []
+
+    async def fake_with_parents(_s, fams):
+        """Return families unchanged."""
+        return set(fams)
+
+    async def fake_family_owners(_s, _fams):
+        """Return two owners in reverse UUID order."""
+        return {("benchmark", owner_high), ("dataset", owner_low)}
+
+    async def fake_project_then_mark(_s, mark_fn, owners=()):
+        """Record planned owners and run the mark callback."""
+        events.append(f"plan:{sorted(owners)}")
+        await mark_fn()
+
+    async def fake_lock_family_owners(s, fams):
+        """Advance lock stage to owners in sorted order."""
+        lock_order.reach_all(
+            s,
+            "owners",
+            [f"analyze-judge:{owner_low}", f"analyze-judge:{owner_high}"],
+        )
+        events.append(f"lock_owners:{sorted(fams)}")
+
+    async def fake_mark_family_boards(s, fams):
+        """Advance lock stage to marks and return marked owners."""
+        lock_order.reach(s, "marks")
+        events.append(f"mark_boards:{sorted(fams)}")
+        return {("benchmark", owner_high): set(fams), ("dataset", owner_low): set(fams)}
+
+    rebuilds: list[tuple[object, object]] = []
+    monkeypatch.setattr(analyze_stats, "with_returned_parents", fake_with_parents)
+    monkeypatch.setattr(analyze_stats, "family_owners", fake_family_owners)
+    monkeypatch.setattr(score_projection, "project_then_mark", fake_project_then_mark)
+    monkeypatch.setattr(analyze_stats, "lock_family_owners", fake_lock_family_owners)
+    monkeypatch.setattr(analyze_stats, "mark_family_boards", fake_mark_family_boards)
+    monkeypatch.setattr(
+        analyze_rebuild,
+        "request_rebuilds",
+        lambda _s, owners, *, cause=None, **_kw: rebuilds.append((set(owners), cause)),
+    )
+
+    families = {("o", "a"), ("o", "b")}
+    await controlled_taxonomy.mark_taxonomy_boards(session, families)
+    assert events == [
+        f"plan:{[owner_low, owner_high]}",
+        f"lock_owners:{sorted(families)}",
+        f"mark_boards:{sorted(families)}",
+    ]
+    assert rebuilds == [
+        ({("benchmark", owner_high), ("dataset", owner_low)}, "taxonomy")
+    ]
+
+
+@pytest.mark.asyncio
+async def test_fork_backfill_refreshes_listings_and_marks_boards_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`backfill_fork_taxonomy(apply=True)` collects all relabeled forks and refreshes
+    listings and marks app boards once after its loop."""
+    from ge_api.services import fork_taxonomy_backfill
+
+    fork_a = SimpleNamespace(task_id=uuid4(), org="o", name="fork-a")
+    fork_b = SimpleNamespace(task_id=uuid4(), org="o", name="fork-b")
+    source = SimpleNamespace(task_id=uuid4())
+    rows = MagicMock()
+    rows.all.return_value = [(fork_a, source.task_id), (fork_b, source.task_id)]
+    monkeypatch.setattr(canonical_task_counts, "lock_task_writes", AsyncMock())
+    monkeypatch.setattr(
+        fork_taxonomy_backfill, "inherit_task_taxonomy", AsyncMock(return_value=True)
+    )
+    relist = AsyncMock()
+    mark = AsyncMock()
+    monkeypatch.setattr(fork_taxonomy_backfill, "refresh_listings", relist)
+    monkeypatch.setattr(fork_taxonomy_backfill, "mark_taxonomy_boards", mark)
+    session = SimpleNamespace(
+        execute=AsyncMock(return_value=rows),
+        scalars=AsyncMock(return_value=[]),
+    )
+    report = await fork_taxonomy_backfill.backfill_fork_taxonomy(session, apply=True)
+    assert report.skipped == ()
+    relist.assert_awaited_once()
+    mark.assert_awaited_once_with(session, {("o", "fork-a"), ("o", "fork-b")})
+
+
+@pytest.mark.asyncio
+async def test_backfill_controlled_taxonomy_batches_one_board_mark_pass_across_groups(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two accepted tasks sharing a harbor_name split into two persist calls, yet
+    `mark_taxonomy_boards` runs once after the loop with both families."""
+    from ge_api.services import controlled_taxonomy_backfill
+    from ge_core.taxonomy_evidence import TaxonomyEvidence
+
+    task_a = SimpleNamespace(
+        task_id=uuid4(),
+        org="o",
+        name="fam-a",
+        version=1,
+        digest=_digest("a"),
+        title="A",
+        domain=None,
+        category=None,
+        difficulty=None,
+        tags=[],
+    )
+    task_b = SimpleNamespace(
+        task_id=uuid4(),
+        org="o",
+        name="fam-b",
+        version=1,
+        digest=_digest("b"),
+        title="B",
+        domain=None,
+        category=None,
+        difficulty=None,
+        tags=[],
+    )
+    rows = [
+        (
+            task_a,
+            SimpleNamespace(
+                harbor_name="dup",
+                source_task_id="src-a",
+                bundle_path="a",
+                bundle_manifest_digest="m-a",
+            ),
+            SimpleNamespace(name="ds", version="1", description=""),
+        ),
+        (
+            task_b,
+            SimpleNamespace(
+                harbor_name="dup",
+                source_task_id="src-b",
+                bundle_path="b",
+                bundle_manifest_digest="m-b",
+            ),
+            SimpleNamespace(name="ds", version="1", description=""),
+        ),
+    ]
+
+    async def fake_evidence(task, _membership, dataset_name, *, storage):
+        """Return distinct evidence per task without storage I/O."""
+        return TaxonomyEvidence(
+            task_id=str(task.task_id), benchmark_id=dataset_name, instructions=task.name
+        )
+
+    monkeypatch.setattr(controlled_taxonomy_backfill, "_evidence", fake_evidence)
+    monkeypatch.setattr(
+        controlled_taxonomy_backfill, "lock_task_identities", AsyncMock()
+    )
+    monkeypatch.setattr(canonical_task_counts, "lock_task_writes", AsyncMock())
+    persist_calls: list[bool] = []
+
+    async def fake_persist(
+        _s,
+        *,
+        tasks,
+        mark_boards: bool = True,
+        changed_families: set[tuple[str, str]] | None = None,
+        **_kw,
+    ):
+        """Record each group persist call and emit its changed family."""
+        persist_calls.append(mark_boards)
+        assert mark_boards is False
+        assert changed_families is not None
+        for _, task in tasks:
+            changed_families.add((task.org, task.name))
+        return {task.task_id: uuid4() for _, task in tasks}
+
+    mark = AsyncMock()
+    monkeypatch.setattr(
+        controlled_taxonomy_backfill, "persist_controlled_taxonomy", fake_persist
+    )
+    monkeypatch.setattr(controlled_taxonomy_backfill, "mark_taxonomy_boards", mark)
+    session = SimpleNamespace(
+        execute=AsyncMock(return_value=MagicMock(all=lambda: rows)),
+        scalars=AsyncMock(return_value=MagicMock(all=lambda: [])),
+        flush=AsyncMock(),
+    )
+    await backfill_controlled_taxonomy(
+        session,
+        storage=object(),
+        bundle_root=tmp_path / "cache",
+        primary=_Classifier(_controlled_response()),
+        fallback=_Classifier(_controlled_response()),
+        apply=True,
+        limit=2,
+        include_remaining=False,
+    )
+    assert persist_calls == [False, False]
+    mark.assert_awaited_once_with(session, {("o", "fam-a"), ("o", "fam-b")})

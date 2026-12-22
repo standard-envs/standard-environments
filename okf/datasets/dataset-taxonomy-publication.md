@@ -1123,12 +1123,19 @@ Scored run counts exclude purged jobs explicitly; grade completeness alone does 
 ## Analyze reads task labels by sector (2026-11-04)
 
 The Analyze board's Sector section, its last, reads `task_taxonomy_assignments` on the registry's
-current version, for the newest task version among each task's counted trials
-(`analyze_sectors.LABELS`). It uses a task's primary term per axis and reads no label
-confidence. The web dropped the "Unsure labels" and "Also tagged here" columns on
-2026-11-13, and since 2026-11-14 the build no longer stores a term's secondary count
-(`also`) or its count of primaries below `TAXONOMY_CONFIDENCE_BAR` (`low_confidence`).
-A relabel moves the figures at the board's next build. `okf/architectures/analyze-board.md`
+current version via `analyze_sectors.labels_query` (STA-1409, 2026-12-22): for each counted
+task family, it takes the newest visible version listed by the benchmark
+(`custom_benchmark_tasks`) or canonical dataset (`canonical_dataset_tasks`), falling back to
+the newest version among counted trials when the family is absent from the visible listed set.
+It uses a task's primary term per axis and reads no label confidence. The web dropped the
+"Unsure labels" and "Also tagged here" columns on 2026-11-13, and since 2026-11-14 the build
+no longer stores a term's secondary count (`also`) or its count of primaries below
+`TAXONOMY_CONFIDENCE_BAR` (`low_confidence`). Editing controlled taxonomy labels
+(`persist_controlled_taxonomy` when scalars or `(axis, term_key, is_primary)` assignments
+change, batched after the loop in `backfill_controlled_taxonomy` and `backfill_fork_taxonomy`,
+or merged into `project_then_mark` in `harbor_dataset_publish._publish_locked`) refreshes
+affected public listings and marks affected app Analyze boards (`mark_taxonomy_boards`, cause
+`taxonomy`) in `lock_order.STAGES` order. `okf/architectures/analyze-board.md`
 has the section and its rules.
 
 ## Catalog query work (2026-10-11; stored shared ranking 2026-12-02)

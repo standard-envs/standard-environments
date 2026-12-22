@@ -112,7 +112,7 @@ from ge_api.services.analyze_parts import (
     store_parts,
 )
 from ge_api.services.analyze_rebuild import RebuildPass, request_rebuilds
-from ge_api.services.analyze_sectors import LABELS, board_sectors
+from ge_api.services.analyze_sectors import board_sectors, labels_query
 from ge_api.services.analyze_statistics import (
     TrialValue,
     clean,
@@ -212,10 +212,11 @@ from ge_api.services.task_access import (
     is_live_public,
     normalize_public_task_ids,
     public_benchmark,
+    public_task,
 )
 from ge_api.services.task_keys import SIGNED_IN_KEY
 from ge_api.services.trace_tool_metrics import tool_class
-from ge_api.services.visibility import public_history, visible_to
+from ge_api.services.visibility import public_history, public_task_clause, visible_to
 from ge_api.services.worker_wakes import LIVE_CHANNEL
 from ge_core.ports.identity import Principal
 from ge_core.task_taxonomy import TAXONOMY_REGISTRY
@@ -237,14 +238,50 @@ class AnalyzeSetupTrialsUnavailable(AnalyzeStatsUnavailable):
 
 @dataclass(frozen=True, slots=True)
 class BoardSource:
-    """What differs between a custom group's board and a public dataset's: the scope
-    its errored attempts are numbered in, and whether each round pool is a run."""
+    """What differs between a custom group's board and a public dataset's: its scope,
+    round-pool kind, counted-trial predicate, and visible listed tasks."""
 
     scope: RoundScope
     #: A custom pool is one run, which the read checks; the community pool is shared.
     runs: bool
     #: The trials its builder counts (`counted_trials`): only their runs hold it.
     counted: sa.ColumnElement[bool]
+    #: Visible task versions listed by the benchmark or dataset for sector labels.
+    listed: sa.Select[tuple[UUID]] | None = None
+
+
+def _benchmark_listed_tasks(
+    benchmark: CustomBenchmark, viewer: Principal
+) -> sa.Select[tuple[UUID]]:
+    """Visible task versions currently listed by *benchmark*."""
+    return (
+        sa.select(Task.task_id)
+        .join(
+            CustomBenchmarkTask,
+            sa.and_(
+                CustomBenchmarkTask.task_id == Task.task_id,
+                CustomBenchmarkTask.task_digest == Task.digest,
+            ),
+        )
+        .where(
+            CustomBenchmarkTask.benchmark_id == benchmark.benchmark_id,
+            public_task() if is_live_public(benchmark) else visible_to(viewer),
+        )
+    )
+
+
+def _dataset_listed_tasks(
+    dataset_id: UUID, viewer: Principal | None
+) -> sa.Select[tuple[UUID]]:
+    """Visible task versions currently listed by canonical dataset *dataset_id*."""
+    return (
+        sa.select(Task.task_id)
+        .join(CanonicalDatasetTask, CanonicalDatasetTask.task_id == Task.task_id)
+        .where(
+            CanonicalDatasetTask.dataset_id == dataset_id,
+            public_task_clause() if viewer is None else visible_to(viewer),
+        )
+    )
 
 
 def _family_in(keys: Sequence[Family]) -> sa.ColumnElement[bool]:
@@ -1018,6 +1055,7 @@ async def _document(
         "tested_leaders": True,
         "shuffled_marks": True,
         "written_calls": True,
+        "listed_sectors": True,
         TOOLS_BY_TASK: True,
     }
     runs = chosen["runs"] if source.runs else []
@@ -1083,8 +1121,7 @@ async def _document(
         )
     with pass_lap("sectors"):
         labels = await session.execute(
-            sa.text(LABELS),
-            {"trials": trials, "taxonomy_version": TAXONOMY_REGISTRY.version},
+            labels_query(trials, TAXONOMY_REGISTRY.version, source.listed)
         )
         document["sectors"] = await asyncio.to_thread(
             board_sectors,
@@ -1599,6 +1636,7 @@ async def _refresh_group(
         counted=counted_trials(None, benchmark_id=benchmark.benchmark_id)
         if is_live_public(benchmark)
         else counted_trials(owner),
+        listed=_benchmark_listed_tasks(benchmark, owner),
     )
     include_source = True
     if (
@@ -2099,7 +2137,12 @@ async def _refresh_dataset_group(
     )
     trials, runs, document, inputs = await _document(
         session,
-        BoardSource(scope, runs=False, counted=counted_trials(viewer)),
+        BoardSource(
+            scope,
+            runs=False,
+            counted=counted_trials(viewer),
+            listed=_dataset_listed_tasks(dataset_id, viewer),
+        ),
         page.items,
         {
             "id": str(group.group_id),
@@ -2202,6 +2245,7 @@ async def build_model_setup(
                 counted=counted_trials(None, benchmark_id=benchmark.benchmark_id)
                 if is_live_public(benchmark)
                 else counted_trials(viewer),
+                listed=_benchmark_listed_tasks(benchmark, viewer),
             )
         else:
             scope = (
@@ -2209,7 +2253,12 @@ async def build_model_setup(
                 if viewer is None
                 else creator_scope(owner_id, viewer.user_id)
             )
-            source = BoardSource(scope, runs=False, counted=counted_trials(viewer))
+            source = BoardSource(
+                scope,
+                runs=False,
+                counted=counted_trials(viewer),
+                listed=_dataset_listed_tasks(owner_id, viewer),
+            )
         # Model groups lists unranked rows too; `_selection` keeps complete ones only.
         trials, runs, document, inputs = await _document(
             session,
@@ -2676,6 +2725,7 @@ BOARD_SECTIONS = (
     "shuffled_marks",
     "written_calls",
     FIRST_VIEW,
+    "listed_sectors",
 )
 #: Marks a board whose Tools called averages by task (STA-1307). Not one of
 #: `BOARD_SECTIONS`: a board without it is wrong only where repeats are uneven.

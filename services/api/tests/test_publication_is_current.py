@@ -353,6 +353,134 @@ async def test_publish_locked_inserts_not_current_then_flips_after_count_seed(
 
 
 @pytest.mark.asyncio
+async def test_publish_locked_defers_taxonomy_board_marks_until_project_then_mark(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`_publish_locked` disables inline board marking in `persist_controlled_taxonomy`
+    and merges relabeled taxonomy owners into `project_then_mark` after families."""
+    from ge_api.services import analyze_rebuild, analyze_stats
+
+    dataset_id = uuid4()
+    other_owner = uuid4()
+    session = _PublishFakeSession(dataset_id)
+    locked_families: list[set[tuple[str, str]]] = []
+    _patch_publish_dependencies(monkeypatch, session.events, locked_families)
+    monkeypatch.setattr(
+        harbor_dataset_publish, "_mark_publication_current", AsyncMock()
+    )
+
+    async def fake_persist(
+        _s: object,
+        *,
+        mark_boards: bool = True,
+        changed_families: set[tuple[str, str]] | None = None,
+        **_kw: object,
+    ) -> dict[object, object]:
+        """Record `mark_boards` flag and emit a relabeled family."""
+        session.events.append(f"persist:mark_boards={mark_boards}")
+        assert mark_boards is False
+        assert changed_families is not None
+        changed_families.add(("mercor", "task-1"))
+        return {}
+
+    monkeypatch.setattr(
+        harbor_dataset_publish, "persist_controlled_taxonomy", fake_persist
+    )
+    monkeypatch.setattr(
+        analyze_stats,
+        "with_returned_parents",
+        AsyncMock(return_value={("mercor", "task-1")}),
+    )
+    monkeypatch.setattr(
+        analyze_stats,
+        "family_owners",
+        AsyncMock(return_value={("benchmark", other_owner)}),
+    )
+    planned_owners: list[set[object]] = []
+
+    async def fake_project_then_mark(
+        _s: object, mark_fn: object, owners: object = ()
+    ) -> None:
+        """Record planned owners and execute the mark callback."""
+        planned_owners.append(set(owners))  # type: ignore[arg-type]
+        session.events.append("project_then_mark:begin")
+        await mark_fn()  # type: ignore[misc]
+        session.events.append("project_then_mark:end")
+
+    monkeypatch.setattr(
+        harbor_dataset_publish, "project_then_mark", fake_project_then_mark
+    )
+    monkeypatch.setattr(
+        lock_order,
+        "lock_owners",
+        AsyncMock(
+            side_effect=lambda _s, ids: session.events.append(
+                f"lock_owners:{sorted(ids)}"
+            )
+        ),
+    )
+    monkeypatch.setattr(
+        harbor_dataset_publish,
+        "mark_dataset_boards",
+        AsyncMock(
+            side_effect=lambda _s, did: session.events.append(
+                f"mark_dataset_boards:{did}"
+            )
+        ),
+    )
+    monkeypatch.setattr(
+        analyze_stats,
+        "mark_family_boards",
+        AsyncMock(
+            side_effect=lambda _s, fams: (
+                session.events.append(f"mark_family_boards:{sorted(fams)}")
+                or {("benchmark", other_owner): set(fams)}
+            )
+        ),
+    )
+    rebuilds: list[tuple[set[object], object]] = []
+    monkeypatch.setattr(
+        analyze_rebuild,
+        "request_rebuilds",
+        lambda _s, owners, *, cause=None, **_kw: rebuilds.append((set(owners), cause)),
+    )
+
+    publisher = object.__new__(harbor_dataset_publish.PostgresDatasetPublisher)
+    publisher._principal = SimpleNamespace(user_id="admin-1")  # type: ignore[assignment]
+    publisher._taxonomy_report = {"tasks": []}
+    publisher._taxonomy_report_digest = "digest-1"
+
+    await publisher._publish_locked(
+        session,  # type: ignore[arg-type]
+        _make_validated_import(),  # type: ignore[arg-type]
+        SimpleNamespace(
+            tasks=[
+                SimpleNamespace(
+                    metadata=SimpleNamespace(org="mercor", name="task-1"),
+                    digest="sha256:" + "2" * 64,
+                )
+            ],
+            components=[],
+        ),
+        SimpleNamespace(components=[], private_apps=[]),  # type: ignore[arg-type]
+    )
+    assert planned_owners == [{dataset_id, other_owner}]
+    assert session.events.index("persist:mark_boards=False") < session.events.index(
+        "lock_families"
+    )
+    assert session.events.index("lock_families") < session.events.index(
+        f"lock_owners:{sorted([dataset_id, other_owner])}"
+    )
+    assert session.events.index(
+        f"lock_owners:{sorted([dataset_id, other_owner])}"
+    ) < session.events.index(f"mark_dataset_boards:{dataset_id}")
+    assert session.events.index(
+        f"mark_dataset_boards:{dataset_id}"
+    ) < session.events.index("mark_family_boards:[('mercor', 'task-1')]")
+    assert rebuilds == [({("benchmark", other_owner)}, "taxonomy")]
+
+
+@pytest.mark.asyncio
 async def test_reconcile_publication_current_flags_repairs_drifted_names_at_startup(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
