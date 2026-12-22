@@ -96,6 +96,8 @@ def record_turn_event(row: dict[str, Any], wake: dict[str, Any]) -> bool:
         return False
     kind = wake.get("kind")
     if kind == "UserPromptSubmit":
+        # Review: Grok 2.0.25 omitted transcriptPath on the first prompt and after
+        # /clear, both at byte zero. Second, queued and resumed prompts had a path.
         pos = wake.get("pos")
         row.setdefault("turns", []).append(
             [0 if pos is None else int(pos), float(ts), None]
