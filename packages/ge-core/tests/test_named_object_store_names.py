@@ -17,6 +17,7 @@ from google.api_core.exceptions import PreconditionFailed
 from ge_core.gcp_batch.objects import (
     GcsNamedObjectStore,
     LocalNamedObjectStore,
+    NamedObjectMissing,
     NamedObjectStore,
 )
 
@@ -72,6 +73,25 @@ async def test_a_local_store_on_a_relative_root_lists_what_it_wrote(
 
     assert [name async for name in store.names("")] == ["a/1"]
     assert (tmp_path / "data" / "a" / "1").read_bytes() == b"x"
+
+
+async def test_a_local_store_root_follows_a_symlink_before_a_parent_step(
+    tmp_path: Path,
+) -> None:
+    """`alias/../data` is beside the folder `alias` points to, not beside `alias`."""
+    (tmp_path / "actual" / "child").mkdir(parents=True)
+    (tmp_path / "alias").symlink_to(tmp_path / "actual" / "child")
+    store = LocalNamedObjectStore(tmp_path / "alias" / ".." / "data")
+    await store.write("a/1", b"x")
+
+    assert (tmp_path / "actual" / "data" / "a" / "1").read_bytes() == b"x"
+    assert not (tmp_path / "data").exists()
+
+
+async def test_a_local_store_on_the_filesystem_root_takes_a_plain_name() -> None:
+    """The root `/` already ends in a slash, so its names are looked up, not refused."""
+    with pytest.raises(NamedObjectMissing):
+        await LocalNamedObjectStore(Path("/")).read("no-such-folder/a")
 
 
 class _FakeBlob:
