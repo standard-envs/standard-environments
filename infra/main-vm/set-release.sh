@@ -12,9 +12,9 @@ readonly STORAGE="${GE_STORAGE_URL:-https://storage.googleapis.com}"
 # 2026-12-22, STA-1345 (Deploy 51092157902): a single apply took 529 s (+32 s poll),
 # and a runtime change that restarts ge-release took 690 s including the prior apply.
 readonly TIMEOUT="${GE_RELEASE_TIMEOUT_SECONDS:-900}"
-# The VM's shell parses it inside the SSH command, so it must be whole seconds and nothing else.
+# The VM's shell parses it inside the SSH command, so it must be a positive whole number of seconds and nothing else.
 [[ "${TIMEOUT}" =~ ^[1-9][0-9]*$ ]] \
-  || { echo "set-release: GE_RELEASE_TIMEOUT_SECONDS must be a whole number of seconds" >&2; exit 2; }
+  || { echo "set-release: GE_RELEASE_TIMEOUT_SECONDS must be a positive whole number of seconds" >&2; exit 2; }
 # One-shot deadline for each storage request, so a stalled one cannot keep the stopped agent down.
 readonly REQUEST_SECONDS=30
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"

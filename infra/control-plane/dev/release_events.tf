@@ -50,6 +50,9 @@ resource "google_pubsub_subscription" "release_changes" {
 
 # The VM's containers share this identity and can take a wake. The set scripts restart the agent after each write, so a
 # release is held back only when a taken wake meets a stop that failed or waited out the lock, or the restart failed.
+# Review finding (PR 4210, the ge-billing job shares the runtime account and so this grant): no added reach. Only the
+# VM agents pull a release-changes subscription, named from instance metadata (ge-release.sh, ge-zero-release.sh);
+# the job runs main's release image, whose code pulls none, and only the deployer sets what it runs (billing_job.tf).
 resource "google_pubsub_subscription_iam_member" "vm_reads_release_changes" {
   for_each     = local.release_readers
   subscription = google_pubsub_subscription.release_changes[each.key].name

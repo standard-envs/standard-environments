@@ -638,5 +638,6 @@ def test_a_timeout_that_is_not_whole_seconds_is_refused_before_any_call(
     done = _run(vm, _release("2222222", "a"))
 
     assert done.returncode == 2
-    assert "GE_RELEASE_TIMEOUT_SECONDS must be a whole number of seconds" in done.stderr
+    want = "GE_RELEASE_TIMEOUT_SECONDS must be a positive whole number of seconds"
+    assert want in done.stderr
     assert not (Path(vm.env["FAKE_VM"]) / "calls").exists()
