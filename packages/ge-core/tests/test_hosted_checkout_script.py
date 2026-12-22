@@ -161,3 +161,23 @@ def test_cli_reports_both_roots_and_errors_on_missing_hosted(
     assert str(public.resolve()) in output
     assert str((public / ".hosted").resolve()) in output
     assert module.main(["verify"]) == 0
+
+
+def test_cli_resolves_relative_hosted_dir_and_repository_from_cwd(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Relative CLI paths work from any cwd instead of hopping git's cwd."""
+    module = _load()
+    public = _public_repo(tmp_path / "public")
+    _private_repo(tmp_path / "private")
+    monkeypatch.setattr(module, "_repo_root", lambda: public)
+    monkeypatch.chdir(tmp_path)
+
+    assert (
+        module.main(
+            ["--hosted-dir", "public/.hosted", "checkout", "--repository", "private"]
+        )
+        == 0
+    )
+    assert (public / ".hosted" / "private.txt").read_text() == "private\n"

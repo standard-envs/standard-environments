@@ -187,6 +187,18 @@ def checkout_hosted(
     return verify_hosted_checkout(repo_root, hosted_dir, runner=runner)
 
 
+def _resolve_repository(repository: str) -> str:
+    """Resolve a relative local repository path against the caller's directory."""
+    candidate = Path(repository).expanduser()
+    if (
+        candidate.is_absolute()
+        or "://" in repository
+        or ("@" in repository and ":" in repository)
+    ):
+        return repository
+    return str(candidate.resolve())
+
+
 def _build_parser() -> argparse.ArgumentParser:
     """Build the command-line parser for checkout and verify."""
     parser = argparse.ArgumentParser(description=__doc__)
@@ -217,13 +229,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     args = _build_parser().parse_args(argv)
     repo_root = _repo_root()
     hosted_dir = (
-        args.hosted_dir.expanduser()
+        args.hosted_dir.expanduser().resolve()
         if args.hosted_dir is not None
         else default_hosted_dir(repo_root)
     )
     try:
         if args.command == "checkout":
-            roots = checkout_hosted(repo_root, hosted_dir, args.repository)
+            roots = checkout_hosted(
+                repo_root, hosted_dir, _resolve_repository(args.repository)
+            )
             print(
                 f"Checked out hosted repository at {roots.hosted_root} "
                 f"(public root {roots.public_root})"
