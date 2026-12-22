@@ -197,7 +197,7 @@ it("drops a run group with under half of its scored attempts' traces read from T
   };
   expect(table(100)).toEqual(["Tool", "Class", base.m.label[a]]);
   expect(screen.queryByText("browse")).toBeNull();
-  expect(screen.getByText(`No value here for: ${base.m.label[b]} (100 of 362 read traces).`)).toBeVisible();
+  expect(screen.getByText(`No value here for: ${base.m.label[b]} (100 of 362 traces read).`)).toBeVisible();
   cleanup();
   expect(table(181)).toEqual(["Tool", "Class", base.m.label[a], base.m.label[b]]);
   expect(screen.queryByText(/No value here for/)).toBeNull();

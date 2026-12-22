@@ -109,7 +109,7 @@ export function ToolTable({ v, ids: lineup }: { v: View; ids: readonly string[] 
   const [kind, setKind] = useCardChoice<"tool" | "server">("kind", "tool");
   const thin = useMemo(() => Object.fromEntries((v.m.d.tool_names ?? []).flatMap((r) => {
     const of = v.m.stored("reward", r.config)?.attempts ?? 0;
-    return coversHalf(r.traced, of) ? [] : [[r.config, `${r.traced} of ${of} read traces`]];
+    return coversHalf(r.traced, of) ? [] : [[r.config, `${r.traced} of ${of} traces read`]];
   })), [v.m]);
   const all = useMemo(() => (v.m.d.tool_names ?? []).filter((r) => !thin[r.config]), [v.m, thin]);
   const ids = useMemo(() => lineup.filter((id) => !thin[id]), [lineup, thin]);

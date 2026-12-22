@@ -3374,11 +3374,11 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   - By task is exempt: it shows one task's own mean, with the measure's other tasks one pick away. The
     reward, pass, rank and pairwise figures rest on the scored tasks themselves, and the frontier cards and
     Cost per 0.1 reward do not follow the rule yet (STA-1223).
-  - The public page's See more follows it in Per round's Reasoning tokens, Ranked and Wall time per trial,
-    and in every tile but By task under a picked term, against the `measures` part's `scored` or the term's
-    own (`coversHalf` in `landing/src/lib/public-benchmark/analysis-more.ts`). Under All, its Cost, its four
-    other token totals and Score per $100 read the `leaderboard` part, which carries no task count, and
-    print what the leaderboard prints; no stored board had a cost on under 9 of 10 tasks (2026-12-22).
+  - The public page's See more follows it in every tile but By task, against the `measures` part's `scored`,
+    or the picked term's own (`coversHalf` in `landing/src/lib/public-benchmark/analysis-more.ts`). Under All,
+    Cost, its other token totals and Score per $100 read their figures from the `leaderboard` part and their
+    task counts from the `measures` part's `rounds`, joined by model, harness and reasoning (`beside`); a row
+    with no count there keeps its bar. The leaderboard itself still prints every total.
   - This applies to every lane, harness and board kind alike.
 - **A measure with one value everywhere is not offered.** Ranked, By task,
   Time to first token by configuration and Failure signals omit a measure from the picker
