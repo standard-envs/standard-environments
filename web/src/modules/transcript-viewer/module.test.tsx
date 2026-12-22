@@ -105,6 +105,30 @@ describe("header", () => {
     expect(screen.getByText("cost not retained")).toBeInTheDocument();
   });
 
+  it("hides missing cost for live runs instead of claiming it was not retained", () => {
+    renderViewer(
+      transcriptWith(fixtures.transcript.steps, {
+        costUsd: null,
+        costMeasurementSource: null,
+        hideMissingCost: true,
+      }),
+    );
+    expect(screen.queryByText("cost not retained")).not.toBeInTheDocument();
+    expect(screen.queryByText("estimated")).not.toBeInTheDocument();
+  });
+
+  it("labels uploader-supplied estimates without claiming Harbor provenance", () => {
+    renderViewer(
+      transcriptWith(fixtures.transcript.steps, {
+        costUsd: 0.04,
+        costMeasurementSource: "uploader_estimate",
+      }),
+    );
+    expect(screen.getByText("$0.04")).toBeInTheDocument();
+    expect(screen.getByText("estimated")).toBeInTheDocument();
+    expect(screen.queryByText("Harbor context")).not.toBeInTheDocument();
+  });
+
   it("hides the run duration when timings are off", () => {
     const { unmount } = renderViewer(fixtures.transcript, { showTimings: true });
     expect(screen.getByText("6.5s")).toBeInTheDocument();

@@ -644,6 +644,8 @@ export const liveSubject = {
   /** A trace folder renamed, shared, unshared or deleted, or a group in it deleted; a writer that adds
    *  a group or moves its status must send it too. */
   traceFolder: (id: string | null | undefined) => (id ? `trace_folder:${id}` : null),
+  /** A workflow run or one of its sessions started, ended, reopened or received a new batch. */
+  traceRun: (id: string | null | undefined) => (id ? `trace_run:${id}` : null),
   /** The viewer's trace folder list: a folder created, renamed, deleted, shared or unshared. */
   traceFolders: (id: string | null | undefined) => (id ? `trace_folders:${id}` : null),
   /** Fires when a benchmark's or dataset's leaderboard page is stored, or a held score mark is

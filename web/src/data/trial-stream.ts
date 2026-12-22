@@ -19,12 +19,16 @@ import { z } from "zod";
 import { API_BASE_URL } from "@/lib/api-base";
 import { unrecordedReasonWireSchema } from "@/lib/leaderboard-unrecorded";
 import { mergeRewardDetails, rewardDetailsFromCriteria } from "@/lib/verifier";
+import {
+  consumeSseFrames,
+  DEFAULT_MAX_SSE_FRAME_BYTES,
+  parseSseLines,
+} from "@/lib/sse-frames";
 import { retryableStatus } from "@/lib/stream-backoff";
 
 // No bound by default: a step is never cut or refused; tests pass a small one.
-const DEFAULT_MAX_FRAME_BYTES = Number.MAX_SAFE_INTEGER;
+const DEFAULT_MAX_FRAME_BYTES = DEFAULT_MAX_SSE_FRAME_BYTES;
 const LIVE_TRIAL_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,254}$/;
-const encoder = new TextEncoder();
 
 const finiteNonnegative = z.number().finite().nonnegative();
 const nullableString = z.string().nullable().optional();
@@ -310,7 +314,7 @@ const observationSchema = z.union([
   z.null(),
 ]);
 
-const stepSchema: z.ZodType<AtifStep> = z
+export const stepSchema: z.ZodType<AtifStep> = z
   .object({
     step_id: z.number().int().nonnegative(),
     source: z.enum(["system", "user", "agent"]),
@@ -553,100 +557,19 @@ async function consumeFrames(
   maxFrameBytes: number,
   signal?: AbortSignal,
 ): Promise<void> {
-  if (!Number.isSafeInteger(maxFrameBytes) || maxFrameBytes < 1) throw protocolError();
-  const reader = body.getReader();
-  const decoder = new TextDecoder("utf-8", { fatal: true });
-  // Joined only when a chunk carries a "\n" (181): re-scanning one growing
-  // string on every chunk is O(n^2) for one oversize line (~25s @ 25 MB).
-  let parts: string[] = [];
-  let pendingBytes = 0;
-  let frame: string[] = [];
-  let frameBytes = 0;
-  let cursor = initialCursor;
-
-  const acceptLine = async (rawLine: string, lineBytes: number): Promise<boolean> => {
-    const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
-    if (line === "") {
-      if (frame.length > 0) {
-        const event = parseFrame(frame, cursor);
-        if (event.type === "step") cursor = event.id;
-        if (event.type === "reset") cursor = 0;
-        await onEvent(event);
-        if (isTerminalEvent(event)) return true;
-      }
-      frame = [];
-      frameBytes = 0;
-      return false;
-    }
-    frameBytes += lineBytes;
-    if (frameBytes > maxFrameBytes) throw protocolError();
-    if (line.startsWith(":")) return false;
-    frame.push(line);
-    return false;
-  };
-
-  /** Extract every complete line from *joined*; returns whether a terminal
-   *  event ended the stream, and whatever incomplete tail remains. */
-  const flushLines = async (
-    joined: string,
-  ): Promise<{ terminal: boolean; tail: string }> => {
-    let text = joined;
-    let boundary = text.indexOf("\n");
-    while (boundary >= 0) {
-      const rawLine = text.slice(0, boundary);
-      const lineBytes = encoder.encode(rawLine).byteLength + 1;
-      pendingBytes -= lineBytes;
-      if (await acceptLine(rawLine, lineBytes)) return { terminal: true, tail: "" };
-      text = text.slice(boundary + 1);
-      boundary = text.indexOf("\n");
-    }
-    return { terminal: false, tail: text };
-  };
-
-  try {
-    while (true) {
-      let read: ReadableStreamReadResult<Uint8Array>;
-      try {
-        read = await reader.read();
-      } catch (error) {
-        if (signal?.aborted) throw error;
-        throw transportError();
-      }
-      const { done, value } = read;
-      if (done) break;
-      pendingBytes += value.byteLength;
-      const chunk = decoder.decode(value, { stream: true });
-      parts.push(chunk);
-      if (chunk.indexOf("\n") >= 0) {
-        const joined = parts.join("");
-        parts = [];
-        const result = await flushLines(joined);
-        if (result.terminal) {
-          try {
-            await reader.cancel();
-          } catch {
-            // A terminal event is authoritative even if socket cleanup fails.
-          }
-          return;
-        }
-        if (result.tail) parts.push(result.tail);
-      }
-      if (frameBytes + pendingBytes > maxFrameBytes) throw protocolError();
-    }
-    parts.push(decoder.decode());
-    throw transportError();
-  } catch (error) {
-    try {
-      await reader.cancel();
-    } catch {
-      // The transport is already failed; cancellation is best-effort cleanup.
-    }
-    if (signal?.aborted && !(error instanceof TrialStreamError)) throw error;
-    if (error instanceof TrialStreamError) throw error;
-    throw protocolError();
-  } finally {
-    reader.releaseLock();
-  }
+  await consumeSseFrames({
+    body,
+    onEvent,
+    parseFrame,
+    isTerminal: isTerminalEvent,
+    nextCursor: (event, cursor) =>
+      event.type === "step" ? event.id : event.type === "reset" ? 0 : cursor,
+    initialCursor,
+    maxFrameBytes,
+    signal,
+    protocolError,
+    transportError,
+  });
 }
 
 function isTerminalEvent(event: TrialStreamEvent): boolean {
@@ -654,19 +577,9 @@ function isTerminalEvent(event: TrialStreamEvent): boolean {
 }
 
 function parseFrame(lines: readonly string[], cursor: number): TrialStreamEvent {
-  let eventName: string | undefined;
-  let eventId: string | undefined;
-  const data: string[] = [];
-  for (const line of lines) {
-    const separator = line.indexOf(":");
-    const field = separator < 0 ? line : line.slice(0, separator);
-    const raw = separator < 0 ? "" : line.slice(separator + 1);
-    const value = raw.startsWith(" ") ? raw.slice(1) : raw;
-    if (field === "event") eventName = value;
-    else if (field === "id") eventId = value;
-    else if (field === "data") data.push(value);
-  }
-  if (!eventName || data.length === 0) throw protocolError();
+  const rawFrame = parseSseLines(lines);
+  if (!rawFrame) throw protocolError();
+  const { eventName, eventId, data } = rawFrame;
   let payload: unknown;
   try {
     payload = JSON.parse(data.join("\n"));

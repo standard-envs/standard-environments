@@ -185,6 +185,10 @@ fails, and shows a `curl` request that creates a folder with an SE key (2026-12-
 Its conversion paragraph (`tasks-agent-traces-conversion-p`, STA-283) explains offline
 per-lane conversion, D4 credential masking, ATIF-optional native retention, raw upload
 deletion, and failed-group reasons.
+Its Live workflow runs subsection (`tasks-agent-traces-live-run`, STA-1214) covers opening
+`/tasks/workflows/<workflowId>/runs/<runId>`, header details and load/error states,
+selecting a session or subagent with `?session=` links, completed-step arrival, collapsed
+prompts behind `+ context`, and stream reconnection from the last received step.
 
 The Analyze guide's `analyze-se-analyze-ownership` explains how rows load histories together and match reports by job and trial selection (STA-1242).
 

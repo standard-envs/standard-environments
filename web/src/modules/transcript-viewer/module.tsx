@@ -34,6 +34,7 @@ const COST_SOURCE_LABEL = {
   harbor_context: "Harbor context",
   atif_final_metrics: "ATIF final metrics",
   model_gateway_snapshot: "Model gateway snapshot",
+  uploader_estimate: "estimated",
 } as const;
 
 const TIER_LABEL = {
@@ -369,12 +370,18 @@ export default function TranscriptViewer({ instanceId, config, data }: Props) {
             </span>
           ) : null;
         })}
-        <Sep />
-        <span title={transcript.retainedMetrics?.pricing_basis ?? undefined}>{retainedCostLabel(transcript.costUsd, transcript.retainedMetrics, "cost not retained")}</span>
-        {transcript.costMeasurementSource ? (
-          <span className="text-faint">
-            {COST_SOURCE_LABEL[transcript.costMeasurementSource]}
-          </span>
+        {transcript.costUsd !== null ||
+        transcript.retainedMetrics ||
+        !transcript.hideMissingCost ? (
+          <>
+            <Sep />
+            <span title={transcript.retainedMetrics?.pricing_basis ?? undefined}>{retainedCostLabel(transcript.costUsd, transcript.retainedMetrics, "cost not retained")}</span>
+            {transcript.costMeasurementSource ? (
+              <span className="text-faint">
+                {COST_SOURCE_LABEL[transcript.costMeasurementSource]}
+              </span>
+            ) : null}
+          </>
         ) : null}
       </div>
 

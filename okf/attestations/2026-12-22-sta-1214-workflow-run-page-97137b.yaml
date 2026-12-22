@@ -1,0 +1,35 @@
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "antigravity/sta-1214-workflow-run-page"
+  at: "2026-12-22T04:29:33.943355Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 6 notes for parseSseLines, consumeSseFrames, stepSchema, structured, traceRun, trace_run, and workflow-runs (0 matches in prepared-display-reads, workos-auth-foundation, adr-0049; only unrelated verifier/rubric/taxonomy structured prose matched in run-outcome-classification, dataset-taxonomy-publication, ui-lab-consoles). Checked git diffs of hooks.ts (+3/-1 optional structured?: boolean defaulting to false), live-events.tsx (+2 traceRun), and trial-stream.ts (+24/-110 lifting SSE frame reader unchanged). Notes not re-read in full."
+  details: "STA-1214 adds optional structured?: boolean on TranscriptContext (default false), lifts SSE frame reader out of trial-stream.ts, and adds liveSubject.traceRun; existing contracts described by these notes are unchanged."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "antigravity/sta-1214-workflow-run-page"
+  at: "2026-12-22T04:29:33.943355Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 6 notes for parseSseLines, consumeSseFrames, stepSchema, structured, traceRun, trace_run, and workflow-runs (0 matches in prepared-display-reads, workos-auth-foundation, adr-0049; only unrelated verifier/rubric/taxonomy structured prose matched in run-outcome-classification, dataset-taxonomy-publication, ui-lab-consoles). Checked git diffs of hooks.ts (+3/-1 optional structured?: boolean defaulting to false), live-events.tsx (+2 traceRun), and trial-stream.ts (+24/-110 lifting SSE frame reader unchanged). Notes not re-read in full."
+  details: "STA-1214 adds optional structured?: boolean on TranscriptContext (default false), lifts SSE frame reader out of trial-stream.ts, and adds liveSubject.traceRun; existing contracts described by these notes are unchanged."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "antigravity/sta-1214-workflow-run-page"
+  at: "2026-12-22T04:29:33.943355Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 6 notes for parseSseLines, consumeSseFrames, stepSchema, structured, traceRun, trace_run, and workflow-runs (0 matches in prepared-display-reads, workos-auth-foundation, adr-0049; only unrelated verifier/rubric/taxonomy structured prose matched in run-outcome-classification, dataset-taxonomy-publication, ui-lab-consoles). Checked git diffs of hooks.ts (+3/-1 optional structured?: boolean defaulting to false), live-events.tsx (+2 traceRun), and trial-stream.ts (+24/-110 lifting SSE frame reader unchanged). Notes not re-read in full."
+  details: "STA-1214 adds optional structured?: boolean on TranscriptContext (default false), lifts SSE frame reader out of trial-stream.ts, and adds liveSubject.traceRun; existing contracts described by these notes are unchanged."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "antigravity/sta-1214-workflow-run-page"
+  at: "2026-12-22T04:29:33.943355Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 6 notes for parseSseLines, consumeSseFrames, stepSchema, structured, traceRun, trace_run, and workflow-runs (0 matches in prepared-display-reads, workos-auth-foundation, adr-0049; only unrelated verifier/rubric/taxonomy structured prose matched in run-outcome-classification, dataset-taxonomy-publication, ui-lab-consoles). Checked git diffs of hooks.ts (+3/-1 optional structured?: boolean defaulting to false), live-events.tsx (+2 traceRun), and trial-stream.ts (+24/-110 lifting SSE frame reader unchanged). Notes not re-read in full."
+  details: "STA-1214 adds optional structured?: boolean on TranscriptContext (default false), lifts SSE frame reader out of trial-stream.ts, and adds liveSubject.traceRun; existing contracts described by these notes are unchanged."
+- note: "okf/adrs/adr-0049-leaderboard-first-read.md"
+  by: "antigravity/sta-1214-workflow-run-page"
+  at: "2026-12-22T04:29:33.943355Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 6 notes for parseSseLines, consumeSseFrames, stepSchema, structured, traceRun, trace_run, and workflow-runs (0 matches in prepared-display-reads, workos-auth-foundation, adr-0049; only unrelated verifier/rubric/taxonomy structured prose matched in run-outcome-classification, dataset-taxonomy-publication, ui-lab-consoles). Checked git diffs of hooks.ts (+3/-1 optional structured?: boolean defaulting to false), live-events.tsx (+2 traceRun), and trial-stream.ts (+24/-110 lifting SSE frame reader unchanged). Notes not re-read in full."
+  details: "STA-1214 adds optional structured?: boolean on TranscriptContext (default false), lifts SSE frame reader out of trial-stream.ts, and adds liveSubject.traceRun; existing contracts described by these notes are unchanged."
