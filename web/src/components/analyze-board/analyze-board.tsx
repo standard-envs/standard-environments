@@ -349,8 +349,10 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
     m, lineup, T: theme, tau, colorOf: (id) => { const i = m.ids.indexOf(id); return i < 0 ? null : PALETTE[i % PALETTE.length]; },
   } : null), [m, lineup, theme, tau]);
 
+  // A rebuilt board lists only rows with a complete round, so one with none draws no lineup and no card.
+  const noRunGroup = !!m && isFullRounds(m) && !m.ids.length;
   const showingBoard = !(ids?.building && !shown && !status.error) && !read.isPending
-    && !(read.error && (!read.data || refusal(read.error))) && !!v && !!read.data;
+    && !(read.error && (!read.data || refusal(read.error))) && !!v && !!read.data && !noRunGroup;
   // Review finding (PR #1463, detached observed nodes) does not hold: the shown Lineup section is
   // unkeyed and stable, and both detail pages keep WorkspaceHeader mounted; a keyed detail change
   // remounts this component and observer, while leaving the board disconnects through showingBoard.
@@ -442,6 +444,7 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
     {emptyComplete ? <p role="status" className="text-sm text-warn">No complete round yet.</p> : null}
     {attention?.(m, read.data.computed_at)}
 
+    {noRunGroup ? null : <>
     <section ref={lineupElement} aria-label="Lineup" style={{ top: offsets.header }} className="sticky z-10 space-y-2 rounded border border-border-soft bg-panel p-3">
       <div className="flex items-start justify-between gap-2">
         {collapsed ? guidance : <span className="text-xs font-medium uppercase tracking-wide text-muted">Lineup</span>}
@@ -484,10 +487,10 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
         onClick={() => { if (foldedSectorIds.has(s.id)) { if (detailsRef.current) detailsRef.current.open = true; setDetailed(true); } }}>{s.name}</a>)}</nav>
     </section>
 
-    {/* Review findings do not hold. The docs anchor is not missing on a gated-out board: the gate card and
-        the stored-before-sectors notice are cards of this section, so it renders (analyze-board.test.tsx). The anchor sits on
-        the whole section, as the harness library and credential vault targets do, because the guide's Sectors section
-        covers every card in it. */}
+    {/* Review findings do not hold. A gated-out board keeps the docs anchor: the gate card and the stored-before-sectors
+        notice are cards of this section (analyze-board.test.tsx); a board with no run group draws no card at all.
+        The anchor sits on the whole section, as the harness library and credential vault targets do, because the
+        guide's Sectors section covers every card in it. */}
     {SECTORS.filter((s) => !s.detailed).map((s) => { const list = mainCards(s.id); return list.length ? <section key={s.id} id={`analyze-${s.id}`} aria-labelledby={`analyze-${s.id}-h`} data-docs-target={s.docsTarget} tabIndex={-1} style={{ scrollMarginTop: offsets.header + offsets.lineup + 12 }} className="space-y-3">
       <div><h2 id={`analyze-${s.id}-h`} className="text-lg font-semibold">{s.name}</h2><p className="text-sm text-muted">{say(m, s.blurb)}</p></div>
       <div className="grid gap-4 xl:grid-cols-2">{list.map((c, i) => <BoardCard key={c.id} card={c} v={v} judge={judge} hub={hub} toggle={toggle} tau={tau} setTau={setTau} alone={alone(list, i)} />)}</div>
@@ -508,5 +511,6 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
         <div className="grid gap-4 xl:grid-cols-2">{list.map((c, i) => <BoardCard key={c.id} card={c} v={v} judge={judge} hub={hub} toggle={toggle} tau={tau} setTau={setTau} alone={alone(list, i)} />)}</div>
       </section>)}
     </details> : null}
+    </>}
   </div></HeldChoices>;
 }

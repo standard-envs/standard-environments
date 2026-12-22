@@ -1027,7 +1027,9 @@ it("shows 'No complete round yet.' only for known new empty statistics and never
   expect(emptyNotice).toBeInTheDocument();
   expect(emptyNotice.className).toContain("text-warn");
   expect(emptyNotice.className).not.toContain("text-muted");
-  expect(view.container.querySelector("section#analyze-sectors[data-docs-target='analyze-sectors']")).toBeTruthy();
+  // A board with no run group draws that one sentence, with no lineup and no card (STA-1233).
+  expect(screen.queryByRole("region", { name: "Lineup" })).toBeNull();
+  expect(view.container.querySelector("section[data-docs-target], article")).toBeNull();
   cleanup();
 
   // Legacy board without full_rounds marker (empty or partial) must not show the empty-complete notice.
@@ -1060,6 +1062,9 @@ it("shows 'No complete round yet.' only for known new empty statistics and never
   mount([]);
   await screen.findByText(/A run is in progress/);
   expect(screen.queryByText("No complete round yet.")).toBeNull();
+  // The notice says why, so this empty board draws no lineup or card either.
+  expect(screen.queryByRole("region", { name: "Lineup" })).toBeNull();
+  expect(document.querySelector("section[data-docs-target], article")).toBeNull();
   cleanup();
 
   // Marked replica board alone (scores_updating=false, scores_stale=false) hides it.

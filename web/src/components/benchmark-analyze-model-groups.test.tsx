@@ -6,7 +6,7 @@ import { QueryClient } from "@tanstack/react-query";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { CustomBenchmarkRequestError, fetchCustomBenchmarkJson } from "@/data/custom-benchmarks-client";
 import { fetchAnalyzeBoard, fetchAnalyzeBoardStatus } from "@/data/analyze-board";
-import { fetchAnalyses, fetchAnalysis, fetchAnalysisFile } from "@/data/analyses-client";
+import { fetchAnalyses, fetchAnalysis, fetchAnalysisFile, launchAnalysis } from "@/data/analyses-client";
 import { fetchRunGroup } from "@/data/run-groups-client";
 import { buildExport } from "@/data/analysis-export";
 import { configurationKey } from "@/data/observability";
@@ -373,6 +373,13 @@ async function expectEarlyLineup() {
   expect(within(lineup).queryByRole("button", { name: /Remove .*Late window/ })).not.toBeInTheDocument();
 }
 
+/** The lineup ticks both saved groups. */
+async function expectBothLineup() {
+  const lineup = await screen.findByRole("region", { name: "Lineup" });
+  expect(await within(lineup).findByRole("button", { name: /Remove .*Early window/ })).toBeInTheDocument();
+  expect(within(lineup).getByRole("button", { name: /Remove .*Late window/ })).toBeInTheDocument();
+}
+
 /** A lineup saved with board keys names each row by `c` and its group id's prefix; it still ticks that group and is rewritten. */
 it("reads a lineup saved with the board's keys as those saved groups, and rewrites it", async () => {
   serveModelBoard();
@@ -411,13 +418,15 @@ it("waits for the model page before drawing a model board, and says when it fail
   expect(screen.queryByRole("region", { name: "Lineup" })).not.toBeInTheDocument();
 });
 
-it("shows the first model group in the board's lineup when that group is the one handed to Task QA", async () => {
+it("opens a setup's board on every model group while Task QA takes the first", async () => {
   serveModelBoard();
   window.history.replaceState(null, "", "/?view=analyze");
   withSetup();
   mount("custom");
+  await expectBothLineup();
+  expect(screen.getByRole("button", { name: "Export CSV (2)" })).toBeEnabled();
   await waitFor(() => expect(handoff()).toMatchObject({ grouping: "models", candidate_ids: [`group:${EARLY}`] }));
-  await expectEarlyLineup();
+  expect(new URLSearchParams(window.location.search).has("model_lineup")).toBe(false);
 });
 
 it("matches a renamed group to its board row by id while the stored board still shows the old name", /** A rename keeps the group's id, and the board is rebuilt later, so its rows are matched by id. */ async () => {
@@ -434,13 +443,21 @@ it("matches a renamed group to its board row by id while the stored board still 
   expect(within(lineup).queryByRole("button", { name: /Remove .*Late window/ })).not.toBeInTheDocument();
 });
 
-it("shows the first model group in a dataset board's lineup, as on a benchmark", /** A dataset's model board reads its groups' rows too, so it opens with the first one ticked. */ async () => {
+it("opens a dataset's model board on every group, while its SE Analyze still picks and launches one run", /** The default lineup is the board's alone: the run list keeps its one ticked run and its baseline. */ async () => {
   serveModelBoard();
   remember("dataset", "models");
   window.history.replaceState(null, "", "/?view=analyze&leaderboard_models_audience=public");
   withSetup({ audience: "public" });
+  const user = userEvent.setup();
   mount("dataset");
-  await expectEarlyLineup();
+  await expectBothLineup();
+  await user.click(screen.getByRole("tab", { name: "SE Analyze" }));
+  const run = await screen.findByRole("button", { name: "Run SE Analyze (1)" });
+  await waitFor(() => expect(run).toBeEnabled());
+  expect(screen.getAllByRole("checkbox", { checked: true })).toHaveLength(1);
+  expect(screen.getAllByRole("radio", { name: /^Baseline /, checked: true })).toHaveLength(1);
+  await user.click(run);
+  await waitFor(() => expect(launchAnalysis).toHaveBeenCalledTimes(1));
 });
 
 it("lists the model groups on the SE Analyze tab under Model groups, with the grouping switch", async () => {

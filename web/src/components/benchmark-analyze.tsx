@@ -707,7 +707,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   const showsList = custom || !boardWorkspace;
   // The hidden Standard group's loading, empty and error lines describe rows a model board does not show.
   const standardShown = !modelBoardShown && !modelDeciding, standardList = showsList && standardShown, listError = standardShown ? list.error : null;
-  // Each grouping keeps its ticked rows in its own field; both default to the first row, shown ticked.
+  // Each grouping keeps its ticked rows in its own field; Task QA and launches default to the first row.
   const rowField = GROUPING_ROWS[modelRows ? "models" : "standard"].field;
   const savedRows = params.getAll(rowField).filter(Boolean);
   const askedRows = modelRows && groupRows ? savedRows.map((id) => savedGroupRowId(id, groupRows)) : savedRows;
@@ -716,6 +716,8 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   // The board compares whole rows, so a run an older Metrics picker saved counts as its row there,
   // and a longer restored or shared selection keeps its first twenty, as the board's lineup does.
   const selected = customBoard ? [...new Set(asked.map((id) => id.replace(/\/run:.*$/, "")))].slice(0, BOARD_LINEUP) : asked;
+  // With nothing chosen the board opens on every row the group holds (STA-1233); `selected` stays for the rest.
+  const boardLineup = params.has(rowField) ? selected : (groupRows ?? []).map((c) => c.id);
   const runId = (c: Candidate) => c.target?.kind === "run_group" ? c.target.groupId : undefined;
   /** The run ids a run candidate names, or every run a model row pools. */
   const runsOf = (c: Candidate) => c.children ? c.children.flatMap((run) => runId(run) ?? []) : runId(c) ? [runId(c)!] : [];
@@ -1042,12 +1044,12 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
     {/* Review finding (PR 1175, export omits a selected row on an unread page) does not apply: that needs a
         group over one 50-row page, and production's largest holds 20 run groups (2026-10-26). */}
     <CardChoices scope={choiceScope} refused={choicesRefused}>{modelBoard ? <AnalyzeBoard source={modelSource} userId={identity.userId ?? ""}
-      rowIdOf={modelRowId} selected={selected} select={(ids) => selectLineup(ids, GROUPING_ROWS.models.field)} limit={BOARD_LINEUP}
+      rowIdOf={modelRowId} selected={boardLineup} select={(ids) => selectLineup(ids, GROUPING_ROWS.models.field)} limit={BOARD_LINEUP}
       actions={(runGroups, computedAt) => <ExportControl lineup={runGroups} userId={identity.userId} computedAt={computedAt} />}
       attention={(model, computedAt) => <WorthAnalyzing model={model} board={modelSource} source={source} computedAt={computedAt} userId={identity.userId ?? ""} />} />
     : modelBoardShown ? modelPage.error ? <p role="alert">{modelPage.error.message}</p> : <p role="status">Loading stored statistics…</p>
     : boardWorkspace && !modelDeciding && boardSource ? <AnalyzeBoard source={boardSource} revision={custom ? group.changedAt : undefined} scores={custom ? group.query.data : undefined} userId={identity.userId ?? ""}
-      selected={custom ? selected : lineup} select={custom ? select : selectLineup} limit={BOARD_LINEUP}
+      selected={custom ? boardLineup : lineup} select={custom ? select : selectLineup} limit={BOARD_LINEUP}
       actions={(runGroups, computedAt) => <ExportControl lineup={runGroups} userId={identity.userId} computedAt={computedAt} />}
       attention={(model, computedAt) => <WorthAnalyzing model={model} board={boardSource} source={source} computedAt={computedAt} userId={identity.userId ?? ""} />} /> : null}</CardChoices>
     {workspace === "analysis" ? <AnalyzeIssues source={source} canRefine={canRefine} reports={reports.map((found) => ({ analysisId: found.data?.newest?.analysisId, status: found.data?.newest?.status }))} /> : null}
