@@ -4,7 +4,7 @@ import { isZeroRevoked, useZeroAgentPickCards, useZeroAgentVerdicts, useZeroData
 import { ZERO_PENDING } from "@/lib/zero-connection";
 import { selectZeroIncompleteRow, zeroDatasetRoundsToPage } from "@/lib/zero-dataset-rounds";
 
-import { useBenchmarkQuery } from "@/lib/benchmark-query";
+import { accessFailure, useBenchmarkQuery } from "@/lib/benchmark-query";
 import { isKeyAccessRefused, isQueryAccessRefused, nextRevocationBoundary, scopeRefusal, useQueryScopeAccessRefused, useZeroFallbackBoundary, useZeroRevocationGate, useZeroRevocationReset } from "@/lib/zero-revocation-gate";
 
 import { retainedMetricsSchema } from "@/lib/retained-metrics";
@@ -1851,10 +1851,6 @@ export function useWorkspace(
      and wiped the demo trial view (Devin, PR 101). */
   const fixtureTask = taskId === fixtures.TASK_ID;
   const liveWorkspace = Boolean(taskId) && Boolean(devUserId) && !fixtureTask;
-  const previewWorkspace = useQuery({
-    ...taskPreviewQuery(taskId as string, devUserId),
-    enabled: liveWorkspace && !authoringMode,
-  });
   const syncedTask = useZeroTaskDisplay(taskId, liveWorkspace && !authoringMode);
   const syncedTaskRevision = syncedTask && typeof syncedTask === "object" && "sourceRevision" in syncedTask
     ? String(syncedTask.sourceRevision) : undefined;
@@ -1864,27 +1860,35 @@ export function useWorkspace(
     ? syncedTask.archiveDigest : undefined;
   const taskRevokedAt = syncedTask && typeof syncedTask === "object" && "zeroReadRevokedAt" in syncedTask
     ? Number(syncedTask.zeroReadRevokedAt) : undefined;
-  const withdrawal = taskRevokedAt === undefined ? undefined : JSON.stringify([taskId, devUserId, taskRevokedAt]);
-  const [checkedWithdrawal, setCheckedWithdrawal] = useState<string>();
-  const taskReauthorizing = withdrawal !== undefined && checkedWithdrawal !== withdrawal;
-  const visibleWorkspace = taskReauthorizing || previewWorkspace.error ? undefined : previewWorkspace.data;
-  useEffect(/** Discard the old preview and cancel reads started before the loss, even within the same millisecond. */ () => {
+  const withdrawal = useMemo(/** A provider can repeat its marker after an intervening complete answer. */ () =>
+    taskRevokedAt === undefined ? undefined : queryKeys.previewWorkspace(taskId, devUserId),
+  [taskId, devUserId, taskRevokedAt]);
+  const [clearedWithdrawal, setClearedWithdrawal] = useState<typeof withdrawal>();
+  const taskReauthorizing = withdrawal !== undefined && clearedWithdrawal !== withdrawal;
+  const previewWorkspace = useQuery({
+    ...taskPreviewQuery(taskId as string, devUserId),
+    enabled: liveWorkspace && !authoringMode && !taskReauthorizing,
+  });
+  const refused = withdrawal ? previewWorkspace.isError : accessFailure(previewWorkspace.error);
+  const visibleWorkspace = taskReauthorizing || refused ? undefined : previewWorkspace.data;
+  useEffect(/** Cancel older reads and clear this viewer's preview before enabling its next read. */ () => {
     if (!withdrawal) return;
     let active = true;
-    void queryClient.resetQueries({ queryKey: queryKeys.previewWorkspace(taskId, devUserId), exact: true }).then(() => {
-      if (active) setCheckedWithdrawal(withdrawal);
+    void queryClient.resetQueries({ queryKey: withdrawal, exact: true }).then(/** Enable only the current preview. */ () => {
+      if (active) setClearedWithdrawal(withdrawal);
     });
-    return () => { active = false; };
-  }, [withdrawal, taskId, devUserId, queryClient]);
+    return /** Ignore completion after a viewer or task change. */ () => { active = false; };
+  }, [withdrawal, queryClient]);
   const observedTaskRevision = useRef<{ taskId: string | undefined; userId: string | undefined; revision?: string } | undefined>(undefined);
   useEffect(/** A complete replica row can restore access even when the underlying content did not change. */ () => {
-    if (!liveWorkspace || authoringMode || taskRevokedAt !== undefined) {
-      observedTaskRevision.current = taskRevokedAt === undefined ? undefined : { taskId, userId: devUserId };
-      return;
-    }
     const previous = observedTaskRevision.current;
     const firstRevision = previous?.taskId !== taskId || previous?.userId !== devUserId;
-    if (firstRevision) observedTaskRevision.current = undefined;
+    if (firstRevision || !liveWorkspace || authoringMode) observedTaskRevision.current = undefined;
+    if (!liveWorkspace || authoringMode) return;
+    if (taskRevokedAt !== undefined) {
+      if (!firstRevision) observedTaskRevision.current = { taskId, userId: devUserId };
+      return;
+    }
     if (!syncedTaskRevision) return;
     if (!firstRevision && previous?.revision === syncedTaskRevision) return;
     const recovering = !firstRevision && previous?.revision === undefined;

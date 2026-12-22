@@ -56,7 +56,7 @@ async function openPreview() {
 it.each([original, changed])("requires new capabilities on complete recovery after a denied preview (%s)", async (digest) => {
   const { result, emit, read } = await openPreview();
   let finish!: (answer: ReturnType<typeof preview>) => void;
-  read.mockRejectedValueOnce(new Error("Task workspace unavailable (404)."))
+  read.mockRejectedValueOnce(new authoring.AuthoringRequestError("Task workspace unavailable (404).", 404))
     .mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
   act(() => emit(undefined, "complete"));
   await waitFor(() => expect(result.current.error?.message).toContain("404"));
@@ -109,7 +109,7 @@ it("keeps a successful fallback when the same task returns without another chang
 
 it("does not reuse an initially authorized fallback after a later refusal", async () => {
   const { result, emit, read, client } = await openPreview();
-  read.mockResolvedValueOnce(preview(true)).mockRejectedValueOnce(new Error("404")).mockResolvedValueOnce(preview(false));
+  read.mockResolvedValueOnce(preview(true)).mockRejectedValueOnce(new authoring.AuthoringRequestError("404", 404)).mockResolvedValueOnce(preview(false));
   await act(async () => emit(undefined, "complete"));
   await waitFor(() => expect(result.current.resources.task?.canRun).toBe(true));
   await act(async () => client.invalidateQueries({ queryKey: taskPreviewQuery(taskId, "alice").queryKey }));
@@ -123,7 +123,7 @@ it("does not reuse an initially authorized fallback after a later refusal", asyn
 it("leaves a second viewer's fresh preview intact across withdrawal", async () => {
   const { result, client, emit, read, rerender } = await openPreview();
   client.setQueryData(taskPreviewQuery(taskId, "bob").queryKey, preview(false));
-  read.mockRejectedValueOnce(new Error("404"));
+  read.mockRejectedValueOnce(new authoring.AuthoringRequestError("404", 404));
   await act(async () => emit(undefined, "complete"));
   await waitFor(() => expect(result.current.error?.message).toBe("404"));
   sync.userId = "bob";

@@ -5,3 +5,10 @@
   status: pass
   method: "Read the workspace and first-digest paragraphs against task-preview-query.ts, hooks.ts useWorkspace, zero-reads.tsx listener, the task Workbench and the listener regression tests. The trajectory sections were not rechecked."
   details: "A task withdrawal clears its viewer preview. A complete row after a refusal or outstanding check requests authorization again, including for identical content."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "codex/sta-1301"
+  at: "2026-12-22T16:38:18.328678Z"
+  kind: reread
+  status: pass
+  method: "Read task preview cache and recovery paragraphs against hooks.ts 1850\u20131906, useZeroTaskDisplay and its provider, task-display-revisions.test.tsx, task-preview-recovery.test.tsx and workbench.tsx 323\u2013332. Did not reread the trajectory rules."
+  details: "First observation waits for the initial preview. A restored task after a prior complete answer cancels an outstanding check. Matching successful answers remain usable."

@@ -288,7 +288,8 @@ workspace request; a first mismatched digest or later revision refreshes the wor
 On task projection removal the workbench cancels the viewer's outstanding preview and
 clears the cached instruction, criteria and run permissions until REST authorizes the task
 again. A cached replica row cannot lift that withdrawal. If a complete row returns while
-the check is pending or after it fails, the workbench requests a fresh preview even for
-the same content. A successful matching check needs no duplicate read (STA-1301).
+a previously displayed task is being checked or after the check fails, the workbench
+requests a fresh preview even for the same content. The first row on a newly opened
+page waits for its pending read. A successful matching check needs no duplicate read (STA-1301).
 Zero's infrastructure is opt-in per deployment; a code change alone does not provision it or
 establish a measured latency improvement.
