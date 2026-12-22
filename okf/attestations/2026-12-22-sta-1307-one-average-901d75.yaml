@@ -1,0 +1,21 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1307-one-average"
+  at: "2026-12-22T18:13:02.825349Z"
+  kind: reread
+  status: pass
+  method: "Read the start-up paragraph from BOARD_SECTIONS to tools_by_task, the tool_names bullet and the bullet on a read trace that shows no MCP call after editing them, against TOOL_NAMES in analyze_queries.py, tool_names, TOOLS_BY_TASK, _document and backfill_board_sections in analyze_stats.py. The count of 3 of 32 boards is a read-only production read of 2026-12-22. The rest of the note was not re-read."
+  details: "Tools called averages by task, and the start-up check marks a board stored before that only where a run group has uneven repeats."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1307-one-average"
+  at: "2026-12-22T18:13:05.406381Z"
+  kind: reread
+  status: pass
+  method: "Read the line on analyze-behaviour-p after editing it, against that paragraph in docs_seed/analyze.json. The rest of the note was not re-read."
+  details: "Names the guide's new sentence on averaging by task."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1307-one-average"
+  at: "2026-12-22T18:13:07.988128Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched the note for tool_names, tools called, tool calls, per_trial, tools_by_task, BOARD_SECTIONS, backfill_board and start-up check: no line matches. The note was not read through."
+  details: "Named only because analyze-board.md changed."

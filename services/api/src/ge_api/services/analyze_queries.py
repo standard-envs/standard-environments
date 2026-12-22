@@ -281,14 +281,18 @@ SELECT o.task_org || '/' || o.task_name AS task, o.task_org, o.task_name,
  GROUP BY 1, 2, 3 ORDER BY 1
 """
 
-#: Configuration × harness × tool name, and × MCP server: calls over the scored trials
-#: whose trace was read (a code-mode script's calls unpacked, `inner_tools`), how many
-#: trials made one, and `traced`, the configuration's count of read traces.
+#: Configuration × task × harness × tool name, and × MCP server: calls over the scored
+#: trials with a read trace (a code-mode script's calls unpacked, `inner_tools`), trials
+#: that made one, the task's `read` traces, the configuration's `traced` and `tasks`.
 TOOL_NAMES = _filled(
     """
 WITH {MEMBERS},
 p AS (
-  SELECT m.config, tr.agent_name AS harness, x.document->'mcp_servers' AS servers,
+  SELECT m.config, o.task_org || '/' || o.task_name AS task, tr.agent_name AS harness,
+         -- Not a join by task: a generic plan looped over one, past 12 s for 6,406
+         -- trials (production, 2026-12-22).
+         count(*) OVER (PARTITION BY m.config, o.task_org, o.task_name) AS read,
+         x.document->'mcp_servers' AS servers,
          COALESCE(NULLIF(x.document->'inner_tools', '{}'::jsonb), x.document->'tools')
            AS tools
     FROM m JOIN trial_outcomes o ON o.trial_id = m.trial_id
@@ -299,20 +303,23 @@ p AS (
     JOIN trial_metric_projections x ON x.trial_id = m.trial_id
    WHERE o.outcome_class = 'scored' AND o.eligible
      AND x.document->>'trace_status' = 'available'),
-traced AS (SELECT config, count(*) AS traced FROM p GROUP BY config),
+traced AS (
+  SELECT config, count(DISTINCT task) AS tasks, count(*) AS traced
+    FROM p GROUP BY config),
 k AS (
-  SELECT p.config, p.harness, 'tool' AS kind, e.name, e.n FROM p
+  SELECT p.config, p.task, p.read, p.harness, 'tool' AS kind, e.name, e.n FROM p
    CROSS JOIN LATERAL jsonb_each_text(
      CASE WHEN jsonb_typeof(p.tools) = 'object' THEN p.tools END) AS e(name, n)
   UNION ALL
-  SELECT p.config, p.harness, 'server', e.name, e.n FROM p
+  SELECT p.config, p.task, p.read, p.harness, 'server', e.name, e.n FROM p
    CROSS JOIN LATERAL jsonb_each_text(
      CASE WHEN jsonb_typeof(p.servers) = 'object' THEN p.servers END) AS e(name, n))
-SELECT k.config, k.harness, k.kind, k.name, sum(k.n::numeric) AS calls,
-       count(*) AS trials, min(traced.traced) AS traced
+SELECT k.config, k.task, k.harness, k.kind, k.name, sum(k.n::numeric) AS calls,
+       count(*) AS trials, min(k.read) AS read, min(traced.tasks) AS tasks,
+       min(traced.traced) AS traced
   FROM k JOIN traced USING (config)
- GROUP BY k.config, k.harness, k.kind, k.name
- ORDER BY k.config, k.harness, k.kind, k.name
+ GROUP BY k.config, k.harness, k.kind, k.name, k.task
+ ORDER BY k.config, k.harness, k.kind, k.name, k.task
 """,
     MEMBERS_FROM_ARRAYS,
 )
