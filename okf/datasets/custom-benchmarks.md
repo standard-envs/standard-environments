@@ -2517,7 +2517,12 @@ comparison-group and settings reads have no row, byte, membership-cell or respon
 cap and never return the capacity 503. Eligibility, lineage and usage come from stored
 outcomes (`okf/architectures/run-outcome-classification.md`, Stored outcomes).
 `score_samples` in `leaderboard_scoring.py` counts rounds, means, coverage and per-task
-full marks in SQL; only Harbor's pass@k estimator runs in Python. Task QA keeps its own
+full marks in SQL; only Harbor's pass@k estimator runs in Python. Since STA-1290
+(2026-12-22) one statement also counts each configuration's kept samples per judge:
+windows over `(config_key, judge)` sit in an outer select over the scoring select, so
+the mean's own sort is unchanged, and a group of equal JSON judges is named by its
+earliest sample by `(sample_rank, match_order)`. The second read that grouped the
+same evidence by judge is gone. Task QA keeps its own
 read budget (`leaderboard_budget.py`). The comparison-group metadata reader accepts
 previously loaded legacy settings, which Task QA shares across its inventory request.
 Exact task/version and namespace/name matching use separate keyed joins over JSON
