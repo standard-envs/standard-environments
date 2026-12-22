@@ -1390,3 +1390,46 @@ def test_409_rewind_keeps_turns_replays_visible_and_hides_private(
     ]
     assert "private" not in json.dumps(accepted)
     assert steps[1]["observation"]["results"][0]["content"] == "[no output recorded]"
+
+
+def test_queued_turn_tool_call_before_prior_stop_flushes_keeps_turn_open_for_result(
+    grok: Grok, sent: list[Any]
+) -> None:
+    """Turn 1's Stop cannot finalize a queued Turn 2 tool call appended before flush."""
+    path = grok.file()
+    grok.hook("user_prompt_submit", None, ts=10.0)
+    grok.user(path, "first")
+    grok.assistant(path, _text("done 1"))
+
+    # Turn 2's prompt hook arrives while Turn 1's Stop is still delayed; c2 starts.
+    grok.hook("user_prompt_submit", path, ts=21.0)
+    grok.user(path, "second")
+    grok.assistant(path, _text("calling c2"), _call("c2", "Read", path="a.txt"))
+    # Turn 1's Stop now arrives: closes Turn 1 (ts=20 > 10), leaves Turn 2 open.
+    grok.hook("stop", path, reason="end_turn", ts=20.0)
+    assert [s["message"] for s in _steps(sent)] == ["first", "done 1", "second"]
+    assert "[no output recorded]" not in json.dumps(sent)
+
+    # Now c2 finishes and Turn 2 stops: real tool output joins c2.
+    grok.hook(
+        "post_tool_use",
+        path,
+        toolName="read_file",
+        toolUseId="c2",
+        toolResult={"type": "ReadFile", "FileContent": {"content": "real c2 output"}},
+        ts=25.0,
+    )
+    grok.assistant(path, _text("done 2"))
+    grok.hook("stop", path, reason="end_turn", ts=30.0)
+    steps = _steps(sent)
+    assert [(s["step_id"], s["message"]) for s in steps] == [
+        (1, "first"),
+        (2, "done 1"),
+        (3, "second"),
+        (4, "calling c2"),
+        (5, "done 2"),
+    ]
+    assert steps[3]["observation"]["results"] == [
+        {"source_call_id": "c2", "content": "real c2 output"}
+    ]
+    assert "[no output recorded]" not in json.dumps(sent)

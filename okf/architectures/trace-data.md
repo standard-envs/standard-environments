@@ -304,7 +304,8 @@ trailing assistant record in place. The `grok` row masks each `PostToolUse` /
 KEY, SECRET, TOKEN or PASSWORD) before writing it privately (mode `0600`) under the
 session's state folder, joins it by `toolUseId` once a later record follows (with all
 calls answered) or at `Stop` (`end_turn`), `StopCancelled`, `StopFailure` or
-`SessionEnd`, deletes result files once the byte cursor advances past their confirmed or
+`SessionEnd` (without letting a prior turn's `Stop` finalize a trailing open turn
+whose `stop_ts` is unset), deletes result files once the byte cursor advances past their confirmed or
 dropped bytes (keeping turn entries and `last_user_pos` so a 409 rewind still hides
 private turns, and deleting unjoined results on `SessionEnd` only when no batch is
 pending), and excludes turns in or crossing off periods using one `[pos, prompt_ts, stop_ts]`

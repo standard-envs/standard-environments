@@ -356,6 +356,9 @@ def project_grok_session(
             and bool(matched)
             and all(e.stop_ts is not None for e in matched)
         )
+        open_trailing = (
+            is_last and bool(matched) and any(e.stop_ts is None for e in matched)
+        )
         if force or (not is_last and not visible):
             ready = len(turn.records)
         else:
@@ -365,7 +368,8 @@ def project_grok_session(
                     ready = idx + 1
                     continue
                 stopped = turn_stopped or (
-                    final
+                    not open_trailing
+                    and final
                     and whole
                     and (final_before is None or rec.start < final_before)
                 )

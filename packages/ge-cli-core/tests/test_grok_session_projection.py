@@ -177,6 +177,40 @@ def test_next_prompt_waits_for_delayed_result_until_stop() -> None:
     assert stopped.consumed == len(unread)
 
 
+def test_earlier_stop_does_not_finalize_open_queued_turn() -> None:
+    """A Stop for Turn 1 must not finalize a queued Turn 2 whose stop_ts is None."""
+    log = GrokLog().user("first").assistant(_text("done 1"))
+    t2_pos = len(log.data)
+    log.user("second")
+    after_t2_user = len(log.data)
+    log.assistant(_text("calling"), _call("c2", "Read", path="a.txt"))
+    turns = [GrokTurnEntry(0, 10.0, 20.0), GrokTurnEntry(t2_pos, 21.0, None)]
+
+    piece = project_grok_session(
+        log.data, final=True, final_before=len(log.data), turns=turns
+    )
+    assert _texts(piece.steps) == ["first", "done 1", "second"]
+    assert piece.consumed == after_t2_user
+
+    # Once c2's result and Turn 2's Stop arrive, Turn 2 emits with its real output.
+    log.assistant(_text("done 2"))
+    rest = project_grok_session(
+        log.data[piece.consumed :],
+        next_step_id=piece.next_step_id,
+        final=True,
+        final_before=len(log.data) - piece.consumed,
+        results={"c2": GrokToolResult("real c2 output")},
+        turns=[GrokTurnEntry(0, 10.0, 20.0), GrokTurnEntry(t2_pos, 21.0, 30.0)],
+        base_offset=piece.consumed,
+        last_user_pos=t2_pos,
+    )
+    assert _texts(rest.steps) == ["calling", "done 2"]
+    assert rest.steps[0]["observation"]["results"] == [
+        {"source_call_id": "c2", "content": "real c2 output"}
+    ]
+    assert rest.consumed == len(log.data) - piece.consumed
+
+
 def test_private_call_does_not_block_the_next_visible_prompt() -> None:
     """A tool used while tracing was off has no saved result to wait for."""
     log = GrokLog().user("private").assistant(_call("c1", "Read", path="a.txt"))
