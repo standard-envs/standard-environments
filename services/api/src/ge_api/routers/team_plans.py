@@ -2,6 +2,7 @@
 
 import asyncio
 from collections.abc import Callable, Coroutine
+from contextlib import suppress
 from datetime import datetime
 from decimal import Decimal
 from itertools import batched
@@ -254,34 +255,98 @@ async def price_plans(
     catalogs: ModelCatalogs,
 ) -> None:
     """Attach rates from stored catalogs without resolving credential material."""
-    ids = {
-        pick.credential_id
-        for task_id, plan in output.items()
-        if plan is not None
-        for pick in body.tasks[task_id].seats.values()
-        if pick.credential_id is not None
-    }
-    if body.judge and body.judge.credential_id:
-        ids.add(body.judge.credential_id)
-    credentials = (
-        {
-            item.credential_id: item
-            for item in await list_credentials(session, user_id=principal.user_id)
-        }
-        if ids
-        else {}
-    )
-    public: ModelCatalog | None = None
-    public_read = False
-    gateway_lists: dict[str, tuple[CatalogModel, ...] | None] = {}
+    judge_row = None
+    judge_model = None
+    if body.judge:
+        selector = body.judge.env.get("REWARDKIT_JUDGE")
+        judge_row = own_key_judge_row(selector or "")
+        provider = judge_provider_for_selector(selector)
+        if provider is None or provider.access_mode is AccessMode.USER_ENDPOINT:
+            judge_model = None
+        elif judge_row and selector:
+            judge_model = own_key_judge_model(selector)
+        elif (
+            provider.judge_via_platform_gateway
+            and provider.judge_route_wrapper
+            and selector
+        ):
+            judge_model = selector.removeprefix(f"{provider.judge_route_wrapper}/")
+        else:
+            judge_model = selector
 
-    async def public_catalog() -> ModelCatalog | None:
-        """Read the shared public snapshot at most once in this request."""
-        nonlocal public, public_read
-        if not public_read:
+    key_ids: set[UUID] = set()
+    platform_ids: set[str] = set()
+    proxy = services.litellm_proxy
+
+    def gather(
+        model: str | None, credential_id: UUID | None, *, key: bool, platform: bool
+    ) -> None:
+        """Collect possible stored sources before opening a database session."""
+        if not model or proxy is None:
+            return
+        if credential_id is not None:
+            if key:
+                key_ids.add(credential_id)
+        elif platform and may_spend_owner_keys(principal, services.settings):
+            with suppress(ValueError):
+                platform_ids.add(
+                    gateway_provider_for_model(
+                        normalize_platform_gateway_model(model)
+                    ).id
+                )
+
+    if body.judge and any(plan is not None for plan in output.values()):
+        gather(
+            judge_model,
+            body.judge.credential_id,
+            key=judge_row is not None,
+            platform=judge_row is None,
+        )
+    for task_id, plan in output.items():
+        if plan is None:
+            continue
+        for selection in body.tasks[task_id].seats.values():
+            if not isinstance(selection, SeatTarget) or selection.gateway != "litellm":
+                continue
+            valid_key = False
+            if selection.credential_id is not None and selection.provider_model_id:
+                with suppress(ValueError):
+                    ModelTarget(selection.harness, selection.provider_model_id)
+                    valid_key = True
+            gather(
+                selection.provider_model_id,
+                selection.credential_id,
+                key=valid_key,
+                platform=True,
+            )
+
+    credentials = {}
+    if key_ids:
+        rows = await list_credentials(session, user_id=principal.user_id)
+        await session.close()
+        credentials = {
+            item.credential_id: item for item in rows if item.credential_id in key_ids
+        }
+    needs_byok = any(
+        credential.kind is CredentialKind.API_KEY
+        and credential_health(credential) in RUNNABLE_HEALTH
+        and services.settings.cheaperinference_byok_enabled
+        and services.gateway_route_lifecycle is not None
+        for credential in credentials.values()
+    )
+    needs_public = "openrouter" in platform_ids or needs_byok
+    gateway_ids = platform_ids - {"openrouter"}
+    public: ModelCatalog | None = None
+    gateway_lists: dict[str, tuple[CatalogModel, ...] | None] = {}
+    if needs_public or gateway_ids:
+        if needs_public:
             public = await admission_snapshot(session, "openrouter")
-            public_read = True
-        return public
+        if proxy is not None:
+            for provider_id in sorted(gateway_ids):
+                gateway_lists[provider_id] = await stored_gateway_models(
+                    session, provider_id, gateway_id=proxy.base_url
+                )
+        await session.close()
 
     async def quote(
         name: str,
@@ -293,7 +358,6 @@ async def price_plans(
     ) -> PricePreview:
         """Quote a proven gateway route or leave the participant unpriced."""
         price: ModelPrice | None = None
-        proxy = services.litellm_proxy
         if model and proxy is not None:
             if (
                 credential_id is None
@@ -307,14 +371,9 @@ async def price_plans(
                     provider = None
                 if provider is not None:
                     if provider.id == "openrouter":
-                        snapshot = await public_catalog()
-                        models = snapshot.models if snapshot is not None else ()
+                        models = public.models if public is not None else ()
                     else:
-                        if provider.id not in gateway_lists:
-                            gateway_lists[provider.id] = await stored_gateway_models(
-                                session, provider.id, gateway_id=proxy.base_url
-                            )
-                        models = gateway_lists[provider.id] or ()
+                        models = gateway_lists.get(provider.id) or ()
                     price = next(
                         (
                             item.price
@@ -354,13 +413,12 @@ async def price_plans(
                         and (canonical := own_key_model(row, model))
                     ):
                         model_id = canonical.removeprefix(f"{row.harbor_model_prefix}/")
-                        snapshot = await public_catalog()
-                        if snapshot is not None:
+                        if public is not None:
                             if row.id == "openrouter":
                                 price = next(
                                     (
                                         item.price
-                                        for item in snapshot.models
+                                        for item in public.models
                                         if item.provider_model_id == model_id
                                         and item.available
                                         and item.price is not None
@@ -369,7 +427,7 @@ async def price_plans(
                                 )
                             else:
                                 price = catalogs.openrouter_price_for(
-                                    row.id, model_id, snapshot
+                                    row.id, model_id, public
                                 )
         return PricePreview(
             name=name,
@@ -385,22 +443,9 @@ async def price_plans(
 
     judge = None
     if body.judge:
-        selector = body.judge.env.get("REWARDKIT_JUDGE")
-        row = own_key_judge_row(selector or "")
-        provider = judge_provider_for_selector(selector)
-        if provider is None or provider.access_mode is AccessMode.USER_ENDPOINT:
-            model = None
-        elif row and selector:
-            model = own_key_judge_model(selector)
-        elif (
-            provider.judge_via_platform_gateway
-            and provider.judge_route_wrapper
-            and selector
-        ):
-            model = selector.removeprefix(f"{provider.judge_route_wrapper}/")
-        else:
-            model = selector
-        judge = await quote("Judge", model, body.judge.credential_id, judge_row=row)
+        judge = await quote(
+            "Judge", judge_model, body.judge.credential_id, judge_row=judge_row
+        )
     for task_id, plan in output.items():
         if plan is None:
             continue
@@ -447,7 +492,6 @@ async def plan_tasks(
     async def finish(next_offset: int | None = None) -> TeamPreview:
         """Read prices after storage access and finish the ordered page."""
         await price_plans(output, body, principal, session, services, catalogs)
-        await session.close()
         return TeamPreview(tasks=output, trials=str(trials), next_offset=next_offset)
 
     try:

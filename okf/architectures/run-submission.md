@@ -5639,7 +5639,9 @@ An owner route needs owner
 spend authority; a saved key must belong to the caller, be runnable, use API-key
 authentication, and the deployment must enable own-key routing. Unknown,
 authored-only, scripted and OAuth seats count as unpriced. Rates are per million
-tokens, not total spend.
+tokens, not total spend. The route releases the database session after reading
+credential metadata and again after catalog snapshots, before routing seats and
+assembling their prices.
 The endpoint accepts named seat choices and an optional judge for the selection. Each exported experiment
 includes that judge's reviewed selectors under `[judge.env]` and its optional
 saved `credential_id` under `[judge]`. The CLI shows the same judge in full and
