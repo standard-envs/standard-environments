@@ -768,6 +768,13 @@ input remains accepted during rollout.
    canary reserved that day, and step 3 lists the grants to remove. See
    [ADR-0036](../adrs/adr-0036-gcp-batch-job-write-isolation.md).
 
+   For hosted team harness jobs, opt-in `team_private_asset_buckets` and
+   `team_private_asset_grants` add per-job private asset reads through the get-only
+   `geTeamPrivateAssetReader` role and an object- or prefix-conditioned bucket member;
+   see [ADR-0036](../adrs/adr-0036-gcp-batch-job-write-isolation.md) for the contract
+   and validation, `tests/team_private_assets.tftest.hcl` for grant behavior, and
+   `test_run_bucket_access.py` for the static guard.
+
    No automatic or age-based rule deletes anything here (453) -- the one caller that deletes is
    an admin's explicit purge of a failed/cancelled run (ticket 455,
    `ge_api.services.run_purge._purge_bucket`), and it stays inside this same shape: it calls

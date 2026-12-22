@@ -1,0 +1,42 @@
+- note: "okf/adrs/adr-0036-gcp-batch-job-write-isolation.md"
+  by: "deepseek/sta-1072f-private-asset-access"
+  at: "2026-12-22T22:07:04.482744Z"
+  kind: reread
+  status: pass
+  method: "Read the ADR Decision and Rollout sections (lines 59-90 and 121-129) against infra/gcpbatch/job_identities.tf lines 106-233 (through EOF of the 233-line file), packages/ge-core/tests/test_run_bucket_access.py lines 546-584 and 728-781. The rest of the ADR was not re-read."
+  details: "ADR-0036 states the contract: allowlist-only restricted private bucket plus lifecycle precondition refusing known project buckets (Batch/CAS derived from this root, gateway-calls/tfstate/vault/workflow-traces/main-vm-release from sibling roots), safe relative exact-or-trailing-slash prefix, exact-object generation/checksum metadata carried but name-only/not pinned and unenforced until a VM bootstrap consumer exists, get-only custom role with per-job object/prefix condition and no project-level binding, operator-owned same-project UBA bucket and other project-owned buckets checked only at apply, role retention flag, and the static guard."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "deepseek/sta-1072f-private-asset-access"
+  at: "2026-12-22T22:07:07.165094Z"
+  kind: reread
+  status: pass
+  method: "Read item 5 lines 769-778 against okf/adrs/adr-0036-gcp-batch-job-write-isolation.md lines 59-90, infra/gcpbatch/job_identities.tf lines 106-233 (233-line file) and packages/ge-core/tests/test_run_bucket_access.py lines 546-584 and 728-781. The rest of the note was not re-read."
+  details: "Item 5 summarizes the opt-in per-job private asset reads, links ADR-0036 for the contract and validation, names tests/team_private_assets.tftest.hcl for grant behavior and test_run_bucket_access.py for the static guard."
+- note: "okf/architectures/network-topology.md"
+  by: "deepseek/sta-1072f-private-asset-access"
+  at: "2026-12-22T22:07:09.804842Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because infra/gcpbatch/README.md (a source) changed its Private team asset reads section. Searched this note for team_private, private team, team asset, asset grant, canary, job identit and infra/gcpbatch/README: only lines 15 and 120-122 name the README, for the regional NAT and addresses, which the change does not touch. The body was not read."
+  details: "README now summarizes team_private_asset_buckets allowlist and team_private_asset_grants and links ADR-0036 for the full contract."
+- note: "okf/runbooks/benchmark-onboarding.md"
+  by: "deepseek/sta-1072f-private-asset-access"
+  at: "2026-12-22T22:07:12.384852Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because infra/gcpbatch/README.md (its resource) changed its Private team asset reads section. Searched this note for team_private, private team, team asset, asset grant, canary, job identit and infra/gcpbatch/README: its README reference is at line 49 for the platform-gateway section; no private asset text exists in the note. The body was not read."
+  details: "README now summarizes team_private_asset_buckets allowlist and team_private_asset_grants and links ADR-0036 for the full contract."
+- note: "okf/adrs/adr-0036-gcp-batch-job-write-isolation.md"
+  by: "codex/sta-1072f-private-asset-access"
+  at: "2026-12-22T22:40:57.786616Z"
+  kind: reread
+  status: pass
+  method: "Compared the private grant decision and rollout step 4 to job_identities.tf from line 102, the project lookup in main.tf and the IAM guard in test_run_bucket_access.py. Other rollout steps and live policies were outside this check."
+  details: "Each grant requires a validated allowlisted bucket outside the reserved set with a matching project number and uniform access. Operators check privacy and inherited access. Object names determine IAM scope. Generation and checksum checks cover input format."
+- note: "okf/adrs/adr-0036-gcp-batch-job-write-isolation.md"
+  by: "codex/sta-1072f-private-asset-access"
+  at: "2026-12-22T22:53:48.062167Z"
+  kind: reread
+  status: pass
+  method: "Rechecked the generation paragraph against job_identities.tf lines 171\u2013180 and the maximum and overflow cases in team_private_assets.tftest.hcl. No other section was reread in this check."
+  details: "Generation values must fit a positive signed int64 for both grant types. Prefix grants can still omit the field."

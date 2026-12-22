@@ -70,6 +70,7 @@ class _HclBlock(NamedTuple):
 
     kind: str
     attrs: dict[str, list[tuple[str, ...]]]
+    blocks: tuple[_HclBlock, ...] = ()
 
 
 class _HclResource(NamedTuple):
@@ -286,6 +287,29 @@ _CREATOR = _expr_tokens('"roles/storage.objectCreator"')
 _ADMIN = _expr_tokens('"roles/storage.objectAdmin"')
 _CAS_TREES_COND = _expr_tokens("local.cas_trees")
 _CANARY_RUNNERS = _expr_tokens("google_service_account.canary_runner")
+_TEAM_ASSET_FOR_EACH = _expr_tokens("var.team_private_asset_grants")
+_TEAM_ASSET_BUCKET = _expr_tokens("each.value.bucket")
+_TEAM_ASSET_ROLE = _expr_tokens(
+    "google_project_iam_custom_role.team_private_asset_reader[0].id"
+)
+_TEAM_ASSET_MEMBER = _expr_tokens(
+    '"serviceAccount:${google_service_account.canary_runner[each.value.job_id].email}"'
+)
+_TEAM_ASSET_PRECONDITION = _expr_tokens(
+    "(!contains(local.team_private_asset_reserved_buckets, "
+    "each.value.bucket) && "
+    "tostring(data.google_storage_bucket.team_private_asset[each.value.bucket]"
+    ".project_number) == data.google_project.this.number && "
+    "data.google_storage_bucket.team_private_asset[each.value.bucket]"
+    ".uniform_bucket_level_access)"
+)
+_TEAM_ASSET_CONDITION = _expr_tokens(
+    'endswith(each.value.object_prefix, "/") ? '
+    r'"resource.name.startsWith(\"projects/_/buckets/'
+    r'${each.value.bucket}/objects/${each.value.object_prefix}\")" : '
+    r'"resource.name == \"projects/_/buckets/'
+    r'${each.value.bucket}/objects/${each.value.object_prefix}\""'
+)
 _ALLOWED_BUCKET_IAM: dict[str, _BucketIamRule] = {
     "runner_batch_read": _BucketIamRule(_BATCH_BUCKET, _VIEWER, _RUNNER_MEMBER),
     "runner_batch_write": _BucketIamRule(
@@ -329,6 +353,13 @@ _ALLOWED_BUCKET_IAM: dict[str, _BucketIamRule] = {
         _EACH_MEMBER,
         for_each=_CANARY_RUNNERS,
         condition=_CAS_TREES_COND,
+    ),
+    "team_private_asset_read": _BucketIamRule(
+        _TEAM_ASSET_BUCKET,
+        _TEAM_ASSET_ROLE,
+        _TEAM_ASSET_MEMBER,
+        for_each=_TEAM_ASSET_FOR_EACH,
+        condition=_TEAM_ASSET_CONDITION,
     ),
 }
 _CANARY_FOLDER_FOR_EACH = _expr_tokens("google_storage_managed_folder.canary_job")
@@ -383,8 +414,10 @@ def _parse_block_body(
         while i < n and depth:
             depth += 1 if tokens[i].kind == "{" else -1 if tokens[i].kind == "}" else 0
             i += 1
-        child_attrs, _ = _parse_block_body(tokens[open_idx + 1 : i - 1])
-        blocks.append(_HclBlock(kind=block_kind, attrs=child_attrs))
+        child_attrs, child_blocks = _parse_block_body(tokens[open_idx + 1 : i - 1])
+        blocks.append(
+            _HclBlock(kind=block_kind, attrs=child_attrs, blocks=child_blocks)
+        )
     return attrs, tuple(blocks)
 
 
@@ -531,12 +564,26 @@ def _is_allowed_bucket_iam_resource(res: _HclResource) -> bool:
         or res.attrs.get("count") is not None
     ):
         return False
+    conditions = [b for b in res.blocks if b.kind == "condition"]
     if rule.condition is None:
         return res.blocks == ()
+    if len(conditions) != 1 or conditions[0].attrs.get("expression") != [
+        rule.condition
+    ]:
+        return False
+    if res.label != "team_private_asset_read":
+        return len(res.blocks) == 1
+    lifecycles = [b for b in res.blocks if b.kind == "lifecycle"]
+    if len(res.blocks) != 2 or len(lifecycles) != 1:
+        return False
+    lifecycle = lifecycles[0]
+    if lifecycle.attrs or len(lifecycle.blocks) != 1:
+        return False
+    precondition = lifecycle.blocks[0]
     return (
-        len(res.blocks) == 1
-        and res.blocks[0].kind == "condition"
-        and res.blocks[0].attrs.get("expression") == [rule.condition]
+        precondition.kind == "precondition"
+        and precondition.attrs.get("condition") == [_TEAM_ASSET_PRECONDITION]
+        and set(precondition.attrs) == {"condition", "error_message"}
     )
 
 
@@ -655,8 +702,8 @@ def test_skill2env_phase_outputs_allow_progress_replacement_without_control_writ
     )
 
 
-def test_only_the_shared_accounts_and_the_canary_cas_pair_hold_bucket_grants() -> None:
-    """Every bucket IAM block targets runner/worker or an exact canary CAS grant."""
+def test_bucket_grants_match_the_shared_canary_and_private_asset_rules() -> None:
+    """Check each bucket member against its declared role, scope and conditions."""
     resources = [res for res in _all_resources() if res.kind in _BUCKET_IAM_KINDS]
     assert resources
     canary_labels = {res.label for res in resources if res.label in _CANARY_CAS_LABELS}
@@ -681,6 +728,54 @@ def test_only_per_job_canary_folders_hold_managed_folder_grants() -> None:
         if not _is_allowed_managed_folder_iam_resource(res)
     ]
     assert not unexpected, f"unexpected managed-folder IAM blocks: {unexpected}"
+
+
+def test_team_private_asset_reader_is_get_only_and_never_bound_at_project_level() -> (
+    None
+):
+    """Private asset reads use a get-only role and a per-object bucket condition."""
+    headers = [
+        b
+        for b in _blocks("google_project_iam_custom_role")
+        if b.startswith(
+            'resource "google_project_iam_custom_role" "team_private_asset_reader" {'
+        )
+    ]
+    assert len(headers) == 1
+    role = headers[0]
+    assert re.search(
+        r'^\s*role_id\s*=\s*"geTeamPrivateAssetReader"\s*$', role, re.MULTILINE
+    )
+    assert re.search(
+        r'^\s*permissions\s*=\s*\["storage\.objects\.get"\]\s*$',
+        role,
+        re.MULTILINE,
+    )
+    assert re.search(
+        r"^\s*depends_on\s*=\s*\[google_project_service\.apis"
+        r'\["iam\.googleapis\.com"\]\]\s*$',
+        role,
+        re.MULTILINE,
+    )
+    assert "retain_team_private_asset_reader_role" in role
+    assert "length(var.team_private_asset_grants) > 0" in role
+    grants = [
+        res
+        for res in _all_resources()
+        if res.kind == "google_storage_bucket_iam_member"
+        and res.label == "team_private_asset_read"
+    ]
+    assert len(grants) == 1
+    assert _is_allowed_bucket_iam_resource(grants[0])
+    for kind in (
+        "google_project_iam_member",
+        "google_project_iam_binding",
+        "google_project_iam_policy",
+        "google_project_iam_audit_config",
+    ):
+        for block in _blocks(kind):
+            assert "team_private_asset_reader" not in block
+            assert "team_private_asset_grants" not in block
 
 
 def test_hcl_scrubber_and_parser_handle_comments_whitespace_strings_and_heredocs() -> (
@@ -948,6 +1043,60 @@ def test_bucket_and_folder_iam_allow_list_rejects_forbidden_mutations() -> None:
           member = "serviceAccount:${google_service_account.runner.email}"
         }
         """,
+        """
+        resource "google_storage_bucket_iam_member" "team_private_asset_read" {
+          for_each = var.team_private_asset_grants
+          bucket   = each.value.bucket
+          role     = google_project_iam_custom_role.\
+team_private_asset_reader[0].id
+          member   = "serviceAccount:${google_service_account.\
+canary_runner[each.value.job_id].email}"
+        }
+        """,
+        """
+        resource "google_storage_bucket_iam_member" "team_private_asset_read" {
+          for_each = var.team_private_asset_grants
+          bucket   = each.value.bucket
+          role     = "roles/storage.objectViewer"
+          member   = "serviceAccount:${google_service_account.\
+canary_runner[each.value.job_id].email}"
+          condition {
+            title      = "team-private-asset-${each.key}"
+            expression = "resource.name.startsWith(\\"projects/_/buckets/\
+${each.value.bucket}/objects/${each.value.object_prefix}\\")"
+          }
+        }
+        """,
+        """
+        resource "google_storage_bucket_iam_member" "team_private_asset_read" {
+          for_each = var.team_private_asset_grants
+          bucket   = each.value.bucket
+          role     = google_project_iam_custom_role.\
+team_private_asset_reader[0].id
+          member   = "serviceAccount:${google_service_account.\
+canary_runner[each.value.job_id].email}"
+          condition {
+            title      = "team-private-asset-${each.key}"
+            expression = "resource.name.startsWith(\\"projects/_/buckets/\
+${each.value.bucket}/objects/\\")"
+          }
+        }
+        """,
+        """
+        resource "google_storage_bucket_iam_member" "team_private_asset_read" {
+          for_each = var.team_private_asset_grants
+          bucket   = each.value.bucket
+          role     = google_project_iam_custom_role.\
+team_private_asset_reader[0].id
+          member   = "serviceAccount:${google_service_account.\
+canary_runner[each.value.job_id].email}"
+          condition {
+            title      = "team-private-asset-${each.key}"
+            expression = "resource.name.startsWith(\\"projects/_/buckets/\
+${each.value.bucket}/objects/${each.value.object_prefix}\\")"
+          }
+        }
+        """,
     ]
     for snippet in disallowed_bucket:
         [res] = _parse_resources(snippet)
@@ -979,6 +1128,39 @@ def test_bucket_and_folder_iam_allow_list_rejects_forbidden_mutations() -> None:
           condition {
             title      = "runner-cas-trees"
             expression = local.cas_trees
+          }
+        }
+        """,
+        """
+        resource "google_storage_bucket_iam_member" "team_private_asset_read" {
+          for_each = var.team_private_asset_grants
+          bucket   = each.value.bucket
+          role     = google_project_iam_custom_role.\
+team_private_asset_reader[0].id
+          member   = "serviceAccount:${google_service_account.\
+canary_runner[each.value.job_id].email}"
+          lifecycle {
+            precondition {
+              condition = (
+                !contains(
+                  local.team_private_asset_reserved_buckets, each.value.bucket
+                ) &&
+                tostring(
+                  data.google_storage_bucket.team_private_asset[each.value.bucket].project_number
+                ) == data.google_project.this.number &&
+                data.google_storage_bucket.team_private_asset[each.value.bucket].uniform_bucket_level_access
+              )
+              error_message = "reserved bucket"
+            }
+          }
+          condition {
+            title       = "team-private-asset-${each.key}"
+            description = "job ${each.value.job_id} exact object"
+            expression  = endswith(each.value.object_prefix, "/") ? "\
+resource.name.startsWith(\\"projects/_/buckets/\
+${each.value.bucket}/objects/${each.value.object_prefix}\\")" : "\
+resource.name == \\"projects/_/buckets/\
+${each.value.bucket}/objects/${each.value.object_prefix}\\""
           }
         }
         """,

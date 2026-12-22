@@ -4,7 +4,7 @@ title: "ADR-0036: GCP Batch job write isolation"
 description: "Keyless job identities and managed-folder IAM for Batch run files."
 resource: "infra/gcpbatch/job_identities.tf"
 tags: [adr, gcp-batch, isolation, iam]
-timestamp: "2026-12-15"
+timestamp: "2026-12-22"
 status: stable
 sources:
   - "infra/gcpbatch/main.tf"
@@ -56,6 +56,40 @@ data on the control plane. Downscoped tokens would need a trusted issuer and
 renewal across a phase, and remain an option if per-job account provisioning
 cannot meet the measured workload.
 
+For [hosted team jobs](adr-0080-hosted-team-harness-execution.md), the operator
+lists restricted buckets in `team_private_asset_buckets` (default `[]`) and
+adds entries to `team_private_asset_grants` (default `{}`) in private tfvars.
+Each entry names a `job_id` in `job_identity_canaries`, an allowlisted bucket
+and an `object_prefix`. The asset ID starts with a lowercase letter or digit
+and may also contain hyphens. Its 81-character limit leaves room for the
+19-character prefix in a 100-character IAM condition title.
+
+The allowlist accepts 3–63 lowercase letters, digits, dots, underscores or
+hyphens with an alphanumeric first and last character. It rejects consecutive
+dots, IPv4-shaped names and the `goog` prefix. Terraform reads the metadata of
+each listed bucket. For each grant, a precondition checks that the bucket's
+project number matches the configured project and that uniform bucket-level
+access is enabled. It rejects the Batch, CAS, gateway-calls, tfstate, vault,
+workflow-traces and main-vm-release buckets. Operators must check bucket
+privacy and inherited access separately and exclude other platform buckets,
+including the Cloud SQL export bucket, whose name varies.
+
+Object paths use letters, digits, dots, underscores, hyphens and slashes.
+They must be relative and cannot contain `..`, empty segments or a `.` segment.
+A trailing slash selects a prefix. Otherwise the path names one exact object.
+The bucket binding grants the assigned job account `storage.objects.get` via
+`geTeamPrivateAssetReader`. Its condition compares `resource.name` for equality
+or calls `startsWith` for a prefix. The role grants no listing permission.
+Terraform creates no project-level binding for it. Set
+`retain_team_private_asset_reader_role` (default `false`) to keep the role ID
+between grants.
+
+Exact objects require a decimal generation from 1 through 9223372036854775807
+without leading zeros and a `sha256:` checksum with 64 lowercase hex digits.
+Prefix grants may omit either field. Supplied values follow the same rules.
+IAM matches object names alone, so changing this metadata leaves the binding
+unchanged. The VM bootstrap does not yet verify either field at download.
+
 ## Rollout
 
 1. Prepare dedicated accounts and managed folders for fresh canary UUIDs
@@ -85,6 +119,13 @@ cannot meet the measured workload.
    bindings, once Cloud Build no longer uses that account; and the shared
    account's access to per-job secrets. Binding each secret only to its
    job's account is what closes the cross-job secret read.
+4. For hosted team jobs, list the restricted private bucket in
+   `team_private_asset_buckets` and declare each private asset in
+   `team_private_asset_grants` with the assigned canary job UUID. Apply the grants
+   per job until step 3 provides automatic provisioning.
+   Verify the real VM account can download the object and another job account
+   is refused. No private bucket or fixture name belongs in this public
+   repository.
 
 While the shared grant exists, a VM on that account can still write the
 canary's objects. A dedicated account still controls files within its own

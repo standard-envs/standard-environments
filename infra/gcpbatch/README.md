@@ -138,6 +138,20 @@ A run writes objects and deletes none of them on success: two live batches under
 beside `done.json`, and the seeded manifest if used. Each run uses a fresh trial name and nonce,
 so it never overwrites a real `done.json` or live batch.
 
+### Private team asset reads (STA-1072)
+
+`team_private_asset_buckets` (default `[]`) allowlists restricted private buckets in
+this project for `team_private_asset_grants`, an opt-in per-job map (default `{}`);
+unset, neither adds a role or IAM binding. Each entry names an asset id, an assigned
+`job_id` from `job_identity_canaries`, an allowlisted `bucket`, and an `object_prefix`.
+A trailing `/` makes a prefix grant; otherwise the grant matches one exact object and
+requires a positive `generation` and a `sha256:<64 lowercase hex>` checksum. A
+`geTeamPrivateAssetReader` custom role permits only `storage.objects.get`, bound per
+job with an object or prefix condition and never at project level. Grants are
+operator-applied per job, and prefix grants do not list objects. See
+[ADR-0036](../../okf/adrs/adr-0036-gcp-batch-job-write-isolation.md) for the full
+contract, validation bounds, metadata caveat and `retain_team_private_asset_reader_role`.
+
 ## Boot image with pre-pulled platform images
 
 Every Batch phase boots a fresh VM, so a stock image re-pulls every task image
