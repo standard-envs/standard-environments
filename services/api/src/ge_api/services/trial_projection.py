@@ -104,6 +104,7 @@ from ge_api.services.trial_policy import (
     agent_worked,
     authoritative_trial,
     complete_grade,
+    grade_status_unscored,
     leaderboard_counted_trial,
     no_answer_counts,
 )
@@ -127,6 +128,23 @@ logger = logging.getLogger(__name__)
 #: Set to null in the public view. Named once, here, so the list and detail
 #: routes cannot drift apart on what "redacted" means.
 REDACTED_FIELDS = ("trial_uri", "submitted_by")
+
+
+def apply_trial_grade_summary(
+    read: TrialRead,
+    *,
+    grade_status: str | None,
+    reward_dimension: str | None,
+    reward: float | None,
+    solved: bool | None,
+) -> None:
+    """Set reward/solved on a trial read, clearing withheld/errored/incomplete."""
+    if grade_status_unscored(grade_status):
+        read.reward_dimension, read.reward, read.solved = None, None, None
+        return
+    read.reward_dimension = reward_dimension
+    read.reward = reward
+    read.solved = solved
 
 
 def trial_read(trial: Trial, principal: Principal, *, scored: bool) -> TrialRead:
@@ -347,21 +365,26 @@ async def load_trial_detail(
     rule = row_of(await reward_rows(session, [trial.task_id]), trial.task_id)
     values = [(reward.dimension, reward.value) for reward in detail.rewards]
     worked = agent_worked(trial.harbor_payload, trial.n_output_tokens)
-    detail.reward_dimension, detail.reward = display_reward(
+    reward_dimension, reward = display_reward(
         values, rule, agent_name=trial.agent_name, worked=worked
     )
     if trial.agent_name == TEAM_HARNESS:
-        detail.solved = display_solved(
+        solved = display_solved(
             values, rule, agent_name=trial.agent_name, worked=worked
         )
     else:
-        detail.solved = await session.scalar(
+        solved = await session.scalar(
             sa.select(TrialOutcome.solved).where(
                 TrialOutcome.trial_id == trial.trial_id
             )
         )
-    if trial.grade_status in ("withheld", "errored", "incomplete"):
-        detail.reward_dimension, detail.reward, detail.solved = None, None, None
+    apply_trial_grade_summary(
+        detail,
+        grade_status=trial.grade_status,
+        reward_dimension=reward_dimension,
+        reward=reward,
+        solved=solved,
+    )
     detail.human_preference = (
         preferences.get(trial.trial_id)
         if preferences is not None

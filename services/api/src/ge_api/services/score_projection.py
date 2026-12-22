@@ -90,6 +90,7 @@ from ge_api.services.trial_policy import (
     authoritative_trial,
     completed_graded_run,
     counted_trial,
+    grade_status_unscored,
     outcome_class,
     trial_runtime_seconds,
 )
@@ -592,7 +593,7 @@ async def compute_family(
             agent_name=trial.agent_name,
             worked=worked,
         )[1]
-        if grade_status in ("withheld", "errored", "incomplete"):
+        if grade_status_unscored(grade_status):
             projected = ProjectedReward(score=None, solved=None, unscored=True)
             shown_reward = None
         score = projected.score
@@ -609,8 +610,7 @@ async def compute_family(
         runtime = trial.runtime_seconds
         outcome = (
             "unscored"
-            if grade_status in ("withheld", "errored", "incomplete")
-            and trial.outcome_class == "scored"
+            if grade_status_unscored(grade_status) and trial.outcome_class == "scored"
             else trial.outcome_class
         )
         outcomes[trial.trial_id] = {

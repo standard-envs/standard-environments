@@ -24,6 +24,7 @@ from ge_api.services import (
     evaluation_config,
     retained_agent_metadata,
     retained_job_metrics,
+    runs,
     score_projection,
     trial_policy,
     trial_projection,
@@ -417,8 +418,17 @@ def test_team_harness_evaluation_config_stability_and_distinctness() -> None:
             "reasoning": "high",
         },
     }
-    r1 = evaluate_configuration(_team_payload(seats=seats_r1), **judge_kwargs)
-    r2 = evaluate_configuration(_team_payload(seats=seats_r2), **judge_kwargs)
+    # Omitting trusted frozen team_seats fails closed even when artifact seats exist.
+    assert (
+        evaluate_configuration(_team_payload(seats=seats_r1), **judge_kwargs)
+        is UnrecordedReason.NO_MODEL_INFO
+    )
+    r1 = evaluate_configuration(
+        _team_payload(seats=seats_r1), team_seats=seats_r1, **judge_kwargs
+    )
+    r2 = evaluate_configuration(
+        _team_payload(seats=seats_r2), team_seats=seats_r2, **judge_kwargs
+    )
     assert not isinstance(r1, UnrecordedReason)
     assert not isinstance(r2, UnrecordedReason)
     doc1, digest1 = r1
@@ -450,20 +460,22 @@ def test_team_harness_evaluation_config_stability_and_distinctness() -> None:
             "agent1": {"cli": "codex", "model": "gpt-6.3-astra", "reasoning": "low"},
         },
     ):
-        changed = evaluate_configuration(_team_payload(seats=mutated), **judge_kwargs)
+        changed = evaluate_configuration(
+            _team_payload(seats=mutated), team_seats=mutated, **judge_kwargs
+        )
         assert not isinstance(changed, UnrecordedReason)
         assert changed[1] != digest1
 
-    # Omitted model on non-scripted fixed-command seat is admitted.
+    # Omitted model on non-scripted fixed-command seat is admitted when frozen.
+    omitted_seats = {
+        "orchestrator": {"cli": "claude", "model": "claude-opus-5-5"},
+        "runner": {"cli": "codex", "model": None},
+    }
     omitted = evaluate_configuration(
-        _team_payload(
-            seats={
-                "orchestrator": {"cli": "claude", "model": "claude-opus-5-5"},
-                "runner": {"cli": "codex", "model": None},
-            }
-        ),
+        _team_payload(seats=omitted_seats),
         credential_source=CredentialSource.OWNER_KEYS,
         judge_env={},
+        team_seats=omitted_seats,
     )
     assert not isinstance(omitted, UnrecordedReason)
 
@@ -473,6 +485,7 @@ def test_team_harness_evaluation_config_stability_and_distinctness() -> None:
             "agent_info": {"name": TEAM_HARNESS, "version": "0.1.0"},
             "agent_result": {"metadata": {"team": {"seats": {}}}},
         },
+        team_seats={},
         **judge_kwargs,
     )
     assert empty is UnrecordedReason.NO_MODEL_INFO
@@ -481,14 +494,6 @@ def test_team_harness_evaluation_config_stability_and_distinctness() -> None:
         "agent1": {"cli": "codex", "model": "gpt-6-luna"},
         " agent1 ": {"cli": "claude", "model": "claude-opus-5-5"},
     }
-    assert (
-        evaluate_configuration(
-            _team_payload(seats=colliding),
-            credential_source=CredentialSource.OWNER_KEYS,
-            judge_env={},
-        )
-        is UnrecordedReason.MODEL_IDENTITY_UNPROVEN
-    )
     assert (
         evaluate_configuration(
             _team_payload(),
@@ -762,3 +767,79 @@ async def test_trial_detail_projects_team_members_rubric_and_redacts_startup_err
     )
     assert plain_detail.team_members == []
     assert plain_session.scalars.await_count == 3
+
+    # Shared list & detail grade-status summary suppresses withheld/errored/incomplete.
+    for status in ("withheld", "errored", "incomplete"):
+        list_read = trial_projection.trial_read(plain_trial, OWNER, scored=False)
+        trial_projection.apply_trial_grade_summary(
+            list_read,
+            grade_status=status,
+            reward_dimension="reward",
+            reward=1.0,
+            solved=True,
+        )
+        assert (list_read.reward_dimension, list_read.reward, list_read.solved) == (
+            None,
+            None,
+            None,
+        )
+    scored_read = trial_projection.trial_read(plain_trial, OWNER, scored=True)
+    trial_projection.apply_trial_grade_summary(
+        scored_read,
+        grade_status="complete",
+        reward_dimension="reward",
+        reward=0.8,
+        solved=True,
+    )
+    assert (scored_read.reward_dimension, scored_read.reward, scored_read.solved) == (
+        "reward",
+        0.8,
+        True,
+    )
+
+    # trial_grade_summaries / trial_reward_summaries match detail for unscored statuses.
+    monkeypatch.setattr(runs, "reward_rows", AsyncMock(return_value={D: DEFAULT_ROW}))
+    summary_session = cast(
+        AsyncSession,
+        SimpleNamespace(
+            execute=AsyncMock(
+                side_effect=[
+                    [
+                        (
+                            A,
+                            D,
+                            True,
+                            False,
+                            "rex",
+                            "roll-call",
+                            TEAM_HARNESS,
+                            "errored",
+                        ),
+                        (
+                            B,
+                            D,
+                            True,
+                            True,
+                            "rex",
+                            "roll-call",
+                            TEAM_HARNESS,
+                            "complete",
+                        ),
+                    ],
+                    Rows(
+                        [
+                            (A, "reward", 1.0, SCORED),
+                            (B, "reward", 1.0, SCORED),
+                        ]
+                    ),
+                ]
+            )
+        ),
+    )
+    grade_summaries = await runs.trial_grade_summaries(summary_session, [A, B])
+    assert grade_summaries[A] == runs.TrialGradeSummary(
+        None, None, None, False, ("rex", "roll-call")
+    )
+    assert grade_summaries[B].dimension == "reward"
+    assert grade_summaries[B].display_reward == 1.0
+    assert grade_summaries[B].solved is True

@@ -124,3 +124,31 @@
   status: pass
   method: "Read Hosted team-harness section (lines 2995-3030) in full against retained_agent_metadata.py, trial_policy.py, score_projection.py, and trial_projection.py; earlier sections were not re-read."
   details: "Updated Hosted team-harness section (lines 2995-3030) after PR #4320 review fixes (MAX_INGEST_JSON_BYTES bound on result.json in _team_seat_directories and errored grade_status parity across outcome_class, _grade_status, compute_family, and TrialDetail)."
+- note: "okf/architectures/dataset-loading-pipeline.md"
+  by: "antigravity/sta-1075-team-ingest-and-rubrics"
+  at: "2026-12-22T10:34:17.685574Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 3 notes with rg for list_trials, trial_reward_summaries, grade_status, withheld, display_reward, and apply_trial_grade_summary (0 hits); none of these notes were read in full."
+  details: "Dependency-only: routers/trials.py list_trials now routes reward_dimension/reward/solved through trial_projection.apply_trial_grade_summary to match load_trial_detail on withheld/errored/incomplete grade_status; these notes were not modified."
+- note: "okf/architectures/live-events.md"
+  by: "antigravity/sta-1075-team-ingest-and-rubrics"
+  at: "2026-12-22T10:34:17.685574Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 3 notes with rg for list_trials, trial_reward_summaries, grade_status, withheld, display_reward, and apply_trial_grade_summary (0 hits); none of these notes were read in full."
+  details: "Dependency-only: routers/trials.py list_trials now routes reward_dimension/reward/solved through trial_projection.apply_trial_grade_summary to match load_trial_detail on withheld/errored/incomplete grade_status; these notes were not modified."
+- note: "okf/architectures/prepared-display-reads.md"
+  by: "antigravity/sta-1075-team-ingest-and-rubrics"
+  at: "2026-12-22T10:34:17.685574Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all 3 notes with rg for list_trials, trial_reward_summaries, grade_status, withheld, display_reward, and apply_trial_grade_summary (0 hits); none of these notes were read in full."
+  details: "Dependency-only: routers/trials.py list_trials now routes reward_dimension/reward/solved through trial_projection.apply_trial_grade_summary to match load_trial_detail on withheld/errored/incomplete grade_status; these notes were not modified."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "antigravity/sta-1075-team-ingest-and-rubrics"
+  at: "2026-12-22T10:34:20.280443Z"
+  kind: reread
+  status: pass
+  method: "Read Hosted team-harness section (lines 2995-3034) in full against evaluation_config.py, trial_policy.py, trial_projection.py, routers/trials.py, runs.py, and score_projection.py; earlier sections were not re-read."
+  details: "Updated Hosted team-harness section (lines 2995-3034) after PR #4320 round-6 fixes (fail-closed frozen team_seats in evaluation_config and shared grade_status_unscored / apply_trial_grade_summary across detail, /trials list, and runs.trial_grade_summaries)."

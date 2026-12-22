@@ -33,6 +33,14 @@ from ge_core.ports.runner import RunStatus
 #: A replacement in these statuses blocks another regrade.
 GRADING_REPLACEMENT_ACTIVE = (RunStatus.PENDING, RunStatus.RUNNING)
 
+#: `Trial.grade_status` values that never project or display a scored reward.
+UNSCORED_GRADE_STATUSES = frozenset({"withheld", "incomplete", "errored"})
+
+
+def grade_status_unscored(grade_status: str | None) -> bool:
+    """Whether *grade_status* suppresses scored reward and solved projection/display."""
+    return grade_status in UNSCORED_GRADE_STATUSES
+
 
 def authoritative_trial(trial: type[Trial]) -> sa.ColumnElement[bool]:
     """Exclude a trial once a successful, completely graded retry replaced it, and a

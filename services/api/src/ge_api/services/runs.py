@@ -115,6 +115,7 @@ from ge_api.services.trial_policy import (
     agent_worked_sql,
     authoritative_trial,
     counted_trial,
+    grade_status_unscored,
     leaderboard_counted_trial,
     listed_graded_run,
 )
@@ -300,6 +301,7 @@ async def trial_grade_summaries(
     counted: dict[UUID, bool] = {}
     families: dict[UUID, tuple[str, str] | None] = {}
     agents: dict[UUID, str] = {}
+    grade_statuses: dict[UUID, str | None] = {}
     for (
         trial_id,
         task_id,
@@ -308,6 +310,7 @@ async def trial_grade_summaries(
         org,
         name,
         agent,
+        grade_status,
     ) in await session.execute(
         sa.select(
             Trial.trial_id,
@@ -317,11 +320,13 @@ async def trial_grade_summaries(
             Task.org,
             Task.name,
             Trial.agent_name,
+            Trial.grade_status,
         )
         .outerjoin(Task, Task.task_id == Trial.task_id)
         .where(Trial.trial_id == ids)
     ):
         agents[trial_id] = agent
+        grade_statuses[trial_id] = grade_status
         tasks[trial_id] = task_id
         worked[trial_id] = bool(did_work)
         counted[trial_id] = bool(is_counted)
@@ -345,6 +350,15 @@ async def trial_grade_summaries(
             scored.setdefault(trial_id, []).append((dimension, value))
     grades: dict[UUID, TrialGradeSummary] = {}
     for trial_id, entries in grouped.items():
+        if grade_status_unscored(grade_statuses.get(trial_id)):
+            grades[trial_id] = TrialGradeSummary(
+                None,
+                None,
+                None,
+                False,
+                families.get(trial_id),
+            )
+            continue
         rule, did_work = row_of(rules, tasks.get(trial_id)), worked.get(trial_id, False)
         dimension, reward = display_reward(
             entries, rule, worked=did_work, agent_name=agents[trial_id]

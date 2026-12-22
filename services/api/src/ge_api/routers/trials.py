@@ -155,6 +155,7 @@ from ge_api.services.trial_artifacts import (
 )
 from ge_api.services.trial_gradings import trial_gradings
 from ge_api.services.trial_projection import (
+    apply_trial_grade_summary,
     leaderboard_counted_trial_ids,
     load_trial_detail,
     trial_read,
@@ -915,8 +916,14 @@ async def list_trials(
             and row.finished_at is not None
             and row.job_id in retained_job_ids
         )
-        read.reward_dimension, read.reward = summaries.get(row.trial_id, (None, None))
-        read.solved = solved.get(row.trial_id)
+        reward_dimension, reward = summaries.get(row.trial_id, (None, None))
+        apply_trial_grade_summary(
+            read,
+            grade_status=row.grade_status,
+            reward_dimension=reward_dimension,
+            reward=reward,
+            solved=solved.get(row.trial_id),
+        )
         read.task_version = versions.get(row.task_id) if row.task_id else None
         read.judge = judge_by_job_id.get(row.job_id) if row.job_id else None
         read.human_preference = preferences.get(row.trial_id)

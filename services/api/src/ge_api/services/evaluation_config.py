@@ -62,7 +62,6 @@ from ge_core.harbor.provider_support import (
     recorded_gateway_channels,
 )
 from ge_core.harbor.source_approval import image_digest
-from ge_core.harbor.team_evidence import result_team_seats
 from ge_core.models.credential import (
     AGENT_CREDENTIAL_FILES,
     PROVIDER_CREDENTIAL_ENV_NAMES,
@@ -1501,12 +1500,9 @@ def evaluate_configuration(
     )
     team_seat_doc: dict[str, dict[str, object]] | None = None
     if is_team:
-        raw_seats = team_seats
-        if raw_seats is None:
-            raw_seats = result_team_seats(trial_payload, raw_keys=True)
-        if not isinstance(raw_seats, Mapping) or not raw_seats:
+        if not isinstance(team_seats, Mapping) or not team_seats:
             return UnrecordedReason.NO_MODEL_INFO
-        team_seat_doc = _normalize_team_seats(raw_seats)
+        team_seat_doc = _normalize_team_seats(team_seats)
         identity = (
             (TEAM_HARNESS, team_digest(team_seat_doc))
             if team_seat_doc is not None

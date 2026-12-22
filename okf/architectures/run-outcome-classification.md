@@ -3019,12 +3019,16 @@ for non-withheld trials lacking rewards and a retry parent, while genuine `rewar
 `score_reward = 0.0`, `solved = false`, `TrialGrade.status = "scored"`.
 
 `TrialDetail` exposes `grader_task_digest`, `rubric_revision`, `grade_status`, and `team_members`
-(`trial_projection.load_trial_detail` queries `TrialTeamMember` only for `team-harness`, clears
-reward/solved for `"withheld"`, `"errored"`, and `"incomplete"` grades, and masks `startup_error`
-when `detail.redacted` is true). `evaluation_config.evaluate_configuration` handles
-`team-harness` before `model_info`, validates config via `_safe_options`/`_safe_environment(allow_team=True)`,
-normalizes trusted seats (allowing omitted `model`, rejecting colliding stripped seat names), hashes
-`lineup_digest = team_digest(...)`, runs the shared judge check, and returns the configuration document
-keyed by `round_identity_digest` without altering other harnesses. Hosted `results.py` ingest wiring
-(`TrialTeamMember` persistence, `reward_valid=False` withholding, and lock-first rubric ingest) is
-tracked separately in STA-1075C.
+(`trial_projection.load_trial_detail` queries `TrialTeamMember` only for `team-harness` and masks
+`startup_error` when `detail.redacted` is true). `trial_policy.grade_status_unscored` and
+`trial_projection.apply_trial_grade_summary` suppress reward and solved values for `"withheld"`,
+`"errored"`, and `"incomplete"` grades consistently across `/trials/{id}` detail, `/trials` list
+(`routers/trials.list_trials`), and shared `runs.trial_grade_summaries`.
+`evaluation_config.evaluate_configuration` handles `team-harness` before `model_info`, validates
+config via `_safe_options`/`_safe_environment(allow_team=True)`, requires explicit frozen
+`team_seats` (failing closed with `NO_MODEL_INFO` when omitted, never falling back to artifact
+`result.json` seats), normalizes seats (allowing omitted `model`, rejecting colliding stripped seat
+names), hashes `lineup_digest = team_digest(...)`, runs the shared judge check, and returns the
+configuration document keyed by `round_identity_digest` without altering other harnesses. Hosted
+`results.py` ingest wiring (`TrialTeamMember` persistence, `reward_valid=False` withholding, frozen
+`JobTeamSeat` loading, and lock-first rubric ingest) is tracked separately in STA-1075C.
