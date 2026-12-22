@@ -7,6 +7,7 @@ import re
 from collections import Counter
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, replace
+from decimal import Decimal
 
 from ge_core.gcp_batch.gpus import (
     GpuRequest,
@@ -50,9 +51,16 @@ SHARED_CORE_VCPUS: dict[str, int] = {
     "f1-micro": 1,
     "g1-small": 1,
 }
+#: A shared-core custom size is billed this fraction of a vCPU, not the 2 its guest
+#: sees (Google's general-purpose VM pricing page, read 2026-12-22).
+SHARED_CORE_CUSTOM_BILLED: dict[str, Decimal] = {
+    "micro": Decimal("0.25"),
+    "small": Decimal("0.5"),
+    "medium": Decimal(1),
+}
 #: Google's shared-core custom names: the size stands where others name vCPUs.
 SHARED_CORE_CUSTOM = re.compile(
-    r"e2-custom-(?P<size>micro|small|medium)-(?P<mb>[0-9]+)"
+    rf"e2-custom-(?P<size>{'|'.join(SHARED_CORE_CUSTOM_BILLED)})-(?P<mb>[0-9]+)"
 )
 
 

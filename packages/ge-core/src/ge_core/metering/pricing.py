@@ -15,7 +15,10 @@ from decimal import ROUND_HALF_UP, Decimal, localcontext
 from fractions import Fraction
 from uuid import UUID
 
-from ge_core.gcp_batch.machine_types import SHARED_CORE_CUSTOM
+from ge_core.gcp_batch.machine_types import (
+    SHARED_CORE_CUSTOM,
+    SHARED_CORE_CUSTOM_BILLED,
+)
 from ge_core.metering.transfer import TransferKind as TransferKind
 from ge_core.metering.usage import PriceSource
 
@@ -34,13 +37,6 @@ FAMILY_SKU: dict[str, str] = {
     "c2d": "C2D AMD",
     "c3": "C3",
     "c2": "Compute optimized",
-}
-#: Google bills a shared-core custom VM this fraction of a vCPU, not the 2 its guest
-#: sees (general-purpose VM pricing page, read 2026-12-22).
-SHARED_CORE_BILLED_VCPUS: dict[str, Decimal] = {
-    "micro": Decimal("0.25"),
-    "small": Decimal("0.5"),
-    "medium": Decimal(1),
 }
 #: Accelerator -> the name its GPU SKU starts with.
 GPU_SKU: dict[str, str] = {
@@ -420,11 +416,13 @@ def is_gpu_part(part: str | None) -> bool:
 
 
 def _billed_vcpus(shape: AttemptShape) -> Decimal:
-    """The vCPUs Google bills: the table's fraction for a shared-core custom VM,
-    whatever count the caller gave, else that count."""
+    """The vCPUs Google bills: a shared-core custom VM's fraction whatever count the
+    caller gave, else that count; with no count, none."""
+    # Review finding shown invalid: no `+` suffix reaches an E2 name. `attached_shape`
+    # joins one to n1 (attached T4) or a VM's own GPUs, and the API refuses `+`.
     shared = SHARED_CORE_CUSTOM.fullmatch(shape.machine_type or "")
-    if shared:
-        return SHARED_CORE_BILLED_VCPUS[shared["size"]]
+    if shared and shape.vcpus:
+        return SHARED_CORE_CUSTOM_BILLED[shared["size"]]
     return shape.vcpus or Decimal(0)
 
 

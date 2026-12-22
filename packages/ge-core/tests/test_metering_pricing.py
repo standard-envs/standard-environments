@@ -700,3 +700,10 @@ def test_a_numbered_custom_vm_is_billed_every_vcpu() -> None:
     found = estimate(shape, Decimal(360_000), E2_CUSTOM, OCT)
     assert found is not None and found.cents == 880
     assert part_uses(shape)[CPU_PART] == Decimal(2)
+
+
+def test_a_shared_core_vm_with_no_vcpu_count_holds_no_cpu() -> None:
+    """With no count it stays unpriced, so it takes no share of the CPU bill."""
+    shape = _batch(machine_type="e2-custom-micro-2048", vcpus=None, memory_mib=2048)
+    assert estimate(shape, Decimal(3600), E2_CUSTOM, OCT) is None
+    assert CPU_PART not in part_uses(shape)
