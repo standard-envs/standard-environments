@@ -174,9 +174,7 @@ variable "runner_image_repositories" {
   default     = []
 }
 
-# This project's repositories that hold a trial's images. Review note: the project-wide
-# reader role above still covers them on purpose. IAM changes take minutes to spread, so
-# these grants ship first and that role goes in a later release (STA-1416).
+# This project's repositories that hold a trial's images.
 locals {
   trial_image_repositories = setunion(var.runner_image_repositories, [
     google_artifact_registry_repository.ge.repository_id,
@@ -184,6 +182,8 @@ locals {
   ])
 }
 
+# Review note: this does not narrow the runner yet. Its project-wide reader (runner_project_roles)
+# stays until STA-1424 removes it in a later release, since an IAM change takes minutes to spread.
 resource "google_artifact_registry_repository_iam_member" "runner_reads_images" {
   for_each   = local.trial_image_repositories
   location   = var.region
@@ -194,6 +194,8 @@ resource "google_artifact_registry_repository_iam_member" "runner_reads_images" 
 
 # The worker resolves the runner image and sizes each image a job stages. A size it
 # cannot read refuses a hosted team; any other job only warns and may get too small a disk.
+# Review note: this does not narrow the worker yet. Its project-wide reader (worker_roles) stays
+# until STA-1424 removes it in a later release, since an IAM change takes minutes to spread.
 resource "google_artifact_registry_repository_iam_member" "worker_reads_images" {
   for_each   = local.trial_image_repositories
   location   = var.region
