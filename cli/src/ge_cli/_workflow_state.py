@@ -167,28 +167,37 @@ def key_path(workflow_id: str) -> Path:
     return home() / "keys" / workflow_id
 
 
-def display_address(base_url: str) -> str:
-    """Show the API host, port and path without userinfo, query or fragment."""
+_INVALID_ADDRESS = "invalid API address"
+
+
+def _workflow_base_url(value: object) -> str:
+    """Require a path prefix so the workflow endpoint stays in the request path."""
+    if not isinstance(value, str) or "?" in value or "#" in value:
+        raise _push.PushRefused(_INVALID_ADDRESS)
+    return value.rstrip("/")
+
+
+def display_address(base_url: object) -> str:
+    """Show the API host, port and path without userinfo."""
     try:
-        parts = urlsplit(base_url)
-    except ValueError:
-        return "invalid API address"
-    host = parts.netloc.rpartition("@")[2]
+        parts = urlsplit(_workflow_base_url(base_url))
+    except (_push.PushRefused, ValueError):
+        return _INVALID_ADDRESS
     if not parts.hostname:
-        return "invalid API address"
-    return parts._replace(netloc=host, query="", fragment="").geturl().rstrip("/")
+        return _INVALID_ADDRESS
+    return parts._replace(netloc=parts.netloc.rpartition("@")[2]).geturl()
 
 
-def workflow_url(base_url: str, workflow_id: str) -> str:
+def workflow_url(base_url: object, workflow_id: str) -> str:
     """Validate *base_url* and return the workflow endpoint URL."""
-    address = base_url.rstrip("/")
+    address = _workflow_base_url(base_url)
     try:
         _push.check_url(address)
     except _push.PushRefused as exc:
         message = str(exc).replace(address, display_address(address), 1)
         raise _push.PushRefused(message) from exc
     except ValueError as exc:
-        raise _push.PushRefused("invalid API address") from exc
+        raise _push.PushRefused(_INVALID_ADDRESS) from exc
     return f"{address}/workflows/{workflow_id}"
 
 

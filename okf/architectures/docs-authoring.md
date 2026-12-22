@@ -124,7 +124,7 @@ the child's environment only, and `trial` follows a hosted trial's steps and exi
 unless it completes. The command table lists all three.
 The workflow tracing section covers connecting a project (verifying the address,
 key and workflow against `GET /workflows/{workflow_id}` before writing), the
-user-held key, status (including the saved API address), off, the detached hook,
+user-held key, status (including how to correct an invalid API address), off, the detached hook,
 named runs, seats, lanes and ending a run.
 It lists the credentials the uploader masks, the symlink rules and how
 to sign back in. It covers resumed sessions, retries and which session pauses

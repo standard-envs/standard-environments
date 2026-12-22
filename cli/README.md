@@ -277,8 +277,12 @@ copy both the ID and key again from the workflow page.
 
 Workflow tracing is not supported on Windows yet. `se workflow status`
 shows the connection, API address (or `not signed in`), last sent batch
-and last uploader error. The displayed address omits the username, password,
-query and fragment. A project without a saved workflow key is off.
+and last uploader error. The displayed address omits the username and password.
+The saved URL must be text without a query (`?`) or fragment (`#`). Otherwise
+`connect` exits 1 before asking for the key, and the uploader records an error.
+If status shows `invalid API address`, sign in again with
+`se auth --url https://<site>/api/ge`.
+A project without a saved workflow key is off.
 Set `SE_WORKFLOW_ID` to a nonempty UUID to override the project
 file or supply the ID without one. If a project's file names a workflow you
 have a saved key for, the project sends sessions there unless you run

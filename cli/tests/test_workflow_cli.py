@@ -959,7 +959,6 @@ def test_workflow_output_omits_url_credentials(tmp_path, monkeypatch, case):
     scheme = "http" if case == "http" else "https"
     address = f"{scheme}://example.test:8443/api/ge"
     private = f"{scheme}://fixture-user:fixture-pass@example.test:8443/api/ge"
-    private += "?token=fixture-query#fixture-fragment"
     _push.save_login(_push.Login(url=private, key="login-token"))
     config = tmp_path / ".se" / "workflow.json"
     config.parent.mkdir()
@@ -984,3 +983,51 @@ def test_workflow_output_omits_url_credentials(tmp_path, monkeypatch, case):
     if "fixture-" in result.output:
         pytest.fail("printed private URL components")
     assert address in result.output
+
+
+@pytest.mark.parametrize("command", ["connect", "status"])
+@pytest.mark.parametrize(
+    "url",
+    [
+        42,
+        None,
+        {"url": API_URL},
+        API_URL + "?token=fixture-query",
+        API_URL + "#fixture-fragment",
+        API_URL + "?",
+        API_URL + "#",
+        pytest.param(
+            "https://fixture-user:fixture-pass@example.test:8443/api/ge"
+            "?token=fixture-query#fixture-fragment",
+            id="private-components",
+        ),
+    ],
+)
+def test_workflow_invalid_saved_address(tmp_path, monkeypatch, command, url):
+    """Refuse a damaged or ambiguous API address before asking for a key."""
+    from ge_cli import _push, _workflow_state
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("SE_CONFIG_HOME", str(tmp_path / "config"))
+    login = _push.save_login(_push.Login(url=API_URL, key="login-token"))
+    login.write_text(json.dumps({"url": url, "key": "login-token"}))
+    config = tmp_path / ".se" / "workflow.json"
+    config.parent.mkdir()
+    original = json.dumps({"workflow_id": WORKFLOW_ID})
+    config.write_text(original)
+    key = _workflow_state.key_path(WORKFLOW_ID)
+    key.parent.mkdir(parents=True)
+    key.write_text("original-key")
+    monkeypatch.setattr(_push, "client", lambda: pytest.fail("attempted HTTP"))
+
+    args = ["status"] if command == "status" else ["connect", WORKFLOW_ID]
+    result = CliRunner().invoke(app, ["workflow", *args])
+    if command == "connect":
+        assert result.exit_code == 1
+        assert result.output.strip() == "error: invalid API address", result.exception
+    else:
+        assert result.exit_code == 0, result.exception
+        assert "Address: invalid API address" in result.output
+    assert "fixture-" not in result.output
+    assert config.read_text() == original
+    assert key.read_text() == "original-key"

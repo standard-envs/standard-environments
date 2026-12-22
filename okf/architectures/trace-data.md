@@ -93,8 +93,15 @@ distinguishes a missing login, an unreachable address, a rejected key (401)
 and a missing workflow or mismatched key (403). Other HTTP errors include
 the status code. These failures exit 1 without changing the project, key
 or tracing history. Success prints the workflow name, ID and address.
-Displayed addresses omit userinfo, query and fragment. The CLI replaces
-the submitted key in the name and turns nonprintable characters into spaces.
+Displayed addresses omit userinfo. The CLI replaces the submitted key in
+the name and turns nonprintable characters into spaces.
+
+Workflow requests append their path to the saved URL. A non-string value
+or a literal `?` or `#`, even at the end, makes that URL invalid. In this
+case `connect` refuses before prompting, `done` cannot send an end, and the
+uploader records the failure without sending. `status` shows
+`invalid API address` and exits normally. Run `se auth --url https://<site>/api/ge`
+again to correct the address.
 
 The command stores the UUID in `.se/workflow.json` at the
 Git root, or the current directory outside Git. It prompts for the workflow key

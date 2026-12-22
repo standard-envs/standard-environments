@@ -1420,3 +1420,25 @@ def test_off_resume_for_unseen_session_creates_no_state(transcript, sent, monkey
     assert not sent
     assert not state.sessions(Path.cwd(), WORKFLOW)
     assert not (state.home() / "sessions").exists()
+
+
+@pytest.mark.parametrize("url", [42, URL + "?query", URL + "#fragment"])
+def test_invalid_saved_address_records_upload_error(transcript, sent, url, monkeypatch):
+    """A bad address leaves the last turn available for the next hook."""
+    from ge_cli._workflow_upload import upload
+
+    login = _push.load_login()
+    _push.login_path().write_text(json.dumps({"url": url, "key": login.key}))
+    transcript.write_text(_answer("final"))
+    with monkeypatch.context() as patch:
+        patch.setattr(_push, "client", lambda: pytest.fail("attempted HTTP"))
+        upload(_event(transcript, "SessionEnd"))
+    assert not sent
+    row = state.sessions(Path.cwd(), WORKFLOW)[0][1]
+    assert row["last_error"]["message"] == "invalid API address"
+
+    _push.save_login(login)
+    upload(_event(transcript, "PostToolUse"))
+    assert sent[0][1]["steps"][0]["message"] == "final"
+    assert sent[1] == ("end", {"run": transcript.stem})
+    assert state.sessions(Path.cwd(), WORKFLOW)[0][1]["last_error"] is None
