@@ -153,13 +153,18 @@ def _evidence_parts(grade: ComparableGrade) -> tuple[str | None, str | None] | N
     return tree_ref, local_digest
 
 
+def _score(grade: Any) -> float | None:
+    """The score a grade row gave: its reward when its status is scored, else None."""
+    return grade.reward if grade.status == RewardStatus.SCORED.value else None
+
+
 def _comparable_key(grade: ComparableGrade) -> _ComparableKey | None:
     """The comparable run identity for *grade*, or None when unusable or unproven."""
     task_digest = (grade.task_digest or "").strip() or None
+    score = _score(grade)
     if (
-        grade.status != RewardStatus.SCORED.value
-        or grade.reward is None
-        or not math.isfinite(grade.reward)
+        score is None
+        or not math.isfinite(score)
         or not grade.judge
         or not grade.judge.strip()
         or grade.judge == NO_JUDGE
@@ -474,14 +479,14 @@ async def visible_grades(
 
 def scored_grades(grades: Sequence[Any]) -> list[Any]:
     """The `visible_grades` rows that gave a score, which both grader cards count."""
-    return [g for g in grades if g.reward is not None]
+    return [g for g in grades if _score(g) is not None]
 
 
 async def board_judging(
     session: AsyncSession, board_id: UUID, grades: Sequence[Any]
 ) -> dict[str, Any]:
-    """The judging summary of a board's runs over `visible_grades`' rows that carry a
-    reward, so a null reward names no judge, source or contract."""
+    """The judging summary of a board's runs over `visible_grades`' rows that gave a
+    score, so any other grade names no judge, source or contract."""
     rows = scored_grades(grades)
     selectors = await judge_selectors_for_jobs(
         session, {r.grading_job_id for r in rows}

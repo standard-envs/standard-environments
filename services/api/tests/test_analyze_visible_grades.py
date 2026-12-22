@@ -28,7 +28,7 @@ def _grade(run, grade_trial, job, reward, **extra: Any) -> SimpleNamespace:
         grade_trial_id=grade_trial,
         grading_job_id=job,
         reward=reward,
-        status="scored" if reward is not None else "failed",
+        status=extra.get("status", "scored" if reward is not None else "errored"),
         task_id=extra.get("task_id"),
         task_digest=None,
         task_version=extra.get("task_version", 1),
@@ -403,12 +403,15 @@ async def test_both_grader_cards_count_one_judge_once_and_only_scored_grades(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """One model's CLI and API-key routes are one judge (principal, 2026-11-28), and a
-    run whose grades gave no score is in neither card's total."""
-    run, unscored, by_cli, by_key = (uuid4() for _ in range(4))
+    grade that gave no score (none, `errored` or `missing`) is in neither card."""
+    run, unscored, errored, missing, by_cli, by_key = (uuid4() for _ in range(6))
     grades = [
         _grade(run, run, by_cli, 0.4),
         _grade(run, uuid4(), by_key, 0.6, retry_of_trial_id=run),
         _grade(unscored, unscored, by_cli, None),
+        # A reward beside another status: one dimension errored, or none named `reward`.
+        _grade(errored, errored, by_cli, 0.9, status="errored"),
+        _grade(missing, missing, by_cli, 0.8, status="missing"),
     ]
     route = "openai/byok/anthropic/claude-haiku-5-5"
     selectors = {

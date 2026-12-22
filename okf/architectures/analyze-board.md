@@ -1597,9 +1597,10 @@ The board build adds three sections to the document, and the status read adds on
   `grading_job_id` and non-null `Trial.job_id` values passed to `trial_visible_to` and
   `job_visible_to` via `candidate_job_ids` (keeping `IN` and both STA-949 laterals), while
   admin calls keep the `grade_roots` subquery without building unused candidates. `regrades` and
-  `board_judging` both use only the rows with a reward (`scored_grades`, STA-1230), so on every
-  lane a null reward counts in neither grader card, names no judge and adds no lookup, source,
-  contract or count. It reads each grade's judge from its grading job's `REWARDKIT_JUDGE`,
+  `board_judging` both use only the rows with status `scored` and a reward (`scored_grades`,
+  STA-1230; comparable grades pass the same test), so on every lane an `errored` or `missing`
+  grade, even one with a reward, counts in neither grader card, names no judge and adds no lookup,
+  source, contract or count. It reads each grade's judge from its grading job's `REWARDKIT_JUDGE`,
   `REWARDKIT_MODEL` and effort selector (`jobs.judge_selectors_for_jobs`) and names it by model
   and recorded effort (`counted_judge_label` over `evaluation_config.judge_model_identity`), so
   a CLI and an API-key route of one model at one level are one judge (principal, 2026-11-28).
