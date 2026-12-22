@@ -93,12 +93,13 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
   const summaryKey = [...summaryScope, ...(live.freshAfter > 0 ? ["sync-fallback", live.freshAfter] : [])];
   // First and last groups cannot rely on a stored page to refresh the list.
   const summaryWake = enabled && navigationRestored && revision === null;
+  const groupsSubject = ownerKind === "dataset" ? liveSubject.comparisonDefinition(benchmarkId) : liveSubject.benchmarkGroups(benchmarkId);
   // The first read waits for a stream that hears the definition, so its ready asks for no second read (ADR-0049).
   // Review finding (a warm board's selector waits for the ready) shown invalid: the definition re-read
   // runs with or without a Zero row, while the table continues to paint from Zero.
   // Review finding (a Standard page with no group waits two readies) shown invalid: subscribing the page
   // earlier would reopen the stream on the warm Zero path; the extra wait has its own 1 s deadline.
-  const readSummary = useLeaderboardRestEnabled({ key: hashKey(summaryKey), subject: liveSubject.comparisonDefinition(benchmarkId, devUserId),
+  const readSummary = useLeaderboardRestEnabled({ key: hashKey(summaryKey), subject: groupsSubject,
     scope: hashKey(summaryScope), enabled: enabled && navigationRestored, eligible: summaryWake && live.freshAfter === 0, hasRow: false });
   const summaryRead = useBenchmarkQuery<Awaited<ReturnType<typeof owner.summary>>>({
     queryKey: summaryKey,
@@ -112,12 +113,9 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
     refetchOnWindowFocus: false,
     enabled: readSummary,
   });
-  // Review finding (dataset guard hides the custom wake) shown invalid: the guard scopes
-  // the public subject only; both current custom readers subscribe to the recipient subject.
-  // Review finding (public viewer cannot subscribe to its key) shown invalid: admission
-  // checks the recipient's identity; only delivery depends on the writer's grant audience.
+  // The viewer's own subject also names a personal dataset group, and a share that was withdrawn or reduced.
   useLiveSubjects([
-    summaryWake && ownerKind === "dataset" && liveSubject.comparisonDefinition(benchmarkId),
+    summaryWake && groupsSubject,
     summaryWake && liveSubject.comparisonDefinition(benchmarkId, devUserId),
   ], summaryKey);
   const summaryRefused = useQueryScopeAccessRefused(summaryScope);
@@ -310,6 +308,8 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
     const list = await summaryRead.refetch();
     if (list.isSuccess && pageRefused && restEnabled) await restQuery.refetch({ cancelRefetch: false });
   };
+  /** Read the group list for a Refresh whose page read will not: a stored row keeps its stamp, and a dataset's Refresh reads no page. */
+  const refreshList = () => { if (live.updatedAt !== undefined || ownerKind === "dataset") void summaryRead.refetch(); };
   const groupSettings = groupsQuery.data;
   const selectedGroup = groupSettings?.groups.find(/** Find the selected saved group. */ (g) => g.group_id === groupId) ?? (groupId ? undefined : groupSettings?.groups[0]);
   const settings = <div className="space-y-3">
@@ -353,7 +353,7 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
     }} />}
     </>}
   </div>;
-  return { settings, query, groupsQuery, retry: summaryRefused ? retryList : query.refetch, summaryRefused, pageRefused, live, changedAt, selectedGroup, groupId, partitionId, effectiveGroupId, chooseComparison, revision, setRevision, offset, setOffset, navigationRestored };
+  return { settings, query, groupsQuery, retry: summaryRefused ? retryList : query.refetch, refreshList, summaryRefused, pageRefused, live, changedAt, selectedGroup, groupId, partitionId, effectiveGroupId, chooseComparison, revision, setRevision, offset, setOffset, navigationRestored };
 }
 
 /** Partition choice, coverage and exclusion counts for the selected comparison. */

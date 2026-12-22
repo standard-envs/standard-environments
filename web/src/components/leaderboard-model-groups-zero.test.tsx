@@ -70,6 +70,17 @@ it("opens from the stored row with no REST page read and no settings read", asyn
   expect(reads("/default")).toHaveLength(1);
 });
 
+it("reads the setup once on Refresh now, which the stored row's unchanged stamp would not ask for", async () => {
+  const { reads } = mount();
+  await screen.findByRole("table", { name: "Ranked configurations" });
+  await waitFor(() => expect(reads("/summary")).toHaveLength(1));
+  fireEvent.click(screen.getByRole("button", { name: "Refresh now" }));
+  await waitFor(() => expect(reads("/summary")).toHaveLength(2));
+  await waitFor(() => expect(reads()).toHaveLength(1));
+  await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+  expect(reads("/summary")).toHaveLength(2);
+});
+
 it("reads the editor's choices once, when the editor opens", async () => {
   const { reads } = mount();
   fireEvent.click(await screen.findByRole("button", { name: /Manage model groups/ }));

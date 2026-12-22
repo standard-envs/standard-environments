@@ -574,8 +574,6 @@ async def write_model_settings(
     from ge_api.services.live_changes import notify_comparison_definition
 
     if definition_changed:
-        # Review finding (public Model viewers need a broadcast) shown invalid:
-        # custom recipe writes name recipients; the other public readers retain focus.
         await notify_comparison_definition(
             session,
             context.owner.owner_id,

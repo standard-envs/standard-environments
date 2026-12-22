@@ -5,7 +5,7 @@ description: "Visible cold reads can wait up to one second for live subscription
 resource: "web/src/lib/zero-leaderboard-page.ts"
 tags: [adr, leaderboard, zero, live-events]
 status: stable
-timestamp: "2026-12-21"
+timestamp: "2026-12-22"
 sources:
   - "web/src/lib/zero-leaderboard-page.ts"
   - "web/src/lib/live-events.tsx"
@@ -17,11 +17,13 @@ sources:
 related:
   - "okf/architectures/live-events.md"
   - "okf/architectures/zero-display-sync.md"
+  - "okf/adrs/adr-0080-benchmark-group-notice-readers.md"
 links:
   - "https://linear.app/standard-environments/issue/STA-901"
   - "https://linear.app/standard-environments/issue/STA-860"
   - "https://linear.app/standard-environments/issue/STA-1131"
   - "https://linear.app/standard-environments/issue/STA-1213"
+  - "https://linear.app/standard-environments/issue/STA-970"
 ---
 
 # ADR-0049: Subscribe before the first cold leaderboard fallback
@@ -41,8 +43,12 @@ Definitions and editor choices retain their own reads and subscriptions.
 ## Summaries and Analyze model rows (2026-12-17)
 
 Three more cold first reads now wait the same way: the Standard group summary,
-the Model group summary and Analyze's model rows. The summaries wait on the
-viewer's comparison definition subject and the rows on the leaderboard subject.
+the Model group summary and Analyze's model rows. On a custom benchmark the
+summaries wait on `benchmark_groups:<benchmark id>`
+([ADR-0080](adr-0080-benchmark-group-notice-readers.md), 2026-12-22), on a dataset
+on its comparison definition subject, and the rows wait on the leaderboard subject.
+A reader whose benchmark page already has a stream open waits for the one that
+adds this subject, within the same one-second deadline.
 Before this, each read started before the server listened, and the ready that
 followed read it again. On an Analyze cold load in production that meant the
 3.4 MB model-groups read twice.

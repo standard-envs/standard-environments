@@ -236,6 +236,8 @@ one LISTEN connection per replica, and the SSE response shape of the Task QA str
   the other failed queries.
 - A stream carries only subject names ("this changed"), never data. Resource access is
   checked when the tab subscribes, with the read rules Zero and REST use (`sync_reads`).
+  `benchmark_groups` is checked again before each delivery
+  ([ADR-0080](../adrs/adr-0080-benchmark-group-notice-readers.md)).
   Operator subjects also revalidate before ready, changed batches and reconnect resyncs;
   demotion removes them from the open stream. An operator-bearing stream whose identity
   becomes inactive, deleted or tombstoned loses all subscriptions. The re-check
@@ -632,6 +634,7 @@ writes send neither subject.
 | `community` | none | any signed-in viewer: a published custom benchmark changed or was unpublished; the Community list uses this for search or REST fallback, while Zero keeps the unfiltered list current |
 | `platform_models` | none | any signed-in viewer: a stored platform listing a roster or judge read had already answered with changed; sent by `refresh_platform_catalogs` (no table trigger) when a stored public list or a gateway `/model/info` listing changed, and by `scripts/dev_db.py` when an isolated stack's seed stores a first gateway list, queued with `notify_platform_model_pages` in the same commit as the `platform_catalogs` or `gateway_platform_catalogs` write (an unchanged write sends nothing), also sent in a harness release sync transaction when its live version list changes; picked cards hear it through `usePickerRoster`, including with Zero, while `useAgentRoster` handles the REST fallback; also heard by `useJudgeCatalog` and the vault's roster read |
 | `leaderboard` | benchmark or dataset id | any signed-in viewer (`open_id`: the key must be a row id): a stored leaderboard page of that owner was written, a dataset's rounds header was built or deleted, or a held score mark was written on that header (a public job scored in a run still going); `notify_leaderboard_pages` also sends a dataset's subject when a name, analysis link, effort level or round id its leaderboard reads changed |
+| `benchmark_groups` | benchmark id | viewers `benchmark_access` lets read the custom benchmark (`rest` kind), asked again before each delivery: a Standard or Model group was saved or deleted, or a member added, dropped, moved or repointed |
 | `comparison_definition` | owner UUID, optionally followed by recipient account | the public dataset form uses `open_id`. The recipient form uses the same exact account check as `user:<id>`. |
 | `activity` | none | the owner alone (`owner` kind): Settings > Activity |
 
@@ -672,15 +675,20 @@ that changes the saved definition, including the campaign writer that updates th
 Community group. Saving the same definition sends no definition wake. A first save can
 send a wake before any page is built. A public dataset setup names the dataset. Personal
 dataset setups name their creator, and custom benchmarks name the owner and current
-explicit grantees. Repeating the same owner and recipient in one transaction sends one
+explicit grantees. For a custom benchmark the same call also sends
+`benchmark_groups:<benchmark id>`, which reaches every other reader: an operator without
+a share, an organization member, and any signed-in reader of a published benchmark
+(STA-970). The Standard and Model group lists and an open Model editor follow it.
+Analyze's Model rows do not, since a Model save rebuilds the page and that
+completion wakes them. Repeating the same owner and recipient in one transaction sends one
 notice. A custom benchmark member add, drop or version repoint sends the same
-recipient-scoped wake even before the first Model group exists, and a member reorder that
+wakes even before the first Model group exists, and a member reorder that
 moves any member's place sends it too, so an open editor's choices read shows the new
 order. The rewrite sends nothing when it neither drops a member nor writes an ordinal; a
 drop sends the wake even when no survivor moves, and so does closing a gap a task deletion
 left, because that gap still moves a member's place. `_rewrite_members` notifies on a drop
 or on the row count of its one ordinal UPDATE. Share deletion and Edit-to-View downgrade
-name only the old recipient in the transaction that changes the grant. An open custom
+name only the old recipient in the transaction that changes the grant, and send no `benchmark_groups`. An open custom
 benchmark detail follows its viewer's recipient subject on every tab for View and Edit
 access. It rereads that account's exact benchmark detail key and refreshes its member list
 when the list is active. These reads run independently so a member read cannot delay
@@ -696,8 +704,8 @@ When a completed page changes, its Standard or Model reader lets earlier metadat
 settle before reading that page's summary and any open Model editor's choices again.
 A stored page that arrives before its summary has been read marks just that summary
 stale, so enabling the read fetches once instead of showing an older group list.
-Analyze's active Model rows query listens to the same definition subject as its summary
-and to the owner's leaderboard completion. Both can re-read the rows key, even if the
+Analyze's active Model rows query listens to the viewer's own definition subject, as its summary
+does, and to the owner's leaderboard completion. Both can re-read the rows key, even if the
 last page was settled. A completion during the definition read is carried into its next read.
 When custom SE Analyze uses REST for ownership, the one read follows the viewer's
 recipient definition subject and user_runs subject. Ready catch-up and changed subjects
@@ -922,7 +930,10 @@ down). A disconnect also disqualifies streams spanning the gap from proving a co
 through `readable_subjects` and the `LIVE_KINDS` registry, sends `event: ready` with the
 subjects it kept, then one `data:` frame per batch of changed subjects. Operator and owner membership
 come from that registry, and `refresh_privileged_subjects` reauthenticates the copied request
-headers before ready and each changed batch or resync. One credential check runs at a time;
+headers before ready and each changed batch or resync. The same call checks a
+`benchmark_groups` subject (`guarded_subjects`) in a changed batch only, since the subscribe
+just checked it. That batch waits whole for the answer, so an owner sent both notices of one
+save re-reads once. One credential check runs at a time;
 additional private wakes coalesce and are checked again before delivery.
 The returned account must match the original viewer, and subjects can only be removed from
 the initially admitted set. Revoked or expired credentials silently lose all subscriptions;

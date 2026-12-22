@@ -166,8 +166,8 @@ afterEach(() => {
 const GROUP = "11111111-0000-4000-8000-0000000000aa";
 
 /** Mark the tab's stream ready once it asks for the viewer's comparison definitions, which the first group read waits on. */
-async function readyDefinitions(userId = identityStore.PRESETS.contributor.userId) {
-  await waitFor(() => expect(streamSubjects()).toContain(`comparison_definition:${BENCHMARK_ID}:${userId}`));
+async function readyDefinitions(userId = identityStore.PRESETS.contributor.userId, subject = `comparison_definition:${BENCHMARK_ID}:${userId}`) {
+  await waitFor(() => expect(streamSubjects()).toContain(subject));
   await act(async () => { markReady(); });
 }
 
@@ -2582,7 +2582,8 @@ it("keeps Standard readable and disables editing after a live share downgrade", 
     items: [], total: 0, limit: 50, offset: 0, revision: "current", revisions: [], incomplete: [], unresolved_group_ids: [], building: false, partitions: [], exclusions: {}, ignore_task_versions: false, source_unavailable: false,
   });
   const { client } = renderDetail("leaderboard");
-  await readyDefinitions();
+  // The detail page's stream opens first; the group list waits for the one that hears the benchmark.
+  await readyDefinitions(undefined, `benchmark_groups:${BENCHMARK_ID}`);
   expect(await screen.findByText(/No configuration has completed/)).toBeVisible();
   const create = await screen.findByRole<HTMLButtonElement>("button", { name: "Create group" });
   expect(create).toBeEnabled();

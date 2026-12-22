@@ -74,6 +74,7 @@ LIVE_KINDS: dict[
     "run_group_verdicts": "sync",
     "analysis": "rest",
     "benchmark_analyses": "rest",
+    "benchmark_groups": "rest",
     "harbor_checks": "rest",
     # Review note: as for every `rest` and `sync` kind, access is checked at subscribe
     # (`okf/architectures/live-events.md`): an unshared reader's open stream still hears
@@ -163,12 +164,12 @@ async def notify_comparison_definition(
     benchmark: CustomBenchmark | None = None,
     benchmarks: Iterable[CustomBenchmark] = (),
 ) -> None:
-    """Queue wakes for a public dataset or the affected owners and their recipients;
-    Postgres folds identical notices within the caller's transaction."""
+    """Queue wakes for a public dataset, or for each benchmark's readers and its owner
+    and shares; Postgres folds identical notices within the caller's transaction."""
     if public:
         subjects = [f"comparison_definition:{owner_id}"] if owner_id is not None else []
     else:
-        rows = (benchmark, *benchmarks) if benchmark is not None else benchmarks
+        rows = [*([benchmark] if benchmark is not None else []), *benchmarks]
         audiences = {row.benchmark_id: {row.owner_id} for row in rows}
         if audiences:
             shares = await session.execute(
@@ -185,6 +186,8 @@ async def notify_comparison_definition(
             for benchmark_id, users in sorted(audiences.items())
             for user_id in sorted(users)
         ]
+        # Every other reader: no one lists them, `readable_subjects` admits them.
+        subjects += [f"benchmark_groups:{row.benchmark_id}" for row in rows]
     if subjects:
         changes = (
             sa.func.unnest(sa.cast(subjects, sa.ARRAY(sa.Text)))
@@ -403,6 +406,7 @@ REST_READS: dict[
 ] = {
     "analysis": _rest_readable_analyses,
     "benchmark_analyses": _rest_readable_benchmarks,
+    "benchmark_groups": _rest_readable_benchmarks,
     "harbor_checks": _rest_readable_harbor_checks,
     "trace_folder": _rest_readable_trace_folders,
 }
@@ -489,14 +493,22 @@ def privileged_subjects(subjects: Iterable[str]) -> frozenset[str]:
     )
 
 
+def guarded_subjects(subjects: Iterable[str]) -> frozenset[str]:
+    """Select subjects whose access is asked again before each delivery: that a private
+    benchmark's groups changed is itself private, so an ended grant must not hear it."""
+    return frozenset(s for s in subjects if s.partition(":")[0] == "benchmark_groups")
+
+
 async def refresh_privileged_subjects(
     session: AsyncSession,
     principal: Principal,
     subjects: frozenset[str],
     resolve: Callable[[str], Awaitable[Principal | None]],
+    delivering: frozenset[str] = frozenset(),
 ) -> frozenset[str] | None:
-    """Revalidate privileged subjects on events; None revokes all subscriptions."""
-    privileged = privileged_subjects(subjects)
+    """Revalidate privileged subjects, and guarded ones in *delivering*, on events;
+    None revokes all subscriptions."""
+    privileged = privileged_subjects(subjects) | guarded_subjects(subjects & delivering)
     if not privileged:
         return subjects
     current = await resolve(principal.user_id)

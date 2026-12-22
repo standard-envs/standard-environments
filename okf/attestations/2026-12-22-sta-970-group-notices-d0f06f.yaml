@@ -1,0 +1,59 @@
+- note: "okf/architectures/live-events.md"
+  by: "claude/sta-970-group-notices"
+  at: "2026-12-22T04:39:40.986206Z"
+  kind: reread
+  status: pass
+  method: "Read the stream access bullet, the benchmark_groups table row, the paragraph on the Standard and Model writers' notices and the readable_subjects paragraph against notify_comparison_definition, REST_READS, guarded_subjects and refresh_privileged_subjects in live_changes.py, the frame loop in routers/live.py and the subscribers in leaderboard-group-bar.tsx, leaderboard-model-groups.tsx and benchmark-analyze.tsx. The rest of the note was not read."
+  details: "A custom benchmark's group or member change also sends benchmark_groups, admitted and rechecked by the benchmark read rule."
+- note: "okf/adrs/adr-0049-leaderboard-first-read.md"
+  by: "claude/sta-970-group-notices"
+  at: "2026-12-22T04:39:43.595575Z"
+  kind: reread
+  status: pass
+  method: "Read the Summaries and Analyze model rows section against the subject each useLeaderboardRestEnabled call passes in leaderboard-group-bar.tsx, useModelGroupSummary and benchmark-analyze.tsx. The other sections were not re-read against code."
+  details: "Custom benchmark summaries wait on benchmark_groups."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-970-group-notices"
+  at: "2026-12-22T04:39:46.218522Z"
+  kind: reread
+  status: pass
+  method: "Read the Refresh sentences of the Model groups fallback paragraph against the Refresh handler in benchmark-analyze.tsx and refreshList in leaderboard-group-bar.tsx. The rest of the note was not read."
+  details: "Under Standard, Refresh reads the group list once."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-970-group-notices"
+  at: "2026-12-22T04:41:51.701683Z"
+  kind: reread
+  status: pass
+  method: "Read the paragraph on who a saved comparison wakes against notify_comparison_definition and its callers in custom_benchmarks.py, leaderboard_groups.py and leaderboard_model_groups.py. Searched the note for the group list, its summary route and Refresh now. The rest was not read."
+  details: "A saved comparison wakes every account that may read the benchmark."
+- note: "okf/architectures/live-events.md"
+  by: "claude/sta-970-group-notices"
+  at: "2026-12-22T04:41:54.312708Z"
+  kind: reread
+  status: pass
+  method: "Read the sentence on Analyze's Model rows subjects against the two useLiveSubjects calls in benchmark-analyze.tsx and leaderboard-model-groups.tsx."
+  details: "The Model rows follow the viewer's own subject, not benchmark_groups."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-970-group-notices"
+  at: "2026-12-22T04:41:56.918578Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the four notes for comparison_definition, comparisonDefinition, benchmark_groups, group list, groups/summary, Refresh now, BenchmarkFreshness, definition notice, useRefreshComparisonMetadata, readable_subjects and refresh_privileged: no hits. They were not read."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/sta-970-group-notices"
+  at: "2026-12-22T04:41:56.918578Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the four notes for comparison_definition, comparisonDefinition, benchmark_groups, group list, groups/summary, Refresh now, BenchmarkFreshness, definition notice, useRefreshComparisonMetadata, readable_subjects and refresh_privileged: no hits. They were not read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-970-group-notices"
+  at: "2026-12-22T04:41:56.918578Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the four notes for comparison_definition, comparisonDefinition, benchmark_groups, group list, groups/summary, Refresh now, BenchmarkFreshness, definition notice, useRefreshComparisonMetadata, readable_subjects and refresh_privileged: no hits. They were not read."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-970-group-notices"
+  at: "2026-12-22T04:41:56.918578Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the four notes for comparison_definition, comparisonDefinition, benchmark_groups, group list, groups/summary, Refresh now, BenchmarkFreshness, definition notice, useRefreshComparisonMetadata, readable_subjects and refresh_privileged: no hits. They were not read."

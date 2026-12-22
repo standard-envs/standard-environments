@@ -649,6 +649,8 @@ export const liveSubject = {
   /** Fires when a benchmark's or dataset's leaderboard page is stored, or a held score mark is
    *  written on a dataset's rounds header mid-run; a Building page waits on it. */
   leaderboard: (id: string | null | undefined) => (id ? `leaderboard:${id}` : null),
+  /** A custom benchmark's groups or members changed, for any viewer who may read it; the server checks at each delivery. */
+  benchmarkGroups: (id: string | null | undefined) => (id ? `benchmark_groups:${id}` : null),
   /** A saved comparison changed. Recipient-scoped notices reach only that account. */
   comparisonDefinition: (id: string, recipient?: string) =>
     id ? (recipient === undefined ? `comparison_definition:${id}` : recipient ? `comparison_definition:${id}:${recipient}` : null) : null,
