@@ -1794,6 +1794,17 @@ request, serially across tables sharing the query cache. Queued reads batch only
 within one viewer; cancelling one caller leaves other subscribers active.
 Within each table, best-trial IDs precede expansion-only IDs.
 The endpoint applies job visibility and authoritative-trial visibility on every lane.
+For signed-in non-admin callers (`read_trial_summaries` in `services/api/src/ge_api/services/runs.py`),
+Stage 1 checks `Trial.trial_id = ANY(trial_ids)`, `JobSubmission.kind = 'harbor_run'`,
+`JobSubmission.purged_at IS NULL`, `authoritative_trial(Trial)`, and `trial_evidence_allowed(principal)`,
+and outer-joins `Trial` and `JobSubmission` only where `_direct_trial_summary_grant` holds
+(own trial or `public_task_trial_clause()` paired with own job or `job.task_id = Trial.task_id`
+on `public_task_trial_clause()`, or direct `RunGroupJob` membership in a `shared_group(principal)`).
+If any eligible row yields a null `trial_id` sentinel (unresolved replacement slots, lineage retries,
+organization-only runs, or unauthorized private trials), `read_trial_summaries` discards Stage 1
+and runs one whole-batch fallback anchoring `job_visible_to` and `trial_visible_to` to a
+`candidate_summary_jobs` CTE alongside `authoritative_trial(Trial)` (leaving `organization_run`
+unscoped inside the shared helpers); admin, anonymous, and empty batches remain on the unchanged path.
 Each summary also carries `imported`, the facts its run row carries for an import; it is null
 for a hosted trial.
 Loaded details remain visible during later chunks or errors; collapsing cancels
