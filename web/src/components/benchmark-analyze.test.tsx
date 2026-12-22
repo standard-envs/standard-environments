@@ -400,6 +400,12 @@ it.each([["custom", true], ["dataset", false]] as const)("marks an attempt a ret
   expect(executions.filter((e) => e.lineage?.is_current === false)).toHaveLength(1);
   const [exported] = summarize(executions).configurations;
   expect([exported.runs, exported.retried]).toEqual([executions.length - 1, 1]);
+  // The files keep the replaced attempt's own row and count it once in each summary.
+  const files = vi.mocked(buildExport).mock.results.at(-1)!.value as ReturnType<typeof buildExport>;
+  /** One column of the named file; no cell of these columns or before them holds a comma. */
+  const column = (file: string, name: string) => { const [head, ...rows] = files.find((f) => f.name === file)!.content.trim().split("\n").map((line) => line.split(",")); return rows.map((r) => r[head.indexOf(name)]); };
+  expect(column("executions.csv", "trial_id").sort()).toEqual(executions.map((e) => e.trial_id).sort());
+  for (const file of ["summary_tasks.csv", "summary_configurations.csv"]) expect(column(file, "retried").map(Number).reduce((sum, n) => sum + n, 0)).toBe(1);
 });
 
 it("exports only the lineup's run groups of a custom benchmark, adding criterion text only when asked", async () => {

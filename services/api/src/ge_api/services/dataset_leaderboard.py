@@ -859,18 +859,24 @@ def _scoped_stored_trials(
     return scoped
 
 
+def stored_sample_order() -> tuple[sa.orm.InstrumentedAttribute[Any], ...]:
+    """The stored key that orders a task's repeats, null on a trial never ranked: a
+    regrade and a retry keep the place of the run they stand for."""
+    return (
+        TrialOutcome.order_started_at,
+        TrialOutcome.root_agent_job_id,
+        TrialOutcome.root_finished_at,
+        TrialOutcome.root_trial_id,
+    )
+
+
 def numbered_stored_trials(
     scope: RoundScope, *, ungraded: bool = False, rank_samples: bool = False
 ) -> sa.CTE:
     """The stored eligible trials in *scope* numbered into rounds, before a task's
     versions narrow to one: every trial a round's score depends on."""
     round_pool = scope.round_pool
-    sample_order = (
-        TrialOutcome.order_started_at,
-        TrialOutcome.root_agent_job_id,
-        TrialOutcome.root_finished_at,
-        TrialOutcome.root_trial_id,
-    )
+    sample_order = stored_sample_order()
     ordinal = sa.func.row_number().over(
         partition_by=(
             Trial.evaluation_config_digest,

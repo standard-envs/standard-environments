@@ -1,0 +1,161 @@
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/sta-1284-export-regraded-run"
+  at: "2026-12-22T08:47:02.460193Z"
+  kind: reread
+  status: pass
+  method: "Read the column_version passage and the list of rules that hide or relabel results against EXPORT_COLUMN_VERSION and the method text in analysis-export.ts, roleOf, rounds and summarize in analysis-stats.ts, boardTrials in benchmark-analyze.tsx, authoritative_trial in trial_policy.py, its use in dataset_leaderboard.py, trial_ids in analyze_stats.py and class_of_failure in board_inputs.py. The rest of the note was not re-read."
+  details: "The export's summary files count a regrade by its own outcome and add no second rule for which grade counts; a run and its regrades take one place in the round order; column_version is 3."
+- note: "okf/strategy/ge-analyze-math-audit.md"
+  by: "claude/sta-1284-export-regraded-run"
+  at: "2026-12-22T08:48:13.851544Z"
+  kind: reread
+  status: pass
+  method: "Read the Evaluation statistics section, from the counted run to the scipy check, against passed, passAtK, passHatK, estimate, welch, rounds, perRound, compare, judgeConsistency and judgedRows in analysis-stats.ts; no formula changed. Its lines on judge names, on how a snapshot collects gradings and on refetching were not checked against the code, and the rest of the note was not re-read."
+  details: "No text change: which attempts count is stated in ge-analyze-implementation.md; the formulas over the counted runs are the same."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1284-export-regraded-run"
+  at: "2026-12-22T08:48:16.469097Z"
+  kind: reread
+  status: pass
+  method: "Read the passage on what Export writes (trial_ids, computed_at, trial_runs) against boardTrials in benchmark-analyze.tsx and analyze_stats.py, and the five failure-class rules with the Export CSV sentence against class_of_failure in board_inputs.py, _project_trial in observability.py and roleOf in analysis-stats.ts. The rest of the note was not re-read."
+  details: "No text change: the board is untouched, and the export now counts the regrades the board already lists."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1284-export-regraded-run"
+  at: "2026-12-22T08:48:19.185144Z"
+  kind: reread
+  status: pass
+  method: "Read the Analyze guide lines against the edited analyze-metrics-export paragraph of docs_seed/analyze.json. The rest of the note was not re-read."
+  details: "No text change: the paragraph still lists the files and which attempts their summaries leave out; a regrade is no longer one of them."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/sta-1284-export-regraded-run"
+  at: "2026-12-22T09:34:18.584815Z"
+  kind: reread
+  status: pass
+  method: "After the rebase onto e40e9731a: read the column_version lines, the seven counting rules in order, the regrade paragraph and the round rule against EXPORT_COLUMN_VERSION and the method text in analysis-export.ts, and roleOf, rounds and the regrades column in analysis-stats.ts. The rest of the note was not re-read."
+  details: "Regrades leave the first-match list: a regrade is counted by its own outcome, and the regrades column counts it as well."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1284-export-regraded-run"
+  at: "2026-12-22T09:34:21.184704Z"
+  kind: reread
+  status: pass
+  method: "After the rebase onto e40e9731a: read the moved analyze-metrics-export sentence (line 138) against the edited paragraph of docs_seed/analyze.json. The rest of the note was not re-read."
+  details: "No text change: the sentence still holds; a regrade is no longer among the attempts left out."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/sta-1284-export-regraded-run"
+  at: "2026-12-22T09:59:19.207377Z"
+  kind: reread
+  status: pass
+  method: "After the rebase onto eb4074a10: read counting rules 1 to 7 and the regrade paragraph against roleOf in analysis-stats.ts, boardTrials in benchmark-analyze.tsx (is_current from the board's replaced list), _add_attempts in analyze_stats.py and authoritative_trial in trial_policy.py. The rest of the note was not re-read."
+  details: "Rule 1 names the board's replaced list, and the regrade paragraph says the rest of trial_ids is authoritative, since STA-1226 added replaced attempts to it."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1284-export-regraded-run"
+  at: "2026-12-22T09:59:22.082716Z"
+  kind: reread
+  status: pass
+  method: "After the rebase onto eb4074a10: read the passages on trial_ids with replaced and on what Export writes (is_current false for a replaced trial) against boardTrials in benchmark-analyze.tsx, _add_attempts in analyze_stats.py and roleOf in analysis-stats.ts. The rest of the note was not re-read."
+  details: "No text change: a replaced attempt still leaves the export's statistics by its mark, before a regrade is counted."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1284-export-regraded-run"
+  at: "2026-12-22T10:48:39.172503Z"
+  kind: reread
+  status: pass
+  method: "Read the scored-round ordering passage (lines 1980 to 1998) and the numbered_stored_trials paragraph against _round_statement, stored_sample_order and numbered_stored_trials in dataset_leaderboard.py; the compiled SQL of numbered_stored_trials and eligible_round_trials over community_scope is identical before and after. The rest of the note was not re-read."
+  details: "No text change: the stored order key moved into stored_sample_order, which the trial-set read of observability.py now shares; the numbering itself is the same."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/sta-1284-export-regraded-run"
+  at: "2026-12-22T10:48:41.761941Z"
+  kind: reread
+  status: pass
+  method: "Read the round rule and the POST /observability/trials paragraph against rounds and sampleOrder in analysis-stats.ts, snapshotReport in run-observability.ts, boardTrials in benchmark-analyze.tsx, _sample_order and indexed_snapshot in observability.py, and stored_sample_order in dataset_leaderboard.py. The rest of the note was not re-read."
+  details: "The export orders a task's attempts by the board's stored key, sent as sample_order, so a regrade and a retry keep their run's place; the trial-set read is the one that sends it."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1284-export-regraded-run"
+  at: "2026-12-22T10:48:44.347236Z"
+  kind: reread
+  status: pass
+  method: "Read the analyze-metrics-export sentence (line 139) against the edited paragraph of docs_seed/analyze.json. The rest of the note was not re-read."
+  details: "No text change: the paragraph still lists the files and the attempts their summaries leave out; it now also says a regrade or a retry stays in its run's round, and that regrades counts listed regrades."
+- note: "okf/architectures/rest-inventory.md"
+  by: "claude/sta-1284-export-regraded-run"
+  at: "2026-12-22T10:48:46.957501Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because openapi.json, schemas.py and dataset_leaderboard.py changed. ObservabilitySnapshotRead gained the optional sample_order and an order key moved into a function. Searched each body for sample_order, sample order, order_started_at, observability/trials, ObservabilitySnapshot, numbered_stored_trials and observability.py: no match. None of these notes was re-read."
+  details: "No text change."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1284-export-regraded-run"
+  at: "2026-12-22T10:48:46.957501Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because openapi.json, schemas.py and dataset_leaderboard.py changed. ObservabilitySnapshotRead gained the optional sample_order and an order key moved into a function. Searched each body for sample_order, sample order, order_started_at, observability/trials, ObservabilitySnapshot, numbered_stored_trials and observability.py: no match. None of these notes was re-read."
+  details: "No text change."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-1284-export-regraded-run"
+  at: "2026-12-22T10:48:46.957501Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because openapi.json, schemas.py and dataset_leaderboard.py changed. ObservabilitySnapshotRead gained the optional sample_order and an order key moved into a function. Searched each body for sample_order, sample order, order_started_at, observability/trials, ObservabilitySnapshot, numbered_stored_trials and observability.py: no match. None of these notes was re-read."
+  details: "No text change."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/sta-1284-export-regraded-run"
+  at: "2026-12-22T10:48:46.957501Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because openapi.json, schemas.py and dataset_leaderboard.py changed. ObservabilitySnapshotRead gained the optional sample_order and an order key moved into a function. Searched each body for sample_order, sample order, order_started_at, observability/trials, ObservabilitySnapshot, numbered_stored_trials and observability.py: no match. None of these notes was re-read."
+  details: "No text change."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/sta-1284-export-regraded-run"
+  at: "2026-12-22T10:48:46.957501Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because openapi.json, schemas.py and dataset_leaderboard.py changed. ObservabilitySnapshotRead gained the optional sample_order and an order key moved into a function. Searched each body for sample_order, sample order, order_started_at, observability/trials, ObservabilitySnapshot, numbered_stored_trials and observability.py: no match. None of these notes was re-read."
+  details: "No text change."
+- note: "okf/adrs/adr-0013-self-service-api-keys.md"
+  by: "claude/sta-1284-export-regraded-run"
+  at: "2026-12-22T10:48:46.957501Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because openapi.json, schemas.py and dataset_leaderboard.py changed. ObservabilitySnapshotRead gained the optional sample_order and an order key moved into a function. Searched each body for sample_order, sample order, order_started_at, observability/trials, ObservabilitySnapshot, numbered_stored_trials and observability.py: no match. None of these notes was re-read."
+  details: "No text change."
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "claude/sta-1284-export-regraded-run"
+  at: "2026-12-22T10:48:46.957501Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because openapi.json, schemas.py and dataset_leaderboard.py changed. ObservabilitySnapshotRead gained the optional sample_order and an order key moved into a function. Searched each body for sample_order, sample order, order_started_at, observability/trials, ObservabilitySnapshot, numbered_stored_trials and observability.py: no match. None of these notes was re-read."
+  details: "No text change."
+- note: "okf/architectures/task-qa.md"
+  by: "claude/sta-1284-export-regraded-run"
+  at: "2026-12-22T10:48:46.957501Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because openapi.json, schemas.py and dataset_leaderboard.py changed. ObservabilitySnapshotRead gained the optional sample_order and an order key moved into a function. Searched each body for sample_order, sample order, order_started_at, observability/trials, ObservabilitySnapshot, numbered_stored_trials and observability.py: no match. None of these notes was re-read."
+  details: "No text change."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-1284-export-regraded-run"
+  at: "2026-12-22T10:48:46.957501Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because openapi.json, schemas.py and dataset_leaderboard.py changed. ObservabilitySnapshotRead gained the optional sample_order and an order key moved into a function. Searched each body for sample_order, sample order, order_started_at, observability/trials, ObservabilitySnapshot, numbered_stored_trials and observability.py: no match. None of these notes was re-read."
+  details: "No text change."
+- note: "okf/adrs/adr-0058-custom-benchmark-rounds-freshness.md"
+  by: "claude/sta-1284-export-regraded-run"
+  at: "2026-12-22T10:48:46.957501Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because openapi.json, schemas.py and dataset_leaderboard.py changed. ObservabilitySnapshotRead gained the optional sample_order and an order key moved into a function. Searched each body for sample_order, sample order, order_started_at, observability/trials, ObservabilitySnapshot, numbered_stored_trials and observability.py: no match. None of these notes was re-read."
+  details: "No text change."
+- note: "okf/adrs/adr-0070-compaction-and-window-outside-scoring.md"
+  by: "claude/sta-1284-export-regraded-run"
+  at: "2026-12-22T10:48:46.957501Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named because openapi.json, schemas.py and dataset_leaderboard.py changed. ObservabilitySnapshotRead gained the optional sample_order and an order key moved into a function. Searched each body for sample_order, sample order, order_started_at, observability/trials, ObservabilitySnapshot, numbered_stored_trials and observability.py: no match. None of these notes was re-read."
+  details: "No text change."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/sta-1284-export-regraded-run"
+  at: "2026-12-22T11:04:40.439218Z"
+  kind: reread
+  status: pass
+  method: "Read the round rule (lines 1236 to 1251) and the POST /observability/trials paragraph against rounds and sampleOrder in analysis-stats.ts, snapshotReport in run-observability.ts, boardTrials in benchmark-analyze.tsx, saved_groups in leaderboard_groups.py and config_key in custom_benchmark_leaderboard.py. The rest of the note was not re-read."
+  details: "Two rows of an untouched benchmark can share the export's configuration, so the round rule now says one row's rounds follow the other's, each in its own order."

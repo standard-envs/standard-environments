@@ -108,6 +108,24 @@ def test_snapshot_and_cold_response_preserve_identical_projection(
     assert cold.json()["projection"] == projection
 
 
+def test_a_trial_set_answers_with_its_order_and_a_round_with_none(
+    wire_app, monkeypatch
+):
+    """The page reads the order's absence as an API or a target that sends none."""
+    empty = dict(group=None, lineage=[], jobs={}, trials={}, tasks={}, projections={})
+    monkeypatch.setattr(
+        observability,
+        "indexed_snapshot",
+        AsyncMock(side_effect=[{**empty, "sample_order": [str(TRIAL_ID)]}, empty]),
+    )
+    with TestClient(wire_app) as client:
+        asked = {"trial_ids": [str(TRIAL_ID)]}
+        trials = client.post("/observability/trials", json=asked)
+        completed = client.get(f"/observability/round/{TRIAL_ID}")
+    assert trials.json()["sample_order"] == [str(TRIAL_ID)]
+    assert completed.status_code == 200 and "sample_order" not in completed.json()
+
+
 @pytest.mark.parametrize("state", ["unavailable", "pending"])
 def test_absent_projection_stays_absent(wire_app, monkeypatch, state):
     """Cold responses without evidence do not synthesize a projection or counts."""

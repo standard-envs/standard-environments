@@ -1,6 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { buildExport, csvCell, EXECUTION_COLUMNS, EXPORT_COLUMN_VERSION } from "./analysis-export";
 import { configurationKey, type ExecutionMetrics } from "./observability";
+import { snapshotReport } from "./run-observability";
 import { fetchRunObservability } from "./test-support/run-observability";
 
 const GROUP = "99999999-9999-4999-8999-999999999999";
@@ -115,8 +116,61 @@ it("leaves a grading failure out of the summary files and counts it in its own c
   expect([executions[1].status, executions[1].failure_class]).toEqual(["failed", "grader"]);
   expect(tasks.map((t) => [t.task_id, t.runs, t.mean_reward, t.agent_failures, t.system_failures, t.grading_failures])).toEqual([[FAILED_TASK, "0", "", "0", "1", "0"], [TASK, "0", "", "0", "0", "1"]]);
   expect(configurations[0]).toMatchObject({ runs: "0", pass_rate_mean: "", reward_mean: "", agent_failures: "0", system_failures: "1", grading_failures: "1" });
-  // `failure_class` no longer means the billing class, so a reader can tell the files apart.
-  expect(manifest.column_version).toBe(2);
+  // `failure_class` no longer means the billing class and a regrade counts, so a reader can tell the files apart.
+  expect(manifest.column_version).toBe(3);
+});
+
+it("counts a run by its listed regrade in the task, configuration and comparison files", async () => {
+  const { report } = await exported();
+  const original = report.executions.find((e) => e.trial_id === TRIAL)!;
+  /** A listed trial, as a board's trial set projects it: no lineage, and the trial's own id. */
+  const row = (id: string, reward: number, detail: object = {}, model = original.model) => ({ ...original, execution_id: id, trial_id: id, reward, rewards: { reward }, model,
+    requested: { ...original.requested, model }, lineage: undefined, detail: { ...original.detail!, ...detail } });
+  // The board lists the regrade and not the original it replaced, beside another configuration's run.
+  const executions = [row("regrade", 1, { graded_trial_of: TRIAL, grading_purpose: "replace" }), row("other", 0.5, {}, "gpt-5.4")];
+  const files = buildExport([{ ...report, executions }], { exportedAt: "2026-10-14T12:00:00.000Z", runIds: [GROUP], filter: "", includeCriterionText: false, passLine: 1 });
+  /** The named CSV file's rows, keyed by its header. */
+  const table = (name: string) => { const [head, ...rows] = parse(files.find((f) => f.name === name)!.content); return rows.map((r) => Object.fromEntries(head.map((h, i) => [h, r[i]]))); };
+  expect(table("executions.csv").map((r) => [r.trial_id, r.grading_kind, r.reward])).toEqual([["regrade", "regrade", "1"], ["other", "original", "0.5"]]);
+  expect(table("summary_tasks.csv").map((r) => [r.runs, r.mean_reward, r.regrades])).toEqual([["1", "1", "1"], ["1", "0.5", "0"]]);
+  expect(table("summary_configurations.csv").map((r) => [r.runs, r.reward_mean, r.regrades])).toEqual([["1", "1", "1"], ["1", "0.5", "0"]]);
+  expect(table("comparisons.csv").map((r) => [r.shared_tasks, r.reward_delta])).toEqual([["1", "-0.5"]]);
+});
+
+it.each([
+  ["the board's order", true, Math.SQRT1_2], ["its own start when the API sends no order", false, Math.SQRT1_2 / 3],
+])("places a trial set's attempts in rounds by %s", async (_, ordered, spread) => {
+  // Three tasks ran twice, 1 then 0. The first attempt of one is listed by a regrade and of another by a retry, both later than every second attempt.
+  const attempts = [["a1", 1, "09"], ["a2", 0, "05"], ["b1", 1, "10"], ["b2", 0, "06"], ["c1", 1, "00"], ["c2", 0, "07"]] as const;
+  /** A UUID ending in these two hex digits. */
+  const uuid = (end: string) => `22222222-2222-4222-8222-2222222222${end}`;
+  const snapshot = { group: null, lineage: [], projections: {}, tasks: {},
+    jobs: Object.fromEntries(attempts.map(([id]) => [uuid(`${id[1]}${id[0]}`), { trial_ids: [uuid(id)], status: "succeeded", environment: "gcpbatch", ...(id === "a1" ? { graded_trial_of: TRIAL, grading_purpose: "replace" } : {}) }])),
+    trials: Object.fromEntries(attempts.map(([id, reward, hour]) => [uuid(id), { ...trial, trial_id: uuid(id), job_id: uuid(`${id[1]}${id[0]}`), task_id: uuid(`${id[0]}0`), reward, started_at: `2026-10-13T${hour}:00:00Z`,
+      rewards: [{ dimension: "reward", value: reward, status: "scored", error: null }], harbor_payload: {} }])),
+    ...(ordered ? { sample_order: ["c1", "a1", "b1", "a2", "b2", "c2"].map(uuid) } : {}) };
+  const files = buildExport([await snapshotReport(snapshot, GROUP, "round", new AbortController().signal)], { exportedAt: "2026-10-14T12:00:00.000Z", runIds: [], filter: "", includeCriterionText: false, passLine: 1 });
+  const [head, ...rows] = parse(files.find((f) => f.name === "summary_configurations.csv")!.content);
+  expect(rows).toHaveLength(1);
+  const [runs, rounds, average, sd] = ["runs", "rounds", "reward_mean", "reward_sd"].map((name) => Number(rows[0][head.indexOf(name)]));
+  expect([runs, rounds, average, sd]).toEqual([6, 2, 0.5, expect.closeTo(spread)]);
+});
+
+it("keeps the rounds of two board rows apart when they share a configuration", async () => {
+  /** One row's answer: its two tasks ran twice at this reward, listed in this order; `row` keeps its ids its own. */
+  const answer = (row: string, reward: number, order: string[]) => {
+    /** A UUID of this row ending in these two hex digits. */
+    const uuid = (end: string) => `22222222-2222-4222-8222-22222222${row}${end}`;
+    return snapshotReport({ group: null, lineage: [], projections: {}, tasks: {}, jobs: {}, sample_order: order.map(uuid),
+      trials: Object.fromEntries(order.map((id) => [uuid(id), { ...trial, trial_id: uuid(id), task_id: `22222222-2222-4222-8222-2222222222${id[0]}0`, reward,
+        rewards: [{ dimension: "reward", value: reward, status: "scored", error: null }], harbor_payload: {} }])) }, `row:${row}`, "round", new AbortController().signal);
+  };
+  const reports = [await answer("01", 1, ["a1", "a2", "b1", "b2"]), await answer("02", 0, ["b1", "b2", "a1", "a2"])];
+  const files = buildExport(reports, { exportedAt: "2026-10-14T12:00:00.000Z", runIds: [], filter: "", includeCriterionText: false, passLine: 1 });
+  const [head, ...rows] = parse(files.find((f) => f.name === "summary_configurations.csv")!.content);
+  expect(rows).toHaveLength(1);
+  // Rounds that mixed the two rows would each average 0.5, a spread of 0.
+  expect(["runs", "rounds", "reward_mean", "reward_sd"].map((name) => Number(rows[0][head.indexOf(name)]))).toEqual([8, 4, 0.5, expect.closeTo(Math.sqrt(1 / 3))]);
 });
 
 it("executions.csv has one row per execution, a failed launch slot included, with configuration cells from the requested target", async () => {
