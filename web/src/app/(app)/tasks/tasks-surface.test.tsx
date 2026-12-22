@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -13,6 +13,7 @@ import * as tracesApi from "@/data/traces-client";
 import * as identityStore from "@/lib/identity-store";
 
 import { EMPTY_PAGE, mockPageDefaults, mockTaskLists, ownTask, renderPage } from "./page.test-support";
+import { CORE_TASKS_SECTIONS } from "./tasks-sections";
 import { TasksSurface } from "./tasks-surface";
 
 const routerPush = vi.hoisted(() => vi.fn());
@@ -45,7 +46,7 @@ describe("TasksSurface sidebar and category views", () => {
 
     const nav = screen.getByRole("navigation", { name: "Evaluations sections" });
     const links = within(nav).getAllByRole("link");
-    expect(links.map((link) => link.getAttribute("href"))).toEqual([
+    expect(links.slice(0, CORE_TASKS_SECTIONS.length).map((link) => link.getAttribute("href"))).toEqual([
       "/tasks",
       "/tasks?section=tasks",
       "/tasks?section=evals",
@@ -461,5 +462,105 @@ describe("TasksSurface sidebar and category views", () => {
 
     await user.click(screen.getByRole("button", { name: "New task" }));
     expect(screen.getByRole("button", { name: "Create draft" })).toBeVisible();
+  });
+
+  it("renders a mocked extension link, body, and raw tab value", async () => {
+    vi.resetModules();
+    vi.doMock("./tasks-extensions", () => ({
+      EXTRA_TASKS_SECTIONS: [{ id: "probe", label: "Probe" }],
+    }));
+    vi.doMock("./tasks-surface-extensions", () => ({
+      EXTRA_TASKS_SECTION_BODY: {
+        probe: /** Render the mocked extension panel with its tab. */ (tab?: string) => (
+          <div data-testid="probe-body">probe:{tab ?? "none"}</div>
+        ),
+      },
+    }));
+    try {
+      const mockedSupport = await import("./page.test-support");
+      const mockedSections = await import("./tasks-sections");
+      const { TasksSurface: MockedTasksSurface } = await import("./tasks-surface");
+      mockedSupport.mockPageDefaults();
+      mockedSupport.mockTaskLists(() => mockedSupport.EMPTY_PAGE);
+      const client = new QueryClient({
+        defaultOptions: { queries: { retry: false, gcTime: 0 }, mutations: { retry: false } },
+      });
+
+      render(
+        <QueryClientProvider client={client}>
+          <MockedTasksSurface section={mockedSections.tasksSectionFrom("probe")} tab="sub-x" />
+        </QueryClientProvider>,
+      );
+
+      const nav = screen.getByRole("navigation", { name: "Evaluations sections" });
+      const probeLink = within(nav).getByRole("link", { name: "Probe" });
+      expect(probeLink).toHaveAttribute("href", "/tasks?section=probe");
+      expect(probeLink).toHaveAttribute("aria-current", "page");
+      expect(screen.getByTestId("probe-body")).toHaveTextContent("probe:sub-x");
+    } finally {
+      vi.doUnmock("./tasks-extensions");
+      vi.doUnmock("./tasks-surface-extensions");
+      vi.resetModules();
+    }
+  });
+
+  it("hides and refuses an owner-only extension section for non-owners", async () => {
+    const ownerBody = vi.fn(/** Render the owner-only extension panel. */ () => <p>owner extension panel</p>);
+    vi.resetModules();
+    vi.doMock("./tasks-extensions", () => ({
+      EXTRA_TASKS_SECTIONS: [{ id: "owner-only", label: "Owner only", audience: "owner" }],
+    }));
+    vi.doMock("./tasks-surface-extensions", () => ({
+      EXTRA_TASKS_SECTION_BODY: { "owner-only": ownerBody },
+    }));
+    try {
+      const mockedSupport = await import("./page.test-support");
+      const mockedIdentityStore = await import("@/lib/identity-store");
+      const { TasksSurface: MockedTasksSurface } = await import("./tasks-surface");
+      mockedSupport.mockPageDefaults();
+      mockedSupport.mockTaskLists(() => mockedSupport.EMPTY_PAGE);
+      const client = new QueryClient({
+        defaultOptions: { queries: { retry: false, gcTime: 0 }, mutations: { retry: false } },
+      });
+
+      render(
+        <QueryClientProvider client={client}>
+          <MockedTasksSurface section={"owner-only" as never} />
+        </QueryClientProvider>,
+      );
+
+      const nav = screen.getByRole("navigation", { name: "Evaluations sections" });
+      expect(within(nav).queryByRole("link", { name: "Owner only" })).not.toBeInTheDocument();
+      expect(screen.getByRole("status")).toHaveTextContent("Owner only: not available for this identity.");
+      expect(ownerBody).not.toHaveBeenCalled();
+
+      act(() => mockedIdentityStore.setIdentity(mockedIdentityStore.PRESETS.admin));
+      const updatedNav = screen.getByRole("navigation", { name: "Evaluations sections" });
+      const ownerLink = within(updatedNav).getByRole("link", { name: "Owner only" });
+      expect(ownerLink).toHaveAttribute("href", "/tasks?section=owner-only");
+      expect(screen.getByText("owner extension panel")).toBeVisible();
+      expect(ownerBody).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.doUnmock("./tasks-extensions");
+      vi.doUnmock("./tasks-surface-extensions");
+      vi.resetModules();
+    }
+  });
+
+  it("throws at module load when an extension section has no body renderer", async () => {
+    vi.resetModules();
+    vi.doMock("./tasks-extensions", () => ({
+      EXTRA_TASKS_SECTIONS: [{ id: "probe", label: "Probe" }],
+    }));
+    vi.doMock("./tasks-surface-extensions", () => ({
+      EXTRA_TASKS_SECTION_BODY: {},
+    }));
+    try {
+      await expect(import("./tasks-surface")).rejects.toThrow("Missing tasks section body: probe");
+    } finally {
+      vi.doUnmock("./tasks-extensions");
+      vi.doUnmock("./tasks-surface-extensions");
+      vi.resetModules();
+    }
   });
 });

@@ -1,19 +1,74 @@
+import type { SettingsAudience } from "../settings/settings-sections";
+import { EXTRA_TASKS_SECTIONS } from "./tasks-extensions";
+
 /** Server-safe metadata describing one Evaluations sidebar section. */
 export interface TasksSectionMeta {
-  readonly id: TasksSection;
+  readonly id: string;
   readonly label: string;
+  readonly audience?: SettingsAudience;
 }
 
-/** Ordered sidebar sections on `/tasks`. */
-export const TASKS_SECTIONS = [
+/** Core Evaluations sidebar sections, one row each. */
+export const CORE_TASKS_SECTIONS = [
   { id: "benchmarks", label: "My benchmarks" },
   { id: "tasks", label: "Tasks" },
   { id: "evals", label: "Evals" },
   { id: "workflows", label: "Workflows" },
-] as const;
+] as const satisfies readonly TasksSectionMeta[];
+
+export type CoreTasksSection = (typeof CORE_TASKS_SECTIONS)[number]["id"];
+
+/** Append extra Evaluations sections after core sections, throwing on any duplicate id. */
+export function composeTasksSections<
+  const Extra extends readonly TasksSectionMeta[],
+  const Core extends readonly TasksSectionMeta[] = typeof CORE_TASKS_SECTIONS,
+>(
+  extra: Extra,
+  core: Core = CORE_TASKS_SECTIONS as unknown as Core,
+): readonly (TasksSectionMeta & { readonly id: Core[number]["id"] | Extra[number]["id"] })[] {
+  const seen = new Set<string>();
+  for (const section of core) {
+    if (seen.has(section.id)) {
+      throw new Error(`Duplicate tasks section id: ${section.id}`);
+    }
+    seen.add(section.id);
+  }
+  for (const section of extra) {
+    if (seen.has(section.id)) {
+      throw new Error(`Duplicate tasks section id: ${section.id}`);
+    }
+    seen.add(section.id);
+  }
+  return [...core, ...extra];
+}
+
+/** Ordered sidebar sections on `/tasks`, composed from core and build-time extensions. */
+export const TASKS_SECTIONS = composeTasksSections(EXTRA_TASKS_SECTIONS);
 
 export type TasksSection = (typeof TASKS_SECTIONS)[number]["id"];
-export const DEFAULT_TASKS_SECTION: TasksSection = "benchmarks";
+export const DEFAULT_TASKS_SECTION: CoreTasksSection = "benchmarks";
+
+/** Verify 1:1 parity between non-core sections and extension body renderers. */
+export function verifyTasksSectionBodies(
+  sections: readonly TasksSectionMeta[],
+  bodies: Partial<Record<string, unknown>>,
+  core: readonly TasksSectionMeta[] = CORE_TASKS_SECTIONS,
+): void {
+  const coreIds = new Set(core.map(/** Extract core section id. */ (section) => section.id));
+  const extraIds = new Set<string>();
+  for (const section of sections) {
+    if (coreIds.has(section.id)) continue;
+    extraIds.add(section.id);
+    if (!Object.hasOwn(bodies, section.id) || typeof bodies[section.id] !== "function") {
+      throw new Error(`Missing tasks section body: ${section.id}`);
+    }
+  }
+  for (const id of Object.keys(bodies)) {
+    if (!extraIds.has(id)) {
+      throw new Error(`Unexpected tasks section body: ${id}`);
+    }
+  }
+}
 
 /** Server-safe metadata describing one sub-tab inside the My benchmarks category view. */
 export interface BenchmarksTabMeta {

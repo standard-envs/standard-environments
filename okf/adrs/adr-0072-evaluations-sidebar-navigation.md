@@ -9,7 +9,9 @@ timestamp: "2026-12-21"
 sources:
   - "web/src/app/(app)/tasks/page.tsx"
   - "web/src/app/(app)/tasks/tasks-sections.ts"
+  - "web/src/app/(app)/tasks/tasks-extensions.ts"
   - "web/src/app/(app)/tasks/tasks-surface.tsx"
+  - "web/src/app/(app)/tasks/tasks-surface-extensions.tsx"
   - "web/src/app/(app)/tasks/benchmarks-pane.tsx"
   - "web/src/app/(app)/tasks/tasks-pane.tsx"
   - "web/src/app/(app)/tasks/organization-work.tsx"
@@ -41,12 +43,12 @@ Agreed in [STA-1106](https://linear.app/standard-environments/issue/STA-1106) on
 
 Keep the `/tasks` route and convert it into a `WorkspaceHeader` + left-sidebar + scrollable main-pane workspace driven by `?section=` and `?tab=` query parameters, mirroring `/settings` (`settings-sections.ts`, `settings-surface.tsx`) and `replaceUrl` (`web/src/lib/url-view.ts`):
 
-1. **Four-item left sidebar** (ordered top to bottom):
+1. **Four-item core left sidebar plus build-time deployment sections** (core items ordered top to bottom in `CORE_TASKS_SECTIONS`):
    - **My benchmarks** (`benchmarks`, default on `/tasks`) — shows the benchmark count badge and hosts **My benchmarks**, conditional **Shared with me** (`?tab=shared`), and conditional **My organization** benchmarks (`?tab=organization`).
    - **Tasks** (`?section=tasks`) — shows the authored-task count badge and consolidates **Tasks** (default), **Drafts** (`?tab=drafts`), **Forks** (`?tab=forks`), and conditional **My organization** tasks (`?tab=organization`) into a `role="tablist"` sub-tab bar inside the pane.
    - **Evals** (`?section=evals`) — no count badge; remains blank for future eval management.
    - **Workflows** (`?section=workflows`) — shows **Agent traces** (`AgentTraces`) without a count badge for every signed-in user. The API checks folder access independently of plugin settings ([STA-1136](https://linear.app/standard-environments/issue/STA-1136)).
-   A server may add sections below the four ([ADR-0090](adr-0090-sandboxes.md)).
+   - **Deployment sections** — `tasks-extensions.ts` (`EXTRA_TASKS_SECTIONS`) and `tasks-surface-extensions.tsx` (`EXTRA_TASKS_SECTION_BODY`) let a deployment append sections after the four core ones at build time via `composeTasksSections` (verified at module load by `verifyTasksSectionBodies`), optionally filtered by `audience` (`sectionVisibleTo`, refusing disallowed direct URLs with `"{label}: not available for this identity."`) and receiving the raw `?tab=` parameter without docs follow targets or sidebar counts. A server may add sections below the four ([ADR-0090](adr-0090-sandboxes.md)).
 2. **Category-aligned placement and scoped reads**:
    - Split `OrganizationWork` (`web/src/app/(app)/tasks/organization-work.tsx`) around one shared `useSharedOrganization` hook so `BenchmarksPane` reads teammates' benchmarks into `OrganizationBenchmarksCard` (under **My benchmarks**) and `OrganizationTasks` reads teammates' tasks (under **Tasks**), preserving zero reads for accounts not in a shared organization.
    - Scope section-specific queries (`useSharedBenchmarks`, `useOrganizationBenchmarks`, `useDraftList`, `usePersonNames`, `OrganizationTasks`, `AgentTraces`) to their owning section while keeping header/sidebar counts on the shared shell.

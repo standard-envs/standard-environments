@@ -157,9 +157,11 @@ running product or its data.
 
    Web and Zero build-time seams (STA-1046) keep core definitions in place and pair each
    surface with an empty extension module (`settings-extensions.ts`,
-   `settings-surface-extensions.tsx`, `nav-extensions.ts`, `schema-extensions.ts`,
+   `settings-surface-extensions.tsx`, `tasks-extensions.ts`,
+   `tasks-surface-extensions.tsx`, `nav-extensions.ts`, `schema-extensions.ts`,
    `queries-extensions.ts`, `publication-extensions.ts`) and pure compose helpers
-   (`composeSettingsSections`, `composeSectionBodies`, `composeNav`, `buildProxyMatcher`,
+   (`composeSettingsSections`, `composeSectionBodies`, `composeTasksSections`,
+   `verifyTasksSectionBodies`, `composeNav`, `buildProxyMatcher`,
    `composeSchema`, `defineValidatedQuery`, `composeQueries`, `publicationDocument` options,
    and an optional schema-bound `QueryRegistry` built via `createQueryRegistry(schema, buildExtra)` on `handleRequest`). `web/src/proxy.ts` keeps its Next.js static
    `config.matcher` literal pinned to `buildProxyMatcher()`, `web/src/lib/zero-reads.tsx`
@@ -172,11 +174,14 @@ running product or its data.
    `composeSettingsSections` throws on duplicate section IDs across core and extensions,
    `settings-surface.tsx` verifies 1:1 section/body parity at module load (and
    `SettingsSurface` renders only the verified module-level composition),
+   `composeTasksSections` throws on duplicate Evaluations section IDs and
+   `tasks-surface.tsx` calls `verifyTasksSectionBodies` at module load to enforce 1:1
+   extension section/body parity,
    `createQueryRegistry` and `composeQueries` constrain their schema to extend `CoreSchema`
    (the schema core builds with no extensions, which a build's own `Schema` extends), and
    `composeQueries` throws on core `namespace.query` collisions; table/relationship
    uniqueness and core keyed-query parity are checked by tests. Those tests compare
-   core lists with core lists (`CORE_NAV`, `CORE_SETTINGS_SECTIONS`, `CORE_KEYED_QUERIES`).
+   core lists with core lists (`CORE_NAV`, `CORE_SETTINGS_SECTIONS`, `CORE_TASKS_SECTIONS`, `CORE_KEYED_QUERIES`).
    They check a composed list only for starting with its core list or for matching its
    composed query tree, so they hold with every `*-extensions.ts` filled.
 

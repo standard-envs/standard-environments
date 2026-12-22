@@ -34,24 +34,41 @@ import { cn } from "@/lib/utils";
 import type { ModuleCapabilities } from "@/modules/types";
 
 import { MAX_SUBSET_TASKS } from "../runs/benchmark-run-launcher";
+import { sectionVisibleTo } from "../settings/settings-sections";
 import { BenchmarksPane } from "./benchmarks-pane";
 import { SelectionRun } from "./selection-run";
+import { type ExtraTasksSection } from "./tasks-extensions";
 import { TasksPane } from "./tasks-pane";
 import {
   benchmarksTabFrom,
+  type CoreTasksSection,
   DEFAULT_TASKS_SECTION,
   TASKS_SECTIONS,
   tasksSectionHref,
   tasksTabFrom,
+  verifyTasksSectionBodies,
   type TasksSection,
 } from "./tasks-sections";
+import { EXTRA_TASKS_SECTION_BODY } from "./tasks-surface-extensions";
 
-const SECTION_FOLLOW_TARGETS: Record<TasksSection, string | undefined> = {
+/** Map extension section ids to their client panel renderers. */
+export type TasksSectionBodies<K extends string = ExtraTasksSection> = Partial<
+  Record<K, (tab: string | undefined) => React.ReactNode>
+>;
+
+verifyTasksSectionBodies(TASKS_SECTIONS, EXTRA_TASKS_SECTION_BODY);
+
+const SECTION_FOLLOW_TARGETS: Record<CoreTasksSection, string | undefined> = {
   benchmarks: "tasks-custom-benchmarks",
   tasks: "tasks-table",
   evals: undefined,
   workflows: "tasks-agent-traces",
 };
+
+/** Return whether *section* is one of the four core Evaluations sections. */
+function isCoreTasksSection(section: string): section is CoreTasksSection {
+  return Object.hasOwn(SECTION_FOLLOW_TARGETS, section);
+}
 
 /** The forks beside the header's count, which covers only the caller's own tasks. */
 function forkCount(total: number | undefined): string {
@@ -301,12 +318,13 @@ function IdentityTasksSurface({
     }
   }
 
-  const sectionCounts: Record<TasksSection, number | undefined> = {
+  const sectionCounts: Record<CoreTasksSection, number | undefined> = {
     benchmarks: benchmarks.data?.length,
     tasks: tasksQuery.data?.total,
     evals: undefined,
     workflows: undefined,
   };
+  const current = TASKS_SECTIONS.find(/** Match the active section metadata. */ (each) => each.id === section);
 
   /** Render the active Evaluations sidebar section body. */
   function renderSection() {
@@ -341,6 +359,17 @@ function IdentityTasksSurface({
             <AgentTraces />
           </section>
         );
+      default: {
+        if (!current) return null;
+        if (!sectionVisibleTo(current.audience ?? "all", capabilities)) {
+          return (
+            <p role="status" className="mx-auto max-w-3xl p-4 text-[13px] text-muted">
+              {current.label}: not available for this identity.
+            </p>
+          );
+        }
+        return (EXTRA_TASKS_SECTION_BODY as TasksSectionBodies<string>)[section]?.(tab) ?? null;
+      }
     }
   }
 
@@ -401,16 +430,19 @@ function IdentityTasksSurface({
           aria-label="Evaluations sections"
           className="flex gap-1 overflow-x-auto border-b border-border bg-panel/75 px-3 py-2 md:flex-col md:overflow-x-visible md:overflow-y-auto md:border-b-0 md:border-r md:px-2.5 md:py-3"
         >
-          {TASKS_SECTIONS.map((each) => {
+          {TASKS_SECTIONS.filter(/** Hide sections the viewer cannot access. */ (each) =>
+            sectionVisibleTo(each.audience ?? "all", capabilities),
+          ).map((each) => {
             const active = section === each.id;
-            const count = sectionCounts[each.id];
+            const count = isCoreTasksSection(each.id) ? sectionCounts[each.id] : undefined;
+            const followTarget = isCoreTasksSection(each.id) ? SECTION_FOLLOW_TARGETS[each.id] : undefined;
             return (
               // Review finding shown invalid (PR #4253): Links omit `docs`/`docsBlock` like `settings-surface.tsx`;
               // `DocsProvider.restore()` re-attaches them when open on the same path and keeps a closed dock closed.
               <Link
                 key={each.id}
                 href={tasksSectionHref(each.id)}
-                data-docs-follow-target={SECTION_FOLLOW_TARGETS[each.id]}
+                data-docs-follow-target={followTarget}
                 aria-current={active ? "page" : undefined}
                 className={cn(
                   "flex shrink-0 items-center justify-between gap-2 whitespace-nowrap rounded-lg px-2.5 py-2 text-[12px] font-medium transition-colors",
