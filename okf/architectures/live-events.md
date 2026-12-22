@@ -1154,7 +1154,7 @@ the summary, so one ready releases both. A Standard tab with no group named
 subscribes its page after the summary answers and waits for a second ready. See
 [ADR-0049](../adrs/adr-0049-leaderboard-first-read.md).
 
-Run scores and a custom task’s imported history use the same wait for
+When a custom benchmark requests imported history, it waits like Run scores for
 `scores` and `user_runs:<viewer>` together. The graded table reads its family
 independently, so it can appear while the history request waits.
 `LiveEvents.whenSubjectsSettle` keeps the first read pending while the tab

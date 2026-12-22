@@ -2640,6 +2640,10 @@ matching jobs and trials; model and harness drill-down affect only that chat.
 
 The task expansion reads the owner's imported attempts from
 `GET /runs/imported/{task_id}` alongside the usual Zero or REST rows.
+For both a manual pick and Show all, a custom member whose task version
+names another contributor skips this request. The API would return an empty
+list before looking up the family. When the contributor is missing, the API
+still decides. The usual graded rows load for every viewer.
 On a visible cold expansion, only the imported history waits up to one second
 for the viewer’s run and score subscriptions together. A manual click and
 Show all use the same wait once the expansion loads. The task can show graded

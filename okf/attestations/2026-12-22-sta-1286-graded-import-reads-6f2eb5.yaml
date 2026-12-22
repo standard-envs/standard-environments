@@ -1,0 +1,24 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "codex/sta-1286-graded-import-reads"
+  at: "2026-12-22T08:13:08.423706Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for runs/imported, task-graded-runs, STA-1213, imported history, imported attempts and custom-benchmarks-import-history. No matching instructions. Did not read the rest of these dependent notes."
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-1286-graded-import-reads"
+  at: "2026-12-22T08:13:08.423706Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for runs/imported, task-graded-runs, STA-1213, imported history, imported attempts and custom-benchmarks-import-history. No matching instructions. Did not read the rest of these dependent notes."
+- note: "okf/architectures/benchmark-builder.md"
+  by: "codex/sta-1286-graded-import-reads"
+  at: "2026-12-22T08:13:08.423706Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for runs/imported, task-graded-runs, STA-1213, imported history, imported attempts and custom-benchmarks-import-history. No matching instructions. Did not read the rest of these dependent notes."
+- note: "okf/research/randombench-hardening-2026-11/README.md"
+  by: "codex/sta-1286-graded-import-reads"
+  at: "2026-12-22T08:13:08.423706Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for runs/imported, task-graded-runs, STA-1213, imported history, imported attempts and custom-benchmarks-import-history. No matching instructions. Did not read the rest of these dependent notes."

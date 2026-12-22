@@ -22,6 +22,7 @@ links:
   - "https://linear.app/standard-environments/issue/STA-860"
   - "https://linear.app/standard-environments/issue/STA-1131"
   - "https://linear.app/standard-environments/issue/STA-1213"
+  - "https://linear.app/standard-environments/issue/STA-1286"
 ---
 
 # ADR-0049: Subscribe before the first cold leaderboard fallback
@@ -89,8 +90,10 @@ queued a second read even when nothing changed.
 
 On RandomBench, the first two tasks opened by Show all each fetched imported
 history twice on three consecutive pages. In each pair, the second request
-followed stream readiness without a change event. Each newly opened custom
-task now uses the Run scores wait for its own cold history read. This can
+followed stream readiness without a change event. The member row already names the contributor
+whose private history the API can return. Opening a version attributed to
+another contributor skips that request. For the viewer's own versions or
+an unknown contributor, the cold read uses the Run scores wait. This can
 delay imported attempts by up to one second. The family table still starts
 as soon as the task opens or a bulk expansion comes into view or gets focus.
 A member with visible runs opens from its graded count even at zero or

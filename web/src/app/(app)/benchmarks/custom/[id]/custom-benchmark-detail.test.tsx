@@ -1989,6 +1989,31 @@ it("batches custom trial counts independently of zero or unknown job counts", as
   expect(screen.getAllByRole("columnheader", { name: "Trials" })).toHaveLength(1);
 });
 
+it.each(["manual", "bulk"])("skips another contributor's private history on %s expansion", /** Keep every graded table. */ async (mode) => {
+  const viewer = identityStore.PRESETS.contributor.userId;
+  const members = [identityStore.PRESETS.admin.userId, viewer, undefined].map(
+    /** The benchmark owner can own some, none or all of its task versions. */
+    (contributorId, index) => {
+      const item = member(index + 1);
+      return { ...item, task: { ...item.task, contributorId }, runCount: 1, gradedTrialCount: index + 1 };
+    },
+  );
+  serve(members);
+  const imported = vi.spyOn(runsApi, "fetchImportedAttempts").mockResolvedValue([]);
+  vi.spyOn(runsApi, "fetchTaskRunBatch").mockImplementation(async (ids) =>
+    new Map(ids.map((id) => [id, { items: [gradedRun(id)], ...NO_RUN_TOTALS, hasMore: false, limit: 20, offset: 0 }])));
+  const user = userEvent.setup();
+  renderDetail();
+
+  if (mode === "manual") await user.click(await screen.findByRole("button", { name: "1 graded trial" }));
+  await user.click(await screen.findByRole("button", { name: "Show all graded runs" }));
+  await waitFor(() => expect(screen.getAllByRole("table", { name: "Graded runs" })).toHaveLength(3));
+  await readyScores();
+  await waitFor(() => expect(imported).toHaveBeenCalledWith(members[2]!.task.id, expect.any(AbortSignal)));
+  expect(imported).toHaveBeenCalledWith(members[1]!.task.id, expect.any(AbortSignal));
+  expect(imported).not.toHaveBeenCalledWith(members[0]!.task.id, expect.anything());
+});
+
 it("shows every graded task's runs from one read", async () => {
   const first = { ...member(1), runCount: 2, gradedTrialCount: 2 };
   serve([first, member(2)]);

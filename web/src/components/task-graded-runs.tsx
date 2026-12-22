@@ -57,7 +57,7 @@ export function useGradedRunExpansion(
   }
 
   /** The expansion row for a task family (`org/name`), or null while it is collapsed. */
-  function renderExpansion(taskId: string, family: string): ReactNode {
+  function renderExpansion(taskId: string, family: string, contributorId?: string): ReactNode {
     const mode = expansion.get(taskId);
     if (!mode) return null;
     return (
@@ -68,7 +68,7 @@ export function useGradedRunExpansion(
         devUserId={userId}
         active={active}
         loadPage={pageLoader.load}
-        includeHistory={includeHistory}
+        includeHistory={includeHistory && (!contributorId || contributorId === userId)}
         defer={mode === "bulk"}
       />
     );
