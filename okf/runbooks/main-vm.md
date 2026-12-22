@@ -797,8 +797,10 @@ raised from 600 s after STA-1345 on 2026-12-22) until the guest attribute
 - `<commit> failed:<service>` names `pull`, `up`, `config`, `compose` or the affected service.
   A failed Docker query for either snapshot reports `failed:compose`. Check for a stopped
   worker even when the HTTP checks succeeded.
-  For manual rollback, use `/opt/ge/deploy.env.previous`. Before changing the commit,
-  control-plane digest or web digest, the watcher saves `deploy.env` there if those three
+  Check the schema before using `/opt/ge/deploy.env.previous` for a manual
+  rollback. A public-only worker cannot poll after hosted migrations apply.
+  Before changing the commit, control-plane digest or web digest, the
+  watcher saves `deploy.env` there if those three
   values match `/opt/ge/release.applied`. A successful `compose up` records that release
   before health checks. A failed pull or up cannot supply the next rollback target.
   Retrying the same build or changing boot settings alone preserves the backup.
@@ -844,13 +846,13 @@ Dispatches that `pending` admits share the concurrency group `build-images-dispa
 every other Build has a group of its own. Migrate and Deploy still admit the owner alone.
 
 The surviving release moves production's code and schema together. Migrate runs before Deploy,
-because the worker's schema gate needs the exact Alembic head. Release → Migrate → Deploy
+because workers require the effective Alembic heads to match. Release → Migrate → Deploy
 uses two of the three `workflow_run` levels GitHub allows. Migrate follows Release by
 `workflow_run` rather than running on the `release` event, because that event's ref is the
 tag, and the migrator's GCP trust policy and the `database-migration-dev` environment admit
 only `main`. Migrate starts from the hourly schedule, from a Release run the `release`
-event fired, or from a dispatch, and its first check after naming the commit, on a hosted
-runner before any self-hosted checkout, refuses a commit that is not on `main`, or that has
+event fired, or from a dispatch. For a tick or release, the preflight on a hosted
+runner before any self-hosted checkout refuses a commit that is not on `main`, or that has
 no Build images run whose `build` job succeeded while the images it carries changed since
 the last production release (ADR-0028 decision 4). A refused run migrates nothing, and
 Deploy never runs. A ship whose commits change neither the images nor a migration (docs,
@@ -1009,6 +1011,14 @@ head being undone. Look up `payload.pair.release_id` on the earlier successful
 `gh workflow run deploy.yml -f release=<run-id>-<attempt>`. For a legacy
 public release pass its full commit SHA instead. The dispatch runs while paused
 and reuses the recorded digests even after the Build artifact expires.
+
+**After hosted migrations have applied, recover with a combined release.**
+Deploy refuses a public-only rollback because its effective heads differ
+from the database's. A manual `mise run main-vm:release` bypasses that
+comparison, but the public-only worker still refuses to poll. Use a
+successful combined release whose heads match and whose images remain
+available, or build a corrected pair with both migration chains.
+
 Every release requires matching effective heads. `last-release.sh schema-sha`
 reads the newest `task=database-migration` Deployment in `production`. A paired
 migration supplies its release ID and recorded heads. For a public migration,
@@ -1034,9 +1044,14 @@ When `main` moves, or releases overlap, mid-chain:
   it when the next arrives, which is usually the newer release, whose run carries everything
   since each Migrate decides on everything since the last applied run. Chains run at
   different speeds, so the arrival can be the older release; cut a new release of the newer
-  commit then, since the healer no longer dispatches Migrate. Runs that decide there is nothing to do skip the mutation jobs. A migration can
-  land while an older release rolls out. That release fails its health check and the
-  newer one behind it ships (the owner's trade-off, #532).
+  commit then, since the healer no longer dispatches Migrate. Runs that decide
+  there is nothing to do skip the mutation jobs.
+- A migration can land after Deploy checks the schema (#532). A worker
+  starting against different heads logs `worker refused to poll: database
+  schema mismatch` and re-executes in the same process. The VM can still
+  report `healthy` if the API and web checks pass and the running containers'
+  names, restart counts and states stay unchanged. Check the worker logs
+  and confirm that the release matching the migrated heads ships.
 - Build checks the CI-tested SHA against `main` on a hosted runner. The current SHA's
   admission job uses each Build's titled commit to find strict ancestors and checks
   their jobs before requesting cancellation. Only runs with a queued or absent
@@ -1067,7 +1082,7 @@ When `main` moves, or releases overlap, mid-chain:
   Deployment, so the refusal records nothing and holds no later release; only a failure
   after that Deployment opens makes releases wait until a later run migrates.
 
-Deploy reuses the `sha-<commit>` digest Build images pushed on merge when the registry says it exists, builds
+Public-only Deploy reuses the `sha-<commit>` digest Build images pushed on merge when the registry says it exists, builds
 when it answers "not found", and stops on any other registry error rather than overwrite
 the tag. The root `pyproject.toml`, `.python-version` and `.nvmrc` count as deployable, since the
 image builds and beast's `uv sync` read them, and so do `infra/beast/` and

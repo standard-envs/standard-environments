@@ -158,11 +158,15 @@ the effective head(s) (`head <rev>` or `heads <r1>,<r2>`) with zero pending
 migrations. After Alembic, `scripts/migrate.py` also converges Zero's publication to `services/zero/publication.json` (`ge_api.db.zero_publication`); that step is skipped when the publication does not exist, and any failure prints a `::warning` annotation and never fails the job, so the next migrate run retries. The `migrate` job queues alone (`production-migrate`) and an in-progress
 migration is never cancelled; a newer migration replacing a waiting one covers it. It no
 longer shares Deploy's queue, where a Deploy joining could cancel the newer release's waiting
-Migrate (#532). Deploy refuses a release whose Alembic head is not the database's, and
-treats the head as unknown after a failed migration run, so older code never releases
-onto a newer schema; a migration landing mid-rollout fails that release's health check
-and the newer release behind it ships. A rerun of a failed migration run skips its
-guarded jobs, so it never starts Deploy; dispatch Migrate instead. Alembic also holds a PostgreSQL session advisory lock, so
+Migrate (#532). Deploy checks the effective heads before rollout and treats them
+as unknown after a failed migration. A migration can still land after that check.
+A worker starting with mismatched heads can refuse to poll while the VM reports
+`healthy`. Check the worker logs and ship a release matching the database.
+After hosted migrations apply, recovery requires a combined release.
+A rerun of a failed migration run skips its guarded jobs, so it never starts
+Deploy. Dispatch Migrate once the matching Build succeeds.
+
+Alembic also holds a PostgreSQL session advisory lock, so
 operator and workflow invocations cannot migrate the database concurrently.
 After taking that lock, Alembic snapshots what Zero 1.12 compares before keeping its copy
 (each published column's name, attnum, type and NOT NULL, and each table's primary key and

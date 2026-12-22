@@ -208,10 +208,8 @@ jobs:
   migrate:
     needs: pending
     if: needs.pending.outputs.migrate == 'true'
-    # Its own queue (owner's call, #532): a shared one let a Deploy cancel a newer waiting
-    # Migrate. Deploy's check-head keeps old code off a newer schema; a migration landing
-    # mid-rollout fails that release's health check and the newer release behind it ships,
-    # a delay the owner accepted over a lock spanning both workflows.
+    # Separate queues keep Deploy from cancelling a waiting Migrate (#532).
+    # A migration after check-head can leave workers refusing to poll despite a healthy VM.
     concurrency:
       group: production-migrate
       cancel-in-progress: false
