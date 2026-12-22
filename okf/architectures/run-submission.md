@@ -5629,8 +5629,17 @@ database connection before reading their manifests and task.toml files.
 Hidden tasks return 404, unavailable files 409, and invalid choices 422.
 Each team returns the public roster, the CLI experiment and decimal strings for
 lineups and trials. Ordinary versions return null and add no trials.
-A worker thread parses one lineup per version. The endpoint accepts named
-seat choices and an optional judge for the selection. Each exported experiment
+A worker thread parses one lineup per version. It sizes the full declared roster
+and hub with `team_vm_resources` and the configured machine family, with host
+reserve through `sized_for`. Each task reports the machine and the peak for the
+lesser of its trials and concurrency; an unsized family or invalid kernel
+declaration reports no shape. The
+preview prices explicit LiteLLM seat selections and a selected judge when their
+authorized route and stored catalog rate are known. An owner route needs owner
+spend authority; a saved key must belong to the caller, be runnable, use API-key
+authentication and have enabled own-key routing. Unknown, authored-only, scripted
+and OAuth seats count as unpriced. Rates are per million tokens, not total spend.
+The endpoint accepts named seat choices and an optional judge for the selection. Each exported experiment
 includes that judge's reviewed selectors under `[judge.env]` and its optional
 saved `credential_id` under `[judge]`. The CLI shows the same judge in full and
 summary output. Preview checks selector shapes without resolving secrets. Profiles, linked axes and mixed experiments remain local

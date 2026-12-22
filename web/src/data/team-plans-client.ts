@@ -14,7 +14,10 @@ export type Seat = {
   model: string | null;
   reasoning: string | null;
 };
-type Plan = { members: Seat[]; trials: string; lineups: string; experiment: string };
+type Rate = { name: string; model: string | null; input_usd_per_million: string | null; output_usd_per_million: string | null; observed_at: string | null };
+type Compute = { machine_type: string; vcpus: number; memory_mib: number; peak_vms: number; peak_vcpus: number; peak_memory_mib: number };
+type Pricing = { seats: Rate[]; priced_seats: number; unpriced_seats: number; judge: Rate | null };
+type Plan = { members: Seat[]; trials: string; lineups: string; experiment: string; compute: Compute | null; pricing: Pricing | null };
 type Preview = { tasks: Record<string, Plan | null>; trials: string };
 export type TeamRequest = {
   tasks: Record<string, Choices>;

@@ -74,7 +74,9 @@ The task workbench and My Benchmarks share a read-only planner. The importer
 adds a discovery tag so an ordinary selection needs no extra storage reads.
 The API reads the frozen workflow after checking task visibility. Both clients
 use the same lineup counter. The web planner exports one CLI experiment per
-version and shows the sum of trial counts before anyone allocates a machine.
+version and shows trial counts, estimated machine capacity and peak concurrency,
+and available per-token rates before anyone allocates a machine. It counts seats
+without an established stored rate as unpriced.
 
 Only the CLI accepts profile experiments. The hosted preview accepts one
 configuration per seat and skips template comparisons.
