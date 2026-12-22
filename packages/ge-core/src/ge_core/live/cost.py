@@ -27,9 +27,8 @@ _TOKEN_FIELDS = (
     "cache_write_1h_input_tokens",
 )
 
-# USD per token: input, output, 5-minute cache write, 1-hour cache write, cache read.
-# Anthropic's pricing page and LiteLLM's published list, both read 2026-12-22
-# (okf/architectures/trace-data.md). The bundled list wins where it has the model.
+# USD per token: input, output, 5-minute write, 1-hour write, cache read.
+# Anthropic and LiteLLM, 2026-12-22; the bundled list wins where it has the model.
 _CURRENT_CLAUDE_PRICES: dict[str, tuple[float, float, float, float, float]] = {
     "claude-sonnet-5-6": (2e-06, 1e-05, 2.5e-06, 4e-06, 1e-07),
     "claude-opus-5-6": (4e-06, 2e-05, 5e-06, 8e-06, 2e-07),
