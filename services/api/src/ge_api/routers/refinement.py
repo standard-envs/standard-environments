@@ -3,7 +3,6 @@ builds its own call: nothing the browser sends becomes an address or a header.""
 
 from __future__ import annotations
 
-import asyncio
 from typing import Annotated, Any
 from uuid import UUID
 
@@ -51,9 +50,7 @@ async def list_refinement(
     that fails fails them all: a missing one would show its workflows as not refined."""
     found = for_claims(await readable_workflow_owners(session, principal))
     await session.commit()
-    return await asyncio.gather(
-        *(refinement.read(principal.user_id, part, "/v1/workflows") for part in found)
-    )
+    return await refinement.read_each(principal.user_id, found, "/v1/workflows")
 
 
 @router.get(

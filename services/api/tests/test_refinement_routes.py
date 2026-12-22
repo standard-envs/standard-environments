@@ -237,8 +237,21 @@ async def test_a_person_with_no_workflow_gets_an_empty_list_without_a_call(
 
 
 async def test_a_list_asks_once_for_each_owner_and_each_200(world: World) -> None:
-    """Break: cutting at 200 before grouping, which puts two owners in one claim, or
-    not cutting, which the service's web server refuses."""
+    """Break: cutting at 200 before grouping, which puts two owners in one claim, not
+    cutting, which the service's web server refuses, or giving the documents in the
+    order they came back."""
+    others = asyncio.Event()
+
+    async def first_asked_last_answered(request: httpx.Request) -> httpx.Response:
+        """Records, the first call's only once the fourth has arrived."""
+        place = len(world.calls)
+        if place == 4:
+            others.set()
+        if place == 1:
+            await others.wait()
+        return _records(request)
+
+    world.answer = first_asked_last_answered
     own = [UUID(int=1000 + n) for n in range(450)]
     shared = [UUID(int=2000 + n) for n in range(2)]
     world.store.rows = [
@@ -280,6 +293,63 @@ async def test_one_owner_without_an_answer_makes_the_whole_list_unavailable(
     answer = await world.get(OWNER, "/refinement/workflows")
     assert (answer.status_code, answer.json()) == (503, {"detail": UNAVAILABLE})
     assert "owner=admin: status 500" in caplog.text
+
+
+def _share_with_the_owner(world: World, owners: int) -> None:
+    """Give the owner one workflow of each of so many people: a call for each."""
+    world.store.rows = []
+    for n in range(owners):
+        world.store.rows += [
+            _workflow(UUID(int=3000 + n), f"person-{n}"),
+            TraceFolderShare(folder_id=UUID(int=3000 + n), user_id=OWNER.user_id),
+        ]
+
+
+async def test_a_long_list_has_four_calls_open_at_a_time(world: World) -> None:
+    """Break: a call started for every part at once, so someone with many workflows
+    opens any number of connections with one request; or one call after another."""
+    _share_with_the_owner(world, 12)
+    four, open_calls, most = asyncio.Barrier(4), 0, 0
+
+    async def once_four_are_open(request: httpx.Request) -> httpx.Response:
+        """Records, once four calls wait; with fewer open none is ever answered."""
+        nonlocal open_calls, most
+        open_calls += 1
+        most = max(most, open_calls)
+        await four.wait()
+        open_calls -= 1
+        return _records(request)
+
+    world.answer = once_four_are_open
+    answer = await world.get(OWNER, "/refinement/workflows")
+    assert (answer.status_code, len(answer.json()), most) == (200, 12, 4)
+
+
+async def test_after_a_failure_no_other_call_starts_and_the_open_ones_end(
+    world: World,
+) -> None:
+    """Break: the rest of a long list still asked for when its answer is already 503."""
+    _share_with_the_owner(world, 12)
+    four, cancelled = asyncio.Barrier(4), 0
+
+    async def first_fails(request: httpx.Request) -> httpx.Response:
+        """A failure for the first call, once four are open; the others never answer."""
+        nonlocal cancelled
+        place = len(world.calls)
+        await four.wait()
+        if place == 1:
+            return httpx.Response(500)
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            cancelled += 1
+            raise
+        return _records(request)
+
+    world.answer = first_fails
+    answer = await world.get(OWNER, "/refinement/workflows")
+    assert (answer.status_code, answer.json()) == (503, {"detail": UNAVAILABLE})
+    assert (len(world.calls), cancelled) == (4, 3)
 
 
 async def _too_slow(request: httpx.Request) -> httpx.Response:
