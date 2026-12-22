@@ -1697,6 +1697,8 @@ it("opens a custom board on every run group it holds when nothing is chosen, whi
   expect(await screen.findByText(/2 run groups: every chart compares them/)).toBeInTheDocument();
   expect(await lineupChips()).toHaveLength(2);
   expect(screen.getByRole("button", { name: "Export CSV (2)" })).toBeEnabled();
+  // The intro ends at when it was calculated: with every group chosen it asks for no choice.
+  expect(screen.getByText(/when this group's scores last changed\.$/)).toBeInTheDocument();
   await waitFor(() => expect(savedHandoff()?.candidate_ids).toEqual([XHIGH_ROW]));
   // The default is drawn, never written as the viewer's choice.
   expect(new URL(window.location.href).searchParams.has("compare")).toBe(false);

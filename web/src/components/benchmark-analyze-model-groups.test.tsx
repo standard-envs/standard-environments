@@ -425,6 +425,7 @@ it("opens a setup's board on every model group while Task QA takes the first", a
   mount("custom");
   await expectBothLineup();
   expect(screen.getByRole("button", { name: "Export CSV (2)" })).toBeEnabled();
+  expect(screen.getByText(/when this setup's scores last changed\.$/)).toBeInTheDocument();
   await waitFor(() => expect(handoff()).toMatchObject({ grouping: "models", candidate_ids: [`group:${EARLY}`] }));
   expect(new URLSearchParams(window.location.search).has("model_lineup")).toBe(false);
 });
@@ -1250,6 +1251,27 @@ it("offers Create model group on Standard Analyze and opens a new one, reading n
   await user.click(model);
   expect(await screen.findByRole("heading", { name: "Create model group" })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Model groups" })).toHaveAttribute("aria-pressed", "true");
+});
+
+it("opens the asked draft on Analyze when tasks were added since the setup was last read", /** The held summary stays fresh for 30 s, as on the app's client. */ async () => {
+  window.history.replaceState(null, "", "/?view=analyze");
+  noModelGroups();
+  const answered = vi.mocked(fetchCustomBenchmarkJson).getMockImplementation()!;
+  let tasks = 0;
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path, init) => path.includes("/model-groups/summary") ? settings({ groups: [], task_count: tasks }) : answered(path, init));
+  let clock = Date.now();
+  const now = vi.spyOn(Date, "now").mockImplementation(() => clock);
+  onTestFinished(() => now.mockRestore());
+  const user = userEvent.setup();
+  mount("custom", new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } }), undefined, false, true);
+  await screen.findByRole("button", { name: "Create group" });
+  await user.click(screen.getByRole("button", { name: "Model groups" }));
+  await screen.findByText(/No visible task families are available/);
+  await user.click(screen.getByRole("button", { name: "Standard" }));
+  tasks = 1;
+  clock += 1000;
+  await user.click(await screen.findByRole("button", { name: "Create model group" }));
+  expect(await screen.findByRole("heading", { name: "Create model group" })).toBeInTheDocument();
 });
 
 it.each([

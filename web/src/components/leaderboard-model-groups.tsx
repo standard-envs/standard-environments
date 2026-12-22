@@ -245,7 +245,7 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
     {summaryQuery.isPending && <p role="status" className="text-sm text-muted">Loading model group settings…</p>}
     {summaryQuery.isError && <p role="alert" className="flex flex-wrap items-center gap-3 rounded-lg border border-err/40 bg-err-dim px-3 py-2 text-sm text-text">Could not load model group settings: {summaryQuery.error.message} <button type="button" className="rounded-[var(--radius)] border border-border bg-elev px-3 py-1 text-xs font-semibold hover:border-accent focus-visible:outline-2 focus-visible:outline-accent" onClick={/** Retry reading the setup. */ () => void retrySummary()}>Retry model group settings</button></p>}
     <ModelGroupControls benchmarkId={benchmarkId} devUserId={devUserId} ownerKind={ownerKind} audience={audience} canEdit={canEdit} isAdmin={isAdmin}
-      keepComparisonFocus={keepComparisonFocus} summary={summary} scopeUnavailable={scopeUnavailable} refetchSummary={summaryQuery.refetch}
+      keepComparisonFocus={keepComparisonFocus} summary={summary} summaryReadAt={summaryQuery.dataUpdatedAt} scopeUnavailable={scopeUnavailable} refetchSummary={summaryQuery.refetch}
       pageScope={pageScope} page={query.data} storedAt={live.updatedAt} createRequest={createRequest} onCreateTaken={onCreateTaken} />
     {noPage ? NO_GROUPS : settingsId === undefined && summaryQuery.isError ? null : query.isPending ? <p role="status">Loading model group leaderboard…</p> : query.isError && (!query.data || accessFailure(query.error) || scopeUnavailable) ? <p role="alert">Could not load model group leaderboard: {query.error.message} <button onClick={/** Retry the aggregate read. */ () => void (summaryRefused ? retrySummary() : query.refetch())}>Retry model group leaderboard</button></p> : !scopeUnavailable && query.data?.building ? <p role="status">{BUILDING_PAGE}</p> : !scopeUnavailable && query.data && <>
       <BenchmarkFreshness query={query} alsoRefresh={/** A stored row keeps its stamp, so the page read asks for no setup. */ () => { if (live.updatedAt !== undefined) void summaryQuery.refetch(); }} />
@@ -270,14 +270,14 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
 type CreateRequest = { createRequest?: number; onCreateTaken?: () => void };
 
 type ControlProps = Pick<Props, "benchmarkId" | "devUserId" | "canEdit" | "isAdmin" | "keepComparisonFocus"> & CreateRequest & {
-  ownerKind: GroupOwnerKind; audience: ModelGroupAudience; summary?: ModelGroupSummary;
-  scopeUnavailable: boolean; refetchSummary: () => Promise<unknown>;
+  ownerKind: GroupOwnerKind; audience: ModelGroupAudience; summary?: ModelGroupSummary; summaryReadAt: number;
+  scopeUnavailable: boolean; refetchSummary: (options?: { cancelRefetch?: boolean }) => Promise<unknown>;
   pageScope: string; page?: BenchmarkLeaderboardPage; storedAt?: number;
 };
 
 /** Manage the selected setup independently of the scores each tab can currently show. */
 export function ModelGroupControls({ benchmarkId, devUserId, ownerKind, audience, canEdit = true, isAdmin, keepComparisonFocus,
-  summary, scopeUnavailable, refetchSummary, pageScope, page, storedAt, createRequest, onCreateTaken }: ControlProps) {
+  summary, summaryReadAt, scopeUnavailable, refetchSummary, pageScope, page, storedAt, createRequest, onCreateTaken }: ControlProps) {
   const queryClient = useQueryClient();
   const ownerKey = modelGroupKey(ownerKind, devUserId, benchmarkId, audience);
   const ownerScope = JSON.stringify(ownerKey);
@@ -286,7 +286,7 @@ export function ModelGroupControls({ benchmarkId, devUserId, ownerKind, audience
   const editReset = useContext(CustomBenchmarkEditReset);
   const editorScope = JSON.stringify([ownerScope, editReset]);
   if (editing && editing.scope !== editorScope) setEditing(undefined);
-  // The request this panel mounted with, held until the summary says whether the setup may change.
+  // The request this panel mounted with, held until a summary allows the draft or one read since the click refuses it.
   // Review findings (a failed read holds it; a mounted panel misses a later one) shown invalid: Retry here
   // opens what was asked, leaving Model groups drops it, and the bar that asks shows only without this panel.
   const [requested, setRequested] = useState(createRequest);
@@ -319,7 +319,10 @@ export function ModelGroupControls({ benchmarkId, devUserId, ownerKind, audience
   const [access, setAccess] = useState({ scope: accessScope, unavailable: scopeUnavailable, generation: 0 });
   if (access.scope !== accessScope || access.unavailable !== scopeUnavailable) setAccess({ scope: accessScope, unavailable: scopeUnavailable, generation: access.generation + 1 });
   const writable = canEdit && summary?.editable && !summary.archived && summary.task_count > 0 && mayChangeAudience(ownerKind, audience, isAdmin);
-  if (requested !== undefined && summary) {
+  // A summary cached before the click may predate the first task, so its refusal is read again.
+  const outdated = requested !== undefined && !!summary && !writable && summaryReadAt < requested;
+  useEffect(/** Ask for a summary newer than the click, joining a read already on its way. */ () => { if (outdated) void refetchSummary({ cancelRefetch: false }); }, [outdated, refetchSummary]);
+  if (requested !== undefined && summary && !outdated) {
     setRequested(undefined);
     // Dated at the click, so the draft waits for choices read since then.
     if (writable) setEditing({ create: true, key: requested, since: requested, scope: editorScope });

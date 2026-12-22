@@ -26,3 +26,10 @@
   status: unknown
   method: "Dependency-only: searched campaigns.md for lineup, top row, No complete round, empty board, benchmark-analyze, analyze-board.tsx, Export CSV and full_rounds, no matches. The note was not otherwise read."
   details: "Named because it depends on analyze-board.md; round conversion is unchanged."
+- note: "okf/adrs/adr-0063-analyze-model-groups.md"
+  by: "claude/STA-1233"
+  at: "2026-12-22T04:46:35.356131Z"
+  kind: reread
+  status: pass
+  method: "Printed the added sentence and read it against ModelGroupControls in web/src/components/leaderboard-model-groups.tsx (writable, outdated, the refetch effect, the take)"
+  details: "A summary read before the click that is not writable is refetched once with cancelRefetch false; the request is dropped or taken on the answer read since the click."

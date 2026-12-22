@@ -1095,6 +1095,34 @@ it("opens no draft when the model setup turns out not writable", async () => {
 });
 
 it.each([
+  ["opens the asked draft when tasks were added since the setup was last read", 1],
+  ["drops the asked draft when a new read still finds no task", 0],
+])("%s", async (_, added) => {
+  let tasks = 0;
+  const fetch = mount((url) => noModelGroups({ task_count: tasks })(url));
+  // A read stays fresh for 30 s, as on the app's client, so no remount reads it again by itself.
+  fetch.client.setDefaultOptions({ queries: { retry: false, staleTime: 30_000 } });
+  let clock = Date.now();
+  vi.spyOn(Date, "now").mockImplementation(() => clock);
+  const reads = () => fetch.mock.calls.filter(([url]) => String(url).includes("/model-groups/summary")).length;
+  await screen.findByRole("button", { name: "Create group" });
+  fireEvent.click(screen.getByRole("button", { name: "Model groups" }));
+  await screen.findByText(/No visible task families are available/);
+  fireEvent.click(screen.getByRole("button", { name: "Standard" }));
+  tasks = added;
+  clock += 1000;
+  const before = reads();
+  fireEvent.click(await screen.findByRole("button", { name: "Create model group" }));
+  await waitFor(() => expect(reads() - before).toBe(1));
+  await waitFor(() => expect(fetch.client.isFetching()).toBe(0));
+  // Only the read made for the click decides it: a later writable answer opens nothing.
+  tasks = 1;
+  await act(() => fetch.client.invalidateQueries());
+  await waitFor(() => expect(screen.queryByText(/No visible task families are available/)).not.toBeInTheDocument());
+  expect(screen.queryAllByRole("heading", { name: "Create model group" })).toHaveLength(added);
+});
+
+it.each([
   ["a viewer without Edit access", false, {}],
   ["an archived benchmark", true, { archived: true }],
 ])("offers no model group to %s", async (_, canEdit, saved) => {
