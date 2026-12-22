@@ -54,3 +54,10 @@
   status: pass
   method: "Re-read migrate-database.yml:115-230 and require-migration-head.sh:60-95 after local-review fixes (artifact check before download, 300-file compare truncation guard, hosted_web tree fingerprint, removed dead database_revision wrapper); runbook prose still matches."
   details: "Refreshed attestation after local-review fixes."
+- note: "okf/architectures/run-submission.md"
+  by: "agent9/separation-08-migration-execution"
+  at: "2026-12-22T15:56:40.979921Z"
+  kind: reread
+  status: pass
+  method: "Re-read schema_revision.py:55-80 after deleting test-only alembic_head() wrapper; run-submission.md:445-456 already names alembic_heads()."
+  details: "Refreshed attestation after removing alembic_head() wrapper."

@@ -9,10 +9,9 @@ from pathlib import Path
 
 import pytest
 from alembic.script import ScriptDirectory
-from alembic.util import CommandError
 
 from ge_api.db import schema_revision
-from ge_api.db.schema_revision import alembic_head, alembic_heads
+from ge_api.db.schema_revision import alembic_heads
 
 REPO = Path(__file__).resolve().parents[3]
 
@@ -42,27 +41,27 @@ def test_a_new_migration_moves_the_head(tmp_path: Path) -> None:
             _revision(tmp_path / name / "versions", revision, parent)
             parent = revision
 
-    assert alembic_head(tmp_path / "one") == "a1"
-    assert alembic_head(tmp_path / "two") == "b2"
+    assert alembic_heads(tmp_path / "one") == ("a1",)
+    assert alembic_heads(tmp_path / "two") == ("b2",)
 
 
 def test_the_head_file_names_the_scripts_head() -> None:
     """`migrations/HEAD` repeats the scripts' head, so two migration PRs made off one
     head conflict on it instead of both merging and leaving two heads (Q3)."""
     migrations = REPO / "services/api/migrations"
-    head = alembic_head(migrations)
     written = (migrations / "HEAD").read_text().strip()
-    assert written == head, f"write {head} to services/api/migrations/HEAD"
+    assert alembic_heads(migrations) == (written,), (
+        f"write {alembic_heads(migrations)} to services/api/migrations/HEAD"
+    )
 
 
-def test_two_heads_are_refused(tmp_path: Path) -> None:
-    """A branched tree names no single head, so `alembic_head` raises, not picks."""
+def test_two_heads_are_returned_sorted(tmp_path: Path) -> None:
+    """`alembic_heads` returns all effective heads in sorted order."""
     _revision(tmp_path / "versions", "a1", None)
     _revision(tmp_path / "versions", "b2", "a1")
     _revision(tmp_path / "versions", "c3", "a1")
 
-    with pytest.raises(CommandError):
-        alembic_head(tmp_path)
+    assert alembic_heads(tmp_path) == ("b2", "c3")
 
 
 def test_a_script_is_read_never_run(tmp_path: Path) -> None:
@@ -73,7 +72,7 @@ def test_a_script_is_read_never_run(tmp_path: Path) -> None:
     script = tmp_path / "versions" / "b2.py"
     script.write_text('raise SystemExit("ran")\n' + script.read_text())
 
-    assert alembic_head(tmp_path) == "b2"
+    assert alembic_heads(tmp_path) == ("b2",)
 
 
 @pytest.mark.parametrize("linked", ["script", "versions"])
@@ -92,7 +91,7 @@ def test_a_linked_script_is_refused_not_followed(tmp_path: Path, linked: str) ->
         (tree / "versions").symlink_to(outside)
 
     with pytest.raises(RuntimeError, match="symbolic link"):
-        alembic_head(tree)
+        alembic_heads(tree)
 
 
 def test_the_literals_read_give_alembics_own_map() -> None:
@@ -154,7 +153,6 @@ def test_the_image_ships_the_migrations_where_the_schema_gate_finds_them(
     alembic_heads.cache_clear()
     try:
         expected = ScriptDirectory(str(REPO / "services/api/migrations"))
-        assert alembic_head() == expected.get_current_head()
         assert alembic_heads() == (expected.get_current_head(),)
     finally:
         alembic_heads.cache_clear()
@@ -170,8 +168,6 @@ def test_alembic_heads_returns_effective_head_set_for_two_chains_and_collapse(
     _revision(two / "versions", "b1", None, branch_labels=("hosted",), depends_on="a1")
     _revision(two / "versions", "b2", "b1")
     assert alembic_heads(two) == ("a2", "b2")
-    with pytest.raises(CommandError, match="Multiple head revisions"):
-        alembic_head(two)
 
     collapsed = tmp_path / "collapsed"
     _revision(collapsed / "versions", "a1", None)
@@ -181,7 +177,6 @@ def test_alembic_heads_returns_effective_head_set_for_two_chains_and_collapse(
     )
     _revision(collapsed / "versions", "b2", "b1")
     assert alembic_heads(collapsed) == ("b2",)
-    assert alembic_head(collapsed) == "b2"
 
 
 def test_the_module_cli_prints_comma_joined_effective_heads(

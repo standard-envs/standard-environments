@@ -75,13 +75,5 @@ def alembic_heads(migrations: Path | None = None) -> tuple[str, ...]:
     return heads
 
 
-def alembic_head(migrations: Path | None = None) -> str:
-    """The sole effective head at `migrations`; raises if several heads exist."""
-    heads = alembic_heads(migrations)
-    if len(heads) != 1:
-        raise CommandError(f"Multiple head revisions are present: {', '.join(heads)}")
-    return heads[0]
-
-
 if __name__ == "__main__":
     print(",".join(alembic_heads(Path(sys.argv[1]) if len(sys.argv) > 1 else None)))
