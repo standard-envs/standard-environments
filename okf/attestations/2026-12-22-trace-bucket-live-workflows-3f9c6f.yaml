@@ -1,0 +1,84 @@
+- note: "okf/architectures/security-threat-model.md"
+  by: "codex/trace-bucket-live-workflows"
+  at: "2026-12-22T04:09:21.148616Z"
+  kind: reread
+  status: pass
+  method: "Read the added passages against workflow_traces.tf, the VM runtime, billing job and developer identities, plugin_run_cas, runner_cas_reader, trace upload publication and the Terraform release script. Other sections and live IAM were not checked."
+  details: "Document the separate live workflow bucket, its owner and object grants, the shared runtime and the CAS access that remains for existing uploads."
+- note: "okf/architectures/gcp-control-plane.md"
+  by: "codex/trace-bucket-live-workflows"
+  at: "2026-12-22T04:09:21.148616Z"
+  kind: reread
+  status: pass
+  method: "Read the added passages against workflow_traces.tf, the VM runtime, billing job and developer identities, plugin_run_cas, runner_cas_reader, trace upload publication and the Terraform release script. Other sections and live IAM were not checked."
+  details: "Document the separate live workflow bucket, its owner and object grants, the shared runtime and the CAS access that remains for existing uploads."
+- note: "okf/architectures/content-addressed-storage.md"
+  by: "codex/trace-bucket-live-workflows"
+  at: "2026-12-22T04:09:21.148616Z"
+  kind: reread
+  status: pass
+  method: "Read the added passages against workflow_traces.tf, the VM runtime, billing job and developer identities, plugin_run_cas, runner_cas_reader, trace upload publication and the Terraform release script. Other sections and live IAM were not checked."
+  details: "Document the separate live workflow bucket, its owner and object grants, the shared runtime and the CAS access that remains for existing uploads."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/trace-bucket-live-workflows"
+  at: "2026-12-22T04:09:21.148616Z"
+  kind: reread
+  status: pass
+  method: "Read the added passages against workflow_traces.tf, the VM runtime, billing job and developer identities, plugin_run_cas, runner_cas_reader, trace upload publication and the Terraform release script. Other sections and live IAM were not checked."
+  details: "Document the separate live workflow bucket, its owner and object grants, the shared runtime and the CAS access that remains for existing uploads."
+- note: "okf/runbooks/main-vm.md"
+  by: "codex/trace-bucket-live-workflows"
+  at: "2026-12-22T04:09:21.148616Z"
+  kind: reread
+  status: pass
+  method: "Read the added passages against workflow_traces.tf, the VM runtime, billing job and developer identities, plugin_run_cas, runner_cas_reader, trace upload publication and the Terraform release script. Other sections and live IAM were not checked."
+  details: "Document the separate live workflow bucket, its owner and object grants, the shared runtime and the CAS access that remains for existing uploads."
+- note: "okf/architectures/capacity-model.md"
+  by: "codex/trace-bucket-live-workflows"
+  at: "2026-12-22T04:10:24.927273Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for workflow-traces, live workflow storage, batches or traces, runner_cas_reader, se traces push and references to the changed GCP and submission notes. Did not reread the dependent notes."
+  details: "The source notes describe dedicated storage for live workflow batches. Existing job and worker behavior is unchanged."
+- note: "okf/architectures/compute-usage-metering.md"
+  by: "codex/trace-bucket-live-workflows"
+  at: "2026-12-22T04:10:24.927273Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for workflow-traces, live workflow storage, batches or traces, runner_cas_reader, se traces push and references to the changed GCP and submission notes. Did not reread the dependent notes."
+  details: "The source notes describe dedicated storage for live workflow batches. Existing job and worker behavior is unchanged."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/trace-bucket-live-workflows"
+  at: "2026-12-22T04:10:24.927273Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for workflow-traces, live workflow storage, batches or traces, runner_cas_reader, se traces push and references to the changed GCP and submission notes. Did not reread the dependent notes."
+  details: "The source notes describe dedicated storage for live workflow batches. Existing job and worker behavior is unchanged."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/trace-bucket-live-workflows"
+  at: "2026-12-22T04:10:24.927273Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for workflow-traces, live workflow storage, batches or traces, runner_cas_reader, se traces push and references to the changed GCP and submission notes. Did not reread the dependent notes."
+  details: "The source notes describe dedicated storage for live workflow batches. Existing job and worker behavior is unchanged."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/trace-bucket-live-workflows"
+  at: "2026-12-22T04:10:24.927273Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for workflow-traces, live workflow storage, batches or traces, runner_cas_reader, se traces push and references to the changed GCP and submission notes. Did not reread the dependent notes."
+  details: "The source notes describe dedicated storage for live workflow batches. Existing job and worker behavior is unchanged."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/trace-bucket-live-workflows"
+  at: "2026-12-22T04:10:24.927273Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for workflow-traces, live workflow storage, batches or traces, runner_cas_reader, se traces push and references to the changed GCP and submission notes. Did not reread the dependent notes."
+  details: "The source notes describe dedicated storage for live workflow batches. Existing job and worker behavior is unchanged."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/trace-bucket-live-workflows"
+  at: "2026-12-22T04:10:24.927273Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for workflow-traces, live workflow storage, batches or traces, runner_cas_reader, se traces push and references to the changed GCP and submission notes. Did not reread the dependent notes."
+  details: "The source notes describe dedicated storage for live workflow batches. Existing job and worker behavior is unchanged."

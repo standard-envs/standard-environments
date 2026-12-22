@@ -504,6 +504,11 @@ On every release (not a rollback, not while `DEPLOY_PAUSED` is `true`, and not w
   it. It refuses a JSON plan format other than 1.x with `Terraform plan not read`, and prints
   only addresses, actions and policy names, never the `secret_data` the plan holds in clear.
 
+**First release with [live workflow storage](../architectures/gcp-control-plane.md#live-workflow-traces) only.**
+Check the Terraform log for the three additions from `infra/control-plane/dev/workflow_traces.tf`
+(the bucket, custom role and bucket IAM policy) and a clean second plan.
+The secret version check does not prevent unrelated updates or destroys.
+
 Before this job no workflow applied these two roots. On 2026-11-30 a plan of `main` found #2477's
 alert filter, #2620's and #2623's Error Reporting grants and #2639's deployer grant never
 applied, and #2977's `kernel_boot_images` output missing from state.

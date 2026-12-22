@@ -490,6 +490,15 @@ Fleet isolation requires live IAM verification, draining shared-account jobs,
 and removing any remaining broad grants.
 [ADR-0036](../adrs/adr-0036-gcp-batch-job-write-isolation.md)
 
+A privileged task with control of a shared runner also has its CAS read and list
+access (`infra/gcpbatch/main.tf`, `runner_cas_reader`). That includes retained
+`se traces push` files and manifests under digest keys. The plugin-run account
+also has CAS read access. Once the GCS client from #4293 ships, the API writes
+new live batches to the [private workflow bucket](gcp-control-plane.md#live-workflow-traces),
+outside those CAS grants. The bucket policy gives neither account access.
+The API shares its runtime identity with VM workers and the billing job,
+so the bucket policy cannot isolate them from one another.
+
 A read-only audit of deployed IAM on 2026-12-15 found:
 
 - No canary has been provisioned: there is no `ge-bj-*` account, no managed

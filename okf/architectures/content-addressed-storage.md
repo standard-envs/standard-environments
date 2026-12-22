@@ -98,6 +98,12 @@ No Git source, object or OCI image reference models exist in these modules.
 
 ## Physical CAS keys (source checked 2026-09-05)
 
+`se traces push` publishes files and a manifest to the shared CAS. The Batch
+runner can list and read them while retained. Terraform reserves a
+[separate bucket](gcp-control-plane.md#live-workflow-traces) for the live batch
+writer in #4293 because digest keys and application folder permissions cannot
+restrict a bucket-wide reader.
+
 The configured GCS storage adapter uses one key shape for digest-addressed objects:
 `sha256/<first two hex>/<next two hex>/<full hex digest>`. Blob, manifest, and
 evidence roles do not imply separate `blobs/`, `manifests/`, or `evidence/` prefixes
