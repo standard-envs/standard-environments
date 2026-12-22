@@ -1,0 +1,36 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "codex/sta-1242-analysis-history"
+  at: "2026-12-22T06:35:56.885314Z"
+  kind: reread
+  status: pass
+  method: "Checked changed history, route inventory and guide passages against analysesQuery, fetchAnalyses, analyzedTarget, readable_analyses and target checks. Unrelated guide blocks and other routes outside scope."
+- note: "okf/architectures/docs-authoring.md"
+  by: "codex/sta-1242-analysis-history"
+  at: "2026-12-22T06:35:56.885314Z"
+  kind: reread
+  status: pass
+  method: "Checked changed history, route inventory and guide passages against analysesQuery, fetchAnalyses, analyzedTarget, readable_analyses and target checks. Unrelated guide blocks and other routes outside scope."
+- note: "okf/architectures/rest-inventory.md"
+  by: "codex/sta-1242-analysis-history"
+  at: "2026-12-22T06:35:56.885314Z"
+  kind: reread
+  status: pass
+  method: "Checked changed history, route inventory and guide passages against analysesQuery, fetchAnalyses, analyzedTarget, readable_analyses and target checks. Unrelated guide blocks and other routes outside scope."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "codex/sta-1242-analysis-history"
+  at: "2026-12-22T06:35:56.885314Z"
+  kind: reread
+  status: pass
+  method: "Checked changed history, route inventory and guide passages against analysesQuery, fetchAnalyses, analyzedTarget, readable_analyses and target checks. Unrelated guide blocks and other routes outside scope."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "codex/sta-1242-analysis-history"
+  at: "2026-12-22T06:37:10.399229Z"
+  kind: reread
+  status: pass
+  method: "Checked shared analysis reads and row targeting against analysesQuery, loadAnalysisHistory, fetchAnalyses and analyzedTarget. Unrelated strategy sections outside scope."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1242-analysis-history"
+  at: "2026-12-22T06:37:12.860686Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched campaigns for by-jobs, analysesQuery, history, SE Analyze and analyze-board. Checked the round conversion reference, unaffected by job report transport. Unrelated campaign rules not read."

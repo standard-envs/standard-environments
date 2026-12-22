@@ -1,3 +1,5 @@
+import { QueryClient } from "@tanstack/react-query";
+import { analysesQuery } from "./analysis-queries";
 import { afterEach, expect, it, vi } from "vitest";
 
 import { DatasetRequestError } from "./dataset-client";
@@ -357,3 +359,45 @@ it(
     expect(detail.targetModel).toBe("gpt-6.2-sol");
   },
 );
+
+/** The RandomBench model page opens sixteen histories in one render. */
+it("posts the union of 5,838 jobs once and keeps each row's trial matches", async () => {
+  const client = new QueryClient();
+  const jobs = Array.from({ length: 5838 }, (_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`);
+  const targets = Array.from({ length: 16 }, (_, i) => ({
+    kind: "jobs" as const, jobIds: jobs.slice(i * 365, (i + 1) * 365), trialIds: [jobs[i]],
+  }));
+  const reports = targets.slice(0, 6).map(({ jobIds, trialIds }, i) => wire({
+    analysis_id: jobs[20 + i], target_kind: "jobs", round_id: null, round_revision: null,
+    current_revision: null, job_ids: jobIds, trial_ids: i === 1 ? [] : trialIds,
+  }));
+  const fetch = vi.fn().mockResolvedValue(Response.json(reports));
+  vi.stubGlobal("fetch", fetch);
+  const histories = await Promise.all(targets.map((target) => client.fetchQuery(analysesQuery("reader", target))));
+  expect(fetch).toHaveBeenCalledTimes(1);
+  const [url, init] = fetch.mock.calls[0];
+  expect([url, init.method, JSON.parse(init.body)]).toEqual(["/api/ge/analyses/by-jobs", "POST", { job_ids: jobs }]);
+  expect(histories.map((rows) => rows.length)).toEqual([1, 1, 1, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+  expect(histories.flatMap((rows, i) => rows.filter((row) => analyzedTarget(row, targets[i]))
+    .map((row) => row.analysisId))).toEqual([jobs[20], jobs[22], jobs[23], jobs[24], jobs[25]]);
+  client.clear();
+});
+
+/** A malformed report only breaks its row, and that row can be read again. */
+it("isolates malformed reports and recovers after a fresh read", async () => {
+  const client = new QueryClient();
+  const [left, right] = ["0f6c8a32-2b41-4c55-9d7e-3a1f2e4b5c6d", "d893d2a4-d46d-4ef8-9141-81295a8f8bf8"];
+  const bad = { target_kind: "jobs", job_ids: [right] };
+  const fetch = vi.fn().mockResolvedValueOnce(Response.json([bad]))
+    .mockResolvedValueOnce(Response.json([])).mockResolvedValueOnce(Response.json([bad]))
+    .mockResolvedValueOnce(Response.json([]));
+  vi.stubGlobal("fetch", fetch);
+  const first = analysesQuery("reader", { kind: "jobs", jobIds: [left] });
+  const second = analysesQuery("reader", { kind: "jobs", jobIds: [right] });
+  const results = await Promise.allSettled([client.fetchQuery(first), client.fetchQuery(second)]);
+  expect(results.map((r) => r.status)).toEqual(["fulfilled", "rejected"]);
+  expect(client.getQueryData(second.queryKey)).toBeUndefined();
+  expect(await client.fetchQuery(second)).toEqual([]);
+  expect(fetch).toHaveBeenCalledTimes(4);
+  client.clear();
+});

@@ -56,6 +56,7 @@ from ge_api.services.analyses import (
     may_read_analysis_file,
     may_read_analysis_metrics,
     read_analysis_file,
+    readable_history_jobs,
     resolve_target,
     store_analysis,
     target_spec,
@@ -204,8 +205,10 @@ async def _target(
     finished_only: bool = False,
     shared_read: bool = False,
 ) -> CompletedRound | RunGroup | list:
-    """The target's rows, or the 404 its own route gives a caller who cannot read it."""
+    """Resolve the target or raise its 404. Jobs history only needs verified IDs."""
     try:
+        if shared_read and not finished_only and spec.kind is AnalysisTarget.JOBS:
+            return await readable_history_jobs(session, spec, principal)
         return await resolve_target(
             session,
             spec,

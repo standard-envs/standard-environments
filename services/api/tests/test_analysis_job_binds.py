@@ -77,7 +77,7 @@ async def _array_ids(count: int, *, shared_read: bool) -> int:
 @pytest.mark.asyncio
 async def test_resolving_a_jobs_target_binds_the_ids_once() -> None:
     """The job lookup binds its ids as one array, not one parameter per id."""
-    # The route reads with shared_read, so the jobs lookup and the shared one both run.
+    # Resolving full submissions still uses separate job and sharing queries.
     assert await _array_ids(_JOBS, shared_read=True) == 2 * _JOBS
 
 
@@ -96,3 +96,31 @@ async def test_listing_a_jobs_target_binds_the_ids_once() -> None:
     caller = Principal(user_id="contributor", role=Role.CONTRIBUTOR)
     await listed(session, spec, caller)
     assert sum(_ids_in_arrays(statement) for statement in session.statements) == _JOBS
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("role", [Role.CONTRIBUTOR, Role.ADMIN])
+async def test_history_checks_only_requested_job_ids(role: Role) -> None:
+    """Check submission kind, ownership and shared lineage in one keyed ID query."""
+    from fastapi import HTTPException
+
+    from ge_api.routers.analyses import _target
+
+    session = _RecordingSession()
+    spec = AnalysisTargetSpec(kind=AnalysisTarget.JOBS, job_ids=_jobs(_JOBS))
+    with pytest.raises(HTTPException) as exc:
+        await _target(
+            session, spec, Principal(user_id="reader", role=role), shared_read=True
+        )
+    assert exc.value.status_code == 404
+    assert exc.value.detail == f"no job {spec.job_ids[0]}"
+    [statement] = session.statements
+    assert list(statement.selected_columns.keys()) == ["job_id"]
+    assert _ids_in_arrays(statement) == _JOBS
+    compiled = statement.compile(dialect=asyncpg.dialect())
+    sql = str(compiled)
+    assert "harbor_run" in compiled.params.values()
+    assert "unnest(" in sql
+    assert "shared_source_trial" in sql
+    assert "job_submissions.submitted_by =" in sql
+    assert ("skill_overlay" in compiled.params.values()) == (role == Role.ADMIN)
