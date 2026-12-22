@@ -1848,8 +1848,8 @@ instead falls back to the live computation, and also falls back when the viewer 
 see a task in `task_ids` and the board would alias it. Since STA-1292 the REST reads of
 Standard pages (including missing partition checks), group summaries and Model groups
 accept the same `public_history` as Analyze. Run scores checks counted versions separately.
-Dataset pages and Zero page keys keep their existing task checks.
-`viewer_may_read_stored_page` asks all
+Dataset pages and Zero page keys keep their existing task checks. `boards_viewer_reads` asks
+the trial and run rules of several boards at once (STA-1240). `viewer_may_read_stored_page` asks all
 of it together, for the REST reader and the groups summary: the
 viewer must see every run in `named_run_group_ids` and no run of the benchmark the owner
 does not (`viewer_sees_no_extra_run`). It does not compare task versions: the stored page
@@ -3047,8 +3047,8 @@ On 2026-12-13 a contributor's check of RandomBench's board (5,761 trials, 5,287 
 outside those) took 4,968-5,322 ms, and Writing Output Bench's (24 trials) 5,729-9,460 ms, on
 the shared database, because Postgres rescanned `shared_job`'s set for each trial instead of
 hashing it. With the set read through `job_submissions` (STA-946) they took 630-850 ms and
-528-675 ms, with every viewer's decisions unchanged. Since STA-895, `_any_inaccessible`
-anchors its second-pass `shared_job` walk to the non-null `job_id`s of the remaining
+528-675 ms, with every viewer's decisions unchanged. Since STA-895, `_left_to_lineage`,
+which `_any_inaccessible` and `readable_trial_sets` share (STA-1240), anchors its second-pass `shared_job` walk to the non-null `job_id`s of the remaining
 unplain trial ids via an aliased `Trial` subquery and `trial_visible_to_candidates`
 (`shared_job_exists` inside the enclosing `~EXISTS`), preserving the two-statement
 `trial_plainly_visible_to` split and identical authorization decisions.
@@ -3080,7 +3080,8 @@ With no group in the address and none remembered, Standard opens on the group it
 group in the list's order that is not masked as unavailable, whose stored default board counts a
 trial (`trial_ids`, the trials of its rows with a complete round) and whose counted trials this
 viewer may read; a custom group's counted runs must be visible too, as the board read requires.
-`first_ranked_group` (`stored_leaderboard.py`) states the rule once. Null means no group qualified
+`first_ranked_group` (`stored_leaderboard.py`) states the rule once; it asks whether the viewer may
+read the first such group alone, and only if not, all the others in one check. Null means no group qualified
 or none was sought, and never which, so a refused group answers as an empty one does; the page then
 opens the first group. The board read's own check also covers the benchmark's judge pairing, one row
 for all groups, which this answer leaves out. In the page, `openOnResults` keeps the first group named

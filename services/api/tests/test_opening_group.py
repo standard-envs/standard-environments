@@ -4,7 +4,7 @@ the viewer reads, on a custom benchmark and on a public dataset."""
 from __future__ import annotations
 
 import json
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from typing import Any, Literal
 from unittest.mock import AsyncMock
 from uuid import UUID, uuid4
@@ -115,16 +115,18 @@ def hidden(monkeypatch: pytest.MonkeyPatch) -> set[UUID]:
         if refused & set(ids):
             raise HTTPException(404, "Trials unavailable")
 
-    async def readable(_session: Any, _principal: Any, ids: Collection[UUID]) -> bool:
-        """The same rule answered as a boolean."""
-        return not refused & set(ids)
+    async def readable(
+        _session: Any, _principal: Any, sets: Mapping[UUID, Collection[UUID]]
+    ) -> set[UUID]:
+        """The same rule for several sets at once."""
+        return {key for key, ids in sets.items() if not refused & set(ids)}
 
     def runs(_benchmark: Any, _principal: Any) -> list[Any]:
         """The runs this viewer sees, as the filter `visible_run_scope` returns."""
         return [RunGroup.group_id.not_in(list(refused))]
 
     monkeypatch.setattr(stored_leaderboard, "authorize_trial_set", authorize)
-    monkeypatch.setattr(stored_leaderboard, "trial_set_readable", readable)
+    monkeypatch.setattr(stored_leaderboard, "readable_trial_sets", readable)
     monkeypatch.setattr(stored_leaderboard, "visible_run_scope", runs)
     monkeypatch.setattr(
         stored_leaderboard, "viewer_sees_every_task", AsyncMock(return_value=True)
@@ -261,6 +263,41 @@ async def test_a_refused_group_reads_as_an_empty_one(
 
     assert refused == empty
     assert refused["opens_group_id"] == (None if opens is None else str(opens))
+
+
+@pytest.mark.parametrize(
+    ("refused", "opens", "asked"),
+    [
+        ((), 1, [[1]]),
+        ((3, 5), 1, [[1]]),
+        ((1, 3, 5), 2, [[1], [2, 3, 4, 5, 6, 7, 8]]),
+        ((1, 2, 3, 4, 5, 6, 7), 8, [[1], [2, 3, 4, 5, 6, 7, 8]]),
+        ((1, 2, 3, 4, 5, 6, 7, 8), None, [[1], [2, 3, 4, 5, 6, 7, 8]]),
+    ],
+    ids=["none", "later-only", "mixed", "all-but-last", "all"],
+)
+async def test_the_first_ranked_group_is_asked_alone_then_the_rest_together(
+    refused: tuple[int, ...], opens: int | None, asked: list[list[int]]
+) -> None:
+    """A viewer who reads the first ranked group costs one check; one refused it costs
+    two, however many groups refuse them. An empty group is never asked about."""
+    ids = {n: uuid4() for n in range(9)}
+    numbers = {group_id: n for n, group_id in ids.items()}
+    boards = {i: AnalyzeDatasetStats(trial_ids=[uuid4()]) for i in ids.values()}
+    boards[ids[0]].trial_ids = []
+    calls: list[list[int]] = []
+
+    async def readable(tried: Mapping[UUID, Any]) -> set[UUID]:
+        """Keep which groups were asked about, and refuse the *refused* ones."""
+        calls.append([numbers[group_id] for group_id in tried])
+        return {group_id for group_id in tried if numbers[group_id] not in refused}
+
+    found = await stored_leaderboard.first_ranked_group(
+        [_group(group_id) for group_id in ids.values()], boards, readable
+    )
+
+    assert found == (None if opens is None else ids[opens])
+    assert calls == asked
 
 
 async def test_a_partition_the_page_does_not_open_on_is_not_counted(
