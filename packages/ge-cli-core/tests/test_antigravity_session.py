@@ -123,7 +123,9 @@ def expected_sequence(sequence: tuple[str, ...]) -> list[str] | None:
     return output
 
 
-def replay_sequence(sequence: tuple[str, ...], cuts: int) -> list[str]:
+def replay_sequence(
+    sequence: tuple[str, ...], cuts: int, *, switch_inside_next: bool = False
+) -> list[str]:
     """Replay the same records with persisted state at each selected wake."""
     switches: list[float] = []
     stops: list[dict[str, int]] = []
@@ -135,6 +137,12 @@ def replay_sequence(sequence: tuple[str, ...], cuts: int) -> list[str]:
     for index, event in enumerate(sequence):
         instant = float(index + 1)
         if event in ("on", "off"):
+            if (
+                switch_inside_next
+                and index + 1 < len(sequence)
+                and sequence[index + 1] in ("prompt", "start", "result", "answer")
+            ):
+                instant += 1.25
             switches.append(instant)
         elif event == "idle":
             stops.append(
@@ -284,3 +292,90 @@ def test_rule_all_valid_sequences_through_seven(first: str) -> None:
         0,
     )
     assert checked > 1
+
+
+def test_second_precision_record_overlapping_off_switch_is_not_sent() -> None:
+    """An off-period record stamped to the switch's second stays private."""
+    private = record("USER_INPUT", "made-up private", created_at="1970-01-01T00:01:40Z")
+    public = record("USER_INPUT", "made-up public", created_at="1970-01-01T00:01:45Z")
+    piece = project_antigravity_session(
+        private + public,
+        periods=TracingPeriods((100.285, 104.705)),
+        idle_stops=[{"generation": 1, "boundary": len(private)}],
+    )
+    assert [step["message"] for step in piece.steps] == ["made-up public"]
+
+
+@pytest.mark.parametrize(
+    ("switches", "visible"),
+    [
+        ((99.999,), False),
+        ((100.500,), False),
+        ((101.000,), True),
+        ((90.000, 99.999), True),
+        ((90.000, 100.500), False),
+        ((90.000, 101.000), False),
+    ],
+)
+def test_whole_second_switch_boundaries(
+    switches: tuple[float, ...], visible: bool
+) -> None:
+    """A whole-second record is visible only when its entire second is on."""
+    data = record("USER_INPUT", "made-up", created_at="1970-01-01T00:01:40Z")
+    piece = project_antigravity_session(data, periods=TracingPeriods(switches))
+    assert bool(piece.steps) is visible
+
+
+def test_fractional_record_uses_its_instant() -> None:
+    """A fractional timestamp before the switch does not overlap the switch."""
+    data = record("USER_INPUT", "made-up", created_at="1970-01-01T00:01:40.250Z")
+    piece = project_antigravity_session(data, periods=TracingPeriods((100.500,)))
+    assert [step["message"] for step in piece.steps] == ["made-up"]
+
+
+def test_ambiguous_second_wake_cuts_only_differ_for_already_sent_steps() -> None:
+    """Never send off records; a cut differs only for an earlier wake before a switch
+    in that record's own second."""
+    on_record = record("USER_INPUT", "made-up on", created_at="1970-01-01T00:01:40Z")
+    early = project_antigravity_session(on_record)
+    late = project_antigravity_session(on_record, periods=TracingPeriods((100.285,)))
+    assert [step["message"] for step in early.steps] == ["made-up on"]
+    assert late.steps == []
+
+    private_record = record(
+        "USER_INPUT", "made-up private", created_at="1970-01-01T00:01:40Z"
+    )
+    for switches in ((100.285,), (100.285, 104.705)):
+        piece = project_antigravity_session(
+            private_record, periods=TracingPeriods(switches)
+        )
+        assert piece.steps == []
+
+
+def test_fractional_record_exactly_on_switch_is_private() -> None:
+    """A fractional timestamp tied with a switch is treated as private."""
+    data = record("USER_INPUT", "made-up", created_at="1970-01-01T00:01:40.500Z")
+    piece = project_antigravity_session(data, periods=TracingPeriods((100.500,)))
+    assert piece.steps == []
+
+
+@pytest.mark.parametrize("first", ["prompt", "start", "answer", "idle", "off"])
+def test_sequence_switches_inside_following_record_second(first: str) -> None:
+    """Off records never send, and wake cuts agree once the switch is observed."""
+    choices = ("prompt", "start", "result", "answer", "idle", "off", "on")
+    for suffix in product(choices, repeat=3):
+        sequence = (first, *suffix)
+        if expected_sequence(sequence) is None:
+            continue
+        whole = replay_sequence(sequence, 0, switch_inside_next=True)
+        for cuts in range(8):
+            actual = replay_sequence(sequence, cuts, switch_inside_next=True)
+            assert actual == whole, (sequence, cuts)
+            on = True
+            for index, event in enumerate(sequence):
+                if event == "off":
+                    on = False
+                elif event == "on":
+                    on = True
+                elif event != "idle" and not on:
+                    assert f"{event}-{index}" not in actual, (sequence, cuts)

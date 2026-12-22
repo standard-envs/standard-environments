@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -85,6 +86,11 @@ def project_antigravity_session(
             timestamp = event.get("created_at")
             current = periods.interval(timestamp)
             instant = datetime.fromisoformat(timestamp).timestamp()
+            fractional = bool(re.search(r"[Tt ]\d{2}:\d{2}:\d{2}[.,]\d", timestamp))
+            uncertain = any(
+                instant == boundary if fractional else instant <= boundary < instant + 1
+                for boundary in periods.boundaries
+            )
         except (ValueError, TypeError, AttributeError, OverflowError):
             current = None
             instant = None
@@ -99,7 +105,7 @@ def project_antigravity_session(
             state["held"] = True
             continue
         switches_to(current, position)
-        if instant in periods.boundaries:
+        if uncertain:
             state["held"] = True
         interval = current
         if not advance_privacy(state, "record", position):

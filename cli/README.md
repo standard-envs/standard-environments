@@ -385,7 +385,8 @@ subagents show under the session you started. `/clear` starts a new run; resume
 continues the existing session. A Stop does not end the run: use
 `se workflow done` or **End run** on the page. If work spans a tracing switch,
 sending waits until Antigravity reports that session idle; an idle stop while
-tracing is off also counts.
+tracing is off also counts. Antigravity records without fractional timestamps
+in the same second as `connect` or `off` are not sent.
 
 Antigravity hooks ignore `SE_WORKFLOW_ID`, `SE_WORKFLOW_RUN`, `SE_WORKFLOW_LANE`
 and `SE_WORKFLOW_SEAT`. They use the project file and one run per lead session.
