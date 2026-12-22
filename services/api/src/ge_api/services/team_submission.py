@@ -661,6 +661,9 @@ async def hold_seat_keys(
     named = {
         key: name
         for name, (key, binding) in grants
+        # Review finding (hold sign-in and native seats too) shown invalid: revoke
+        # reads gateway routes, and those seats freeze none. A native login is checked
+        # at launch by design, as in `submit_task_job`; hosted launch refuses teams.
         if binding and binding.get("route") == "byok"
     }
     for credential_id in sorted(named):

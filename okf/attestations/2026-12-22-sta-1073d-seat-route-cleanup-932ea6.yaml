@@ -46,3 +46,17 @@
   status: pass
   method: "Read only the settlement usage paragraph of Hosted team seat keys against _metered_seat_keys in service.py and runs_team in runs.py. The rest of the note was not re-read."
   details: "The usage gate now matches the hosted team-harness config; the earlier reread missed that it matched Bespoke team-agent jobs. Text unchanged."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/sta-1073d-seat-route-cleanup"
+  at: "2026-12-22T18:35:05.506969Z"
+  kind: reread
+  status: pass
+  method: "Read only the seat-key lifetime, release-retry and admission-lock passages against release_gateway and _revoke_job_role_routes in service.py, escalate_stuck_release and undo_seat_activation in plugin_runs.py, hold_seat_keys in team_submission.py, VirtualKeyRequest's default duration in litellm_proxy.py and revoke_credential's job query. The rest of each note was not re-read."
+  details: "PR 4392 review: retries cover every unreleased route, a refusal is a warning and the ERROR starts at the sixth try; a failed activation or expiry can end a key early."
+- note: "okf/adrs/adr-0082-team-credentials.md"
+  by: "claude/sta-1073d-seat-route-cleanup"
+  at: "2026-12-22T18:35:05.506969Z"
+  kind: reread
+  status: pass
+  method: "Read only the seat-key lifetime, release-retry and admission-lock passages against release_gateway and _revoke_job_role_routes in service.py, escalate_stuck_release and undo_seat_activation in plugin_runs.py, hold_seat_keys in team_submission.py, VirtualKeyRequest's default duration in litellm_proxy.py and revoke_credential's job query. The rest of each note was not re-read."
+  details: "PR 4392 review: retries cover every unreleased route, a refusal is a warning and the ERROR starts at the sixth try; a failed activation or expiry can end a key early."

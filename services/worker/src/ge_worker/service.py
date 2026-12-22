@@ -1871,6 +1871,8 @@ class JobService:
             # Plugin routes key theirs by analysis id.
             own = await session.get(PluginRunGatewayRoute, (job.job_id, JUDGE_ROLE))
             judge_key = None if own is None else plugin_gateway_route(own)
+        # Review finding (no key at all crashes this unpack) shown invalid: the judge's
+        # slot is always read, None or not, so there is always a first reading.
         judge_usage, *read = await asyncio.gather(
             *(self._key_usage(job, key) for key in (judge_key, *agent_keys))
         )

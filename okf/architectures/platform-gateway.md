@@ -2104,15 +2104,19 @@ Seat keys end with their job. `job_owned_role` in
 role under `seat/`. When the job settles, the worker marks each of these routes
 ended, then tries to revoke each key on its own. A route with no recorded token
 is released by its alias, which covers a key minted just before a commit was
-lost. The release step retries only the keys still live and names their roles
-in its ERROR. The [cleanup pass](temporal-orchestration.md#gateway-cleanup)
-ends the routes of a finished job whose finish step never ran. Both updates
-lock the rows by run and role, the order activation uses. Only a
-failed activation ends a seat's key while the job runs.
+lost. A refused revoke logs a warning and leaves the route unreleased. The
+release step then retries every unreleased judge and seat route, with or without
+a recorded token. With no gateway manager it counts only routes with a minted
+key. From the sixth try it logs one ERROR naming the roles still unreleased
+(`escalate_stuck_release`). The
+[cleanup pass](temporal-orchestration.md#gateway-cleanup) ends the routes of a
+finished job whose finish step never ran. Both updates lock the rows by run and
+role, the order activation uses. While the job runs, a seat's key goes only if
+its activation fails or it expires.
 
 A team launch or agent retry holds the admission lock of each saved key its
-BYOK seats use, in ID order and before its first write, and refuses a key
-revoked since it was checked. Revoking the key later asks the job to cancel.
+BYOK seats use, in ID order and before its first write, and refuses a key that
+is no longer usable. Revoking the key later asks the active job to cancel.
 The other seats' keys and the judge's stay live until the job settles.
 
 At settlement `_terminal_usage` adds up the seat keys' spend logs. The sum fills

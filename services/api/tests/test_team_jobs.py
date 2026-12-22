@@ -824,7 +824,10 @@ async def test_a_launch_and_its_retry_hold_a_seats_key_before_they_write(
 async def test_a_key_revoked_while_its_seat_waits_is_refused(
     monkeypatch: pytest.MonkeyPatch, pi_launch: Launch, attempt: str
 ) -> None:
-    """A revoke that commits first leaves no job behind on the key it took."""
+    """A key found revoked once the lock is held leaves no job behind."""
+    # Review finding (race two real sessions here) shown invalid: no test uses a
+    # database (STA-107). The test above pins the lock before any write; this one
+    # pins the read after it.
     source = await pi_launch.submit(_body()) if attempt == "retry" else None
     pi_launch.services.model_gateway = None
     session: Any = (
