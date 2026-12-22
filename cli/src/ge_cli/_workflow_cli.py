@@ -10,7 +10,6 @@ import shlex
 import site
 import sys
 import time
-from bisect import bisect_right
 from collections.abc import Callable
 from contextlib import suppress
 from dataclasses import dataclass
@@ -34,7 +33,9 @@ from ge_cli_core.grok_session import (
     GrokTurnEntry,
     extract_grok_call_ids,
     format_grok_tool_result,
+    last_grok_user_start,
     project_grok_session,
+    record_turn_event,
 )
 from ge_cli_core.harbor.safe_read import (
     ConfinedReadRefusedError,
@@ -104,6 +105,7 @@ class WorkflowCli:
     approval: str = ""
     note_wake: Callable[[Session, dict[str, Any]], None] | None = None
     prepare_read: Callable[[Session, Session, Destination, bytes], bytes] | None = None
+    #: Optional per-hook capture while tracing is on, with a lazy scrubber factory.
     record_hook: (
         Callable[[Session, dict[str, Any], Callable[[], Scrubber]], None] | None
     ) = None
@@ -112,7 +114,9 @@ class WorkflowCli:
         Callable[[Session, bytes, dict[str, Any]], SessionPiece] | None
     ) = None
     reset_saved: Callable[[dict[str, Any], bool], dict[str, Any]] | None = None
-    on_confirmed: Callable[[Session, list[dict[str, Any]], bytes], None] | None = None
+    #: Optional cleanup after the byte cursor advances past confirmed or dropped bytes.
+    on_confirmed: Callable[[Session, bytes], None] | None = None
+    #: Optional cleanup after a session's end is confirmed.
     on_ended: Callable[[Session], None] | None = None
 
 
@@ -1024,38 +1028,9 @@ def _grok_record_hook(
     )
 
 
-def record_turn_event(
-    row: dict[str, Any], root: Path, wake: dict[str, Any], periods: TracingPeriods
-) -> bool:
-    """Record one `[pos, prompt_ts, private]` entry per prompt and close it at Stop."""
-    del root
-    ts = wake.get("ts")
-    if not isinstance(ts, (int, float)):
-        return False
-    kind = wake.get("kind")
-    if kind == "UserPromptSubmit":
-        pos = wake.get("pos")
-        p_iv = bisect_right(periods.boundaries, float(ts))
-        private: bool | None = True if p_iv % 2 == 1 else None
-        row.setdefault("turns", []).append(
-            [0 if pos is None else int(pos), float(ts), private]
-        )
-        return True
-    if kind == "Stop":
-        turns = row.get("turns")
-        if isinstance(turns, list) and turns and turns[-1][2] is None:
-            p_iv = bisect_right(periods.boundaries, float(turns[-1][1]))
-            s_iv = bisect_right(periods.boundaries, float(ts))
-            turns[-1][2] = not (p_iv == s_iv and p_iv % 2 == 0)
-            return True
-    return False
-
-
 def _grok_record_off_hook(lead: Session, accepted: AcceptedHook) -> None:
     """Record only prompt/Stop turn boundaries while tracing is off (no text/HTTP)."""
     import fcntl
-
-    from ge_cli import _workflow_state as state
 
     folder = lead.path.with_suffix("")
     folder.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -1069,11 +1044,7 @@ def _grok_record_off_hook(lead: Session, accepted: AcceptedHook) -> None:
             if rel not in files:
                 files.append(rel)
                 changed = True
-        periods = state.off_periods(Path(lead.row["project"]))
-        if (
-            record_turn_event(lead.row, accepted.root, accepted.wake, periods)
-            or changed
-        ):
+        if record_turn_event(lead.row, accepted.wake) or changed:
             lead.save()
 
 
@@ -1098,20 +1069,38 @@ def _grok_load_results(session: Session) -> dict[str, GrokToolResult]:
 
 
 def _grok_turns(raw: Any) -> list[GrokTurnEntry]:
-    """Decode stored `[pos, prompt_ts, private]` entries from session state."""
+    """Decode stored `[pos, prompt_ts, stop_ts]` entries from session state."""
     if not isinstance(raw, list):
         return []
-    return [
-        GrokTurnEntry(int(item[0]), float(item[1]), item[2])
-        for item in raw
-        if isinstance(item, list) and len(item) == 3 and item[2] in (None, False, True)
-    ]
+    entries: list[GrokTurnEntry] = []
+    for item in raw:
+        if (
+            isinstance(item, list)
+            and len(item) == 3
+            and (
+                item[2] is None
+                or (isinstance(item[2], (int, float)) and not isinstance(item[2], bool))
+            )
+        ):
+            entries.append(
+                GrokTurnEntry(
+                    int(item[0]),
+                    float(item[1]),
+                    None if item[2] is None else float(item[2]),
+                )
+            )
+    return entries
+
+
+def _grok_note_wake(lead: Session, event: dict[str, Any]) -> None:
+    """Record Grok prompt and Stop turn entries inside `_take_wakes`."""
+    record_turn_event(lead.row, event)
 
 
 def _grok_read_group(
     lead: Session, target: Destination, load_session: SessionLoader
 ) -> list[tuple[Session, bytes]]:
-    """Read the file first, recheck switches, and attach pending masked results."""
+    """Read the file first, then recheck switches before projecting."""
     del load_session
     logs = lead.row.get("files", {}).get(lead.row["session"], [])
     if not logs:
@@ -1122,50 +1111,36 @@ def _grok_read_group(
     except (FileNotFoundError, ConfinedReadRefusedError, NotADirectoryError):
         return []
     target.check_periods()
-
-    def kwargs() -> dict[str, Any]:
-        """Build fresh projection inputs for each retry or post-pending pass."""
-        return {
-            "results": _grok_load_results(lead),
-            "turns": _grok_turns(lead.row.get("turns")),
-            "base_offset": lead.row["offset"],
-        }
-
-    lead.project_kwargs = kwargs
     return [(lead, data)]
 
 
-def _grok_confirm_steps(
-    session: Session, confirmed_steps: list[dict[str, Any]], consumed_bytes: bytes
-) -> None:
-    """Delete confirmed or dropped tool-result files and prune older turn entries."""
-    call_ids = {
-        entry["source_call_id"]
-        for step in confirmed_steps
-        for entry in (
-            step["observation"]["results"]
-            if isinstance(step.get("observation"), dict)
-            and isinstance(step["observation"].get("results"), list)
-            else ()
-        )
-        if isinstance(entry, dict) and isinstance(entry.get("source_call_id"), str)
-    }
-    if consumed_bytes:
-        call_ids.update(extract_grok_call_ids(consumed_bytes))
-    for call_id in call_ids:
+def _grok_project_stateful(
+    session: Session, data: bytes, options: dict[str, Any]
+) -> SessionPiece:
+    """Project unread Grok JSONL bytes with pending masked results and turn entries."""
+    return project_grok_session(
+        data,
+        **options,
+        results=_grok_load_results(session),
+        turns=_grok_turns(session.row.get("turns")),
+        base_offset=session.row["offset"],
+    )
+
+
+def _grok_confirm_steps(session: Session, consumed_bytes: bytes) -> None:
+    """Delete confirmed/dropped results and prune turns before the last user record."""
+    if not consumed_bytes:
+        return
+    for call_id in extract_grok_call_ids(consumed_bytes):
         _grok_result_path(session, call_id).unlink(missing_ok=True)
-    if consumed_bytes and isinstance(turns := session.row.get("turns"), list):
-        offset = session.row["offset"]
-        anchor = max(
-            (
-                e[0]
-                for e in turns
-                if isinstance(e, list) and len(e) == 3 and e[0] <= offset
-            ),
-            default=offset,
-        )
+    rel_user = last_grok_user_start(consumed_bytes)
+    if rel_user is None:
+        return
+    turns = session.row.get("turns")
+    if isinstance(turns, list):
+        cutoff = session.row["offset"] - len(consumed_bytes) + rel_user
         kept = [
-            e for e in turns if isinstance(e, list) and len(e) == 3 and e[0] >= anchor
+            e for e in turns if isinstance(e, list) and len(e) == 3 and e[0] >= cutoff
         ]
         if kept != turns:
             session.save(turns=kept)
@@ -1206,8 +1181,10 @@ GROK = WorkflowCli(
         "project and accept the folder trust prompt, run /hooks-trust, or start "
         "Grok with --trust."
     ),
+    note_wake=_grok_note_wake,
     record_hook=_grok_record_hook,
     record_off_hook=_grok_record_off_hook,
+    project_stateful=_grok_project_stateful,
     on_confirmed=_grok_confirm_steps,
     on_ended=_grok_cleanup_results,
 )

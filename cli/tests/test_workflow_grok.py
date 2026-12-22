@@ -415,8 +415,8 @@ def test_lost_reply_and_413_split_keep_unconfirmed_results_until_confirmed(
         "step a",
         "step b",
     ]
-    # Before step a (index 1) is confirmed: 2 files; before step b (index 2): 1 file!
-    assert mid_split_counts == [2, 2, 1]
+    # Results stay on disk across split halves until the piece's byte cursor advances.
+    assert mid_split_counts == [2, 2, 2]
     assert (
         accepted_batches[1]["steps"][0]["observation"]["results"][0]["content"] == "ra"
     )
@@ -544,7 +544,9 @@ def test_session_end_wait_delivers_end_even_when_next_lock_is_held(
 def test_first_prompt_without_path_coalesced_with_tool_hook_after_switch(
     grok: Grok, sent: list[Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Turn 1 prompt with no transcriptPath stays at pos=0 even if coalesced late."""
+    """Turn 1 prompt (no path) coalesced with PreToolUse sends after a switch."""
+    import fcntl
+
     t = 1_766_400_000.0
     monkeypatch.setattr(time, "time", lambda: t)
     with state.tracing_switch(Path.cwd(), off=True):
@@ -554,27 +556,230 @@ def test_first_prompt_without_path_coalesced_with_tool_hook_after_switch(
         pass
 
     path = grok.file()
-    # Write a PreToolUse wake and a UserPromptSubmit wake (pos=None) in one burst,
-    # with both user and assistant records already on disk when _take_wakes runs.
-    grok.user(path, "first ask")
-    grok.assistant(path, _call("c1", "Shell", command="echo hi"))
-    grok.assistant(path, _text("done"))
-    from ge_cli._workflow_cli import GROK, record_turn_event
+    # Coalesce Turn 1 UserPromptSubmit (no path) and PreToolUse (with path + lines):
+    # hold `next` around the nested hook so it queues its wake and returns.
+    injected = False
 
-    row: dict[str, Any] = {
-        "session": SID,
-        "files": {SID: [str(path.relative_to(grok.home))]},
-    }
-    accepted = GROK.accept_hook(
-        {
-            "hookEventName": "user_prompt_submit",
-            "sessionId": SID,
-            "timestamp": "2025-12-22T10:40:05Z",
-        }
+    def burst_sleep(_seconds: float) -> None:
+        """During UserPromptSubmit's wait, Grok writes lines and fires PreToolUse."""
+        nonlocal injected
+        if injected:
+            return
+        injected = True
+        grok.user(path, "first ask")
+        grok.assistant(path, _call("c1", "Shell", command="echo hi"))
+        sessions_dir = state.home() / "sessions"
+        [folder] = [p for p in sessions_dir.iterdir() if p.is_dir()]
+        with (folder / "next").open("a") as held:
+            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            grok.hook(
+                "pre_tool_use",
+                path,
+                toolName="Shell",
+                toolUseId="c1",
+                ts=t + 2,
+            )
+
+    monkeypatch.setattr(time, "sleep", burst_sleep)
+    grok.hook("user_prompt_submit", None, prompt="first ask", ts=t + 1)
+    grok.assistant(path, _text("done"))
+    grok.hook("stop", path, reason="end_turn", ts=t + 3)
+    assert [s["message"] for s in _steps(sent)] == ["first ask", "", "done"]
+
+
+def test_case1_queued_prompt_wake_before_stop_never_sends_after_off(
+    grok: Grok, sent: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Stop closes only an open turn strictly earlier than its timestamp."""
+    t = 1_766_400_000.0
+    monkeypatch.setattr(time, "time", lambda: t)
+    path = grok.file()
+    grok.user(path, "one")
+    grok.assistant(path, _text("ans one"))
+    grok.hook("user_prompt_submit", None, ts=t + 10.0)
+    grok.user(path, "two")
+    # Deliver Turn 2 prompt (t+20.002) and Turn 1 Stop (t+20.0) out of order.
+    grok.hook("user_prompt_submit", path, ts=t + 20.002)
+    grok.hook("stop", path, reason="end_turn", ts=t + 20.0)
+    t = 1_766_400_030.0
+    with state.tracing_switch(Path.cwd(), off=True):
+        pass
+    grok.assistant(path, _text("written after off"))
+    t = 1_766_400_040.0
+    with state.tracing_switch(Path.cwd(), off=False):
+        pass
+    grok.hook("stop", path, reason="end_turn", ts=t + 5.0)
+    assert "written after off" not in json.dumps(sent)
+    assert "one" in json.dumps(sent)
+
+
+def test_case2_queued_prompt_before_its_wake_is_held_then_sent(
+    grok: Grok, sent: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With past switches, an unmarked queued user record waits until its wake."""
+    t = 1_766_400_001.0
+    monkeypatch.setattr(time, "time", lambda: t)
+    with state.tracing_switch(Path.cwd(), off=True):
+        pass
+    t = 1_766_400_002.0
+    with state.tracing_switch(Path.cwd(), off=False):
+        pass
+
+    path = grok.file()
+    grok.hook("user_prompt_submit", None, ts=t + 8.0)
+    grok.user(path, "one")
+    grok.assistant(path, _text("ans one"))
+    # Queued prompt u2 is already on disk when Turn 1 Stop flushes, before u2's hook.
+    grok.user(path, "two")
+    grok.hook("stop", path, reason="end_turn", ts=t + 18.0)
+    assert [s["message"] for s in _steps(sent)] == ["one", "ans one"]
+
+    # Now u2's prompt hook arrives and Turn 2 completes: u2 and its reply are sent.
+    grok.hook("user_prompt_submit", path, ts=t + 19.0)
+    grok.assistant(path, _text("ans two"))
+    grok.hook("stop", path, reason="end_turn", ts=t + 20.0)
+    assert [s["message"] for s in _steps(sent)] == [
+        "one",
+        "ans one",
+        "two",
+        "ans two",
+    ]
+
+
+def test_case3_split_batch_keeps_results_so_mid_turn_round2_still_sends_live(
+    grok: Grok, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """After a 413 split confirms r1 mid-turn, c1 stays so r2 still sends live."""
+    path = grok.file()
+    grok.user(path, "one")
+    grok.assistant(path, _text("r1"), _call("c1", "Shell"))
+    grok.assistant(path, _text("r2"), _call("c2", "Shell"))
+    grok.assistant(path, _text("tail"))
+
+    batches: list[dict[str, Any]] = []
+    down = True
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """Fail first hook so c1+c2 land together, then split 3 steps into 2 + 1."""
+        body = json.loads(request.content)
+        if down:
+            return httpx.Response(503)
+        if len(body["steps"]) > 2:
+            return httpx.Response(413)
+        batches.append(body)
+        return httpx.Response(
+            200,
+            json=dict(
+                stored=True,
+                last_batch=body["batch"],
+                last_step_id=body["steps"][-1]["step_id"],
+            ),
+        )
+
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(handler))
     )
-    assert accepted is not None and accepted.wake["pos"] is None
-    record_turn_event(row, grok.home, accepted.wake, state.off_periods(Path.cwd()))
-    assert row["turns"][0][0] == 0
+    grok.hook("post_tool_use", path, toolName="Shell", toolUseId="c1", toolResult="x")
+    down = False
+    # Retry with c1+c2 on disk (3 steps -> 413 splits u1+r1 then r2).
+    grok.hook("post_tool_use", path, toolName="Shell", toolUseId="c2", toolResult="y")
+    msgs = [s["message"] for b in batches for s in b["steps"]]
+    assert msgs == ["one", "r1", "r2"]
+    assert _result_files(Path.cwd()) == []
+
+
+def test_case4_lost_reply_then_off_on_rebuilds_same_steps_and_sends_turn2(
+    grok: Grok, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A lost reply then off/on rebuilds Turn 1 identically and sends all of Turn 2."""
+    t = 1_766_400_000.0
+    monkeypatch.setattr(time, "time", lambda: t)
+    path = grok.file()
+    grok.hook("user_prompt_submit", None, ts=t + 10.0)
+    grok.user(path, "one")
+    grok.assistant(path, _text("r1"), _call("c1", "Shell"))
+    grok.assistant(path, _text("tail"))
+
+    requests: list[dict[str, Any]] = []
+    counts = 0
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        """Drop the first reply after recording it, then accept retries and Turn 2."""
+        nonlocal counts
+        body = json.loads(request.content)
+        requests.append(body)
+        if len(requests) == 1:
+            counts = body["steps"][-1]["step_id"]
+            raise httpx.ReadError("lost")
+        if body["batch"] == 1:
+            return httpx.Response(
+                200, json=dict(stored=False, last_batch=1, last_step_id=counts)
+            )
+        for st in body["steps"]:
+            assert st["step_id"] == counts + 1
+            counts = st["step_id"]
+        return httpx.Response(
+            200, json=dict(stored=True, last_batch=body["batch"], last_step_id=counts)
+        )
+
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(handler))
+    )
+    # Turn 1 is still open: PostToolUse sends u1 + r1, reply is lost.
+    grok.hook(
+        "post_tool_use",
+        path,
+        toolName="Shell",
+        toolUseId="c1",
+        toolResult="x",
+        ts=t + 20.0,
+    )
+    assert len(requests) == 1
+    assert [s["message"] for s in requests[0]["steps"]] == ["one", "r1"]
+    # Off at t+30, Turn 1 Stop while off at t+35, on at t+40.
+    t = 1_766_400_030.0
+    with state.tracing_switch(Path.cwd(), off=True):
+        pass
+    grok.hook("stop", path, reason="end_turn", ts=t + 5.0)
+    t = 1_766_400_040.0
+    with state.tracing_switch(Path.cwd(), off=False):
+        pass
+
+    # Turn 2 runs while on: retry rebuilds Turn 1 identically, then sends Turn 2.
+    grok.hook("user_prompt_submit", path, ts=t + 10.0)
+    grok.user(path, "two")
+    grok.assistant(path, _text("ans two"))
+    grok.hook("stop", path, reason="end_turn", ts=t + 12.0)
+    assert requests[0] == requests[1]
+    turn2_msgs = [s["message"] for b in requests[2:] for s in b["steps"]]
+    assert turn2_msgs == ["two", "ans two"]
+
+
+def test_case5_rest_of_unmarked_turn_does_not_borrow_prior_turns_entry(
+    grok: Grok, sent: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When Turn 2 has no prompt entry, neither its user nor its later reply sends."""
+    t = 1_766_400_001.0
+    monkeypatch.setattr(time, "time", lambda: t)
+    with state.tracing_switch(Path.cwd(), off=True):
+        pass
+    t = 1_766_400_002.0
+    with state.tracing_switch(Path.cwd(), off=False):
+        pass
+
+    path = grok.file()
+    grok.hook("user_prompt_submit", None, ts=t + 8.0)
+    grok.user(path, "one")
+    grok.assistant(path, _text("ans one"))
+    grok.hook("stop", path, reason="end_turn", ts=t + 18.0)
+
+    # Turn 2 has NO prompt hook: force consumes u2 privately; later a2 arrives.
+    grok.user(path, "hidden prompt")
+    grok.hook("session_end", path, reason="shutdown", ts=t + 25.0)
+    grok.assistant(path, _text("hidden reply"))
+    grok.hook("stop", path, reason="end_turn", ts=t + 26.0)
+    assert [s["message"] for s in _steps(sent)] == ["one", "ans one"]
+    assert "hidden" not in json.dumps(sent)
 
 
 def test_non_tool_hook_does_not_build_scrubber_eagerly(

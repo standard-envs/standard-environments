@@ -11,7 +11,9 @@ from ge_cli_core.grok_session import (
     GrokToolResult,
     GrokTurnEntry,
     format_grok_tool_result,
+    last_grok_user_start,
     project_grok_session,
+    record_turn_event,
 )
 
 
@@ -237,12 +239,12 @@ def test_format_grok_tool_result_preserves_large_strings_and_decodes_bash_bytes(
 
 
 def test_prompt_mark_at_user_end_twins_and_unmarked_records() -> None:
-    """Prompt entry matches start..end of user line; any private twin hides it."""
+    """Prompt entry matches start..end of user line; unmarked trailing user is held."""
     periods = TracingPeriods((5.0, 10.0))
     log = GrokLog().user("hello")
     user_end = len(log.data)
 
-    # Finding 1: prompt entry at pos == user_end (line written before hook stat).
+    # Prompt entry at pos == user_end (line written before hook stat).
     piece = project_grok_session(
         log.data,
         periods=periods,
@@ -258,7 +260,7 @@ def test_prompt_mark_at_user_end_twins_and_unmarked_records() -> None:
         next_step_id=2,
         final=True,
         periods=periods,
-        turns=[GrokTurnEntry(user_end, 12.0, False)],
+        turns=[GrokTurnEntry(user_end, 12.0, 14.0)],
         base_offset=user_end,
     )
     assert _texts(cont.steps) == ["reply"]
@@ -268,7 +270,7 @@ def test_prompt_mark_at_user_end_twins_and_unmarked_records() -> None:
         log.data[:user_end],
         periods=periods,
         turns=[
-            GrokTurnEntry(0, 7.0, True),
+            GrokTurnEntry(0, 7.0, 8.0),
             GrokTurnEntry(user_end, 12.0, None),
         ],
     )
@@ -280,31 +282,38 @@ def test_prompt_mark_at_user_end_twins_and_unmarked_records() -> None:
     both = project_grok_session(
         adj.data,
         periods=periods,
-        turns=[GrokTurnEntry(mid, 7.0, True)],
+        turns=[GrokTurnEntry(mid, 7.0, 8.0)],
     )
     assert both.steps == []
 
-    # User record with no entry: private if ever switched, sent if never switched.
-    assert project_grok_session(log.data, final=True, periods=periods).steps == []
+    # Trailing user record with no entry and past switch is held until force.
+    held = project_grok_session(log.data, final=True, periods=periods)
+    assert (held.steps, held.consumed) == ([], 0)
+    forced = project_grok_session(log.data, final=True, force=True, periods=periods)
+    assert (forced.steps, forced.consumed) == ([], len(log.data))
     assert _texts(project_grok_session(log.data, final=True).steps) == [
         "hello",
         "reply",
     ]
 
 
-def test_every_order_up_to_length_six_against_single_plain_rule() -> None:
-    """Every order of prompt, assistant, result, Stop, off and on up to length 6:
-    a step is sent iff tracing was on without a switch from its prompt to Stop/send."""
+def test_every_order_up_to_length_six_with_real_record_turn_event_and_swaps() -> None:
+    """Every order of prompt, assistant, result, Stop, off and on up to length 6,
+    calling real record_turn_event (in order and with Stop/prompt swaps)."""
     from bisect import bisect_right
 
     ops_pool = ("prompt", "assistant", "result", "stop", "off", "on")
 
-    def run_and_check(seq: tuple[str, ...]) -> None:
-        """Execute *seq* step by step and assert against the independent plain rule."""
+    def decode(raw: list[list[Any]]) -> list[GrokTurnEntry]:
+        """Decode row['turns'] entries into GrokTurnEntry objects."""
+        return [GrokTurnEntry(int(e[0]), float(e[1]), e[2]) for e in raw]
+
+    def run_and_check(seq: tuple[str, ...], *, swap_stop_prompt: bool = False) -> None:
+        """Execute *seq* through real record_turn_event + project_grok_session."""
         log = GrokLog()
         boundaries: list[float] = []
         off = False
-        turns: list[GrokTurnEntry] = []
+        row: dict[str, Any] = {}
         results: dict[str, GrokToolResult] = {}
         offset = 0
         next_step = 1
@@ -317,6 +326,7 @@ def test_every_order_up_to_length_six_against_single_plain_rule() -> None:
         emitted: set[str] = set()
         expected: list[str] = []
         pending_stop_at: int | None = None
+        deferred_stop_ts: float | None = None
         t = 0.0
 
         def on_without_switch(start_t: float, end_t: float) -> bool:
@@ -325,7 +335,7 @@ def test_every_order_up_to_length_six_against_single_plain_rule() -> None:
             i1 = bisect_right(boundaries, end_t)
             return i0 == i1 and i0 % 2 == 0
 
-        for op in seq:
+        for idx_op, op in enumerate(seq):
             t += 1.0
             if op == "off":
                 if not off:
@@ -350,8 +360,12 @@ def test_every_order_up_to_length_six_against_single_plain_rule() -> None:
                 call_num = 0
                 open_prompt_t = t
                 pos = len(log.data)
-                p_iv = bisect_right(boundaries, t)
-                turns.append(GrokTurnEntry(pos, t, True if p_iv % 2 == 1 else None))
+                record_turn_event(
+                    row, {"kind": "UserPromptSubmit", "ts": t, "pos": pos}
+                )
+                if deferred_stop_ts is not None:
+                    record_turn_event(row, {"kind": "Stop", "ts": deferred_stop_ts})
+                    deferred_stop_ts = None
                 log.user(f"u{turn_num}")
                 open_records = [(f"u{turn_num}", True, True)]
             elif op == "assistant":
@@ -375,14 +389,11 @@ def test_every_order_up_to_length_six_against_single_plain_rule() -> None:
             elif op == "stop":
                 if open_prompt_t is None:
                     continue
-                if turns and turns[-1].private is None:
-                    p_iv = bisect_right(boundaries, turns[-1].prompt_ts)
-                    s_iv = bisect_right(boundaries, t)
-                    turns[-1] = GrokTurnEntry(
-                        turns[-1].pos,
-                        turns[-1].prompt_ts,
-                        not (p_iv == s_iv and p_iv % 2 == 0),
-                    )
+                next_is_prompt = idx_op + 1 < len(seq) and seq[idx_op + 1] == "prompt"
+                if swap_stop_prompt and next_is_prompt:
+                    deferred_stop_ts = t
+                else:
+                    record_turn_event(row, {"kind": "Stop", "ts": t})
                 if not off:
                     pending_stop_at = len(log.data)
                     if on_without_switch(open_prompt_t, t):
@@ -405,12 +416,19 @@ def test_every_order_up_to_length_six_against_single_plain_rule() -> None:
                     final_before=limit,
                     periods=TracingPeriods(tuple(boundaries)),
                     results=results,
-                    turns=turns,
+                    turns=decode(row.get("turns", [])),
                     base_offset=offset,
                 )
                 sent.extend(st["message"] for st in piece.steps)
+                consumed_slice = log.data[offset : offset + piece.consumed]
                 offset += piece.consumed
                 next_step = piece.next_step_id
+                if (
+                    piece.consumed
+                    and (rel := last_grok_user_start(consumed_slice)) is not None
+                ):
+                    cutoff = offset - len(consumed_slice) + rel
+                    row["turns"] = [e for e in row.get("turns", []) if e[0] >= cutoff]
                 if pending_stop_at is not None and offset >= pending_stop_at:
                     pending_stop_at = None
                 if open_prompt_t is not None and on_without_switch(open_prompt_t, t):
@@ -424,10 +442,19 @@ def test_every_order_up_to_length_six_against_single_plain_rule() -> None:
                         else:
                             break
 
-        assert sent == expected, f"seq={seq}: got={sent} expected={expected}"
+        if swap_stop_prompt:
+            assert set(sent) <= set(expected), (
+                f"swapped seq={seq}: sent={sent} exceeds expected={expected}"
+            )
+        else:
+            assert sent == expected, f"seq={seq}: got={sent} expected={expected}"
 
     for length in range(1, 7):
         for seq in itertools.product(ops_pool, repeat=length):
             if "prompt" not in seq:
                 continue
             run_and_check(seq)
+            if any(
+                seq[i] == "stop" and seq[i + 1] == "prompt" for i in range(len(seq) - 1)
+            ):
+                run_and_check(seq, swap_stop_prompt=True)

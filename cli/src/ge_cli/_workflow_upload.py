@@ -139,12 +139,10 @@ def _flush(lead: Session, target: Destination, batches: list[list[str]]) -> None
 
 
 def _take_wakes(
-    folder: Path, lead: Session, adapter: WorkflowCli, project: Path
+    folder: Path, lead: Session, adapter: WorkflowCli
 ) -> list[list[str]] | None:
     """Coalesce the burst and save lifecycle changes before removing its wakes.
     Return the calls of each finished reply, or None when nothing is to be sent."""
-    from ge_cli import _workflow_state as state
-    from ge_cli._workflow_cli import record_turn_event
     wakes = sorted(folder.glob("*.wake"))
     if not wakes:
         return None
@@ -156,7 +154,6 @@ def _take_wakes(
     # wait. It stays for the next sender; its calls count only with their results.
     events = (json.loads(wake.read_text()) for wake in folder.glob("*.wake"))
     batches = [event["calls"] for event in events if event.get("calls")]
-    periods = state.off_periods(project)
     stopped = lead.row.get("stopped", {}).copy()
     send = False
     for wake in wakes:
@@ -169,8 +166,6 @@ def _take_wakes(
             files = lead.row.setdefault("files", {}).setdefault(name, [])
             if file not in files:
                 files.append(file)
-        if "ts" in event:
-            record_turn_event(lead.row, lead.root, event, periods)
         if (kind == "SessionStart" and event["resume"]) or (
             kind == "UserPromptSubmit" and lead.row.get("ended")
         ):
@@ -231,7 +226,7 @@ def _enqueue(
             run,
             lead.row["session"],
         )
-        batches = _take_wakes(folder, lead, adapter, resolved)
+        batches = _take_wakes(folder, lead, adapter)
         if batches is None:
             return
         key = read_confined_text(state.key_path(workflow), root=state.home()).strip()

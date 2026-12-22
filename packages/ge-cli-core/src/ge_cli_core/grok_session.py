@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import sys
 from bisect import bisect_right
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -16,7 +15,6 @@ from ge_cli_core.claude_code_projection import (
 )
 
 _FALLBACK_RESULT = "[no output recorded]"
-_ALL_PAST = -sys.float_info.max
 
 
 @dataclass(frozen=True, slots=True)
@@ -29,11 +27,11 @@ class GrokToolResult:
 
 @dataclass(frozen=True, slots=True)
 class GrokTurnEntry:
-    """One prompt entry `[pos, prompt_ts, private]` (`None` while open)."""
+    """One prompt entry `[pos, prompt_ts, stop_ts]` (`stop_ts` is None while open)."""
 
     pos: int
     prompt_ts: float
-    private: bool | None
+    stop_ts: float | None = None
 
 
 @dataclass(slots=True)
@@ -91,6 +89,33 @@ def format_grok_tool_result(tool_result: Any, *, error: Any = None) -> tuple[str
     return json.dumps(tool_result, ensure_ascii=False), False
 
 
+def record_turn_event(row: dict[str, Any], wake: dict[str, Any]) -> bool:
+    """Record `[pos, prompt_ts, None]` per prompt; Stop closes latest earlier open."""
+    ts = wake.get("ts")
+    if not isinstance(ts, (int, float)) or isinstance(ts, bool):
+        return False
+    kind = wake.get("kind")
+    if kind == "UserPromptSubmit":
+        pos = wake.get("pos")
+        row.setdefault("turns", []).append(
+            [0 if pos is None else int(pos), float(ts), None]
+        )
+        return True
+    if kind == "Stop":
+        turns = row.get("turns")
+        if isinstance(turns, list):
+            for entry in reversed(turns):
+                if (
+                    isinstance(entry, list)
+                    and len(entry) == 3
+                    and entry[2] is None
+                    and float(entry[1]) < float(ts)
+                ):
+                    entry[2] = float(ts)
+                    return True
+    return False
+
+
 def _parse_records(data: bytes, *, force: bool) -> tuple[list[_Record], int, bool]:
     """Parse complete JSONL records; return `(records, complete_end, has_partial)`."""
     records: list[_Record] = []
@@ -133,38 +158,26 @@ def _tool_call_ids(message: dict[str, Any]) -> list[str]:
 
 
 def _entry_private(entry: GrokTurnEntry, periods: TracingPeriods) -> bool:
-    """Return True when *entry* is private under *periods*."""
-    if entry.private is True:
+    """True when off at prompt_ts or a switch falls before stop_ts (or while open)."""
+    boundaries = periods.boundaries
+    idx = bisect_right(boundaries, entry.prompt_ts)
+    if idx % 2 == 1:
         return True
-    if entry.private is False:
-        if len(periods.boundaries) > 1 and periods.boundaries[0] == _ALL_PAST:
-            return entry.prompt_ts < periods.boundaries[1]
-        return False
-    if not periods.boundaries:
-        return False
-    if periods.off:
-        return True
-    return bisect_right(periods.boundaries, entry.prompt_ts) != len(periods.boundaries)
+    return idx < len(boundaries) and (
+        entry.stop_ts is None or boundaries[idx] <= entry.stop_ts
+    )
 
 
-def _turn_visible(
-    turn: _Turn,
-    *,
-    periods: TracingPeriods,
-    turns: Sequence[GrokTurnEntry],
-    base_offset: int,
-) -> bool:
-    """Match *turn* to its prompt entry (or entries) and return whether it may send."""
+def _matching_entries(
+    turn: _Turn, *, turns: Sequence[GrokTurnEntry], base_offset: int
+) -> list[GrokTurnEntry]:
+    """Return the prompt entries covering *turn*."""
     if turn.starts_with_user:
         abs_start = base_offset + turn.records[0].start
         abs_end = base_offset + turn.records[0].stop
-        matched = [e for e in turns if abs_start <= e.pos <= abs_end]
-    else:
-        anchor = max((e.pos for e in turns if e.pos <= base_offset), default=None)
-        matched = [e for e in turns if e.pos == anchor] if anchor is not None else []
-    if not matched:
-        return not bool(periods.boundaries)
-    return not any(_entry_private(e, periods) for e in matched)
+        return [e for e in turns if abs_start <= e.pos <= abs_end]
+    anchor = max((e.pos for e in turns if e.pos <= base_offset), default=None)
+    return [e for e in turns if e.pos == anchor] if anchor is not None else []
 
 
 def _step_from_record(
@@ -264,6 +277,15 @@ def extract_grok_call_ids(data: bytes) -> set[str]:
     }
 
 
+def last_grok_user_start(data: bytes) -> int | None:
+    """Return the relative byte start of the last complete user record in *data*."""
+    records, _, _ = _parse_records(data, force=True)
+    for rec in reversed(records):
+        if rec.role == "user":
+            return rec.start
+    return None
+
+
 def project_grok_session(
     data: bytes,
     *,
@@ -298,6 +320,17 @@ def project_grok_session(
 
     for t_idx, turn in enumerate(groups):
         is_last = t_idx == len(groups) - 1
+        matched = _matching_entries(turn, turns=turns, base_offset=base_offset)
+        if (
+            is_last
+            and not force
+            and turn.starts_with_user
+            and periods.boundaries
+            and not matched
+        ):
+            # Hold an unmarked trailing user record until its hook or a later turn.
+            all_ready = False
+            break
         if not is_last or force:
             ready = len(turn.records)
         else:
@@ -322,8 +355,10 @@ def project_grok_session(
                     ready = idx + 1
                 break
 
-        visible = _turn_visible(
-            turn, periods=periods, turns=turns, base_offset=base_offset
+        visible = (
+            not any(_entry_private(e, periods) for e in matched)
+            if matched
+            else not bool(periods.boundaries)
         )
         if ready > 0:
             if visible:

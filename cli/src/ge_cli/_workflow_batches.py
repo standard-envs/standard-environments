@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import os
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -99,8 +99,6 @@ class Session:
         "interval": None,
         "carried": None,
     }
-    #: Optional provider of extra keyword arguments for the CLI's projector.
-    project_kwargs: Callable[[], dict[str, Any]] | None = None
 
     @property
     def started(self) -> bool:
@@ -267,8 +265,7 @@ class Session:
             if target.cli.project_stateful is not None:
                 piece = target.cli.project_stateful(self, data[:length], options)
             else:
-                extra = self.project_kwargs() if self.project_kwargs is not None else {}
-                piece = target.cli.project_session(data[:length], **options, **extra)
+                piece = target.cli.project_session(data[:length], **options)
             skip = row["last_step_id"] - row["base_step"]
             steps = piece.steps[skip:]
             # Usage with no step of its own still has to reach the server.
@@ -291,7 +288,7 @@ class Session:
                 ):
                     self._advance(piece)
                     if piece.consumed and target.cli.on_confirmed is not None:
-                        target.cli.on_confirmed(self, [], data[: piece.consumed])
+                        target.cli.on_confirmed(self, data[: piece.consumed])
                 return
 
             # Save the byte boundary and flags without copying transcript text.
@@ -346,19 +343,16 @@ class Session:
                 self.reset_position(target, rewind=True)
                 data = self.read()
                 continue
-            confirmed = [s for s in piece.steps if s["step_id"] <= step]
             if step == piece.next_step_id - 1:
                 consumed_slice = data[: piece.consumed]
                 self._advance(piece)
                 if target.cli.on_confirmed is not None:
-                    target.cli.on_confirmed(self, confirmed, consumed_slice)
+                    target.cli.on_confirmed(self, consumed_slice)
                 data = data[piece.consumed :]
                 if not pending and not row.get("reopen") and batch:
                     return
             else:
                 self.save()
-                if target.cli.on_confirmed is not None and confirmed:
-                    target.cli.on_confirmed(self, confirmed, b"")
                 if (
                     step > piece.next_step_id - 1
                     and not pending

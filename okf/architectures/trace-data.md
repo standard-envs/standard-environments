@@ -305,10 +305,12 @@ rewrites the trailing assistant record in place. The `grok` row masks each
 `PostToolUse` / `PostToolUseFailure` result before writing it privately (mode `0600`)
 under the session's state folder, joins it by `toolUseId` once a later record follows
 (with all calls answered) or at `Stop` (`end_turn`), `StopCancelled`, `StopFailure` or
-`SessionEnd`, deletes each result file once the server confirms its step (and deletes
-any unjoined results when session end is confirmed), and excludes turns in or crossing
-off periods using one `[pos, prompt_ts, private]` entry per `UserPromptSubmit`, closed
-at `Stop` (open turns recheck switches after reading the transcript). Sub-agents
+`SessionEnd`, deletes result files once the byte cursor advances past their confirmed or
+dropped bytes (and deletes any unjoined results when session end is confirmed), and
+excludes turns in or crossing off periods using one `[pos, prompt_ts, stop_ts]` entry per
+`UserPromptSubmit`, closed by `Stop` on the latest earlier open entry (holding an
+unmarked trailing user record until its hook arrives, another turn follows, or session
+end, and rechecking switches after reading the transcript). Sub-agents
 were not observed and are not tracked.
 
 The worker resolves the configured Claude home once and accepts paths under
