@@ -72,6 +72,25 @@ it.each(["custom", "dataset"] as const)("keeps a %s choice made while its openin
   expect(await screen.findByRole("button", { name: "Standard", pressed: true })).toBeInTheDocument();
 });
 
+it.each(["custom", "dataset"] as const)("binds a pending %s switch to the opening of the control that made it", async (kind) => {
+  const later = Promise.withResolvers<Awaited<ReturnType<typeof fetchModelGroupDefault>>>();
+  const replacement = "33333333-0000-4000-8000-0000000000aa";
+  const read = vi.mocked(fetchModelGroupDefault).mockResolvedValueOnce({ audience: "custom", settings_ids: { custom: SETUP } })
+    .mockReturnValueOnce(later.promise);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><Control kind={kind} /></QueryClientProvider>);
+  await screen.findByRole("button", { name: "Model groups", pressed: true });
+  render(<QueryClientProvider client={client}><Control kind={kind} /></QueryClientProvider>);
+  await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+  const picker = screen.getAllByRole("button", { name: "Standard" })[1];
+  fireEvent.click(picker);
+  expect(picker).toHaveAttribute("aria-pressed", "true");
+  await act(async () => { later.resolve({ audience: "custom", settings_ids: { custom: replacement } }); });
+  const key = `ge.leaderboard-grouping:viewer:${kind}:${OWNER}`;
+  await waitFor(() => expect(JSON.parse(localStorage.getItem(key)!)).toEqual({ mode: "standard", opening: JSON.stringify(["custom", replacement]) }), { timeout: 450 });
+  expect(picker).toHaveAttribute("aria-pressed", "true");
+});
+
 it("does not apply a late opening answer or another viewer's choice after switching users", async () => {
   let answer!: (value: { audience: "custom"; settings_ids: { custom: string } }) => void;
   vi.mocked(fetchModelGroupDefault).mockImplementationOnce(() => new Promise((resolve) => { answer = resolve; }))

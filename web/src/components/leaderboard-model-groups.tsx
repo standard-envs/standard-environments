@@ -98,13 +98,10 @@ function useOpeningAudience({ benchmarkId, devUserId, ownerKind = "custom" }: Pr
 
 /** Use a remembered choice for the same opening setup, otherwise follow the setup's opening view. */
 export function useGroupingChoice(props: Props) {
-  const { grouping, chooseGrouping: storeChoice } = useLeaderboardGrouping(props.devUserId, props.ownerKind ?? "custom", props.benchmarkId);
   const urlAudience = useSyncExternalStore(subscribeAudience, readAudience, serverAudience);
   // With no owner there is no setup to ask about (Task QA outside a benchmark).
   const opening = useOpeningAudience(props, Boolean(props.benchmarkId));
-  useEffect(() => {
-    if (opening && grouping?.opening === null) storeChoice(grouping.mode, opening.identity ?? undefined);
-  }, [opening, grouping?.mode, grouping?.opening, storeChoice]);
+  const { grouping, chooseGrouping: storeChoice } = useLeaderboardGrouping(props.devUserId, props.ownerKind ?? "custom", props.benchmarkId, opening?.identity);
   const chooseGrouping = useCallback(/** Keep a switch made during the opening read and bind it when the answer arrives. */ (value: LeaderboardGroupingMode) => {
     storeChoice(value, opening ? opening.identity ?? undefined : null);
   }, [storeChoice, opening]);

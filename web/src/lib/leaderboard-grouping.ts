@@ -33,7 +33,7 @@ function mode(value: string | null | undefined): LeaderboardGroupingMode | null 
 function serverSnapshot(): string | null { return null; }
 
 /** Read old choices and choices recorded with the setup they were made under. */
-function parseChoice(value: string | null): { mode: LeaderboardGroupingMode; opening?: string | null } | null {
+function parseChoice(value: string | null): { mode: LeaderboardGroupingMode; opening?: string | null; pending?: string } | null {
   const old = mode(value);
   if (old) return { mode: old };
   try {
@@ -44,7 +44,7 @@ function parseChoice(value: string | null): { mode: LeaderboardGroupingMode; ope
 }
 
 /** The viewer's grouping choice and its opening setup, kept per owner in browser storage. */
-export function useLeaderboardGrouping(userId: string, ownerKind: GroupOwnerKind, ownerId: string) {
+export function useLeaderboardGrouping(userId: string, ownerKind: GroupOwnerKind, ownerId: string, identity: string | null | undefined) {
   const key = leaderboardGroupingKey(userId, ownerKind, ownerId);
   const pending = useRef<string | null>(null);
   const subscribe = useCallback(/** Follow this key's choices from this tab and others. */ (listener: () => void) => {
@@ -83,5 +83,10 @@ export function useLeaderboardGrouping(userId: string, ownerKind: GroupOwnerKind
     try { localStorage.setItem(key, stored); unstored.delete(key); } catch { unstored.set(key, stored); }
     window.dispatchEvent(new Event(EVENT));
   }, [key]);
+  useEffect(/** Only the control that received the click may bind it to its opening read. */ () => {
+    if (identity === undefined || !pending.current) return;
+    const choice = parseChoice(read());
+    if (choice?.opening === null && choice.pending === pending.current) chooseGrouping(choice.mode, identity ?? undefined);
+  }, [identity, read, chooseGrouping]);
   return { grouping, chooseGrouping };
 }
