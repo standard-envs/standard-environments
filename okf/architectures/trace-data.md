@@ -391,13 +391,16 @@ and leaving it null when the parent has not arrived), and omits `se_key_prefix`.
 listener is disconnected, closes the request's database session before streaming, and subscribes
 via `open_trial_stream_wakes` to `trace_session:<session_id>`, `trace_run:<run_id>` (so
 late-arriving parent sessions resolve `parent_session_id`), and `trace_folder:<workflow_id>`
-(plus `user:<user_id>` auth hints on OIDC) before its first read. It reads stored batches through
+(plus `user:<user_id>` auth hints) before its first read. It reads stored batches through
 `LiveRelayReader` under `workflow_run_prefix(...) + "live/"` without closing the shared
 `WorkflowTraceStore`, loops across pages until caught up (stopping on `stalled_at` so an
-unreadable batch never spins), reauthorizes per page before yielding, ignores `restarted`, enforces
-monotonic `step_id > cursor` from `Last-Event-ID`, emits `step` (with `id: <step_id>`) and `state`
-(at connect and on change, no `id`), stays open after `ended_at` so late batches arrive, and closes
-on disconnect, access loss, listener disconnect or server shutdown.
+unreadable batch never spins), reauthenticates the presented credential via
+`authenticate_for_stream` (falling back to `authenticate`) and rechecks folder access after
+storage reads (and again if a `user:` hint arrives during the DB read) before yielding any
+frame, ignores `restarted`, enforces monotonic `step_id > cursor` from `Last-Event-ID`, emits
+`step` (with `id: <step_id>`) and `state` (at connect and on change, no `id`), stays open after
+`ended_at` so late batches arrive, and closes on disconnect, access or credential loss,
+listener disconnect or server shutdown.
 
 **What one batch does** (`trace_ingest.add_batch`):
 

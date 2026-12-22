@@ -43,10 +43,9 @@ from ge_api.services.trace_reads import (
 )
 from ge_api.services.traces import TraceNotFound
 from ge_api.services.trial_stream import open_trial_stream_wakes
-from ge_core.config import IdentityBackend
 from ge_core.live_relay import LiveRelayReader
 from ge_core.live_trajectory import MAX_LIVE_STREAM_BYTES
-from ge_core.ports.identity import IdentityUnavailable
+from ge_core.ports.identity import IdentityUnavailable, Principal
 
 router = APIRouter(prefix="/workflows", tags=["workflows"])
 logger = logging.getLogger(__name__)
@@ -296,6 +295,8 @@ async def stream_workflow_session(
     """Stream `step` and `state` SSE frames from stored batches, woken by database
     notices with no polling; stays open past session end so late batches arrive."""
     if not command_listener_available(request):
+        # Review note (#4299): refused before any read, matching trials.py, so a
+        # disconnected listener never opens a stream that cannot hear revocations.
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Command listener reconnecting",
@@ -308,10 +309,25 @@ async def stream_workflow_session(
     # Release the request's database connection before holding a long-lived stream.
     await session.close()
     sessions = getattr(request.app.state, "sessionmaker", None) or get_sessionmaker()
+    headers = dict(request.headers)
     try:
         cursor = max(int(request.headers.get("last-event-id", "0")), 0)
     except ValueError:
         cursor = 0
+
+    async def reauthenticate() -> Principal | None:
+        """Revalidate the presented credential for the original caller."""
+        identity = services.identity
+        authenticate = getattr(
+            identity, "authenticate_for_stream", identity.authenticate
+        )
+        try:
+            current = await authenticate(headers)
+        except IdentityUnavailable:
+            return None
+        if current is None or current.user_id != principal.user_id:
+            return None
+        return current
 
     async def events() -> AsyncIterator[str]:
         """Catch up across stored pages, reauthorize per page, then await wakes."""
@@ -320,9 +336,9 @@ async def stream_workflow_session(
             return
         nonlocal cursor
         sequence = 0
-        current_principal = principal
         previous_state: WorkflowSessionRead | None = None
-        revalidate = True
+        # Review note (#4299): no per-user stream cap (CLAUDE.md Code rules 12, 14;
+        # live.py); no stream exhaustion incident has been measured.
         reader = LiveRelayReader(store, prefix=resolved.live_prefix())
         subjects = (
             f"trace_session:{session_id}",
@@ -334,33 +350,34 @@ async def stream_workflow_session(
             while True:
                 # Clear before reads so any notice landing mid-read survives to wait.
                 wakes.data.clear()
-                revalidate = wakes.take_hint() or revalidate
                 steps, reached = await reader.steps(
                     str(session_id), after_sequence=sequence, after_step=cursor
                 )
                 # Ignore `reader.restarted` (step ids never restart); stop on stalls.
                 stalled = reader.stalled_at is not None
                 advanced, sequence = reached > sequence and not stalled, reached
-                if (
-                    revalidate
-                    and services.settings.identity.backend is IdentityBackend.OIDC
-                ):
-                    try:
-                        refreshed = await services.identity.principal_for(
-                            principal.user_id
-                        )
-                    except IdentityUnavailable:
-                        return
-                    if refreshed is None:
-                        return
-                    current_principal = refreshed
-                revalidate = False
+                # Re-verify credential and folder access after async storage I/O and
+                # again if an auth hint lands during the DB read, before yielding.
+                wakes.take_hint()
+                current_principal = await reauthenticate()
+                if current_principal is None:
+                    return
                 async with sessions() as read_session:
                     state = await trace_reads.read_workflow_session(
                         read_session, current_principal, workflow_id, session_id
                     )
                 if state is None:
                     return
+                if wakes.take_hint():
+                    current_principal = await reauthenticate()
+                    if current_principal is None:
+                        return
+                    async with sessions() as read_session:
+                        state = await trace_reads.read_workflow_session(
+                            read_session, current_principal, workflow_id, session_id
+                        )
+                    if state is None:
+                        return
                 for step in steps:
                     step_id = step.get("step_id")
                     if type(step_id) is not int or step_id <= cursor:

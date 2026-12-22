@@ -311,6 +311,7 @@ def _services(
     *,
     backend: IdentityBackend = IdentityBackend.DEV_HEADER,
     principal_for: Any = None,
+    authenticate_for_stream: Any = None,
 ) -> Any:
     """Build a minimal services object for stream and router tests."""
 
@@ -318,11 +319,22 @@ def _services(
         """Return *principal* unchanged."""
         return principal
 
+    lookup = principal_for or _default_principal_for
+
+    async def _default_auth(_headers: Any) -> Principal | None:
+        """Authenticate using *lookup* by default."""
+        return await lookup(principal.user_id)
+
+    auth = authenticate_for_stream or _default_auth
     return SimpleNamespace(
         settings=SimpleNamespace(
             identity=SimpleNamespace(api_key_prefix="ge-sk-", backend=backend)
         ),
-        identity=SimpleNamespace(principal_for=principal_for or _default_principal_for),
+        identity=SimpleNamespace(
+            principal_for=lookup,
+            authenticate=auth,
+            authenticate_for_stream=auth,
+        ),
         runner=None,
         runners={},
     )
@@ -332,12 +344,17 @@ def _stream_request(
     db: _FakeWorkflowDb,
     *,
     last_event_id: str | None = None,
+    authorization: str | None = None,
     shutdown: asyncio.Event | None = None,
     listener: Any = None,
     disconnected: bool = False,
 ) -> Request:
     """Build a lightweight request object to drive `stream_workflow_session` live."""
-    headers = {"last-event-id": last_event_id} if last_event_id is not None else {}
+    headers: dict[str, str] = {}
+    if last_event_id is not None:
+        headers["last-event-id"] = last_event_id
+    if authorization is not None:
+        headers["authorization"] = authorization
     state = SimpleNamespace(
         sessionmaker=db,
         stream_shutdown=shutdown,
@@ -1141,3 +1158,101 @@ async def test_stream_wakes_on_trace_run_for_late_arriving_parent(
     finally:
         shutdown.set()
         await _drain_closed(it)
+
+
+async def test_stream_closes_when_presented_credential_is_revoked_or_expired(
+    tmp_path: Path,
+) -> None:
+    """Revoking the original API key or expiring OIDC token closes before next step."""
+    db = _FakeWorkflowDb()
+    store = _SpyStore(tmp_path)
+    run = _make_run(UUID(int=620))
+    sess = _make_session(UUID(int=621), run.run_id)
+    db.runs[run.run_id] = run
+    db.sessions[sess.session_id] = sess
+    await _write_batch(store, db, run, sess, 1, 1, notify=False)
+    credential_valid = [True]
+    seen_headers: list[dict[str, str]] = []
+
+    async def auth_for_stream(headers: dict[str, str]) -> Principal | None:
+        """Reject once the presented bearer credential is revoked."""
+        seen_headers.append(dict(headers))
+        return OWNER if credential_valid[0] else None
+
+    resp = await workflows.stream_workflow_session(
+        WORKFLOW,
+        sess.session_id,
+        _stream_request(db, authorization="Bearer ge-sk-abc123.secret"),
+        OWNER,
+        cast(Any, db),
+        _services(
+            OWNER,
+            backend=IdentityBackend.OIDC,
+            authenticate_for_stream=auth_for_stream,
+        ),
+        store,
+    )
+    it = aiter(resp.body_iterator)
+    initial = await _next_frames(it, 2)
+    assert [f[1] for f in initial] == ["step", "state"]
+
+    # Account stays active (`principal_for` still returns OWNER), but credential fails.
+    waiting = asyncio.create_task(_drain_closed(it))
+    await asyncio.sleep(0)
+    credential_valid[0] = False
+    await _write_batch(store, db, run, sess, 2, 2)
+    assert await asyncio.wait_for(waiting, timeout=1.0) == []
+    assert any(
+        h.get("authorization") == "Bearer ge-sk-abc123.secret" for h in seen_headers
+    )
+
+
+async def test_stream_reauthorizes_when_user_hint_arrives_during_storage_read(
+    tmp_path: Path,
+) -> None:
+    """An auth revocation landing mid-storage-read blocks the newly read step."""
+    db = _FakeWorkflowDb(readers={OWNER.user_id, SHAREE.user_id})
+    store = _SpyStore(tmp_path)
+    run = _make_run(UUID(int=630))
+    sess = _make_session(UUID(int=631), run.run_id)
+    db.runs[run.run_id] = run
+    db.sessions[sess.session_id] = sess
+    await _write_batch(store, db, run, sess, 1, 1, notify=False)
+    active_user: list[Principal | None] = [SHAREE]
+    revoke_on_next_read = [False]
+    orig_read_prefix = store.read_prefix
+
+    async def read_with_midflight_revoke(name: str, max_bytes: int) -> bytes:
+        """Revoke the user and emit a hint while batch 2 is being read."""
+        data = await orig_read_prefix(name, max_bytes)
+        if revoke_on_next_read[0]:
+            revoke_on_next_read[0] = False
+            active_user[0] = None
+            command_wakes.receive(
+                None, 0, "ge_task_qa_commands", f"user:{SHAREE.user_id}"
+            )
+        return data
+
+    store.read_prefix = read_with_midflight_revoke  # type: ignore[method-assign]
+
+    async def lookup(_uid: str) -> Principal | None:
+        """Return the sharee's current account state."""
+        return active_user[0]
+
+    resp = await workflows.stream_workflow_session(
+        WORKFLOW,
+        sess.session_id,
+        _stream_request(db),
+        SHAREE,
+        cast(Any, db),
+        _services(SHAREE, backend=IdentityBackend.OIDC, principal_for=lookup),
+        store,
+    )
+    it = aiter(resp.body_iterator)
+    await _next_frames(it, 2)
+
+    waiting = asyncio.create_task(_drain_closed(it))
+    await asyncio.sleep(0)
+    revoke_on_next_read[0] = True
+    await _write_batch(store, db, run, sess, 2, 2)
+    assert await asyncio.wait_for(waiting, timeout=1.0) == []
