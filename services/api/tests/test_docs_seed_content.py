@@ -251,11 +251,15 @@ def test_tasks_guide_describes_live_workflow_run_page():
     assert "later run updates do not switch your selected lane" in sessions
     assert "once it finishes and is stored, not token by token" in stream
     assert "rows. Click + context" in stream
-    assert "Stream lost. Reconnecting…" in stream
     assert (
-        "carries on from the last step it received; nothing is shown twice." in stream
+        "reconnects by itself and carries on from the last step it received; "
+        "nothing is lost or shown twice." in stream
     )
-    assert "If it cannot reconnect, an alert says why." in stream
+    assert (
+        'If it cannot reconnect at once, it says "Stream lost. Reconnecting…" '
+        "while it keeps trying." in stream
+    )
+    assert "If it stops with an error, an alert says why." in stream
     assert "Last-Event-ID" not in stream
 
 

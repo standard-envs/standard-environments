@@ -169,10 +169,11 @@ export function useWorkflowSessionStream(
             previewTimer = undefined;
           }
           flushSteps();
+          const wasConnected = connected;
           connected = false;
           if (error instanceof WorkflowStreamError && error.retryable) {
             retry += 1;
-            publish({ connected: false, reconnecting: true });
+            publish({ connected: false, reconnecting: !wasConnected });
             await retryDelay(
               Math.min(100 * 2 ** (retry - 1), 2_000),
               controller.signal,
