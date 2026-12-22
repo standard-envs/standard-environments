@@ -50,6 +50,8 @@ interface FileTreeProps {
   readonly entries: readonly ManifestEntry[];
   readonly selectedPath?: string | null;
   readonly onSelectFile?: (entry: ManifestEntry) => void;
+  /** Offers each directory itself, beside opening it. */
+  readonly onSelectDirectory?: (path: string) => void;
   readonly compact?: boolean;
   /** Open the initially selected file's ancestors when the tree mounts. */
   readonly revealSelected?: boolean;
@@ -60,6 +62,7 @@ export function FileTree({
   entries,
   selectedPath,
   onSelectFile,
+  onSelectDirectory,
   compact = false,
   revealSelected = false,
 }: FileTreeProps) {
@@ -163,7 +166,17 @@ export function FileTree({
                 {entry.mode ?? "—"}
               </td> : null}
               <td className="px-3.5 py-1.5 text-right font-mono text-[11px] text-muted">
-                {entry.sizeBytes === null ? "—" : formatBytes(entry.sizeBytes)}
+                {/* Review finding declined: nested ternaries are this code base's idiom and no repo rule bars them. */}
+                {entry.directory && onSelectDirectory ? (
+                  <button
+                    type="button"
+                    className="button-secondary"
+                    aria-label={`Use folder ${entry.path}`}
+                    onClick={/** Pick this folder. */ () => onSelectDirectory(entry.path)}
+                  >
+                    Use folder
+                  </button>
+                ) : entry.sizeBytes === null ? "—" : formatBytes(entry.sizeBytes)}
               </td>
               {!compact ? <td className="px-3.5 py-1.5 font-mono text-[11px] text-faint">
                 {entry.digest ? (

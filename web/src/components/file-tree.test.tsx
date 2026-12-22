@@ -47,6 +47,16 @@ describe("FileTree", () => {
     expect(screen.getByTitle("tests/run.py")).toBeInTheDocument();
   });
 
+  it("offers a directory itself only to a caller that takes one", async () => {
+    const pick = vi.fn();
+    const { rerender } = render(<FileTree entries={ENTRIES} />);
+    expect(screen.queryByRole("button", { name: "Use folder tests" })).toBeNull();
+    rerender(<FileTree entries={ENTRIES} onSelectDirectory={pick} />);
+    await userEvent.setup().click(screen.getByRole("button", { name: "Use folder tests" }));
+    expect(pick.mock.calls).toEqual([["tests"]]);
+    expect(screen.queryByTitle("tests/run.py")).toBeNull();
+  });
+
   it("selects a file while directories retain their expand behavior", async () => {
     const user = userEvent.setup();
     const onSelectFile = vi.fn();

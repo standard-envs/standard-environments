@@ -30,6 +30,7 @@ sources:
   - resource: "services/api/src/ge_api/db/tables/uploads.py"
   - resource: "services/api/src/ge_api/routers/traces.py"
   - resource: "services/api/src/ge_api/services/workflow_repositories.py"
+  - resource: "web/src/components/workflow-repository.tsx"
   - resource: "services/api/src/ge_api/routers/uploads.py"
   - resource: "services/api/src/ge_api/services/traces.py"
   - resource: "services/api/src/ge_api/routers/workflows.py"
@@ -579,6 +580,13 @@ fails for any reason but 404 keeps its page and lane on screen, with the alert a
 Retry under its header, and the section's folder list and folders keep their rows the
 same way. A group re-read that answers 404 replaces the page with not found. A group
 with no lanes says so in the viewer pane.
+
+When a workflow's `refinement` is not null, its row on Evaluations > Workflows also
+shows its repository and folder (`web/src/components/workflow-repository.tsx`). Its
+owner can link one, change it or unlink it; other readers see the names and no buttons. The picker lists the caller's
+connected repositories, then the files at the newest commit of the default branch
+(`GET /repo-sources/{id}/tree`), with a "Use folder" button on each folder. When GitHub
+cuts that list short, the picker says so and offers only the whole repository.
 
 ## Live workflow runs (STA-1139)
 

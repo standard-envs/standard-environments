@@ -206,6 +206,12 @@ fails, and shows a `curl` request that creates a folder with an SE key (2026-12-
 Its conversion paragraph (`tasks-agent-traces-conversion-p`, STA-283) explains offline
 per-lane conversion, D4 credential masking, ATIF-optional native retention, raw upload
 deletion, and failed-group reasons.
+Its Linked repository subsection (`tasks-agent-traces-repository`, STA-1419) says the link
+shows only where the refinement service is turned on and that only the workflow's owner
+changes it. It covers picking a folder or the whole repository, a file list GitHub cuts
+short, what removes the link, the reasons shown when folders cannot be listed, and the
+`PUT` and `DELETE` requests. `test_docs_seed_content.py` holds its labels and messages to
+the page's and the API's code.
 Its Live workflow runs subsection (`tasks-agent-traces-live-run`, STA-1214) covers opening
 `/tasks/workflows/<workflowId>/runs/<runId>`, header details including the run's
 estimated cost (left out when a step's model has no price, STA-1308) and load/error states,

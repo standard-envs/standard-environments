@@ -1,0 +1,21 @@
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "claude/sta-1419-workflow-repo-page"
+  at: "2026-12-22T18:56:34.534935Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the body, frontmatter left out, for file tree and source browser in their spellings, and read every matching line. No matching line says anything this change makes untrue. The rest of the note was not read."
+  details: "STA-1419 adds an optional folder button to the shared file tree and source browser. Existing callers do not turn it on."
+- note: "okf/adrs/adr-0088-workflow-repository-link.md"
+  by: "claude/sta-1419-workflow-repo-page"
+  at: "2026-12-22T20:07:39.167220Z"
+  kind: reread
+  status: pass
+  method: "Read the changed Status and the lines on what the page and picker show beside workflow-repository.tsx, agent-traces.tsx, source-browser.tsx and the three data clients. The rest was read against the API code in the record this branch builds on. Renumbered from 0087 after that read, which changed only the number. Decision 6 and the Next round column describe later changes with no code here, so they were not checked against any."
+  details: "The Status now says the page is built too."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1419-workflow-repo-page"
+  at: "2026-12-22T20:21:47.394460Z"
+  kind: reread
+  status: pass
+  method: "Read the Linked repository sentences after writing them, against that section in docs_seed/tasks.json, workflow-repository.tsx, source-browser.tsx, the two routes in workflows.py, the tree route in repo_sources.py, workflow_repositories.py, authorize_source_access and head_commit and tree in github_app.py. The rest of the note was not re-read."
+  details: "Names the guide's new Linked repository section and the test that holds its wording."

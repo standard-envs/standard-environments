@@ -29,9 +29,8 @@ links:
 ## Status
 
 Accepted on 2026-12-22 for [STA-1419](https://linear.app/standard-environments/issue/STA-1419).
-The routes that set, read and remove the link are built, and the page that uses them
-follows in its own change. No round reads the link yet: decision 6 is the rule for the
-change that starts rounds from the app.
+Setting, showing and removing the link are built. No round reads it yet: decision 6
+is the rule for the change that starts rounds from the app.
 
 ## Context
 

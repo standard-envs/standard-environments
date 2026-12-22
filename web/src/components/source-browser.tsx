@@ -32,11 +32,67 @@ function pageEntries(paths: string[], sizes: Record<string, number>): ManifestEn
   return [...entries.values()];
 }
 
-/** Search all paths while constructing and displaying only the current page. */
-const SourcePaths = memo(function SourcePaths({ tree, path, onSelect }: {
+/** Every folder above *paths*, each once. */
+function foldersOf(paths: readonly string[]): string[] {
+  const folders = new Set<string>();
+  for (const path of paths) {
+    for (let cut = path.indexOf("/"); cut !== -1; cut = path.indexOf("/", cut + 1)) folders.add(path.slice(0, cut));
+  }
+  return [...folders];
+}
+
+/** Say which of the *total* rows this page shows, and step to the pages beside it. */
+function PageSteps({ page, total, unit, previous, next, onPage }: {
+  page: number;
+  total: number;
+  unit: string;
+  previous: string;
+  next: string;
+  onPage: (page: number) => void;
+}) {
+  const start = page * PAGE_SIZE;
+  return (
+    <>
+      <p>{total ? start + 1 : 0}–{Math.min(start + PAGE_SIZE, total)} of {total} {unit}</p>
+      <div className="flex justify-between gap-3">
+        <button type="button" disabled={page === 0} onClick={/** Show the rows before these. */ () => onPage(page - 1)} className={actionButtonClass}>{previous}</button>
+        <button type="button" disabled={start + PAGE_SIZE >= total} onClick={/** Show the rows after these. */ () => onPage(page + 1)} className={actionButtonClass}>{next}</button>
+      </div>
+    </>
+  );
+}
+
+/** The full paths of one page of files, or of the folders above them, which get pages of their own. */
+function FlatPaths({ paths, path, onSelect, onSelectFolder }: {
+  paths: readonly string[];
+  path?: string;
+  onSelect?: (path: string) => void;
+  onSelectFolder?: (path: string) => void;
+}) {
+  const [page, setPage] = useState(0);
+  const folders = onSelectFolder !== undefined;
+  const rows = useMemo(/** List the folders when a folder is what gets picked. */ () => folders ? foldersOf(paths) : paths, [paths, folders]);
+  const currentPage = Math.min(page, Math.max(0, Math.ceil(rows.length / PAGE_SIZE) - 1));
+  const start = currentPage * PAGE_SIZE;
+  return (
+    <div className="space-y-1 p-3 text-xs">
+      <p>Showing full paths because this page has deeply nested folders.</p>
+      {folders && <PageSteps page={currentPage} total={rows.length} unit="folders above these files" previous="Previous folders" next="Next folders" onPage={setPage} />}
+      {rows.slice(start, start + PAGE_SIZE).map(/** Render a selectable full path when nesting exceeds the tree budget. */ (entry) => <button key={entry} title={entry}
+        aria-current={path === entry ? "true" : undefined}
+        className="block w-full break-all text-left font-mono"
+        onClick={/** Pick this folder, or open this file, from the flat path list. */ () => (onSelectFolder ?? onSelect)?.(entry)}>{entry}</button>)}
+    </div>
+  );
+}
+
+/** Search all paths while constructing and displaying only the current page; files open with
+ *  *onSelect*, and folders are offered with *onSelectFolder*. */
+export const SourcePaths = memo(function SourcePaths({ tree, path, onSelect, onSelectFolder }: {
   tree: SourceTree;
   path?: string;
-  onSelect: (path: string) => void;
+  onSelect?: (path: string) => void;
+  onSelectFolder?: (path: string) => void;
 }) {
   const [query, setQuery] = useState("");
   const [page, setPage] = useState(/** Open the page containing the initially selected path. */ () => Math.floor(Math.max(0, tree.paths.indexOf(path ?? "")) / PAGE_SIZE));
@@ -50,26 +106,18 @@ const SourcePaths = memo(function SourcePaths({ tree, path, onSelect }: {
   const paths = useMemo(/** Select the bounded page of matching paths. */ () => matches.slice(start, start + PAGE_SIZE), [matches, start]);
   const entries = useMemo(/** Build bounded file-tree entries for the visible page. */ () => pageEntries(paths, tree.sizes), [paths, tree.sizes]);
   return (
-    <aside className="max-h-[75vh] overflow-auto border-b border-border lg:border-b-0 lg:border-r">
+    <aside className={`max-h-[75vh] overflow-auto ${onSelect ? "border-b border-border lg:border-b-0 lg:border-r" : ""}`}>
       <div className="space-y-2 border-b border-border p-3 text-xs">
         <input type="search" aria-label="Search source paths" placeholder="Search source paths…"
           value={query} onChange={/** Restart at the first page when the path filter changes. */ (event) => { setQuery(event.target.value); setPage(0); }}
           className="w-full rounded border border-border bg-bg px-2 py-1" />
-        <p>{matches.length ? start + 1 : 0}–{Math.min(start + PAGE_SIZE, matches.length)} of {matches.length}{query ? ` matches · ${tree.paths.length} files total` : " files"}</p>
-        <div className="flex justify-between gap-3">
-          <button type="button" disabled={currentPage === 0} onClick={/** Show the previous page of matching paths. */ () => setPage(currentPage - 1)} className={actionButtonClass}>Previous files</button>
-          <button type="button" disabled={currentPage + 1 >= pageCount} onClick={/** Show the next page of matching paths. */ () => setPage(currentPage + 1)} className={actionButtonClass}>Next files</button>
-        </div>
+        <PageSteps page={currentPage} total={matches.length} previous="Previous files" next="Next files" onPage={setPage}
+          unit={query ? `matches · ${tree.paths.length} files total` : "files"} />
       </div>
       {entries ? <FileTree key={`${query}-${currentPage}`} compact revealSelected
-        selectedPath={path} entries={entries} onSelectFile={/** Open the source file selected in the tree. */ (entry) => onSelect(entry.path)} /> : (
-        <div className="space-y-1 p-3 text-xs">
-          <p>Showing full paths because this page has deeply nested folders.</p>
-          {paths.map(/** Render a selectable full path when nesting exceeds the tree budget. */ (entry) => <button key={entry} title={entry}
-            aria-current={path === entry ? "true" : undefined}
-            className="block w-full break-all text-left font-mono"
-            onClick={/** Open this file from the flat path list. */ () => onSelect(entry)}>{entry}</button>)}
-        </div>
+        selectedPath={path} entries={entries} onSelectDirectory={onSelectFolder}
+        onSelectFile={onSelect && (/** Open the source file selected in the tree. */ (entry) => onSelect(entry.path))} /> : (
+        <FlatPaths key={`${query}-${currentPage}`} paths={paths} path={path} onSelect={onSelect} onSelectFolder={onSelectFolder} />
       )}
     </aside>
   );
