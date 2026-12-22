@@ -890,7 +890,7 @@ def _billed_gateway_judge(selector: str | None) -> ModelProvider | None:
 
 
 def _own_key_routing(lifecycle: GatewayRouteLifecycle | None) -> bool:
-    """Whether this deployment can carry a judge's saved key through its gateway."""
+    """Whether this deployment can route a saved key through its gateway."""
     return lifecycle is not None and get_settings().cheaperinference_byok_enabled
 
 
@@ -2570,6 +2570,9 @@ async def retry_agent_job(
             session,
             source.job_id,
             replacement.job_id,
+            lifecycle=gateway_route_lifecycle,
+            catalogs=catalogs,
+            admission=model_admission,
             refusal=JobSubmissionRefused,
         )
     if draft_run is not None:

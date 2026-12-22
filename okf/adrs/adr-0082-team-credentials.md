@@ -18,7 +18,11 @@ sources:
   - "services/api/src/ge_api/routers/cli_proxy.py"
   - "services/api/src/ge_api/routers/team_plans.py"
   - "services/api/src/ge_api/services/api_proxy.py"
+  - "packages/ge-core/src/ge_core/run_plugins.py"
+  - "services/api/src/ge_api/services/plugin_runs.py"
   - "services/api/src/ge_api/services/team_submission.py"
+  - "services/worker/src/ge_worker/plugin_runs.py"
+  - "services/worker/src/ge_worker/service.py"
   - "services/api/tests/test_team_jobs.py"
   - "services/api/tests/test_team_plans.py"
 related:
@@ -139,3 +143,19 @@ No live launch path invokes these helpers while hosted execution stays disabled.
 Team preview uses stored prices
 and leaves self-hosted seats and judges unpriced. It cannot prove access.
 [ADR-0080](adr-0080-hosted-team-harness-execution.md) keeps hosted execution disabled.
+
+## Gateway keys for hosted seats
+
+For STA-1073, give each BYOK seat a virtual key for one served model.
+Use the existing role table. The job UUID identifies the attempt and
+`seat/<seat_name>` identifies the seat, even if its name is `judge`.
+The slash keeps these roles separate from plugin roles. The judge keeps
+its own key and lifetime.
+
+Two seats on the same credential and upstream model share the gateway's
+private login entry. Each has its own served alias and price record.
+The payer must own the credential, so the same submitter can pay for both
+seats at the same rate.
+
+[Seat activation](../architectures/platform-gateway.md#hosted-team-seat-keys)
+is available for offline checks. The launch path does not yet call it.

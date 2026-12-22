@@ -1030,7 +1030,7 @@ not depend on metadata. Local authentication behavior remains unchanged.
 
 Only the owner (role `admin`) may launch or retry a run the platform gateway funds, except for local `dev_header` fixtures. Local OIDC logins require the owner. `services/owner_key_spend.py` holds the rule: `may_spend_owner_keys` requires `is_owner` or both `settings.is_local_environment` and the `dev_header` identity backend, and `spends_owner_keys` counts a route unless it is a caller's own key or every model on it is served by a self-hosted entry (the route's `entry_model` and its judge are both self-hosted aliases, whichever shape the route has). A route is a caller's own key exactly when it names a credential (`JobGatewayRoute.is_byok`); the `funding_route` column only restates that. `submit_task_job` and `retry_run_group_failures` refuse everyone else with `OWNER_KEYS_SPEND_REFUSAL`; the retry checks the acting principal because a clone keeps the original submitter. The agent roster omits the owner's-keys model route for a non-owner and says why, and the judge picker lists no judges billed to the owner's keys for them. Devs and contributors launch with their own provider credentials. The keys are the owner's own, so since 2026-11-14 (#1581) the refusal, the judge reason ("This judge is billed to the owner's own key."), the roster reason ("This harness runs only on the owner's own key.") and the route badge ("<Provider> · owner's key") all say that, on every lane. #1581 renamed the identifiers (`platform_spend.py`, `may_spend_platform`, `platform_funded`, `PLATFORM_SPEND_REFUSAL`) in code; the stored and wire values stay `platform` this release, and a later release drops `funding_route` and flips the names the API sends.
 
-Agent retries and regrades take the same gate. `_retry_gateway_route` refuses a non-owner a cloned route on the owner's keys, and `_regrade_judge_route` refuses a switch to a judge billed to them, and `_regrade_source_judge_route` refuses a kept one (2026-10-10), so `POST /jobs/{id}/retry-agent` and `POST /trials/{id}/retry-grading` answer 409 `OWNER_KEYS_SPEND_REFUSAL`. A team job has no route, so `team_submission.require_retry_seats` applies the rule to its gateway seats that name no key of their own (2026-12-22, STA-1076).
+Agent retries and regrades take the same gate. `_retry_gateway_route` refuses a non-owner a cloned route on the owner's keys, and `_regrade_judge_route` refuses a switch to a judge billed to them, and `_regrade_source_judge_route` refuses a kept one (2026-10-10), so `POST /jobs/{id}/retry-agent` and `POST /trials/{id}/retry-grading` answer 409 `OWNER_KEYS_SPEND_REFUSAL`. A hosted team job has no shared agent route, so `team_submission.require_retry_seats` applies the rule to its gateway seats that name no key of their own (2026-12-22, STA-1076).
 
 ## Self-hosted deployment sampling (2026-10-04)
 
@@ -2063,6 +2063,40 @@ switch is the one way. A provider key, an SE key, and any `api_key`, `api_base` 
 ## Compute usage metering (2026-10-18)
 
 `CostAttribution.compute_seconds` is gone: nothing wrote it, and compute is now recorded per attempt in the compute usage books (`compute-usage-metering.md`).
+
+## Hosted team seat keys
+
+[Hosted team admission](run-submission.md#seat-and-judge-credentials-2026-12-22-sta-1073)
+writes a `plugin_run_gateway_routes` row for each BYOK seat. The reviewed
+combinations are Antigravity with an OpenAI key and Pi with a DeepSeek key.
+Both use the OpenAI-compatible wire. The table also supports Anthropic-compatible
+traffic. Native keys, Gemini, sign-ins, CLI proxies and scripts get no seat route.
+
+`role_route_id(job_id, "seat/<seat_name>")` names the virtual key
+(`ge-job-<route_id>`), its vault reference and its served model
+(`ge-seat-<route_id>`). That model maps to the private deployment for the
+credential and upstream model. Each row stores the admitted rates, which can
+be unknown. The submitter pays through the credential bound to that seat.
+
+`JobService.team_gateway_runtimes` locks the job, checks the workflow owner
+and locks the routes for its BYOK bindings. It checks the gateway switch,
+lane reachability, saved key owner, health and secret revision, and matches
+the route, aliases, model and protocol to the binding. A missing, ended,
+released or expired route cannot supply a key. A live token loads from the
+vault. A fresh route gets a new key. The method returns each seat's alias
+and runtime with its protocol and token rates after commit.
+
+If activation or commit fails, the worker tries to revoke the keys it just
+minted. It leaves adopted keys and the judge alone. If a revoke fails, the
+worker rolls back and locks the affected roles again. It marks a route ended
+and asks for cleanup if the route ID, gateway, key alias and secret reference
+still match, the token is absent or the same, and the route is neither ended
+nor released. Cleanup revokes by alias when the token never committed.
+A newer token stays untouched. If the cleanup write also fails, the worker
+logs the job ID and a key can remain live until alias recovery or expiry.
+
+Hosted launch does not call this method yet. Terminal usage, job completion
+cleanup and delivery of seat secrets remain outside this path.
 
 ## Multi-agent team gateway bridge (2026-12-08, STA-571)
 

@@ -3628,6 +3628,9 @@ async def _create_run_group_attempt_replacement(
             session,
             source.job_id,
             replacement.job_id,
+            lifecycle=gateway_route_lifecycle,
+            catalogs=catalogs,
+            admission=model_admission,
             refusal=RunGroupRefused,
         )
     # A regrade on a newer version grades its published bytes; the execution keeps the

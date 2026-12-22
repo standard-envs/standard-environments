@@ -73,6 +73,7 @@ from ge_api.db.tables import (
     JobLaunchNeed,
     JobProviderPhase,
     JobSandboxImage,
+    JobSeatCredential,
     JobSubmission,
     PluginRunGatewayRoute,
     PreparationBuild,
@@ -413,7 +414,7 @@ from ge_core.ports.storage import ObjectStorage
 from ge_core.retry_policy import (
     retryable_per_policy,
 )
-from ge_core.run_plugins import JUDGE_ROLE, role_route_id
+from ge_core.run_plugins import JUDGE_ROLE, role_route_id, seat_role
 from ge_core.runner_images import (
     RUNNER_PREPARATION_DEADLINE,
     RunnerImagePreparation,
@@ -483,9 +484,12 @@ from ge_worker.phases import (
 from ge_worker.placement_observer import GroupPick, PlacementDecisionObserver
 from ge_worker.plugin_runs import (
     GatewayActivation,
+    PluginRunUnavailable,
+    SeatActivation,
     activate_gateway,
     escalate_stuck_release,
     plugin_gateway_route,
+    undo_seat_activation,
 )
 from ge_worker.run_group_concurrency import (
     RunGroupConcurrencyAdmission,
@@ -1082,7 +1086,9 @@ def _model_price_to_per_million(price: ModelPrice) -> dict[str, float]:
 # TOKEN_KINDS with no per-request fee field in pricing.json; LiteLLM meters
 # input_cost_per_request authoritatively, and refusing nonzero request_cost violates
 # CLAUDE.md Code rule 14.
-def _team_route_pricing(row: JobGatewayRoute) -> dict[str, float] | None:
+def _team_route_pricing(
+    row: JobGatewayRoute | PluginRunGatewayRoute,
+) -> dict[str, float] | None:
     """Return USD-per-1M-token rates stored on *row*, or zero for free/self-hosted."""
     if row.input_cost_per_token is not None and row.output_cost_per_token is not None:
         rates: dict[str, float] = {
@@ -1574,6 +1580,82 @@ class JobService:
                     f"{job.environment}; configure the retired runtime base URL"
                 )
         return runtime
+
+    async def team_gateway_runtimes(
+        self, job_id: UUID, run_id: str
+    ) -> dict[str, tuple[str, GatewayRuntime]]:
+        """Return each BYOK seat's served model and runtime after committing its key."""
+        # Review (STA-1073): hosted lanes still refuse teams. Launch must wait for
+        # terminal seat cleanup and a runner that can deliver each key privately.
+        async with self._sessionmaker() as session:
+            job = await session.get(
+                JobSubmission, job_id, with_for_update={"key_share": True}
+            )
+            if job is None:
+                raise store.StaleRun(f"job {job_id} vanished before activation")
+            store.require_run(job, run_id)
+            seats = await session.scalars(
+                sa.select(JobSeatCredential)
+                .where(JobSeatCredential.job_id == job_id)
+                .order_by(JobSeatCredential.credential_id, JobSeatCredential.seat_name)
+            )
+            grants = {
+                seat_role(seat.seat_name): SeatActivation(seat)
+                for seat in seats
+                if seat.binding and seat.binding.get("route") == "byok"
+            }
+            if not grants:
+                return {}
+            lifecycle = self._services.gateway_route_lifecycle
+            if lifecycle is None or job.submitted_by is None:
+                raise PluginRunUnavailable(
+                    "team gateway routes need a gateway and submitter"
+                )
+            self._require_lane_reaches_gateway(job)
+            routes = {
+                route.role: route
+                for route in await session.scalars(
+                    sa.select(PluginRunGatewayRoute)
+                    .where(
+                        PluginRunGatewayRoute.run_id == job_id,
+                        PluginRunGatewayRoute.role.in_(tuple(grants)),
+                    )
+                    .order_by(PluginRunGatewayRoute.role)
+                    .with_for_update()
+                )
+            }
+            if routes.keys() != grants.keys():
+                raise PluginRunUnavailable("a seat's frozen gateway route is missing")
+            deps = GatewayActivation(
+                gateway=lifecycle,
+                byok_enabled=self._services.settings.cheaperinference_byok_enabled,
+                store=self._services.secrets,
+                catalogs=self._model_catalogs,
+            )
+            runtimes = {}
+            try:
+                for role, seat in grants.items():
+                    route = routes[role]
+                    runtime = await activate_gateway(
+                        deps, session, route, payer=job.submitted_by, seat=seat
+                    )
+                    runtime = self._runtime_on_lane(job, runtime, current_gateway=True)
+                    runtimes[seat.grant.seat_name] = (
+                        route.cli_model,
+                        replace(
+                            runtime,
+                            protocol=GatewayProtocol(route.protocol),
+                            model_pricing=_team_route_pricing(route),
+                        ),
+                    )
+                await session.commit()
+            except BaseException:
+                try:
+                    await undo_seat_activation(session, lifecycle, job_id, grants)
+                except Exception:  # noqa: BLE001 -- preserve the activation failure
+                    logger.error("could not record seat key cleanup for job %s", job_id)
+                raise
+            return runtimes
 
     async def _launch_gateway_runtimes(
         self,

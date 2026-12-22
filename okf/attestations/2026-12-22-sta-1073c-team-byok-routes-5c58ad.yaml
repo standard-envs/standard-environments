@@ -1,0 +1,58 @@
+- note: "okf/adrs/adr-0082-team-credentials.md"
+  by: "codex/sta-1073c-team-byok-routes"
+  at: "2026-12-22T15:00:36.542369Z"
+  kind: reread
+  status: pass
+  method: "Compared the changed seat gateway sections and team retry wording with seat_role, SeatGateway.freeze, add_team_rows, clone_team, team_gateway_runtimes, activate_gateway and the key resolver. Other sections were outside this review."
+  details: "Record per-seat pricing and aliases, live key adoption, rollback and the offline launch boundary."
+- note: "okf/architectures/platform-gateway.md"
+  by: "codex/sta-1073c-team-byok-routes"
+  at: "2026-12-22T15:00:36.542369Z"
+  kind: reread
+  status: pass
+  method: "Compared the changed seat gateway sections and team retry wording with seat_role, SeatGateway.freeze, add_team_rows, clone_team, team_gateway_runtimes, activate_gateway and the key resolver. Other sections were outside this review."
+  details: "Record per-seat pricing and aliases, live key adoption, rollback and the offline launch boundary."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1073c-team-byok-routes"
+  at: "2026-12-22T15:00:36.542369Z"
+  kind: reread
+  status: pass
+  method: "Compared the changed seat gateway sections and team retry wording with seat_role, SeatGateway.freeze, add_team_rows, clone_team, team_gateway_runtimes, activate_gateway and the key resolver. Other sections were outside this review."
+  details: "Record per-seat pricing and aliases, live key adoption, rollback and the offline launch boundary."
+- note: "okf/architectures/campaigns.md"
+  by: "codex/sta-1073c-team-byok-routes"
+  at: "2026-12-22T15:00:39.088841Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for team harness, seat, key, credential, submission and plugin_run_gateway_routes references. Matches concerned team sizing and chat sessions. Did not reread these notes."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "codex/sta-1073c-team-byok-routes"
+  at: "2026-12-22T15:00:39.088841Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for team harness, seat, key, credential, submission and plugin_run_gateway_routes references. Matches concerned team sizing and chat sessions. Did not reread these notes."
+- note: "okf/architectures/task-qa.md"
+  by: "codex/sta-1073c-team-byok-routes"
+  at: "2026-12-22T15:00:39.088841Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for team harness, seat, key, credential, submission and plugin_run_gateway_routes references. Matches concerned team sizing and chat sessions. Did not reread these notes."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "codex/sta-1073c-team-byok-routes"
+  at: "2026-12-22T15:00:39.088841Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for team harness, seat, key, credential, submission and plugin_run_gateway_routes references. Matches concerned team sizing and chat sessions. Did not reread these notes."
+- note: "okf/runbooks/worker-loop.md"
+  by: "codex/sta-1073c-team-byok-routes"
+  at: "2026-12-22T15:00:39.088841Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched for team harness, seat, key, credential, submission and plugin_run_gateway_routes references. Matches concerned team sizing and chat sessions. Did not reread these notes."
+- note: "okf/architectures/platform-gateway.md"
+  by: "codex/sta-1073c-team-byok-routes"
+  at: "2026-12-22T16:06:10.505002Z"
+  kind: reread
+  status: pass
+  method: "Compared Hosted team seat keys with activate_gateway, undo_seat_activation, team_gateway_runtimes, the session cleanup hook, ended role sweep and LiteLLM release. Other sections outside this check."
+  details: "A refused revoke after a failed activation now requests cleanup for matching seat routes after rollback."
