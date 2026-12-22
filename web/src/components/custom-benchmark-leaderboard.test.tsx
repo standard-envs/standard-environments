@@ -62,13 +62,14 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); localS
 it("shows fractional mean, separate pass@k, settings and contributing evidence", async () => {
   const extra = { task_id: ID, task_name: "ge-d02", trial_id: EXTRA, job_id: EXTRA, group_id: ID, round_number: 3, score: 0, included: false };
   mount(() => page({ items: [row({ evidence: [...row().evidence, extra] })] }));
-  expect(await screen.findAllByText("0.1400")).toHaveLength(2);
+  expect(await screen.findAllByText("0.1400")).toHaveLength(1);
   expect(screen.getByRole("columnheader", { name: "pass@2" })).toBeInTheDocument();
   expect(screen.getByText("10.00%")).toBeInTheDocument();
   // A later attempt feeds pass@k; it is no round in progress.
   expect(screen.queryByText(/Next:/)).not.toBeInTheDocument();
   fireEvent.click(screen.getByText("Details", { selector: "summary" }));
-  expect(screen.getByRole("cell", { name: "3" })).toBeInTheDocument();
+  expect(await screen.findByRole("cell", { name: "3" })).toBeInTheDocument();
+  expect(screen.getAllByText("0.1400")).toHaveLength(2);
   expect(screen.queryByText(/in progress/)).not.toBeInTheDocument();
   expect(screen.getAllByRole("link", { name: "Trial" })[0]).toHaveAttribute("href", `/trials/${ID}`);
   expect(screen.getAllByRole("link", { name: "Run" })[0]).toHaveAttribute("href", `/benchmarks/custom/${ID}?view=runs&group=${ID}`);
@@ -86,7 +87,7 @@ it("shows Building for a group with no stored page, and reads it again once the 
   await waitFor(() => expect(streamSubjects()).toContain(`leaderboard:${ID}`));
   answer = page();
   await act(async () => { emitChange([`leaderboard:${ID}`]); });
-  expect(await screen.findAllByText("0.1400")).toHaveLength(2);
+  expect(await screen.findAllByText("0.1400")).toHaveLength(1);
   expect(screen.queryByText(BUILDING_PAGE)).toBeNull();
 });
 
@@ -199,7 +200,7 @@ it("shows a reader who cannot run the benchmark its round without Complete this 
 it("keeps a configuration's task grades in a four-row scroll region", async () => {
   mount();
   fireEvent.click(await screen.findByText("Details", { selector: "summary" }));
-  const grades = screen.getByRole("region", { name: `Task grades by round for ${CURRENT.slice(7, 19)}` });
+  const grades = await screen.findByRole("region", { name: `Task grades by round for ${CURRENT.slice(7, 19)}` });
   expect(within(grades).getByRole("link", { name: "Trial" })).toHaveAttribute("href", `/trials/${ID}`);
   expect(within(grades).getByRole("link", { name: "ge-d02" })).toHaveAttribute("href", `/tasks/${ID}`);
 });
@@ -326,8 +327,11 @@ it("does not skip a page when Next is pressed again while the next page loads", 
 
 it("refreshes the current leaderboard when repository membership changes", async () => {
   let reads = 0;
-  const fetch = mount(() => page({ items: [row({ mean_score: ++reads === 1 ? 0.14 : 0.42 })] }));
-  await screen.findAllByText("0.1400");
+  const fetch = mount((url) => {
+    const isPage = /\/leaderboard(?:\?|$)/.test(url);
+    return page({ items: [row({ mean_score: isPage && ++reads === 1 ? 0.14 : 0.42 })] });
+  });
+  await screen.findByText("0.1400");
   await fetch.client.invalidateQueries({ queryKey: customBenchmarkKeys.all("owner") });
   expect(await screen.findByText("0.4200")).toBeInTheDocument();
 });

@@ -253,6 +253,9 @@ task's graded runs and the Runs list.
 The Custom benchmarks guide's `custom-benchmarks-leaderboard-revisions` paragraph says which runs
 add an entry to a private benchmark's Benchmark revision menu for their launcher, the owner and
 admins, and which saved task sets every reader sees (2026-12-17).
+The Custom benchmarks and Benchmarks guides say to open Details to see a row's task grades and
+links to each task and trial (plus run links on custom), to expand a row before using browser
+Find to search its grades, and that closing Details removes those grades and links (2026-12-22, STA-1303).
 The opening paragraphs for Custom benchmarks Standard and Model groups, and Library Model
 groups, describe the brief loading wait for live updates when no stored first page is available.
 It says what a failed round progress refresh shows and retries (2026-11-27; `live-events.md` is

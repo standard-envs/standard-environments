@@ -167,6 +167,7 @@ export function Evidence({ row, benchmarkId, ownerKind = "custom", audience, off
       </div>}
       <p className="my-2 break-all">Configuration: {row.configuration_id}</p>
       {/* Review: the app uses green for status, amber for notices and accent for actions. */}
+      {open && <>
       {evidence === undefined && <p role="status" className="text-ok">Loading task grades…</p>}
       {evidence === null && <p role="alert" className="text-warn">Task grades are unavailable.</p>}
       <FourRowScroll label={`Task grades by round for ${row.configuration_id.slice(7, 19)}`}>
@@ -190,6 +191,7 @@ export function Evidence({ row, benchmarkId, ownerKind = "custom", audience, off
         </tbody>
       </table>
       </FourRowScroll>
+      </>}
     </details>
   );
 }
