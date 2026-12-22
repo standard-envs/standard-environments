@@ -315,7 +315,9 @@ def test_a_release_migrates_and_deploys_its_tag_commit() -> None:
     build = _workflow(WORKFLOWS / "build-images.yml")
     release = _workflow(WORKFLOWS / "release.yml")
     migrate = _workflow(WORKFLOWS / "migrate-database.yml")
-    assert build["run-name"] == "Build images ${{ github.event.workflow_run.head_sha }}"
+    assert build["run-name"] == (
+        "Build images ${{ github.event.workflow_run.head_sha || github.sha }}"
+    )
     assert release["run-name"] == (
         "Release ${{ github.event.release.tag_name }} ${{ github.sha }}"
     )
