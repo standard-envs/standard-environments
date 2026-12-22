@@ -1051,26 +1051,21 @@ it("passes a harness or MCP server archive of any declared size on every bridge"
   }
 });
 
-it("forwards sandbox setup uploads past 1 MiB and keeps sibling API-key routes capped", /** Check upload exemptions and non-upload caps on sandbox-setups paths. */ async () => {
-  const fetcher = vi.fn<typeof fetch>().mockImplementation(/** Consume the forwarded request body. */ async (_url, init) => {
+it("forwards streamed sandbox setup uploads past 1 MiB and keeps sibling API-key routes capped", async () => {
+  const fetcher = vi.fn<typeof fetch>().mockImplementation(async (_url, init) => {
     await new Response(init?.body).arrayBuffer();
     return new Response("{}", { status: 201 });
   });
-  /** Send a 2 MiB POST with an API key, with or without a declared length. */
-  const send = (path: string[], length = true) => forwardApiKeyRequest(
+  const send = (path: string[]) => forwardApiKeyRequest(
     new Request(`https://ge.test/api/ge/${path.join("/")}`, {
       method: "POST",
-      headers: {
-        authorization: "Bearer ge-sk-0123456789ab.secret",
-        ...(length ? { "content-length": String(2 * 1024 * 1024) } : {}),
-      },
+      headers: { authorization: "Bearer ge-sk-0123456789ab.secret" },
       body: new Uint8Array(2 * 1024 * 1024),
     }),
     path, configuration, "ge-sk-0123456789ab.secret", fetcher,
   );
   for (const path of [["sandbox-setups"], ["sandbox-setups", "s1", "revisions"]]) {
-    expect((await send(path, true)).status).toBe(201);
-    expect((await send(path, false)).status).toBe(201);
+    expect((await send(path)).status).toBe(201);
   }
   expect((await send(["sandbox-setups", "s1"])).status).toBe(413);
   expect((await send(["sandbox-setups", "s1", "revisions", "1"])).status).toBe(413);

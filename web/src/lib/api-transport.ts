@@ -401,9 +401,12 @@ export function presentedApiKey(request: Request): string | null {
   return match && API_KEY_SHAPE.test(match[1]) ? match[1] : null;
 }
 
+/** Unlimited POST upload routes whose size or streaming is bounded by the API rather than the bridge. */
+const UNLIMITED_POST_UPLOAD_ROUTES = [/^harnesses\/versions$/, /^mcp-catalog\/servers$/, /^docs\/videos$/, /^sandbox-setups$/, /^sandbox-setups\/[^/]+\/revisions$/];
+
 /** POST uploads streamed through the bridge: bundles, overlays, analyses, live workflow
  *  batches, harness, MCP server and sandbox setup archives, and documentation images and videos. */
-const UPLOAD_ROUTES = [/^harnesses\/versions$/, /^mcp-catalog\/servers$/, /^bundles$/, /^docs\/images$/, /^docs\/videos$/, /^skill-overlays$/, /^rounds\/[^/]+\/analyses$/, /^analyses$/, /^workflows\/[^/]+\/batches$/, /^sandbox-setups$/, /^sandbox-setups\/[^/]+\/revisions$/];
+const UPLOAD_ROUTES = [...UNLIMITED_POST_UPLOAD_ROUTES, /^bundles$/, /^docs\/images$/, /^skill-overlays$/, /^rounds\/[^/]+\/analyses$/, /^analyses$/, /^workflows\/[^/]+\/batches$/];
 // No replacement upload cap: the old 2-per-identity and 6-total counts had no dated
 // incident (STA-499, 2026-12-12). Harness and MCP pushes have no API slot either (STA-489).
 
@@ -439,12 +442,9 @@ const MAX_LIVE_BATCH_BYTES = 64 * 1024 * 1024;
 /** The body an upload session's file PUT or file list may carry, whoever sends it; undefined leaves a route its default cap. */
 function uploadBodyLimit(request: Request, path: string[]): number | undefined {
   const route = path.join("/");
-  // The API parses a source archive as it arrives and limits no single archive's compressed size.
-  if (request.method === "POST" && (route === "harnesses/versions" || route === "mcp-catalog/servers" || route === "sandbox-setups" || /^sandbox-setups\/[^/]+\/revisions$/.test(route))) return Number.POSITIVE_INFINITY;
+  if (request.method === "POST" && UNLIMITED_POST_UPLOAD_ROUTES.some((upload) => upload.test(route))) return Number.POSITIVE_INFINITY;
   if (request.method === "POST" && route === "docs/images") return MAX_DOC_IMAGE_REQUEST_BYTES;
   if (request.method === "POST" && /^workflows\/[^/]+\/batches$/.test(route)) return MAX_LIVE_BATCH_BYTES;
-  // Videos have no size cap (owner's call); the API refuses a body unlike its declared `size`.
-  if (request.method === "POST" && route === "docs/videos") return Number.POSITIVE_INFINITY;
   if (request.method === "PUT" && UPLOAD_PUT_ROUTES.some((upload) => upload.test(route))) return MAX_SESSION_FILE_BYTES;
   return request.method === "POST" && route === "uploads" ? MAX_SESSION_LIST_BYTES : undefined;
 }
