@@ -45,6 +45,19 @@ decision. Resume directly at publish. The worker checks current authority
 and the input again before accepting stored evidence. Verification, image
 handling, replay and cleanup still follow publication.
 
+## Worker placement
+
+Keep publication and replay on Beast for now. The retained source envelope
+lives on its local disk. Moving the queue alone would strand those inputs.
+The [funding decision in STA-1112](https://linear.app/standard-environments/issue/STA-1112)
+defers a dedicated cloud worker. Recovery works on the current worker
+without copying the whole local archive.
+
+If funding becomes available, first measure one dataset. Count the missing
+bytes after checking reusable objects in GCS. Estimate storage, compute and
+network costs. Test paced, resumable staging of those inputs and a rollback
+to Beast before changing the production route.
+
 ## Consequences
 
 Keep the envelope available until the chain finishes. Older runs without

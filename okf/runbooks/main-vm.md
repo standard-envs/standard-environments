@@ -1266,6 +1266,60 @@ are dropped. See [Skill2Env](../architectures/skill2env-authoring.md#removal-202
 
 ## Beast's dataset worker
 
+### Follow a dataset publication
+
+Open **Dataset imports → Recent runs** and find the latest attempt for
+the definition. On Beast, use the deployed CLI in the configured operator
+environment. Replace `RUN_ID` with the attempt UUID.
+
+```bash
+cd ~/ge-release/services/api
+uv run ge-ingest dataset-pipeline-status RUN_ID
+journalctl --user -u ge-dataset-orchestrator --since '2 hours ago' --grep RUN_ID
+```
+
+| What you see | What to do |
+| --- | --- |
+| The local wait expired or the start response was lost | Check the run first. Leave a running workflow alone. A matching queued start can be redelivered under the same ID. |
+| `import_snapshot` or `declared_objects_check` | Allow validation to finish. Snapshot counts can include repeated file references. Storage checks can report the entire batch at the end. |
+| `object_upload` and a `stalled` warning | A minute passed without another receipt. Check for `recovered`, advancing counts or an error. A heartbeat alone does not prove a transfer finished. |
+| `failed` with `dataset_upload_deferred` and `retry_at` | Leave the retained envelope in place. Follow the scheduled successor or resume early as described below. Other definitions can continue. |
+| `publication_dataset_id` is present | Check that the expected name and version are current, the tasks are accessible and [images resolve](dataset-image-readiness.md). Track `replay_verified` and final status separately. |
+| A stable digest mismatch, invalid pinned predecessor or definition drift | Inspect the source, catalog and refusal code. Correct the cause before a fresh submission. Retrying the same invalid input cannot repair it. |
+
+The hosted setting `GE_STORAGE__UPLOAD_CONCURRENCY=4` limits simultaneous
+writes per storage adapter. Sustained transport errors reduce new admissions.
+Healthy writes restore capacity gradually. This setting does not cap total
+bandwidth across processes. The manifest header counts as one transfer
+outside the body inventory. `upload_progress.verified_bytes` includes reused
+content, so use network metrics to measure traffic.
+
+### Follow a deferred attempt
+
+Use the run's `retry_at` for the next scheduled attempt. The object-level
+`upload_progress.next_retry` describes pending objects within the inventory.
+The first scheduled delay is two to four minutes. A finished attempt stays
+failed. Find the next run whose `resume_of` matches its ID. If the scheduled
+time is acceptable, no manual command is needed.
+
+When connectivity has returned and the original authorized operator wants
+to resume early, use the same CLI environment with administrator and owner
+access. Replace `FAILED_RUN_ID` with the deferred attempt's ID.
+
+```bash
+uv run ge-ingest dataset-pipeline-resume FAILED_RUN_ID
+```
+
+The timer and this command share one successor. Follow its run ID. **Cancel
+retry** stops a pending schedule. Check for an already started successor
+before cancelling active work. Starting a new independent import can
+supersede the schedule. Keep the envelope until recovery finishes and let
+the release service apply queued updates when protected workflows close.
+See [ADR-0078](../adrs/adr-0078-dataset-recovery.md) for worker placement
+and recovery conditions.
+
+### Worker configuration
+
 **MCP catalogue sync.** `infra/beast/env.example` sets
 `GE_API_MCP_CATALOG_INDEX_ROOT=/mnt/HDD14TB/datasets/mcp-extract` for the dataset worker;
 the MCP catalogue workflow reads `index.tsv` there and its `/mnt/ge-xfs/scratch` rows.

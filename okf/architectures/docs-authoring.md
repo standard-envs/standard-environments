@@ -226,10 +226,10 @@ The Custom benchmarks Prompts row and the Repositories guide say a Prompts edit 
 through Open pull request, which opens a pull request and never writes the default branch. While it is open the
 same button reads Push edits to GitHub and adds commits to it. The row also
 says the tab shows for every benchmark a repository keeps (2026-12-11; `test_docs_seed_content.py` checks both).
-The Admin settings guide's Dataset imports paragraph says a run keeps the result it finishes with and that
-cancelling a finished import is refused, that a start which reported an error may still run (shown queued, then
-running) and a cancel stops it even before it starts, that a refused start shows failed and never runs, and that
-a dataset has one unfinished import: a retry re-sends a queued one, and any other refuses with its run id
+The Admin settings guide's Dataset imports section separates a lost start response,
+a stalled upload and a scheduled retry. An operator can cancel a queued or running import.
+Cancel retry stops a pending schedule and preserves the original result. A matching
+start can redeliver a queued run. A conflicting start names the unfinished run
 (`dataset-loading-pipeline.md`). It also says a cancel that cannot read how the stopped workflow ended returns 503
 `cancellation_dispatch_failed` and can be retried, and that publication for a finished run is refused with
 `publication_run_finished`. Its Compute usage amounts paragraph (`settings-admin-compute-usage-amounts-p`) describes the displayed cost and actual charge fields and missing values. STA-701 removes the pricing derivation from the guide. STA-844 adds the monthly spend email to the operator section, including the default amount, exclusions and where to inspect the charges. The Organizations guide’s Charges section describes My charges, the shared owner scope, month, person and feature filters, 50-run pages, and the three run states.
@@ -399,7 +399,10 @@ links the CLI guide's Set up before its first one, because `se` is not published
 where it comes from; `test_docs_seed_content.py` checks this for every guide (a block before the first command that links
 `/docs/cli` and says Set up), so a new one that runs `se` needs the link. The CLI guide's Set up says those bare `se`
 commands are `uv run se` from the checkout, or `se` once its `.venv` is activated (issue #1658).
-The Admin settings guide's Dataset imports section says when a registered import reuses an earlier release, which imports are validated in full, the checks made before publication and the codes a refusal carries.
+Dataset imports also explains when a registered import reuses an earlier release,
+which imports require full validation and which checks can refuse publication.
+It distinguishes a run ID used for recovery from the dataset ID used at launch.
+Replay confirms that repeating the import returns the same publication.
 
 The Task format guide's Separate verifier approval section explains when Docker and
 GCP Batch require approval and how to run a draft without privileged verifier settings.

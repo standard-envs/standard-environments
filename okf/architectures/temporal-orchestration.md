@@ -310,7 +310,7 @@ The activity has three attempts and a 45-minute overall ceiling. Each attempt ha
 Its generation-fenced build slot remains global across controllers. Daily cost
 ceilings are opt-in through [builder configuration](../../infra/beast/runner-publications.md#build-admission-and-aggregate-limits); retry attempts are not a daily quota.
 
-Local jobs and dataset workflows remain on the local Temporal server. When
+In local development, jobs and dataset workflows stay on the local Temporal server. When
 `GE_RUNNER_PUBLICATION__TEMPORAL` is set, runner preparation requests, exact build
 results and retained receipt queries use that separate production connection.
 No Mac signer is needed. Without the override, production uses its existing
@@ -492,6 +492,14 @@ producer and connection lifecycle are described in [Live events](live-events.md)
 | `ge-finish.<deployment>` | `job_terminalize` for `shared` lanes, and no workflow | the `finish-worker` container on the main VM, or any process serving `finish` |
 | `ge-dataset-publish` | dataset workflows, image publication, MCP catalogue sync and retained signed receipt storage | catalog worker, without a private signing key |
 | `ge-runner-images` | runner-image workflow and signing build activity | dedicated trusted runner-build worker |
+
+In production, Beast serves `ge-dataset-publish` on hosted Temporal.
+When a registered upload defers, `DatasetRetryWorkflow` waits on a durable
+timer under `dataset-retry-{run_id}`. The parent can close and the worker
+can take a release during that wait. The timer calls `dataset_resume_upload`.
+Manual resume and the timer share the [same successor](../adrs/adr-0078-dataset-recovery.md).
+The [operator checklist](../runbooks/main-vm.md#follow-a-dataset-publication)
+explains when to wait, resume or cancel.
 
 An application can append activities to each served scope through
 `WorkerRegistration.queues`. Each `QueueRegistration` can also add workflow classes
