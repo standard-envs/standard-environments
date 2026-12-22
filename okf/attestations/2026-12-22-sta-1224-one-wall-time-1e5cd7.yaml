@@ -47,3 +47,24 @@
   status: pass
   method: "Re-read lines 1531-1536 and 3148-3152 after editing line 3151, against overallScores and termScores in board-sector-charts.ts. The other passages this PR edits were checked in this file's first record and have not changed since. The rest of the note was not re-read."
   details: "STA-1224: until a board is rebuilt, its sector card draws means on All as well as on a term."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1224-one-wall-time"
+  at: "2026-12-22T04:54:57.293417Z"
+  kind: reread
+  status: pass
+  method: "After the rebase onto d93ab8356, re-read lines 556-563, 1006-1012, 1532-1537, 2943-2959 and 3150-3159 against MEDIAN_KEYS in metric_registry.py, _axis in analyze_sectors.py, _with_intervals and backfill_board_sections in analyze_stats.py, stacked in board-charts.ts, and termScores, cellCovers and overallScores in board-sector-charts.ts. The rest of the note was not re-read."
+  details: "STA-1224: the merged passages keep the half rule from STA-1218 and add which figures are medians."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-1224-one-wall-time"
+  at: "2026-12-22T04:54:59.901355Z"
+  kind: reread
+  status: pass
+  method: "After the rebase onto d93ab8356, re-read lines 615-619, 722-724, 739-742 and 753-755 against WALL and mountMore in landing's analysis-more.ts and _measures in public_benchmarks.py. The rest of the note was not re-read."
+  details: "STA-1224: the tile is titled Median wall time per trial and follows the half rule."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1224-one-wall-time"
+  at: "2026-12-22T04:55:02.522874Z"
+  kind: reread
+  status: pass
+  method: "After the rebase onto d93ab8356, checked line 87 against the analyze-time-p and analyze-sectors-scores-p paragraphs in docs_seed/analyze.json. The rest of the note was not checked."
+  details: "STA-1224: names the sentences on medians and means."

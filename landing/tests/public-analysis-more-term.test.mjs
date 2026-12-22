@@ -300,7 +300,7 @@ test("a group with no scored task draws no usage figure, under All or a picked t
     assert.equal(Object.keys(named(root, charts, "Per round")).length, 9, `Per round ${button}`);
     assert.ok(!(first in named(root, charts, "Per round")), `Per round ${button} leaves out the unscored group`);
   }
-  assert.ok(!(first in named(root, charts, "Wall time per trial")), "a median too");
+  assert.ok(!(first in named(root, charts, "Median wall time per trial")), "a median too");
   chip(root, "Software").click();
   for (const key of Object.keys(BASE)) view.setByTask(key, partOf(key));
   measure(root, "Cost").click();
