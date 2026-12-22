@@ -580,7 +580,7 @@ async def test_step_cost_usd_wins_over_estimate_and_bad_values_fall_back(
     explicit_zero["metrics"]["cost_usd"] = 0
     assert trace_ingest._step_cost(explicit_zero) == 0.0
 
-    for bad in (-0.1, float("nan"), float("inf"), "0.5", True):
+    for bad in (-0.1, float("nan"), float("inf"), "0.5", True, 10**400):
         bad_step = _priced_step(3, "claude-sonnet-5-6")
         bad_step["metrics"]["cost_usd"] = bad
         assert trace_ingest._step_cost(bad_step) == pytest.approx(2.0)

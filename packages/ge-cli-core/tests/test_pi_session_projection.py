@@ -931,13 +931,21 @@ def test_cost_total_emits_cost_usd_only_when_positive_finite() -> None:
     assert piece.steps[0]["model_name"] == "gemini-4-neon"
     assert piece.steps[0]["metrics"]["cost_usd"] == 0.42
 
-    for bad in (0, 0.0, -0.5, float("nan"), float("inf"), "0.5", True, None):
+    for bad in (0, 0.0, -0.5, float("nan"), float("inf"), "0.5", True, None, 10**400):
         bad_usage = {**USAGE, "cost": {"total": bad}}
         bad_log = Log().header().assistant("hi", second=1, usage=bad_usage)
         assert "cost_usd" not in project_pi_session(bad_log.data).steps[0]["metrics"]
 
     missing_log = Log().header().assistant("hi", second=1, usage=USAGE)
     assert "cost_usd" not in project_pi_session(missing_log.data).steps[0]["metrics"]
+
+    huge_ts = Log().header(second=1).assistant("hi", second=2, start_ms=10**400)
+    assert _messages(project_pi_session(huge_ts.data)) == ["hi"]
+    huge_periods = TracingPeriods((EPOCH + 3, EPOCH + 5))
+    huge_reply = Log().header(second=1).assistant("hi", second=2, start_ms=10**400)
+    assert _messages(project_pi_session(huge_reply.data, periods=huge_periods)) == [
+        "hi"
+    ]
 
 
 def test_reasoning_tokens_preserved_without_double_counting() -> None:

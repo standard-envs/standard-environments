@@ -115,14 +115,25 @@ def _visible_group(intervals: list[int | None], periods: TracingPeriods) -> bool
     )
 
 
+def _finite_float(value: object) -> float | None:
+    """Return a finite float for a non-bool number, or None on overflow/invalid."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    try:
+        number = float(value)
+    except OverflowError:
+        return None
+    return number if math.isfinite(number) else None
+
+
 def _start_interval(message: dict[str, Any], periods: TracingPeriods) -> int | None:
     """The interval when Pi started streaming *message*, when it carries ms time."""
     if not periods.boundaries:
         return None
-    raw = message.get("timestamp")
-    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+    millis = _finite_float(message.get("timestamp"))
+    if millis is None:
         return None
-    return bisect_right(periods.boundaries, raw / 1000.0)
+    return bisect_right(periods.boundaries, millis / 1000.0)
 
 
 def _reply_intervals(
@@ -141,11 +152,11 @@ def _reply_intervals(
 
 def _ms_iso(message: dict[str, Any]) -> str | None:
     """Convert Pi's ms message.timestamp to UTC ISO text when valid."""
-    raw = message.get("timestamp")
-    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+    millis = _finite_float(message.get("timestamp"))
+    if millis is None:
         return None
     try:
-        return datetime.fromtimestamp(raw / 1000.0, UTC).isoformat()
+        return datetime.fromtimestamp(millis / 1000.0, UTC).isoformat()
     except (OSError, OverflowError, ValueError):
         return None
 
@@ -249,14 +260,9 @@ def _metrics(usage: object) -> dict[str, Any] | None:
     }
     cost = usage.get("cost")
     if isinstance(cost, dict):
-        total = cost.get("total")
-        if (
-            not isinstance(total, bool)
-            and isinstance(total, (int, float))
-            and math.isfinite(total)
-            and total > 0
-        ):
-            result["cost_usd"] = float(total)
+        total = _finite_float(cost.get("total"))
+        if total is not None and total > 0:
+            result["cost_usd"] = total
     return result
 
 
