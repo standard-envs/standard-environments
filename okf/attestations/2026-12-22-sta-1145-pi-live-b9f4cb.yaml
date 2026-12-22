@@ -12,10 +12,3 @@
   status: pass
   method: "Re-read adr-0079-live-agent-tracing.md:100-140 at b04b76bac against _workflow_cli.py Pi row and extension install, pi_session.py, _workflow.py connect and hook. Pi connects through one extension under Pi's own extensions folder loaded without a separate approval prompt; the rest of the note was not read again."
   details: "Pi joins Codex and Antigravity in the STA-1145 paragraph."
-- note: "okf/architectures/docs-authoring.md"
-  by: "agent/sta-1145-pi-live"
-  at: "2026-12-22T16:51:57.028170Z"
-  kind: dependency-only
-  status: unknown
-  method: "Dependency-only: Named only because docs_seed/cli.json changes the cli-workflow-pi paragraph and the impact check carries it with trace-data. Ran case-insensitive search in okf/architectures/docs-authoring.md for cli-workflow, se workflow, PI_CODING_AGENT, pi-coding-agent, se-workflow.ts and Pi: two hits, line 217 (tasks agent traces runs paragraph naming SE_WORKFLOW_RUN and se workflow done) and line 324 (pinned harness-options table naming an unrelated harness pi). Read only lines 210-224 and 318-330 around those hits; the rest of the note was not read."
-  details: "No change: one guide paragraph."
