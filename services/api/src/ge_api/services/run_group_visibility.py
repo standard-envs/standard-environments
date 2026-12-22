@@ -355,7 +355,7 @@ def group_trial_data_readable_to(
     principal: Principal, group: Any = RunGroup, *, probe_each_trial: bool = False
 ) -> sa.ColumnElement[bool]:
     """Whether *principal* can open each trial behind this group's stored values;
-    *probe_each_trial* reads them by key, which a many-group list needs (STA-1297)."""
+    *probe_each_trial* reads each by key instead of most of `trials` (STA-1297)."""
     return _group_inputs_readable(
         principal,
         group,

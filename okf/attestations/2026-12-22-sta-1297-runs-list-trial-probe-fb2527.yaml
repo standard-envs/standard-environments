@@ -47,3 +47,10 @@
   status: unknown
   method: "Dependency-only: Named by the impact check only because run-submission.md changed. Searched each note for group_trial_data_readable_to, list_run_groups, probe_each_trial, _hidden_trials_probe and GET /run-groups: no match in any of the five. Not read in full."
   details: "No text depends on the Runs list trial-data probe."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1297-runs-list-trial-probe"
+  at: "2026-12-22T18:15:51.021369Z"
+  kind: reread
+  status: pass
+  method: "Reread lines 4290-4298 against run_group_summaries.py:493-503 (read_stored_run_group now passes probe_each_trial=True) and :523-528 (list_run_groups); rg found the remaining callers run_groups.py:273 and 1845 and comparison_verdict_reads.py:78 passing no keyword."
+  details: "GET /run-groups/{id} now probes too; _evidence_readable_groups, the cohort and the verdict check keep the join arm."

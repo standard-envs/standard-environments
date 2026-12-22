@@ -25,7 +25,10 @@ from ge_api.db.tables import (
 )
 from ge_api.services.analyses import analysis_facts
 from ge_api.services.benchmark_access import shared_group, shared_job
-from ge_api.services.run_group_summaries import list_run_groups
+from ge_api.services.run_group_summaries import (
+    list_run_groups,
+    read_stored_run_group,
+)
 from ge_api.services.run_group_visibility import (
     _contributing_trials,
     _hidden_group_arms,
@@ -36,6 +39,7 @@ from ge_api.services.run_group_visibility import (
     shared_analysis,
     trial_data_visible_to_group_list,
 )
+from ge_api.services.run_groups import RunGroupNotFound
 from ge_api.services.run_visibility import job_visible_to
 from ge_api.services.visibility import trial_readable_to, trial_visible_to
 from ge_core.ports.identity import Principal, Role
@@ -503,23 +507,30 @@ async def test_untargeted_group_visibility_consumers_keep_join_arm_without_offse
 
 
 @pytest.mark.parametrize("role", [Role.CONTRIBUTOR, Role.ADMIN])
-async def test_run_list_probes_each_contributing_trial(role: Role) -> None:
-    """`GET /run-groups` asks the per-viewer trial-data check through the `OFFSET 0`
-    probe, so Postgres reads each contributing trial by key, not most of `trials`."""
+@pytest.mark.parametrize("read", ["list", "detail"])
+async def test_stored_group_reads_probe_each_contributing_trial(
+    role: Role, read: str
+) -> None:
+    """`GET /run-groups` and `GET /run-groups/{id}` ask the per-viewer trial-data check
+    through the `OFFSET 0` probe, so Postgres reads each contributing trial by key."""
     principal = Principal(user_id="viewer", role=role)
     session = SimpleNamespace(
         execute=AsyncMock(return_value=MagicMock(all=MagicMock(return_value=[]))),
         scalar=AsyncMock(return_value=0),
     )
 
-    assert await list_run_groups(
-        cast(Any, session),
-        principal,
-        dataset_id=None,
-        custom_benchmark_id=uuid4(),
-        limit=50,
-        offset=100,
-    ) == ([], 0)
+    if read == "list":
+        assert await list_run_groups(
+            cast(Any, session),
+            principal,
+            dataset_id=None,
+            custom_benchmark_id=uuid4(),
+            limit=50,
+            offset=100,
+        ) == ([], 0)
+    else:
+        with pytest.raises(RunGroupNotFound):
+            await read_stored_run_group(cast(Any, session), uuid4(), principal)
 
     bound_sql, lint_warnings = _compile_linted(session.execute.await_args.args[0])
     assert lint_warnings == []

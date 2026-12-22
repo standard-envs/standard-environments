@@ -496,7 +496,7 @@ async def read_stored_run_group(
     """Read a group's stored row for anyone who may read the group."""
     rows = (
         await session.execute(
-            _joined(group_trial_data_readable_to(principal))
+            _joined(group_trial_data_readable_to(principal, probe_each_trial=True))
             .where(RunGroup.group_id == group_id)
             .execution_options(populate_existing=True)
         )
