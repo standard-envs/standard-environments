@@ -54,3 +54,10 @@
   status: unknown
   method: "Dependency-only: searched campaigns.md for frontier, cost per 0.1, cost_per_tenth and shared task. Only line 126 matched, on the campaign Compare tab's own shared-task count, which this change does not touch. The note was not re-read."
   details: "Only the Analyze page's frontier cards and their stored rows changed; no campaign behaviour did."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1223-shared-task-frontier"
+  at: "2026-12-22T04:15:14.435231Z"
+  kind: reread
+  status: pass
+  method: "Read the half rule's opening, 'Where it lives' and exemption lines and the frontier bullet against _covers_half and _frontier_points in analyze_stats.py and scoredWith, tenthRow and the left-out list in board-charts.ts. The bullet's RandomBench figures were not measured again, and the rest of the note was not read."
+  details: "STA-1223: the frontier cards and Cost per 0.1 reward follow the half rule, and Cost per 0.1 reward names a left-out lineup group with its count."

@@ -378,9 +378,17 @@ it("draws no dot and no Cost per 0.1 reward for a run group left out of the cost
   expect(cost.skipped).toEqual([{ config: "c1", value: 0.25, why: "1 of 3 tasks" }]);
   const tenth = CARDS.find((c) => c.id === "c-tenth")!.upright!(v, { scope: "all", metric: "", tau: "0.5" }, wide);
   expect(tenth.missing).toEqual(["c1"]);
+  expect(tenth.thin).toEqual({ c1: "1 of 3 tasks" });
   expect(tooltipHtml(tenth.opt)).toMatch(/Shared tasks<\/span><span[^>]*>3 of 3</);
   // Its times are complete, so the other card still draws it.
   expect(frontierOf(v, "t-frontier").skipped).toEqual([]);
+});
+
+it("gives no count beside Cost per 0.1 reward on a board stored before points, which says nothing on coverage", () => {
+  const v = patched({ frontier: stored.frontier.map(({ points: _, ...r }) => (r.config === "c1" ? { ...r, cost: null, cost_per_tenth: null } : r)) });
+  const tenth = CARDS.find((c) => c.id === "c-tenth")!.upright!(v, { scope: "all", metric: "", tau: "0.5" }, wide);
+  expect(tenth.missing).toEqual(["c1"]);
+  expect(tenth.thin).toEqual({});
 });
 
 it("says a card is empty for coverage, not for a zero, when each run group's measure covers under half of its scored tasks", () => {

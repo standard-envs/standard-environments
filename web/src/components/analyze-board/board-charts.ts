@@ -414,20 +414,26 @@ function nameWidths(v: View, ids: string[]): number[] {
 }
 
 /** The point a frontier card draws for run group *id*, null when it is left out; a board stored before points gives its own means. */
-export function frontierPoint(v: View, id: string, field: "cost" | "wall") {
+function frontierPoint(v: View, id: string, field: "cost" | "wall") {
   const r = v.m.frontier(id), q = v.m.row("reward", id);
   if (r?.points) return r.points[field];
   return !r || bad(r[field]) || bad(r.reward) ? null : { value: r[field], reward: r.reward, ci_low: q?.ci_low ?? null, ci_high: q?.ci_high ?? null, tasks: q?.n ?? 0, shared: undefined };
 }
 /** The hover line saying how many tasks a frontier point rests on; none on a board stored before points. */
-export function restsOn(v: View, id: string, p: ReturnType<typeof frontierPoint>): [string, string][] {
+function restsOn(v: View, id: string, p: ReturnType<typeof frontierPoint>): [string, string][] {
   return p?.shared === undefined ? [] : [[p.shared ? "Shared tasks" : "Own tasks", `${p.tasks} of ${v.m.cfg[id].task_count}`]];
 }
 
-/** How many of run group *id*'s scored tasks have measure *key*, the count a frontier card leaves a group out on. */
-function scoredWith(v: View, id: string, key: string): string {
-  const has = new Set(v.m.cells(key, id).map((c) => c.task)), scored = v.m.cells("reward", id);
-  return `${scored.filter((c) => has.has(c.task)).length} of ${scored.length} tasks`;
+/** How many of run group *id*'s scored tasks have a card's measure, and how many it has: the count it is left out on. */
+function scoredWith(v: View, id: string, field: "cost" | "wall"): [n: number, of: number] {
+  const has = new Set(v.m.cells(field === "cost" ? "cost_usd" : "wall_seconds", id).map((c) => c.task)), scored = v.m.cells("reward", id);
+  return [scored.filter((c) => has.has(c.task)).length, scored.length];
+}
+
+/** Run group *id*'s Cost per 0.1 reward, or the count it is left out on; a board stored before points gives no count. */
+export function tenthRow(v: View, id: string): Row[] {
+  const r = v.m.frontier(id), p = frontierPoint(v, id, "cost");
+  return p ? [{ config: id, value: r?.cost_per_tenth, extra: restsOn(v, id, p) }] : r?.points ? thinRow(id, ...scoredWith(v, id, "cost")) : [];
 }
 
 /** Reward against a cost on a log axis, with the frontier of run groups nothing beats. */
@@ -437,7 +443,7 @@ export function frontierScatter(v: View, field: "cost" | "wall", flag: "cost_fro
   // Review finding (PR 1175, a zero wall time labelled "$0, self-hosted") does not apply: no stored
   // frontier row has a zero wall time (2026-10-26), so a zero here is a $0 cost.
   const skipped = all.filter((r) => !((r.p?.value ?? 0) > 0)).map((r) => ({ config: r.config, value: r.own,
-    why: r.p ? "$0, self-hosted" : bad(r.own) ? "no value" : scoredWith(v, r.config, field === "cost" ? "cost_usd" : "wall_seconds") }));
+    why: r.p ? "$0, self-hosted" : bad(r.own) ? "no value" : `${scoredWith(v, r.config, field).join(" of ")} tasks` }));
   const missing = v.lineup.filter((id) => !rows.some((r) => r.config === id) && !skipped.some((s) => s.config === id));
   // A ranked group a log axis cannot place (a self-hosted $0 cost) is in the list above this note, so the note points there.
   const offAxis = all.some((r) => r.on && !rows.some((d) => d.config === r.config)) ? "A run group on the frontier is listed above as not drawn, since a log axis needs a value above zero." : undefined;

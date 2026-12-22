@@ -3557,8 +3557,9 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
     cell's `n_tasks`). An invented-claim rate and a Tools called column: its scored attempts. On the public
     page: the `measures` part's `scored`, or the picked term's own.
   - **Where it lives.** `coversHalf` in `board-model.ts`, applied by `Model.row` and `Model.round`, while
-    `Model.stored` reads a figure whatever it covers; and its copy in
-    `landing/src/lib/public-benchmark/analysis-more.ts`.
+    `Model.stored` reads a figure whatever it covers; its copy in
+    `landing/src/lib/public-benchmark/analysis-more.ts`; and `_covers_half` in `analyze_stats.py`, which the
+    build applies to the frontier cards and Cost per 0.1 reward.
   - **A measure no run group passes on** leaves the picker of the precision card, Time to first token by
     configuration, Failure signals, Ranked, Per round, Retries per round and What the benchmark is made of,
     which list it under "recorded on under half of the tasks" with its best count ("Read:edit ratio (10 of
@@ -3577,7 +3578,6 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
     one model do (`countsBeside`): a run holds `measures` and `analysis` while the `leaderboard` part is
     rebuilt, so two such groups can be in another order. The leaderboard itself prints every total.
   - **Exempt: By task,** which shows one task's own mean, with the measure's other tasks one pick away.
-  - **Exempt until STA-1223: the frontier cards and Cost per 0.1 reward.**
   - The reward, pass, rank and pairwise figures rest on the scored tasks themselves.
   - This applies to every lane, harness and board kind alike.
 - **A measure with one value everywhere is not offered.** Ranked, By task,
@@ -3629,23 +3629,24 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   `exec` reports neither measure. This holds in every lane.
 - **The cost and time frontier cards read the tasks every ranked run group (or model group) has both
   figures for** (STA-1223, 2026-12-22; `frontier_rows` in `analyze_stats.py`). Each card works on
-  its own measure, cost or wall time. A run group with that measure on under half of its scored
-  tasks is left out first: it gets no dot, and on the cost card no Cost per 0.1 reward bar, and the
-  list under the chart gives its count ("Not drawn: … (3 of 362 tasks)", or "(no value)" with none
-  recorded). The ranked groups are the board's complete ones left, whatever the lineup. Their shared
-  tasks are those where every one of them has a reward and the measure. When the shared tasks are at
-  least half of the tasks the board holds any measure on (one with only failures counts), each
-  ranked group's reward, interval and cost (mean) or time (median) come from them, and the dashed
-  step joins the groups none beats there. Otherwise no group is ranked: each dot comes from the
-  group's own tasks with both figures, and a note under the chart says "No frontier: the run groups
-  share a cost on under half of the tasks." ("a waiting time" on the other card). Cost per 0.1
-  reward divides the cost card's own two figures. A dot's hover, and a Cost per 0.1 reward bar's,
-  give "Shared tasks" or "Own tasks" as "348 of 362". A row's own `reward`, `cost` and `wall` stay
-  over all its tasks, which the lineup picker prints beside the leaderboard's, so a dot can differ
-  from them: by up to 0.018 reward and 2.9% cost on RandomBench (2026-12-22). There, 12 of 16
-  complete groups lacked a cost on 1 to 7 of 362 tasks and were on no cost frontier before; the 16
-  share 348. This holds in every lane, on Standard and Model groups, for custom benchmarks and
-  public datasets.
+  its own measure, cost or wall time, and follows the half rule: a run group with that measure on
+  under half of its scored tasks is left out first. It gets no dot, and the list under the chart gives
+  its count ("Not drawn: … (3 of 362 tasks)", or "(no value)" with none recorded). A group left off
+  the cost card has no Cost per 0.1 reward bar either; when it is in the lineup, the line under that
+  card names it with the same count. The ranked groups are the board's complete ones left, whatever
+  the lineup. Their shared tasks are those where every one of them has a reward and the measure.
+  When the shared tasks are at least half of the tasks the board holds any measure on (one with only
+  failures counts), each ranked group's reward, interval and cost (mean) or time (median) come from
+  them, and the dashed step joins the groups none beats there. Otherwise no group is ranked: each
+  dot comes from the group's own tasks with both figures, and a note under the chart says "No
+  frontier: the run groups share a cost on under half of the tasks." ("a waiting time" on the other
+  card). Cost per 0.1 reward divides the cost card's own two figures. A dot's hover, and a Cost per
+  0.1 reward bar's, give "Shared tasks" or "Own tasks" as "348 of 362". A row's own `reward`, `cost`
+  and `wall` stay over all its tasks, which the lineup picker prints beside the leaderboard's, so a
+  dot can differ from them: by up to 0.018 reward and 2.9% cost on RandomBench (2026-12-22). There,
+  12 of 16 complete groups lacked a cost on 1 to 7 of 362 tasks and were on no cost frontier before;
+  the 16 share 348. This holds in every lane, on Standard and Model groups, for custom benchmarks
+  and public datasets.
 - **A group short of a task is drawn and not ranked on those cards** (2026-11-06). It keeps its hollow dot, on its own
   tasks, and its hover card reads "no, covered N/M tasks"; it takes no task from the shared ones and knocks no
   complete group off the step (`frontier_rows` ranks the keys the build passes as `finished`). A chart with no

@@ -2,8 +2,8 @@ import type { ReactNode } from "react";
 import type { BoardJudge } from "@/data/analyze-board";
 import type { DocsTargetKey } from "@/lib/docs-targets";
 import {
-  frontierPoint, frontierScatter, headToHead, judgeCases, judgeDumbbell, metricRows, outcomes,
-  pairName, rankChart, ranked, restsOn, retriedTotals, roundTotals, scopeIds, spread, stacked, taskDifficulty, taskQuality, thinRow,
+  frontierScatter, headToHead, judgeCases, judgeDumbbell, metricRows, outcomes,
+  pairName, rankChart, ranked, retriedTotals, roundTotals, scopeIds, spread, stacked, taskDifficulty, taskQuality, tenthRow, thinRow,
 } from "./board-charts";
 import type { Built, Fit, View } from "./chart-primitives";
 import { CoverBars, PassBars, ReferenceJudgeBars, TaskBars } from "./board-bars";
@@ -210,7 +210,7 @@ export const CARDS: Card[] = [
   { sector: "cost", id: "c-tenth", scope: true, info: "cost_per_tenth", title: "Cost per 0.1 reward",
     // Review finding (PR 1175, a zero-reward run group drops out here) does not apply: no stored
     // frontier row has a cost and a reward of exactly 0 (2026-10-26).
-    upright: (v, c, fit) => ranked(v, scopeIds(v, c.scope).map((id) => ({ config: id, value: v.m.frontier(id)?.cost_per_tenth ?? null, extra: restsOn(v, id, frontierPoint(v, id, "cost")) })), "cost_per_tenth", { upright: fit, unit: "usd", dir: "lower", label: "Cost per 0.1 reward" }) },
+    upright: (v, c, fit) => ranked(v, scopeIds(v, c.scope).flatMap((id) => tenthRow(v, id)), "cost_per_tenth", { upright: fit, unit: "usd", dir: "lower", label: "Cost per 0.1 reward" }) },
 
   { sector: "time", id: "t-frontier", scope: true, info: "time_frontier", title: "Reward against waiting time",
     build: (v, c) => frontierScatter(v, "wall", "time_frontier", { scope: c.scope, unit: "seconds", xName: "Median task wall time (log)" }) },
