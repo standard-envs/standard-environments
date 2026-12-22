@@ -1321,7 +1321,9 @@ its shared answer under `audience:signed_in`, with no per-viewer check, and the 
 read also takes `include_pending=true`
 ([ADR-0061](../adrs/adr-0061-public-analyze-boards.md), Delivery). The rule is listed
 once in `analyze-board.md` (Stored public benchmark status). Without a grant, the
-reads keep the rule above.
+reads keep the rule above. Since STA-1034-P2Z a public, unarchived benchmark's Analyze
+tab reads the shared answer through Zero first, and the same section of
+`analyze-board.md` states when it asks these reads instead.
 `GET .../analyze/new-trials` (2026-11-01), under the same rule, lists the trials no report
 this viewer may read has read (`analyze-board.md`, "New trials").
 The board's lineup is the URL's `compare` field under Standard and `model_lineup` under Model groups, and Task QA's handoff reads whichever the viewer's grouping shows. What both hold before a viewer chooses is stated in [`analyze-board.md`](../architectures/analyze-board.md#reading-a-board) (STA-1233). Export

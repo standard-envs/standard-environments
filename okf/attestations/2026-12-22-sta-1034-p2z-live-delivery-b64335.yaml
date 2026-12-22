@@ -1,0 +1,18 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1034-p2z-live-delivery"
+  at: "2026-12-22T13:55:55.553793Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because a note it depends on changed (analyze-board.md, live-events.md or zero-display-sync.md, for STA-1034-P2Z's Zero delivery of public Analyze grants). Searched the whole file with rg -i for public_analyze, publicSelection, publicState, shared board, include_pending, benchmark_analyses, ADR-0061, useAnalyzeBoardStatus and analyze-metrics-shared: no match. The note was not re-read."
+- note: "okf/architectures/in-app-docs.md"
+  by: "claude/sta-1034-p2z-live-delivery"
+  at: "2026-12-22T13:55:58.260803Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because a note it depends on changed (analyze-board.md, live-events.md or zero-display-sync.md, for STA-1034-P2Z's Zero delivery of public Analyze grants). Searched the whole file with rg -i for public_analyze, publicSelection, publicState, shared board, include_pending, benchmark_analyses, ADR-0061, useAnalyzeBoardStatus and analyze-metrics-shared: no match. The note was not re-read."
+- note: "okf/research/zero-comparison-2026-10-20.md"
+  by: "claude/sta-1034-p2z-live-delivery"
+  at: "2026-12-22T13:56:00.957940Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named by the impact check only because a note it depends on changed (analyze-board.md, live-events.md or zero-display-sync.md, for STA-1034-P2Z's Zero delivery of public Analyze grants). Searched the whole file with rg -i for public_analyze, publicSelection, publicState, shared board, include_pending, benchmark_analyses, ADR-0061, useAnalyzeBoardStatus and analyze-metrics-shared: no match. The note was not re-read."

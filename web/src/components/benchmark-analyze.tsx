@@ -575,7 +575,9 @@ function rememberSelection(key: string, params: URLSearchParams) {
 }
 
 /** Shareable selection, individual master analyses, and baseline comparisons for both benchmark kinds. */
-export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, canRefine = false, keepComparisonFocus = false }: { source: BenchmarkSource; hasPrompts?: boolean; canEdit?: boolean; canRefine?: boolean; keepComparisonFocus?: boolean }) {
+export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, canRefine = false, keepComparisonFocus = false, shared = false }: { source: BenchmarkSource; hasPrompts?: boolean; canEdit?: boolean; canRefine?: boolean; keepComparisonFocus?: boolean;
+  /** The custom benchmark is published and live, so its boards may be served from one answer stored for every signed-in reader. */
+  shared?: boolean }) {
   const { identity, capabilities } = useIdentity();
   const urlParams = useSearchParams();
   const storageKey = `ge.analyze-selection:${identity.userId}:${source.kind}:${source.id}`;
@@ -636,7 +638,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   const modelSummary = useModelGroupSummary(ownerKind, source.id, identity.userId ?? "", grouping.audience, modelSubjects, keepComparisonFocus);
   const shownSetup = modelSummary.data?.groups.length && !modelSummary.data.unavailable ? modelSummary.data : null;
   const settingsId = shownSetup?.settings_id ?? null;
-  const modelSource: BoardSource = { kind: ownerKind, id: source.id, settingsId: settingsId ?? "" };
+  const modelSource: BoardSource = { kind: ownerKind, id: source.id, settingsId: settingsId ?? "", ...(custom && shared ? { shared } : {}) };
   const modelStatus = useAnalyzeBoardStatus(modelSource, identity.userId ?? "", undefined, undefined, modelMetrics && !!settingsId);
   const modelFallback = !modelView || modelSummary.isPending ? null : modelFallbackReason(modelSummary, modelMetrics ? modelStatus.error : null, custom ? "benchmark" : "dataset");
   const modelDeciding = followsGrouping && (grouping.waiting || (modelView && modelSummary.isPending));
@@ -985,7 +987,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
   // A public board's lineup; an old public selection names runs or rounds in `compare`, not run groups.
   const lineup = params.getAll("lineup").filter(Boolean);
   // The board Metrics draws: the group the bar shows, once its page names the partition; none before a group is saved.
-  const boardSource: BoardSource | null = standardGroup && standardPage ? { kind: custom ? "custom" : "dataset", id: source.id, groupId: standardGroup, partitionId: standardPage.partition_id ?? group.partitionId } : null;
+  const boardSource: BoardSource | null = standardGroup && standardPage ? { kind: custom ? "custom" : "dataset", id: source.id, groupId: standardGroup, partitionId: standardPage.partition_id ?? group.partitionId, ...(custom && shared ? { shared } : {}) } : null;
   // The cards' controls outlive a board that unmounts and returns for this viewer, access and comparison only.
   const choiceScope = JSON.stringify([identity.userId, identity.role, listChange ?? null, revokedAt ?? null, source.kind, source.id, workspace,
     modelBoardShown ? ["models", grouping.audience, settingsId] : ["groups", standardGroup, group.partitionId]]);

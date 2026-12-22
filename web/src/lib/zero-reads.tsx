@@ -9,7 +9,7 @@ import { retainZeroHistory, ZERO_PENDING, ZERO_QUERY_TTL, ZeroNoClientContext, Z
 import { markFirstRows, markToken, useReportFallback, type FallbackReason } from "./page-reads";
 import { queries, REPO_IMPORTS_WINDOW, type UsageAttemptsArgs, type ChargeRunsArgs } from "../../../services/zero/src/queries";
 import { decodeSourcesView, type SourcesView } from "@/data/plugin-sources-client";
-import type { BoardPart } from "@/data/analyze-board";
+import type { BoardPart, BoardSource } from "@/data/analyze-board";
 import type { ZeroOwnPick, ZeroPluginCard, ZeroRolePick, ZeroSharedPick } from "@/data/plugin-cards-zero";
 import type { ZeroHarnessCatalogRow } from "@/data/agent-catalog-client";
 import type { CampaignTask } from "@/data/campaigns-client";
@@ -1619,6 +1619,52 @@ const pickBoardPart = ({ part, digest, content }: BoardPart): BoardPart => ({ pa
  *  first answer (measured on cold starts) waits for the grant, up to the deadline, rather than reading REST. */
 export function useZeroBoardParts(boardId: string | undefined, enabled: boolean): BoardPart[] | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined {
   return useZeroRows(boardId, openBoardParts, pickBoardPart, enabled, { emptyIsPending: true, read: "analyzeBoards.parts" });
+}
+
+/** A public selection's shared answer on the replica: the status stored for any signed-in reader and both boards' parts. */
+export type ZeroPublicBoard = { status: unknown; parts: BoardPart[]; judgeParts: BoardPart[] };
+/** A public selection's stored outcome while it has no grant: whether its answer is still owed. */
+export type ZeroPublicState = { waiting: boolean };
+/** One shared read's answer: its row, a withdrawal, still pending, or undefined for REST. */
+export type ZeroPublicAnswer<Row> = Row | { zeroReadRevokedAt: number } | typeof ZERO_PENDING | undefined;
+
+/** The selection a public read names, as the REST read names it, ids lower-cased as stored; none when an id is no UUID. */
+export function publicSelection(source: BoardSource): { benchmarkId: string; settingsId: string } | { benchmarkId: string; groupId: string; partitionId: string | null } | undefined {
+  /** *value* lower-cased when it is a UUID. */
+  const id = (value: string) => (UUID_PATTERN.test(value) ? value.toLowerCase() : undefined);
+  const benchmarkId = id(source.id);
+  const named = "settingsId" in source ? id(source.settingsId) : id(source.groupId);
+  if (!benchmarkId || !named) return undefined;
+  return "settingsId" in source ? { benchmarkId, settingsId: named } : { benchmarkId, groupId: named, partitionId: source.partitionId || null };
+}
+
+/** A published custom benchmark selection's shared answer and outcome through the replica, each under its own deadline. */
+export function useZeroPublicAnalyze(source: BoardSource, enabled: boolean): { grant: ZeroPublicAnswer<ZeroPublicBoard>; state: ZeroPublicAnswer<ZeroPublicState> } {
+  const args = publicSelection(source);
+  const named = args && JSON.stringify(args);
+  const openGrant = useCallback(/** Materialize the selection's shared answer with both boards' parts. */ (zero: Zero<Schema>): DisplayView => {
+    const view = zero.materialize(queries.analyzeBoards.publicSelection(JSON.parse(named!)), { ttl: ZERO_QUERY_TTL });
+    return {
+      /** Hand on the stored status and both boards' parts, as the board's own parts read picks them. */
+      addListener: (listener) => view.addListener((row, resultType) => listener(row
+        ? { status: row.status, parts: row.parts.map(pickBoardPart), judgeParts: row.judgeParts.map(pickBoardPart) } : row, resultType)),
+      /** Release the grant's materialized query. */
+      destroy: () => view.destroy(),
+    };
+  }, [named]);
+  const openState = useCallback(/** Materialize the selection's stored outcome while it has no grant. */ (zero: Zero<Schema>): DisplayView => {
+    const view = zero.materialize(queries.analyzeBoards.publicState(JSON.parse(named!)), { ttl: ZERO_QUERY_TTL });
+    return {
+      /** Hand on whether the owed answer is still being prepared. */
+      addListener: (listener) => view.addListener((row, resultType) => listener(row ? { waiting: row.waiting } : row, resultType)),
+      /** Release the outcome's materialized query. */
+      destroy: () => view.destroy(),
+    };
+  }, [named]);
+  const on = enabled && !!named;
+  const grant = useZeroDisplay(named && `grant:${named}`, openGrant, on, "analyzeBoards.publicSelection", true, true);
+  const state = useZeroDisplay(named && `state:${named}`, openState, on, "analyzeBoards.publicState", true, true);
+  return { grant: grant as ZeroPublicAnswer<ZeroPublicBoard>, state: state as ZeroPublicAnswer<ZeroPublicState> };
 }
 
 /** One replicated campaign row: the board's header and counts. */

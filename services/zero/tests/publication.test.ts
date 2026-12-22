@@ -234,3 +234,12 @@ test('stored dataset rounds publish the header gates, the public row by its rand
   }
   assert.equal(columnsOf('configuration_observed_efforts'), undefined);
 });
+
+test('a public Analyze answer and outcome replicate every column the selection and key read, and the writer\'s queue stays out', /** Pin the public Analyze allowlist. */ () => {
+  const columns = /** One table's published columns. */ (name: string) => committed.tables.find(/** The table of that name. */ (entry: {table: string}) => entry.table === name)?.columns;
+  assert.deepEqual(columns('public_analyze_boards'), ['benchmark_id', 'board_id', 'computed_at', 'group_id', 'is_default', 'judge_board_id', 'judge_computed_at', 'key', 'partition_id', 'settings_id', 'status']);
+  assert.deepEqual(columns('public_analyze_states'), ['benchmark_id', 'board_id', 'group_id', 'is_default', 'key', 'partition_id', 'settings_id', 'waiting']);
+  // A grant's `parts` and `judgeParts` relations send these columns to every signed-in reader.
+  assert.deepEqual(columns('analyze_board_parts'), ['board_id', 'digest', 'part', 'value']);
+  for (const name of ['public_analyze_asks', 'public_analyze_inputs', 'public_analyze_pending', 'public_analyze_markers']) assert.equal(columns(name), undefined, name);
+});

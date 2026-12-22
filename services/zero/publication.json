@@ -876,6 +876,35 @@
       ]
     },
     {
+      "table": "public_analyze_boards",
+      "columns": [
+        "benchmark_id",
+        "board_id",
+        "computed_at",
+        "group_id",
+        "is_default",
+        "judge_board_id",
+        "judge_computed_at",
+        "key",
+        "partition_id",
+        "settings_id",
+        "status"
+      ]
+    },
+    {
+      "table": "public_analyze_states",
+      "columns": [
+        "benchmark_id",
+        "board_id",
+        "group_id",
+        "is_default",
+        "key",
+        "partition_id",
+        "settings_id",
+        "waiting"
+      ]
+    },
+    {
       "table": "public_benchmark_parts",
       "columns": [
         "digest",

@@ -15,6 +15,9 @@ sources:
   - "services/api/migrations/versions/20261221_public_analyze_stale_states.py"
   - "services/api/tests/test_public_analyze_boards.py"
   - "services/api/tests/test_public_analyze_read.py"
+  - "services/zero/src/queries.ts"
+  - "web/src/lib/zero-reads.tsx"
+  - "web/src/components/analyze-board/analyze-board.tsx"
 related:
   - "okf/adrs/adr-0054-deferred-settlement-lock-order.md"
   - "okf/architectures/analyze-board.md"
@@ -107,17 +110,45 @@ boards' part texts. A status read that opts in with `include_pending=true` answe
 without the flag still gets a grant's stored status when one exists, but never a
 pending answer, so an existing client keeps the response shapes it parses, not
 necessarily the same values. Each predicate, with the code that checks it, is listed
-once in `okf/architectures/analyze-board.md` (Stored public benchmark status). This
-change publishes no new Zero table.
+once in `okf/architectures/analyze-board.md` (Stored public benchmark status).
+
+STA-1034-P2Z publishes `public_analyze_boards` and `public_analyze_states` to Zero,
+with no ask, input or marker table. `analyzeBoards.publicSelection` takes a selection
+(a benchmark with a model setup, or a group with a named partition or, when none, its
+`is_default` row), never a board id, and returns the grant row under one of the viewer's
+keys with both boards' document parts and no evidence parts.
+`analyzeBoards.publicState` returns the same selection's non-grant row, whose only
+outcome is `waiting`. The custom benchmark page marks its boards `shared` while the
+benchmark is public and unarchived, and only a custom source opens either query. The
+board's status then answers from one source, and the page shows and refetches only that
+source's answer:
+
+- a grant whose status parses draws its own parts with no status or board GET, and
+  reads its board over REST only when its main or named judge parts hold no built
+  document;
+- a `waiting` outcome asks nothing and shows the building view, unless the page keeps
+  the board it drew for the same viewer and selection;
+- before either query's deadline the page shows Loading;
+- otherwise one status GET with `include_pending=true` answers. Its key holds both
+  queries' answers, so each new answer asks once and no timer asks again.
+
+A withdrawn grant hides the kept board and its held controls until a status GET
+answers after the withdrawal; with no grant, that GET and any board read answer under
+the viewer's own access. Each time the replica starts answering a selection, the
+page's API reads of that board take a new key, so no answer cached before is drawn
+again, and the first status GET after the replica stops answering (a dropped
+connection) hides the kept board the same way.
 
 ## Rollout and costs
 
 Ship the writer migration separately. It seeds requests for existing public main
 boards. Earlier workers leave the new rows alone. The writer release changed no Zero
-publication or visitor read, and STA-1034-P2 serves the grant over REST only (Delivery,
-above). A Zero delivery must use the same grant for selection and parts, including
-the paired judge, and invalidate retained data on withdrawal. Replication takes time
-and cannot recall bytes.
+publication or visitor read, and STA-1034-P2 served the grant over REST only.
+STA-1034-P2Z's Zero delivery (Delivery, above) reads the same grant for selection and
+parts, the paired judge included, and drops retained data on withdrawal. The two
+tables reach a running replica through the release: Migrate's publication converge,
+then the replica's full resync (`infra/zero/README.md`, steps 2 and 4). Replication
+takes time and cannot recall bytes.
 
 The STA-1039 history rule shipped with no start pass and no seeded asks: a board denied
 before it is granted only when it is next asked. `drain_public_asks` registers a board's

@@ -1,9 +1,9 @@
 "use client";
 
-import { hashKey, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { hashKey, skipToken, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { flushSync } from "react-dom";
-import { analyzeBoardKey, boardFromParts, boardSourceKey, documentParts, fetchAnalyzeBoard, fetchAnalyzeBoardStatus, isBuilt, isHeldForRun, isMarked, viewerStats, type BoardConfiguration, type BoardJudge, type BoardSource } from "@/data/analyze-board";
+import { analyzeBoardKey, boardFromParts, boardSourceKey, documentParts, fetchAnalyzeBoard, fetchAnalyzeBoardStatus, isBuilt, isHeldForRun, isMarked, sharedStatus, viewerStats, type BoardConfiguration, type BoardJudge, type BoardSource } from "@/data/analyze-board";
 import { CustomBenchmarkRequestError } from "@/data/custom-benchmarks-client";
 import { DatasetRequestError } from "@/data/dataset-client";
 import { BarsRow } from "./board-bars";
@@ -16,7 +16,8 @@ import { EChart, type ChartHub } from "./echart";
 import { ChoiceCard, HeldChoices, useCardChoice, useHeldBoard } from "./card-choices";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
 import { useLeaderboardRestEnabled } from "@/lib/zero-leaderboard-page";
-import { useZeroBoardParts, useZeroReadClient } from "@/lib/zero-reads";
+import { useZeroBoardParts, useZeroPublicAnalyze, useZeroReadClient, type ZeroPublicAnswer } from "@/lib/zero-reads";
+import { ZERO_PENDING } from "@/lib/zero-connection";
 import { isQueryAccessRefused, isQueryScopeAccessRefused, scopeRefusal, useObserveQueryRefusals, useQueryScopeAccessRefused } from "@/lib/zero-revocation-gate";
 
 /** The current theme's chart colours, re-read when the app switches theme. */
@@ -251,29 +252,81 @@ function holdRefusal<R extends { isPending: boolean }>(queryClient: QueryClient,
 const boardStatusKey = (board: readonly unknown[], revision?: number, scores?: { scores_updating?: boolean; scores_stale?: boolean }) =>
   [...board, revision ?? null, "status", scores?.scores_updating ?? null, scores?.scores_stale ?? null] as const;
 
+/** Whether a shared read's answer is a withdrawal of the row it showed. */
+const isWithdrawal = (answer: ZeroPublicAnswer<object>): answer is { zeroReadRevokedAt: number } => typeof answer === "object" && "zeroReadRevokedAt" in answer;
+/** Whether a shared read's answer is its row, not a withdrawal, a wait or REST's turn. */
+const isRow = <Row extends object,>(answer: ZeroPublicAnswer<Row>): answer is Row => typeof answer === "object" && !isWithdrawal(answer);
+/** The part of the status key one shared read's answer sets, so each new answer asks the API once. */
+const observed = (answer: ZeroPublicAnswer<object>) => (answer === undefined || answer === ZERO_PENDING ? answer ?? null
+  : isWithdrawal(answer) ? `withdrawn:${answer.zeroReadRevokedAt}` : "waiting" in answer ? `waiting:${answer.waiting}` : "row");
+
+/** A status refetch asked of a source other than the API, which answers by its own row. */
+const noRefetch = async () => undefined;
+
 /** One board's status read; Analyze reads it before drawing a model setup's board, under the board's own key. */
 export function useAnalyzeBoardStatus(source: BoardSource, userId: string, revision?: number, scores?: { scores_updating?: boolean; scores_stale?: boolean }, enabled = true, splitPage = false) {
   const queryClient = useQueryClient();
   useObserveQueryRefusals();
   const board = boardKey(userId, source);
-  const key = boardStatusKey(board, revision, scores);
-  // A report filed, projected or deleted moves no part, yet the viewer's invented-claim rate reads it.
+  // A published benchmark's selection may hold one answer for every signed-in reader (ADR-0061).
+  const shared = useZeroPublicAnalyze(source, enabled && source.kind === "custom" && !!source.shared);
+  const granted = isRow(shared.grant) ? shared.grant : undefined;
+  const stored = useMemo(() => granted && sharedStatus(granted.status), [granted]);
+  const grant = stored && granted;
+  const withdrawn = isWithdrawal(shared.grant);
+  // One source answers: the grant, an outcome still waiting, the replica before its deadline, or the API.
+  const answering = grant ? "grant" : isRow(shared.state) && shared.state.waiting ? "waiting"
+    : shared.grant === ZERO_PENDING || shared.state === ZERO_PENDING ? "zero" : "rest";
+  const rest = answering === "rest";
+  const served = !!grant || answering === "waiting";
+  // Each time the replica starts answering, the API's reads of this board take a new count shared by every view of it,
+  // so a return to the API asks anew, and its first answer hides what the page kept until it arrives.
+  const [answeredByReplica, setAnsweredByReplica] = useState(false);
+  if (served && !answeredByReplica) setAnsweredByReplica(true);
+  const scope = hashKey(board);
+  // The count is never fetched or collected, so no refetch of every query and no expiry takes it back to zero.
+  const epoch = useQuery({ queryKey: ["analyze-board-replica", scope], queryFn: skipToken, initialData: 0, gcTime: Infinity }).data;
+  useEffect(() => {
+    if (served) queryClient.setQueryData<number>(["analyze-board-replica", scope], /** One more count. */ (count) => (count ?? 0) + 1);
+  }, [served, queryClient, scope]);
+  const key = [...boardStatusKey(board, revision, scores), ...(source.shared ? [grant ? "grant" : observed(shared.grant), observed(shared.state), epoch] : [])];
+  const asks = enabled && rest;
+  // A report filed, projected or deleted moves no part, yet the viewer's invented-claim rate reads it; while a
+  // grant or waiting outcome holds the read off, the report's own ask rebuilds the shared rate instead.
   const subject = liveSubject.benchmarkAnalyses(source.id);
   useLiveSubjects([subject], key);
   // A split page can arrive before the first ready frame, which would ask for status twice.
-  const readStatus = useLeaderboardRestEnabled({ key: hashKey(key), subject, scope: hashKey(board),
-    enabled, eligible: splitPage, hasRow: false });
+  const readStatus = useLeaderboardRestEnabled({ key: hashKey(key), subject, scope,
+    enabled: asks, eligible: splitPage, hasRow: false });
+  const keep = keepSameBoard(queryClient, board, true);
   // The status is read again when the replica shows a part or the mark change, never on a timer; the
   // board itself comes from the replica, or from REST again when its calculation time moves.
   // Review finding (a viewer Zero does not serve never sees a rebuild land) is the no-polling design
   // (Code rule 10): that viewer's label says to reload, and only a write requests a rebuild.
-  return holdRefusal(queryClient, board, useQuery({
+  const read = holdRefusal(queryClient, board, useQuery({
     queryKey: key,
     queryFn: ({ signal }) => fetchAnalyzeBoardStatus(source, signal),
-    placeholderData: keepSameBoard(queryClient, board, true),
+    // A pending answer, any answer after a withdrawal, or one from an earlier count is never drawn in place of the next one.
+    placeholderData: (previous, query) => (withdrawn || (previous && "kind" in previous) || (source.shared && query?.queryKey.at(-1) !== epoch)
+      ? undefined : keep(previous, query)),
     retry: boardRetry,
     enabled: readStatus,
-  }), enabled);
+  }), asks);
+  // Only the answering source's data, error and refetch count, so no API answer shows or is asked for beside another.
+  const pending = answering === "waiting" || (rest && !!read.data && "kind" in read.data);
+  return {
+    data: grant ? stored : rest && read.data && !("kind" in read.data) ? read.data : undefined,
+    error: rest ? read.error : null,
+    isPending: answering === "zero" || (rest && !pending && read.isPending),
+    isRefetchError: rest && read.isRefetchError,
+    refetch: rest ? read.refetch : noRefetch,
+    queryKey: key,
+    // The answer is owed and being prepared; the replica's own outcome says so when it is `served`.
+    pending, served,
+    grant, epoch,
+    // A grant just taken away, or the API's first answer after the replica answered: nothing kept is drawn until it arrives.
+    masked: (withdrawn && (read.isPending || read.isPlaceholderData)) || (answeredByReplica && rest && read.isPending),
+  };
 }
 
 /** Whether a board read was refused as not found: no board stored yet, or not this viewer's to read. */
@@ -292,13 +345,19 @@ export function AnalyzeBoard({ source, revision, scores, splitPage, userId, sele
 }) {
   const queryClient = useQueryClient();
   const board = boardKey(userId, source);
-  const statusKey = boardStatusKey(board, revision, scores);
   const sameBoard = keepSameBoard(queryClient, board, false);
   const status = useAnalyzeBoardStatus(source, userId, revision, scores, true, splitPage);
+  const statusKey = status.queryKey;
   const ids = status.data;
   const replica = useZeroReadClient();
-  const parts = useZeroBoardParts(ids?.board_id, true);
-  const judgeParts = useZeroBoardParts(ids?.judge_board_id ?? undefined, true);
+  // A grant carries both boards' parts, so the viewer's own board keys are not read beside it.
+  const grant = status.grant;
+  const ownParts = useZeroBoardParts(ids?.board_id, !grant);
+  const ownJudgeParts = useZeroBoardParts(ids?.judge_board_id ?? undefined, !grant);
+  const parts = grant ? grant.parts : ownParts;
+  const judgeParts = grant ? (ids?.judge_board_id ? grant.judgeParts : undefined) : ownJudgeParts;
+  // Whether the replica serves this viewer the board, so a change shows without a reload.
+  const zeroServes = status.served || (!!replica && !!ids?.replicated);
   const live = useMemo(() => (ids && Array.isArray(parts) && (!ids.judge_board_id || Array.isArray(judgeParts))
     ? boardFromParts(ids, parts, Array.isArray(judgeParts) ? judgeParts : null) : undefined), [ids, parts, judgeParts]);
   // Any rewritten part means a refresh ran (one may rewrite only the task list), and only the status
@@ -319,20 +378,29 @@ export function AnalyzeBoard({ source, revision, scores, splitPage, userId, sele
     if (!boardId || !digest) return;
     const last = seen.current;
     seen.current = { boardId, digest };
-    if (landed || (last?.boardId === boardId && last.digest !== digest)) void refetchStatus();
-  }, [boardId, digest, landed, refetchStatus]);
+    // A grant's status moves with its parts, in the same row.
+    if (!grant && (landed || (last?.boardId === boardId && last.digest !== digest))) void refetchStatus();
+  }, [boardId, digest, landed, refetchStatus, grant]);
   /** A parts read yields to REST when unavailable, revoked or still pending at its three-second deadline. */
   const restAnswers = (read: typeof parts) => read === undefined || (typeof read === "object" && !Array.isArray(read));
   // Either the board or its judge pairing can trigger fallback. Late live parts still take precedence over REST data.
-  const viaRest = !!ids && !ids.building && !live && (!ids.replicated || restAnswers(parts) || (!!ids.judge_board_id && restAnswers(judgeParts)));
-  const restKey = [...board, revision ?? null, ids?.computed_at ?? null] as const;
+  // Review finding (a grant whose parts are still syncing reads REST), shown invalid: the grant read takes only complete
+  // answers (`useZeroDisplay` with `fallbackOnDisconnect`), which carry the row's parts with it, so a grant reads REST only
+  // when its main or named judge parts hold no built board; 32 grant loads in the 2026-12-22 local run made no board GET.
+  const viaRest = !!ids && !ids.building && !live && (!!grant || !ids.replicated || restAnswers(parts) || (!!ids.judge_board_id && restAnswers(judgeParts)));
+  // The board's one source: the viewer's own reads, REST for a grant whose parts are not drawn, or the grant; only
+  // that source's data, error, refusal and refetch state count, and no REST answer carries over between the viewer and a grant.
+  const answering = !grant ? "viewer" : viaRest ? "fallback" : "grant";
+  const restKey = [...board, revision ?? null, ids?.computed_at ?? null, ...(grant ? ["grant"] : source.shared ? [status.epoch] : [])] as const;
   const rest = holdRefusal(queryClient, board, useQuery({
     queryKey: restKey,
     queryFn: ({ signal }) => fetchAnalyzeBoard(source, signal),
     enabled: viaRest,
-    placeholderData: sameBoard,
+    // As with the status, the viewer's read from before the replica last answered is never drawn in place of the next one.
+    placeholderData: (previous, query) => (query && query.queryKey.includes("grant") === !!grant
+      && (!!grant || !source.shared || query.queryKey.at(-1) === status.epoch) ? sameBoard(previous, query) : undefined),
     retry: boardRetry,
-  }), viaRest);
+  }), viaRest && answering === "viewer");
   // A drawn board stays on screen until a newer read of it arrives: a rebuild marks it building and
   // moves its parts, which would otherwise swap every card for a placeholder and reset the scroll.
   const [kept, setKept] = useState<{ key: string; read: NonNullable<typeof rest.data> }>();
@@ -341,18 +409,23 @@ export function AnalyzeBoard({ source, revision, scores, splitPage, userId, sele
   const statusRefused = isQueryAccessRefused(queryCache.find({ queryKey: statusKey, exact: true }));
   const restRefused = isQueryAccessRefused(queryCache.find({ queryKey: restKey, exact: true }));
   const boardScopeRefused = useQueryScopeAccessRefused(board, boardReads(board));
-  const boardRefused = refusal(status.error) || refusal(rest.error) || statusRefused || restRefused || boardScopeRefused;
-  const fresh = boardRefused ? undefined : (live ?? rest.data);
-  if (boardRefused && kept !== undefined) setKept(undefined);
+  const restAnswering = answering !== "grant";
+  const refused = answering === "viewer"
+    ? refusal(status.error) || refusal(rest.error) || statusRefused || restRefused || boardScopeRefused
+    : answering === "fallback" && (refusal(rest.error) || restRefused);
+  const masked = refused || status.masked;
+  const fresh = masked ? undefined : (live ?? (restAnswering ? rest.data : undefined));
+  if (masked && kept !== undefined) setKept(undefined);
   else if (fresh && (kept?.read !== fresh || kept.key !== keptKey)) setKept({ key: keptKey, read: fresh });
-  const shown = boardRefused ? undefined : (fresh ?? (kept?.key === keptKey ? kept.read : undefined));
+  const shown = masked ? undefined : (fresh ?? (kept?.key === keptKey ? kept.read : undefined));
   // Bound to the drawn document, not the status, so kept controls only reopen beside the labels they were chosen on.
-  const choices = useHeldBoard(shown ? JSON.stringify([...board, shown.board_id]) : null, boardRefused);
+  const choices = useHeldBoard(shown ? JSON.stringify([...board, shown.board_id]) : null, masked);
   // The status read is the fresher of the two for the flags, the calculation time and the viewer's own stats.
   const data = useMemo(() => (shown && ids
     ? { ...shown, ...ids, board: { ...shown.board, stats: { ...shown.board.stats, ...viewerStats(ids) } } } : shown), [shown, ids]);
-  const read = { data, error: status.error ?? rest.error,
-    isPending: status.isPending || (!shown && !status.error && !rest.error), isRefetchError: status.isRefetchError || rest.isRefetchError };
+  const restError = restAnswering ? rest.error : null;
+  const read = { data, error: status.error ?? restError,
+    isPending: status.isPending || (!shown && !status.error && !restError), isRefetchError: status.isRefetchError || (restAnswering && rest.isRefetchError) };
   const theme = useTheme();
   const [hub] = useState<ChartHub>(() => new Set());
   const [tau, setTau] = useState("0.5");
@@ -378,7 +451,8 @@ export function AnalyzeBoard({ source, revision, scores, splitPage, userId, sele
   // Review finding (STA-1233, this can leave a blank page) does not hold: emptyComplete draws "No complete
   // round yet." unless the board is held, recalculating, stale or failed to refresh, and each draws a line.
   const noRunGroup = !!m && isFullRounds(m) && !m.ids.length;
-  const showingBoard = !(ids?.building && !shown && !status.error) && !read.isPending
+  const building = (!!ids?.building || status.pending) && !shown && !status.error;
+  const showingBoard = !building && !read.isPending
     && !(read.error && (!read.data || refusal(read.error))) && !!v && !!read.data && !noRunGroup;
   // Review finding (PR #1463, detached observed nodes) does not hold: the shown Lineup section is
   // unkeyed and stable, and both detail pages keep WorkspaceHeader mounted; a keyed detail change
@@ -416,8 +490,8 @@ export function AnalyzeBoard({ source, revision, scores, splitPage, userId, sele
   }, [showingBoard]);
 
   // A rebuild that finds nothing to store removes the placeholder, and the status read then refuses.
-  if (ids?.building && !shown && !status.error) {
-    return <p role="status">{replica && ids.replicated ? "Building this board…" : "Building this board; reload in a moment to see it."}</p>;
+  if (building) {
+    return <p role="status">{zeroServes ? "Building this board…" : "Building this board; reload in a moment to see it."}</p>;
   }
   if (read.isPending) return <p role="status">Loading stored statistics…</p>;
   // A refusal replaces the board; other failures keep it with a note.
@@ -473,8 +547,8 @@ export function AnalyzeBoard({ source, revision, scores, splitPage, userId, sele
       <span><b className="font-mono text-text">{m.ids.length}</b> {say(m, m.ids.length === 1 ? "run group" : "run groups")}, <b className="font-mono text-text">{m.complete.length}</b> complete</span>
       <span>Calculated {new Date(read.data.computed_at).toLocaleString()}</span>
     </div>
-    {heldForRun && <p role="status" className="text-sm text-warn">A run is in progress. These statistics are calculated once, when the run finishes{replica && ids?.replicated ? "." : "; reload when it finishes to see them."}</p>}
-    {!heldForRun && (read.data.scores_updating || marked) && <p role="status" className="text-sm text-warn">Scores are being recalculated; {replica && ids?.replicated ? "this board refreshes when the new statistics are stored." : "reload to see the new statistics."}</p>}
+    {heldForRun && <p role="status" className="text-sm text-warn">A run is in progress. These statistics are calculated once, when the run finishes{zeroServes ? "." : "; reload when it finishes to see them."}</p>}
+    {!heldForRun && (read.data.scores_updating || marked) && <p role="status" className="text-sm text-warn">Scores are being recalculated; {zeroServes ? "this board refreshes when the new statistics are stored." : "reload to see the new statistics."}</p>}
     {read.isRefetchError ? <p role="status" className="text-sm text-warn">Could not refresh ({read.error?.message}); showing the statistics last read.</p> : null}
     {read.data.scores_stale ? <p role="status" className="text-sm text-warn">Some scores are out of date and queued for recalculation.</p> : null}
     {emptyComplete ? <p role="status" className="text-sm text-warn">No complete round yet.</p> : null}

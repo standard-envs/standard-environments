@@ -16,7 +16,9 @@ import { BenchmarkAnalyze } from "./benchmark-analyze";
 
 const syncedState = vi.hoisted(() => ({ zero: undefined as unknown, runGroups: undefined as ReturnType<typeof useZeroRunGroupList>, invalidate: (client: { close: () => Promise<void> }) => { void client.close(); },
   // Each board's replicated parts by board id, read when the status says the board is replicated.
-  boards: new Map<string, unknown>(), datasetRounds: new Map<string, ReturnType<typeof useZeroDatasetRounds>>(), listeners: new Set<() => void>(),
+  boards: new Map<string, unknown>(),
+  // A published selection's replicated grant, and whether each shared read was enabled.
+  shared: undefined as unknown, sharedReads: [] as boolean[], datasetRounds: new Map<string, ReturnType<typeof useZeroDatasetRounds>>(), listeners: new Set<() => void>(),
   datasetRoundsEnabled: new Set<string>(), membersCalls: 0, personNamesIds: [] as string[][],
   /** Replace a board's replicated parts, as zero-cache would after a refresh. */
   publishBoard(id: string, parts: unknown) { this.boards.set(id, parts); for (const listener of this.listeners) listener(); },
@@ -25,7 +27,7 @@ const syncedState = vi.hoisted(() => ({ zero: undefined as unknown, runGroups: u
 vi.mock("@/lib/zero-reads", async (importOriginal) => {
   const { useSyncExternalStore } = await import("react");
   const { isZeroRevoked, useZeroListChange, useZeroReadRevokedAt } = await importOriginal<typeof import("@/lib/zero-reads")>();
-  return { isZeroRevoked, useZeroListChange, useZeroReadRevokedAt, /** Disable replicated custom benchmark header in analyze board tests. */ useZeroCustomBenchmark: () => undefined, useZeroRunGroupList: () => syncedState.runGroups, useInvalidateZeroReadClient: () => syncedState.invalidate, useZeroReadClient: () => syncedState.zero, zeroReadQueries: { leaderboards: { page: (args: unknown) => args, datasetPage: (args: unknown) => args } },
+  return { isZeroRevoked, useZeroListChange, useZeroReadRevokedAt, /** Disable replicated custom benchmark header in analyze board tests. */ useZeroCustomBenchmark: () => undefined, /** Answer a shared selection with the grant a case sets, else leave it to REST, as with no replica. */ useZeroPublicAnalyze: (_source: unknown, enabled: boolean) => { syncedState.sharedReads.push(enabled); return { grant: enabled ? syncedState.shared : undefined, state: undefined }; }, useZeroRunGroupList: () => syncedState.runGroups, useInvalidateZeroReadClient: () => syncedState.invalidate, useZeroReadClient: () => syncedState.zero, zeroReadQueries: { leaderboards: { page: (args: unknown) => args, datasetPage: (args: unknown) => args } },
     /** Serve controlled stored dataset rounds from `synced.datasetRounds`, defaulting to REST fallback. */
     useZeroDatasetRounds: (id: string | undefined, enabled = true) => {
       if (id && enabled) syncedState.datasetRoundsEnabled.add(id);
@@ -150,6 +152,8 @@ beforeEach(() => {
   synced.zero = undefined;
   synced.runGroups = undefined;
   synced.boards.clear();
+  synced.shared = undefined;
+  synced.sharedReads = [];
   synced.datasetRounds.clear();
   synced.datasetRoundsEnabled.clear();
   synced.membersCalls = 0;
@@ -181,9 +185,9 @@ export async function clickWhenEnabled(name: string) {
 }
 
 /** Mount the comparison with isolated query state and, when requested, the live stream. */
-export function mount(kind: "custom" | "dataset" = "dataset", client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } }), identity?: Identity, live = false, canEdit = false) {
+export function mount(kind: "custom" | "dataset" = "dataset", client = new QueryClient({ defaultOptions: { queries: { retry: false }, mutations: { retry: false } } }), identity?: Identity, live = false, canEdit = false, shared = false) {
   const Provider = live ? LiveQueryProvider : QueryClientProvider;
-  return render(<BenchmarkAnalyze source={{ kind, id: FIRST }} canEdit={canEdit} hasPrompts />, {
+  return render(<BenchmarkAnalyze source={{ kind, id: FIRST }} canEdit={canEdit} hasPrompts shared={shared} />, {
     wrapper: /** Supply the viewer and an isolated query client. */ ({ children }) => <IdentityProvider initialIdentity={identity}><Provider client={client}>{children}</Provider></IdentityProvider>,
   });
 }

@@ -635,9 +635,18 @@ The rule and its keys are the same on every lane (docker, gke, gcpbatch). These 
 
 The public custom Analyze writer (STA-1034, [ADR-0061](../adrs/adr-0061-public-analyze-boards.md))
 stores a common answer separately in `public_analyze_boards` and non-grant
-outcomes in `public_analyze_states` (with no relation to parts). Its grants,
-outcomes, dependencies, asks and settlement rows remain outside the publication
-in this release. The existing parts query still uses the keys below.
+outcomes in `public_analyze_states` (with no relation to parts). Since
+STA-1034-P2Z both tables are published; their inputs, asks and settlement rows
+are not. `analyzeBoards.publicSelection` takes a selection (a model setup, or a
+group with a named partition or else its `is_default` row) and returns its grant
+row under one of the viewer's keys (`ctx.keys`), with the main board's and the
+judge's document parts through the row's `parts` and `judgeParts` relationships,
+evidence excluded. `analyzeBoards.publicState` returns the same selection's
+non-grant row. A withdrawal deletes the grant row at commit, which takes it and its
+parts off an open view; the page then masks what it drew from the grant, and its next
+status or board read answers under the viewer's own access. How the page reads both is in
+`okf/architectures/analyze-board.md`, Stored public benchmark status. A board's own
+parts query still uses the keys below.
 
 Analyze boards (2026-10-28) are published from `analyze_board_parts` (`board_id, part, digest, value`, the last read as `content`; its `changes` column, a mark's gathered score changes, is not published), one row per part of a stored board (`okf/architectures/analyze-board.md`). Since 2026-11-30 (STA-74) a board is answered from stored keys with no call to the API: `analyze_board_keys` publishes `board_id` and `key`, written by `services/board_keys.py` from the per-viewer rule `zero_readable_boards` (when and for which readers: `okf/architectures/analyze-board.md`, Delivery through Zero). A board goes only to the viewers it is calculated for. That is every signed-in viewer for a public dataset group's board and the dataset judge pairing, the creator for a custom dataset group's, and the owner alone for a custom benchmark's; never a viewer who would see a task aliased, and never one the REST read would refuse (the trial-set rule, and `viewer_reads_all` for a benchmark's board, so a run deleted since the last refresh withholds its boards). A refresh adds newly scored runs under the same `board_id` and rewrites the board's keys in its own commit. The named query `analyzeBoards.parts` reads one `analyze_board_keys` row of the board that the viewer holds (`ctx.keys`) and returns the board's document parts under it (the `parts` relationship of `analyze_board_keys` in `schema.ts`), excluding the reserved leaderboard evidence namespace; the browser takes the parts off that row (`openBoardParts` in `web/src/lib/zero-reads.tsx`) and a board with no held key row has none. Until 2026-12-09 each part carried its own key test instead, so zero-cache hydrated every part with its key row: RB's 6,172-part model setup board read 6,173 rows and returned 12,344, logging 8,847 ms on a first load and 1,331 ms on a repeat (13:45Z). On the replica, warm, the same board's pipeline took 1,504 to 1,720 ms that way and 385 to 399 ms read under one key row. The board's status read says whether a stored key of the board and its pairing is one the viewer holds (`replicated`), and the page waits for the replica only then.
 
