@@ -493,6 +493,14 @@ def _step_cost(step: dict[str, Any]) -> float | None:
     metrics = step.get("metrics")
     if not isinstance(metrics, dict):
         return None
+    sent = metrics.get("cost_usd")
+    if (
+        not isinstance(sent, bool)
+        and isinstance(sent, (int, float))
+        and math.isfinite(sent)
+        and sent >= 0
+    ):
+        return float(sent)
     extra = metrics.get("extra")
     if extra is None:
         extra = {}

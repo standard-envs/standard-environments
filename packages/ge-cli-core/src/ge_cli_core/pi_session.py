@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import math
+from bisect import bisect_right
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -104,20 +106,48 @@ def _lines(
     return lines, cutoff
 
 
-def _visible(line: _Line, periods: TracingPeriods) -> bool:
-    """Whether one record falls in an enabled tracing interval."""
-    return (
-        not periods.boundaries or line.interval is not None and line.interval % 2 == 0
-    )
-
-
-def _visible_group(lines: list[_Line], periods: TracingPeriods) -> bool:
-    """Whether an assistant step and its results share one enabled interval."""
+def _visible_group(intervals: list[int | None], periods: TracingPeriods) -> bool:
+    """Whether a turn's records share one enabled tracing interval."""
     if not periods.boundaries:
         return True
-    return len({line.interval for line in lines}) == 1 and all(
-        _visible(line, periods) for line in lines
+    return len(set(intervals)) == 1 and all(
+        interval is not None and interval % 2 == 0 for interval in intervals
     )
+
+
+def _start_interval(message: dict[str, Any], periods: TracingPeriods) -> int | None:
+    """The interval when Pi started streaming *message*, when it carries ms time."""
+    if not periods.boundaries:
+        return None
+    raw = message.get("timestamp")
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        return None
+    return bisect_right(periods.boundaries, raw / 1000.0)
+
+
+def _reply_intervals(
+    turn_interval: int | None,
+    start_interval: int | None,
+    lines: list[_Line],
+) -> list[int | None]:
+    """Intervals bound to one assistant reply: its turn, start, and lines."""
+    intervals: list[int | None] = [line.interval for line in lines]
+    if start_interval is not None:
+        intervals.insert(0, start_interval)
+    if turn_interval is not None:
+        intervals.insert(0, turn_interval)
+    return intervals
+
+
+def _ms_iso(message: dict[str, Any]) -> str | None:
+    """Convert Pi's ms message.timestamp to UTC ISO text when valid."""
+    raw = message.get("timestamp")
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        return None
+    try:
+        return datetime.fromtimestamp(raw / 1000.0, UTC).isoformat()
+    except (OSError, OverflowError, ValueError):
+        return None
 
 
 def _join_text(content: object, *, strip: bool = False) -> str | None:
@@ -199,21 +229,35 @@ def _metrics(usage: object) -> dict[str, Any] | None:
     counts = [_count(usage, name) for name in _USAGE_FIELDS]
     if any(value is None for value in counts):
         return None
-    input_tokens, output_tokens, cache_read, cache_write, _reasoning = counts
+    input_tokens, output_tokens, cache_read, cache_write, reasoning_tokens = counts
     assert input_tokens is not None and output_tokens is not None
     assert cache_read is not None and cache_write is not None
+    assert reasoning_tokens is not None
     extra: dict[str, Any] = {"cache_creation_input_tokens": cache_write}
+    if "reasoning" in usage:
+        extra["reasoning_tokens"] = reasoning_tokens
     if "cacheWrite1h" in usage:
         cache_write_1h = _count(usage, "cacheWrite1h")
         if cache_write_1h is None:
             return None
         extra["cache_creation"] = {"ephemeral_1h_input_tokens": cache_write_1h}
-    return {
+    result: dict[str, Any] = {
         "prompt_tokens": input_tokens + cache_read + cache_write,
         "completion_tokens": output_tokens,
         "cached_tokens": cache_read,
         "extra": extra,
     }
+    cost = usage.get("cost")
+    if isinstance(cost, dict):
+        total = cost.get("total")
+        if (
+            not isinstance(total, bool)
+            and isinstance(total, (int, float))
+            and math.isfinite(total)
+            and total > 0
+        ):
+            result["cost_usd"] = float(total)
+    return result
 
 
 def _make_step(
@@ -274,8 +318,11 @@ def _close_pending(
     periods: TracingPeriods,
     next_step_id: int,
 ) -> bool:
-    """Emit the held assistant step when every record touches an enabled interval."""
-    if not _visible_group(pending["group"], periods):
+    """Emit the held assistant step when its turn shares one enabled interval."""
+    intervals = _reply_intervals(
+        pending["turn_interval"], pending["start_interval"], pending["group"]
+    )
+    if not _visible_group(intervals, periods):
         return False
     results = [
         _observation(call, pending["results"], pending["errors"])
@@ -311,12 +358,17 @@ def project_pi_session(
 ) -> SessionPiece:
     """Project a Pi session file from the last piece's end. `force` takes a
     trailing unanswered tool call and a whole last line with no newline."""
-    # Carry only the fork cutoff across reads; each reply carries its own usage.
+    # Carry fork cutoff and open turn timestamp across reads.
     del subagent, final, final_before
     carried_cutoff = (
         _instant(carried.get("fork_cutoff")) if isinstance(carried, dict) else None
     )
+    raw_turn_ts = carried.get("turn_timestamp") if isinstance(carried, dict) else None
+    turn_timestamp = raw_turn_ts if isinstance(raw_turn_ts, str) else None
     periods = periods or TracingPeriods()
+    turn_interval = (
+        periods.interval(turn_timestamp) if turn_timestamp is not None else None
+    )
     lines, cutoff = _lines(data, periods, previous, force, carried_cutoff)
     steps: list[dict[str, Any]] = []
     consumed, interval = 0, previous
@@ -361,8 +413,15 @@ def project_pi_session(
         timestamp = event.get("timestamp")
         timestamp = timestamp if isinstance(timestamp, str) else None
         if role == "user":
+            start_interval = _start_interval(message, periods)
+            turn_timestamp = _ms_iso(message) or timestamp
+            turn_interval = (
+                start_interval if start_interval is not None else line.interval
+            )
             text = _join_text(message.get("content"))
-            if text is not None and _visible(line, periods):
+            if text is not None and _visible_group(
+                _reply_intervals(None, start_interval, [line]), periods
+            ):
                 step = _make_step(next_step_id + len(steps), "user", timestamp, text)
                 steps.append(step)
             consumed, interval = line.stop, line.interval
@@ -373,6 +432,7 @@ def project_pi_session(
         text, reasoning, calls = _assistant_content(message)
         model = message.get("model")
         step_model = model if isinstance(model, str) and model else None
+        start_interval = _start_interval(message, periods)
         metrics = _metrics(message.get("usage"))
         if calls:
             item = {
@@ -386,6 +446,8 @@ def project_pi_session(
                 "results": {},
                 "errors": {},
                 "group": [line],
+                "turn_interval": turn_interval,
+                "start_interval": start_interval,
             }
             if message.get("stopReason") in _TERMINAL_TOOL_STOPS:
                 if _close_pending(item, steps, periods, next_step_id):
@@ -404,7 +466,9 @@ def project_pi_session(
         ):
             consumed, interval = line.stop, line.interval
             continue
-        if _visible(line, periods):
+        if _visible_group(
+            _reply_intervals(turn_interval, start_interval, [line]), periods
+        ):
             step = _make_step(
                 next_step_id + len(steps),
                 "agent",
@@ -434,7 +498,11 @@ def project_pi_session(
         if with_metrics
         else None
     )
-    next_carried = {"fork_cutoff": cutoff.isoformat()} if cutoff is not None else None
+    next_carried: dict[str, Any] = {}
+    if cutoff is not None:
+        next_carried["fork_cutoff"] = cutoff.isoformat()
+    if turn_timestamp is not None:
+        next_carried["turn_timestamp"] = turn_timestamp
     return SessionPiece(
         steps=steps,
         consumed=consumed,
@@ -443,5 +511,5 @@ def project_pi_session(
         model_name=model_name,
         agent_version=None,
         interval=interval,
-        carried=next_carried,
+        carried=next_carried or None,
     )

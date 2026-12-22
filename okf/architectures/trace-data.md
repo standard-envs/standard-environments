@@ -266,8 +266,13 @@ under `$PI_CODING_AGENT_SESSION_DIR` or the agent folder's `sessions`, never
 through a link. A clone or fork header names its parent file, and records dated
 before that header are copied parent history and are skipped. `session_shutdown`
 ends the run, a resume or `--continue` reopens it, and Pi has no built-in
-sub-agent event. Pi usage is sent in the metric names the server prices, with the
-one-hour cache-write subset under `extra.cache_creation`.
+sub-agent event. If a turn crosses a tracing switch, replies and tool results are
+skipped until the next prompt; a queued prompt or reply whose `message.timestamp`
+and outer record sit in different periods is skipped with its turn. Pi usage is
+sent in the metric names the server prices, with reasoning tokens under
+`extra.reasoning_tokens` (already inside `output`), the one-hour cache-write
+subset under `extra.cache_creation`, and positive finite `usage.cost.total`
+under `metrics.cost_usd` (leaving zero or missing costs to server estimation).
 
 The worker resolves the configured Claude home once and accepts paths under
 either spelling. It refuses links below that root. When an enabled hook
@@ -639,7 +644,7 @@ rest on those two sources. A user step costs nothing. One step whose model or us
 no price, or a total that is not finite, clears the session's figure, and a session that stored a batch while it had no
 figure stays empty. A run has no total while any session has stored a batch and has no
 figure; a session with no batch yet does not blank it. A cost the client sends is stored
-as sent.
+as sent, including a finite non-negative `metrics.cost_usd` on an agent step.
 `GET /workflows/{workflow_id}/runs/{run_id}` orders sessions by `(started_at ASC, session_id ASC)`,
 resolves `parent_session_id` from `(cli, parent_cli_session_id)` in the same run (ignoring self-links
 and leaving it null when the parent has not arrived), and omits `se_key_prefix`.

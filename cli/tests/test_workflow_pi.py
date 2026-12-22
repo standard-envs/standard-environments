@@ -39,7 +39,7 @@ METRICS = {
     "prompt_tokens": 13,
     "completion_tokens": 5,
     "cached_tokens": 2,
-    "extra": {"cache_creation_input_tokens": 1},
+    "extra": {"cache_creation_input_tokens": 1, "reasoning_tokens": 3},
 }
 EPOCH = datetime(2026, 12, 22, tzinfo=UTC).timestamp()
 

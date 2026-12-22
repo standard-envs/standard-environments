@@ -414,7 +414,9 @@ extension runs that hook command detached at session start, after each model or
 tool turn, and at shutdown, so finished replies reach the run page about a second
 later. A long command shows once it finishes. Quitting or `/new` sends the last
 steps and ends the run; resuming or `--continue` reopens it. A fork or clone does not
-resend records copied from the parent before its new session header. The four
+resend records copied from the parent before its new session header. If a turn
+crosses a tracing switch, replies and tool results after the switch are skipped
+until your next prompt. The four
 `SE_WORKFLOW_` variables are seen by the extension's hooks, so named runs, lane
 and seat work as they do for Claude Code; the project comes from
 `.se/workflow.json`. The worker reads only the session file the extension names

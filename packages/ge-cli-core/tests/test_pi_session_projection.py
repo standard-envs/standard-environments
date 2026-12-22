@@ -29,7 +29,7 @@ METRICS = {
     "prompt_tokens": 13,
     "completion_tokens": 5,
     "cached_tokens": 2,
-    "extra": {"cache_creation_input_tokens": 1},
+    "extra": {"cache_creation_input_tokens": 1, "reasoning_tokens": 3},
 }
 EPOCH = datetime(2026, 12, 22, tzinfo=UTC).timestamp()
 
@@ -105,6 +105,8 @@ class Log:
         calls: list[tuple[str, str, dict[str, Any]]] | None = None,
         usage: dict[str, Any] | None = USAGE,
         model: str | None = "made-up-model",
+        provider: str | None = None,
+        start_ms: int | float | None = None,
         stop_reason: str | None = None,
     ) -> Log:
         """Append one assistant message."""
@@ -129,9 +131,25 @@ class Log:
         }
         if model is not None:
             message["model"] = model
+        if provider is not None:
+            message["provider"] = provider
+        if start_ms is not None:
+            message["timestamp"] = start_ms
         if usage is not None:
             message["usage"] = dict(usage)
         return self.add("message", second=second, message=message)
+
+    def queued_user(self, text: str, *, typed_second: int, second: int) -> Log:
+        """Append one user message typed at *typed_second* and delivered at *second*."""
+        return self.add(
+            "message",
+            second=second,
+            message={
+                "role": "user",
+                "content": [{"type": "text", "text": text}],
+                "timestamp": int((EPOCH + typed_second) * 1000),
+            },
+        )
 
     def result(
         self,
@@ -605,6 +623,7 @@ def test_one_hour_cache_write_is_a_subset_of_cache_write() -> None:
         "cached_tokens": 2,
         "extra": {
             "cache_creation_input_tokens": 10,
+            "reasoning_tokens": 1,
             "cache_creation": {"ephemeral_1h_input_tokens": 4},
         },
     }
@@ -612,11 +631,14 @@ def test_one_hour_cache_write_is_a_subset_of_cache_write() -> None:
 
 
 def test_carried_state_is_accepted_and_ignored() -> None:
-    """A non-fork file ignores unknown carried keys and carries nothing."""
+    """Unknown carried keys are ignored; a non-fork session carries turn_timestamp."""
+    empty = Log().header().assistant("done", second=2)
+    assert project_pi_session(empty.data, carried={"model": "stale"}).carried is None
+
     log = Log().header().user("go", second=1).assistant("done", second=2)
     piece = project_pi_session(log.data, carried={"model": "stale", "usage": {}})
     assert _messages(piece) == ["go", "done"]
-    assert piece.carried is None
+    assert piece.carried == {"turn_timestamp": "2026-12-22T00:00:01.000Z"}
     assert piece.model_name == "made-up-model"
     assert piece.steps[1]["metrics"] == METRICS
 
@@ -661,7 +683,10 @@ def test_fork_cutoff_carries_across_reads_and_through_switch() -> None:
         "resumed ask",
         "resumed answer",
     ]
-    assert second.carried == first.carried
+    assert second.carried == {
+        **first.carried,
+        "turn_timestamp": "2026-12-22T00:00:21.000Z",
+    }
 
     third = project_pi_session(
         copied,
@@ -671,7 +696,7 @@ def test_fork_cutoff_carries_across_reads_and_through_switch() -> None:
         carried=second.carried,
     )
     assert third.steps == []
-    assert third.carried == first.carried
+    assert third.carried == second.carried
 
 
 def test_model_name_tracks_only_emitted_assistant_steps() -> None:
@@ -741,3 +766,198 @@ def test_aborted_or_errored_tool_call_reply_finalizes_without_results() -> None:
     pending_piece = project_pi_session(waiting.data)
     assert _messages(pending_piece) == ["go"]
     assert pending_piece.total_tokens is None
+
+
+def test_turn_spanning_tracing_switches_is_dropped() -> None:
+    """A reply or tool step stays hidden unless its user prompt shares its interval."""
+    # Prompt off (4), reply on (6), next turn on (7, 8).
+    p_off = TracingPeriods((EPOCH + 3, EPOCH + 5))
+    log = (
+        Log()
+        .header(second=1)
+        .user("off prompt", second=4)
+        .assistant("off reply", second=6)
+        .user("next prompt", second=7)
+        .assistant("next reply", second=8)
+    )
+    assert _messages(project_pi_session(log.data, periods=p_off)) == [
+        "next prompt",
+        "next reply",
+    ]
+
+    # Prompt off (4), tool call and result on (6).
+    tool_off = (
+        Log()
+        .header(second=1)
+        .user("off prompt", second=4)
+        .assistant("off tool", second=6, calls=[("c1", "bash", {"cmd": "ls"})])
+        .result("c1", "secret", second=6)
+        .user("next prompt", second=7)
+        .assistant("next reply", second=8)
+    )
+    assert _messages(project_pi_session(tool_off.data, periods=p_off)) == [
+        "next prompt",
+        "next reply",
+    ]
+
+    # On (2) -> off (3) -> on (5) -> reply (6), without and with tools.
+    on_off_on = (
+        Log()
+        .header(second=1)
+        .user("crossed", second=2)
+        .assistant("after switch", second=6)
+        .user("next prompt", second=7)
+        .assistant("next reply", second=8)
+    )
+    assert _messages(project_pi_session(on_off_on.data, periods=p_off)) == [
+        "crossed",
+        "next prompt",
+        "next reply",
+    ]
+    on_off_on_tool = (
+        Log()
+        .header(second=1)
+        .user("crossed", second=2)
+        .assistant("after tool", second=6, calls=[("c1", "bash", {"cmd": "ls"})])
+        .result("c1", "out", second=6)
+        .user("next prompt", second=7)
+        .assistant("next reply", second=8)
+    )
+    assert _messages(project_pi_session(on_off_on_tool.data, periods=p_off)) == [
+        "crossed",
+        "next prompt",
+        "next reply",
+    ]
+
+    # No prior user message: reply start (4, off) vs outer completion (6, on).
+    mid_stream = (
+        Log()
+        .header(second=1)
+        .assistant("started off", second=6, start_ms=int((EPOCH + 4) * 1000))
+    )
+    assert _messages(project_pi_session(mid_stream.data, periods=p_off)) == []
+
+    # Split reads carry the open turn's user message timestamp for every case.
+    for sample, expected_tail in (
+        (log, ["next prompt", "next reply"]),
+        (tool_off, ["next prompt", "next reply"]),
+        (on_off_on, ["next prompt", "next reply"]),
+        (on_off_on_tool, ["next prompt", "next reply"]),
+    ):
+        split_at = sample.data.index(b"\n", sample.data.index(b"\n") + 1) + 1
+        first = project_pi_session(sample.data[:split_at], periods=p_off)
+        second = project_pi_session(
+            sample.data[split_at:],
+            next_step_id=first.next_step_id,
+            periods=p_off,
+            previous=first.interval,
+            carried=first.carried,
+        )
+        assert _messages(second) == expected_tail
+
+    # Rewind (byte 0, carried=None, previous=None) reproduces the exclusion.
+    rewound = project_pi_session(log.data, periods=p_off, carried=None, previous=None)
+    assert _messages(rewound) == ["next prompt", "next reply"]
+
+    # Fork's copied user message (before header timestamp 10) does not open a turn.
+    copied_user = _line(
+        {
+            "type": "message",
+            "id": "u0",
+            "parentId": None,
+            "timestamp": "2026-12-22T00:00:04.000Z",
+            "message": {"role": "user", "content": [{"type": "text", "text": "old"}]},
+        }
+    )
+    fork_header = _line(
+        {
+            "type": "session",
+            "version": 3,
+            "id": "forked",
+            "timestamp": "2026-12-22T00:00:10.000Z",
+            "cwd": "/example/project",
+            "parentSession": "/example/parent.jsonl",
+        }
+    )
+    fork_own = Log().assistant("first own reply", second=11).data
+    fork_piece = project_pi_session(
+        fork_header + copied_user + fork_own,
+        periods=TracingPeriods((EPOCH + 3, EPOCH + 5)),
+    )
+    assert _messages(fork_piece) == ["first own reply"]
+
+
+def test_queued_prompt_typed_off_and_delivered_on_is_dropped() -> None:
+    """A prompt typed while off and delivered while on drops its whole turn."""
+    periods = TracingPeriods((EPOCH + 3, EPOCH + 5))
+    log = (
+        Log()
+        .header(second=1)
+        .queued_user("typed off", typed_second=4, second=6)
+        .assistant("reply to queued", second=7)
+        .user("after", second=8)
+        .assistant("after reply", second=9)
+    )
+    assert _messages(project_pi_session(log.data, periods=periods)) == [
+        "after",
+        "after reply",
+    ]
+
+    split_at = log.data.index(b"\n", log.data.index(b"\n") + 1) + 1
+    first = project_pi_session(log.data[:split_at], periods=periods)
+    assert first.steps == []
+    second = project_pi_session(
+        log.data[split_at:],
+        next_step_id=first.next_step_id,
+        periods=periods,
+        previous=first.interval,
+        carried=first.carried,
+    )
+    assert _messages(second) == ["after", "after reply"]
+
+
+def test_cost_total_emits_cost_usd_only_when_positive_finite() -> None:
+    """Pi keeps bare model names and puts positive finite cost.total in cost_usd."""
+    usage = {**USAGE, "cost": {"total": 0.42}}
+    log = (
+        Log()
+        .header()
+        .assistant(
+            "hi", second=1, model="gemini-4-neon", provider="google", usage=usage
+        )
+    )
+    piece = project_pi_session(log.data)
+    assert piece.model_name == "gemini-4-neon"
+    assert piece.steps[0]["model_name"] == "gemini-4-neon"
+    assert piece.steps[0]["metrics"]["cost_usd"] == 0.42
+
+    for bad in (0, 0.0, -0.5, float("nan"), float("inf"), "0.5", True, None):
+        bad_usage = {**USAGE, "cost": {"total": bad}}
+        bad_log = Log().header().assistant("hi", second=1, usage=bad_usage)
+        assert "cost_usd" not in project_pi_session(bad_log.data).steps[0]["metrics"]
+
+    missing_log = Log().header().assistant("hi", second=1, usage=USAGE)
+    assert "cost_usd" not in project_pi_session(missing_log.data).steps[0]["metrics"]
+
+
+def test_reasoning_tokens_preserved_without_double_counting() -> None:
+    """usage.reasoning lands in metrics.extra.reasoning_tokens, inside output."""
+    log = Log().header().assistant("thought", second=1, usage=USAGE)
+    piece = project_pi_session(log.data)
+    metrics = piece.steps[0]["metrics"]
+    assert metrics["extra"]["reasoning_tokens"] == 3
+    assert metrics["completion_tokens"] == 5
+    assert piece.total_tokens == 18
+
+    no_reasoning = {
+        "input": 4,
+        "output": 2,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "totalTokens": 6,
+    }
+    plain = Log().header().assistant("plain", second=1, usage=no_reasoning)
+    assert (
+        "reasoning_tokens"
+        not in project_pi_session(plain.data).steps[0]["metrics"]["extra"]
+    )
