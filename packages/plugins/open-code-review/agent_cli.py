@@ -1,6 +1,7 @@
 """Print the Open Code Review session command for an order's CLI. Standard library only.
 
-`python agent_cli.py ORDER_JSON`, where ORDER_JSON is the facts file the order client wrote.
+`python agent_cli.py ORDER_JSON [sessions]`, where ORDER_JSON is the facts file the order client
+wrote; `sessions` prints how many of them the CLI's row lets run at once instead.
 """
 
 from __future__ import annotations
@@ -23,11 +24,17 @@ def command(harness: str, effort: str | None, table: Path = TABLE) -> str:
     return rows[harness]["command"].replace("{effort}", shlex.quote(effort or "high"))
 
 
+def sessions(harness: str, table: Path = TABLE) -> str:
+    """How many sessions the CLI's row lets run at once; empty keeps the review tool's default."""
+    return str(tomllib.loads(table.read_text(encoding="utf-8"))[harness].get("sessions", ""))
+
+
 def main(argv: list[str] | None = None) -> int:
-    """Print the command for the order whose facts file is named."""
-    (facts,) = sys.argv[1:] if argv is None else argv
+    """Print the command, or the session count, for the order whose facts file is named."""
+    facts, *what = sys.argv[1:] if argv is None else argv
     order = json.loads(Path(facts).read_text(encoding="utf-8"))
-    print(command(order["harness"], order.get("effort")))
+    harness = order["harness"]
+    print(sessions(harness) if what == ["sessions"] else command(harness, order.get("effort")))
     return 0
 
 

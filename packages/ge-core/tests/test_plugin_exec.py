@@ -654,7 +654,14 @@ def test_every_plugin_rows_gateway_channel_is_the_job_routes() -> None:
     assert keyed
     for run in keyed:
         assert run.harbor_agent is not None
-        assert gateway_channel(run) == gateway_channel_for(run.harbor_agent)
+        channel, route = gateway_channel(run), gateway_channel_for(run.harbor_agent)
+        assert channel is not None and route is not None
+        assert channel == dataclasses.replace(route, agent_kwargs=channel.agent_kwargs)
+        # What only the job tells Harbor's agent (Pi's API), the row's own config says.
+        told = dict(route.agent_kwargs.items() - channel.agent_kwargs.items())
+        assert channel.agent_kwargs.items() <= route.agent_kwargs.items()
+        config = "".join(run.gateway_files.values())
+        assert all(f'"{value}"' in config for value in told.values())
 
 
 def test_claude_codes_gateway_env_pins_every_model_to_the_runs() -> None:

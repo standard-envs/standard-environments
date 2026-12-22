@@ -142,12 +142,14 @@ from ge_core.run_plugins import (
 
 
 def plugin_clis(
-    *, conversational: bool, skill_files: tuple[str, ...]
+    *, conversational: bool, skill_files: tuple[str, ...], external: bool = False
 ) -> tuple[str, ...]:
     """Match settings choices and admission to the plugin's runtime requirements."""
     from ge_core.conversation import conversation_clis
 
-    return conversation_clis() if conversational else plugin_harnesses_for(skill_files)
+    if conversational:
+        return conversation_clis()
+    return plugin_harnesses_for(skill_files, external=external)
 
 
 #: A plugin run uses its picker's own sign-in or API key; no platform or OpenRouter
@@ -610,12 +612,15 @@ def _check_route(
     *,
     skill_files: tuple[str, ...],
     conversational: bool = False,
+    external: bool = False,
 ) -> None:
     """Refuse a CLI with no run instructions, or a credential it cannot run with: a
     sign-in of its own provider, or an API key the gateway can call."""
     if agent is None:
         return
-    allowed = plugin_clis(conversational=conversational, skill_files=skill_files)
+    allowed = plugin_clis(
+        conversational=conversational, skill_files=skill_files, external=external
+    )
     if agent not in allowed:
         raise PluginRunRefused(
             f"{agent} cannot run plugins yet; choose {', '.join(allowed)}",
@@ -723,6 +728,7 @@ async def _checked_picks(
             credential,
             conversational=found.manifest.conversational,
             skill_files=published_skill_files(found),
+            external=found.manifest.external,
         )
         _check_role(found, role, saved.agent)
     return given

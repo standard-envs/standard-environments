@@ -143,6 +143,11 @@ class PluginRun:
     #: A file one of a plugin's published include folders must hold for this row to
     #: run it, as a graph runner needs its config; None for a vendor CLI.
     project_file: str | None = None
+    #: Only an external plugin's runner runs this CLI and installs it, so no image holds
+    #: it, its row pins no artifact, and no plugin the app runs is offered it.
+    external_only: bool = False
+    #: The effort levels a card offers when Harbor's agent takes any string as one.
+    efforts: tuple[str, ...] = ()
 
     def argv_for(
         self,
@@ -204,6 +209,11 @@ class PinnedCli:
         """Whether the image holds this row's runner, so there is nothing to fetch or
         ask for a version."""
         return self.run is not None and bool(self.run.command)
+
+    @property
+    def fetches_nothing(self) -> bool:
+        """Whether the row has no download: a runner row or an external runner's CLI."""
+        return self.is_runner or (self.run is not None and self.run.external_only)
 
 
 def _artifact(cli: str, target: str, raw: Mapping[str, object]) -> Artifact:
@@ -346,6 +356,8 @@ def _run(cli: str, raw: object) -> PluginRun | None:
         command=tuple(command or ()),
         harbor_siblings=tuple(siblings),
         project_file=project_file,
+        external_only=bool(raw.get("external_only")),
+        efforts=tuple(str(level) for level in raw.get("efforts") or ()),
     )
 
 
@@ -390,8 +402,9 @@ def _row(
     ):
         raise ValueError(f"{name}: harbor_agent disagrees with run.harbor_agent")
     artifacts = raw.get("artifacts")
-    if run is not None and run.command:
-        # The image holds a runner row's interpreter and package: nothing is fetched.
+    if run is not None and (run.command or run.external_only):
+        # The image holds a runner row's interpreter and package, and an external
+        # runner installs its own CLI: nothing is fetched.
         if artifacts:
             raise ValueError(f"{name}: a runner row pins no artifacts")
         artifacts = {}
@@ -511,14 +524,17 @@ def plugin_harnesses() -> tuple[str, ...]:
     )
 
 
-def plugin_harnesses_for(skill_files: Iterable[str]) -> tuple[str, ...]:
-    """The harnesses that can run a skill publishing *skill_files*: every vendor CLI,
-    and a runner row only when an include folder holds that row's project file."""
+def plugin_harnesses_for(
+    skill_files: Iterable[str], *, external: bool = False
+) -> tuple[str, ...]:
+    """The harnesses that can run *skill_files*: vendor CLIs, a runner row whose project
+    file they hold, and an `external_only` row for an *external* plugin alone."""
     published = [PurePosixPath(path).parts for path in skill_files]
     return tuple(
         row.run.harbor_agent or row.name
         for row in PINNED_CLIS
         if row.run is not None
+        and (external or not row.run.external_only)
         and (
             row.run.project_file is None
             or any(
@@ -607,8 +623,8 @@ def install(
     dest.mkdir(parents=True, exist_ok=True)
     installed: list[Path] = []
     for row in rows:
-        if row.is_runner:
-            continue  # the image holds it
+        if row.fetches_nothing:
+            continue
         artifact = row.artifacts.get(target)
         if artifact is None:
             raise KeyError(f"{row.name} pins no artifact for {target}")
@@ -886,7 +902,7 @@ def check(rows: Sequence[PinnedCli], bindir: Path, *, home_base: Path) -> None:
     refuse any binary that does not report its row's version."""
     bindir = bindir.resolve()  # the binary runs with its fresh home as the cwd
     for row in rows:
-        if row.is_runner:
+        if row.fetches_nothing:
             continue  # no binary to ask
         home = make_home(home_base, row)
         try:

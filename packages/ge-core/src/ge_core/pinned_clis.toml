@@ -18,6 +18,10 @@ gemini-cli = {}
 grok-build = {}
 # No switch was measured (2026-11-17). A pin installs one lab package.
 cursor-cli = {}
+# Neither installs a release on its own: opencode 1.19.6 only checks (cli/upgrade.ts), and
+# pi 1.8.0 updates only through `pi update` (docs/cli.md); read 2026-12-22, not probed.
+opencode = {}
+pi = {}
 
 [[cli]]
 name = "codex"
@@ -245,3 +249,56 @@ harbor_logs = ""
 harbor_source = "result.json"
 harbor_siblings = ["subagents.json", "summary.json"]
 project_file = "langgraph.json"
+
+# OpenCode and Pi run only on Open Code Review's runner, whose runners.toml row installs this
+# version. Neither takes a sign-in; both call Chat Completions, as their Harbor agents do.
+[[cli]]
+name = "opencode"
+version = "1.19.6"
+
+[cli.run]
+external_only = true
+skills_dir = ".config/opencode/skills"
+argv = ["run", "--auto", "--format", "json", "--model", "ge-gateway/{model}", "{effort_args}", "--", "{prompt}"]
+effort = ["--variant", "{effort}"]
+efforts = ["low", "medium", "high", "xhigh", "max"]
+api_key_env = "OPENAI_API_KEY"
+# What the session command writes of its own stdout: OpenCode keeps sessions in SQLite.
+traces = [".opencode-sessions/*.jsonl"]
+harbor_agent = "opencode"
+
+# Without `reasoning` and the level's variant, `--variant` sends no effort (probed 2026-12-22).
+# No undo snapshots: parallel sessions on one HOME fight for that repository's lock.
+[cli.run.gateway_files]
+".config/opencode/opencode.json" = '''
+{"snapshot": false, "provider": {"ge-gateway": {
+  "npm": "@ai-sdk/openai-compatible",
+  "options": {"baseURL": "{base_url}", "apiKey": "{env:OPENAI_API_KEY}"},
+  "models": {"{model}": {"reasoning": true, "variants": {
+    "low": {"reasoningEffort": "low"}, "medium": {"reasoningEffort": "medium"},
+    "high": {"reasoningEffort": "high"}, "xhigh": {"reasoningEffort": "xhigh"},
+    "max": {"reasoningEffort": "max"}}}}}}}
+'''
+
+[[cli]]
+name = "pi"
+version = "1.8.0"
+
+[cli.run]
+external_only = true
+skills_dir = ".pi/agent/skills"
+argv = ["--print", "--mode", "json", "--no-approve", "--provider", "ge-gateway", "--model", "{model}", "{effort_args}", "--", "{prompt}"]
+effort = ["--thinking", "{effort}"]
+api_key_env = "OPENAI_API_KEY"
+traces = [".pi/agent/sessions/**/*.jsonl"]
+harbor_agent = "pi"
+
+# Pi lists no xhigh or max for a custom model unless the map names them, and its own answer
+# limit of 16,384 tokens counts reasoning; 32,000 is what OpenCode sends.
+[cli.run.gateway_files]
+".pi/agent/models.json" = '''
+{"providers": {"ge-gateway": {
+  "baseUrl": "{base_url}", "apiKey": "$OPENAI_API_KEY", "api": "openai-completions",
+  "models": [{"id": "{model}", "reasoning": true, "maxTokens": 32000,
+    "thinkingLevelMap": {"xhigh": "xhigh", "max": "max"}}]}}}
+'''

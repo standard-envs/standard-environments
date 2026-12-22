@@ -53,6 +53,7 @@ runs:
         llm_protocol: agent-cli
         llm_model: ${{ steps.card.outputs.model }}
         llm_timeout: "1200"
+        review_concurrency: ${{ steps.card.outputs.concurrency }}
         stream_progress: "true"
         github_token: ${{ inputs.github-token }}
     - name: Report unreviewed files

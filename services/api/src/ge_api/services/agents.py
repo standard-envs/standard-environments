@@ -69,6 +69,7 @@ from ge_core.harbor.harness_registry import HarnessRegistryRow, HarnessRegistryV
 from ge_core.harbor.harness_releases import harness_release
 from ge_core.harbor.launch_options import (
     LaunchOptionRefused,
+    plugin_launch_options,
     user_facing_launch_options,
 )
 from ge_core.harbor.provider_support import (
@@ -187,13 +188,19 @@ async def _harness_versions(
     )
 
 
-def _launch_options(definition: NativeAgentDefinition) -> list[LaunchOptionRead]:
+def _launch_options(
+    definition: NativeAgentDefinition, *, plugin_picks: bool = False
+) -> list[LaunchOptionRead]:
     """A degraded definition skips discovery and a loader failure yields none:
     the roster degrades, it never turns into a 500 (Codex, PR 387)."""
     if definition.error is not None or definition.discovery_fallback:
         return []
     try:
-        options = user_facing_launch_options(definition.name)
+        options = (
+            plugin_launch_options(definition.name)
+            if plugin_picks
+            else user_facing_launch_options(definition.name)
+        )
     except (LaunchOptionRefused, ImportError, ValueError):
         return []
     return [
@@ -978,7 +985,7 @@ async def list_agent_roster(
                 satisfying_credential_source=satisfying_source,
                 credential_choices=credential_choices,
                 credential_choice_required=credential_choice_required,
-                launch_options=_launch_options(definition),
+                launch_options=_launch_options(definition, plugin_picks=plugin_picks),
                 harness_versions=(
                     await _harness_versions(session, definition.name)
                     if harness_versions_enabled and include_models

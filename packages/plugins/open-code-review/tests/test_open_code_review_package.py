@@ -23,6 +23,8 @@ def test_the_card_loads_from_its_manifest_alone(tmp_path):
         "codex",
         "claude-code",
         "antigravity-cli",
+        "opencode",
+        "pi",
     )
 
 
@@ -60,9 +62,13 @@ def test_every_cli_a_review_card_offers_has_a_runner_row_and_a_session_command()
     # A pinned row is named for its binary; `harbor_agent` is the name a card's pick carries.
     runs = [row.get("run", {}) for row in pins["cli"]]
     takes_a_key = {run.get("harbor_agent") for run in runs if "api_key_env" in run}
+    # A CLI that only an external runner installs (OpenCode, Pi) takes a key and no sign-in.
+    no_sign_in = {run.get("harbor_agent") for run in runs if run.get("external_only")}
+    assert not no_sign_in & set(plugin("code-review", PLUGINS).manifest.roles[0].harnesses)
     for name in ("code-review", "open-code-review"):
         for harness in plugin(name, PLUGINS).manifest.roles[0].harnesses:
-            for kind in ("sign_in", *(["api_key"] if harness in takes_a_key else [])):
+            kinds = [] if harness in no_sign_in else ["sign_in"]
+            for kind in (*kinds, *(["api_key"] if harness in takes_a_key else [])):
                 row = runners.row_for(registry, harness, kind)
                 # The platform's own switch keeps each CLI at the version the row installs.
                 assert row.install and pins["update_off"][harness].items() <= row.env.items()
@@ -111,6 +117,41 @@ def test_the_antigravity_row_installs_the_release_the_platform_pins():
         assert artifact["digest"].removeprefix("sha256:") in install
 
 
+def test_the_npm_rows_install_the_release_the_platform_pins():
+    """The app's images never hold these two, so the runner row is what installs the pinned version."""
+    import tomllib
+
+    pins = tomllib.loads((REPO / "packages/ge-core/src/ge_core/pinned_clis.toml").read_text())
+    registry = _review_tool().load_registry()
+    packages = {"opencode": "opencode-ai", "pi": "@earendil-works/pi-coding-agent"}
+    versions = {row["name"]: row["version"] for row in pins["cli"] if row.get("run", {}).get("external_only")}
+
+    assert set(versions) == set(packages)
+    for name, version in versions.items():
+        assert registry[f"{name}-ci"].install == f"npm install -g {packages[name]}@{version}"
+
+
+def test_opencode_sessions_share_no_database_and_print_their_trace():
+    """Eight first sessions on one HOME lost six to its locked database (2026-12-22), and a session
+    whose database is in memory leaves only what it prints."""
+    command = _agent_cli().command("opencode", "xhigh")
+
+    assert "OPENCODE_DB=:memory: " in command and "--variant xhigh -- {prompt}" in command
+    assert command.startswith("set -o pipefail; ") and '| tee "$HOME/.opencode-sessions/' in command
+
+
+def test_a_row_with_no_session_reader_installs_its_cli_and_cannot_start_a_review():
+    """The code review team reads each CLI's own record; it has no reader for these two."""
+    runners = _review_tool()
+    registry = runners.load_registry()
+
+    for name in ("opencode-ci", "pi-ci"):
+        assert registry[name].install
+        for reader in ("parser", "activity"):
+            with pytest.raises(runners.RegistryError, match="no session reader"):
+                getattr(registry[name], reader)
+
+
 def test_the_workflow_reads_the_card_and_no_repository_variable():
     """The card is the only switch and the only source of the model, effort and credential."""
     import yaml
@@ -133,6 +174,7 @@ def test_the_workflow_reads_the_card_and_no_repository_variable():
         "${{ !cancelled() && steps.card.outcome == 'success' && steps.card.outputs.off != 'true' }}"
     )
     assert review["with"]["llm_model"] == "${{ steps.card.outputs.model }}"
+    assert review["with"]["review_concurrency"] == "${{ steps.card.outputs.concurrency }}"
     # Without it a file's failure reaches the log only as "provider or subtask request failed".
     assert review["with"]["stream_progress"] == "true"
     assert "report-unreviewed.sh" in report["run"]
@@ -361,10 +403,19 @@ _SIGN_IN = {
     "files": {".codex/auth.json": '{"tokens": {"refresh_token": "rt_' + "w" * 40 + '"}}'},
     "key_env": None,
 }
+_OPENCODE = {
+    "harness": "opencode",
+    "model": "gpt-6-luna",
+    "effort": "xhigh",
+    "credential": "api_key",
+    "env": {},
+    "files": {".config/opencode/opencode.json": "{}"},
+    "key_env": "OPENAI_API_KEY",
+}
 
 
 @pytest.mark.parametrize("caller", ["workflow", "action"])
-@pytest.mark.parametrize("pick", ["api_key", "sign_in", "off"])
+@pytest.mark.parametrize("pick", ["api_key", "sign_in", "opencode", "off"])
 def test_each_card_step_runs_as_written_against_a_stub_platform(tmp_path, caller, pick):
     """The workflow's and action.yml's `Read the card` runs, taken from their YAML: an on card
     readies the review step and saves a sign-in's login as written; an Off card writes `off=true`."""
@@ -386,7 +437,7 @@ def test_each_card_step_runs_as_written_against_a_stub_platform(tmp_path, caller
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             asked.append((self.path, self.headers["Authorization"], body))
             off = {"detail": {"code": "off", "message": "an admin has switched this plugin off"}}
-            data = json.dumps({"api_key": _ON, "sign_in": _SIGN_IN}.get(pick, off)).encode()
+            data = json.dumps({"api_key": _ON, "sign_in": _SIGN_IN, "opencode": _OPENCODE}.get(pick, off)).encode()
             self.send_response(409 if pick == "off" else 200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(data)))
@@ -449,6 +500,12 @@ def test_each_card_step_runs_as_written_against_a_stub_platform(tmp_path, caller
         assert saved.read_text() == _SIGN_IN["files"][".codex/auth.json"]
         assert saved.stat().st_mode & 0o077 == 0
         assert output.read_text() == "model=gpt-6-luna\n"
+    elif pick == "opencode":
+        # Eight of its sessions at once ran out of memory; the others keep the tool's own eight.
+        assert output.read_text() == "model=gpt-6-luna\nconcurrency=4\n"
+        assert variables["OPENAI_API_KEY"] == "ge-sk-test.secret"
+        assert (home / ".config/opencode/opencode.json").read_text() == "{}"
+        assert "opencode-ai@" in (tmp_path / "npm.log").read_text()
     elif pick == "api_key":
         assert output.read_text() == "model=claude-haiku-5-5\n"
         assert variables["ANTHROPIC_API_KEY"] == "ge-sk-test.secret"

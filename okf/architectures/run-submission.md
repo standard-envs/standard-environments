@@ -5232,6 +5232,12 @@ does. The row takes no sign-in. The runner writes `result.json`, `subagents.json
 chat-model packages through ge-core's `langgraph-runner` extra, which the API package
 requests. The row is offered only to a plugin one of whose `[skill] include` folders holds `langgraph.json`, and that folder is the project it runs
 (`[cli.run] project_file`); settings and launch refuse it for any other.
+
+Since 2026-12-22 the `opencode` and `pi` rows are `external_only` (`[cli.run]`, [ADR-0087](../adrs/adr-0087-runner-installed-clis.md)):
+an external plugin's runner installs them, so they pin no artifact, `pinned_clis` install and
+check skip them, and no image holds them. `plugin_harnesses_for(external=...)` offers them to
+an external plugin only; the settings and launch of a plugin the app runs refuse them
+(`cli_cannot_run`).
 `POST /analyses/launch` checks the settings, the credential's
 health, a live probe and the model against its catalog, then queues an analysis (status
 `queued`, no execution). A second launch of the same plugin on the same target while one is
