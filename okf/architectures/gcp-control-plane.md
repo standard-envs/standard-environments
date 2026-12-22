@@ -313,8 +313,8 @@ and the accounts, database, bucket, image repository and job events it uses. A p
 repository builds and releases the image, so Terraform ignores the service's template and
 traffic. The [root's README](../../infra/refinement/README.md) lists who may do what.
 
-Only the API's account, the worker's account and the job-event push account may call the
-service. A project editor can still get round the lists on the service, its images and its
+Only the API's account, the worker's account and the job-event push account are granted calls to
+the service; the deployer can call it too, through its release role. A project editor can still get round the lists on the service, its images and its
 topic, and Google's default compute account is one until STA-1424 settles that. So the service
 also checks the app's signed claim, and that a job event came from the push account.
 

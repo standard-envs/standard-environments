@@ -8,7 +8,7 @@ private repository. This root holds names only, and Deploy's log is public.
 |---|---|
 | `ge-refinement`, the service | start Batch jobs as the job account, use the bucket, sign in to the database |
 | `ge-refinement-job`, a job's VM | use the bucket, sign in to the database, read the images, report to Batch, write logs |
-| `ge-refinement-deployer`, the private repository's `deploy.yml` on `main` | write images, update the service, act as the service's account |
+| `ge-refinement-deployer`, the private repository's `deploy.yml` on `main` | write images, update the service and call it, act as the service's account |
 | `ge-refinement-push`, Pub/Sub | call the service with job events |
 
 The app's API (`ge-dev-runtime`) and worker (`ge-batch-worker`) may call the service, and the

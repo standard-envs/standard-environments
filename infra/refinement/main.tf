@@ -63,7 +63,8 @@ resource "google_cloud_run_v2_service" "refinement" {
   }
 }
 
-# The full list of callers: one added by hand is removed on the next release.
+# The full list for this role: one added by hand is removed on the next release. The deployer can
+# call the service too, since run.developer includes run.routes.invoke.
 resource "google_cloud_run_v2_service_iam_binding" "callers" {
   name     = google_cloud_run_v2_service.refinement.name
   location = var.region
