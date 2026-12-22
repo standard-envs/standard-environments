@@ -1,0 +1,28 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1233"
+  at: "2026-12-22T04:13:06.780394Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited lineup-default and empty-board passages against asked, selected, boardLineup, the report reads and launch in benchmark-analyze.tsx, and lineup and noRunGroup in analyze-board.tsx. Other sections were not rechecked."
+  details: "The board opens on every row; other readers keep one; a full_rounds board with no row draws no lineup or card."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-1233"
+  at: "2026-12-22T04:13:06.780394Z"
+  kind: reread
+  status: pass
+  method: "Re-read the edited lineup-default and empty-board passages against asked, selected, boardLineup, the report reads and launch in benchmark-analyze.tsx, and lineup and noRunGroup in analyze-board.tsx. Other sections were not rechecked."
+  details: "The board opens on every row; other readers keep one; a full_rounds board with no row draws no lineup or card."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1233"
+  at: "2026-12-22T04:13:10.819502Z"
+  kind: reread
+  status: pass
+  method: "Read the added sentence against the two Analyze guide changes. Other sections of docs-authoring were not rechecked."
+  details: "Recorded the lineup paragraph and empty-board sentence of the Analyze guide."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1233"
+  at: "2026-12-22T04:13:14.102483Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched campaigns.md for lineup, top row, No complete round, empty board, benchmark-analyze, analyze-board.tsx, Export CSV and full_rounds, no matches. The note was not otherwise read."
+  details: "Named because it depends on analyze-board.md; round conversion is unchanged."
