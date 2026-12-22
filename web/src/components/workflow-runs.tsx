@@ -141,9 +141,10 @@ function WorkflowRunRow({
     initialDataUpdatedAt: seededAt,
     staleTime: Infinity,
   });
-  const open = detail.data?.ended_at === null;
-  useLiveSubjects(open ? [liveSubject.traceRun(run.run_id)] : [], key);
   const shown = newer(run, seededAt, detail) ?? run;
+  // The value on screen, not the single-run read: a folder notice can reopen a run
+  // the row last read as ended, and that row has to hear its own updates again.
+  useLiveSubjects(shown.ended_at === null ? [liveSubject.traceRun(run.run_id)] : [], key);
   return (
     <li aria-label={shown.name} className="flex flex-wrap items-center gap-2">
       <Link

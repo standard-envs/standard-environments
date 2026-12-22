@@ -134,6 +134,28 @@ it("asks before ending a run and shows it ended once the server accepts", async 
   await waitFor(() => expect(end).toHaveBeenCalledWith(WORKFLOW, "mac", "nightly"));
 });
 
+it("updates a run again after a folder notice reopens it", async () => {
+  const open = run({ run_id: "r-open", name: "open-run" });
+  const list = vi.spyOn(runsApi, "fetchWorkflowRuns").mockResolvedValue([open]);
+  const one = vi.spyOn(runsApi, "fetchWorkflowRun").mockResolvedValue({
+    ...open, ended_at: "2026-12-22T01:00:00Z", sessions: [],
+  });
+
+  renderList(false);
+  const row = await screen.findByRole("listitem", { name: "open-run" });
+  act(() => emitChange([`trace_run:${open.run_id}`]));
+  await waitFor(() => expect(within(row).getByText("ended")).toBeInTheDocument());
+
+  list.mockResolvedValue([open]);
+  act(() => emitChange([`trace_folder:${WORKFLOW}`]));
+  await waitFor(() => expect(within(row).getByText("running")).toBeInTheDocument());
+
+  one.mockResolvedValue({ ...open, session_count: 9, sessions: [] });
+  act(() => emitChange([`trace_run:${open.run_id}`]));
+  await waitFor(() => expect(within(row).getByText(/9 sessions/)).toBeInTheDocument());
+  expect(one).toHaveBeenCalledTimes(2);
+});
+
 it("keeps the choice open and says so when ending a run fails", async () => {
   vi.spyOn(runsApi, "fetchWorkflowRuns").mockResolvedValue([run({ name: "nightly" })]);
   vi.spyOn(runsApi, "endWorkflowRun").mockRejectedValue(new Error("down"));
