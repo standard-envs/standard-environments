@@ -15,7 +15,9 @@ sources:
   - "packages/ge-core/src/ge_core/harbor/provider_support.py"
   - "packages/ge-core/tests/test_team_credentials.py"
   - "services/api/src/ge_api/db/tables/jobs.py"
+  - "services/api/src/ge_api/routers/cli_proxy.py"
   - "services/api/src/ge_api/routers/team_plans.py"
+  - "services/api/src/ge_api/services/api_proxy.py"
   - "services/api/src/ge_api/services/team_submission.py"
   - "services/api/tests/test_team_jobs.py"
   - "services/api/tests/test_team_plans.py"
@@ -124,6 +126,13 @@ credential and list the API reads itself. Agreed at the plan stop on
 lists the refusals. A proxy's recorded family is the only protocol evidence
 stored, so Responses support is still unproven at admission. The judge CLI's
 version is checked but not stored.
+
+For CLI API proxy seats and verifiers, `ProxyUse.team_seat` and
+`ProxyUse.team_judge` sign `job_id`, `workflow_run_id`, `role`, `seat`, one
+exact model slug, `channel`, and explicit `protocol`, keeping public proxy keys
+mediated through `/cli-proxy` and enforcing active attempt, binding match,
+exact model, and protocol operations (including explicit native Gemini
+`/v1beta/models/{model}:{action}`) fail-closed ([ADR-0040](adr-0040-cli-api-proxy.md)).
 
 Team preview uses stored prices
 and leaves self-hosted seats and judges unpriced. It cannot prove access.

@@ -26,11 +26,14 @@ from ge_cli_core.models.model_providers import (
     CODEX_EFFORT_ORDER,
     MODEL_PROVIDERS,
     PROXY_PROVIDERS,
+    TEAM_CLI_CAPABILITIES,
     ModelProvider,
+    ModelSurface,
     litellm_byok_provider,
     provider_for_harness,
 )
 from ge_cli_core.models.provider_upstreams import provider_upstream
+from ge_cli_core.team import TEAM_HARNESS
 from ge_core.adapters.direct_openrouter_gateway import SystemResolver
 from ge_core.adapters.litellm_proxy import BYOK_MODEL_NAME_LENGTH
 from ge_core.adapters.self_hosted_probe import (
@@ -50,7 +53,7 @@ from ge_core.models.credential import (
     CredentialShapeRejected,
     credential_source_for,
 )
-from ge_core.models.self_hosted import address_is_public
+from ge_core.models.self_hosted import address_is_public, validate_public_base_url
 from ge_core.pinned_clis import pinned_cli
 from ge_core.ports.gateway_route import (
     GatewayChannel,
@@ -398,11 +401,142 @@ def supports_proxy(harness: str) -> bool:
     )
 
 
-def proxy_address(credential: UserCredential) -> str:
-    """A public CLI connects directly. Only private sockets need the API's tailnet."""
+PROXY_MODEL_SLUG_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._:-]*$")
+GEMINI_MODEL_SLUG_RE = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]*$")
+GEMINI_NATIVE_CHANNEL_NAME = "gemini-native"
+TEAM_PROXY_PROTOCOLS: frozenset[str] = frozenset(
+    {"messages", "responses", "chat_completions", "openai", "gemini"}
+)
+GEMINI_NATIVE_PROVIDERS: frozenset[CredentialProvider] = frozenset(
+    {CredentialProvider.ANTIGRAVITY, CredentialProvider.GOOGLE}
+)
+GEMINI_NATIVE_HARNESSES: frozenset[str] = frozenset({"antigravity-cli", "gemini-cli"})
+GEMINI_NATIVE_PROXY_CHANNEL = GatewayChannel(
+    harbor_provider="google",
+    harbor_model_prefix=None,
+    reported_model_prefix=None,
+    api_key_env="GEMINI_API_KEY",
+    base_url_env="GOOGLE_GEMINI_BASE_URL",
+    base_url_suffix="",
+)
+
+
+def _require_nonempty_str(value: object, message: str) -> str:
+    """Require a trimmed non-empty string with no surrounding whitespace."""
+    if not isinstance(value, str) or not value or value != value.strip():
+        raise CredentialShapeRejected(message)
+    return value
+
+
+def _valid_proxy_model(model: object, *, protocol: str) -> str:
+    """Validate one exact proxy model slug without path separators or traversal."""
+    slug = _require_nonempty_str(model, "Missing exact proxy model")
+    pattern = GEMINI_MODEL_SLUG_RE if protocol == "gemini" else PROXY_MODEL_SLUG_RE
+    if ".." in slug or not pattern.fullmatch(slug):
+        raise CredentialShapeRejected("Invalid proxy model identifier")
+    return slug
+
+
+def _team_proxy_route_exists(
+    harness: str, protocol: str, provider: CredentialProvider | None = None
+) -> bool:
+    """Check TEAM_CLI_CAPABILITIES for one reviewed proxy route."""
+    for capability in TEAM_CLI_CAPABILITIES:
+        if capability.harness != harness:
+            continue
+        for route in capability.routes:
+            if route.mode != "proxy" or route.protocol != protocol:
+                continue
+            if (
+                provider is not None
+                and MODEL_PROVIDERS[route.provider_id].credential_provider
+                is not provider
+            ):
+                continue
+            return True
+    return False
+
+
+def team_proxy_channel_for(
+    harness: str, protocol: str, *, provider: CredentialProvider | None = None
+) -> tuple[str, GatewayChannel]:
+    """Resolve the explicit channel name and delivery settings for one team proxy."""
+    if protocol not in TEAM_PROXY_PROTOCOLS:
+        raise CredentialShapeRejected("Unsupported team proxy protocol")
+    if protocol == "gemini":
+        if harness not in GEMINI_NATIVE_HARNESSES:
+            raise CredentialShapeRejected("Unsupported native Gemini proxy harness")
+        if provider is not None and provider not in GEMINI_NATIVE_PROVIDERS:
+            raise CredentialShapeRejected("Unsupported native Gemini proxy provider")
+        return GEMINI_NATIVE_CHANNEL_NAME, GEMINI_NATIVE_PROXY_CHANNEL
+    if not _team_proxy_route_exists(harness, protocol, provider):
+        raise CredentialShapeRejected("Unsupported team proxy harness or protocol")
+    try:
+        channel = gateway_channel_for(harness)
+    except ValueError as exc:
+        raise CredentialShapeRejected(str(exc)) from None
+    expected_provider = "anthropic" if protocol == "messages" else "openai"
+    if (
+        channel.harbor_provider != expected_provider
+        or channel.agent_kwargs.get("llm_type") == "litellm"
+    ):
+        raise CredentialShapeRejected("Incompatible team proxy delivery channel")
+    return harness, channel
+
+
+def validate_team_proxy_binding(
+    binding: Mapping[str, Any], *, provider: CredentialProvider | None = None
+) -> tuple[CredentialProvider, str, str, str]:
+    """Validate one frozen team proxy binding without inferring wire support."""
+    if not isinstance(binding, Mapping):
+        raise CredentialShapeRejected("Missing frozen team proxy binding")
+    if (
+        binding.get("kind") != CredentialKind.API_PROXY.value
+        or binding.get("route") != "proxy"
+    ):
+        raise CredentialShapeRejected("Team proxy grant requires a proxy binding")
+    raw_provider = binding.get("provider")
+    if not isinstance(raw_provider, str):
+        raise CredentialShapeRejected("Unsupported team proxy provider")
+    try:
+        bound_provider = CredentialProvider(raw_provider)
+    except ValueError:
+        raise CredentialShapeRejected("Unsupported team proxy provider") from None
+    if provider is not None and bound_provider is not provider:
+        raise CredentialShapeRejected("Team proxy provider mismatch")
+    protocol = _require_nonempty_str(
+        binding.get("protocol"), "Missing explicit team proxy protocol"
+    )
+    if protocol not in TEAM_PROXY_PROTOCOLS:
+        raise CredentialShapeRejected("Unsupported team proxy protocol")
+    if protocol == "gemini":
+        if bound_provider not in GEMINI_NATIVE_PROVIDERS:
+            raise CredentialShapeRejected("Unsupported native Gemini proxy provider")
+    elif bound_provider not in PROXY_PROVIDERS:
+        raise CredentialShapeRejected("Unsupported team proxy provider")
+    harness = _require_nonempty_str(
+        binding.get("harness"), "Missing team proxy harness"
+    )
+    team_proxy_channel_for(harness, protocol, provider=bound_provider)
+    model = _valid_proxy_model(binding.get("model"), protocol=protocol)
+    return bound_provider, harness, model, protocol
+
+
+def _judge_harness_supported(harness: str, protocol: str) -> bool:
+    """Confirm the harness can serve a team judge on this proxy protocol."""
+    if protocol == "gemini":
+        return harness in GEMINI_NATIVE_HARNESSES
+    return any(
+        row.harness == harness and row.serves(ModelSurface.JUDGE)
+        for row in MODEL_PROVIDERS.values()
+    )
+
+
+def proxy_address(credential: UserCredential, *, mediated: bool = False) -> str:
+    """Public ordinary calls go direct; private and mediated team calls use the API."""
     if not credential.proxy_url:
         raise CredentialShapeRejected("Missing CLI proxy URL")
-    if not credential.tailnet_id:
+    if not credential.tailnet_id and not mediated:
         return credential.proxy_url
     origin = os.environ.get("GE_WORKER_TASK_QA_API_URL") or os.environ.get(
         "GE_API_WEB_ORIGIN", ""
@@ -414,6 +548,19 @@ def proxy_address(credential: UserCredential) -> str:
     return f"{origin.rstrip('/')}/api/cli-proxy/{credential.credential_id}"
 
 
+def _is_team_harness_job(config: Mapping[str, Any]) -> bool:
+    """Return True when the job config launches only the hosted team harness."""
+    agents = config.get("agents")
+    return (
+        isinstance(agents, list)
+        and bool(agents)
+        and all(
+            isinstance(entry, Mapping) and entry.get("name") == TEAM_HARNESS
+            for entry in agents
+        )
+    )
+
+
 @dataclass(frozen=True)
 class ProxyUse:
     """The launch and model choices allowed on one private CLI connection."""
@@ -422,6 +569,10 @@ class ProxyUse:
     subject: str
     models: tuple[str, ...]
     generation: str | None = None
+    role: str | None = None
+    seat: str | None = None
+    channel: str | None = None
+    protocol: str | None = None
 
     @classmethod
     def job(
@@ -432,6 +583,10 @@ class ProxyUse:
     ) -> "ProxyUse":
         """Bind the agent and verifier to their own selections and workflow."""
         config = job.harbor_job_config
+        if _is_team_harness_job(config):
+            raise CredentialShapeRejected(
+                "Team jobs require a seat or judge team proxy grant"
+            )
         if role is CredentialRole.JUDGE:
             names = [row.value for row in job.env if row.name == "REWARDKIT_MODEL"]
             if judge_defaults:
@@ -446,6 +601,111 @@ class ProxyUse:
             tuple(name for name in names if name),
             job.workflow_run_id,
         )
+
+    @classmethod
+    def team_seat(
+        cls,
+        job: JobSubmission,
+        seat_name: str,
+        binding: Mapping[str, Any],
+    ) -> "ProxyUse":
+        """Bind one team seat grant to its frozen model, channel and protocol."""
+        generation = _require_nonempty_str(
+            job.workflow_run_id, "Team proxy grant requires an active workflow run"
+        )
+        seat = _require_nonempty_str(seat_name, "Team proxy grant requires a seat name")
+        bound_provider, harness, model, protocol = validate_team_proxy_binding(binding)
+        channel, _ = team_proxy_channel_for(harness, protocol, provider=bound_provider)
+        return cls(
+            kind="team",
+            subject=str(job.job_id),
+            models=(model,),
+            generation=generation,
+            role=CredentialRole.AGENT.value,
+            seat=seat,
+            channel=channel,
+            protocol=protocol,
+        )
+
+    @classmethod
+    def team_judge(
+        cls,
+        job: JobSubmission,
+        binding: Mapping[str, Any],
+    ) -> "ProxyUse":
+        """Bind an independent team verifier grant to its frozen binding."""
+        generation = _require_nonempty_str(
+            job.workflow_run_id, "Team proxy grant requires an active workflow run"
+        )
+        bound_provider, harness, model, protocol = validate_team_proxy_binding(binding)
+        if not _judge_harness_supported(harness, protocol):
+            raise CredentialShapeRejected("Unsupported team judge proxy harness")
+        channel, _ = team_proxy_channel_for(harness, protocol, provider=bound_provider)
+        return cls(
+            kind="team",
+            subject=str(job.job_id),
+            models=(model,),
+            generation=generation,
+            role=CredentialRole.JUDGE.value,
+            seat=None,
+            channel=channel,
+            protocol=protocol,
+        )
+
+
+def validate_team_proxy_use(
+    use: ProxyUse, *, provider: CredentialProvider | None = None
+) -> tuple[UUID, str, str, str, str | None, str, str]:
+    """Validate every field of a team ProxyUse fail closed."""
+    if use.kind != "team":
+        raise CredentialShapeRejected("Expected a team proxy grant")
+    try:
+        job_id = UUID(use.subject)
+    except (TypeError, ValueError):
+        raise CredentialShapeRejected("Invalid team proxy job subject") from None
+    generation = _require_nonempty_str(
+        use.generation, "Missing team proxy workflow generation"
+    )
+    protocol = _require_nonempty_str(use.protocol, "Missing team proxy protocol")
+    if protocol not in TEAM_PROXY_PROTOCOLS:
+        raise CredentialShapeRejected("Unsupported team proxy protocol")
+    if not isinstance(use.models, (tuple, list)) or len(use.models) != 1:
+        raise CredentialShapeRejected("Team proxy grant requires one exact model")
+    model = _valid_proxy_model(use.models[0], protocol=protocol)
+    role = _require_nonempty_str(use.role, "Missing team proxy role")
+    if role == CredentialRole.AGENT.value:
+        seat: str | None = _require_nonempty_str(use.seat, "Missing team proxy seat")
+    elif role == CredentialRole.JUDGE.value:
+        if use.seat is not None:
+            raise CredentialShapeRejected("Judge team proxy grant cannot name a seat")
+        seat = None
+    else:
+        raise CredentialShapeRejected("Unsupported team proxy role")
+    channel = _require_nonempty_str(use.channel, "Missing team proxy channel")
+    if protocol == "gemini":
+        if channel != GEMINI_NATIVE_CHANNEL_NAME:
+            raise CredentialShapeRejected("Invalid native Gemini proxy channel")
+        if provider is not None and provider not in GEMINI_NATIVE_PROVIDERS:
+            raise CredentialShapeRejected("Unsupported native Gemini proxy provider")
+    else:
+        team_proxy_channel_for(channel, protocol, provider=provider)
+        if role == CredentialRole.JUDGE.value and not _judge_harness_supported(
+            channel, protocol
+        ):
+            raise CredentialShapeRejected("Unsupported team judge proxy harness")
+    return job_id, generation, model, role, seat, channel, protocol
+
+
+def _serialize_proxy_use(use: ProxyUse) -> str:
+    """Keep ordinary grant payloads compact while serializing all team fields."""
+    raw = asdict(use)
+    if use.kind != "team":
+        raw = {
+            k: v
+            for k, v in raw.items()
+            if k in {"kind", "subject", "models", "generation"} or v is not None
+        }
+    return json.dumps(raw, separators=(",", ":"))
 
 
 def proxy_signing_key(credential: UserCredential, key: str) -> str:
@@ -462,12 +722,24 @@ def proxy_signing_key(credential: UserCredential, key: str) -> str:
 
 
 def proxy_key(credential: UserCredential, key: str, use: ProxyUse | None) -> str:
-    """Use a direct public key or a launch-specific private grant."""
+    """Sign team and private grants; keep public ordinary proxies direct."""
+    if use is not None and use.kind == "team":
+        if credential.kind is not CredentialKind.API_PROXY or not credential.proxy_url:
+            raise CredentialShapeRejected("Missing API proxy credential")
+        if not credential.tailnet_id:
+            try:
+                validate_public_base_url(credential.proxy_url)
+            except ValueError as exc:
+                raise CredentialShapeRejected(str(exc)) from None
+        validate_team_proxy_use(use, provider=credential.provider)
+        subject = _serialize_proxy_use(use)
+        signing = proxy_signing_key(credential, key)
+        return signed_tokens.mint_without_expiry(subject, "cli-proxy", signing, {})
     if not credential.tailnet_id:
         return key
     if use is None:
         raise CredentialShapeRejected("Missing private CLI launch")
-    subject = json.dumps(asdict(use), separators=(",", ":"))
+    subject = _serialize_proxy_use(use)
     signing = proxy_signing_key(credential, key)
     if use.kind == "review":
         # Both external review workflows end after 60 minutes and have no GE run row.
@@ -482,6 +754,32 @@ def proxy_material(
     use: ProxyUse | None = None,
 ) -> CredentialMaterial:
     """Use the selected CLI's own key and base URL variables in its role alone."""
+    if use is not None and use.kind == "team":
+        _, _, _, _, _, channel_name, protocol = validate_team_proxy_use(
+            use, provider=credential.provider
+        )
+        if protocol == "gemini":
+            if harness is not None and harness not in GEMINI_NATIVE_HARNESSES:
+                raise CredentialShapeRejected("Harness disagrees with Gemini channel")
+            channel = GEMINI_NATIVE_PROXY_CHANNEL
+        else:
+            if harness is not None and harness != channel_name:
+                raise CredentialShapeRejected("Harness disagrees with team channel")
+            _, channel = team_proxy_channel_for(
+                channel_name, protocol, provider=credential.provider
+            )
+        address = proxy_address(credential, mediated=True)
+        values = channel.runtime_env(
+            key=proxy_key(credential, key, use), base_url=address
+        )
+        return CredentialMaterial(
+            env=values,
+            proxy_model_keys={},
+            proxy_url=address,
+            proxy_key_env=channel.api_key_env,
+            unset=PROVIDER_ENV_SURFACE.difference(values),
+            source=credential_source_for(credential.kind),
+        )
     if harness is None:
         harness = next(
             (
@@ -496,12 +794,11 @@ def proxy_material(
     )
     address = proxy_address(credential)
     model_keys: dict[str, str] = {}
-    values: dict[str, str]
+    values = {}
     if credential.tailnet_id and use and use.kind == "job" and len(use.models) > 1:
         for model in use.models:
             slug = model.rsplit("/", 1)[-1]
             model_keys[slug] = proxy_key(credential, key, replace(use, models=(model,)))
-        values = {}
     else:
         values = channel.runtime_env(
             key=proxy_key(credential, key, use), base_url=address

@@ -1,0 +1,42 @@
+- note: "okf/adrs/adr-0040-cli-api-proxy.md"
+  by: "agy/sta-1073e-cli-proxy-team-scope"
+  at: "2026-12-22T14:44:08.468341Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0040 in full (lines 1-118) against post-edit services/api/src/ge_api/services/api_proxy.py (lines 405-821), services/api/src/ge_api/routers/cli_proxy.py (lines 1-714), and web/src/app/api/cli-proxy/{forward.ts,[credential]/v1/[...operation]/route.ts,[credential]/v1beta/models/[modelAction]/route.ts}."
+  details: "Documented hosted team ProxyUse grants, mediated public proxy pinned-IP HTTPS, strict protocol/model/binding verification, and native Gemini v1beta route."
+- note: "okf/adrs/adr-0082-team-credentials.md"
+  by: "agy/sta-1073e-cli-proxy-team-scope"
+  at: "2026-12-22T14:44:11.266649Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0082 in full (lines 1-135) against post-edit services/api/src/ge_api/services/api_proxy.py (lines 405-821) and services/api/src/ge_api/routers/cli_proxy.py (lines 1-714)."
+  details: "Cross-referenced Slice 10 team ProxyUse signing, mediated public proxy keys, and fail-closed /cli-proxy verification including native Gemini v1beta."
+- note: "okf/architectures/platform-gateway.md"
+  by: "agy/sta-1073e-cli-proxy-team-scope"
+  at: "2026-12-22T14:44:14.019799Z"
+  kind: reread
+  status: pass
+  method: "Read the 'CLI API proxy credentials (STA-852)' section (lines 151-228) against post-edit services/api/src/ge_api/services/api_proxy.py (lines 405-821), services/api/src/ge_api/routers/cli_proxy.py (lines 1-714), and web/src/app/api/cli-proxy/{forward.ts,[credential]/v1/[...operation]/route.ts,[credential]/v1beta/models/[modelAction]/route.ts}. The rest of the note was not read for this record."
+  details: "Documented hosted team proxy mediation, pinned-IP public proxy transport, binding/protocol enforcement, and native Gemini v1beta bridge."
+- note: "okf/architectures/in-app-docs.md"
+  by: "agy/sta-1073e-cli-proxy-team-scope"
+  at: "2026-12-22T14:44:16.789538Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all three notes for cli-proxy and v1beta (0 matches); flagged only via web/src/proxy.ts and web/src/proxy.test.ts matcher addition for /api/cli-proxy/<uuid>/v1beta/models/<model>:<action>. The bodies were not re-read."
+  details: "Added exact native Gemini cli-proxy exclusion to web/src/proxy.ts and web/src/lib/proxy-matcher.ts."
+- note: "okf/architectures/security-threat-model.md"
+  by: "agy/sta-1073e-cli-proxy-team-scope"
+  at: "2026-12-22T14:44:16.789538Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all three notes for cli-proxy and v1beta (0 matches); flagged only via web/src/proxy.ts and web/src/proxy.test.ts matcher addition for /api/cli-proxy/<uuid>/v1beta/models/<model>:<action>. The bodies were not re-read."
+  details: "Added exact native Gemini cli-proxy exclusion to web/src/proxy.ts and web/src/lib/proxy-matcher.ts."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "agy/sta-1073e-cli-proxy-team-scope"
+  at: "2026-12-22T14:44:16.789538Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched all three notes for cli-proxy and v1beta (0 matches); flagged only via web/src/proxy.ts and web/src/proxy.test.ts matcher addition for /api/cli-proxy/<uuid>/v1beta/models/<model>:<action>. The bodies were not re-read."
+  details: "Added exact native Gemini cli-proxy exclusion to web/src/proxy.ts and web/src/lib/proxy-matcher.ts."

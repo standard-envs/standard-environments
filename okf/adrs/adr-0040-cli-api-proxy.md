@@ -4,7 +4,7 @@ title: "ADR-0040: Run CLIs through a user’s API proxy"
 description: "Each provider login binds its proxy URL and client key. The selected CLI uses that connection directly."
 resource: "services/api/src/ge_api/services/api_proxy.py"
 tags: [adr, credentials, gateway, plugins]
-timestamp: "2026-12-12"
+timestamp: "2026-12-22"
 status: stable
 sources:
   - "services/api/src/ge_api/services/api_proxy.py"
@@ -84,3 +84,35 @@ have no quote. An absent rate is distinct from a published zero rate.
 Downgrading requires retiring saved tailnets, proxy credentials and routes
 the previous schema cannot represent. The migrations stop before discarding
 those records or replacing unknown prices with invented amounts.
+
+## Hosted team proxy launch scope (2026-12-22, STA-1073)
+
+Hosted team seats and verifiers mint dedicated `ProxyUse(kind="team", ...)`
+grants (`ProxyUse.team_seat`, `ProxyUse.team_judge`) from a frozen proxy
+binding, signing `job_id`, `workflow_run_id`, `role` (`agent` or `judge`),
+`seat` (for agents), one exact model slug, `channel`, and explicit `protocol`
+(`messages`, `responses`, `chat_completions`, `openai`, or native `gemini`).
+`ProxyUse.job` refuses `team-harness` jobs so team launches cannot fall back to
+a credential's full saved model list.
+
+Team grants keep public proxy client keys inside mediation: `proxy_material`
+uses `proxy_address(..., mediated=True)` and signs a JWT through `proxy_key`
+even when `tailnet_id` is unset. At `/cli-proxy`, private proxies keep
+`peer_transport` leasing while public team proxies resolve DNS with
+`public_address`, refuse non-public or mixed answers, and pin the checked IP
+with `Host` and TLS SNI (`public_transport`).
+
+Before and after spooling each request body, `/cli-proxy` checks that the
+credential is live and unrotated, the job is `RUNNING` with matching
+`workflow_run_id`, `submitted_by`, and no `cancel_requested_at`, the stored
+`JobSeatCredential.binding` (for `agent`) or `JobCredential(JUDGE)` plus
+`JobEnv` `REWARDKIT_JUDGE`/`REWARDKIT_MODEL` (for `judge`) matches the grant's
+credential, exact model, channel, and protocol with no empty-list fallback and
+no prefix stripping, and the HTTP path matches the signed protocol:
+`/v1/messages` and `/v1/messages/count_tokens` (`messages`), `/v1/responses`
+and `/v1/responses/compact` (`responses`), `/v1/chat/completions`
+(`chat_completions`, `openai`), or `POST /v1beta/models/{model}:{action}` for
+`generateContent`, `streamGenerateContent`, and `countTokens` (`gemini`,
+authenticating upstream with `x-goog-api-key` and refusing `?key=` query
+parameters). Ordinary single-agent, chat, analysis, and review callers keep
+their existing proxy scope and direct-public behavior.
