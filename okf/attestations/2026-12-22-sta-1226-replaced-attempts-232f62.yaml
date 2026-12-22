@@ -24,3 +24,17 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: named because agent_receipts.py or analyze-board.md changed. Searched custom-benchmarks.md for agent_receipt, retried, a retry and replaced_by_retry, and campaigns.md for replaced, retry, retries, Trial outcomes and analyze-board; the lines found describe _parent_job, replaced_by_retry and spend, which did not change. The notes were not re-read."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1226-replaced-attempts"
+  at: "2026-12-22T08:59:16.105691Z"
+  kind: reread
+  status: pass
+  method: "Review round 1: re-read the edited line on what the Analyze guide covers against the rewritten replaced-attempt sentences of docs_seed/analyze.json. The rest of the note was not re-read."
+  details: "The line names the subject and no longer restates which figures count a replaced attempt."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1226-replaced-attempts"
+  at: "2026-12-22T08:59:18.765814Z"
+  kind: reread
+  status: pass
+  method: "Review round 1: re-read the edited start-up pass sentence against CONFIGURATION_FIELDS in analyze_stats.py. The rest of the note was not re-read."
+  details: "Grammar only: a configuration without a field that CONFIGURATION_FIELDS names."

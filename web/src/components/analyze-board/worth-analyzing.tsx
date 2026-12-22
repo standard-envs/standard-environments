@@ -107,6 +107,8 @@ export function WorthAnalyzing({ model, board, source, computedAt, userId }: {
   if (read.isError) return <p className="text-sm text-muted">Could not read what is new.</p>;
   if (!read.data || !trials.length) return null;
   // An attempt a retry replaced is never offered here, so the total leaves it out too.
+  // Review (#4328): a board stored before `replaced` never held those attempts in `trial_ids`,
+  // so its total is right as well.
   const replaced = new Set(model.ids.flatMap((id) => model.cfg[id].replaced ?? []));
   const covered = new Set(model.ids.flatMap((id) => model.cfg[id].trial_ids ?? []).filter((id) => !replaced.has(id)));
   const rows = worthRows(model, new Set(trials), issues.data ?? []);

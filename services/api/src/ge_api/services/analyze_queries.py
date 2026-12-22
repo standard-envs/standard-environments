@@ -36,6 +36,9 @@ raw AS (
      -- inputs, nor a key the registry dropped whose rows are still stored (STA-110).
      AND (x.metric_key IN ({MEASURES})
           OR starts_with(x.metric_key, '{REWARD_PREFIX}')){ONLY_METRIC}
+     -- Review, PR 4328. No `score_reward` test here or in `TASKS`: a run scored without
+     -- one still has its cost, tokens and time, which that test would drop, and no
+     -- eligible scored outcome on production lacks one (2026-12-22).
    WHERE c.outcome_class = 'scored' AND c.eligible)
 """
 
