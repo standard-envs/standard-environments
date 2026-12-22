@@ -2981,9 +2981,11 @@ and its regrade are two listed runs with at most one graded trial between them.
 `services/imported_runs.py` states the label (control, partial, regrade, ungraded, in that
 order), the models and the comparison key for `RunRead.imported`, `RunTrialSummaryRead.imported`,
 `TrialDetail.imported` and `task_run_totals`. On a run row `comparison` is set whenever the import is
-comparable and has a configuration, a superseded original included. `task_run_totals` adds a total
-for each task version and comparison on the page over the viewer's unpurged imports that
-count (`scored_import`), and sends no statement for it when the page holds no comparable import.
+comparable and has a configuration, including a superseded original for row display. A superseded
+original keeps its row but is excluded from `pass@k` and totals: `task_run_totals` counts only the
+viewer's unpurged imports that pass `scored_import` (`authoritative`, `outcome_class == "scored"`,
+`score_reward` not null, `status == SUCCEEDED`, and `solved` not null), and sends no statement for
+them when the page holds no comparable import.
 
 In the web app a run row's own `imported` record decides how an import shows
 ([private job history](../datasets/custom-benchmarks.md#private-job-history)). The task table groups by

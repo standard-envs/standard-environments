@@ -87,3 +87,9 @@
   kind: reread
   status: pass
   method: "Read lines 2955-2990 (output shown) after editing lines 2977-2979; verified services/imported_runs.py callers are runs.py (RunRead.imported, RunTrialSummaryRead.imported), trial_projection.py (TrialDetail.imported) and run_totals.py (task_run_totals). Not read: lines 1-2954."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "agy/sta-1077d-retire-imported-history-route"
+  at: "2026-12-22T11:26:50.495349Z"
+  kind: reread
+  status: pass
+  method: "Read lines 2970-2992 (output shown) after clarifying superseded-original exclusion from pass@k and totals; verified scored_import predicates at services/api/src/ge_api/services/imported_runs.py:74-82 and _import_totals gate at services/api/src/ge_api/services/run_totals.py:189-196. Not read: lines 1-2969."
