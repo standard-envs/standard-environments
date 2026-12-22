@@ -118,6 +118,31 @@ It moved an administrator's first drawn board by a median of 9 ms
 on about 725 (95% interval 1 to 16, 135 paired visits). With 100 ms of network delay the
 median was 6 ms (-18 to 13, 55 pairs), which shows no difference.
 
+For STA-1433 we timed a link to the first group in local Chromium, from
+visit start until the first board heading appeared in the DOM. Each visit
+had a fresh query cache, a simulated replica, 16 ms HTTP responses and a
+35 ms stream handshake. Warm pages held the evidence in Zero. Cold pages
+had no stored row. We ran the custom page with separate evidence after
+the other four cases, using the same bundles and protocol.
+
+We alternated which version ran first, excluded one warm-up pair per case
+and kept all 40 measured pairs per case. The table gives the median change
+in milliseconds (new minus old) and a conservative 95% interval from the
+14th and 27th ordered differences. Each median stayed below the 10 ms limit.
+
+| First board | Median (ms) | 95% interval (ms) |
+| --- | ---: | ---: |
+| Custom warm | +0.55 | −0.5 to +1.7 |
+| Custom cold | −0.70 | −1.6 to +1.8 |
+| Dataset warm | −0.25 | −2.9 to +0.9 |
+| Dataset cold | −1.60 | −3.5 to +0.5 |
+| Custom with separate evidence | +0.05 | −1.0 to +1.0 |
+
+With separate evidence, picking an unstored group after admission took
+one page read and no list read, down from two of each. The opening still
+made two stream connections and read the page, list and board once each
+and board status twice.
+
 ## Standard Metrics on a custom benchmark (2026-12-22)
 
 When Zero delivers a page with separate trial evidence, the comparison reader
