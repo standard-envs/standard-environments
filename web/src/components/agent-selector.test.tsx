@@ -4727,6 +4727,24 @@ describe("AgentSelector maxTargets (ticket 421)", () => {
     ]);
   });
 
+  it("replaces an incompatible loaded harness even when its refresh fails", async () => {
+    const rows = [openRouterAgent("aider"), openRouterAgent("goose", undefined, OTHER_CREDENTIAL_ID)];
+    const onTargetsChange = vi.fn();
+    render(<AgentSelector
+      {...selectorRoster(rows)}
+      targets={[initialTarget]}
+      onTargetsChange={onTargetsChange}
+      onLoadAgentModels={vi.fn().mockRejectedValue(new Error("offline"))}
+      maxTargets={1}
+    />);
+
+    await userEvent.selectOptions(screen.getByRole("combobox", { name: "Harness" }), "goose");
+
+    expect(onTargetsChange).toHaveBeenCalledWith([
+      expect.objectContaining({ harness: "goose", credentialId: OTHER_CREDENTIAL_ID }),
+    ]);
+  });
+
   it("leaves the picker unlimited when maxTargets is omitted", () => {
     renderSelector([openRouterAgent("aider"), openRouterAgent("goose")], [
       initialTarget,

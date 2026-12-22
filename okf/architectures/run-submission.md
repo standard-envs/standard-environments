@@ -722,6 +722,8 @@ credential, the selector first reads every card's row naming it. The select is d
 those reads arrive, and a failed read is shown as the pick refusal. Every page using
 `usePickerRoster` behaves this way.
 
+In a single-target picker, changing harness retains the selected credential when the new harness offers it as a usable native choice or own-key gateway route. Otherwise the new harness uses its default selection. This applies to workbench and campaign launches, team seats and plugin picks.
+
 A credential edited in place keeps its id. A launch's `credential_id` stays
 valid after its secret is replaced, and a queued job resolves the replaced secret
 at launch (`resolve_for_run` reads the row's current `secret_ref`).

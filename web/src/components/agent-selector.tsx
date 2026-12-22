@@ -45,6 +45,7 @@ import {
 import {
   byokRouteRefusal,
   credentialRouteRefusal,
+  targetForByokRoute,
   targetForCredential,
   useCredentialSwitch,
 } from "@/components/credential-switch";
@@ -976,7 +977,7 @@ export function AgentSelector({
   };
   /** The sign-in or own key a new card joins, which is the one the run's other cards are on (#1784). */
   const joinOf = (current: readonly RunTargetSelection[]) => {
-    const first = (maxTargets !== undefined && current.length >= maxTargets
+    const first = (maxTargets !== 1 && maxTargets !== undefined && current.length >= maxTargets
       ? current.slice(0, -1)
       : current)[0];
     return first ? listedCredential(first) : undefined;
@@ -1054,6 +1055,19 @@ export function AgentSelector({
     applyToLatest,
   });
 
+  /** The routes a replaced card's credential can use on the destination. */
+  function carriedRoute(agent: AgentRosterEntry, key: string) {
+    const credential = credentials?.find((item) => item.id === key && item.usable);
+    const native = credential
+      ? routeCredentials(agent, credentials).some((item) => item.id === key)
+      : !credentials && (agent.satisfyingCredentialId === key ||
+        Boolean(agent.credentialChoices?.some((choice) => choice.credentialId === key)));
+    const byok = agent.modelRoutes?.find((route) =>
+      isByokRoute(route) && route.credentialId === key &&
+      !byokRouteRefusal(route, credentialListings.get(key)));
+    return { credential, native, byok };
+  }
+
   async function pickHarness(name: string) {
     setPickRefusal(null);
     const key = maxTargets === 1 ? "" : name;
@@ -1066,17 +1080,19 @@ export function AgentSelector({
     // A new card uses the sign-in or own key the run's cards are on, so its read names it (#1784).
     let join = joinOf(targets);
     const loaded = rowNamed(rows, name);
+    const existing = loaded && join && maxTargets === 1 ? carriedRoute(loaded, join) : undefined;
+    const loadedJoin = existing && !existing.native && !existing.byok ? undefined : join;
     // Re-read on purpose (#1784 review): `join`'s list loads only once a read names it, and a
     // harness that cannot use `join` is a disabled option ("different satisfying credential").
     const loadedNamesJoin =
-      !join ||
-      loaded?.satisfyingCredentialId === join ||
+      !loadedJoin ||
+      loaded?.satisfyingCredentialId === loadedJoin ||
       (loaded !== undefined &&
-        rowCredentials(targets, rowKeyOf(loaded)).split(",").includes(join));
-    if (loaded && !listingFor(loaded, join) && loadedNamesJoin) {
-      addHarness(name, agentForCredential(loaded, join), targetRows, targets);
+        rowCredentials(targets, rowKeyOf(loaded)).split(",").includes(loadedJoin));
+    if (loaded && !listingFor(loaded, loadedJoin) && loadedNamesJoin) {
+      addHarness(name, agentForCredential(loaded, loadedJoin), targetRows, targets);
       // Every pick re-reads the agent's models, so a kept row never ages.
-      void onLoadAgentModels(name, join).catch(() => undefined);
+      void onLoadAgentModels(name, loadedJoin).catch(() => undefined);
       return;
     }
     setPendingHarness(name);
@@ -1150,8 +1166,8 @@ export function AgentSelector({
   ) {
     const atLimit = maxTargets !== undefined && current.length >= maxTargets;
     const others = atLimit ? current.slice(0, -1) : current;
-    const land = (next: readonly RunTargetSelection[]) => {
-      latest.current = { ...latest.current, targets: emitCarried(current, next) };
+    const land = (next: readonly RunTargetSelection[], keysChosen?: readonly number[]) => {
+      latest.current = { ...latest.current, targets: emitCarried(current, next, keysChosen) };
     };
     const reason = harnessReason(
       agent,
@@ -1194,6 +1210,19 @@ export function AgentSelector({
       pickHarnessVersions && needsExactRelease(agent),
     );
     if (!target) return;
+    const replaced = maxTargets === 1 && atLimit ? current[0] : undefined;
+    const key = replaced?.credentialId;
+    const carried = key ? carriedRoute(agent, key) : undefined;
+    if (key && carried?.byok && (!carried.native || replaced?.gateway === "litellm")) {
+      land([targetForByokRoute(agent, { harness: name }, carried.byok, credentialListings.get(key))], [0]);
+      setPendingHarness("");
+      return;
+    }
+    if (carried?.native) {
+      land([carried.credential ? targetForCredential(agent, target, carried.credential) : target], [0]);
+      setPendingHarness("");
+      return;
+    }
     const routed = agentUsesOrderedRoute;
     const selectionIsOrdered = selectionUsesOrderedRoute(others, roster);
     const canJoinOrdered =
