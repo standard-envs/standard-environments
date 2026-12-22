@@ -191,7 +191,8 @@ and trace-to-skill without slowing the single-process API.
      `trace_run:<run_id>` in `LIVE_KINDS` for open run pages and open rows in the runs list;
      `trace_folder:<workflow_id>` for run start/end on the runs list). Because step ids
      never restart within a workflow session, the stream ignores `LiveRelayReader`'s
-     `restarted` flag (including after an empty batch 1).
+     `restarted` flag (including after an empty batch 1). Quiet-stream heartbeats,
+     revocation and closing follow [Browser Live Events](../architectures/live-events.md).
 
 ## Alternatives considered
 

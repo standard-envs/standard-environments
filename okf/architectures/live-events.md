@@ -880,7 +880,7 @@ who retains public read access sees the detail with their current permissions.
 If the view loses access, a later successful Retry starts without the previous
 drafts or confirmations. A transient read failure keeps them.
 
-A trial stream (`routers/trials.py`) holds no authorization cache and has no timer. It
+A trial stream (`routers/trials.py`) holds no authorization cache and has no authorization timer. It
 subscribes before its first read to two kinds of notice. Data notices arrive on
 `worker_wakes`: `live_relay:<job>:<trial>`, which the worker's event consumer sends on
 `ge_worker_queues` in the commit that acknowledges the bucket notification of a relay write
@@ -889,12 +889,23 @@ arrive on `command_wakes` under a key of the stream's own: it scopes them with `
 subjects its read right rests on (`trial_stream.trial_stream_subjects`: the viewer, the job and the
 retry lineage that can grant it, their run groups and benchmarks and tasks, or a draft and its base
 task), so a status change on another job wakes nothing. It authorizes at connect, when a hint or a
-LISTEN resync arrives, and before anything it sends. `AUTH_TABLES` also watches
+LISTEN resync arrives, and before anything it sends after a wait. Before each access check, both
+trial streams and the workflow session stream call `reauthenticate_stream`
+(`services/api/src/ge_api/services/trial_stream.py`) on the saved request headers (closing on
+refusal, user mismatch or `IdentityUnavailable`) and pass the returned principal to access checks,
+subject scoping, `_shipped_closing_events` and `_closing_failure`; the local trial stream also
+runs that check when its folder disappears after a wait before calling `_shipped_closing_events`
+or yielding `failed`. `AUTH_TABLES` also watches
 `custom_benchmarks.visibility` and `task_shares.can_edit` (migration `7b2e9c41a5d8`) so a publish
 or an editor demotion reaches an open stream. Leaving a billing organization, or being removed
-from it, names the account to its open streams too (migration `6d2f8b41c9e5`). A source with no trigger (campaign exposure,
-security approval) is caught by the check before the next delivery: an idle stream may outlive such
-a revocation but never sends after it. With LISTEN down, an idle stream authorizes once more and
+from it, names the account to its open streams too (migration `6d2f8b41c9e5`). While quiet,
+`TrialStreamWakes.keepalive` (`services/api/src/ge_api/services/trial_stream.py`) emits only
+`: heartbeat` every `HEARTBEAT_SECONDS` (15 s) with no database, storage, sign-in or directory read,
+stops on shutdown or `request.is_disconnected()`, and keeps the local watcher's `next_change` future
+intact across beats. A stream whose access or credential is revoked while quiet can continue
+emitting content-free heartbeats until the next wake checks sign-in and access; no new `step`,
+`state` or closing data frame is sent after a wait without a fresh check. With LISTEN down, an idle
+stream authorizes once more and
 closes (one that sees the loss right after a pass that authorized closes at once), and a new stream
 is refused with 503 before any read. Opening a stream loads the job row without its collections
 (`raiseload("*")`), because the resolve reads none and each one costs a statement; a model route

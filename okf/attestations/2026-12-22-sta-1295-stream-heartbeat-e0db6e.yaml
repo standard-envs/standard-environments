@@ -1,0 +1,70 @@
+- note: "okf/architectures/live-events.md"
+  by: "antigravity/sta-1295-stream-heartbeat"
+  at: "2026-12-22T12:13:46.365877Z"
+  kind: reread
+  status: pass
+  method: "Read lines 885-930 and 970-980 of live-events.md; checked added TrialStreamWakes.keepalive sentence against services/api/src/ge_api/services/trial_stream.py, routers/trials.py and routers/workflows.py. Other sections not re-read."
+  details: "Added TrialStreamWakes.keepalive quiet heartbeat description."
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "antigravity/sta-1295-stream-heartbeat"
+  at: "2026-12-22T12:13:48.998736Z"
+  kind: reread
+  status: pass
+  method: "Read lines 170-195 of adr-0079-live-agent-tracing.md; checked added sentence in decision 7 against TrialStreamWakes.keepalive and routers/workflows.py. Other decisions and alternatives not re-read."
+  details: "Documented quiet : heartbeat keepalive in decision 7."
+- note: "okf/architectures/trace-data.md"
+  by: "antigravity/sta-1295-stream-heartbeat"
+  at: "2026-12-22T12:13:51.683995Z"
+  kind: reread
+  status: pass
+  method: "Read lines 470-495 of trace-data.md; checked added clause against TrialStreamWakes.keepalive and routers/workflows.py. Other sections not re-read."
+  details: "Documented quiet : heartbeat keepalive for workflow session stream."
+- note: "okf/architectures/in-app-docs.md"
+  by: "antigravity/sta-1295-stream-heartbeat"
+  at: "2026-12-22T12:13:54.513654Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched in-app-docs.md for live-events/heartbeat/keepalive/TrialStreamWakes/stream and read lines 170-190; only media cursor heartbeat-gap text matched. Rest of file not read."
+  details: "Dependency-only: unrelated to TrialStreamWakes keepalive."
+- note: "okf/architectures/live-events.md"
+  by: "antigravity/sta-1295-stream-heartbeat"
+  at: "2026-12-22T12:53:34.209665Z"
+  kind: reread
+  status: pass
+  method: "Read lines 875-930 of live-events.md; checked updated reauthenticate_stream, refreshed-is-None, fresh-principal and quiet-heartbeat wording against services/api/src/ge_api/services/trial_stream.py, routers/trials.py and routers/workflows.py. Other sections not re-read."
+  details: "Centralized trial and workflow stream sign-in, closing and quiet-heartbeat rules."
+- note: "okf/architectures/trace-data.md"
+  by: "antigravity/sta-1295-stream-heartbeat"
+  at: "2026-12-22T12:53:36.780217Z"
+  kind: reread
+  status: pass
+  method: "Read lines 470-495 of trace-data.md; checked reauthenticate_stream reference and link to live-events.md against routers/workflows.py and services/trial_stream.py. Other sections not re-read."
+  details: "Replaced restated heartbeat/closing text with link to live-events.md."
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "antigravity/sta-1295-stream-heartbeat"
+  at: "2026-12-22T12:53:39.322446Z"
+  kind: reread
+  status: pass
+  method: "Read lines 170-195 of adr-0079-live-agent-tracing.md; replaced restated heartbeat sentence in decision 7 with link to live-events.md. Other decisions not re-read."
+  details: "Replaced restated heartbeat text with link to live-events.md."
+- note: "okf/architectures/live-events.md"
+  by: "antigravity/sta-1295-stream-heartbeat"
+  at: "2026-12-22T12:55:10.202191Z"
+  kind: reread
+  status: pass
+  method: "Post-edit reread of live-events.md lines 875-940 against trial_stream.py lines 430-535, workflows.py lines 315-395 and trials.py lines 415-685. Other sections not re-read."
+  details: "Post-edit verification of centralized stream sign-in, closing and quiet-heartbeat rules."
+- note: "okf/architectures/trace-data.md"
+  by: "antigravity/sta-1295-stream-heartbeat"
+  at: "2026-12-22T12:55:12.710401Z"
+  kind: reread
+  status: pass
+  method: "Post-edit reread of trace-data.md lines 470-495 against workflows.py lines 315-395 and trial_stream.py lines 430-535. Other sections not re-read."
+  details: "Post-edit verification of reauthenticate_stream mention and link to live-events.md."
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "antigravity/sta-1295-stream-heartbeat"
+  at: "2026-12-22T12:55:15.223381Z"
+  kind: reread
+  status: pass
+  method: "Post-edit reread of adr-0079-live-agent-tracing.md lines 170-195 against live-events.md lines 875-940. Other decisions not re-read."
+  details: "Post-edit verification of link to live-events.md."

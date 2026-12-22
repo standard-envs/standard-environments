@@ -523,12 +523,12 @@ late-arriving parent sessions resolve `parent_session_id`), and `trace_folder:<w
 `LiveRelayReader` under `workflow_run_prefix(...) + "live/"` without closing the shared
 `WorkflowTraceStore`, loops across pages until caught up (stopping on `stalled_at` so an
 unreadable batch never spins), reauthenticates the presented credential via
-`authenticate_for_stream` (falling back to `authenticate`) and rechecks folder access after
-storage reads (and again if a `user:` hint arrives during the DB read) before yielding any
-frame, ignores `restarted`, enforces monotonic `step_id > cursor` from `Last-Event-ID`, emits
-`step` (with `id: <step_id>`) and `state` (at connect and on change, no `id`), stays open after
-`ended_at` so late batches arrive, and closes on disconnect, access or credential loss,
-listener disconnect or server shutdown.
+`reauthenticate_stream` (`services/api/src/ge_api/services/trial_stream.py`) and rechecks folder
+access after storage reads (and again if a `user:` hint arrives during the DB read) before
+yielding any frame, ignores `restarted`, enforces monotonic `step_id > cursor` from `Last-Event-ID`,
+emits `step` (with `id: <step_id>`) and `state` (at connect and on change, no `id`), stays open
+after `ended_at` so late batches arrive, and follows the quiet-heartbeat, sign-in and closing rules
+in [Browser Live Events](live-events.md).
 
 **What one batch does** (`trace_ingest.add_batch`):
 

@@ -1301,3 +1301,117 @@ async def test_stream_reauthorizes_when_user_hint_arrives_during_storage_read(
     revoke_on_next_read[0] = True
     await _write_batch(store, db, run, sess, 2, 2)
     assert await asyncio.wait_for(waiting, timeout=1.0) == []
+
+
+async def test_stream_sends_heartbeats_while_quiet_with_no_reads_then_wakes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Quiet heartbeats perform no storage, auth or DB reads; wakes stay immediate."""
+    from ge_api.services import trial_stream
+
+    monkeypatch.setattr(trial_stream, "HEARTBEAT_SECONDS", 0.01)
+    db = _FakeWorkflowDb()
+    store = _SpyStore(tmp_path)
+    run = _make_run(UUID(int=640))
+    sess = _make_session(UUID(int=641), run.run_id)
+    db.runs[run.run_id] = run
+    db.sessions[sess.session_id] = sess
+    await _write_batch(store, db, run, sess, 1, notify=False)
+
+    storage_reads = 0
+    auth_checks = 0
+    session_reads = 0
+    orig_read_prefix = store.read_prefix
+    orig_read_session = trace_reads.read_workflow_session
+
+    async def count_read_prefix(name: str, max_bytes: int) -> bytes:
+        """Count storage reads while forwarding to the spy store."""
+        nonlocal storage_reads
+        storage_reads += 1
+        return await orig_read_prefix(name, max_bytes)
+
+    async def count_auth(_headers: dict[str, str]) -> Principal | None:
+        """Count reauthentication checks."""
+        nonlocal auth_checks
+        auth_checks += 1
+        return OWNER
+
+    async def count_session_read(*args: Any, **kwargs: Any) -> Any:
+        """Count DB session reads while forwarding to trace_reads."""
+        nonlocal session_reads
+        session_reads += 1
+        return await orig_read_session(*args, **kwargs)
+
+    store.read_prefix = count_read_prefix  # type: ignore[method-assign]
+    monkeypatch.setattr(trace_reads, "read_workflow_session", count_session_read)
+
+    shutdown = asyncio.Event()
+    resp = await workflows.stream_workflow_session(
+        WORKFLOW,
+        sess.session_id,
+        _stream_request(db, shutdown=shutdown),
+        OWNER,
+        cast(Any, db),
+        _services(
+            OWNER,
+            backend=IdentityBackend.OIDC,
+            authenticate_for_stream=count_auth,
+        ),
+        store,
+    )
+    it = aiter(resp.body_iterator)
+    try:
+        initial = await _next_frames(it, 1)
+        assert initial[0][1] == "state"
+        # Batch 1 advanced sequence 0 -> 1, so one idle check runs before keepalive;
+        # after the first beat, later beats must read nothing.
+        first_beat = await asyncio.wait_for(anext(it), timeout=1.0)
+        assert first_beat == ": heartbeat\n\n"
+        before = (storage_reads, auth_checks, session_reads)
+
+        beats = [await asyncio.wait_for(anext(it), timeout=1.0) for _ in range(3)]
+        assert beats == [": heartbeat\n\n"] * 3
+        assert (storage_reads, auth_checks, session_reads) == before
+
+        await _write_batch(store, db, run, sess, 2, 1)
+        step_and_state = await _next_frames(it, 2)
+        assert [f[1] for f in step_and_state] == ["step", "state"]
+        assert step_and_state[0][0] == "1"
+    finally:
+        shutdown.set()
+        await _drain_closed(it)
+
+
+async def test_stream_closes_on_disconnect_while_quiet(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A disconnected client ends a quiet workflow stream on the next check."""
+    from ge_api.services import trial_stream
+
+    monkeypatch.setattr(trial_stream, "HEARTBEAT_SECONDS", 0.01)
+    db = _FakeWorkflowDb()
+    store = _SpyStore(tmp_path)
+    run = _make_run(UUID(int=650))
+    sess = _make_session(UUID(int=651), run.run_id)
+    db.runs[run.run_id] = run
+    db.sessions[sess.session_id] = sess
+    await _write_batch(store, db, run, sess, 1, notify=False)
+
+    disconnected = [False]
+    request = _stream_request(db)
+    request.is_disconnected = AsyncMock(side_effect=lambda: disconnected[0])  # type: ignore[method-assign]
+    resp = await workflows.stream_workflow_session(
+        WORKFLOW,
+        sess.session_id,
+        request,
+        OWNER,
+        cast(Any, db),
+        _services(OWNER),
+        store,
+    )
+    it = aiter(resp.body_iterator)
+    initial = await _next_frames(it, 1)
+    assert initial[0][1] == "state"
+
+    disconnected[0] = True
+    assert await _drain_closed(it) == []
