@@ -18,6 +18,7 @@ sources:
   - resource: ".github/workflows/migrate-database.yml"
   - resource: ".github/workflows/deploy.yml"
   - resource: "scripts/build_hosted_image.py"
+  - resource: "scripts/hosted_build_record.py"
   - resource: "scripts/retry_network.sh"
   - resource: "scripts/sync_vm_startup.sh"
   - resource: "scripts/zero_runtime_inputs.py"
@@ -605,11 +606,29 @@ user as uid 1000, which compose's `user:` and `ge-web-egress` key on. The base's
 own bundle still trusts the emSign G3 root. The web image installs `ca-certificates`
 from bookworm-security. The content tag hashes the resolved bundle and its dependencies.
 
-Build selects the newest immutable `hosted-image-build` Actions artifact from a
-successful main Build. One paginated listing filters that exact name; a later
-no-op Build has no artifact and does not hide the preceding record. The reader
-checks each candidate's producer once and verifies the uploaded attempt and archive
-digest. The record follows the repository's Actions artifact retention setting.
+With `HOSTED_READER_APP_ID` set, Build uses the reader App after admitting the
+public tip. The App reads the hosted main SHA and its CI jobs. The latest matching
+`ci.yml` push to main qualifies when its current attempt's `merged` job succeeds,
+even if the workflow is still dispatching Build. A missing, pending or failed
+marker keeps the hosted SHA and check ID from the newest verified paired Build.
+If the history lookup succeeds and finds no prior pair, an unchecked tip does
+not trigger a hosted-only build. Public changes can proceed without a pair.
+If the lookup fails, Build uses a currently checked hosted tip and treats it as
+changed. Without a successful marker, that lookup failure stops Build because
+a previous pair might exist. With no App ID, Build uses the public diff alone.
+
+The first checked pair or a change to its hosted SHA starts a build even if the
+public diff is empty. Beast checks out both full SHAs, verifies the independent
+Git roots and revisions, and removes `.hosted/` after the image step. The optional
+`pair` field records each repository, SHA and CI workflow run ID plus the Build
+run ID and attempt as `release_id`. This identifies a checkout. The image builder
+still archives public HEAD, and the record does not establish what was deployed.
+
+Each lookup reads the pages of unexpired `hosted-image-build` Actions artifacts
+in order of creation, newest first. A no-op Build has no artifact and does not
+hide the preceding record. The reader checks the successful main Build producer,
+archive digest and run attempt. For paired records it also checks the release ID
+and public SHA against the producer. Actions artifact retention applies.
 Older attempt-suffixed artifacts cause a rebuild until Build uploads the new format.
 Build adds the release tag to a digest only when the content key and registry
 digest both match that record. A missing, expired or mismatched record causes a
@@ -797,15 +816,15 @@ sent by the owner or by the release-trigger App, whose actor id the owner stores
 repository variable `RELEASE_TRIGGER_ACTOR_ID`; with it unset the App's dispatch is
 skipped. The run builds `main`'s tip and is titled `Build images <sha>`, so Migrate's
 preflight and the healer read it like a CI-started one, and what it built ships with the
-next tick, release or Release now. Three limits:
+next tick, release or Release now.
 
-- Until REPO-SEPARATION PR 04 compares the private commit, the `check` step builds nothing
-  for a private-only dispatch, because no deployable public path changed.
-- A dispatch skips CI's `merged` marker, and Migrate checks CI only in its `migrate` job,
-  so a release with no migration pending can ship a dispatch-built commit without a CI
-  check.
-- Build's cancel-older lists only `workflow_run` runs, so it does not cancel a dispatch; a
-  dispatch whose tip has moved is refused by Build's admission.
+With `HOSTED_READER_APP_ID` set, a dispatch looks up the latest matching public
+CI push for that SHA and requires success before selecting hosted sources.
+A first checked pair or changed hosted SHA can trigger a build on its own.
+Without the reader, a dispatch checks the public diff and skips the CI marker.
+Migrate checks CI in its `migrate` job, which a release with no pending migration
+can skip. Build's cancel-older leaves dispatches alone. Admission refuses a
+dispatch whose tip has moved.
 
 Dispatches that `pending` admits share the concurrency group `build-images-dispatch`;
 every other Build has a group of its own. Migrate and Deploy are unchanged and admit the
@@ -1072,9 +1091,10 @@ Migrate's `database-migration`; a repeat would open a second
 Deployment), the `terraform` job's two status POSTs (that job checks out the deployed
 commit, which can predate the helper), `gcloud`, `uv`, or the other calls in
 `build_hosted_image.py`. A plan takes the state lock too, and a lock a dropped try leaves
-held stays held with or without the retry. Two `gh` callers stay bare:
-`hosted_build_record.py` (a failed read already rebuilds on misses, and its zip read is
-binary) and `release_healer.py` (an operator can start the service again). A test lists
+held stays held with or without the retry. `hosted_build_record.py` wraps the
+ref and CI reads and captures their stderr, so those retries are silent. It
+reads artifact metadata and binary zip archives without retries.
+An operator can start the `release_healer.py` service again. A test lists
 every file that calls `gh`, so a new caller is wrapped or named with its reason. The
 incidents behind it were Deploy 46799254696 (two attempts) and Build images 46801298160 on
 2026-12-02 (STA-198); the issue puts beast on Wi-Fi only, which was not re-checked here.

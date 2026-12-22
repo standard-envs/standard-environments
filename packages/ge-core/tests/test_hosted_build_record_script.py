@@ -270,3 +270,413 @@ def test_the_workflow_records_its_attempt_under_the_stable_artifact_name(tmp_pat
         "run_attempt": 3,
         "images": [row],
     }
+
+
+def _checked_pair():
+    """Describe the last successful Build independently of the incoming tips."""
+    return {
+        "release_id": "14-2",
+        "public": {"repository": "owner/ge", "sha": "c" * 40, "check_run_id": 11},
+        "private": {"repository": "owner/cloud", "sha": "b" * 40, "check_run_id": 12},
+    }
+
+
+def _resolve(
+    tmp_path,
+    monkeypatch,
+    *,
+    marker,
+    previous=True,
+    changes=None,
+    job_changes=None,
+    dispatch=None,
+    invalid_newer=False,
+    prior_pair=None,
+    unavailable=None,
+):
+    """Run the selector with Actions reads replaced by recorded response shapes."""
+    import subprocess
+
+    module = _load()
+    build, artifact, _, rows = _record()
+    payload = {"run_attempt": 2, "images": rows}
+    if previous:
+        payload["pair"] = prior_pair or _checked_pair()
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w") as output:
+        output.writestr("hosted-image-build.json", json.dumps(payload))
+    blob = archive.getvalue()
+    artifact["digest"] = "sha256:" + hashlib.sha256(blob).hexdigest()
+    private = {
+        "path": ".github/workflows/ci.yml",
+        "name": "CI",
+        "id": 31,
+        "head_sha": "d" * 40,
+        "head_branch": "main",
+        "event": "push",
+        "run_attempt": 2,
+        "head_repository": {"full_name": "owner/cloud"},
+        "status": "in_progress",
+        "conclusion": None,
+        **(changes or {}),
+    }
+    job = {
+        "name": "merged",
+        "run_id": 31,
+        "run_attempt": 2,
+        "head_sha": "d" * 40,
+        "status": "completed" if marker else "queued",
+        "conclusion": marker,
+        **(job_changes or {}),
+    }
+    public = {
+        **private,
+        "id": 29,
+        "head_repository": {"full_name": "owner/ge"},
+        "head_sha": "e" * 40,
+        "status": "completed",
+        "conclusion": dispatch,
+    }
+    artifacts = [artifact]
+    if dispatch:
+        build["event"] = "workflow_dispatch"
+    if invalid_newer:
+        artifacts.append({**artifact, "id": 39, "workflow_run": {"id": 15}})
+
+    def command(argv, **kwargs):
+        """Supply the previous digest-verified artifact, main ref, CI and its jobs."""
+        path = argv[argv.index("api") + 1]
+        env = kwargs["env"]
+        assert "HOSTED_READER_TOKEN" not in env
+        if path.startswith("repos/owner/cloud/"):
+            assert env["GH_TOKEN"] == "fixture"
+            assert argv[0].endswith("retry_network.sh")
+        else:
+            assert env["GH_TOKEN"] == "public"
+        if path.split("?")[0] == f"repos/owner/ge/actions/{unavailable}":
+            raise subprocess.CalledProcessError(1, argv)
+        if path == "repos/owner/ge/actions/artifacts/39/zip":
+            return subprocess.CompletedProcess(argv, 0, b"corrupt")
+        if path == "repos/owner/ge/actions/artifacts/38/zip":
+            return subprocess.CompletedProcess(argv, 0, blob)
+        responses = {
+            "repos/owner/ge/actions/artifacts": [{"artifacts": artifacts}],
+            "repos/owner/ge/actions/runs/15": {**build, "id": 15},
+            "repos/owner/ge/actions/workflows/ci.yml/runs": [
+                {"workflow_runs": [public]}
+            ],
+            "repos/owner/ge/actions/runs/14": build,
+            "repos/owner/cloud/git/ref/heads/main": {"object": {"sha": "d" * 40}},
+            "repos/owner/cloud/actions/workflows/ci.yml/runs": [
+                {"workflow_runs": [{**private, "id": 28, "conclusion": "success"}]},
+                {"workflow_runs": [private]},
+            ],
+            "repos/owner/cloud/actions/runs/31/attempts/2/jobs": [
+                {"jobs": []},
+                {"jobs": [job]},
+            ],
+        }
+        return subprocess.CompletedProcess(
+            argv, 0, json.dumps(responses[path.split("?")[0]]).encode()
+        )
+
+    target = tmp_path / "selection.json"
+    for key, value in {
+        "GITHUB_REPOSITORY": "owner/ge",
+        "GITHUB_RUN_ID": "35",
+        "GITHUB_RUN_ATTEMPT": "1",
+        "HEAD_SHA": "e" * 40,
+        "PUBLIC_CHECK_ID": "" if dispatch else "30",
+        "GH_TOKEN": "public",
+        "HOSTED_REPOSITORY": "owner/cloud",
+        "HOSTED_READER_TOKEN": "fixture",
+    }.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setattr(module.subprocess, "run", command)
+    monkeypatch.setattr(module.sys, "argv", [str(SCRIPT), str(target), "--resolve"])
+    module.main()
+    return json.loads(target.read_text())
+
+
+@pytest.mark.parametrize("marker", [None, "failure", "cancelled"])
+def test_unchecked_private_tip_keeps_the_last_good_revision(
+    tmp_path, monkeypatch, marker
+):
+    """A pending or unsuccessful job cannot block public work or replace a good SHA."""
+    assert _resolve(tmp_path, monkeypatch, marker=marker) == {
+        "private_changed": False,
+        "pair": {
+            "release_id": "35-1",
+            "public": {"repository": "owner/ge", "sha": "e" * 40, "check_run_id": 30},
+            "private": {
+                "repository": "owner/cloud",
+                "sha": "b" * 40,
+                "check_run_id": 12,
+            },
+        },
+    }
+
+
+def test_successful_marker_qualifies_while_dispatch_is_in_progress(
+    tmp_path, monkeypatch
+):
+    """The private job can wake Build before its workflow finishes."""
+    selection = _resolve(tmp_path, monkeypatch, marker="success")
+    assert selection["private_changed"] is True
+    assert selection["pair"]["private"] == {
+        "repository": "owner/cloud",
+        "sha": "d" * 40,
+        "check_run_id": 31,
+    }
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"head_sha": "a" * 40},
+        {"head_branch": "feature"},
+        {"event": "workflow_dispatch"},
+        {"head_repository": {"full_name": "fork/cloud"}},
+        {"path": ".github/workflows/other.yml"},
+    ],
+)
+def test_unrelated_check_cannot_bootstrap_a_pair(tmp_path, monkeypatch, changes):
+    """Until there is a verified pair, only an exact private marker can create one."""
+    assert _resolve(
+        tmp_path, monkeypatch, marker="success", previous=False, changes=changes
+    ) == {"private_changed": False, "pair": None}
+
+
+@pytest.mark.parametrize(
+    "job_changes",
+    [
+        {"run_id": 28},
+        {"run_attempt": 1},
+        {"head_sha": "a" * 40},
+        {"name": "dispatch"},
+        {"status": "in_progress"},
+    ],
+)
+def test_marker_must_belong_to_latest_attempt(tmp_path, monkeypatch, job_changes):
+    """A successful but unrelated job cannot authorize the current tip."""
+    assert _resolve(
+        tmp_path, monkeypatch, marker="success", previous=False, job_changes=job_changes
+    ) == {"private_changed": False, "pair": None}
+
+
+def test_dispatch_retains_previous_verified_private_despite_invalid_newer_record(
+    tmp_path,
+    monkeypatch,
+):
+    """Skip damaged evidence and keep the prior private check ID on a public change."""
+    selection = _resolve(
+        tmp_path, monkeypatch, marker=None, dispatch="success", invalid_newer=True
+    )
+    assert selection["pair"]["public"] == {
+        "repository": "owner/ge",
+        "sha": "e" * 40,
+        "check_run_id": 29,
+    }
+    assert selection["pair"]["private"] == _checked_pair()["private"]
+
+
+def test_dispatch_requires_successful_public_push(tmp_path, monkeypatch):
+    """A dispatch with failed public CI cannot produce a pair."""
+    with pytest.raises(ValueError, match="public main"):
+        _resolve(tmp_path, monkeypatch, marker="success", dispatch="failure")
+
+
+def _jobs():
+    """Read the two jobs that pin and consume the selected sources."""
+    import yaml
+
+    workflow = SCRIPT.parent.parent / ".github/workflows/build-images.yml"
+    return yaml.safe_load(workflow.read_text())["jobs"]
+
+
+def test_workflow_checks_out_only_the_selected_pair_with_scoped_reader():
+    """Admit before reading hosted sources and persist no checkout credentials."""
+    jobs = _jobs()
+    pending, build = jobs["pending"], jobs["build"]
+    assert pending["outputs"].get("pair") == "${{ steps.resolve.outputs.pair }}"
+    for job in (pending, build):
+        reader = next(s for s in job["steps"] if s.get("id") == "reader")
+        assert reader["uses"] == (
+            "actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc"
+        )
+        assert reader["with"]["owner"] == "standard-envs"
+        assert reader["with"]["repositories"] == "standard-environments-cloud"
+        assert reader["with"]["app-id"] == "${{ vars.HOSTED_READER_APP_ID }}"
+        assert (
+            reader["with"]["private-key"] == "${{ secrets.HOSTED_READER_PRIVATE_KEY }}"
+        )
+        assert reader["with"]["permission-contents"] == "read"
+        if job is pending:
+            assert reader["with"]["permission-actions"] == "read"
+            assert reader["if"] == (
+                "steps.admission.outputs.current == 'true' "
+                "&& vars.HOSTED_READER_APP_ID != ''"
+            )
+        else:
+            assert reader["if"] == "needs.pending.outputs.pair != ''"
+    resolve = next(s for s in pending["steps"] if s.get("id") == "resolve")
+    assert resolve["env"]["PUBLIC_CHECK_ID"] == "${{ github.event.workflow_run.id }}"
+    assert resolve["env"]["HEAD_SHA"] == build["env"]["COMMIT"]
+    assert resolve["env"]["HOSTED_READER_TOKEN"] == "${{ steps.reader.outputs.token }}"
+    steps = build["steps"]
+    outer, inner = [
+        s for s in steps if s.get("uses", "").startswith("actions/checkout@")
+    ]
+    assert outer["with"]["ref"] == build["env"]["COMMIT"]
+    assert outer["with"]["persist-credentials"] is False
+    assert inner["with"]["persist-credentials"] is False
+    assert inner["if"] == "needs.pending.outputs.pair != ''"
+    assert inner["with"]["path"] == ".hosted"
+    assert (
+        inner["with"]["ref"]
+        == "${{ fromJSON(needs.pending.outputs.pair).private.sha }}"
+    )
+    assert inner["with"]["token"] == "${{ steps.reader.outputs.token }}"
+    verify = next(s for s in steps if "hosted_checkout.py verify" in s.get("run", ""))
+    images = next(s for s in steps if "build_hosted_image.py" in s.get("run", ""))
+    assert steps.index(inner) < steps.index(verify) < steps.index(images)
+    assert images["env"]["HOSTED_PAIR"] == "${{ needs.pending.outputs.pair }}"
+    assert "HOSTED_READER_TOKEN" not in images["env"]
+    cleanup = next(
+        s for s in steps if "rm -rf" in s.get("run", "") and ".hosted" in s["run"]
+    )
+    assert steps.index(cleanup) > steps.index(images)
+    assert "always()" in cleanup["if"]
+
+
+def test_private_only_change_skips_public_diff_and_builds(tmp_path):
+    """Run the decision with no public checkout files and a changed private tip."""
+    import subprocess
+
+    decision = next(s for s in _jobs()["pending"]["steps"] if s.get("id") == "check")
+    assert (
+        decision["env"].get("PRIVATE_CHANGED")
+        == "${{ steps.resolve.outputs.private_changed }}"
+    )
+    output = tmp_path / "output"
+    subprocess.run(
+        ["bash", "-ec", decision["run"]],
+        cwd=tmp_path,
+        check=True,
+        env={"GITHUB_OUTPUT": str(output), "PRIVATE_CHANGED": "true"},
+    )
+    assert output.read_text() == "deploy=true\n"
+
+
+def test_pair_record_names_the_actual_build_attempt(tmp_path):
+    """A retry of just the Beast job keeps both pins and updates the release ID."""
+    import subprocess
+
+    steps = _jobs()["build"]["steps"]
+    build = next(s for s in steps if "build_hosted_image.py" in s.get("run", ""))
+    assemble = build["run"][build["run"].index("jq -s ") :]
+    row = _record()[3][0]
+    (tmp_path / "web.json").write_text(json.dumps(row))
+    subprocess.run(
+        ["bash", "-euc", 'rows="$RUNNER_TEMP"\n' + assemble],
+        env={
+            "RUNNER_TEMP": str(tmp_path),
+            "GITHUB_RUN_ATTEMPT": "3",
+            "GITHUB_RUN_ID": "14",
+            "HOSTED_PAIR": json.dumps(_checked_pair()),
+        },
+        check=True,
+    )
+    assert json.loads((tmp_path / "hosted-image-build.json").read_text()) == {
+        "run_attempt": 3,
+        "images": [row],
+        "pair": {**_checked_pair(), "release_id": "14-3"},
+    }
+
+
+def test_same_private_sha_with_a_new_marker_needs_the_public_diff(
+    tmp_path, monkeypatch
+):
+    """Rechecking the same revision does not count as a private-only change."""
+    prior = _checked_pair()
+    prior["private"]["sha"] = "d" * 40
+    result = _resolve(tmp_path, monkeypatch, marker="success", prior_pair=prior)
+    assert result["private_changed"] is False
+    assert result["pair"]["private"]["check_run_id"] == 31
+
+
+@pytest.mark.parametrize(
+    "invalid",
+    [
+        {"release_id": "14-1"},
+        {"public": {"repository": "owner/ge", "sha": "e" * 40, "check_run_id": 11}},
+        {"private": {"repository": "fork/cloud", "sha": "b" * 40, "check_run_id": 12}},
+        {
+            "private": {
+                "repository": "owner/cloud",
+                "sha": "b" * 40,
+                "check_run_id": True,
+            }
+        },
+    ],
+)
+def test_invalid_prior_record_cannot_supply_an_unchecked_revision(
+    tmp_path, monkeypatch, invalid
+):
+    """Bind the pair to the correct producer, attempt, public SHA and repositories."""
+    result = _resolve(
+        tmp_path, monkeypatch, marker=None, prior_pair={**_checked_pair(), **invalid}
+    )
+    assert result == {"private_changed": False, "pair": None}
+
+
+def test_bad_latest_image_cache_still_rebuilds(monkeypatch):
+    """Search past a damaged record for private provenance only."""
+    module = _load()
+    run, artifact, blob, _ = _record()
+    newer = {**artifact, "id": 39, "workflow_run": {"id": 15}}
+    responses = {
+        "artifacts?name=hosted-image-build": json.dumps(
+            [{"artifacts": [artifact, newer]}]
+        ).encode(),
+        "runs/15": json.dumps({**run, "id": 15}).encode(),
+        "artifacts/39/zip": b"corrupt",
+        "runs/14": json.dumps(run).encode(),
+        "artifacts/38/zip": blob,
+    }
+
+    def api(repository, path, **kwargs):
+        """Offer a valid older archive behind a damaged latest upload."""
+        return responses[path]
+
+    monkeypatch.setattr(module, "_api", api)
+    assert module.previous_build("owner/ge") == []
+
+
+@pytest.mark.parametrize("unavailable", ["artifacts", "runs/14", "artifacts/38/zip"])
+def test_checked_tip_rebuilds_with_unreadable_history(
+    tmp_path, monkeypatch, unavailable
+):
+    """A successful current marker suffices when prior Build evidence is unavailable."""
+    selection = _resolve(
+        tmp_path, monkeypatch, marker="success", unavailable=unavailable
+    )
+    assert selection["private_changed"] is True
+    assert selection["pair"]["private"] == {
+        "repository": "owner/cloud",
+        "sha": "d" * 40,
+        "check_run_id": 31,
+    }
+
+
+@pytest.mark.parametrize("marker", [None, "failure"])
+@pytest.mark.parametrize("unavailable", ["artifacts", "runs/14", "artifacts/38/zip"])
+def test_unchecked_tip_and_unreadable_history_cannot_drop_private_code(
+    tmp_path, monkeypatch, marker, unavailable
+):
+    """An outage cannot establish that this is the first paired build."""
+    import subprocess
+
+    with pytest.raises(subprocess.CalledProcessError):
+        _resolve(tmp_path, monkeypatch, marker=marker, unavailable=unavailable)
+    assert not (tmp_path / "selection.json").exists()
