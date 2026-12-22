@@ -47,11 +47,20 @@ BEGIN
     UNION ALL SELECT format('%s: %s to %s, by %s%s', object, privilege_type, e.name, g.name,
         CASE WHEN is_grantable THEN ', who may pass it on' END)
       FROM acl, aclexplode(items) x JOIN who e ON e.oid = x.grantee JOIN who g ON g.oid = x.grantor
-    -- Everything in t2s_shared, of any kind, but what belongs to an extension.
-    UNION ALL SELECT format('t2s_shared holds %s %s', i.type, i.identity)
-      FROM pg_depend d, pg_identify_object(d.classid, d.objid, d.objsubid) i
-     WHERE refclassid = 'pg_namespace'::regclass AND refobjid = to_regnamespace('t2s_shared')
+    -- What each schema holds, of any kind, but an extension's parts. Left out: Postgres's own schemas,
+    -- and a person's, which only that person's role may use (compared above).
+    UNION ALL SELECT format('%s holds %s %s', nspname, i.type, i.identity)
+      FROM pg_depend d JOIN pg_namespace n ON refclassid = 'pg_namespace'::regclass AND refobjid = n.oid,
+           pg_identify_object(d.classid, d.objid, d.objsubid) i
+     WHERE nspname !~ '^pg_' AND nspname <> 'information_schema' AND nspname NOT IN (SELECT name FROM person)
        AND NOT EXISTS (SELECT FROM pg_depend e WHERE (e.classid, e.objid) = (d.classid, d.objid) AND e.deptype = 'e')
+    -- What a login could use outside every schema. A large object that a person made is that person's.
+    UNION ALL SELECT format('the database holds %s %s', i.type, i.identity)
+      FROM (SELECT 'pg_language'::regclass, oid FROM pg_language WHERE oid >= 16384
+            UNION ALL SELECT 'pg_foreign_data_wrapper'::regclass, oid FROM pg_foreign_data_wrapper
+            UNION ALL SELECT 'pg_foreign_server'::regclass, oid FROM pg_foreign_server
+            UNION ALL SELECT 'pg_largeobject'::regclass, l.oid FROM pg_largeobject_metadata l JOIN pg_roles o ON o.oid = lomowner
+              WHERE rolname NOT IN (SELECT name FROM person)) x(class, id), pg_identify_object(class, id, 0) i
     UNION ALL SELECT format('function %s belongs to %s, runs as %s, %s', proname, name,
         CASE WHEN prosecdef THEN 'its owner' ELSE 'its caller' END, array_to_string(proconfig, ', '))
       FROM pg_proc p JOIN who ON who.oid = proowner WHERE pronamespace = to_regnamespace('t2s_shared')
