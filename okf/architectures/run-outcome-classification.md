@@ -3049,9 +3049,10 @@ stored grade and rubric columns stay intact. Withheld grades (`reward_valid is F
 `reward_errors`, and suppress `error_zero`/`scored_error`, while genuine `reward = 0.0` persists as
 `grade_status = "complete"`. For `team-harness` trials, `TeamEvidence.has_artifact_evidence`
 distinguishes hub/trajectory artifact parses (`lifecycle.json` seats, `usage.json` agents,
-`messages.json`, or seat traces) from metadata-only replays; `_ingest_team_members` scrubs every
-non-enum string field, fails closed on colliding scrubbed `seat_name` before delete/insert, and
-preserves stored `TrialTeamMember` rows on metadata-only replays when rows already exist.
+`messages.json`, or parsed seat traces) from metadata-only replays; `_ingest_team_members` scrubs
+every non-enum string field, fails closed on colliding scrubbed `seat_name` before delete/insert,
+clears stale rows on authoritative empty evidence, and preserves stored `TrialTeamMember` rows on
+metadata-only replays when rows already exist.
 Trial-wide `agent/hub/usage.json` totals (`evidence.team_usage`) fill `n_input`/`n_cache`/`n_output`
 as one coherent set only when all three are `None` and adopt `cost_usd` after `placeholder_zero` and
 `harness_estimate_total` cleanup, surviving the `if retained is not None:` incomplete-trajectory

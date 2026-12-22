@@ -49,6 +49,7 @@ import hmac
 import json
 import logging
 import math
+import re
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
@@ -327,6 +328,7 @@ from ge_core.harbor.verifier_details import (
     companion_patterns,
 )
 from ge_core.layer_manifest import LayerManifestError
+from ge_core.models.common import DIGEST_PATTERN
 from ge_core.models.credential import (
     CredentialKind,
     CredentialProvider,
@@ -352,6 +354,7 @@ _JOB_TEAM_SEATS_UNSET = object()
 _VALID_TEAM_LIFECYCLE_STATUSES = frozenset(
     {"completed", "unassigned", "startup_failed", "errored", "timed_out", "unknown"}
 )
+_DIGEST_RE = re.compile(DIGEST_PATTERN)
 
 
 def _scrubbed(
@@ -3987,6 +3990,10 @@ async def _ingest_team_members(
 ) -> None:
     """Persist team members; metadata-only replays preserve richer stored rows."""
     if not members:
+        if authoritative:
+            await session.execute(
+                sa.delete(TrialTeamMember).where(TrialTeamMember.trial_id == trial_id)
+            )
         return
     rows = _scrub_team_member_rows(trial_id, members, scrub=scrub)
     if not authoritative:
@@ -4289,15 +4296,7 @@ def _timestamp(value: Any) -> datetime | None:
 
 
 def _digest(value: Any) -> str | None:
-    """Keep a digest only if it is well-formed `sha256:<64 hex>`.
-
-    A malformed one would fail the table's CHECK constraint and take the whole
-    ingest down with it. Losing the join for one trial is better than losing
-    the job's results.
-    """
-    if not isinstance(value, str):
-        return None
-    algo, _, hexdigest = value.partition(":")
-    if algo == "sha256" and len(hexdigest) == 64:
+    """Keep a digest only if it matches `DIGEST_PATTERN` (`sha256:<64 hex>`)."""
+    if isinstance(value, str) and _DIGEST_RE.fullmatch(value):
         return value
     return None

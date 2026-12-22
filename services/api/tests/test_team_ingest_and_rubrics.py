@@ -2000,3 +2000,105 @@ async def test_frozen_job_team_seats_wired_in_ingest_and_backfill(
     assert set(report.projected_trial_ids) == {t_direct.trial_id, t_regrade.trial_id}
     assert report.unresolved_trial_ids == [t_missing.trial_id]
     assert report.unresolved_reasons == {UnrecordedReason.NO_MODEL_INFO.value: 1}
+
+
+async def test_round1_malformed_trace_replay_hex_digest_and_authoritative_empty_delete(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Malformed traces stay non-authoritative, non-hex digests drop, empty clears."""
+    session = _MockIngestSession()
+    monkeypatch.setattr(results, "_intern_agent", AsyncMock(return_value=None))
+    monkeypatch.setattr(results, "_intern_model", AsyncMock(return_value=None))
+    monkeypatch.setattr(
+        results, "record_default_efforts", AsyncMock(return_value=False)
+    )
+    monkeypatch.setattr(results, "notify_leaderboard_pages", AsyncMock())
+
+    # 1. Malformed trace on replay must not overwrite richer stored member rows.
+    tid = uuid4()
+    job_id = uuid4()
+    good_dir = tmp_path / "good"
+    gt = good_dir / "t1"
+    (gt / "agent" / "orchestrator").mkdir(parents=True)
+    payload = _team_payload(trial_id=tid)
+    payload["verifier_result"] = {"rewards": {"reward": 1.0}}
+    (gt / "result.json").write_text(json.dumps(payload))
+    (gt / "agent" / "orchestrator" / "trajectory.json").write_text(
+        json.dumps(
+            {
+                "agent": {
+                    "name": "claude-code",
+                    "version": "2.1.0",
+                    "model_name": "claude-opus-5-5",
+                },
+                "steps": [{"step_id": 1, "source": "agent", "message": "ok"}],
+                "final_metrics": {
+                    "total_prompt_tokens": 500,
+                    "total_cached_tokens": 100,
+                    "total_completion_tokens": 25,
+                    "total_cost_usd": 0.15,
+                },
+            }
+        )
+    )
+    [good_cand] = results._read_trial_results(good_dir).candidates
+    await results.ingest_trial_result(
+        cast(AsyncSession, session),
+        cast(dict[str, Any], good_cand.result),
+        job_id=job_id,
+        _evidence=good_cand.evidence,
+        **_direct_ingest_kwargs(),
+    )
+    stored_before = {r["seat_name"]: r for r in session.team_members[tid]}
+    assert stored_before["orchestrator"]["trace_digest"] is not None
+    deletes_before = session.team_member_deletes
+
+    bad_dir = tmp_path / "bad_trace_replay"
+    bt = bad_dir / "t1"
+    (bt / "agent" / "orchestrator").mkdir(parents=True)
+    (bt / "result.json").write_text(json.dumps(payload))
+    (bt / "agent" / "orchestrator" / "trajectory.json").write_text("{corrupt")
+    [bad_cand] = results._read_trial_results(bad_dir).candidates
+    assert bad_cand.evidence.team_evidence_authoritative is False
+    await results.ingest_trial_result(
+        cast(AsyncSession, session),
+        cast(dict[str, Any], bad_cand.result),
+        job_id=job_id,
+        _evidence=bad_cand.evidence,
+        **_direct_ingest_kwargs(),
+    )
+    assert session.team_member_deletes == deletes_before
+    stored_after = {r["seat_name"]: r for r in session.team_members[tid]}
+    assert (
+        stored_after["orchestrator"]["trace_digest"]
+        == stored_before["orchestrator"]["trace_digest"]
+    )
+
+    # 2. Authoritative empty team evidence deletes stale TrialTeamMember rows.
+    await results._ingest_team_members(
+        cast(AsyncSession, session),
+        tid,
+        (),
+        authoritative=True,
+        scrub=results.shape_scrub,
+    )
+    assert session.team_member_deletes == deletes_before + 1
+    assert session.team_members.get(tid, []) == []
+
+    # 3. _digest rejects non-hex, uppercase hex, and trailing-newline digests.
+    for bad_digest in (
+        "sha256:" + "z" * 64,
+        "sha256:" + "A" * 64,
+        DIGEST_V1 + "\n",
+    ):
+        assert results._digest(bad_digest) is None
+    bad_lock = tmp_path / "bad_lock.json"
+    bad_lock.write_text(
+        json.dumps(
+            {
+                "task": {"digest": "sha256:" + "g" * 64},
+                "grader_task_digest": "sha256:" + "Z" * 64,
+            }
+        )
+    )
+    assert results._read_lock_metadata(bad_lock) == (None, None, None)

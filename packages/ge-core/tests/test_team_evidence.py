@@ -662,3 +662,10 @@ def test_parse_team_evidence_sets_has_artifact_evidence_only_for_hub_or_traces(
         _trajectory("orchestrator", cli="claude-code", model="claude-opus-5-5"),
     )
     assert parse_team_evidence(trace_dir, payload).has_artifact_evidence is True
+
+    bad_trace_dir = tmp_path / "malformed_trace"
+    (bad_trace_dir / "agent" / "orchestrator").mkdir(parents=True)
+    (bad_trace_dir / "agent" / "orchestrator" / "trajectory.json").write_text(
+        "{truncated json", encoding="utf-8"
+    )
+    assert parse_team_evidence(bad_trace_dir, payload).has_artifact_evidence is False

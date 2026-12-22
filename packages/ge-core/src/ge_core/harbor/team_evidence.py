@@ -313,23 +313,24 @@ def parse_team_evidence(
             inbound, senders, msg_present = _parse_messages(md[0])
         trajs = _discover_trajectories(trial_dir)
     ended, life_seats = _text(life_doc.get("ended")), _seat_map(life_doc.get("seats"))
-    has_hub = bool(life_doc or msg_present or trajs)
+    traj_facts = {
+        seat: facts
+        for seat, path in trajs.items()
+        if trial_dir is not None and (facts := _trajectory_facts(path, trial_dir))
+    }
+    has_hub = bool(life_doc or msg_present or traj_facts)
     agents = _seat_map(usage_doc.get("agents"))
     usage_map = {s: u for s, e in agents.items() if (u := _parse_usage(e))}
     res_seats = result_team_seats(result_payload)
     planned = {n: s for k, s in (planned_seats or {}).items() if (n := _text(k))}
     members: list[TeamMemberEvidence] = []
-    for seat in sorted({*planned, *life_seats, *usage_map, *res_seats, *trajs}):
+    for seat in sorted({*planned, *life_seats, *usage_map, *res_seats, *traj_facts}):
         plan = planned.get(seat) or PlannedSeatSpec()
         life = life_seats.get(seat, {})
         res = res_seats.get(seat, {})
         u = usage_map.get(seat)
         us = u or TeamUsageSummary()
-        t = (
-            _trajectory_facts(trajs[seat], trial_dir)
-            if trial_dir and seat in trajs
-            else None
-        )
+        t = traj_facts.get(seat)
         startup_err = _text(life.get("startup_error"), res.get("startup_error"))
         raw_asgn = life.get("assigned", res.get("assigned"))
         cnt = _int32(life.get("assignment_count"))
@@ -375,7 +376,7 @@ def parse_team_evidence(
             )
         )
     total_usage = _parse_usage(usage_doc.get("total"))
-    has_artifact_evidence = bool(life_seats or usage_map or msg_present or trajs)
+    has_artifact_evidence = bool(life_seats or usage_map or msg_present or traj_facts)
     return TeamEvidence(
         members=tuple(members),
         usage=total_usage,
