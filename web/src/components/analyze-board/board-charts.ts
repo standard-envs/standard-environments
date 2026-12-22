@@ -440,7 +440,7 @@ export function frontierScatter(v: View, field: "cost" | "wall", flag: "cost_fro
     why: r.p ? "$0, self-hosted" : bad(r.own) ? "no value" : scoredWith(v, r.config, field === "cost" ? "cost_usd" : "wall_seconds") }));
   const missing = v.lineup.filter((id) => !rows.some((r) => r.config === id) && !skipped.some((s) => s.config === id));
   // A ranked group a log axis cannot place (a self-hosted $0 cost) is in the list above this note, so the note points there.
-  const offAxis = all.some((r) => r.on && !rows.some((d) => d.config === r.config)) ? "A run group on the frontier is listed above as not on the log axis, which needs a value above zero." : undefined;
+  const offAxis = all.some((r) => r.on && !rows.some((d) => d.config === r.config)) ? "A run group on the frontier is listed above as not drawn, since a log axis needs a value above zero." : undefined;
   const [both, step] = field === "cost" ? ["cost", "costs more"] : ["waiting time", "waits longer"];
   if (!rows.length) return { ...empty(v, all.some((r) => !r.p && !bad(r.own)) ? `No run group here has a ${both} above zero on at least half of its scored tasks`
     : all.length ? "No run group here has a value above zero, which a log axis needs"

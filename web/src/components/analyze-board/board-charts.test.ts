@@ -328,7 +328,7 @@ it("says a $0 run group on the frontier is off the log axis instead of claiming 
   const running = stored.configurations.map((c) => (c.key === "c1" ? { ...c, complete: false } : c));
   const frontier = stored.frontier.map((r) => (r.config === "c0" ? moved(r, { cost: 0, cost_frontier: true }) : { ...r, cost_frontier: false }));
   const built = frontierScatter(patched({ configurations: running, frontier }), "cost", "cost_frontier", { scope: "all", unit: "usd", xName: "Cost" });
-  expect(built.note).toBe("A run group on the frontier is listed above as not on the log axis, which needs a value above zero.");
+  expect(built.note).toBe("A run group on the frontier is listed above as not drawn, since a log axis needs a value above zero.");
   expect(built.skipped?.map((s) => s.config)).toEqual(["c0"]);
 });
 
@@ -337,7 +337,7 @@ it("keeps the off-axis frontier note when no scoped run group is on the log axis
   const frontier = stored.frontier.map((r) => moved(r, { cost: 0, cost_frontier: r.config === "c0" }));
   const built = frontierScatter(patched({ frontier }), "cost", "cost_frontier", { scope: "all", unit: "usd", xName: "Cost" });
   expect(built.empty).toBe("No run group here has a value above zero, which a log axis needs");
-  expect(built.note).toBe("A run group on the frontier is listed above as not on the log axis, which needs a value above zero.");
+  expect(built.note).toBe("A run group on the frontier is listed above as not drawn, since a log axis needs a value above zero.");
 });
 
 it("says under the chart why no frontier is drawn when no drawn run group is complete", () => {

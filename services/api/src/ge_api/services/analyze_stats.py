@@ -2641,8 +2641,8 @@ async def backfill_board_sections(sessions: async_sessionmaker[AsyncSession]) ->
     )
     absent = " || ".join(f"!(exists(@.{field}))" for field in USAGE_ROUND_FIELDS)
     unfielded = sa.cast(f"$.usage.rounds[*] ? ({absent})", JSONPATH)
-    # Read-only on production (2026-11-06): 15 of 20 boards, every one with a frontier,
-    # in 48 to 58 ms.
+    # Read-only on production (2026-11-06), when only `complete` was new: 15 of 20
+    # boards, every one with a frontier, in 48 to 58 ms.
     unranked = " || ".join(f"!(exists(@.{field}))" for field in FRONTIER_FIELDS)
     unflagged = sa.cast(f"$.frontier[*] ? ({unranked})", JSONPATH)
     # A board stored while the registry gave one of these its mean holds that figure and

@@ -3631,26 +3631,27 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   figures for** (STA-1223, 2026-12-22; `frontier_rows` in `analyze_stats.py`). Each card works on
   its own measure, cost or wall time. A run group with that measure on under half of its scored
   tasks is left out first: it gets no dot, and on the cost card no Cost per 0.1 reward bar, and the
-  list under the chart gives its count ("3 of 362 tasks", or "no value" with none recorded). The
-  ranked groups are the board's complete ones left, whatever the lineup. Their shared tasks are
-  those where every one of them has a reward and the measure. When the shared tasks are at least
-  half of the tasks the board holds any measure on (one with only failures counts), each ranked
-  group's reward, interval and cost (mean) or time (median) come from them, and the dashed step
-  joins the groups none beats there. Otherwise no group is ranked: each dot comes from the group's
-  own tasks with both figures, and a note under the chart says "No frontier: the run groups share a
-  cost on under half of the tasks." ("a waiting time" on the other card). Cost per 0.1 reward
-  divides the cost card's own two figures. A dot's hover, and a Cost per 0.1 reward bar's, give
-  "Shared tasks" or "Own tasks" as "348 of 362". A row's own `reward`, `cost` and `wall` stay over
-  all its tasks, which the lineup picker prints beside the leaderboard's, so a dot can differ from
-  them: by up to 0.018 reward and 2.9% cost on RandomBench (2026-12-22). There, 12 of 16 complete
-  groups lacked a cost on 1 to 7 of 362 tasks and were on no cost frontier before; the 16 share 348.
-  This holds in every lane, on Standard and Model groups, for custom benchmarks and public datasets.
+  list under the chart gives its count ("Not drawn: … (3 of 362 tasks)", or "(no value)" with none
+  recorded). The ranked groups are the board's complete ones left, whatever the lineup. Their shared
+  tasks are those where every one of them has a reward and the measure. When the shared tasks are at
+  least half of the tasks the board holds any measure on (one with only failures counts), each
+  ranked group's reward, interval and cost (mean) or time (median) come from them, and the dashed
+  step joins the groups none beats there. Otherwise no group is ranked: each dot comes from the
+  group's own tasks with both figures, and a note under the chart says "No frontier: the run groups
+  share a cost on under half of the tasks." ("a waiting time" on the other card). Cost per 0.1
+  reward divides the cost card's own two figures. A dot's hover, and a Cost per 0.1 reward bar's,
+  give "Shared tasks" or "Own tasks" as "348 of 362". A row's own `reward`, `cost` and `wall` stay
+  over all its tasks, which the lineup picker prints beside the leaderboard's, so a dot can differ
+  from them: by up to 0.018 reward and 2.9% cost on RandomBench (2026-12-22). There, 12 of 16
+  complete groups lacked a cost on 1 to 7 of 362 tasks and were on no cost frontier before; the 16
+  share 348. This holds in every lane, on Standard and Model groups, for custom benchmarks and
+  public datasets.
 - **A group short of a task is drawn and not ranked on those cards** (2026-11-06). It keeps its hollow dot, on its own
   tasks, and its hover card reads "no, covered N/M tasks"; it takes no task from the shared ones and knocks no
   complete group off the step (`frontier_rows` ranks the keys the build passes as `finished`). A chart with no
   complete group in scope has no step and says so under it ("No frontier yet: no complete run group
   to rank."; 2 of 15 stored boards on 2026-11-06). A ranked group the log axis cannot place, such as
-  a self-hosted group's $0 cost, is listed under "Not on the log axis" beneath the chart, and a note says the frontier includes it,
+  a self-hosted group's $0 cost, is listed under "Not drawn" beneath the chart, and a note says the frontier includes it,
   also when no scoped group is on the axis and the chart shows its empty state. A key under each frontier
   chart names the dashed step when it joins two or more groups (one point draws no line) and,
   when one is drawn, the hollow dot. The captions say no cheaper (or faster) complete group scores
