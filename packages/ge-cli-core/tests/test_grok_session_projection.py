@@ -365,6 +365,7 @@ def test_every_order_up_to_length_six_with_real_record_turn_event_and_swaps() ->
         open_records: list[tuple[str, bool, bool]] = []
         emitted: set[str] = set()
         expected: list[str] = []
+        held: list[str] = []
         pending_stop_at: int | None = None
         deferred_stop_ts: float | None = None
         t = 0.0
@@ -381,6 +382,7 @@ def test_every_order_up_to_length_six_with_real_record_turn_event_and_swaps() ->
                 if not off:
                     off = True
                     boundaries.append(t)
+                    held.clear()
             elif op == "on":
                 if off:
                     off = False
@@ -392,8 +394,14 @@ def test_every_order_up_to_length_six_with_real_record_turn_event_and_swaps() ->
                     and not off
                     and on_without_switch(open_prompt_t, t)
                 ):
-                    for msg, _, _ in open_records:
-                        if msg not in emitted:
+                    # Each result in this sequence belongs to the current turn.
+                    # Once a prompt overtakes an unanswered call, wait for Stop.
+                    for msg, _, answered in open_records:
+                        if msg in emitted:
+                            continue
+                        if held or not answered:
+                            held.append(msg)
+                        else:
                             emitted.add(msg)
                             expected.append(msg)
                 turn_num += 1
@@ -436,6 +444,8 @@ def test_every_order_up_to_length_six_with_real_record_turn_event_and_swaps() ->
                     record_turn_event(row, {"kind": "Stop", "ts": t})
                 if not off:
                     pending_stop_at = len(log.data)
+                    expected.extend(held)
+                    held.clear()
                     if on_without_switch(open_prompt_t, t):
                         for msg, _, _ in open_records:
                             if msg not in emitted:
@@ -471,7 +481,11 @@ def test_every_order_up_to_length_six_with_real_record_turn_event_and_swaps() ->
                     row["turns"] = [e for e in row.get("turns", []) if e[0] >= cutoff]
                 if pending_stop_at is not None and offset >= pending_stop_at:
                     pending_stop_at = None
-                if open_prompt_t is not None and on_without_switch(open_prompt_t, t):
+                if (
+                    not held
+                    and open_prompt_t is not None
+                    and on_without_switch(open_prompt_t, t)
+                ):
                     for idx, (msg, is_u, answered) in enumerate(open_records):
                         if msg in emitted:
                             continue

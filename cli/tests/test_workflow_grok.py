@@ -445,6 +445,42 @@ def test_lost_reply_and_413_split_keep_unconfirmed_results_until_confirmed(
     assert _result_files(Path.cwd()) == []
 
 
+def test_resume_after_kill_mid_tool_flushes_once_at_next_stop(
+    grok: Grok, sent: list[Any]
+) -> None:
+    """A killed session has no result or Stop until another turn after resume."""
+    path = grok.file()
+    grok.hook("user_prompt_submit", None, prompt="first")
+    grok.user(path, "first")
+    grok.assistant(path, _text("reading"), _call("c1", "Read", path="a.txt"))
+    grok.hook("pre_tool_use", path, toolName="read_file", toolUseId="c1")
+
+    grok.hook("session_start", path, source="load")
+    grok.hook("user_prompt_submit", path, prompt="second")
+    grok.user(path, "second")
+    grok.assistant(path, _text("retry"), _call("c2", "Read", path="a.txt"))
+    grok.hook("pre_tool_use", path, toolName="read_file", toolUseId="c2")
+    grok.hook(
+        "post_tool_use", path, toolName="read_file", toolUseId="c2", toolResult="ok"
+    )
+    assert [step["message"] for step in _steps(sent)] == ["first"]
+    grok.assistant(path, _text("reply"))
+    grok.hook("stop", path, reason="end_turn")
+    grok.hook("session_end", path, reason="shutdown")
+    steps = _steps(sent)
+    assert [(step["step_id"], step["message"]) for step in steps] == [
+        (1, "first"),
+        (2, "reading"),
+        (3, "second"),
+        (4, "retry"),
+        (5, "reply"),
+    ]
+    assert steps[1]["observation"]["results"][0]["content"] == "[no output recorded]"
+    assert steps[3]["observation"]["results"] == [
+        {"source_call_id": "c2", "content": "ok"}
+    ]
+
+
 def test_resume_reopens_and_terminal_settings_apply(
     grok: Grok, sent: list[Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
