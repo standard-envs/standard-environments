@@ -53,9 +53,9 @@ list grants no contacts. Senders, recipients and stop conditions must name
 roster members.
 
 Both digests use compact JSON with sorted keys. A trusted caller keeps the
-descriptor independently. Its `verify` method parses the contract and compares
-the public fields and the digest of the normalized contract with that
-descriptor. A digest supplied by the task cannot authorize execution.
+descriptor independently. `TeamExecutionContract.verify` parses the contract
+and compares the public fields and the digest of the normalized contract
+with that descriptor. A digest supplied by the task cannot authorize execution.
 
 ## Hosted execution
 

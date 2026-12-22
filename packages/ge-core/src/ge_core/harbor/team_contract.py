@@ -25,6 +25,7 @@ from ge_cli_core.team import (
     team_digest,
 )
 from ge_core.models.common import Digest
+from ge_core.ports.runner import TeamExecutionDescriptor, TeamExecutionIdentity
 
 
 class _Frozen(BaseModel):
@@ -81,47 +82,7 @@ class _Workflow(_Frozen):
     plugins: tuple[_Plugin, ...] = ()
 
 
-class _Identity(_Frozen):
-    """Public references to one approved operator revision and frozen target."""
-
-    schema_version: Literal[1]
-    harness: str
-    contract_id: UUID
-    task_digest: Digest
-    package_fingerprint: str = Field(pattern=r"^[a-f0-9]{64}$")
-    lineup_digest: Digest
-
-    @field_validator("schema_version", mode="before")
-    @classmethod
-    def _integer_version(cls, value: object) -> int:
-        """Keep booleans and floats from matching an integer literal."""
-        if type(value) is not int:
-            raise ValueError("expected an integer schema version")
-        return value
-
-    @field_validator("harness")
-    @classmethod
-    def _team_harness(cls, value: str) -> str:
-        """Reserve this contract for the registered team harness."""
-        if value != TEAM_HARNESS:
-            raise ValueError("expected the team harness")
-        return value
-
-
-class TeamExecutionDescriptor(_Identity):
-    """A runner can identify the target without carrying commands or credentials."""
-
-    contract_digest: Digest
-
-    def verify(self, raw: bytes) -> TeamExecutionContract:
-        """Restore a contract against this independently supplied operator reference."""
-        contract = TeamExecutionContract.model_validate_json(raw)
-        if contract.descriptor() != self:
-            raise ValueError("team execution contract does not match descriptor")
-        return contract
-
-
-class TeamExecutionContract(_Identity):
+class TeamExecutionContract(TeamExecutionIdentity):
     """One resolved lineup with its fixed task build and separate verifier."""
 
     seats: Mapping[Annotated[str, Field(min_length=1)], FrozenSeat] = Field(
@@ -160,6 +121,14 @@ class TeamExecutionContract(_Identity):
         """Give the JSON encoder a detached dictionary for each read-only mapping."""
         return None if value is None else dict(value)
 
+    @classmethod
+    def verify(cls, raw: bytes, descriptor: TeamExecutionDescriptor) -> Self:
+        """Restore a contract against an independently supplied operator reference."""
+        contract = cls.model_validate_json(raw)
+        if contract.descriptor() != descriptor:
+            raise ValueError("team execution contract does not match descriptor")
+        return contract
+
     def canonical_bytes(self) -> bytes:
         """Serialize the whole attempt independently of mapping insertion order."""
         return canonical_team_bytes(self.model_dump(mode="json"))
@@ -167,7 +136,7 @@ class TeamExecutionContract(_Identity):
     def descriptor(self) -> TeamExecutionDescriptor:
         """Bind the public references to the full effective roster and policy."""
         return TeamExecutionDescriptor(
-            **self.model_dump(include=set(_Identity.model_fields)),
+            **self.model_dump(include=set(TeamExecutionIdentity.model_fields)),
             contract_digest=team_digest(self.model_dump(mode="json")),
         )
 

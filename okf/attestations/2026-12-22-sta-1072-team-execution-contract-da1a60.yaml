@@ -4,3 +4,9 @@
   kind: reread
   status: pass
   method: "Read ADR-0080 against team_contract.py, LineupPlan.targets and JobSpec. Exercised the offline contract and planner tests. Hosted runtime, distribution and launch are design decisions only."
+- note: "okf/adrs/adr-0080-hosted-team-harness-execution.md"
+  by: "codex/sta-1072-team-execution-contract"
+  at: "2026-12-22T03:57:17.247732Z"
+  kind: reread
+  status: pass
+  method: "Checked the revised verification method against TeamExecutionContract.verify and the runner descriptor. Ran test_team_contract.py with the fresh-interpreter regression. No hosted trial."

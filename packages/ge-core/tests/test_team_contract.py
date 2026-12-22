@@ -1,6 +1,8 @@
 """Frozen hosted team attempts and their public runner descriptors."""
 
 import json
+import subprocess
+import sys
 from typing import Any
 from uuid import UUID
 
@@ -173,7 +175,7 @@ def test_verify_requires_the_trusted_roster_and_digest() -> None:
     (contract,) = _contracts(_team())
     descriptor = contract.descriptor()
     raw = contract.canonical_bytes()
-    assert descriptor.verify(raw) == contract
+    assert TeamExecutionContract.verify(raw, descriptor) == contract
     assert json.loads(raw)["can_message"] == {"lead": ["left"], "left": []}
     for field, value in (
         ("contract_id", str(UUID(int=99))),
@@ -182,13 +184,15 @@ def test_verify_requires_the_trusted_roster_and_digest() -> None:
         ("package_fingerprint", "e" * 64),
     ):
         with pytest.raises(ValueError):
-            descriptor.verify(json.dumps({**json.loads(raw), field: value}).encode())
+            TeamExecutionContract.verify(
+                json.dumps({**json.loads(raw), field: value}).encode(), descriptor
+            )
     missing = json.loads(raw)
     del missing["seats"]["watch"]
     with pytest.raises(ValueError):
-        descriptor.verify(json.dumps(missing).encode())
+        TeamExecutionContract.verify(json.dumps(missing).encode(), descriptor)
     with pytest.raises(ValueError):
-        descriptor.verify(raw.replace(b"observe", b"changed"))
+        TeamExecutionContract.verify(raw.replace(b"observe", b"changed"), descriptor)
 
 
 @pytest.mark.parametrize(
@@ -270,3 +274,11 @@ def test_typed_descriptor_is_distinct_from_bespoke() -> None:
                 "team_execution": contract.descriptor().model_dump() | {"env": {}},
             }
         )
+
+
+def test_contract_can_be_imported_before_the_runner() -> None:
+    """The offline builder must work without the test suite preloading domain models."""
+    subprocess.run(
+        [sys.executable, "-I", "-c", "import ge_core.harbor.team_contract"],
+        check=True,
+    )
