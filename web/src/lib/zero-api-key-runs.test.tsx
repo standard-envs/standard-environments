@@ -39,7 +39,7 @@ async function mount(props: { prefix?: string; enabled?: boolean } = {}) {
 
 /** The key anchor and stored summary fields delivered by the production query. */
 function anchor(prefix: string, runId?: string, callCount = 1): ZeroApiKeyRuns {
-  return { prefix, userId: "alice", label: "laptop", createdAt: 1, lastUsedAt: null, expiresAt: null, revokedAt: null,
+  return { prefix, userId: "alice", label: "laptop", workflowId: null, createdAt: 1, lastUsedAt: null, expiresAt: null, revokedAt: null,
     runs: runId ? [{ userId: "alice", seKeyPrefix: prefix, runId, hasSession: true, callCount,
       promptTokens: 0, promptTokensKnown: callCount, completionTokens: 0, completionTokensKnown: callCount,
       cacheReadTokens: 0, cacheReadTokensKnown: callCount, cacheWriteTokens: 0, cacheWriteTokensKnown: callCount,

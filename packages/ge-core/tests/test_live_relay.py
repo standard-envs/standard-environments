@@ -7,6 +7,7 @@ import json
 import re
 from collections.abc import AsyncIterator
 from pathlib import Path
+from urllib.parse import unquote
 from uuid import uuid4
 
 import pytest
@@ -26,6 +27,7 @@ from ge_core.live_relay import (
     live_prefix,
     relay_notice,
     relay_subject,
+    workflow_prefix,
 )
 from ge_core.live_trajectory import (
     LiveStepBatch,
@@ -1082,3 +1084,19 @@ async def test_create_only_channel_discovery_is_not_hidden_by_many_batches(
 
     reader = LiveRelayReader(store, prefix=prefix)
     assert await reader.trials() == ["a-stderr", "z-stdout"]
+
+
+@pytest.mark.parametrize("owner", ["a/b", "..", ".", "auth0|42", "a%2Fb", "user_01J9"])
+def test_a_workflow_owner_is_one_reversible_path_part(owner: str) -> None:
+    """A sign-in provider picks the id, so it may hold a slash or be `..`."""
+    workflow = uuid4()
+    head, part, *rest = workflow_prefix(owner, workflow).split("/")
+
+    assert (head, rest) == ("users", ["workflows", str(workflow), ""])
+    assert part not in (".", "..") and unquote(part) == owner
+
+
+@pytest.mark.parametrize("owner", ["user_01J9ZK3", "dev-contributor"])
+def test_an_ordinary_workflow_owner_is_written_as_it_is(owner: str) -> None:
+    """The ids this app has today keep the folder rex-agent-teams would give them."""
+    assert workflow_prefix(owner, uuid4()).startswith(f"users/{owner}/workflows/")

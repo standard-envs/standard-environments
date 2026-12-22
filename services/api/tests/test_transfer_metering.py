@@ -17,6 +17,7 @@ import pytest
 from fastapi import Request
 from sqlalchemy import CheckConstraint, Table
 from sqlalchemy.dialects import postgresql
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from ge_api.db.tables import ComputeMarkup, ComputePrice, TransferUsageEvent
@@ -133,6 +134,25 @@ async def test_local_ingress_records_org_bytes_and_zero_cost():
     assert params["bytes"] == 24
     assert params["cost_micros"] == params["charge_micros"] == Decimal(0)
     session.execute.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("n_bytes", "insert", "recorded"),
+    [(24, UUID(int=99), True), (24, SQLAlchemyError("down"), False), (0, None, False)],
+    ids=["recorded", "failed", "empty"],
+)
+async def test_an_upload_says_whether_its_event_was_recorded(
+    n_bytes: int, insert: UUID | Exception | None, recorded: bool
+) -> None:
+    """A failed event is reported and never raised, so it cannot fail the upload."""
+    session = AsyncMock(spec=AsyncSession)
+    session.scalar.side_effect = [insert]
+
+    told = await record_upload(
+        session, "u1", LocalTransfer.TRACE_PUSH, "s", n_bytes, organization_id=None
+    )
+
+    assert told is recorded
 
 
 class _Rows:

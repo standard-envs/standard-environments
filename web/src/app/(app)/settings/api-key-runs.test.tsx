@@ -24,7 +24,7 @@ function run(overrides: Partial<ZeroApiKeyRun> = {}): ZeroApiKeyRun {
 
 /** The owned active-key anchor returned by the named query. */
 function anchor(runs: readonly ZeroApiKeyRun[]): ZeroApiKeyRuns {
-  return { userId: "alice", prefix: "one", label: "laptop", createdAt: 1, lastUsedAt: null, expiresAt: null, revokedAt: null, runs };
+  return { userId: "alice", prefix: "one", label: "laptop", workflowId: null, createdAt: 1, lastUsedAt: null, expiresAt: null, revokedAt: null, runs };
 }
 
 beforeEach(() => { mock.read.mockReset(); mock.read.mockReturnValue(anchor([run()])); });

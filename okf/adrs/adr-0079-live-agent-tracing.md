@@ -1,7 +1,7 @@
 ---
 type: adr
 title: "ADR-0079: Live Tracing for External Coding Agents"
-description: "Decided architecture for live agent tracing: a workflow is a trace folder, an SE API key carries an optional immutable workflow_id, clients project and mask steps locally into create-only CAS batches, and the API streams them over database-woken SSE without polling."
+description: "Decided architecture for live agent tracing: a workflow is a trace folder, an SE API key carries an optional immutable workflow_id, clients project and mask steps locally into create-only batches in a private bucket, and the API streams them over database-woken SSE without polling."
 resource: "services/api/src/ge_api/services/api_keys.py"
 tags:
   - adr
@@ -15,6 +15,9 @@ sources:
   - "services/api/src/ge_api/db/tables/identity.py"
   - "services/api/src/ge_api/services/api_keys.py"
   - "services/api/src/ge_api/routers/settings.py"
+  - "services/api/src/ge_api/routers/workflows.py"
+  - "services/api/src/ge_api/services/trace_ingest.py"
+  - "packages/ge-core/src/ge_core/live_relay.py"
   - "services/api/src/ge_api/schemas.py"
   - "services/zero/src/schema.ts"
 related:
@@ -33,10 +36,11 @@ links:
 ## Status
 
 Accepted (2026-12-21; amended 2026-12-22). Built across the STA-1104 ticket sequence:
-only the `api_keys.workflow_id` mapping and Zero/Settings read exposure land in STA-1138; the
-remaining components described below are decided design to be implemented and updated
-here by their tickets (STA-1136, STA-1137, STA-1139, STA-1140 through STA-1148,
-STA-1206 through STA-1209).
+the folder rule for owners of any role landed in STA-1136, the `api_keys.workflow_id` mapping
+and its Zero and Settings reads in STA-1138, and the run and session tables, both write routes
+and batch storage in STA-1139. The remaining
+components described below are decided design to be implemented and updated here by their
+tickets (STA-1137, STA-1140 through STA-1148, STA-1207 through STA-1209).
 
 ## Context
 
@@ -53,11 +57,9 @@ and trace-to-skill without slowing the single-process API.
    is `trace_folders.folder_id`. Folder naming, sharing, deletion, and live folder
    notices (`trace_folder:<id>`, `trace_folders:<user>`) already exist in
    `services/api/src/ge_api/services/traces.py` and
-   `services/api/src/ge_api/services/live_changes.py`. On `main` today,
-   `_require_reader` denies admins and devs their own folders; STA-1136 (PR #4280)
-   changes `_require_reader` and `okf/architectures/trace-data.md` so folder owners of
-   any role can read and upload to their own folders while admins and devs still get
-   404 on other users' folders.
+   `services/api/src/ge_api/services/live_changes.py`. Owners of any role read
+   their own folders, and admins and devs get 404 on other users' folders, an earlier
+   share included (`_read_access`, STA-1136).
 2. **SE API key to workflow mapping (implemented in STA-1138).** `api_keys` carries a
    nullable `workflow_id` foreign key referencing `trace_folders.folder_id` with
    `ON DELETE SET NULL` and a partial index (`WHERE workflow_id IS NOT NULL`).
@@ -65,7 +67,8 @@ and trace-to-skill without slowing the single-process API.
      rotation or multiple machines.
    - `POST /settings/api-keys` accepts an optional `workflow_id` owned by the caller
      (verified under `FOR KEY SHARE`; unowned or missing ids return 404). Keys are still
-     created only from a signed-in browser session and shown once (ADR-0013).
+     created only from a signed-in browser session, by a contributor, an admin or a dev
+     (a lab account gets 403), and shown once (ADR-0013).
    - The mapping is set at creation and does not change afterwards. Deleting the
      workflow clears `workflow_id` to `NULL` so the key continues working as an ordinary
      SE key.
@@ -74,24 +77,26 @@ and trace-to-skill without slowing the single-process API.
    - `ApiKeyRead` (REST `GET /settings/api-keys` and `POST /settings/api-keys`) and
      Zero's `api_keys` publication expose `workflow_id`; workflow views filter the
      owner's live keys by `workflow_id` instead of adding a per-folder key route.
-3. **Runs and sessions (decided for STA-1139).** Live runs cannot use `trace_groups`
+3. **Runs and sessions (implemented in STA-1139).** Live runs cannot use `trace_groups`
    (which allows one lead per group and requires a finished upload digest). Two tables
    hold live runs:
    - `trace_runs`: `run_id`, `workflow_id` (`ON DELETE CASCADE`), `lane` (not null,
      defaults to `default` when `SE_WORKFLOW_LANE` is unset; validated as a single safe
      path segment — no `/`, `\`, `.`, `..`, or control characters), `name` (unique with
      `(workflow_id, lane)`), `folder` (not null, unique with `(workflow_id, lane)`,
-     generated once on creation as `<YYYY-MM-DD-HHMMSS>-<id8>` in UTC from the first 8
-     characters of the lead session id, or `run_id` when non-alphanumeric/`-` or started
-     by a service caller), nullable `source_url` (`http://` or `https://` check
-     constraint), `started_at`, `last_event_at`, `ended_at`.
+     generated once on creation as `<YYYY-MM-DD-HHMMSS>-<id8>` in UTC), nullable
+     `source_url` (`http://` or `https://` check constraint; STA-1181 brings its first
+     writer), `started_at`, `last_event_at`, `ended_at`. `<id8>` is the first 8 characters
+     of the lead session id. It is the first 8 of `run_id` instead when the lead id has
+     characters other than letters, digits and `-`, or when another run in the lane
+     already has that folder.
    - `trace_sessions`: `session_id`, `run_id` (`ON DELETE CASCADE`), `cli` (open text,
-     no fixed enum), `cli_session_id` (unique per `(run_id, cli)`), nullable
+     no fixed enum), `cli_session_id` (`(run_id, cli, cli_session_id)` is unique), nullable
      `parent_cli_session_id` (stored by name because a subagent's first batch may arrive
      before its parent's), `seat`, `se_key_prefix` (not returned on reads), `last_batch`,
      `step_count`, `total_tokens`, `estimated_cost_usd`, `model_name`, `byte_count`,
-     nullable `trace_group_id` (`ON DELETE SET NULL`, linked by STA-1144), `started_at`,
-     `last_event_at`, `ended_at`.
+     `metered_bytes`, nullable `trace_group_id` (`ON DELETE SET NULL`, linked by STA-1144),
+     `started_at`, `last_event_at`, `ended_at`.
 4. **Client-side step projection and local CLI commands (decided for STA-1137, STA-1140,
    STA-1141, STA-1208).** The step projectors move into `ge_cli_core` so the user's
    machine parses, masks, and builds ATIF steps; the single-process API never parses
@@ -115,20 +120,24 @@ and trace-to-skill without slowing the single-process API.
      a run or session ended still stores and displays it without changing `ended_at`,
      unless the batch carries `reopen: true` (for resumed CLI sessions), which clears
      `ended_at` on the session and its run and emits start notices.
-6. **Live ingest, placement, storage, and transfer metering (decided for STA-1139,
-   STA-1144, STA-1206, STA-1207).**
+6. **Live ingest, placement, storage, and transfer metering (ingest, `live/` batches and
+   metering implemented in STA-1139; the rest decided for STA-1144 and STA-1207).**
    - `POST /workflows/{workflow_id}/batches` and `POST /workflows/{workflow_id}/end`
      accept an SE key whose `api_keys.workflow_id` equals the path `workflow_id` (any
      other key gets 403; `end` also accepts the workflow owner's browser session). The
-     key and workflow check runs before reading the request body; parsing, validation,
-     and server-side re-masking run off the event loop. Name fields (`run`, `seat`,
+     batch route checks the key before it reads the body; its parsing, validation and
+     server-side re-masking run off the event loop. Name fields (`run`, `seat`,
      `cli`, `session`, `parent_session`) and `lane` reject control characters, unsafe
      path segments, and oversized values with 422.
    - Numbered batches start at 1 with no gaps (`409` `batch_gap` or `step_gap` returns
      current `last_batch` and `last_step_id` so the client resynchronizes). Runs are
      placed under the workflow root matching `rex-agent-teams` layout
-     (`workflow` -> `lane` -> dated run folder) in the CAS bucket (`storage.bucket`,
-     never the 30-day gateway-calls bucket):
+     (`workflow` -> `lane` -> dated run folder). The API stores live batches in the
+     private `<project>-workflow-traces` bucket (`storage.workflow_traces_bucket`) because
+     the shared Batch runner can list and read CAS objects, and it uses the private
+     bucket's delete permission to remove a batch written during workflow deletion. A
+     missing or refused bucket answers the upload 503, which the client retries, and
+     nothing falls back to the CAS:
      - `users/<owner_id>/workflows/<workflow_id>/<lane>/<YYYY-MM-DD-HHMMSS>-<id8>/live/<session_id>/batches/NNNNNNNN.jsonl`
        (written once, create-only, with no database connection held during storage I/O;
        STA-1139; session folder stays a server UUID; client cursors are zeroed so local
@@ -139,12 +148,12 @@ and trace-to-skill without slowing the single-process API.
        fails), and `run.json` (written last) under the same run folder once the run
        ends (STA-1144, with additional CLIs in STA-1145 to STA-1148)
      - If the workflow is deleted while a batch is in flight, `add_batch` deletes the
-       written object and returns 403 (requiring STA-1206's `users/` delete grant).
+       written object and returns 403.
    - Live batches skip the prepaid credit check; session-end uploads (`se traces push`
      via STA-1144) keep it so live copies stay viewable without credit.
    - Per ADR-0048, accepted batch bytes accumulate in `trace_sessions.byte_count`, and
-     one zero-cost `LocalTransfer.TRACE_PUSH` ingress event is recorded when a session
-     first ends.
+     each end of a session records the bytes since its last end as one zero-cost
+     `LocalTransfer.TRACE_PUSH` ingress event (`metered_bytes` holds how far they got).
    - Deleting a workflow or account cascades its database rows and deletes every object
      under `users/<owner_id>/workflows/<workflow_id>/` (STA-1207).
 7. **Live reading and streaming without polling (decided for STA-1209, STA-1142,
@@ -154,16 +163,13 @@ and trace-to-skill without slowing the single-process API.
      `GET /workflows/{workflow_id}/runs/{run_id}`, and the SSE endpoint
      `GET /workflows/{workflow_id}/sessions/{session_id}/stream` (non-readers get 404).
      Pages group by workflow, then its lanes, then each lane's runs newest first.
-   - The stream reads CAS batches through `LiveRelayReader` under the run's `live/`
+   - The stream reads the stored batches through `LiveRelayReader` under the run's `live/`
      prefix (`workflow_run_prefix(...) + "live/"`) and wakes on database `LIVE_CHANNEL`
      notifications (`trace_session:<session_id>` inside the server; `trace_run:<run_id>`
      in `LIVE_KINDS` for open run pages and open rows in the runs list;
      `trace_folder:<workflow_id>` for run start/end on the runs list). Because step ids
      never restart within a workflow session, the stream ignores `LiveRelayReader`'s
      `restarted` flag (including after an empty batch 1).
-   - If load testing (LOAD-1139: 50 sessions at 1 batch/second) measurably degrades
-     `/tasks` or run-page p95 latency, batch uploads move to signed GCS URLs with bucket
-     notifications.
 
 ## Alternatives considered
 
@@ -177,13 +183,17 @@ and trace-to-skill without slowing the single-process API.
 - **Parsing transcripts on the API server or storing batches in the gateway-calls
   bucket.** Rejected: parsing on the single uvicorn process risks blocking interactive
   requests, and the gateway-calls bucket expires objects after 30 days.
+- **Storing batches in the CAS bucket.** Rejected: the Batch runner account holds
+  `roles/storage.objectViewer` on it (`infra/gcpbatch/main.tf`), and a task with a
+  privileged environment can use that account (TM-27), so its author could read other
+  owners' batches. A condition on that grant would change one every production job uses.
 - **Listing workflow keys on `GET /trace-folders/{folder_id}` or a per-folder route.**
   Rejected: folder detail is readable by sharees and API-key callers (`se traces ls`),
   whereas ADR-0013 restricts API key listing to the owner's browser session. Zero's
   `apiKeys.own` query (`services/zero/src/queries.ts:809-812`, `schema.ts:90-95`)
   replicates the owner's `api_keys` rows with `workflow_id`, including revoked and expired
   rows. `GET /settings/api-keys` returns the live subset selected by `_live_key_at`
-  (`services/api/src/ge_api/services/api_keys.py:93-98, 240-255`): `revoked_at IS NULL`
+  (`services/api/src/ge_api/services/api_keys.py:93-98, 253-270`): `revoked_at IS NULL`
   and (`expires_at IS NULL` or `expires_at > now`).
 
 ## Consequences
@@ -194,3 +204,11 @@ and trace-to-skill without slowing the single-process API.
 - Subsequent tickets in STA-1104 must keep `plans/contract.md` and this ADR synchronized
   as each piece lands.
 - A compromised workflow key has ordinary SE key privileges until revoked in Settings.
+- The write routes share the API's one event loop, and the first version ships without
+  meeting LOAD-1139's target of no measurable change in read p95 at 50 batches a second.
+  Measured on 2026-12-22 with the server held to two cores, p95 for a user's own `/tasks`,
+  forks and the run page was 14 to 24, 25 to 35 and 43 to 61 ms with no batches, 31, 33
+  and 74 ms at 10 batches a second, and 293, 401 and 448 ms at 50
+  ([trace data](../architectures/trace-data.md), "Load").
+  A separate process for the two write routes is proposed and not yet decided by the
+  principal.

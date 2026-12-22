@@ -2941,6 +2941,84 @@
         "title": "AuthoringTreeRead",
         "type": "object"
       },
+      "BatchReceipt": {
+        "description": "What the server holds for the session after a batch.",
+        "properties": {
+          "last_batch": {
+            "title": "Last Batch",
+            "type": "integer"
+          },
+          "last_step_id": {
+            "title": "Last Step Id",
+            "type": "integer"
+          },
+          "run_id": {
+            "format": "uuid",
+            "title": "Run Id",
+            "type": "string"
+          },
+          "session_id": {
+            "format": "uuid",
+            "title": "Session Id",
+            "type": "string"
+          },
+          "stored": {
+            "title": "Stored",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "run_id",
+          "session_id",
+          "stored",
+          "last_batch",
+          "last_step_id"
+        ],
+        "title": "BatchReceipt",
+        "type": "object"
+      },
+      "BatchRefusal": {
+        "description": "Why a batch does not follow, and the counters to resume from.",
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "last_batch": {
+            "title": "Last Batch",
+            "type": "integer"
+          },
+          "last_step_id": {
+            "title": "Last Step Id",
+            "type": "integer"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "last_batch",
+          "last_step_id"
+        ],
+        "title": "BatchRefusal",
+        "type": "object"
+      },
+      "BatchRefusalRead": {
+        "description": "The 409 body of a batch that leaves a gap.",
+        "properties": {
+          "detail": {
+            "$ref": "#/components/schemas/BatchRefusal"
+          }
+        },
+        "required": [
+          "detail"
+        ],
+        "title": "BatchRefusalRead",
+        "type": "object"
+      },
       "BehindForkPage": {
         "description": "Behind members from one candidate page, its next ordinal and revision.",
         "properties": {
@@ -11864,6 +11942,27 @@
           "schema_digest"
         ],
         "title": "DraftWorkspaceRead",
+        "type": "object"
+      },
+      "EndReceipt": {
+        "description": "When the named run or session ended.",
+        "properties": {
+          "ended_at": {
+            "format": "date-time",
+            "title": "Ended At",
+            "type": "string"
+          },
+          "run_id": {
+            "format": "uuid",
+            "title": "Run Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "run_id",
+          "ended_at"
+        ],
+        "title": "EndReceipt",
         "type": "object"
       },
       "EndpointAccess": {
@@ -26286,6 +26385,48 @@
           }
         },
         "title": "RunContinuationRead",
+        "type": "object"
+      },
+      "RunEnd": {
+        "additionalProperties": false,
+        "description": "The run to end, or with a CLI and session only that session of it.",
+        "properties": {
+          "cli": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cli"
+          },
+          "lane": {
+            "default": "default",
+            "title": "Lane",
+            "type": "string"
+          },
+          "run": {
+            "title": "Run",
+            "type": "string"
+          },
+          "session": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Session"
+          }
+        },
+        "required": [
+          "run"
+        ],
+        "title": "RunEnd",
         "type": "object"
       },
       "RunGroupAdditionalGradingRead": {
@@ -66775,6 +66916,249 @@
         "summary": "Where to send the upload's missing files",
         "tags": [
           "bundles"
+        ]
+      }
+    },
+    "/workflows/{workflow_id}/batches": {
+      "post": {
+        "description": "Store the batch after the last one; the same number twice changes nothing.\n\nTakes an SE key made for this workflow; a first batch makes the run and session.",
+        "operationId": "sendBatch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workflow_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Workflow Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "description": "One numbered batch of a session's finished steps, as the sender names it.",
+                "properties": {
+                  "agent_version": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Agent Version"
+                  },
+                  "batch": {
+                    "maximum": 99999999,
+                    "minimum": 1,
+                    "title": "Batch",
+                    "type": "integer"
+                  },
+                  "cli": {
+                    "title": "Cli",
+                    "type": "string"
+                  },
+                  "estimated_cost_usd": {
+                    "anyOf": [
+                      {
+                        "minimum": 0,
+                        "type": "number"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Estimated Cost Usd"
+                  },
+                  "lane": {
+                    "default": "default",
+                    "title": "Lane",
+                    "type": "string"
+                  },
+                  "model_name": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Model Name"
+                  },
+                  "parent_session": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Parent Session"
+                  },
+                  "reopen": {
+                    "default": false,
+                    "title": "Reopen",
+                    "type": "boolean"
+                  },
+                  "run": {
+                    "title": "Run",
+                    "type": "string"
+                  },
+                  "seat": {
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Seat"
+                  },
+                  "session": {
+                    "title": "Session",
+                    "type": "string"
+                  },
+                  "steps": {
+                    "items": {
+                      "additionalProperties": true,
+                      "type": "object"
+                    },
+                    "title": "Steps",
+                    "type": "array"
+                  },
+                  "total_tokens": {
+                    "anyOf": [
+                      {
+                        "maximum": 9223372036854775807,
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "title": "Total Tokens"
+                  }
+                },
+                "required": [
+                  "run",
+                  "cli",
+                  "session",
+                  "batch",
+                  "steps"
+                ],
+                "title": "SessionBatch",
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchReceipt"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "The key belongs to no workflow, or to another one"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchRefusalRead"
+                }
+              }
+            },
+            "description": "The batch leaves a gap"
+          },
+          "413": {
+            "description": "The batch is too large, as sent or once masked"
+          },
+          "422": {
+            "description": "The body is not a batch"
+          },
+          "503": {
+            "description": "The batch cannot be stored now; send it again"
+          }
+        },
+        "summary": "Send one numbered batch of a live session's steps",
+        "tags": [
+          "workflows"
+        ]
+      }
+    },
+    "/workflows/{workflow_id}/end": {
+      "post": {
+        "description": "End the run and its open sessions, or the one session named; ending twice\nreturns the first time. Takes the workflow's key, or its owner signed in.",
+        "operationId": "endWorkflowRun",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "workflow_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Workflow Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunEnd"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EndReceipt"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "The key belongs to no workflow, or to another one"
+          },
+          "404": {
+            "description": "No such run or session"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "End a live run, or one session of it",
+        "tags": [
+          "workflows"
         ]
       }
     }

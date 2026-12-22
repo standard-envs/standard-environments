@@ -19,5 +19,5 @@ export function proxy(request: NextRequest, event: NextFetchEvent) {
 export const config = {
   // WorkOS, Stripe, Slack and GitHub sign deliveries to their relays.
   // LiteLLM's saved-keys and record-switch routes bring their own token.
-  matcher: ["/((?!_next/static|_next/image|favicon.ico|icon$|opengraph-image$|api/blog/|api/workos/webhook$|api/stripe/webhook$|api/slack/interactions$|api/github/review-runners$|api/github/repo-sources$|api/internal/gateway/(?:saved-keys|record-switch)$|api/cli-proxy/[0-9a-f-]{36}/v1/[a-z_/]+$|api/ge/(?:harnesses/versions|mcp-catalog/servers|bundles|docs/images|docs/videos|skill-overlays|rounds/[^/]+/analyses|analyses|uploads/[^/]+/files/\\d+)$).*)"],
+  matcher: ["/((?!_next/static|_next/image|favicon.ico|icon$|opengraph-image$|api/blog/|api/workos/webhook$|api/stripe/webhook$|api/slack/interactions$|api/github/review-runners$|api/github/repo-sources$|api/internal/gateway/(?:saved-keys|record-switch)$|api/cli-proxy/[0-9a-f-]{36}/v1/[a-z_/]+$|api/ge/(?:harnesses/versions|mcp-catalog/servers|bundles|docs/images|docs/videos|skill-overlays|rounds/[^/]+/analyses|analyses|workflows/[^/]+/batches|uploads/[^/]+/files/\\d+)$).*)"],
 };

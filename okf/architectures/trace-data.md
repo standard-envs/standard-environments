@@ -1,7 +1,7 @@
 ---
 type: architecture
 title: "Uploaded trace data"
-description: "Private trace folders, inherited reader grants, agent lane trees and CAS retention."
+description: "Private trace folders, inherited reader grants, agent lane trees, CAS retention and live workflow runs."
 status: draft
 tags: [architecture, traces, privacy, retention]
 related:
@@ -26,6 +26,10 @@ sources:
   - resource: "services/api/src/ge_api/routers/traces.py"
   - resource: "services/api/src/ge_api/routers/uploads.py"
   - resource: "services/api/src/ge_api/services/traces.py"
+  - resource: "services/api/src/ge_api/routers/workflows.py"
+  - resource: "services/api/src/ge_api/services/trace_ingest.py"
+  - resource: "packages/ge-core/src/ge_core/live_relay.py"
+  - resource: "packages/ge-core/src/ge_core/gcp_batch/objects.py"
   - resource: "services/api/src/ge_api/services/trace_upload_finalize.py"
   - resource: "services/api/src/ge_api/services/transcript_projection.py"
   - resource: "services/api/src/ge_api/services/upload_sessions.py"
@@ -44,6 +48,8 @@ covers:
   - "packages/ge-core/tests/test_trace_layout.py"
   - "packages/ge-cli-core/tests/test_claude_session_projection.py"
   - "services/api/tests/test_traces.py"
+  - "services/api/tests/test_trace_ingest.py"
+  - "packages/ge-core/tests/test_named_object_store_names.py"
   - "services/api/tests/test_trace_display_projection.py"
   - "services/api/tests/test_trace_lane_tree.py"
   - "web/src/components/agent-traces.test.tsx"
@@ -345,13 +351,111 @@ Retry under its header, and the section's folder list and folders keep their row
 same way. A group re-read that answers 404 replaces the page with not found. A group
 with no lanes says so in the viewer pane.
 
+## Live workflow runs (STA-1139)
+
+A workflow is a trace folder: its id is the `folder_id`. A user's own agents send their
+steps to it while they work. `trace_runs` holds one row per run, named by the sender and
+unique in its lane of the workflow, with its folder and an optional `source_url` link, which
+nothing writes until STA-1181. The sender names the lane too, and one that names none gets
+`default`. `trace_sessions` holds one row per CLI session or subagent in a run: its CLI and
+the CLI's own id, its seat, its parent by name, the last batch number, step and token
+counts, and the prefix of the key that opened it. `trace_group_id` is for the finished
+session saved as an ordinary trace; nothing writes it yet.
+
+| Route | Does |
+| -- | -- |
+| `POST /workflows/{workflow_id}/batches` | stores one numbered batch of steps |
+| `POST /workflows/{workflow_id}/end` | ends a run and its open sessions, or one session |
+
+**Who may call them.** Both take an SE key whose `api_keys.workflow_id` is the workflow in
+the path. Any other key gets the same 403 whether or not the workflow exists, and on the
+batch route before the body is read. `end` also takes the workflow owner's browser session.
+A sharee or stranger signed in gets 404. Batches skip the prepaid credit check.
+
+**What one batch does** (`trace_ingest.add_batch`):
+
+1. Reads the session's counters. A number already stored returns them and changes nothing.
+   A skipped number, or a first step that does not follow the last one, is a 409 with the
+   counters to resume from. The live reader lists what is stored past its cursor and does
+   not notice a hole, so a gap is never stored.
+2. Masks the steps by known credential shapes. A batch whose masked form is over the
+   reader's 64 MiB limit is a 413, since the reader stops for good at such an object.
+   Parsing and masking each run in a worker thread through `asyncio.to_thread`, not in the
+   two projection slots transcript views share.
+3. Makes the run and session rows on a session's first batch.
+4. Writes one create-only object (`write_new`) with no database connection held.
+5. Moves the rows on and queues the notices in one transaction, locking the run before its
+   session, as `end_run` does.
+
+If the API stops between 4 and 5, the retry finds the object there. The row then takes its
+steps, tokens, cost and model from that object and not from the retry, because the object is
+what readers get. Its `byte_count` grows by the retry's own request size. If
+the workflow was deleted meanwhile, step 5 finds no rows, deletes the object it wrote and
+answers 403.
+
+A run stays ended when a late batch arrives; the batch is still stored. A batch with
+`reopen: true` clears the end of its session and run. Ending twice returns the first time.
+
+Names must be printable text. A lane and run name together, or a CLI and session id
+together, are at most 2,600 bytes, the measured index limit `MODEL_ID_MAX_BYTES`. A lane is
+one folder of the stored path: no `/` or `\`, not `.` or `..`, and at most 255 bytes, since a
+GCS object name stops at 1,024 bytes and the rest of the run's path shares it. Any other
+name is a 422, as is a step id over 2,147,483,647, the limit of the `step_count` column, or a
+batch number over 99,999,999 (`MAX_BATCH_NUMBER`), the last one with an eight-digit name.
+A body over 64 MiB is a 413, since the live reader takes no larger batch
+(`MAX_LIVE_STREAM_BYTES`). The web bridge streams the batch route with the same limit.
+
+**Storage.** Batches go to a private bucket of their own, `<project>-workflow-traces`
+(`StorageSettings.workflow_traces_bucket`, derived from `storage.project`), because the Batch
+runner account can list and read the CAS bucket. When a call to the store fails (the bucket
+is missing, refuses the API or cannot be reached), the batch route answers 503, the counters
+stay as they were and the client sends the same batch again. Nothing falls back to the CAS
+bucket, and the API starts without asking for the new one.
+
+Each run has one folder there, placed as rex-agent-teams saves a run, with the workflow as
+the root:
+`users/<owner>/workflows/<workflow>/<lane>/<YYYY-MM-DD-HHMMSS>-<id8>/`
+(`workflow_run_prefix`). `<owner>` is the user id, percent-encoded so that an id with a `/`,
+a `.` or another special character stays one path part (`workflow_prefix`). The server names
+the folder when it makes the run and never renames it: the UTC start, then the first 8
+characters of the lead session's id. The lead is the first batch's `parent_session`, or its
+`session` when it has none. The run's own id stands in when the lead's id has characters
+other than letters, digits and `-`, or when another run in the lane already has that folder.
+
+Batches are in that folder at `live/<session_id>/batches/NNNNNNNN.jsonl`, one
+`LiveStepBatch` each, readable by `LiveRelayReader` with the run's prefix plus `live/` and a
+session id. Its `trials()` is not for these: a run's sessions are its `trace_sessions` rows. An
+app that stores files locally keeps them under `<data_dir>/workflow-traces`. Deleting a
+workflow deletes its run and session rows by cascade. Its stored batches stay until STA-1207
+deletes them.
+
+**Volume.** Each accepted batch adds its request's size to `trace_sessions.byte_count`. Each end
+of a session, alone or with its run, records the bytes since its last end as one zero-charge
+ingress event ([transfer metering](../adrs/adr-0048-per-user-transfer-metering.md)), and
+`metered_bytes` keeps how many are recorded, so a repeated end adds none. When
+the event cannot be recorded the session still ends, and its next end tries again. A session
+nobody ends adds no event, and batches after an end wait for the next one.
+
+**Load.** The target, no measurable change in read p95 with 50 sessions each sending a batch a
+second, is not met. Measured on 2026-12-22 with the API held to two cores: with no batches, p95
+was 14 to 24 ms for a user's own `/tasks`, 25 to 35 ms for forks and 43 to 61 ms for the run page;
+at 10 batches a second in total 31, 33 and 74 ms; at 50 a second 293, 401 and 448 ms. The main cost
+is the event loop's work for each batch (key check, database steps, framework), not masking.
+
 ## Live updates
 
-`services/live_changes.py` registers two kinds:
+`services/live_changes.py` registers three kinds:
 
 - `trace_folder:<folder_id>` is a `rest` kind admitted by `readable_trace_folders`.
   It applies the routes' folder read rule at subscription time.
 - `trace_folders:<user_id>` is a `self` kind for the folder list.
+- `trace_run:<run_id>` is a `rest` kind admitted by `readable_trace_runs`, which applies
+  `readable_trace_folders` to the run's workflow.
+
+`notify_trace_run` queues `trace_run:<id>` when a run or session starts or ends and on each
+stored batch, with `trace_session:<id>` beside it for a batch or an end. `trace_session` is
+for a stream inside the server and is not a browser subject. When a run starts, ends or
+reopens it also calls `notify_trace_folder`, so a runs list need not re-read on every batch.
 
 `notify_trace_folder(session, folder_id)` queues `trace_folder:<id>` and one
 `trace_folders:<user>` for the owner and each sharee. Its SQL reads those

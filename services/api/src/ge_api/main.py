@@ -36,6 +36,7 @@ from ge_api.db.session import (
     dispose_engine,
     get_sessionmaker,
 )
+from ge_api.deps import build_workflow_trace_store
 from ge_api.openapi_ids import operation_id
 from ge_api.performance import TimedFastAPI, time_loop_steps
 from ge_api.routers import (
@@ -98,6 +99,7 @@ from ge_api.routers import (
     traces,
     trials,
     uploads,
+    workflows,
     workos_webhook,
 )
 from ge_api.routers import (
@@ -317,6 +319,7 @@ async def _ports_lifespan(
             core_settings, api_settings, artifact_storage
         )
         app.state.original_artifact_storage = original_artifact_storage
+        app.state.workflow_trace_store = build_workflow_trace_store(core_settings)
         configure_runner_publications(app.state.services)
         app.state.model_catalogs = build_model_catalog_service(
             app.state.services.model_gateway,
@@ -453,6 +456,7 @@ async def _ports_lifespan(
                     app.state.services.storage,
                     # The KMS vault holds a bucket client and an HTTP session.
                     app.state.services.secrets,
+                    getattr(app.state, "workflow_trace_store", None),
                 )
                 closed: set[int] = set()
                 for storage in storages:
@@ -851,6 +855,7 @@ def create_app(
     app.include_router(diagnostics.router)
     app.include_router(trials.router)
     app.include_router(traces.router)
+    app.include_router(workflows.router)
     app.include_router(observability.router)
     app.include_router(jobs.router)
     app.include_router(judges.router)

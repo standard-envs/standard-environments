@@ -1,4 +1,4 @@
-"""Uploaded trace folders, their readers, and the native and converted agent lanes."""
+"""Uploaded trace folders, their readers and agent lanes, and live workflow runs."""
 
 from __future__ import annotations
 
@@ -189,3 +189,105 @@ class TraceLane(Base):
     started_at: Mapped[datetime | None] = mapped_column(Timestamp)
     ended_at: Mapped[datetime | None] = mapped_column(Timestamp)
     depth: Mapped[int] = mapped_column(sa.Integer, nullable=False)
+
+
+class TraceRun(Base):
+    """One named run of a workflow, which is a trace folder, as its agents send it."""
+
+    __tablename__ = "trace_runs"
+    __table_args__ = (
+        sa.UniqueConstraint("workflow_id", "lane", "name"),
+        sa.UniqueConstraint("workflow_id", "lane", "folder"),
+        sa.CheckConstraint("source_url ~ '^https?://'", name="source_url_is_web_link"),
+        sa.Index(
+            "ix_trace_runs_workflow_id_started_at",
+            "workflow_id",
+            sa.text("started_at DESC"),
+            "run_id",
+        ),
+    )
+
+    run_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True, default=uuid4)
+    workflow_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("trace_folders.folder_id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    #: One path segment, as is `folder`: the run's files are at `<lane>/<folder>/`.
+    lane: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    name: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    folder: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    #: The page that started the run, shown as a link; NULL for a run an agent named,
+    #: which is every run until STA-1181.
+    source_url: Mapped[str | None] = mapped_column(sa.Text)
+    started_at: Mapped[datetime] = mapped_column(Timestamp, nullable=False)
+    last_event_at: Mapped[datetime] = mapped_column(Timestamp, nullable=False)
+    ended_at: Mapped[datetime | None] = mapped_column(Timestamp)
+
+
+class TraceSession(Base):
+    """One CLI session or subagent in a run, and how far its batches have come."""
+
+    __tablename__ = "trace_sessions"
+    __table_args__ = (
+        sa.UniqueConstraint("run_id", "cli", "cli_session_id"),
+        sa.CheckConstraint("last_batch >= 0", name="last_batch_nonnegative"),
+        sa.CheckConstraint("step_count >= 0", name="step_count_nonnegative"),
+        sa.CheckConstraint("total_tokens >= 0", name="total_tokens_nonnegative"),
+        sa.CheckConstraint("byte_count >= 0", name="byte_count_nonnegative"),
+        sa.CheckConstraint(
+            "metered_bytes BETWEEN 0 AND byte_count", name="metered_bytes_were_received"
+        ),
+        sa.CheckConstraint(
+            "estimated_cost_usd >= 0", name="estimated_cost_usd_nonnegative"
+        ),
+        sa.CheckConstraint(
+            "estimated_cost_usd NOT IN "
+            "('NaN'::float8, 'Infinity'::float8, '-Infinity'::float8)",
+            name="estimated_cost_usd_finite",
+        ),
+        sa.Index(
+            "ix_trace_sessions_trace_group_id",
+            "trace_group_id",
+            postgresql_where=sa.text("trace_group_id IS NOT NULL"),
+        ),
+    )
+
+    session_id: Mapped[UUID] = mapped_column(sa.Uuid, primary_key=True, default=uuid4)
+    run_id: Mapped[UUID] = mapped_column(
+        sa.Uuid,
+        sa.ForeignKey("trace_runs.run_id", ondelete="CASCADE"),
+        nullable=False,
+    )
+    cli: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    cli_session_id: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    #: By name, not by key: a subagent's first batch can arrive before its parent's.
+    parent_cli_session_id: Mapped[str | None] = mapped_column(sa.Text)
+    seat: Mapped[str | None] = mapped_column(sa.Text)
+    #: Public prefix of the SE key that opened the session, which `gateway_key_runs`
+    #: files the same session's gateway calls under; NULL when no key did.
+    se_key_prefix: Mapped[str | None] = mapped_column(sa.Text)
+    last_batch: Mapped[int] = mapped_column(
+        sa.Integer, nullable=False, server_default=sa.text("0")
+    )
+    #: Also the last step id, since ids run from 1 with no gap.
+    step_count: Mapped[int] = mapped_column(
+        sa.Integer, nullable=False, server_default=sa.text("0")
+    )
+    total_tokens: Mapped[int | None] = mapped_column(sa.BigInteger)
+    estimated_cost_usd: Mapped[float | None] = mapped_column(sa.Double)
+    model_name: Mapped[str | None] = mapped_column(sa.Text)
+    byte_count: Mapped[int] = mapped_column(
+        sa.BigInteger, nullable=False, server_default=sa.text("0")
+    )
+    #: The part of `byte_count` its ends have recorded as upload volume so far.
+    metered_bytes: Mapped[int] = mapped_column(
+        sa.BigInteger, nullable=False, server_default=sa.text("0")
+    )
+    #: The finished session saved as an ordinary trace.
+    trace_group_id: Mapped[UUID | None] = mapped_column(
+        sa.Uuid, sa.ForeignKey("trace_groups.group_id", ondelete="SET NULL")
+    )
+    started_at: Mapped[datetime] = mapped_column(Timestamp, nullable=False)
+    last_event_at: Mapped[datetime] = mapped_column(Timestamp, nullable=False)
+    ended_at: Mapped[datetime | None] = mapped_column(Timestamp)

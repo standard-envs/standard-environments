@@ -46,7 +46,7 @@ function apiKeyFromZero(row: ZeroApiKey, keyPrefix: string | undefined): ApiKey 
     prefix: row.prefix,
     startsWith: `${keyPrefix ?? ""}${row.prefix}`,
     label: row.label,
-    workflowId: row.workflowId ?? null,
+    workflowId: row.workflowId,
     createdAt: new Date(row.createdAt).toISOString(),
     lastUsedAt: date(row.lastUsedAt),
     expiresAt: date(row.expiresAt),

@@ -158,6 +158,18 @@ class StorageSettings(BaseModel):
             raise ValueError("GCS storage requires signing_service_account")
         return self
 
+    @property
+    def workflow_traces_bucket(self) -> str | None:
+        """The private GCS bucket of live workflow batches, None for local files; the
+        Batch runner account can list and read the CAS bucket."""
+        if self.backend is not StorageBackend.GCS:
+            return None
+        # Review (PR 4293), shown invalid: PR 4305 made this bucket in our project with
+        # its own access policy, so no one else can hold the name. We trim no id here:
+        # every GCS client and the CAS take `project` and `bucket` as they are, so an
+        # id with spaces fails for all of storage, not only for this name.
+        return f"{self.project}-workflow-traces"
+
 
 class IdentitySettings(BaseModel):
     backend: IdentityBackend = IdentityBackend.DEV_HEADER
