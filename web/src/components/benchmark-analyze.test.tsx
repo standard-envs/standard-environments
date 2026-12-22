@@ -368,6 +368,23 @@ it("exports a run group's counted trials under the run and job the stored board 
     .toEqual(xhigh.evidence.filter((item) => item.included).map((item) => [item.trial_id, item.group_id, item.job_id]).sort());
 });
 
+it.each([["custom", true], ["public", false]] as const)("marks an attempt a retry replaced in the Export of a %s board, so its statistics leave it out", async (kind, named) => {
+  Object.assign(URL, { createObjectURL: vi.fn(() => "blob:export"), revokeObjectURL: vi.fn() });
+  vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  const early = BOARD_READ.board.configurations.map((c) => c.trial_ids[0]);
+  vi.mocked(fetchAnalyzeBoard).mockResolvedValue({ ...BOARD_READ, board: { ...BOARD_READ.board, configurations: BOARD_READ.board.configurations.map(({ trial_runs, ...c }, i) => (
+    { ...c, replaced: [early[i]], ...(named ? { trial_runs } : {}) })) } } as never);
+  const user = userEvent.setup();
+  window.history.replaceState(null, "", `/?view=analyze&compare=${XHIGH_ROW}&baseline=${XHIGH_ROW}`);
+  mount("custom");
+  await user.click(await screen.findByRole("button", { name: "Export CSV (1)" }));
+  await waitFor(() => expect(buildExport).toHaveBeenCalled());
+  const executions = vi.mocked(buildExport).mock.calls.at(-1)![0].flatMap((report) => report.executions);
+  expect(executions.length).toBeGreaterThan(1);
+  expect(executions.filter((e) => e.lineage?.is_current === false).map((e) => e.trial_id)).toEqual(early.filter((id) => executions.some((e) => e.trial_id === id)));
+  expect(executions.filter((e) => e.lineage?.is_current === false)).toHaveLength(1);
+});
+
 it("exports only the lineup's run groups of a custom benchmark, adding criterion text only when asked", async () => {
   Object.assign(URL, { createObjectURL: vi.fn(() => "blob:export"), revokeObjectURL: vi.fn() });
   const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});

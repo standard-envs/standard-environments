@@ -251,7 +251,8 @@ async def test_the_grade_read_keeps_both_visibility_predicates_and_order(
         r"WITH grade_roots AS \(SELECT DISTINCT "
         r"trial_outcomes\.root_trial_id(?: AS root_trial_id)? "
         r"FROM trial_outcomes WHERE trial_outcomes\.trial_id = ANY "
-        r"\(%\((\w+)\)s::UUID\[\]\)\)",
+        r"\(%\((\w+)\)s::UUID\[\]\) AND "
+        r"\(trial_outcomes\.eligible OR trial_outcomes\.ungraded\)\)",
         flat,
     )
     assert roots_match is not None
@@ -348,7 +349,8 @@ async def test_visible_grades_scopes_candidates_with_both_job_ids_using_in() -> 
     assert re.search(
         r"grade_roots AS \(SELECT DISTINCT trial_outcomes\.root_trial_id "
         r"AS root_trial_id FROM trial_outcomes WHERE trial_outcomes\.trial_id = ANY "
-        r"\(%\((\w+)\)s::UUID\[\]\)\)",
+        r"\(%\((\w+)\)s::UUID\[\]\) AND "
+        r"\(trial_outcomes\.eligible OR trial_outcomes\.ungraded\)\)",
         flat,
     )
     assert list(params.values()).count(trial_ids) == 1

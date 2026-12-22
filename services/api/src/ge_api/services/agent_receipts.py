@@ -3,16 +3,20 @@
 import functools
 from collections.abc import Iterable, Mapping
 from typing import Any
+from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.dialects.postgresql import JSONPATH
 
+from ge_api.db.base import uuid_array
 from ge_api.db.tables import (
     JobSubmission,
     RunGroupAttemptCurrentExecution,
     RunGroupAttemptExecution,
     Trial,
+    TrialOutcome,
 )
+from ge_api.db.tables.jobs import HARBOR_RUN_KIND
 from ge_core.harbor.trajectory_metrics import RETAINED_METRICS_KEY
 from ge_core.ports.runner import RunStatus
 from ge_core.retry_policy import RETRY_POLICY_REGISTRY, SystemErrorKind
@@ -167,8 +171,8 @@ def replaced_by_retry() -> sa.ColumnElement[bool]:
     )
 
 
-def agent_receipt_lineage(root_jobs: Any) -> tuple[Any, Any]:
-    """Share retry traversal and sibling-safe task matching for admitted trial roots."""
+def _retry_lineage(root_jobs: Any) -> Any:
+    """Each root's own job and every job it retried, by `_parent_job`, as a CTE."""
     root_job = sa.orm.aliased(JobSubmission, name="leaderboard_root_job")
     agent_lineage = (
         sa.select(
@@ -182,13 +186,74 @@ def agent_receipt_lineage(root_jobs: Any) -> tuple[Any, Any]:
     )
     parent_job = sa.orm.aliased(JobSubmission, name="agent_retry_parent")
     # UNION makes malformed historical cycles converge instead of recursing forever.
-    agent_lineage = agent_lineage.union(
+    return agent_lineage.union(
         sa.select(
             agent_lineage.c.root_trial_id,
             parent_job.job_id,
             _parent_job(parent_job),
         ).join(parent_job, parent_job.job_id == agent_lineage.c.parent_job_id)
     )
+
+
+def replaced_attempts(
+    trials: Iterable[str], counted: sa.ColumnElement[bool]
+) -> sa.Select[tuple[Any, Any, Any]]:
+    """(counted trial, replaced trial, its job) for each earlier attempt that the run
+    of one of *trials* replaced and *counted* admits; the rounds leave these out."""
+    member = sa.orm.aliased(TrialOutcome, name="replacing_outcome")
+    root = sa.orm.aliased(Trial, name="replacing_trial")
+    root_job = sa.orm.aliased(JobSubmission, name="replacing_job")
+    runs = (
+        sa.select(
+            member.trial_id.label("root_trial_id"),
+            root.job_id.label("root_job_id"),
+            root.task_id,
+            root.evaluation_config_digest,
+        )
+        .join(root, root.trial_id == member.root_trial_id)
+        .join(root_job, root_job.job_id == root.job_id)
+        .where(
+            member.trial_id == sa.any_(uuid_array(map(UUID, trials))),
+            replaces_its_ancestors(root_job),
+        )
+        .cte("replacing_runs")
+    )
+    lineage = _retry_lineage(runs)
+    job = sa.orm.aliased(JobSubmission, name="replaced_job")
+    return (
+        sa.select(runs.c.root_trial_id, Trial.trial_id, Trial.job_id)
+        .join(lineage, lineage.c.root_trial_id == runs.c.root_trial_id)
+        .join(Trial, Trial.job_id == lineage.c.lineage_job_id)
+        .join(job, job.job_id == Trial.job_id)
+        # Outcomes are what the board counts; a trial never projected has none.
+        .join(TrialOutcome, TrialOutcome.trial_id == Trial.trial_id)
+        .where(
+            Trial.job_id != runs.c.root_job_id,
+            Trial.task_id == runs.c.task_id,
+            Trial.evaluation_config_digest.is_not_distinct_from(
+                runs.c.evaluation_config_digest
+            ),
+            # The ungraded rounds' own tests, but for the retry. A regrade ran no agent,
+            # so each attempt counts once, as it ended itself, whoever graded it later.
+            job.kind == HARBOR_RUN_KIND,
+            job.status.in_((RunStatus.SUCCEEDED, RunStatus.FAILED)),
+            job.purged_at.is_(None),
+            job.retry_of_trial_id.is_(None),
+            counted,
+        )
+        .order_by(Trial.trial_id, runs.c.root_trial_id)
+    )
+
+
+def held_by_a_round() -> sa.ColumnElement[bool]:
+    """A stored outcome some round holds, graded or errored; an attempt a successful
+    retry replaced is neither, and Analyze counts it in its outcomes alone."""
+    return sa.or_(TrialOutcome.eligible, TrialOutcome.ungraded)
+
+
+def agent_receipt_lineage(root_jobs: Any) -> tuple[Any, Any]:
+    """Share retry traversal and sibling-safe task matching for admitted trial roots."""
+    agent_lineage = _retry_lineage(root_jobs)
     receipt_root = sa.orm.aliased(Trial, name="receipt_root")
     receipt = sa.orm.aliased(Trial, name="agent_receipt")
     lineage_job = sa.orm.aliased(JobSubmission, name="agent_receipt_job")

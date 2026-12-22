@@ -6,7 +6,7 @@ from ge_api.services.metric_registry import REWARD_PREFIX, STORED_METRICS
 
 #: Counted trials' (config, task `org/name`, key, value) rows, then per-task cells:
 #: values from scored trials, `agent_failure` from agent failures too; void, grading and
-#: platform failures from none.
+#: platform failures from none. One a retry replaced (not `eligible`) is no measure.
 RAW = """
 WITH {MEMBERS},
 o AS (
@@ -19,7 +19,8 @@ raw AS (
   SELECT o.config, o.task_org || '/' || o.task_name AS task, 'reward' AS key,
          o.score_reward AS value,
          o.trial_id
-    FROM o WHERE o.outcome_class = 'scored' AND o.score_reward IS NOT NULL{ONLY_REWARD}
+    FROM o WHERE o.outcome_class = 'scored' AND o.eligible
+     AND o.score_reward IS NOT NULL{ONLY_REWARD}
   UNION ALL
   SELECT c.config, c.task_org || '/' || c.task_name, 'agent_failure',
          CASE WHEN c.outcome_class = 'failed' THEN 1 ELSE 0 END, c.trial_id
@@ -35,7 +36,7 @@ raw AS (
      -- inputs, nor a key the registry dropped whose rows are still stored (STA-110).
      AND (x.metric_key IN ({MEASURES})
           OR starts_with(x.metric_key, '{REWARD_PREFIX}')){ONLY_METRIC}
-   WHERE c.outcome_class = 'scored')
+   WHERE c.outcome_class = 'scored' AND c.eligible)
 """
 
 #: The counted trials as three bound arrays, the page's own selection.
@@ -117,7 +118,7 @@ WITH {MEMBERS_FROM_ARRAYS}
 SELECT m.config, o.task_org || '/' || o.task_name AS task, 'reward' AS key,
        avg(o.score_reward) AS mean
   FROM m JOIN trial_outcomes o ON o.trial_id = m.trial_id
- WHERE o.outcome_class = 'scored' AND o.score_reward IS NOT NULL
+ WHERE o.outcome_class = 'scored' AND o.eligible AND o.score_reward IS NOT NULL
  GROUP BY 1, 2
 """
 
@@ -311,7 +312,7 @@ SELECT o.task_org || '/' || o.task_name AS task, o.task_org, o.task_name,
        CASE WHEN count(DISTINCT t.case_key) FILTER (WHERE o.scored) = 1
              AND bool_and(t.case_key IS NOT NULL) FILTER (WHERE o.scored)
             THEN min(t.case_key) FILTER (WHERE o.scored) END AS case_key
-  FROM (SELECT *, outcome_class = 'scored' AS scored FROM trial_outcomes
+  FROM (SELECT *, outcome_class = 'scored' AND eligible AS scored FROM trial_outcomes
          WHERE trial_id = ANY(CAST(:trials AS uuid[]))) o
   JOIN tasks t ON t.task_id = o.task_id
  GROUP BY 1, 2, 3 ORDER BY 1
@@ -333,7 +334,7 @@ p AS (
     -- run's exact tool counts.
     JOIN trials tr ON tr.trial_id = m.trial_id
     JOIN trial_metric_projections x ON x.trial_id = m.trial_id
-   WHERE o.outcome_class = 'scored'
+   WHERE o.outcome_class = 'scored' AND o.eligible
      AND x.document->>'trace_status' = 'available'),
 traced AS (SELECT config, count(*) AS traced FROM p GROUP BY config),
 k AS (
@@ -365,7 +366,7 @@ RETRIED = (
     FROM counted c JOIN trial_outcomes r ON r.trial_id = c.root_trial_id
    CROSS JOIN LATERAL jsonb_array_elements(
          COALESCE(r.usage->'usage_receipts', '[]')) e
-   WHERE c.outcome_class = 'scored'
+   WHERE c.outcome_class = 'scored' AND c.eligible
      AND {EARLIER})
 SELECT e.config, e.task, x.metric_key AS key, sum(x.value) AS spent
   FROM earlier e LEFT JOIN trial_metric_values x
