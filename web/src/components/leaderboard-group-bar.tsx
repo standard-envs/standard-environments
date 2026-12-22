@@ -181,6 +181,8 @@ export function useLeaderboardComparison({ benchmarkId, ownerKind = "custom", is
       await owner.remove?.(benchmarkId, group.group_id);
       setConfirmDelete(undefined);
       // Leave the removed group first, so the refresh reads no page of it.
+      // Review finding (this holds a group on the Leaderboard tab too) shown invalid: only a dataset's owner has
+      // `remove`, and the Leaderboard tab on this hook shows custom benchmarks alone.
       const left = groupsQuery.data?.groups.find((g) => g.group_id !== group.group_id)?.group_id;
       flushSync(/** Open the first group left. */ () => setOpening(left ? { owner: ownerScope, id: left, named: left !== listedFirst } : undefined));
       chooseComparison(null);
