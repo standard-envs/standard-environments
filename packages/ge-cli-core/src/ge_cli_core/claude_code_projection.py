@@ -477,12 +477,16 @@ class TracingPeriods:
                 # Queued before tracing came back: its turn belongs to the off period.
                 here, at = here - 1, max(sent / 1000, off)
                 now = datetime.fromtimestamp(at, UTC).isoformat()
-        turns, parent = known.get("turns"), known.get("parent")
-        if at is None or turns == [] or self._within(here, turns):
+        parent = known.get("parent")
+        child = subagent or parent is not None
+        if child and known.get("turns") == []:
             return
         turns = known.setdefault("turns", [])
+        # Without a time it may be from before a switch, so it opens nothing.
+        if at is None or self._within(here, turns):
+            return
         born = self.interval(turns[0]) if turns else here
-        if (subagent or parent is not None) and born and born % 2:
+        if child and born and born % 2:
             known["turns"] = []
         elif parent is None or any(
             (_instant(turn) or 0) <= at for turn in self._within(here, parent)
@@ -490,13 +494,15 @@ class TracingPeriods:
             known["turns"] = [*turns, now]
 
     def shows(self, interval: int | None, known: dict[str, Any], recap: bool) -> bool:
-        """Whether tracing is on and the turn began since it was; with no prompt known,
-        on is enough. A *recap* also needs that no switch followed the first prompt."""
+        """Whether tracing is on and the turn, or else the parent's, began since; with
+        neither known, on is enough. A *recap* needs the first prompt since then too."""
         if not self.boundaries:
             return True
         turns = known.get("turns")
         if recap:
             turns = (turns or [])[:1]
+        elif turns is None:
+            turns = known.get("parent")
         on = interval is not None and interval % 2 == 0
         return on and (turns is None or bool(self._within(interval, turns)))
 
@@ -576,7 +582,7 @@ def session_lines(
 ) -> list[SessionLine]:
     """Keep each message and its results together for live and saved traces, and add
     the prompts that open turns to *known*."""
-    lines: list[SessionLine] = []
+    events: list[tuple[dict[str, Any], int]] = []
     start = 0
     while start < len(data):
         newline = data.find(b"\n", start)
@@ -589,6 +595,16 @@ def session_lines(
             event = {}
         if not isinstance(event, dict):
             event = {}
+        events.append((event, stop))
+        start = stop
+    if periods.boundaries and previous is None:
+        # Lines before the first date take its interval; without one, wait for it.
+        dates = (periods.interval(event.get("timestamp")) for event, _ in events)
+        previous = next((date for date in dates if date is not None), None)
+        if previous is None:
+            return []
+    lines: list[SessionLine] = []
+    for event, stop in events:
         interval = periods.interval(event.get("timestamp"))
         if interval is not None:
             previous = interval
@@ -597,19 +613,12 @@ def session_lines(
             periods.open_turn(known, event.get("timestamp"), sent, subagent=subagent)
         visible = periods.shows(previous, known, _recaps(event))
         lines.append(SessionLine(event, stop, previous, visible))
-        start = stop
     if not periods.boundaries:
         return lines
 
-    first = next((line.interval for line in lines if line.interval is not None), None)
-    if first is None:
-        return []  # Wait for the first date rather than guessing where the file starts.
     replies: dict[str, list[SessionLine]] = {}
     calls: dict[str, str] = {}
     for line in lines:
-        if line.interval is None:
-            line.interval = first
-            line.visible = first % 2 == 0 and not _recaps(line.event)
         message = line.event.get("message")
         if not isinstance(message, dict):
             continue

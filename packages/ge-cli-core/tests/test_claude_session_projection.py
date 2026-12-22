@@ -546,6 +546,56 @@ def test_a_message_does_not_reopen_a_subagent_started_while_off(
     assert _shown(lines, 2, 4, subagent=True, carried=known) == []
 
 
+LATE = {"type": "text", "text": "late"}
+
+
+def _times(known: dict[str, list[int]]) -> dict[str, Any]:
+    """Saved turns, given as seconds on the test's clock."""
+    return {
+        name: [f"1970-01-01T00:00:{at:02}.000Z" for at in times]
+        for name, times in known.items()
+    }
+
+
+@pytest.mark.parametrize(
+    "known",
+    [{"parent": [3]}, {"parent": [3, 7]}, {"parent": [3, 7], "turns": []}, {}],
+    ids=["private-parent", "later-prompt", "already-private", "lead"],
+)
+def test_a_prompt_without_a_time_stays_private_after_a_switch(
+    known: dict[str, list[int]],
+) -> None:
+    """Nothing says whether it came before the switch, so its reply stays too."""
+    undated = [
+        _line("user", {"content": "ask"}, timestamp=None),
+        _line("assistant", {"id": "m", "content": [LATE]}, timestamp=None),
+    ]
+    lines = [*undated, _reply("late", 5), _said("next", 8), _reply("answer", 9)]
+    subagent = "parent" in known
+    carried = _times(known)
+    shown = _shown(lines, 2, 4, subagent=subagent, carried=carried)
+    assert shown == ([] if subagent else ["next", "answer"])
+    assert _shown(lines, subagent=subagent, carried=carried)[0] == "ask"
+
+
+def test_a_subagent_with_no_prompt_known_follows_its_parents_turns() -> None:
+    """Its reply is sent only in an interval where the parent was prompted."""
+    for parent, expected in (([3], []), ([4], ["work"])):
+        carried = _times({"parent": parent})
+        lines = [_reply("work", 5)]
+        assert _shown(lines, 2, 4, subagent=True, carried=carried) == expected
+
+
+def test_a_line_before_the_first_date_follows_the_turns_already_known() -> None:
+    """It takes the first date's interval, and no looser rule than a dated line."""
+    line = _line("user", {"content": "ask"}, timestamp=None)
+    notice = _line("user", {"content": NOTICE}, timestamp=None)
+    dated = [line, notice, _reply("work", 5)]
+    for turns, expected in (([], []), ([3], []), ([4], ["ask", NOTICE, "work"])):
+        carried = _times({"turns": turns})
+        assert _shown(dated, 2, 4, carried=carried) == expected
+
+
 def test_a_prompt_read_past_an_open_reply_does_not_let_it_out() -> None:
     """The prompt shares its line with one result, and the reply waits for another."""
     calls = [{"type": "tool_use", "id": i, "name": "Bash", "input": {}} for i in "ab"]

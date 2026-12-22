@@ -498,15 +498,21 @@ that offset and `next_step_id`, and a file fed in pieces gives the same steps as
 
 - The worker checks lead and child timestamps against the project's off periods,
   including the start and excluding the end. Undated lines follow the previous
-  dated line across reads. Leading undated lines take the first date. With switch
-  history and no date yet, the uploader waits. After a history reset it treats
-  undated lines as private until a new timestamp establishes their interval.
+  dated line across reads. Leading undated lines take the first date's interval in
+  Claude Code, where the turn rule below judges them like dated ones, and are not
+  sent in Codex. With switch history and no date yet, the uploader waits. After a
+  history reset it treats undated lines as private until a new timestamp establishes
+  their interval.
 - Once tracing is off at any point of a Claude Code or Codex turn, nothing more of
   that turn is sent, sub-agents included, until the next prompt. The saved session's
   `carried.turns` holds the time of the first prompt in each interval between
   switches, and a record is sent only if one of them is in its own interval. It is
   saved as of the last consumed byte, so a held reply is judged again without the
-  turns after it. A log with no known prompt sends what was written while on.
+  turns after it. With no prompt known, a sub-agent's records need a turn of its
+  parent in their interval, and any other log sends what was written while on.
+  A prompt with no usable time opens no turn: with switch history, its reply is held
+  back unless an earlier prompt shares its interval, and a sub-agent whose first
+  prompt has no time stays private.
   A person's text line opens a Claude Code turn. Tool results, `isMeta` lines,
   compaction summaries, interrupt markers, local commands, command output and lines
   with `promptSource: system` do not. A prompt queued before tracing came back

@@ -485,6 +485,34 @@ def test_a_message_does_not_reopen_a_subagent_started_while_off(
     assert _shown(log, 2, 4, subagent=True, **known) == []
 
 
+@pytest.mark.parametrize(
+    "parent", [[3], [3, 7], None], ids=["private-parent", "later-prompt", "lead"]
+)
+def test_a_prompt_without_a_time_stays_private_after_a_switch(
+    parent: list[int] | None,
+) -> None:
+    """Nothing says whether it came before the switch, so its reply stays too."""
+    log = _at(Log().meta(), 5)
+    before = len(log.data)
+    log.prompt("ask")
+    log.data = log.data[:before] + log.data[before:].replace(b'"timestamp"', b'"was"')
+    log.message("assistant", "late").close()
+    _at(log, 8).prompt("next").message("assistant", "answer").close()
+    times = [f"2026-12-22T00:00:{at:02d}.000Z" for at in parent or ()]
+    known = {"parent": times} if parent else {}
+    shown = _shown(log, 2, 4, subagent=bool(parent), **known)
+    assert shown == ([] if parent else ["next", "answer"])
+    assert _shown(log)[0] == "ask"
+
+
+def test_a_subagent_with_no_prompt_known_follows_its_parents_turns() -> None:
+    """Its reply is sent only in an interval where the parent was prompted."""
+    log = _at(Log(), 5).meta("child").message("assistant", "work").close()
+    for parent, expected in ((3, []), (4, ["work"])):
+        known = [f"2026-12-22T00:00:{parent:02d}.000Z"]
+        assert _shown(log, 2, 4, subagent=True, parent=known) == expected
+
+
 def test_malformed_record_does_not_stop_the_reader() -> None:
     """One unreadable line is passed over and the rest is sent."""
     log = Log().meta()

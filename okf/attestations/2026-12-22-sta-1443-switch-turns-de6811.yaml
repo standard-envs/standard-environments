@@ -47,3 +47,10 @@
   status: pass
   method: "Read the two switch bullets (from 'Once tracing is off at any point' to 'repeat private work') against open_turn, session_lines and project_claude_session in claude_code_projection.py and the close and read loop of codex_session.py. The rest was not read again."
   details: "carried.turns is saved as of the last consumed byte, and a sub-agent started while off stays private."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1443-switch-turns"
+  at: "2026-12-22T23:32:36.116068Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:482-502 against open_turn, shows and session_lines in claude_code_projection.py and the read loop and close of codex_session.py. The rest was not read again."
+  details: "A prompt or line with no usable time is judged by the same turn rule as a dated one."
