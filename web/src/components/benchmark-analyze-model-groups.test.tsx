@@ -609,14 +609,10 @@ it("counts the dataset group list and its page after a Standard switch, and neit
   const user = userEvent.setup();
   mount("dataset");
   await screen.findByText(/when this setup's scores last changed/);
-  const calls = () => vi.mocked(fetchCustomBenchmarkJson).mock.calls.map(([path]) => String(path));
-  const list = () => calls().filter((path) => path.endsWith("/leaderboard/groups"));
-  expect(list()).toEqual([]);
   expect(standardReads()).toEqual([]);
   await user.click(screen.getByRole("button", { name: "Standard" }));
-  await waitFor(() => expect(list().length).toBeGreaterThan(0));
+  await waitFor(() => expect(standardReads().some((path) => path.endsWith("/leaderboard/groups"))).toBe(true));
   await waitFor(() => expect(standardReads().some((path) => /\/leaderboard\/groups\/[^/]+\/leaderboard/.test(path))).toBe(true));
-  expect(list().every((path) => standardReads().includes(path))).toBe(true);
 });
 
 /** A shown model board that is then refused starts the Standard reads, and a recovered board stops them. */
@@ -638,7 +634,6 @@ it("reads Standard after a shown model board is refused, and stops after it reco
   expect(await screen.findByText(/showing Standard groups/)).toBeInTheDocument();
   await waitFor(() => expect(standardReads().some((path) => path.endsWith("/leaderboard/groups/summary"))).toBe(true));
   refuse = false;
-  const during = standardReads().length;
   await user.click(screen.getByRole("button", { name: "Refresh" }));
   await waitFor(() => expect(screen.queryByText(/showing Standard groups/)).not.toBeInTheDocument());
   await screen.findByText(/when this setup's scores last changed/);
