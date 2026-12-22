@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from datetime import UTC, datetime
 from types import SimpleNamespace
@@ -84,7 +85,7 @@ class Store:
         ]
 
     async def scalar(self, statement: Any) -> Any:
-        """The first value read, or the upsert's returned column."""
+        """The first value read, or what the upsert or the delete returns."""
         if isinstance(statement, sa.sql.dml.Insert):
             values = {
                 column.key: value.value for column, value in statement._values.items()
@@ -99,6 +100,17 @@ class Store:
             self.rows.append(WorkflowRepository(linked_at=NOW, **values))
             self.log.append("write")
             return NOW
+        if isinstance(statement, sa.sql.dml.Delete):
+            entity = statement.entity_description["entity"]
+            removed = [
+                row
+                for row in self.rows
+                if isinstance(row, entity) and passes(row, statement)
+            ]
+            self.rows = [row for row in self.rows if row not in removed]
+            self.log.append("write")
+            (column,) = statement._returning
+            return getattr(removed[0], column.key) if removed else None
         found = selected_rows(statement, self.rows, now=NOW)
         return found[0][0] if found else None
 
@@ -107,16 +119,7 @@ class Store:
         return [row[0] for row in selected_rows(statement, self.rows, now=NOW)]
 
     async def execute(self, statement: Any) -> Any:
-        """The rows read, or a delete applied to the rows its filter keeps."""
-        if isinstance(statement, sa.sql.dml.Delete):
-            entity = statement.entity_description["entity"]
-            self.rows = [
-                row
-                for row in self.rows
-                if not isinstance(row, entity) or not passes(row, statement)
-            ]
-            self.log.append("write")
-            return None
+        """The rows read."""
         found = selected_rows(statement, self.rows, now=NOW)
         return SimpleNamespace(one_or_none=lambda: found[0] if found else None)
 
@@ -201,7 +204,7 @@ async def test_an_admin_cannot_link_someone_elses_repository(store, call):
 
 async def test_the_owner_sets_replaces_and_removes_the_link(store, call):
     """A second link takes the first one's place; each change is announced in the
-    transaction that makes it, so an open page re-reads what was stored."""
+    transaction that makes it, and removing nothing wakes no page."""
     first = await call(OWNER, "PUT", _path(), source_id=str(SOURCE), folder="evals/web")
     assert first.status_code == 200
     assert store.links == [(WORKFLOW, SOURCE, "evals/web")]
@@ -216,7 +219,8 @@ async def test_the_owner_sets_replaces_and_removes_the_link(store, call):
     for _ in ("linked", "already unlinked"):
         assert (await call(OWNER, "DELETE", _path())).status_code == 204
         assert store.links == []
-    assert store.log == ["write", ("notice", WORKFLOW), "commit"] * 4
+    changed = ["write", ("notice", WORKFLOW), "commit"]
+    assert store.log == [*changed * 3, "write", "commit"]
 
 
 @pytest.mark.parametrize("who", [SHAREE, ADMIN], ids=["sharee", "admin"])
@@ -270,6 +274,18 @@ async def test_without_the_services_address_there_is_no_refinement(store, call):
     assert (store.links, store.log) == before
 
 
+def _table_takes(folder: str) -> bool:
+    """Whether the table's own CHECK, read as Postgres would, lets *folder* in."""
+    (check,) = (
+        constraint
+        for constraint in WorkflowRepository.__table__.constraints
+        if isinstance(constraint, sa.CheckConstraint)
+    )
+    refused = re.fullmatch(r"folder = '' OR folder !~ '(.+)'", str(check.sqltext))
+    assert refused is not None
+    return not folder or not re.search(refused[1].replace("$", r"\Z"), folder)
+
+
 @pytest.mark.parametrize(
     "folder",
     [
@@ -288,6 +304,7 @@ async def test_a_folder_git_can_hold_is_linked_as_written(store, call, folder):
     answer = await call(OWNER, "PUT", _path(), source_id=str(SOURCE), folder=folder)
     assert answer.status_code == 200
     assert store.links == [(WORKFLOW, SOURCE, folder)]
+    assert _table_takes(folder)
 
 
 @pytest.mark.parametrize(
@@ -295,9 +312,11 @@ async def test_a_folder_git_can_hold_is_linked_as_written(store, call, folder):
     ["/", "/evals", "evals/", "a//b", ".", "..", "a/../b", "../b", "a/.", "a\x00b"],
 )
 async def test_a_path_that_leaves_the_repository_is_refused(store, call, folder):
-    """Nothing is stored that names a place outside the repository, or no folder."""
+    """Nothing is stored that names a place outside the repository, or no folder. The
+    table refuses the same, but for a NUL, which no Postgres text can hold."""
     answer = await call(OWNER, "PUT", _path(), source_id=str(SOURCE), folder=folder)
     assert (answer.status_code, store.links, store.log) == (422, [], [])
+    assert "\x00" in folder or not _table_takes(folder)
 
 
 async def test_removing_a_repository_tells_each_linked_workflow_first(store, call):

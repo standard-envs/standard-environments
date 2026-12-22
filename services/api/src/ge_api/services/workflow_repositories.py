@@ -113,9 +113,10 @@ async def unlink_workflow_repository(
 ) -> None:
     """Remove the link from the caller's workflow; the repository stays connected."""
     await require_owned_folder(session, principal, workflow_id)
-    await session.execute(
-        sa.delete(WorkflowRepository).where(
-            WorkflowRepository.workflow_id == workflow_id
-        )
+    removed = await session.scalar(
+        sa.delete(WorkflowRepository)
+        .where(WorkflowRepository.workflow_id == workflow_id)
+        .returning(WorkflowRepository.workflow_id)
     )
-    await notify_trace_folder(session, workflow_id)
+    if removed is not None:
+        await notify_trace_folder(session, workflow_id)

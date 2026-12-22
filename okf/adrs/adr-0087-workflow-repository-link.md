@@ -58,7 +58,9 @@ files a workflow's rounds are about.
 5. **Nothing shows without the refinement service**
    ([ADR-0086](adr-0086-refinement-service.md)). `GE_API_REFINEMENT_SERVICE_URL` is
    empty by default. Then a workflow's `refinement` is null, its page shows nothing
-   about repositories, and the link's routes answer 404. A stored link is kept.
+   about repositories, and the link's routes answer 404. A stored link is kept. The
+   route that lists a repository's files stays on: it reads only the caller's own
+   connection.
 6. **A round picks its commit once.** The link stores no commit. When a round starts,
    the app reads the newest commit of the default branch, and every job of that round
    uses it. The app takes the repository and folder from the link, never from the

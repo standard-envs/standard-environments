@@ -1314,6 +1314,8 @@ class RepoSourceTreeRead(BaseModel):
     commit: str
     #: Whether GitHub cut the list short; then no file is listed.
     truncated: bool
+    # Review, shown intended: the same paths as `sizes`' keys, because the page's
+    # source browser takes the two together (`SourceTree` in source-browser.tsx).
     paths: list[str]
     sizes: dict[str, int]
 
