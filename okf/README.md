@@ -185,6 +185,7 @@ Operational procedures, validation checklists, and execution workflows:
 - [Worker rollback regression fixture](runbooks/worker-poll-order-test.md)
 - [Runbook: Harbor Update](runbooks/harbor-update.md)
 - [Pre-push reviews](runbooks/pre-push-reviews.md)
+- [Connect the app to the refinement service](runbooks/refinement-service.md)
 - [Human preference reviews from a repository](runbooks/repository-human-review.md)
 - [Runbook: Aikido Findings](runbooks/aikido-findings.md)
 

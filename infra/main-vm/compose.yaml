@@ -50,6 +50,7 @@ x-worker-environment: &worker-environment
   <<: *temporal
   GE_API_STRIPE_SECRET_KEY: ""
   GE_API_STRIPE_WEBHOOK_SECRET: ""
+  GE_API_REFINEMENT_CLAIM_PRIVATE_KEY: ""
 
 services:
   api:

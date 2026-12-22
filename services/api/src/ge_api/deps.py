@@ -51,6 +51,7 @@ from ge_api.services.job_logs import (
     live_relay_store_for,
 )
 from ge_api.services.platform_catalogs import stored_platform_catalogs
+from ge_api.services.refinement_service import RefinementService
 from ge_api.services.run_outputs import LaneOutputStorage, LiveRelayStore
 from ge_api.services.sandbox import ImageLiveness, ImagePublishStarter
 from ge_api.services.workos_invitations import WorkOSInvitations
@@ -413,6 +414,20 @@ def get_image_liveness(request: Request) -> ImageLiveness | None:
 
 ImageLivenessDep = Annotated[ImageLiveness | None, Depends(get_image_liveness)]
 ApiConfig = Annotated[ApiSettings, Depends(get_api_config)]
+
+
+def require_refinement(config: ApiConfig) -> None:
+    """Answer as an unknown route where the refinement service is not set up."""
+    if not config.refinement_service_url:
+        raise HTTPException(status.HTTP_404_NOT_FOUND)
+
+
+def get_refinement_service(request: Request) -> RefinementService:
+    """The one client of the refinement service, which holds Google's token."""
+    return request.app.state.refinement_service
+
+
+Refinement = Annotated[RefinementService, Depends(get_refinement_service)]
 ArtifactStorage = Annotated[ObjectStorage, Depends(get_artifact_storage)]
 LaneOutputs = Annotated[LaneOutputStorage, Depends(get_lane_output_storage)]
 LiveRelays = Annotated[LiveRelayStore, Depends(get_live_relay_store)]
