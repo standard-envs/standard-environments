@@ -1,6 +1,7 @@
 """One private workflow configuration per CLI, shared by its projects."""
 
 import json
+import math
 import time
 from datetime import UTC, datetime
 from pathlib import Path
@@ -154,6 +155,33 @@ def test_status_with_bad_cli(settings: Path, bad_cli: str) -> None:
     assert "CLI: codex" in result.output
     assert bad_cli in result.output.split("CLI: codex")[1]
     assert INLINE not in result.output
+
+
+@pytest.mark.parametrize("broken", [True, False])
+def test_status_keeps_project_for_cli_without_file(
+    settings: Path, broken: bool
+) -> None:
+    """Claude uses the project even if Codex has its own settings or an error."""
+    settings.unlink()
+    state.write_state(Path(".se/workflow.json"), {"workflow_id": WORKFLOW})
+    _push.save_login(_push.Login(url=URL, key="login-fixture-value"))
+    key = state.key_path(WORKFLOW)
+    key.parent.mkdir(parents=True)
+    key.write_text(SAVED)
+    codex = Path.home() / "codex" / "standardenvs.json"
+    codex.parent.mkdir()
+    codex.write_text(
+        "{ broken" if broken else json.dumps(dict(workflow_id=OTHER, enabled=False))
+    )
+    result = CliRunner().invoke(app, ["workflow", "status"])
+    assert result.exit_code == int(broken)
+    assert f"Workflow: {WORKFLOW}" in result.output
+    assert "Sending: on" in result.output and SAVED not in result.output
+    assert "CLI: codex" in result.output
+    if broken:
+        assert result.output.index("Sending: on") < result.output.index("Invalid JSON")
+    else:
+        assert "Sending: off" in result.output
 
 
 @pytest.mark.parametrize("source", ["home", "project", "environment"])
@@ -410,7 +438,7 @@ def test_project_switch_overlaps_edit(
 ) -> None:
     """Keep the project's closed and open intervals across an edit."""
     event = _event(settings)
-    stamp = settings.stat().st_ctime
+    stamp = math.ceil(settings.stat().st_ctime)
     path = Path(event["transcript_path"])
     path.write_text("".join(_message(str(n), stamp + n) for n in range(-1, 7)))
     times = [stamp - 1, stamp + 2, stamp + 4]

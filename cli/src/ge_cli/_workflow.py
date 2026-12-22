@@ -42,19 +42,27 @@ def _connections(
     if cli is not None and cli not in WORKFLOW_CLIS:
         raise _push.PushRefused(f"Choose --cli from {', '.join(WORKFLOW_CLIS)}")
     connections = []
+    uses_project = False
     for name, row in WORKFLOW_CLIS.items():
         if cli is not None and name != cli:
             continue
         try:
             file = state.Settings.read(row)
-            if file.changed is not None:
+            if file.changed is None:
+                uses_project = True
+            else:
                 connections.append(_connection(file))
         except (OSError, _push.PushRefused) as exc:
             if errors is None:
                 raise _push.PushRefused(str(exc)) from exc
             errors[name] = str(exc)
-    if not connections and not errors:
-        connections.append(_connection())
+    if uses_project and (errors is not None or not connections):
+        # Status includes the shared project once. Some projects have only CLI defaults.
+        try:
+            connections.insert(0, _connection())
+        except _push.PushRefused:
+            if not connections and not errors:
+                raise
     return connections
 
 
