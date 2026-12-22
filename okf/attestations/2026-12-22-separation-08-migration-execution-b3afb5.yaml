@@ -117,3 +117,10 @@
   status: pass
   method: "Read main-vm.md:618-640 against build-images.yml:178-204 (record assembly and upload step) and migrate-database.yml:122-150 (pair step); the rest of the runbook was not re-read."
   details: "Added that a paired Build fails when its record upload fails, and that a Build without a pair does not."
+- note: "okf/runbooks/approved-database-migrations.md"
+  by: "agent1/separation-08-migration-execution"
+  at: "2026-12-22T22:20:36.626654Z"
+  kind: reread
+  status: pass
+  method: "Read approved-database-migrations.md:126-152 against require-migration-head.sh:1-42 and 88-110 and migrate-database.yml:200-224 and 300-346; the older-pair sentence was checked by running scripts/migrate.py on a scratch PostgreSQL 18 database; the rest of the runbook was not re-read."
+  details: "The hosted guard accepts a checked pair behind hosted main even when main has newer migrations; says what an older pair does against a newer hosted head."

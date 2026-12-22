@@ -873,6 +873,7 @@ def test_hosted_only_migration_triggers_migrate_while_hosted_docs_skip(
     assert run_check(["docs/migrations.md"], status="behind") == "migrate=true"
     assert run_check(["hosted_web/features/sandbox/web/styles.css"]) == "migrate=false"
     assert run_check(["migrations/versions/20261222_new.py"]) == "migrate=true"
+    assert run_check(["ge_hosted/features.toml"]) == "migrate=true"
     assert run_check(["hosted_web/features/x/zero/publication.ts"]) == "migrate=true"
     assert run_check([f"docs/f{i}.md" for i in range(300)]) == "migrate=true"
 

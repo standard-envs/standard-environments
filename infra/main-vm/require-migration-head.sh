@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # Refuse a Migrate run unless $MIGRATION_SHA passed CI on main and holds main's migrations:
 # main itself, or a commit main has moved past with no migration since. When paired with
-# $HOSTED_MIGRATION_SHA, also require it to hold the hosted repository's migrations.
+# $HOSTED_MIGRATION_SHA, also require that commit to be hosted main or behind it.
 # Usage: require-migration-head.sh [--hosted-changed <base_sha> <head_sha>]
 set -euo pipefail
 
 # Every read goes through the helper, which retries a transient network failure (STA-198).
 retry_network="$(dirname "${BASH_SOURCE[0]}")/../../scripts/retry_network.sh"
 
-# Single definition of schema-relevant hosted paths shared by pending and the guard.
+# The schema-relevant hosted paths, which pending reads through --hosted-changed.
 HOSTED_SCHEMA_FILTER='[(.files // [])[].filename | select(startswith("migrations/versions/") or . == "ge_hosted/features.toml" or test("^hosted_web/.*/zero/"))] | length'
 
 hosted_compare_has_schema_change() {
@@ -91,22 +91,17 @@ fi
 
 hosted_sha="${HOSTED_MIGRATION_SHA:-}"
 if [ -n "$hosted_sha" ]; then
-  # Build's recorded pair already qualified hosted_sha on private CI's merged job; this
-  # guard only verifies hosted_sha still holds private main's schema-relevant files.
+  # Build qualified hosted_sha on private CI and keeps the last checked one when main's
+  # tip is not, so a newer hosted migration never refuses the pair (ADR-0083).
   hosted_repo="repos/${HOSTED_REPOSITORY:?}"
   hosted_token="${HOSTED_GH_TOKEN:?}"
   hosted_main="$(GH_TOKEN="$hosted_token" "$retry_network" gh api "${hosted_repo}/git/ref/heads/main" --jq .object.sha)"
   if [ "$hosted_sha" != "$hosted_main" ]; then
-    hosted_compare="$(GH_TOKEN="$hosted_token" "$retry_network" gh api "${hosted_repo}/compare/${hosted_sha}...${hosted_main}")"
-    hosted_status="$(jq -r '.status // empty' <<< "$hosted_compare")"
+    hosted_status="$(GH_TOKEN="$hosted_token" "$retry_network" gh api "${hosted_repo}/compare/${hosted_sha}...${hosted_main}" --jq .status)"
     if [ "$hosted_status" != ahead ]; then
       echo "hosted ${hosted_sha} is not behind main (${hosted_main}): ${hosted_status}" >&2
       exit 1
     fi
-    if hosted_compare_has_schema_change "$hosted_compare"; then
-      echo "hosted main (${hosted_main}) has migrations ${hosted_sha} lacks; release a commit that has them" >&2
-      exit 1
-    fi
-    echo "hosted main moved to ${hosted_main} with no migration since ${hosted_sha}; migrating ${hosted_sha}"
+    echo "hosted main is at ${hosted_main}; migrating Build's checked ${hosted_sha}"
   fi
 fi

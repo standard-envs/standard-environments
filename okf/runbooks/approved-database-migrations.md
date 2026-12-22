@@ -132,11 +132,15 @@ changes via `require-migration-head.sh --hosted-changed`), the `migrate` job
 mints a read-only GitHub App token (`actions/create-github-app-token`), checks
 out `.hosted` with `persist-credentials: false`, verifies roots and revisions
 with `scripts/hosted_checkout.py verify`, runs `require-migration-head.sh`
-against both repositories (public behind-main plus CI; hosted behind-main
-schema-relevant paths without a duplicate CI query since Build already qualified
-the pair), records `{public_commit, private_commit}` on the `task=database-migration`
-Deployment payload, and stages the two-chain tree via `.hosted/scripts/assemble_migrations.py`
-before upgrading (and removes `.hosted` under `always()`). When no hosted pair
+against both repositories (public behind-main plus CI; hosted main or a commit
+behind it, without a duplicate CI query since Build already qualified the pair,
+and without refusing one that lacks hosted main's newer migrations, because Build
+keeps the last checked hosted revision while the tip is unchecked), records
+`{public_commit, private_commit}` on the `task=database-migration` Deployment payload, and stages the two-chain tree via `.hosted/scripts/assemble_migrations.py`
+before upgrading (and removes `.hosted` under `always()`). A pair older than the
+hosted head already in the database stops at `Can't locate revision` and applies
+nothing. Migrate's Deployment is already open by then, so that failure holds
+releases until a later run migrates. When no hosted pair
 is recorded, the workflow runs public-only as before. The job starts the pinned
 Cloud SQL Auth Proxy, installs the locked API environment, runs `scripts/migrate.py`
 (`alembic upgrade heads`, with `env.py`'s `_targets_head()` matching

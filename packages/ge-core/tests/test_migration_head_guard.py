@@ -161,10 +161,10 @@ def test_a_run_is_refused_unless_it_holds_mains_migrations(
     assert _guard(_github(tmp_path, **github), name).returncode != 0  # type: ignore[arg-type]
 
 
-def test_paired_hosted_guard_checks_hosted_main_and_migrations_without_ci_query(
+def test_paired_guard_accepts_an_older_checked_pair_and_refuses_diverged_history(
     tmp_path: Path,
 ) -> None:
-    """Hosted parity checks behind-main and migrations/features without private CI."""
+    """Build keeps the last checked private revision; main's tip may add migrations."""
     hosted_repo = "repos/standard-envs/standard-environments-cloud"
     hosted_sha = "c" * 40
     hosted_main = "d" * 40
@@ -216,15 +216,18 @@ def test_paired_hosted_guard_checks_hosted_main_and_migrations_without_ci_query(
             text=True,
         )
 
-    write_hosted(files=["hosted_web/features/sandbox/web/styles.css"])
-    assert run_paired().returncode == 0
-    write_hosted(files=["migrations/versions/20261222_new.py"])
-    assert run_paired().returncode != 0
-    write_hosted(files=["ge_hosted/features.toml"])
-    assert run_paired().returncode != 0
-    write_hosted(files=["hosted_web/features/sandbox/zero/publication.ts"])
-    assert run_paired().returncode != 0
-    write_hosted(files=[f"docs/f{i}.md" for i in range(300)])
-    assert run_paired().returncode != 0
-    write_hosted(status="diverged")
-    assert run_paired().returncode != 0
+    for files in (
+        ["hosted_web/features/sandbox/web/styles.css"],
+        ["migrations/versions/20261222_new.py"],
+        ["ge_hosted/features.toml"],
+        ["hosted_web/features/sandbox/zero/publication.ts"],
+        [f"docs/f{i}.md" for i in range(300)],
+    ):
+        write_hosted(files=files)
+        done = run_paired()
+        assert done.returncode == 0, (files[0], done.stderr)
+    for status in ("diverged", "behind"):
+        write_hosted(status=status)
+        done = run_paired()
+        assert done.returncode != 0
+        assert f"is not behind main ({hosted_main}): {status}" in done.stderr
