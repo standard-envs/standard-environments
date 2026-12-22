@@ -38,6 +38,7 @@ _CURRENT_MODEL_PRICES: dict[
     "claude-opus-5-6": (4e-06, 2e-05, 5e-06, 8e-06, 2e-07),
     "claude-fable-5-2": (8e-06, 4e-05, 1e-05, 1.6e-05, 2e-07),
     # Google AI Studio and Vertex AI, 2026-12-22; implicit cache only until 2027-01-12.
+    # LiteLLM's `gemini/` names use these too; the bundled list wins once it has them.
     "gemini/gemini-4-neon": (3e-06, 1.5e-05, None, None, 1.5e-07),
     "gemini/gemini-4-carbon": (4e-06, 2e-05, None, None, 2e-07),
     "gemini/gemini-4-hydrogen": (1.5e-06, 7.5e-06, None, None, 7.5e-08),

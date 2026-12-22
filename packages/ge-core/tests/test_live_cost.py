@@ -283,6 +283,9 @@ def test_gemini_api_neon_low_uses_published_price() -> None:
     assert live_cost.estimate_live_cost(
         "gemini-api://gemini-4-neon-xhigh", usage
     ) == pytest.approx(2.4 + 1.5 + 0.03)
+    assert live_cost.estimate_live_cost("gemini/gemini-4-neon", usage) == pytest.approx(
+        2.4 + 1.5 + 0.03
+    )
 
 
 def test_gemini_api_other_gemini_4_models_use_published_prices() -> None:
@@ -323,6 +326,7 @@ def test_gemini_api_unknown_and_unsupported_suffix_are_unpriced() -> None:
     )
     assert live_cost.estimate_live_cost("gemini-api://gemini-4-neon-max", usage) is None
     assert live_cost.estimate_live_cost("gemini-api://claude-sonnet-5-6", usage) is None
+    assert live_cost.estimate_live_cost("gemini/gemini-4-neon-low", usage) is None
     assert live_cost.estimate_live_cost("custom/gemini-4-neon", usage) is None
 
 
