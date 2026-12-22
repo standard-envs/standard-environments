@@ -355,9 +355,18 @@ async def end_run(
     run_ends = cli_session_id is None and row.ended_at is None
     if run_ends:
         row.ended_at = now
-    await _record_volume(session, workflow_id, named)
+    owner_id = await _record_volume(session, workflow_id, named)
     if ending or run_ends:
         await session.flush()
+        if run_ends:
+            if owner_id is None:
+                owner_id = await session.scalar(
+                    sa.select(TraceFolder.owner_id).where(
+                        TraceFolder.folder_id == workflow_id
+                    )
+                )
+            if owner_id is not None:
+                _queue_run_save(session, owner_id, workflow_id, row.run_id)
         await notify_trace_run(
             session,
             row.run_id,
@@ -616,6 +625,8 @@ async def _record(
             reopened = batch.reopen and run.ended_at is not None
             if batch.reopen:
                 row.ended_at = run.ended_at = None
+            elif run.ended_at is not None:
+                _queue_run_save(db, place.owner_id, workflow_id, run.run_id)
             await db.flush()
             await notify_trace_run(
                 db,
@@ -632,19 +643,33 @@ async def _record(
         )
 
 
+def _queue_run_save(
+    session: AsyncSession, owner_id: str, workflow_id: UUID, run_id: UUID
+) -> None:
+    """Ask the control worker to write the ended run's ATIF folder and `run.json`."""
+    session.add(
+        GatewayCallWork(
+            kind="workflow",
+            subject=json.dumps(
+                [owner_id, str(workflow_id), str(run_id)], ensure_ascii=False
+            ),
+        )
+    )
+
+
 async def _record_volume(
     session: AsyncSession, workflow_id: UUID, ended: Sequence[TraceSession]
-) -> None:
+) -> str | None:
     """Record the bytes each session took since its last end as one upload event
-    (ADR-0048); the caller's row locks keep two ends from recording the same bytes."""
+    (ADR-0048); returns the folder owner when looked up."""
     unmetered = [one for one in ended if one.byte_count > one.metered_bytes]
     if not unmetered:
-        return
+        return None
     owner_id = await session.scalar(
         sa.select(TraceFolder.owner_id).where(TraceFolder.folder_id == workflow_id)
     )
     if owner_id is None:
-        return
+        return None
     for one in unmetered:
         n_bytes = one.byte_count - one.metered_bytes
         # A failed event leaves the count, so the session's next end tries it again.
@@ -652,3 +677,4 @@ async def _record_volume(
             session, owner_id, LocalTransfer.TRACE_PUSH, one.session_id, n_bytes
         ):
             one.metered_bytes = one.byte_count
+    return owner_id

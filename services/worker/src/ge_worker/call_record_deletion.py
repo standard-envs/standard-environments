@@ -201,15 +201,21 @@ async def settle_storage_work(
     settings: WorkerSettings,
     core: Settings,
 ) -> None:
-    """Route folder deletes to the private store even without a gateway bucket."""
+    """Route workflow deletes and ended-run saves without needing a gateway bucket."""
     if kind == "workflow":
         from ge_api.deps import build_workflow_trace_store
 
-        owner, workflow = json.loads(subject)
-        prefix = workflow_prefix(owner, UUID(workflow))
+        parts = json.loads(subject)
         store = build_workflow_trace_store(core)
         try:
-            await store.delete_prefix(prefix)
+            if len(parts) == 3:
+                from ge_core.gcp_batch.objects import WorkflowSaveStore
+                from ge_worker.run_save import settle_run_save
+
+                await settle_run_save(session, subject, cast(WorkflowSaveStore, store))
+            else:
+                owner, workflow = parts
+                await store.delete_prefix(workflow_prefix(owner, UUID(workflow)))
         finally:
             if hasattr(store, "close"):
                 await store.close()

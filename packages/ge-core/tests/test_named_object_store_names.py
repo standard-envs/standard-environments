@@ -264,7 +264,8 @@ class _StoredClient:
 
     def __init__(self, name: str, data: bytes) -> None:
         """Hold *data* under *name* in the CAS bucket."""
-        self.stored, self.opened = {name: data}, []
+        self.stored: dict[str, bytes] = {name: data}
+        self.opened: list[str] = []
 
     def bucket(self, name: str) -> object:
         """The bucket; its blobs read what `stored` holds."""
@@ -427,3 +428,152 @@ async def test_gcs_write_new_leaves_the_event_loop_free() -> None:
     freed.set()
 
     assert await writing is True
+
+
+async def test_local_open_write_is_atomic_and_versioned_writes_guard_races(
+    tmp_path: Path,
+) -> None:
+    """An aborted stream leaves no target or temp file; versioned replaces reject stale
+    hashes."""
+    store = LocalNamedObjectStore(tmp_path)
+
+    with (
+        pytest.raises(RuntimeError, match="boom"),
+        store.open_write("runs/a.json", content_type="application/json") as out,
+    ):
+        out.write('{"partial":')
+        raise RuntimeError("boom")
+    assert [name async for name in store.names("runs/")] == []
+    assert list((tmp_path / "runs").iterdir()) == []
+
+    with store.open_write("runs/a.json", content_type="application/json") as out:
+        out.write('{"ok":true}')
+    assert await store.read("runs/a.json") == b'{"ok":true}'
+
+    assert await store.read_versioned("runs/missing.json") is None
+    assert await store.write_versioned("runs/r.json", b"v1", None) is True
+    assert await store.write_versioned("runs/r.json", b"v2", None) is False
+    found = await store.read_versioned("runs/r.json")
+    assert found is not None
+    data, ver = found
+    assert data == b"v1"
+    assert await store.write_versioned("runs/r.json", b"v2", ver) is True
+    assert await store.write_versioned("runs/r.json", b"v3", ver) is False
+    assert await store.read("runs/r.json") == b"v2"
+
+
+async def test_gcs_open_write_abort_terminates_and_versioned_checks_generation() -> (
+    None
+):
+    """Erroring inside `open_write` terminates `BlobWriter` without closing it, and
+    `read_versioned`/`write_versioned` honour GCS generations."""
+    from google.api_core.exceptions import NotFound
+
+    from ge_core.gcp_batch.objects import GcsNamedObjectStore
+
+    events: list[str] = []
+
+    class FakeRaw:
+        """Minimal stand-in for `BlobWriter` recording terminate vs close."""
+
+        def terminate(self) -> None:
+            """Abort resumable upload."""
+            events.append("terminate")
+
+        def close(self) -> None:
+            """Commit resumable upload."""
+            events.append("close")
+
+    class FakeText:
+        """Minimal `TextIOWrapper` stand-in exposing `buffer` and `detach`."""
+
+        def __init__(self) -> None:
+            """Attach a fake raw writer."""
+            self.buffer = FakeRaw()
+
+        def write(self, _text: str) -> int:
+            """Accept text chunk."""
+            events.append("write")
+            return 1
+
+        def detach(self) -> FakeRaw:
+            """Detach the underlying writer."""
+            events.append("detach")
+            return self.buffer
+
+        def close(self) -> None:
+            """Close both wrapper and raw writer."""
+            events.append("text_close")
+            self.buffer.close()
+
+    held: dict[str, tuple[bytes, int]] = {}
+    opened_content_types: list[str] = []
+
+    class Blob:
+        """Bucket blob tracking generation and open/upload options."""
+
+        def __init__(self, name: str) -> None:
+            """Record object name."""
+            self.name = name
+            self.generation: int | None = None
+
+        def reload(self) -> None:
+            """Populate generation or raise NotFound."""
+            if self.name not in held:
+                raise NotFound("missing")
+            self.generation = held[self.name][1]
+
+        def open(self, mode: str = "r", **kwargs: Any) -> Any:
+            """Return fake text writer or bytes reader."""
+            if mode == "w":
+                opened_content_types.append(kwargs["content_type"])
+                return FakeText()
+            assert kwargs.get("if_generation_match") == self.generation
+            data = held[self.name][0]
+
+            class _BytesReader:
+                """Context-managed byte reader for one stored generation."""
+
+                def __enter__(self) -> _BytesReader:
+                    """Return self."""
+                    return self
+
+                def __exit__(self, *_a: Any) -> None:
+                    """Close reader."""
+
+                def read(self) -> bytes:
+                    """Return stored bytes."""
+                    return data
+
+            return _BytesReader()
+
+        def upload_from_string(
+            self, data: bytes, *, content_type: str, if_generation_match: int
+        ) -> None:
+            """Honor generation precondition."""
+            current = held.get(self.name)
+            cur_gen = 0 if current is None else current[1]
+            if if_generation_match != cur_gen:
+                raise PreconditionFailed("stale")
+            held[self.name] = (data, cur_gen + 1)
+
+    client = SimpleNamespace(bucket=lambda _name: SimpleNamespace(blob=Blob))
+    store = GcsNamedObjectStore("bucket", project="p", client=client)
+
+    with (
+        pytest.raises(RuntimeError, match="abort"),
+        store.open_write("run/s.json", content_type="application/json") as out,
+    ):
+        out.write("{")
+        raise RuntimeError("abort")
+    assert opened_content_types == ["application/json"]
+    assert events == ["write", "detach", "terminate"]
+
+    assert await store.read_versioned("run/run.json") is None
+    assert await store.write_versioned("run/run.json", b"v1", None) is True
+    assert await store.write_versioned("run/run.json", b"v2", None) is False
+    found = await store.read_versioned("run/run.json")
+    assert found == (b"v1", "1")
+    assert await store.write_versioned("run/run.json", b"v2", "1") is True
+    assert await store.write_versioned("run/run.json", b"v3", "1") is False
+    assert await store.read_versioned("run/run.json") == (b"v2", "2")

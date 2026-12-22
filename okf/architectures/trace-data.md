@@ -37,6 +37,7 @@ sources:
   - resource: "services/api/src/ge_api/services/trace_reads.py"
   - resource: "services/api/migrations/versions/20261222_workflow_deletion.py"
   - resource: "services/worker/src/ge_worker/call_record_deletion.py"
+  - resource: "services/worker/src/ge_worker/run_save.py"
   - resource: "packages/ge-core/src/ge_core/live_relay.py"
   - resource: "packages/ge-core/src/ge_core/gcp_batch/objects.py"
   - resource: "services/api/src/ge_api/services/trace_upload_finalize.py"
@@ -64,6 +65,7 @@ covers:
   - "services/api/tests/test_trace_ingest.py"
   - "services/api/tests/test_workflow_reads.py"
   - "services/worker/tests/test_workflow_deletion.py"
+  - "services/worker/tests/test_run_save.py"
   - "packages/ge-core/tests/test_named_object_store_names.py"
   - "services/api/tests/test_trace_display_projection.py"
   - "services/api/tests/test_trace_lane_tree.py"
@@ -713,6 +715,30 @@ Batches are in that folder at `live/<session_id>/batches/NNNNNNNN.jsonl`, one
 `LiveStepBatch` each, readable by `LiveRelayReader` with the run's prefix plus `live/` and a
 session id. Its `trials()` is not for these: a run's sessions are its `trace_sessions` rows. An
 app that stores files locally keeps them under `<data_dir>/workflow-traces`.
+
+**Saving an ended run (STA-1144).** Ending a run (`end_run` with no `cli_session_id` when
+`ended_at` was null) and any late batch accepted after `ended_at` is set (without `reopen: true`)
+queue a 3-element `workflow` row `[owner_id, workflow_id, run_id]` in `gateway_call_work` in the
+same transaction (no migration; an older worker unpacking 2 elements fails safely and leaves the
+row queued). Ending one session in a shared run, repeating an end, or reopening queues nothing.
+The control worker (`run_save.settle_run_save`) streams each session's stored `live/` batches
+one batch at a time into `atif/<cli folder>/<session>.json` (validating each step against
+`harbor.models.trajectories.step.Step`, sequential `step_id`, and `tool_calls` references, plus
+the `Trajectory` envelope and `FinalMetrics`; subfolder names come from `pinned_clis.toml`
+`traces[0]` stripped of `.` and `/`, or the percent-encoded CLI name when unlisted, with no CLI
+names in code). Stream writes commit atomically on clean close and abort on error (temp+replace
+locally; `TextIOWrapper.detach()` + `BlobWriter.terminate()` on GCS). A session whose ATIF
+cannot be built (no steps, missing or oversized batch, or validation error) aborts cleanly and is
+listed in `without_atif` while sibling sessions still save. `run.json` is written last via a
+version-checked write (`read_versioned`/`write_versioned`) with `workflow`, `workflow_id`,
+`lane`, `run`, `session`, `seats` (each session naming `atif`, `sha256`, `batches`, `steps`,
+and optional `parent`, never nonexistent raw log files), `started_at`, `ended_at`, `saved_at`,
+`session_batches` (per-session `last_batch` counters), and `without_atif`; a run with no saved
+ATIF gets no `run.json`. `live/` batches stay untouched. Stale passes whose `seen` lags an
+existing `run.json`'s `session_batches` exit without writing; passes that see a DB change or
+`run.json` version conflict re-queue a fresh `workflow` ask and raise `RunChanged`; passes that
+find the run or workflow deleted (locking `trace_folders` -> `trace_runs` -> `trace_sessions` in
+`delete_trace_folder` order) sweep the run folder or workflow prefix so nothing is left behind.
 
 **Deletion (STA-1207).** Deleting a trace folder directly or through a hard delete of
 its owner's `users` row cascades the runs and sessions. A user delete blocked by

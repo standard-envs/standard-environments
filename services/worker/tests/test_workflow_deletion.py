@@ -86,3 +86,32 @@ async def test_older_gateway_worker_leaves_workflow_queued_during_rollout() -> N
     bucket.client.close.assert_called_once_with()
     session.execute.assert_not_awaited()
     session.commit.assert_not_awaited()
+
+
+async def test_three_element_workflow_subject_routes_to_run_save_without_deleting(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A 3-element `workflow` subject saves one ended run, leaving the folder intact."""
+    from ge_worker import run_save
+
+    workflow = "00000000-0000-0000-0000-000000000001"
+    run = "00000000-0000-0000-0000-000000000002"
+    subject = json.dumps(["owner", workflow, run])
+    store = Mock(delete_prefix=AsyncMock(), close=AsyncMock())
+    monkeypatch.setattr(deps, "build_workflow_trace_store", lambda _: store)
+    called = AsyncMock()
+    monkeypatch.setattr(run_save, "settle_run_save", called)
+    db = Mock()
+
+    await settle_storage_work(db, "workflow", subject, Mock(spec=[]), Mock())
+
+    called.assert_awaited_once_with(db, subject, store)
+    store.delete_prefix.assert_not_awaited()
+    store.close.assert_awaited_once_with()
+
+
+def test_older_two_element_workflow_worker_rejects_run_save_subject_safely() -> None:
+    """During rollout an older worker unpacking `[owner, workflow]` fails safely."""
+    subject = json.dumps(["owner", "wf", "run"])
+    with pytest.raises(ValueError, match="too many values to unpack"):
+        _owner, _workflow = json.loads(subject)

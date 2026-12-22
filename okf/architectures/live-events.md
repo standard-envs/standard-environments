@@ -1064,7 +1064,10 @@ other timer. The listing, display and compute-usage consumers still end a failur
 notice, as they did before, which is why the gateway sync wake ends its backoff.
 
 The same wake reaches `run_record_work` on control workers. A trace folder delete
-queues a `workflow` row in `gateway_call_work`, whose insert sends the notice.
+queues a 2-element `workflow` row `[owner_id, folder_id]` in `gateway_call_work`,
+whose insert sends the notice; ending a workflow run or storing a late batch after
+its end queues a 3-element `workflow` row `[owner_id, folder_id, run_id]` for
+[the run's ATIF save](trace-data.md) (STA-1144).
 The worker drains these requests on startup and wake, keeping failed ones for the
 existing failure backoff and shared reconcile (STA-1207).
 

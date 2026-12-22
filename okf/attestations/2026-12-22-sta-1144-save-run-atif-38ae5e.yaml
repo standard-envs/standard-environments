@@ -1,0 +1,42 @@
+- note: "okf/architectures/in-app-docs.md"
+  by: "agy/sta-1144-save-run-atif"
+  at: "2026-12-22T17:45:31.869659Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 6 dependency-only notes with rg for run_save, workflow-traces, run.json, gateway_call_work, settle_run_save; 0 matches, full note text not re-read."
+  details: "No downstream claims affected by ended-run ATIF save under workflow-traces."
+- note: "okf/architectures/campaigns.md"
+  by: "agy/sta-1144-save-run-atif"
+  at: "2026-12-22T17:45:31.869659Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 6 dependency-only notes with rg for run_save, workflow-traces, run.json, gateway_call_work, settle_run_save; 0 matches, full note text not re-read."
+  details: "No downstream claims affected by ended-run ATIF save under workflow-traces."
+- note: "okf/architectures/human-review-artifacts.md"
+  by: "agy/sta-1144-save-run-atif"
+  at: "2026-12-22T17:45:31.869659Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 6 dependency-only notes with rg for run_save, workflow-traces, run.json, gateway_call_work, settle_run_save; 0 matches, full note text not re-read."
+  details: "No downstream claims affected by ended-run ATIF save under workflow-traces."
+- note: "okf/architectures/task-qa.md"
+  by: "agy/sta-1144-save-run-atif"
+  at: "2026-12-22T17:45:31.869659Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 6 dependency-only notes with rg for run_save, workflow-traces, run.json, gateway_call_work, settle_run_save; 0 matches, full note text not re-read."
+  details: "No downstream claims affected by ended-run ATIF save under workflow-traces."
+- note: "okf/architectures/temporal-orchestration.md"
+  by: "agy/sta-1144-save-run-atif"
+  at: "2026-12-22T17:45:31.869659Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 6 dependency-only notes with rg for run_save, workflow-traces, run.json, gateway_call_work, settle_run_save; 0 matches, full note text not re-read."
+  details: "No downstream claims affected by ended-run ATIF save under workflow-traces."
+- note: "okf/runbooks/worker-loop.md"
+  by: "agy/sta-1144-save-run-atif"
+  at: "2026-12-22T17:45:31.869659Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Searched all 6 dependency-only notes with rg for run_save, workflow-traces, run.json, gateway_call_work, settle_run_save; 0 matches, full note text not re-read."
+  details: "No downstream claims affected by ended-run ATIF save under workflow-traces."

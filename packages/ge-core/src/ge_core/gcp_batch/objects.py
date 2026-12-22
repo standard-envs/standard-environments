@@ -8,10 +8,12 @@ named store: GCS in production, a directory in tests.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import os
+import threading
 from collections.abc import AsyncIterator
 from pathlib import Path
-from typing import IO, Any, Protocol, runtime_checkable
+from typing import IO, Any, Protocol, cast, runtime_checkable
 from uuid import uuid4
 
 import google.auth
@@ -57,12 +59,141 @@ class CreateOnlyObjectStore(NamedObjectStore, Protocol):
         ...
 
 
+class WorkflowSaveStore(NamedObjectStore, Protocol):
+    """A named store with streaming writes and version-checked replaces."""
+
+    def open_write(self, name: str, *, content_type: str = "text/plain") -> IO[str]:
+        """Stream UTF-8 text into *name*; clean close commits, error aborts."""
+        ...
+
+    async def read_versioned(self, name: str) -> tuple[bytes, str] | None:
+        """Return `(bytes, version)` for *name*, or None when absent."""
+        ...
+
+    async def write_versioned(
+        self, name: str, data: bytes, expected: str | None
+    ) -> bool:
+        """Write *name* only when its version matches *expected* (None = absent)."""
+        ...
+
+
+class _AbortableTextWriter:
+    """Wrap a text writer so aborting terminates an underlying GCS `BlobWriter`."""
+
+    def __init__(self, inner: IO[str]) -> None:
+        """Keep *inner* (`TextIOWrapper` over `BlobWriter`, or a test double)."""
+        self._inner = inner
+        self._done = False
+
+    def write(self, text: str) -> int:
+        """Write one chunk of text to *inner*."""
+        return self._inner.write(text)
+
+    def flush(self) -> None:
+        """Flush *inner*."""
+        self._inner.flush()
+
+    def close(self) -> None:
+        """Commit and close *inner* once."""
+        if self._done:
+            return
+        self._done = True
+        self._inner.close()
+
+    def abort(self) -> None:
+        """Terminate a GCS resumable upload without committing partial bytes."""
+        if self._done:
+            return
+        self._done = True
+        raw = getattr(self._inner, "buffer", self._inner)
+        if hasattr(raw, "terminate"):
+            if hasattr(self._inner, "detach"):
+                self._inner.detach()
+            raw.terminate()
+        else:
+            self._inner.close()
+
+    def __enter__(self) -> _AbortableTextWriter:
+        """Return this writer for context-managed streaming."""
+        return self
+
+    def __exit__(self, exc_type: Any, _exc: Any, _tb: Any) -> None:
+        """Abort on error so partial objects never land; commit on clean exit."""
+        if exc_type is not None:
+            self.abort()
+        else:
+            self.close()
+
+    def __getattr__(self, name: str) -> Any:
+        """Delegate remaining text-IO attributes to *inner*."""
+        return getattr(self._inner, name)
+
+
+class _AtomicTextWriter:
+    """Write UTF-8 text to a temp file; replace on clean close, unlink on error."""
+
+    def __init__(self, target: Path) -> None:
+        """Open a sibling temp file beside *target*."""
+        target.parent.mkdir(parents=True, exist_ok=True)
+        self._target = target
+        self._tmp = target.with_name(f".{target.name}.{uuid4().hex}.tmp")
+        self._handle: IO[str] = self._tmp.open("w", encoding="utf-8")
+        self._done = False
+
+    def write(self, text: str) -> int:
+        """Write one chunk of text to the temp file."""
+        return self._handle.write(text)
+
+    def flush(self) -> None:
+        """Flush buffered text to the temp file."""
+        self._handle.flush()
+
+    def close(self) -> None:
+        """Close the temp file and atomically replace target."""
+        if self._done:
+            return
+        self._done = True
+        try:
+            self._handle.close()
+            self._tmp.replace(self._target)
+        except BaseException:
+            self._tmp.unlink(missing_ok=True)
+            raise
+
+    def abort(self) -> None:
+        """Close and remove the temp file without touching target."""
+        if self._done:
+            return
+        self._done = True
+        try:
+            self._handle.close()
+        finally:
+            self._tmp.unlink(missing_ok=True)
+
+    def __enter__(self) -> _AtomicTextWriter:
+        """Return this writer for context-managed streaming."""
+        return self
+
+    def __exit__(self, exc_type: Any, _exc: Any, _tb: Any) -> None:
+        """Abort on error so partial files never land; commit on normal exit."""
+        if exc_type is not None:
+            self.abort()
+        else:
+            self.close()
+
+    def __getattr__(self, name: str) -> Any:
+        """Delegate remaining text-IO attributes to the underlying handle."""
+        return getattr(self._handle, name)
+
+
 class LocalNamedObjectStore:
     def __init__(self, root: Path) -> None:
+        """Create the local root directory and version lock."""
         # Absolute, as `_path` compares each name's file with it as text; `resolve`
         # follows a symlink before a `..`, so the folder is the one the disk means.
         self._root = Path(root).resolve()
         self._root.mkdir(parents=True, exist_ok=True)
+        self._version_lock = threading.Lock()
 
     def _path(self, name: str) -> Path:
         """*name*'s file, refused when the name climbs or lands outside the root."""
@@ -119,11 +250,47 @@ class LocalNamedObjectStore:
             raise NamedObjectMissing(name)
         return path.open("rb")
 
-    def open_write(self, name: str) -> IO[str]:
-        """A text file at *name*, written as it streams."""
-        target = self._path(name)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        return target.open("w", encoding="utf-8")
+    def open_write(self, name: str, *, content_type: str = "text/plain") -> IO[str]:
+        """A text file at *name*, written as it streams and replaced on clean close."""
+        return cast(IO[str], _AtomicTextWriter(self._path(name)))
+
+    async def read_versioned(self, name: str) -> tuple[bytes, str] | None:
+        """Return `(bytes, sha256)` for *name*, or None when absent."""
+        return await asyncio.to_thread(self._read_versioned, name)
+
+    def _read_versioned(self, name: str) -> tuple[bytes, str] | None:
+        """Read *name* and its hash under the version lock."""
+        path = self._path(name)
+        with self._version_lock:
+            if not path.is_file():
+                return None
+            data = path.read_bytes()
+        return data, hashlib.sha256(data).hexdigest()
+
+    async def write_versioned(
+        self, name: str, data: bytes, expected: str | None
+    ) -> bool:
+        """Write *name* only when its hash still matches *expected*."""
+        return await asyncio.to_thread(self._write_versioned, name, data, expected)
+
+    def _write_versioned(self, name: str, data: bytes, expected: str | None) -> bool:
+        """Create or replace *name* if its current version matches *expected*."""
+        if expected is None:
+            return self._write_new(name, data)
+        path = self._path(name)
+        with self._version_lock:
+            if not path.is_file():
+                return False
+            if hashlib.sha256(path.read_bytes()).hexdigest() != expected:
+                return False
+            tmp = path.with_name(f".{uuid4().hex}.tmp")
+            try:
+                tmp.write_bytes(data)
+                tmp.replace(path)
+            except BaseException:
+                tmp.unlink(missing_ok=True)
+                raise
+            return True
 
     async def exists(self, name: str) -> bool:
         return self._path(name).is_file()
@@ -233,12 +400,47 @@ class GcsNamedObjectStore:
         reader: IO[bytes] = blob.open("rb")
         return reader
 
-    def open_write(self, name: str) -> IO[str]:
-        """A text writer uploading *name* in resumable chunks; closing it finishes."""
-        writer: IO[str] = self._bucket.blob(name).open(
-            "w", content_type="text/plain", encoding="utf-8"
+    def open_write(self, name: str, *, content_type: str = "text/plain") -> IO[str]:
+        """A text writer uploading *name* in resumable chunks; closing commits, error
+        aborts."""
+        inner: IO[str] = self._bucket.blob(name).open(
+            "w", content_type=content_type, encoding="utf-8"
         )
-        return writer
+        return cast(IO[str], _AbortableTextWriter(inner))
+
+    async def read_versioned(self, name: str) -> tuple[bytes, str] | None:
+        """Return `(bytes, generation)` for *name*, or None when absent."""
+
+        def _read() -> tuple[bytes, str] | None:
+            """Reload metadata and stream the matching generation's bytes."""
+            blob = self._bucket.blob(name)
+            try:
+                blob.reload()
+                generation = blob.generation
+                with blob.open("rb", if_generation_match=generation) as reader:
+                    data: bytes = reader.read()
+            except NotFound:
+                return None
+            return data, str(generation)
+
+        return await asyncio.to_thread(_read)
+
+    async def write_versioned(
+        self, name: str, data: bytes, expected: str | None
+    ) -> bool:
+        """Write *name* only when its GCS generation still matches *expected*."""
+        blob = self._bucket.blob(name)
+        generation = 0 if expected is None else int(expected)
+        try:
+            await asyncio.to_thread(
+                blob.upload_from_string,
+                data,
+                content_type="application/json",
+                if_generation_match=generation,
+            )
+        except PreconditionFailed:
+            return False
+        return True
 
     async def exists(self, name: str) -> bool:
         return bool(await asyncio.to_thread(self._bucket.blob(name).exists))
