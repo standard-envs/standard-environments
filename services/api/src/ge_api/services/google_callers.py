@@ -80,8 +80,8 @@ def _names_a_caller(token: str, audience: str, accounts: Container[str]) -> bool
 def _google_claims(token: str, audience: str) -> Mapping[str, Any]:
     """The claims of a token Google signed for *audience* that has not expired.
 
-    Review note (STA-1381): no clock tolerance is added, since Google sets the token's
-    times and the caller's clock plays no part."""
+    Review note (STA-1381): no clock tolerance is added; no other token check here has
+    one. An app clock that runs behind gives a 401, and the caller may ask again."""
     request = partial(Request(), timeout=_KEYS_TIMEOUT_SECONDS)
     claims: Mapping[str, Any] = id_token.verify_oauth2_token(token, request, audience)
     return claims
