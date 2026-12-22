@@ -64,3 +64,10 @@
   kind: dependency-only
   status: unknown
   method: "Dependency-only: searched the note for opencode, pi, plugin_harnesses, pinned_clis, launch_options, plugin_picks, external plugin, cli_cannot_run and cli.run, and read only the passages those hits sit in. None states which CLIs a plugin card offers or which levels it lists. Did not read the rest of the note against the code."
+- note: "okf/adrs/adr-0087-runner-installed-clis.md"
+  by: "claude/sta-1427-ocr-opencode-pi"
+  at: "2026-12-22T20:00:18.800281Z"
+  kind: reread
+  status: pass
+  method: "Read the whole ADR against the code: the external_only and efforts fields, fetches_nothing, install, check and plugin_harnesses_for in pinned_clis.py; both rows in pinned_clis.toml; _check_route in plugin_runs.py; plugin_launch_options in launch_options.py; the session-reader refusal in review_core runners.py; and the runner-row and trace tests in test_open_code_review_package.py. Did not run either CLI against the real gateway, a CLI API proxy or a real model."
+  details: "New ADR. Corrected which files repeat the row's facts and which of them a test compares."

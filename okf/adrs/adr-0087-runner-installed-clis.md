@@ -31,12 +31,15 @@ put two more CLIs in the app's images and offered them to plugins that have neve
 
 1. **One flag on the row.** `external_only = true` in `[cli.run]` means that only an external
    plugin's runner installs and runs the CLI. The row still holds its version, arguments, key
-   variable, model config and trace paths, so each of those is stated once.
+   variable, model config and trace paths. The review tool carries no `ge-core`, so its files
+   repeat the version, arguments and trace paths.
 2. **Who is offered it.** Cards, saves and launches read the flag with the plugin's own
    `external`. An external plugin may be offered the CLI when its manifest names it. A plugin
    the app runs never is, and a pick of one is refused.
 3. **What the row pins.** A version and no download. The review tool's `runners.toml` row
-   installs that version from npm, and a test holds the two equal.
+   installs that version from npm. Tests hold that row's version and arguments, and the trace
+   paths in Open Code Review's `agent-cli.toml`, equal to the pinned ones. No test compares
+   the session command in `agent-cli.toml`, which sets more variables than the row.
 4. **Credentials.** OpenCode and Pi take an API key through the gateway or a CLI API proxy.
    Neither takes a sign-in.
 5. **Effort.** Harbor types OpenCode's effort as any text, so its row lists the levels the
