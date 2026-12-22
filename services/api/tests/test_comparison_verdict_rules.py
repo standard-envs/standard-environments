@@ -224,6 +224,30 @@ def test_a_lone_sibling_reads_its_plain_interval() -> None:
         assert getattr(seen, name) == pytest.approx(row[name], rel=1e-9)
 
 
+def test_a_zero_holm_p_reads_its_plain_interval() -> None:
+    """A row stored with p_holm 0 whose raw p comes back as 1.2e-310: the read raised
+    ZeroDivisionError. 1,100 equal gaps store 0 too and still show no interval."""
+    row = {
+        **_rows({BASE: _arm(0.5), EDIT: _arm(0.9)})[0],
+        "verdict": MeasuredVerdict.IMPROVED,
+        "tasks": 362,
+        "delta": 0.4998932326034698,
+        "ci_low": 0.49259103602645277,
+        "ci_high": 0.5071954291804869,
+        "mde": 0.010430995975864351,
+        "wins": 362,
+        "losses": 0,
+        "p_holm": 0.0,
+    }
+    seen = _shown(row)
+    tasks = [f"t{i}" for i in range(1100)]
+    (equal,) = _rows({BASE: dict.fromkeys(tasks, 0.0), EDIT: dict.fromkeys(tasks, 1.0)})
+
+    for name in ("ci_low", "ci_high", "mde"):
+        assert getattr(seen, name) == pytest.approx(row[name], rel=1e-9)
+    assert equal["p_holm"] == 0 and _shown(equal).ci_low is None
+
+
 def test_a_too_few_row_reads_with_no_numbers() -> None:
     """A row with one shared task has nothing to restate."""
     (row,) = _rows({BASE: _arm(0.5), EDIT: _arm(0.9)})

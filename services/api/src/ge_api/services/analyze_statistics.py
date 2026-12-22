@@ -190,11 +190,11 @@ def match_holm(row: dict[str, Any], family: int) -> None:
     if "p_holm" not in row:
         # Outside the family, a pair keeps its 95% interval beside its raw p.
         return
-    # The final adjusted p, not the pair's rank: an earlier pair can hold it back. A p
-    # that underflowed to 0 has no ratio and takes the family's largest multiplier.
+    # The final adjusted p, not the pair's rank: an earlier pair can hold it back. A raw
+    # p of 0 takes the family's largest multiplier; one read back above its Holm p, 1.
     # Review (PR 4294), shown invalid: no earlier pair holds a 0 back, since `holm`
     # sorts by p and only other zeros come before it, so its own p_holm is 0.
-    factor = row["p_holm"] / row["p_t"] if row["p_t"] > 0 else family
+    factor = max(row["p_holm"] / row["p_t"], 1.0) if row["p_t"] > 0 else family
     df = row["n"] - 1
     power = float(stats.t.ppf(POWER, df))
     se = gap_error(row["mde"], row["n"])

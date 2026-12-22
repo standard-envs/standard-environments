@@ -1105,7 +1105,8 @@ group, its errored attempts included. A custom board adds `trial_runs`, the run 
 each of those trials, since a trial-set read returns no lineage; a public board has none.
 Gap intervals and the smallest detectable gap use the paired t distribution. `pair` computes both
 at 95%, and `match_holm` restates them for a pair in the Holm family (STA-1231, 2026-12-22): at 5%
-divided by `p_holm / p_t`, the multiplier behind the pair's final adjusted p, so the interval excludes
+divided by `p_holm / p_t`, the multiplier behind the pair's final adjusted p (never under 1, and the family's
+size where `p_t` underflowed to 0), so the interval excludes
 zero exactly when `p_holm` is under 0.05. The pair's own rank would not do, since Holm can hold a pair back
 behind an earlier one. A pair with no `p_t` (equal non-zero differences) stores no interval and no
 detectable gap, in the family or not. Any other pair outside the family keeps its 95% interval. The run comparison verdicts call

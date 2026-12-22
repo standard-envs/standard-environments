@@ -26,3 +26,17 @@
   status: pass
   method: "Reread only the STA-1236 sentence against the runs-comparison-verdict paragraph of runs.json. The rest of the note was not reread."
   details: "Names the Runs guide paragraph that says how a comparison's verdict is decided."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1236-comparison-intervals"
+  at: "2026-12-22T06:01:17.366296Z"
+  kind: reread
+  status: pass
+  method: "Reread only the gap interval passage STA-1236 edits (lines 1106-1114 at this commit) against match_holm, after the multiplier's floor of 1 was added, and _read in comparison_verdict_reads.py. The rest of the note was not reread."
+  details: "Names the multiplier's two limits: never under 1, and the family's size where p_t underflowed to 0."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/sta-1236-comparison-intervals"
+  at: "2026-12-22T06:01:21.567701Z"
+  kind: reread
+  status: pass
+  method: "Reread only the paragraph STA-1236 adds (lines 177-187 at this commit) against _paired, _read and match_holm after the zero-p fix. The rest of the note was not reread."
+  details: "Says the plain 95% interval stays where either p underflowed to 0."

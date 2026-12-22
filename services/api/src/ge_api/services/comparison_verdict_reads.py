@@ -44,7 +44,7 @@ def _read(row: ComparisonVerdict) -> ComparisonVerdictRead:
     """One stored row, labeled from the registry (a retired measure shows its key), its
     plain 95% interval and detectable gap restated at the level its Holm p was held."""
     paired = _paired(row)
-    # A raw p that underflowed to 0 keeps its plain interval, which excludes zero too.
+    # Where either p underflowed to 0 the plain interval stays; it excludes zero too.
     match_holm(paired, family=1)
     return ComparisonVerdictRead(
         comparison_id=row.comparison_id,
