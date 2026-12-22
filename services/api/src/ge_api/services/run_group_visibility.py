@@ -374,6 +374,18 @@ def group_trial_evidence_readable_to(
     )
 
 
+def shared_analysis_job(principal: Principal, job_id: Any) -> sa.ColumnElement[bool]:
+    """Start the lineage walk only at jobs named by reports, including other jobs
+    in a report that overlaps the requested set."""
+    from ge_api.db.tables import AnalysisJob
+
+    return shared_job(
+        principal,
+        job_id,
+        candidate_job_ids=sa.select(AnalysisJob.job_id).correlate(None),
+    )
+
+
 def shared_analysis(
     principal: Principal, *, include_named_jobs: bool = True
 ) -> sa.ColumnElement[bool]:
@@ -407,7 +419,7 @@ def shared_analysis(
         sa.select(1)
         .where(
             AnalysisJob.analysis_id == Analysis.analysis_id,
-            ~shared_job(principal, AnalysisJob.job_id),
+            ~shared_analysis_job(principal, AnalysisJob.job_id),
         )
         .correlate_except(AnalysisJob)
         .exists()

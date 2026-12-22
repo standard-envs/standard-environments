@@ -124,3 +124,35 @@ async def test_history_checks_only_requested_job_ids(role: Role) -> None:
     assert "shared_source_trial" in sql
     assert "job_submissions.submitted_by =" in sql
     assert ("skill_overlay" in compiled.params.values()) == (role == Role.ADMIN)
+
+
+@pytest.mark.parametrize("comparisons", [False, True])
+async def test_history_limits_both_lineage_origins_to_report_jobs(
+    monkeypatch, comparisons
+):
+    """Check every job of an overlapping report, including jobs outside the request."""
+    from ge_api.db.tables import AnalysisJob
+    from ge_api.services import analyses, run_group_visibility
+    from ge_api.services.benchmark_access import shared_job
+
+    candidates = []
+
+    def record(*args, **kwargs):
+        """Capture each lineage seed while building the actual predicates."""
+        candidates.append(kwargs.get("candidate_job_ids"))
+        return shared_job(*args, **kwargs)
+
+    monkeypatch.setattr(analyses, "shared_job", record)
+    monkeypatch.setattr(run_group_visibility, "shared_job", record)
+    session = _RecordingSession()
+    await list_analyses(
+        session,
+        AnalysisTargetSpec(kind=AnalysisTarget.JOBS, job_ids=_jobs(1)),
+        Principal(user_id="viewer", role=Role.CONTRIBUTOR),
+        limit=1,
+        comparisons=comparisons,
+    )
+    assert len(candidates) == 2
+    for seed in candidates:
+        assert isinstance(seed, sa.Select)
+        assert seed.compare(sa.select(AnalysisJob.job_id).correlate(None))
