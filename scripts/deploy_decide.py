@@ -204,6 +204,9 @@ def _cancel_older_builds(
     head: str, repository: str, summary: Path, *, cwd: Path
 ) -> None:
     """Cancel ancestor runs whose Beast job is still waiting."""
+    # Review note: a dispatched Build is left out on purpose: a stale one fails its own
+    # admission or finishes unused (Migrate matches Build by commit), so only runner
+    # time is lost, never a wrong release (ADR-0028 decision 9).
     seen: set[int] = set()
     for status in BUILD_ACTIVE_STATES:
         endpoint = (

@@ -51,7 +51,7 @@ def _previous_artifact(repository: str) -> tuple[dict[str, Any], dict[str, Any]]
         if (
             run["path"] == _WORKFLOW
             and run["head_branch"] == "main"
-            and run["event"] == "workflow_run"
+            and run["event"] in ("workflow_run", "workflow_dispatch")
             and run["conclusion"] == "success"
             and run["head_repository"]["full_name"] == repository
             and type(run["id"]) is int

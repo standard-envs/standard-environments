@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -36,9 +37,13 @@ def test_only_hosted_build_admission_checks_freshness_and_can_cancel() -> None:
     assert pending["permissions"]["actions"] == "write"
     assert pending["runs-on"] == "ubuntu-latest"
     assert pending["if"] == (
-        "github.ref == 'refs/heads/main' && github.actor_id == '130847618' "
+        "github.ref == 'refs/heads/main' "
+        "&& ((github.actor_id == '130847618' "
         "&& github.event.workflow_run.event == 'push' "
-        "&& github.event.workflow_run.conclusion == 'success'"
+        "&& github.event.workflow_run.conclusion == 'success') "
+        "|| (github.event_name == 'workflow_dispatch' "
+        "&& (github.actor_id == '130847618' "
+        "|| github.actor_id == vars.RELEASE_TRIGGER_ACTOR_ID)))"
     )
     assert build["runs-on"] == ["self-hosted", "beast"]
     assert "permissions" not in build
@@ -50,13 +55,195 @@ def test_only_hosted_build_admission_checks_freshness_and_can_cancel() -> None:
         s for s in build["steps"] if "Build and push" in s.get("name", "")
     )
     assert "--cancel-older" in admit["run"]
-    tested_sha = "${{ github.event.workflow_run.head_sha }}"
+    tested_sha = "${{ github.event.workflow_run.head_sha || github.sha }}"
     assert admit["env"]["HEAD_SHA"] == tested_sha
     assert decision["env"]["HEAD_SHA"] == tested_sha
+    assert build["env"]["COMMIT"] == tested_sha
+    assert build["steps"][0]["with"]["ref"] == tested_sha
+    assert workflow["run-name"] == f"Build images {tested_sha}"
     assert decision["if"] == "steps.admission.outputs.current == 'true'"
     assert all("build-admission" not in step.get("run", "") for step in build["steps"])
-    assert build["if"] == "needs.pending.outputs.build == 'true'"
+    assert build["if"] == (
+        "needs.pending.outputs.build == 'true' && github.ref == 'refs/heads/main'"
+    )
     assert "if" not in image_push
+
+
+def _evaluate(expression: str, context: dict[str, str]) -> object:
+    """Evaluate a workflow expression over fixed values as GitHub reads it: a name with
+    no value is null, and comparing a string with null is false."""
+    python = expression.replace("&&", " and ").replace("||", " or ")
+    python = re.sub(
+        r"\b(?:github|vars|needs)(?:\.\w+)+",
+        lambda m: f"ctx.get({m.group(0)!r})",
+        python,
+    )
+    return eval(python, {"__builtins__": {}}, {"ctx": context, "format": str.format})
+
+
+def _admits(condition: str, context: dict[str, str]) -> bool:
+    """Whether a workflow `if` is true over fixed context values."""
+    return bool(_evaluate(condition, context))
+
+
+OWNER, APP, STRANGER = "130847618", "424242", "999"
+CI_PUSH = {
+    "github.event_name": "workflow_run",
+    "github.event.workflow_run.event": "push",
+    "github.event.workflow_run.conclusion": "success",
+}
+DISPATCH = {"github.event_name": "workflow_dispatch"}
+
+
+@pytest.mark.parametrize(
+    ("context", "admitted"),
+    [
+        ({**CI_PUSH, "github.actor_id": OWNER}, True),
+        (
+            {
+                **CI_PUSH,
+                "github.actor_id": OWNER,
+                "github.event.workflow_run.event": "workflow_dispatch",
+            },
+            False,
+        ),
+        (
+            {
+                **CI_PUSH,
+                "github.actor_id": OWNER,
+                "github.event.workflow_run.conclusion": "failure",
+            },
+            False,
+        ),
+        ({**CI_PUSH, "github.actor_id": STRANGER}, False),
+        (
+            {**CI_PUSH, "github.actor_id": APP, "vars.RELEASE_TRIGGER_ACTOR_ID": APP},
+            False,
+        ),
+        ({**DISPATCH, "github.actor_id": OWNER}, True),
+        (
+            {**DISPATCH, "github.actor_id": APP, "vars.RELEASE_TRIGGER_ACTOR_ID": APP},
+            True,
+        ),
+        ({**DISPATCH, "github.actor_id": APP}, False),
+        (
+            {
+                **DISPATCH,
+                "github.actor_id": STRANGER,
+                "vars.RELEASE_TRIGGER_ACTOR_ID": APP,
+            },
+            False,
+        ),
+        (
+            {**DISPATCH, "github.actor_id": OWNER, "github.ref": "refs/heads/other"},
+            False,
+        ),
+    ],
+)
+def test_build_admits_the_ci_push_or_a_dispatch_by_the_owner_or_the_app(
+    context: dict[str, str], admitted: bool
+) -> None:
+    """A private merge's dispatch builds only when the owner or the release-trigger
+    App sends it on main; an unset App id admits nobody but the owner."""
+    pending = _workflow(WORKFLOWS / "build-images.yml")["jobs"]["pending"]
+    context = {"github.ref": "refs/heads/main", **context}
+
+    assert _admits(pending["if"], context) is admitted
+
+
+@pytest.mark.parametrize(
+    ("built", "ref", "runs"),
+    [
+        ("true", "refs/heads/main", True),
+        ("true", "refs/heads/other", False),
+        ("false", "refs/heads/main", False),
+    ],
+)
+def test_build_job_restates_main_so_a_dispatch_from_another_branch_never_builds(
+    built: str, ref: str, runs: bool
+) -> None:
+    """The build job runs only when pending says build and the run is on main, so
+    its checkout never reads a branch a dispatcher chose."""
+    build = _workflow(WORKFLOWS / "build-images.yml")["jobs"]["build"]
+    context = {"needs.pending.outputs.build": built, "github.ref": ref}
+
+    assert _admits(build["if"], context) is runs
+
+
+MAIN, OTHER = "refs/heads/main", "refs/heads/other"
+SHARED = "build-images-dispatch"
+
+
+@pytest.mark.parametrize(
+    ("context", "group"),
+    [
+        ({"github.event_name": "workflow_dispatch", "github.actor_id": OWNER}, SHARED),
+        (
+            {
+                "github.event_name": "workflow_dispatch",
+                "github.actor_id": APP,
+                "vars.RELEASE_TRIGGER_ACTOR_ID": APP,
+            },
+            SHARED,
+        ),
+        (
+            {"github.event_name": "workflow_dispatch", "github.actor_id": APP},
+            "build-images-12",
+        ),
+        (
+            {
+                "github.event_name": "workflow_dispatch",
+                "github.actor_id": STRANGER,
+                "vars.RELEASE_TRIGGER_ACTOR_ID": APP,
+            },
+            "build-images-12",
+        ),
+        (
+            {
+                "github.event_name": "workflow_dispatch",
+                "github.actor_id": OWNER,
+                "github.ref": OTHER,
+            },
+            "build-images-12",
+        ),
+        (
+            {"github.event_name": "workflow_run", "github.actor_id": OWNER},
+            "build-images-12",
+        ),
+        (
+            {
+                "github.event_name": "workflow_run",
+                "github.actor_id": OWNER,
+                "github.run_id": "13",
+            },
+            "build-images-13",
+        ),
+    ],
+)
+def test_only_dispatches_pending_would_admit_share_the_build_queue(
+    context: dict[str, str], group: str
+) -> None:
+    """A dispatch `pending` rejects keeps a group of its own and cannot evict a waiting
+    Build; so does every CI-started run."""
+    concurrency = _workflow(WORKFLOWS / "build-images.yml")["concurrency"]
+    expression = concurrency["group"].removeprefix("${{").removesuffix("}}").strip()
+    context = {"github.ref": MAIN, "github.run_id": "12", **context}
+
+    assert _evaluate(expression, context) == group
+    assert concurrency["cancel-in-progress"] is False
+
+
+def test_build_images_keeps_its_ci_trigger_and_adds_a_dispatch_with_no_inputs() -> None:
+    """The dispatch carries no checkout target: it builds the tip it ran at."""
+    triggers = _workflow(WORKFLOWS / "build-images.yml")["on"]
+
+    assert set(triggers) == {"workflow_run", "workflow_dispatch"}
+    assert triggers["workflow_run"] == {
+        "workflows": ["CI"],
+        "types": ["completed"],
+        "branches": ["main"],
+    }
+    assert not (triggers["workflow_dispatch"] or {})
 
 
 def test_current_build_step_writes_the_admission_output(tmp_path: Path) -> None:

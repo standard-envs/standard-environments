@@ -1,0 +1,98 @@
+- note: "okf/adrs/adr-0028-deploys-ship-on-a-release.md"
+  by: "claude/separation-10-public-release-queue"
+  at: "2026-12-22T14:12:52.896676Z"
+  kind: reread
+  status: pass
+  method: "Read the diff of both notes against origin/main (ADR-0028 decision 9, the rejected alternative, the Status and Date lines; main-vm.md's Build images table cell and the new wake-up paragraph) against build-images.yml 1-120, deploy_decide.py 200-300 and 355-385, release_healer.py 120-150 and 262-284, migrate-database.yml 28-34 and 75-77, deploy.yml 32-37 and 149-150, github_migrations.tf 29-33 and deployer.tf 121-123. Not re-read for this PR: the rest of ADR-0028 and main-vm.md (main-vm.md 781-840 and 945-965 were read earlier in the session, the other lines were not)."
+  details: "Build images also runs on a no-input dispatch (decision 9), the outer-run alternative is recorded as rejected, and the runbook's Build row and wake-up paragraph say so."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/separation-10-public-release-queue"
+  at: "2026-12-22T14:12:52.896676Z"
+  kind: reread
+  status: pass
+  method: "Read the diff of both notes against origin/main (ADR-0028 decision 9, the rejected alternative, the Status and Date lines; main-vm.md's Build images table cell and the new wake-up paragraph) against build-images.yml 1-120, deploy_decide.py 200-300 and 355-385, release_healer.py 120-150 and 262-284, migrate-database.yml 28-34 and 75-77, deploy.yml 32-37 and 149-150, github_migrations.tf 29-33 and deployer.tf 121-123. Not re-read for this PR: the rest of ADR-0028 and main-vm.md (main-vm.md 781-840 and 945-965 were read earlier in the session, the other lines were not)."
+  details: "Build images also runs on a no-input dispatch (decision 9), the outer-run alternative is recorded as rejected, and the runbook's Build row and wake-up paragraph say so."
+- note: "okf/adrs/adr-0028-deploys-ship-on-a-release.md"
+  by: "claude/separation-10-public-release-queue"
+  at: "2026-12-22T14:25:14.826723Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0028 138-157 (decision 9) and main-vm.md 794-808 (the wake-up paragraph) in the previous command at this tree, against build-images.yml 20-36, hosted_build_record.py 44-64 and deploy_decide.py 203-216; earlier this session read require-migration-head.sh whole and its call sites in migrate-database.yml (207, 268, 311), main-vm.md 605-620, deploy.yml 200-240. No edit since. Not re-read: the rest of ADR-0028 and main-vm.md."
+  details: "Decision 9 and the wake-up paragraph now say a dispatch skips CI's merged marker while Migrate's guard still requires a successful CI push run, and that a dispatched Build's image record is read like a CI-started one's."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/separation-10-public-release-queue"
+  at: "2026-12-22T14:25:14.826723Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0028 138-157 (decision 9) and main-vm.md 794-808 (the wake-up paragraph) in the previous command at this tree, against build-images.yml 20-36, hosted_build_record.py 44-64 and deploy_decide.py 203-216; earlier this session read require-migration-head.sh whole and its call sites in migrate-database.yml (207, 268, 311), main-vm.md 605-620, deploy.yml 200-240. No edit since. Not re-read: the rest of ADR-0028 and main-vm.md."
+  details: "Decision 9 and the wake-up paragraph now say a dispatch skips CI's merged marker while Migrate's guard still requires a successful CI push run, and that a dispatched Build's image record is read like a CI-started one's."
+- note: "okf/adrs/adr-0028-deploys-ship-on-a-release.md"
+  by: "claude/separation-10-public-release-queue"
+  at: "2026-12-22T14:35:20.434747Z"
+  kind: reread
+  status: pass
+  method: "Read in this command ADR-0028 135-180 (decision 9 and the rejected outer-run alternative) and main-vm.md 794-808 (the wake-up paragraph), against build-images.yml 1-36; earlier this session read hosted_build_record.py 44-64, deploy_decide.py 203-216, require-migration-head.sh whole, its three call sites in migrate-database.yml (207, 268, 311) and deploy.yml 200-240. The wording changed only by splitting sentences and replacing the vague 'puts those bindings in question' with the untested workflow_ref claim. Not re-read: the rest of ADR-0028 and main-vm.md."
+  details: "Decision 9's skipped-marker and record sentences are split in two, and the rejected outer-run alternative says what workflow_ref inside a reusable workflow was not tested."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/separation-10-public-release-queue"
+  at: "2026-12-22T14:35:20.434747Z"
+  kind: reread
+  status: pass
+  method: "Read in this command ADR-0028 135-180 (decision 9 and the rejected outer-run alternative) and main-vm.md 794-808 (the wake-up paragraph), against build-images.yml 1-36; earlier this session read hosted_build_record.py 44-64, deploy_decide.py 203-216, require-migration-head.sh whole, its three call sites in migrate-database.yml (207, 268, 311) and deploy.yml 200-240. The wording changed only by splitting sentences and replacing the vague 'puts those bindings in question' with the untested workflow_ref claim. Not re-read: the rest of ADR-0028 and main-vm.md."
+  details: "Decision 9's skipped-marker and record sentences are split in two, and the rejected outer-run alternative says what workflow_ref inside a reusable workflow was not tested."
+- note: "okf/adrs/adr-0028-deploys-ship-on-a-release.md"
+  by: "claude/separation-10-public-release-queue"
+  at: "2026-12-22T15:02:38.652590Z"
+  kind: reread
+  status: pass
+  method: "Read in this command ADR-0028 138-163 (decision 9) and main-vm.md 797-813 (the wake-up paragraph), against build-images.yml 1-12 and 66-76 (header comments and the build job's if); earlier this session read deploy_decide.py 60-85 (pending_decision: no deployable path means no build), 286-306 (build_admission head must equal main's tip), require-migration-head.sh whole and hosted_build_record.py 44-64. Not re-read: the rest of ADR-0028 and main-vm.md."
+  details: "Decision 9 and the wake-up paragraph now say a dispatched build ships only once Migrate's guard passes, that pending and build both require main's ref, and that a private-only dispatch builds nothing until REPO-SEPARATION PR 04 compares the private commit."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/separation-10-public-release-queue"
+  at: "2026-12-22T15:02:38.652590Z"
+  kind: reread
+  status: pass
+  method: "Read in this command ADR-0028 138-163 (decision 9) and main-vm.md 797-813 (the wake-up paragraph), against build-images.yml 1-12 and 66-76 (header comments and the build job's if); earlier this session read deploy_decide.py 60-85 (pending_decision: no deployable path means no build), 286-306 (build_admission head must equal main's tip), require-migration-head.sh whole and hosted_build_record.py 44-64. Not re-read: the rest of ADR-0028 and main-vm.md."
+  details: "Decision 9 and the wake-up paragraph now say a dispatched build ships only once Migrate's guard passes, that pending and build both require main's ref, and that a private-only dispatch builds nothing until REPO-SEPARATION PR 04 compares the private commit."
+- note: "okf/adrs/adr-0028-deploys-ship-on-a-release.md"
+  by: "claude/separation-10-public-release-queue"
+  at: "2026-12-22T15:14:05.943051Z"
+  kind: reread
+  status: pass
+  method: "Read in this command ADR-0028 138-168 (decision 9) and main-vm.md 796-818 (the wake-up paragraph), against build-images.yml 1-26 (the concurrency group); earlier this session read release_healer.py 83-150 (the healer takes the newest Build run for the tip, so a replaced waiting run is ignored), deploy_decide.py 60-110 and 286-306. Not re-read: the rest of ADR-0028 and main-vm.md. Nothing ran on GitHub, so how GitHub treats the group is the documented behavior, not observed."
+  details: "Decision 9 and the wake-up paragraph now say dispatched Builds share one concurrency group with one running and one waiting run, and that Build's cancel-older never cancels a running dispatch."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/separation-10-public-release-queue"
+  at: "2026-12-22T15:14:05.943051Z"
+  kind: reread
+  status: pass
+  method: "Read in this command ADR-0028 138-168 (decision 9) and main-vm.md 796-818 (the wake-up paragraph), against build-images.yml 1-26 (the concurrency group); earlier this session read release_healer.py 83-150 (the healer takes the newest Build run for the tip, so a replaced waiting run is ignored), deploy_decide.py 60-110 and 286-306. Not re-read: the rest of ADR-0028 and main-vm.md. Nothing ran on GitHub, so how GitHub treats the group is the documented behavior, not observed."
+  details: "Decision 9 and the wake-up paragraph now say dispatched Builds share one concurrency group with one running and one waiting run, and that Build's cancel-older never cancels a running dispatch."
+- note: "okf/adrs/adr-0028-deploys-ship-on-a-release.md"
+  by: "claude/separation-10-public-release-queue"
+  at: "2026-12-22T15:20:43.510869Z"
+  kind: reread
+  status: pass
+  method: "Read in this command ADR-0028 146-158 (decision 9, concurrency sentences) and main-vm.md 806-814 (the wake-up paragraph), against build-images.yml 14-22 (the concurrency group); earlier this session read the runbook's mid-chain section 968-985 and commit 5a985a91c's workflow diff (it replaced Build's group with commit-ordered supersession because CI can finish out of order). The claim that a dispatch's github.sha is main's tip at run creation is GitHub's documented behavior, not observed: nothing ran on GitHub. Not re-read: the rest of ADR-0028 and main-vm.md."
+  details: "Decision 9 and the wake-up paragraph now say why only dispatches share a Build queue: CI-started runs can finish out of commit order, a dispatch builds main's tip at creation."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/separation-10-public-release-queue"
+  at: "2026-12-22T15:20:43.510869Z"
+  kind: reread
+  status: pass
+  method: "Read in this command ADR-0028 146-158 (decision 9, concurrency sentences) and main-vm.md 806-814 (the wake-up paragraph), against build-images.yml 14-22 (the concurrency group); earlier this session read the runbook's mid-chain section 968-985 and commit 5a985a91c's workflow diff (it replaced Build's group with commit-ordered supersession because CI can finish out of order). The claim that a dispatch's github.sha is main's tip at run creation is GitHub's documented behavior, not observed: nothing ran on GitHub. Not re-read: the rest of ADR-0028 and main-vm.md."
+  details: "Decision 9 and the wake-up paragraph now say why only dispatches share a Build queue: CI-started runs can finish out of commit order, a dispatch builds main's tip at creation."
+- note: "okf/adrs/adr-0028-deploys-ship-on-a-release.md"
+  by: "claude/separation-10-public-release-queue"
+  at: "2026-12-22T16:00:58.147652Z"
+  kind: reread
+  status: pass
+  method: "Read in this command ADR-0028 138-176 (decision 9, rewritten) and the main-vm.md wake-up paragraph, against deploy_decide.py 76-79, 212-215, 239-242 and 300-304 (pending_decision, cancel-older's event filter, build_admission's head check), hosted_build_record.py 52-55, migrate-database.yml 24, 60-61, 76, 148-150 and 207 (pending, the Build-success preflight, the migrate job's if and its require-migration-head.sh call) and build-images.yml whole. Also read earlier this session: deploy.yml has no CI check (grep). GitHub's handling of the concurrency group was not observed; the ADR says so. Not re-read: the rest of ADR-0028 and main-vm.md."
+  details: "Decision 9 and the runbook paragraph now state only what the cited code does: the CI check runs only in Migrate's migrate job, so a no-migration release can ship a dispatch-built commit without it; queue order is not relied on; stale dispatches are refused by build_admission."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/separation-10-public-release-queue"
+  at: "2026-12-22T16:00:58.147652Z"
+  kind: reread
+  status: pass
+  method: "Read in this command ADR-0028 138-176 (decision 9, rewritten) and the main-vm.md wake-up paragraph, against deploy_decide.py 76-79, 212-215, 239-242 and 300-304 (pending_decision, cancel-older's event filter, build_admission's head check), hosted_build_record.py 52-55, migrate-database.yml 24, 60-61, 76, 148-150 and 207 (pending, the Build-success preflight, the migrate job's if and its require-migration-head.sh call) and build-images.yml whole. Also read earlier this session: deploy.yml has no CI check (grep). GitHub's handling of the concurrency group was not observed; the ADR says so. Not re-read: the rest of ADR-0028 and main-vm.md."
+  details: "Decision 9 and the runbook paragraph now state only what the cited code does: the CI check runs only in Migrate's migrate job, so a no-migration release can ship a dispatch-built commit without it; queue order is not relied on; stale dispatches are refused by build_admission."

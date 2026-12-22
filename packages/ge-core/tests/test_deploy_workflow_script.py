@@ -315,7 +315,9 @@ def test_a_release_migrates_and_deploys_its_tag_commit() -> None:
     build = _workflow(WORKFLOWS / "build-images.yml")
     release = _workflow(WORKFLOWS / "release.yml")
     migrate = _workflow(WORKFLOWS / "migrate-database.yml")
-    assert build["run-name"] == "Build images ${{ github.event.workflow_run.head_sha }}"
+    assert build["run-name"] == (
+        "Build images ${{ github.event.workflow_run.head_sha || github.sha }}"
+    )
     assert release["run-name"] == (
         "Release ${{ github.event.release.tag_name }} ${{ github.sha }}"
     )
@@ -1844,10 +1846,15 @@ def test_build_checkout_can_verify_an_older_images_runner_source() -> None:
 
 
 def test_build_avoids_an_arrival_ordered_concurrency_group() -> None:
-    """Arrival-ordered concurrency can cancel a newer queued Build."""
+    """CI can finish out of commit order, so a CI-started Build never joins a shared
+    queue; only the dispatches `pending` admits do (a stale one fails admission)."""
     build = _workflow(WORKFLOWS / "build-images.yml")
-    assert "concurrency" not in build
     assert all("concurrency" not in job for job in build["jobs"].values())
+    group = build["concurrency"]["group"]
+    assert group.count("build-images-dispatch") == 1
+    assert group.endswith("|| format('build-images-{0}', github.run_id) }}")
+    assert group.startswith("${{ github.event_name == 'workflow_dispatch' && ")
+    assert build["concurrency"]["cancel-in-progress"] is False
 
 
 def _image_step(path: Path, name: str) -> str:

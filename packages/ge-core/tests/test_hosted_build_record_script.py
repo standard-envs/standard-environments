@@ -113,6 +113,7 @@ def test_an_intervening_noop_build_keeps_the_preceding_image_record(
     ("case", "reads"),
     [
         ("valid", 3),
+        ("dispatch", 3),
         ("missing", 1),
         ("old_name", 1),
         ("expired", 1),
@@ -138,6 +139,8 @@ def test_only_a_verified_main_build_record_is_used(case, reads, monkeypatch) -> 
         run["conclusion"] = "failure"
     elif case == "wrong_branch":
         run["head_branch"] = "feature"
+    elif case == "dispatch":
+        run["event"] = "workflow_dispatch"
     elif case == "wrong_event":
         run["event"] = "push"
     elif case == "wrong_run":
@@ -163,7 +166,8 @@ def test_only_a_verified_main_build_record_is_used(case, reads, monkeypatch) -> 
         return responses[path]
 
     monkeypatch.setattr(module, "_api", api)
-    assert module.previous_build("owner/ge") == (rows if case == "valid" else [])
+    expected = rows if case in ("valid", "dispatch") else []
+    assert module.previous_build("owner/ge") == expected
     assert called == list(responses)[:reads]
 
 

@@ -35,10 +35,11 @@ supersedes:
 Accepted. Supersedes decision 6 of [ADR-0011](adr-0011-main-vm-hosting.md)
 ("every merge builds, migrates and releases"); ADR-0011's other decisions stand.
 Decision 8 (2026-12-11, STA-582) adds a four-hourly tick to the same scheme, and on 2026-12-14 the owner made it hourly.
+Decision 9 (2026-12-22, REPO-SEPARATION PR 10) lets a private-repository merge wake Build.
 
 ## Date
 
-2026-12-10; decision 8 added 2026-12-11.
+2026-12-10; decision 8 added 2026-12-11; decision 9 added 2026-12-22.
 
 ## Context
 
@@ -135,6 +136,37 @@ hour: four hours had been chosen only to deploy less often, and an hour is the w
    Release now, for the principal and the orchestrators during an outage, is
    `gh workflow run migrate-database.yml`; a published release still ships one chosen
    commit at once, as decisions 2 and 3 say.
+9. **A private merge wakes Build and nothing else** (REPO-SEPARATION PR 10, 2026-12-22).
+   `build-images.yml` also runs on a `workflow_dispatch` with no inputs. Its `pending` job
+   admits a dispatch on `main` by the owner or by the release-trigger App, whose actor id
+   is the repository variable `RELEASE_TRIGGER_ACTOR_ID` (unset admits no App), and its
+   `build` job also requires the `main` ref. The run is titled `Build images <sha>`, the
+   title Migrate's preflight and the release healer match on, and it builds `main`'s tip:
+   `build_admission` (`deploy_decide.py:302`) refuses a head that is not the tip. Migrate
+   and Deploy still admit the owner's actor alone and no trust policy changes, so the
+   App's dispatch migrates and deploys nothing; what it built ships with the next tick,
+   release or Release now, as decision 1 says of any merge.
+
+   A dispatch skips CI's `merged` marker. The CI check (`require-migration-head.sh`) runs
+   only in Migrate's `migrate` job (`migrate-database.yml:150`), and `pending` checks only
+   that the commit is on `main` and has a successful Build run, so a release with no
+   migration pending can ship a dispatch-built commit without a CI check. No gate is
+   added: Code rule 14 asks for none and Git rule 9 makes CI on `main` only the merge
+   marker; the principal may ask for one.
+
+   Until REPO-SEPARATION PR 04 compares the private commit, the `check` step builds
+   nothing for a private-only dispatch, because no deployable public path changed
+   (`pending_decision`, `deploy_decide.py:78`). Build's cancel-older lists only
+   `workflow_run` runs (`deploy_decide.py:214, 241`), so it never cancels a dispatch; a
+   dispatch whose tip has moved is refused by `build_admission`. A dispatched Build's
+   `hosted-image-build` record is read like a CI-started run's (`hosted_build_record.py:54`).
+   Dispatches that `pending` admits share one concurrency group, `build-images-dispatch`
+   with `cancel-in-progress: false`, so a burst of private merges does not queue one Build
+   each; every other run has a group of its own. This decision does not rely on queue
+   order, and what GitHub does with the group was not observed. Releases coalesce: GitHub
+   keeps one waiting run per queue and replaces it when a newer one arrives, and no change
+   is lost because each Migrate and Deploy run decides on everything since the last
+   applied run. A waiting rollback is replaceable, as before.
 
 ## Alternatives considered
 
@@ -151,6 +183,13 @@ hour: four hours had been chosen only to deploy less often, and an hour is the w
   no-new-gates rule, then overruled by the owner: by the time Deploy's `build` fails,
   Migrate may have applied the migration and beast may have run the commit's build
   script, so decision 4 refuses it before either.
+- **Run Build, Migrate and Deploy as one outer run of reusable workflows** (REPO-SEPARATION
+  PR 10, dropped 2026-12-22). Rejected: the migrator's and deployer's trust policies require
+  `workflow_ref` to be `migrate-database.yml` or `deploy.yml` on `main`
+  (`github_migrations.tf`, `deployer.tf`), and what `workflow_ref` holds inside a reusable
+  workflow was not tested, so an outer run may need a trust-policy change. One shared lock
+  would also undo the owner's separate Migrate and Deploy queues (#532). Revisit only if a
+  real release shows the separate queues break a release pair.
 
 ## Consequences
 
