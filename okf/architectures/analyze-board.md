@@ -2997,8 +2997,10 @@ from its stored answer (ADR-0061, Delivery). The rule, in `analyze_stats.py`:
 
 Since STA-1034-P2Z Zero publishes both tables. `analyzeBoards.publicSelection`
 (`services/zero/src/queries.ts`) returns a selection's grant under one of the viewer's
-keys with its main and judge document parts and no evidence or `["task_values", …]` parts, and
-`analyzeBoards.publicState` returns the same selection's non-grant row; each picks the
+keys with its main and judge document parts and no evidence or `["task_values", …]` parts,
+`analyzeBoards.publicView` and `analyzeBoards.publicValues` return the same grant with those
+parts in two reads (Delivery through Zero, below), and `analyzeBoards.publicState` returns
+the same selection's non-grant row; each picks the
 setup, the named partition or else the `is_default` row, never a board id. The page's
 rule, in `web/src`:
 
@@ -3041,8 +3043,11 @@ Zero publishes `analyze_board_parts` (`analyzeBoards.parts`, one board's parts, 
 evidence and `["task_values", …]` parts left out) and, since
 2026-11-30 (STA-74), `analyze_board_keys` (`board_id, key`, revision `e3a9c7d1f254`); a
 published benchmark's shared answer comes from `public_analyze_boards` instead (Stored
-public benchmark status, above). The
-query returns a board's parts only when the board holds one of the keys in the viewer's
+public benchmark status, above). Since STA-1392 (2026-12-22, ADR-0089) `analyzeBoards.view`
+returns only a board's `["board"]`, `["tasks"]` and `["stale"]` parts, and
+`analyzeBoards.values` every other part but its cells and evidence, `["task_values", …]`
+included; no page opens either yet. Each query returns a board's parts only when the board
+holds one of the keys in the viewer's
 stored permission list (`users.permissions`), and makes no call to the API. It reads one
 of those key rows and the board's parts under it, so each part is read once (2026-12-09).
 `services/board_keys.py` writes the keys from the per-viewer rule, which is unchanged

@@ -392,6 +392,23 @@ test('board parts open under one of the board\'s stored keys and nothing else, n
   assert.equal(malformed.status, 400);
 });
 
+/** The first view and the values are the whole reads with fewer parts: the same root row, guards and limit, sent to Zero alike. */
+test('the first view and the values open exactly as the whole board and the shared answer do', async () => {
+  for (const [whole, names, args] of [['parts', ['view', 'values'], {boardId: taskId}], ['publicSelection', ['publicView', 'publicValues'], {benchmarkId, groupId: taskId}],
+    ['publicSelection', ['publicView', 'publicValues'], {benchmarkId, settingsId: taskId}]] as const) {
+    /** The query's root, its parts left out. */
+    const root = async (name: string) => {
+      const response = await handleRequest(request(`analyzeBoards.${name}`, args));
+      assert.equal(response.status, 200, name);
+      const {related, ...rest} = (await response.json()).queries[0].ast as QueryAST & {related?: unknown[]};
+      return rest;
+    };
+    const expected = await root(whole);
+    requireScalar(expected, 'key', 'IN', KEYS);
+    for (const name of names) assert.deepEqual(await root(name), expected, name);
+  }
+});
+
 /** The selection's shared answer: its own row under a held key, both boards' parts beside it, never a board id from the caller. */
 test('a public selection opens its shared answer and both boards\' parts under one held key', async () => {
   for (const [args, guards] of [
@@ -437,7 +454,7 @@ test('a public selection\'s stored outcome opens by the same selection and a hel
 });
 
 test('a public selection naming a board, both a setup and a group, or neither is refused before the stored list is read', async () => {
-  for (const name of ['analyzeBoards.publicSelection', 'analyzeBoards.publicState']) {
+  for (const name of ['analyzeBoards.publicSelection', 'analyzeBoards.publicView', 'analyzeBoards.publicValues', 'analyzeBoards.publicState']) {
     for (const args of [{benchmarkId, boardId: taskId}, {benchmarkId, settingsId: taskId, groupId: taskId}, {benchmarkId}, {settingsId: taskId},
       {benchmarkId: 'not-a-benchmark', settingsId: taskId}, {benchmarkId, settingsId: taskId, key: 'audience:signed_in'}]) {
       assert.equal((await handleRequest(request(name, args), unread)).status, 400, `${name} ${JSON.stringify(args)}`);
@@ -653,6 +670,8 @@ test('a runs query is open to the viewer\'s stored keys and nothing else', async
 test('a key taken from the stored list between two transforms is gone from the second, for every keyed query', async () => {
   const asked = [...everyRunsQuery, {name: 'jobs.viewport', args: {jobIds: [taskId]}}, ...everyGroupQuery, {name: 'tasks.display', args: {taskId}},
     {name: 'trials.display', args: {trialId: taskId}}, {name: 'analyzeBoards.parts', args: {boardId: taskId}},
+    {name: 'analyzeBoards.view', args: {boardId: taskId}}, {name: 'analyzeBoards.values', args: {boardId: taskId}},
+    {name: 'analyzeBoards.publicView', args: {benchmarkId, settingsId: taskId}}, {name: 'analyzeBoards.publicValues', args: {benchmarkId, settingsId: taskId}},
     {name: 'analyzeBoards.publicSelection', args: {benchmarkId, settingsId: taskId}}, {name: 'analyzeBoards.publicState', args: {benchmarkId, groupId: taskId}}, {name: 'viewer.generation', args: {}},
     {name: 'viewer.profile', args: {}}, {name: 'apiKeys.own', args: {}}, {name: 'apiKeys.runs', args: {prefix: 'key-a'}}, {name: 'gatewayCallDeletions.own', args: {}}, {name: 'repoSources.own', args: {}}, {name: 'repoSources.imports', args: {sourceId: taskId}}, {name: 'agentVerdicts.list', args: {plugin: false}}, {name: 'agentPickCards.own', args: {}},
     {name: 'vault.credentials', args: {}}, {name: 'vault.options', args: {}}, {name: 'vault.endpoints', args: {}},

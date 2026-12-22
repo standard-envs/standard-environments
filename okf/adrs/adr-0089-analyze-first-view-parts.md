@@ -29,8 +29,8 @@ links:
 ## Status
 
 Accepted on 2026-12-22 for [STA-1392](https://linear.app/standard-environments/issue/STA-1392),
-in three changes. The first, this one, stores the new parts and shows a reader nothing new.
-The second adds the Zero queries that read them. The third has the page open from them.
+in three changes. The first stores the new parts and the second adds the Zero queries that
+read them; neither shows a reader anything new. The third has the page open from them.
 
 ## Context
 
@@ -45,7 +45,8 @@ A local test on 2026-12-22 gave a client the same board both ways, through zero-
 with this repo's settings (12 pairs of reads, medians). Reading every part took 1,907 ms to
 complete and index. Reading only the parts the first view needs took 242 ms, for 2.3 MB
 decoded. The board was synthetic, the client was Node, and the test read
-`analyzeBoards.parts`; `analyzeBoards.publicSelection` was not measured.
+`analyzeBoards.parts`. The second change repeats the test for a published benchmark's shared
+answer, `analyzeBoards.publicSelection`; its pull request holds the figures.
 
 ## Decision
 
@@ -57,14 +58,24 @@ decoded. The board was synthetic, the client was Node, and the test read
    every part loaded after the first view (`later`).
 3. **The cells stay.** The REST board, the judge pairing and the public listing read them.
 4. **The new content is no part of the document.** Every document read leaves it out, so the
-   REST board does not change. The two existing Zero queries leave out the values parts, so
-   an open tab receives the parts it received before; `first_view` arrives inside the
-   board-wide part, and the page's schema drops it.
+   REST board does not change. The Zero queries that return the whole board leave out the
+   values parts, so an open tab receives the parts it received before; `first_view` arrives
+   inside the board-wide part, and the page's schema drops it.
 5. **A values part is drawn only when its digest is the one `first_view` names.** This is the
    rule for the page change. The page will read the two through separate queries, and the
    digest keeps it from drawing the values of one build beside the board of another.
 6. **Boards stored before this are rebuilt once,** by the start-up pass that does so for
    every such key (`BOARD_SECTIONS`).
+7. **Each Zero query that returns a board's parts gains two that split it.**
+   `analyzeBoards.view` and `analyzeBoards.values` open by the key row `parts` opens by;
+   `analyzeBoards.publicView` and `analyzeBoards.publicValues` open by the grant row
+   `publicSelection` opens by. So there is no new permission rule: losing the last key a
+   viewer holds on a board, or a withdrawn grant, closes the split queries in the commit that
+   closes the whole one.
+   The view queries name three parts: `["board"]`, `["tasks"]` and `["stale"]`. The values
+   queries exclude instead: every other part but the cells and the page evidence, so a section
+   stored later reaches a page without a change to Zero. `publicView` carries the judge
+   pairing whole, as `publicSelection` does.
 
 No migration and no publication change: the parts table takes any part name, and its
 published columns are the same.
