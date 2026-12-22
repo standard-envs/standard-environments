@@ -173,7 +173,7 @@ function newer(
 }
 
 /** Close a run here. It does not stop the agent: steps it still sends are saved,
- * and resuming the session opens the run again. */
+ * and a batch with reopen: true opens the run again. */
 export function EndRun({
   workflowId,
   lane,
@@ -215,7 +215,7 @@ export function EndRun({
     <span className="ml-auto flex flex-wrap items-center gap-2">
       <span className="text-[11px] text-muted">
         This closes the run here. It does not stop the agent: steps it still sends are saved,
-        and resuming the session opens the run again.
+        and a batch with reopen: true opens the run again.
       </span>
       <button type="button" className="button-secondary" disabled={busy} onClick={() => setConfirming(false)}>
         Cancel
