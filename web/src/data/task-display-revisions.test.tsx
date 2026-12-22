@@ -112,3 +112,52 @@ it.each(["task", "user"])("checks cached content again when the %s changes with 
   hook.unmount();
   client.clear();
 });
+
+it("keeps ordinary preview resources while reporting a transient refresh error", async () => {
+  const { client, Wrapper } = browserCache();
+  client.setQueryData(taskPreviewQuery(TASK, USER).queryKey, workspace());
+  vi.spyOn(authoringApi, "loadTaskPreviewWorkspace").mockRejectedValueOnce(new Error("offline"));
+  const { result } = renderHook(() => useWorkspace(TASK, undefined, intents, USER), { wrapper: Wrapper });
+  await act(async () => client.invalidateQueries({ queryKey: taskPreviewQuery(TASK, USER).queryKey }));
+  await waitFor(() => expect(result.current.error?.message).toBe("offline"));
+  expect(result.current.resources.task?.id).toBe(TASK);
+  expect(result.current.resources.criteria).toEqual(fixtures.criteria);
+});
+
+it("uses one pending preview for the first row when the provider was already revoked at mount", async () => {
+  const { Wrapper } = browserCache();
+  let finish!: (value: ReturnType<typeof workspace>) => void;
+  const read = vi.spyOn(authoringApi, "loadTaskPreviewWorkspace").mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+  replica.row = { zeroReadRevokedAt: Date.now() };
+  const hook = renderHook(() => useWorkspace(TASK, undefined, intents, USER), { wrapper: Wrapper });
+  await waitFor(() => expect(read).toHaveBeenCalled());
+  replica.row = display("r1");
+  await act(async () => hook.rerender());
+  await act(async () => finish(workspace()));
+  await waitFor(() => expect(hook.result.current.resources.task?.id).toBe(TASK));
+  expect(read).toHaveBeenCalledTimes(1);
+});
+
+it("masks the first render of a second withdrawal even when its provider marker repeats", async () => {
+  const { client, Wrapper } = browserCache();
+  client.setQueryData(taskPreviewQuery(TASK, USER).queryKey, workspace());
+  vi.spyOn(authoringApi, "loadTaskPreviewWorkspace").mockResolvedValue(workspace());
+  replica.row = display("r1");
+  const seen: (string | undefined)[] = [];
+  const hook = renderHook(() => {
+    const current = useWorkspace(TASK, undefined, intents, USER);
+    seen.push(current.resources.task?.id);
+    return current;
+  }, { wrapper: Wrapper });
+  const marker = { zeroReadRevokedAt: Date.now() };
+  replica.row = marker;
+  hook.rerender();
+  await waitFor(() => expect(hook.result.current.resources.task?.id).toBe(TASK));
+  replica.row = display("r1");
+  await act(async () => hook.rerender());
+  seen.length = 0;
+  replica.row = marker;
+  hook.rerender();
+  expect(seen[0]).toBeUndefined();
+  await waitFor(() => expect(hook.result.current.resources.task?.id).toBe(TASK));
+});

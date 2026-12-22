@@ -4,7 +4,7 @@ import { isZeroRevoked, useZeroAgentPickCards, useZeroAgentVerdicts, useZeroData
 import { ZERO_PENDING } from "@/lib/zero-connection";
 import { selectZeroIncompleteRow, zeroDatasetRoundsToPage } from "@/lib/zero-dataset-rounds";
 
-import { useBenchmarkQuery } from "@/lib/benchmark-query";
+import { accessFailure, useBenchmarkQuery } from "@/lib/benchmark-query";
 import { isKeyAccessRefused, isQueryAccessRefused, nextRevocationBoundary, scopeRefusal, useQueryScopeAccessRefused, useZeroFallbackBoundary, useZeroRevocationGate, useZeroRevocationReset } from "@/lib/zero-revocation-gate";
 
 import { retainedMetricsSchema } from "@/lib/retained-metrics";
@@ -1851,10 +1851,6 @@ export function useWorkspace(
      and wiped the demo trial view (Devin, PR 101). */
   const fixtureTask = taskId === fixtures.TASK_ID;
   const liveWorkspace = Boolean(taskId) && Boolean(devUserId) && !fixtureTask;
-  const previewWorkspace = useQuery({
-    ...taskPreviewQuery(taskId as string, devUserId),
-    enabled: liveWorkspace && !authoringMode,
-  });
   const syncedTask = useZeroTaskDisplay(taskId, liveWorkspace && !authoringMode);
   const syncedTaskRevision = syncedTask && typeof syncedTask === "object" && "sourceRevision" in syncedTask
     ? String(syncedTask.sourceRevision) : undefined;
@@ -1864,30 +1860,50 @@ export function useWorkspace(
     ? syncedTask.archiveDigest : undefined;
   const taskRevokedAt = syncedTask && typeof syncedTask === "object" && "zeroReadRevokedAt" in syncedTask
     ? Number(syncedTask.zeroReadRevokedAt) : undefined;
-  const taskReauthorizing = taskRevokedAt !== undefined && previewWorkspace.dataUpdatedAt < taskRevokedAt;
-  const visibleWorkspace = taskRevokedAt !== undefined && (taskReauthorizing || previewWorkspace.error) ? undefined : previewWorkspace.data;
-  const { refetch: refetchWorkspace } = previewWorkspace;
-  useEffect(() => {
-    if (taskRevokedAt !== undefined) void refetchWorkspace({ cancelRefetch: false });
-  }, [taskRevokedAt, taskId, devUserId, refetchWorkspace]);
-  const observedTaskRevision = useRef<{ taskId: string | undefined; userId: string | undefined; revision: string } | undefined>(undefined);
-  useEffect(() => {
-    if (!liveWorkspace || authoringMode || taskRevokedAt !== undefined) {
-      observedTaskRevision.current = undefined;
-      return;
-    }
+  const withdrawal = useMemo(/** A provider can repeat its marker after an intervening complete answer. */ () =>
+    taskRevokedAt === undefined ? undefined : queryKeys.previewWorkspace(taskId, devUserId),
+  [taskId, devUserId, taskRevokedAt]);
+  const [clearedWithdrawal, setClearedWithdrawal] = useState<typeof withdrawal>();
+  const taskReauthorizing = withdrawal !== undefined && clearedWithdrawal !== withdrawal;
+  const previewWorkspace = useQuery({
+    ...taskPreviewQuery(taskId as string, devUserId),
+    enabled: liveWorkspace && !authoringMode && !taskReauthorizing,
+  });
+  const refused = withdrawal ? previewWorkspace.isError : accessFailure(previewWorkspace.error);
+  const visibleWorkspace = taskReauthorizing || refused ? undefined : previewWorkspace.data;
+  useEffect(/** Cancel older reads and clear this viewer's preview before enabling its next read. */ () => {
+    if (!withdrawal) return;
+    let active = true;
+    void queryClient.resetQueries({ queryKey: withdrawal, exact: true }).then(/** Enable only the current preview. */ () => {
+      if (active) setClearedWithdrawal(withdrawal);
+    });
+    return /** Ignore completion after a viewer or task change. */ () => { active = false; };
+  }, [withdrawal, queryClient]);
+  const observedTaskRevision = useRef<{ taskId: string | undefined; userId: string | undefined; revision?: string } | undefined>(undefined);
+  useEffect(/** A complete replica row can restore access even when the underlying content did not change. */ () => {
     const previous = observedTaskRevision.current;
     const firstRevision = previous?.taskId !== taskId || previous?.userId !== devUserId;
-    if (firstRevision) observedTaskRevision.current = undefined;
+    if (firstRevision || !liveWorkspace || authoringMode) observedTaskRevision.current = undefined;
+    if (!liveWorkspace || authoringMode) return;
+    if (taskRevokedAt !== undefined) {
+      if (!firstRevision) observedTaskRevision.current = { taskId, userId: devUserId };
+      return;
+    }
     if (!syncedTaskRevision) return;
     if (!firstRevision && previous?.revision === syncedTaskRevision) return;
+    const recovering = !firstRevision && previous?.revision === undefined;
+    if (recovering && (!previewWorkspace.data || previewWorkspace.error || previewWorkspace.isFetching)) {
+      observedTaskRevision.current = { taskId, userId: devUserId, revision: syncedTaskRevision };
+      void queryClient.resetQueries({ queryKey: queryKeys.previewWorkspace(taskId, devUserId), exact: true });
+      return;
+    }
     if (!previewWorkspace.data && previewWorkspace.isFetching) return;
     observedTaskRevision.current = { taskId, userId: devUserId, revision: syncedTaskRevision };
     // The first replica row confirms matching REST content; later revision changes refresh capabilities too.
-    if (firstRevision && syncedTaskDigest === previewWorkspace.data?.task.digest &&
+    if ((firstRevision || recovering) && syncedTaskDigest === previewWorkspace.data?.task.digest &&
       syncedTaskArchiveDigest === (previewWorkspace.data?.task.archiveDigest ?? null)) return;
     void queryClient.invalidateQueries({ queryKey: taskPreviewQuery(taskId as string, devUserId).queryKey });
-  }, [syncedTaskRevision, syncedTaskDigest, syncedTaskArchiveDigest, taskRevokedAt, taskId, devUserId, liveWorkspace, authoringMode, previewWorkspace.data, previewWorkspace.isFetching, queryClient]);
+  }, [syncedTaskRevision, syncedTaskDigest, syncedTaskArchiveDigest, taskRevokedAt, taskId, devUserId, liveWorkspace, authoringMode, previewWorkspace.data, previewWorkspace.error, previewWorkspace.isFetching, queryClient]);
   const task = useQuery({
     queryKey: queryKeys.task(taskId),
     queryFn: () => api.fetchTask(taskId as string),
