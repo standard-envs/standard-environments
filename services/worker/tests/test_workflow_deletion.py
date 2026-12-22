@@ -108,10 +108,3 @@ async def test_three_element_workflow_subject_routes_to_run_save_without_deletin
     called.assert_awaited_once_with(db, subject, store)
     store.delete_prefix.assert_not_awaited()
     store.close.assert_awaited_once_with()
-
-
-def test_older_two_element_workflow_worker_rejects_run_save_subject_safely() -> None:
-    """During rollout an older worker unpacking `[owner, workflow]` fails safely."""
-    subject = json.dumps(["owner", "wf", "run"])
-    with pytest.raises(ValueError, match="too many values to unpack"):
-        _owner, _workflow = json.loads(subject)

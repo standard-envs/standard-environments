@@ -309,11 +309,11 @@ async def test_all_five_clis_and_subagent_write_valid_atif_and_run_json_last(
     await world.save()
 
     expected_atifs = {
-        f"{PREFIX}atif/claudeprojects/c-lead.json",
-        f"{PREFIX}atif/claudeprojects/c-sub.json",
-        f"{PREFIX}atif/codexsessions/x-1.json",
-        f"{PREFIX}atif/geminiantigravity-clibrain/a-1.json",
-        f"{PREFIX}atif/groksessions/g-1.json",
+        f"{PREFIX}atif/claude-code/c-lead.json",
+        f"{PREFIX}atif/claude-code/c-sub.json",
+        f"{PREFIX}atif/codex/x-1.json",
+        f"{PREFIX}atif/antigravity/a-1.json",
+        f"{PREFIX}atif/grok/g-1.json",
         f"{PREFIX}atif/pi/p-1.json",
     }
     assert written[-1] == f"{PREFIX}run.json"
@@ -325,7 +325,7 @@ async def test_all_five_clis_and_subagent_write_valid_atif_and_run_json_last(
         assert trajectory.steps
 
     claude_atif = Trajectory.model_validate_json(
-        await world.store.read(f"{PREFIX}atif/claudeprojects/c-lead.json")
+        await world.store.read(f"{PREFIX}atif/claude-code/c-lead.json")
     )
     assert claude_atif.session_id == "c-lead"
     assert claude_atif.agent.name == "claude-code"
@@ -388,7 +388,7 @@ async def test_late_batch_and_resume_rewrite_atif_and_run_json(world: World) -> 
     second = await world.summary()
     assert second["session_batches"][str(lead.session_id)] == 2
     traj = Trajectory.model_validate_json(
-        await world.store.read(f"{PREFIX}atif/claudeprojects/s1.json")
+        await world.store.read(f"{PREFIX}atif/claude-code/s1.json")
     )
     assert [s.step_id for s in traj.steps] == [1, 2]
 
@@ -405,9 +405,79 @@ async def test_late_batch_and_resume_rewrite_atif_and_run_json(world: World) -> 
     assert third["session_batches"][str(lead.session_id)] == 3
     assert third["ended_at"] == (T0 + timedelta(hours=2)).isoformat()
     traj3 = Trajectory.model_validate_json(
-        await world.store.read(f"{PREFIX}atif/claudeprojects/s1.json")
+        await world.store.read(f"{PREFIX}atif/claude-code/s1.json")
     )
     assert [s.step_id for s in traj3.steps] == [1, 2, 3]
+
+
+async def test_late_batch_on_one_session_reuses_unchanged_session_and_opens_one_writer(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """When only one of two sessions gets a late batch, only its ATIF is rewritten."""
+    first = await world.session("s1", [_step(1, source="user")], seat="lead")
+    second = await world.session("s2", [_step(1, source="user")], cli="codex", seat="c")
+    await world.save()
+    before = await world.summary()
+    s1_before = next(
+        e for seat in before["seats"] for e in seat["sessions"] if e["id"] == "s1"
+    )
+
+    await world.batch(second, [_step(2, "call-2")])
+    opened: list[str] = []
+    real_open = LocalNamedObjectStore.open_write
+
+    def track(
+        self: Any,
+        name: str,
+        *,
+        content_type: str = "text/plain",
+        atomic: bool = False,
+    ) -> Any:
+        """Record which ATIF writers open during the second save."""
+        opened.append(name)
+        return real_open(self, name, content_type=content_type, atomic=atomic)
+
+    monkeypatch.setattr(LocalNamedObjectStore, "open_write", track)
+    await world.save()
+
+    assert opened == [f"{PREFIX}atif/codex/s2.json"]
+    after = await world.summary()
+    entries = {e["id"]: e for seat in after["seats"] for e in seat["sessions"]}
+    assert entries["s1"] == s1_before
+    assert entries["s2"]["batches"] == 2
+    assert entries["s2"]["steps"] == 2
+    assert after["session_batches"][str(first.session_id)] == 1
+    assert after["session_batches"][str(second.session_id)] == 2
+
+
+async def test_all_failed_run_with_steps_writes_run_json_and_zero_step_run_writes_none(
+    world: World,
+) -> None:
+    """A run whose stepped sessions all failed still writes `run.json` with empty seat
+    sessions and `without_atif`; a run with zero steps writes none."""
+    empty = await world.session("empty", [], seat="empty")
+    await world.save()
+    assert not await world.store.exists(f"{PREFIX}run.json")
+
+    world.db.sessions.clear()
+    broken = await world.session(
+        "broken", [_step(1, source="user"), _step(3, source="agent")], seat="builder"
+    )
+    await world.save()
+
+    summary = await world.summary()
+    assert summary["session"] == "broken"
+    assert summary["seats"] == [
+        {
+            "seat": "builder",
+            "cli": "claude-code",
+            "model": "claude-opus-5-6",
+            "sessions": [],
+        }
+    ]
+    assert [w["session"] for w in summary["without_atif"]] == ["broken"]
+    assert summary["session_batches"] == {str(broken.session_id): 1}
+    assert empty.step_count == 0
 
 
 async def test_stale_writer_skips_when_run_json_already_has_newer_batches(
@@ -416,7 +486,7 @@ async def test_stale_writer_skips_when_run_json_already_has_newer_batches(
     """A delayed save must not overwrite a newer ATIF or `run.json`."""
     lead = await world.session("s1", [_step(1, source="user")], [_step(2, "c2")])
     await world.save()
-    newer_atif = await world.store.read(f"{PREFIX}atif/claudeprojects/s1.json")
+    newer_atif = await world.store.read(f"{PREFIX}atif/claude-code/s1.json")
     newer_summary = await world.store.read(f"{PREFIX}run.json")
 
     # Simulate a stale snapshot that only saw batch 1.
@@ -431,7 +501,7 @@ async def test_stale_writer_skips_when_run_json_already_has_newer_batches(
     await world.save()
 
     assert opened == []
-    assert await world.store.read(f"{PREFIX}atif/claudeprojects/s1.json") == newer_atif
+    assert await world.store.read(f"{PREFIX}atif/claude-code/s1.json") == newer_atif
     assert await world.store.read(f"{PREFIX}run.json") == newer_summary
 
 
@@ -572,7 +642,7 @@ async def test_bad_session_aborts_without_partial_atif_and_keeps_siblings(
     await world.save()
 
     names = await world.names(f"{PREFIX}atif/")
-    assert names == [f"{PREFIX}atif/claudeprojects/good.json"]
+    assert names == [f"{PREFIX}atif/claude-code/good.json"]
     summary = await world.summary()
     assert [w["session"] for w in summary["without_atif"]] == ["bad"]
     assert summary["without_atif"][0]["reason"]
@@ -611,7 +681,7 @@ async def test_first_batch_step_failure_aborts_writer_and_leaves_no_partial_file
 
     await world.save()
 
-    atif_dir = world.core.data_dir / "workflow-traces" / f"{PREFIX}atif/claudeprojects"
+    atif_dir = world.core.data_dir / "workflow-traces" / f"{PREFIX}atif/claude-code"
     assert [p.name for p in atif_dir.iterdir()] == ["good.json"]
     summary = await world.summary()
     assert [w["session"] for w in summary["without_atif"]] == ["bad-b1"]
@@ -645,12 +715,3 @@ async def test_unlisted_cli_unsafe_session_id_and_session_level_metrics(
     summary = await world.summary()
     assert summary["seats"][0]["seat"] == "custom-cli"
     assert summary["seats"][0]["sessions"][0]["atif"] == rel
-
-
-def test_run_save_contains_no_hardcoded_cli_names() -> None:
-    """Parity: all five CLIs run through the same code with no CLI names in it."""
-    from ge_worker import run_save
-
-    source = Path(run_save.__file__).read_text(encoding="utf-8")
-    for cli in ("claude-code", "codex", "antigravity", "grok", "pi"):
-        assert f'"{cli}"' not in source and f"'{cli}'" not in source

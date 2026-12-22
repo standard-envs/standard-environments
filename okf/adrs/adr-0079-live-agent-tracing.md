@@ -173,14 +173,14 @@ and trace-to-skill without slowing the single-process API.
        (written once, create-only, with no database connection held during storage I/O;
        STA-1139; session folder stays a server UUID; client cursors are zeroed so local
        paths and inodes are not stored)
-     - `atif/<cli log folder>/<session>.json` (one `ATIF-v1.8` `Trajectory` per session,
+     - `atif/<cli>/<session>.json` (one `ATIF-v1.8` `Trajectory` per session,
        including subagents, streamed by the control worker straight from the stored
        double-masked `live/` batches — one conversion done once on the user's machine —
-       with subfolder names derived from `pinned_clis.toml` traces stripped of `.` and
-       `/`, or the CLI name when unlisted) and `run.json` (written last, carrying per-session
-       `session_batches` counters and `without_atif` reasons) under the same run folder
-       once the run ends (STA-1144). `live/` stays intact so the run page plays as before;
-       late batches and resumed runs rewrite both `atif/` and `run.json` under version checks
+       using the percent-encoded CLI name and session id) and `run.json` (written last
+       whenever any session had steps, carrying per-session `session_batches` counters and
+       `without_atif` reasons) under the same run folder once the run ends (STA-1144).
+       `live/` stays intact so the run page plays as before; late batches and resumed runs
+       rewrite only changed sessions' `atif/` files plus `run.json` under version checks
        without a second upload or migration. Raw masked logs and checksums are deferred to
        a separate ticket.
      - If the workflow disappears during a write, `add_batch` tries to delete the

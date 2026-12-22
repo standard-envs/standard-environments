@@ -8,7 +8,6 @@ import json
 import math
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from pathlib import PurePosixPath
 from typing import IO, Any
 from urllib.parse import quote
 from uuid import UUID
@@ -31,7 +30,6 @@ from ge_core.live_relay import (
     workflow_run_prefix,
 )
 from ge_core.live_trajectory import MAX_LIVE_STREAM_BYTES, LiveStepBatch
-from ge_core.pinned_clis import pinned_cli
 
 #: Schema version emitted for every streamed ATIF document (matches `Trajectory`).
 ATIF_SCHEMA_VERSION = "ATIF-v1.8"
@@ -125,27 +123,10 @@ def _safe_segment(value: str) -> str:
     return quote(value, safe="-_").replace(".", "%2E")
 
 
-def _cli_folder(cli: str) -> str:
-    """Derive the ATIF subfolder from `pinned_clis.toml` traces, or sanitize *cli*."""
-    row = pinned_cli(cli) or pinned_cli(f"{cli}-cli")
-    if row is not None and row.run is not None and row.run.traces:
-        parts: list[str] = []
-        for part in PurePosixPath(row.run.traces[0]).parts:
-            if any(ch in part for ch in "*?["):
-                break
-            parts.append(part)
-        if parts:
-            folder = "".join(parts).replace(".", "").replace("/", "")
-            if folder:
-                return _safe_segment(folder)
-    return _safe_segment(cli)
-
-
 def _atif_relpath(session: Any) -> str:
     """Relative path under the run folder for one session's ATIF document."""
-    return (
-        f"atif/{_cli_folder(session.cli)}/{_safe_segment(session.cli_session_id)}.json"
-    )
+    cli = _safe_segment(session.cli)
+    return f"atif/{cli}/{_safe_segment(session.cli_session_id)}.json"
 
 
 def _validate_step(raw_step: dict[str, Any], expected_step_id: int) -> Step:
@@ -375,14 +356,46 @@ def _existing_is_newer(data: bytes, seen: _Seen) -> bool:
     return False
 
 
+def _reusable_sessions(data: bytes) -> dict[tuple[str, str], tuple[str, str, int, int]]:
+    """Map `(cli, id)` to `(atif, sha256, batches, steps)` from `run.json`."""
+    try:
+        parsed = json.loads(data)
+    except ValueError:
+        return {}
+    seats = parsed.get("seats") if isinstance(parsed, dict) else None
+    if not isinstance(seats, list):
+        return {}
+    held: dict[tuple[str, str], tuple[str, str, int, int]] = {}
+    for seat in seats:
+        cli = seat.get("cli") if isinstance(seat, dict) else None
+        entries = seat.get("sessions") if isinstance(seat, dict) else None
+        if not isinstance(cli, str) or not isinstance(entries, list):
+            continue
+        for entry in entries:
+            if not isinstance(entry, dict):
+                continue
+            sid, atif, digest = entry.get("id"), entry.get("atif"), entry.get("sha256")
+            batches, steps = entry.get("batches"), entry.get("steps")
+            if (
+                isinstance(sid, str)
+                and isinstance(atif, str)
+                and isinstance(digest, str)
+                and type(batches) is int
+                and type(steps) is int
+            ):
+                held[(cli, sid)] = (atif, digest, batches, steps)
+    return held
+
+
 def _summary(
     seen: _Seen,
     workflow_id: UUID,
     saved: list[_SavedSession],
     reasons: list[dict[str, Any]],
 ) -> bytes | None:
-    """Build `run.json` matching FEED-READERS section 3, or None when nothing saved."""
-    if not saved:
+    """Build `run.json` whenever any session has steps, else None."""
+    stepped = [one for one in seen.sessions if int(one.step_count) > 0]
+    if not saved and not stepped:
         return None
     seats: dict[tuple[str, str], dict[str, Any]] = {}
     for item in saved:
@@ -402,9 +415,15 @@ def _summary(
         if one.parent_cli_session_id is not None:
             entry["parent"] = one.parent_cli_session_id
         seat["sessions"].append(entry)
-    sessions = [item.session for item in saved]
+    for one in stepped:
+        name = one.seat or one.cli
+        seats.setdefault(
+            (name, one.cli),
+            {"seat": name, "cli": one.cli, "model": one.model_name, "sessions": []},
+        )
+    candidates = [item.session for item in saved] or stepped
     lead = next(
-        (one for one in sessions if one.parent_cli_session_id is None), sessions[0]
+        (one for one in candidates if one.parent_cli_session_id is None), candidates[0]
     )
     return json.dumps(
         {
@@ -469,10 +488,25 @@ async def settle_run_save(
     if existing is not None and _existing_is_newer(existing[0], seen):
         return
     version = None if existing is None else existing[1]
+    reusable = {} if existing is None else _reusable_sessions(existing[0])
 
     saved: list[_SavedSession] = []
     reasons: list[dict[str, Any]] = []
     for one in seen.sessions:
+        rel = _atif_relpath(one)
+        prior = reusable.get((one.cli, one.cli_session_id))
+        if (
+            prior is not None
+            and prior[0] == rel
+            and prior[2] == int(one.last_batch)
+            and await store.exists(folder + rel)
+        ):
+            saved.append(
+                _SavedSession(
+                    session=one, atif=prior[0], sha256=prior[1], steps=prior[3]
+                )
+            )
+            continue
         outcome = await _stream_session_atif(
             store, owner, workflow_id, seen.run, one, folder
         )

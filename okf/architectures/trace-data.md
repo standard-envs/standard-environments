@@ -722,20 +722,22 @@ queue a 3-element `workflow` row `[owner_id, workflow_id, run_id]` in `gateway_c
 same transaction (no migration; an older worker unpacking 2 elements fails safely and leaves the
 row queued). Ending one session in a shared run, repeating an end, or reopening queues nothing.
 The control worker (`run_save.settle_run_save`) streams each session's stored `live/` batches
-one batch at a time into `atif/<cli folder>/<session>.json` (validating each step against
+one batch at a time into `atif/<cli>/<session>.json` (validating each step against
 `harbor.models.trajectories.step.Step`, sequential `step_id`, and `tool_calls` references, plus
-the `Trajectory` envelope and `FinalMetrics`; subfolder names come from `pinned_clis.toml`
-`traces[0]` stripped of `.` and `/`, or the percent-encoded CLI name when unlisted, with no CLI
-names in code). Stream writes (`open_write(..., atomic=True)`) commit atomically on clean
-close and abort on error (temp+replace locally; `TextIOWrapper.detach()` + `BlobWriter.terminate()`
-on GCS), leaving `atomic=False` unchanged for `plugin_exec`. A session whose ATIF
-cannot be built (no steps, missing or oversized batch, or validation error) aborts cleanly and is
-listed in `without_atif` while sibling sessions still save. `run.json` is written last via a
-version-checked write (`read_versioned`/`write_versioned`) with `workflow`, `workflow_id`,
-`lane`, `run`, `session`, `seats` (each session naming `atif`, `sha256`, `batches`, `steps`,
-and optional `parent`, never nonexistent raw log files), `started_at`, `ended_at`, `saved_at`,
-`session_batches` (per-session `last_batch` counters), and `without_atif`; a run with no saved
-ATIF gets no `run.json`. `live/` batches stay untouched. Stale passes whose `seen` lags an
+the `Trajectory` envelope and `FinalMetrics`; subfolder and file names are percent-encoded from
+`cli` and `cli_session_id` with no hardcoded CLI names). On re-saves after late batches or a
+resume, any session already listed in `run.json` with the same `batches` count whose ATIF file
+exists is reused without reopening a writer. Stream writes (`open_write(..., atomic=True)`)
+commit atomically on clean close and abort on error (temp+replace locally;
+`TextIOWrapper.detach()` + `BlobWriter.terminate()` on GCS), leaving `atomic=False` unchanged
+for `plugin_exec`. A session whose ATIF cannot be built (no steps, missing or oversized batch,
+or validation error) aborts cleanly and is listed in `without_atif` while sibling sessions still
+save. `run.json` is written last via a version-checked write (`read_versioned`/`write_versioned`)
+whenever any session in the run had steps, with `workflow`, `workflow_id`, `lane`, `run`,
+`session`, `seats` (each saved session naming `atif`, `sha256`, `batches`, `steps`, and optional
+`parent`, never nonexistent raw log files; failed sessions with steps keep their seat with an
+empty `sessions` list), `started_at`, `ended_at`, `saved_at`, `session_batches` (per-session
+`last_batch` counters), and `without_atif`; only a run with no steps at all gets no `run.json`. `live/` batches stay untouched. Stale passes whose `seen` lags an
 existing `run.json`'s `session_batches` exit without writing; passes that see a DB change or
 `run.json` version conflict re-queue a fresh `workflow` ask and raise `RunChanged`; passes that
 find the run or workflow deleted (locking `trace_folders` -> `trace_runs` -> `trace_sessions` in
