@@ -1197,3 +1197,11 @@ describe("thinking tokens and thinking row button affordance", () => {
     expect(screen.getByText("Verify every column sum before answering.")).toBeInTheDocument();
   });
 });
+
+describe("images in agent prose", () => {
+  it("never loads one the trace text points at", () => {
+    renderViewer(transcriptWith([], { finalAnswer: "![shot](https://example.test/p.png)" }));
+    expect(screen.getByText("[image: shot]")).toBeInTheDocument();
+    expect(document.querySelector("img[src]")).toBeNull();
+  });
+});

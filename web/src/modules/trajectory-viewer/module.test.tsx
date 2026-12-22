@@ -501,6 +501,16 @@ describe("a step's thinking", () => {
     expect(screen.getByText("weigh the ledger first")).toBeInTheDocument();
   });
 
+  it("never loads an image the trace text points at", async () => {
+    renderViewer({
+      ...CODEX,
+      steps: [{ step_id: 1, source: "agent", reasoning_content: "![shot](https://example.test/p.png)" }],
+    });
+    await userEvent.click(screen.getByRole("button", { name: /thinking/ }));
+    expect(screen.getByText("[image: shot]")).toBeInTheDocument();
+    expect(document.querySelector("img[src]")).toBeNull();
+  });
+
   it("is found by the page's search and stays closed", async () => {
     renderViewer(THOUGHT);
     await userEvent.type(screen.getByRole("searchbox", { name: "Search trajectory" }), "ledger");

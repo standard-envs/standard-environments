@@ -14,10 +14,11 @@ export function useRedacted(text: string): string {
   return useMemo(() => redactSecrets(text), [text]);
 }
 
-/** Agent prose, masked when mounted: markdown, or plain text in a scrolling box when long. */
+/** Agent prose, masked when mounted: markdown, or plain text in a scrolling box when long.
+ * A transcript can be someone else's text, so no image is loaded from where it points. */
 export const ProseText = memo(function ProseText({ text }: { text: string }) {
   const shown = useRedacted(text);
-  if (shown.length <= PROSE_MARKDOWN_MAX_CHARS) return <Markdown>{shown}</Markdown>;
+  if (shown.length <= PROSE_MARKDOWN_MAX_CHARS) return <Markdown images={false}>{shown}</Markdown>;
   return (
     <pre className="max-h-[40em] overflow-auto whitespace-pre-wrap break-words font-mono text-[12px] leading-[1.6]">
       {shown}
