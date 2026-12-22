@@ -9,9 +9,9 @@
   by: "agy/sta-1073e-cli-proxy-team-scope"
   at: "2026-12-22T14:44:11.266649Z"
   kind: reread
-  status: pass
+  status: unknown
   method: "Read ADR-0082 in full (lines 1-135) against post-edit services/api/src/ge_api/services/api_proxy.py (lines 405-821) and services/api/src/ge_api/routers/cli_proxy.py (lines 1-714)."
-  details: "Cross-referenced Slice 10 team ProxyUse signing, mediated public proxy keys, and fail-closed /cli-proxy verification including native Gemini v1beta."
+  details: "Cross-referenced Slice 10 team ProxyUse signing, mediated public proxy keys, and fail-closed /cli-proxy verification including native Gemini v1beta.\nRetraction: Retracted pre-rebase 1-135 line scope record after rebase onto cee9c2318 grew ADR-0082 to 139+ lines."
 - note: "okf/architectures/platform-gateway.md"
   by: "agy/sta-1073e-cli-proxy-team-scope"
   at: "2026-12-22T14:44:14.019799Z"
@@ -110,3 +110,24 @@
   status: pass
   method: "Read the edited hosted team proxy paragraph in platform-gateway.md (lines 210-235) against post-edit cli_proxy.py (lines 60-170, 575-655), forward.ts (lines 1-78), and v1beta/models/[modelAction]/route.ts (lines 1-15) after local-review fixes. The rest of the note was not re-read for this record."
   details: "Documented pre-secret-store team JWT pre-filter on public proxy rows, team query-credential refusal, and Gemini alt-only query allowlist."
+- note: "okf/adrs/adr-0082-team-credentials.md"
+  by: "agy/sta-1073e-cli-proxy-team-scope"
+  at: "2026-12-22T16:01:41.009763Z"
+  kind: reread
+  status: pass
+  method: "Read ADR-0082 in full (all 141 lines) against post-edit services/api/src/ge_api/services/api_proxy.py (lines 405-535, 670-825) and services/api/src/ge_api/routers/cli_proxy.py (lines 120-430, 560-655) after PR #4377 redesign."
+  details: "Qualified team proxy grant helpers as inactive until worker wiring and supports_team_harness activation; full 141-line reread after rebase."
+- note: "okf/adrs/adr-0040-cli-api-proxy.md"
+  by: "agy/sta-1073e-cli-proxy-team-scope"
+  at: "2026-12-22T16:01:43.783529Z"
+  kind: reread
+  status: pass
+  method: "Read the edited Hosted team proxy launch scope section of ADR-0040 (lines 85-126) against post-edit api_proxy.py (lines 405-535, 670-825) and cli_proxy.py (lines 120-430, 560-655) after PR #4377 redesign. Earlier sections were read in this session and unchanged."
+  details: "Qualified team proxy helpers as inactive until Slice 11 and lane enablement; documented paired Gemini harness/provider mapping, pre-spool query-credential check, and trailing non-whitespace JSON rejection."
+- note: "okf/architectures/platform-gateway.md"
+  by: "agy/sta-1073e-cli-proxy-team-scope"
+  at: "2026-12-22T16:01:46.531373Z"
+  kind: reread
+  status: pass
+  method: "Read the edited hosted team proxy paragraph in platform-gateway.md (lines 210-238) against post-edit api_proxy.py (lines 405-535, 670-825) and cli_proxy.py (lines 120-430, 560-655) after PR #4377 redesign. The rest of the note was not re-read for this record."
+  details: "Qualified team proxy helpers as inactive while supports_team_harness is False; documented pre-spool query-credential check and trailing non-whitespace JSON rejection."

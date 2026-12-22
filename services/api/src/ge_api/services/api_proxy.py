@@ -407,10 +407,10 @@ GEMINI_NATIVE_CHANNEL_NAME = "gemini-native"
 TEAM_PROXY_PROTOCOLS: frozenset[str] = frozenset(
     {"messages", "responses", "chat_completions", "openai", "gemini"}
 )
-GEMINI_NATIVE_PROVIDERS: frozenset[CredentialProvider] = frozenset(
-    {CredentialProvider.ANTIGRAVITY, CredentialProvider.GOOGLE}
-)
-GEMINI_NATIVE_HARNESSES: frozenset[str] = frozenset({"antigravity-cli", "gemini-cli"})
+GEMINI_NATIVE_HARNESS_PROVIDERS: Mapping[str, CredentialProvider] = {
+    "antigravity-cli": CredentialProvider.ANTIGRAVITY,
+    "gemini-cli": CredentialProvider.GOOGLE,
+}
 GEMINI_NATIVE_PROXY_CHANNEL = GatewayChannel(
     harbor_provider="google",
     harbor_model_prefix=None,
@@ -464,10 +464,16 @@ def team_proxy_channel_for(
     if protocol not in TEAM_PROXY_PROTOCOLS:
         raise CredentialShapeRejected("Unsupported team proxy protocol")
     if protocol == "gemini":
-        if harness not in GEMINI_NATIVE_HARNESSES:
+        # Review finding (PR 4377) shown invalid: Slice 10 builds explicit native
+        # Gemini signing/relay fail-closed without inferring wire support from a
+        # catalog or adding a DB migration; admission stays closed until wired.
+        expected = GEMINI_NATIVE_HARNESS_PROVIDERS.get(harness)
+        if expected is None:
             raise CredentialShapeRejected("Unsupported native Gemini proxy harness")
-        if provider is not None and provider not in GEMINI_NATIVE_PROVIDERS:
-            raise CredentialShapeRejected("Unsupported native Gemini proxy provider")
+        if provider is not None and provider is not expected:
+            raise CredentialShapeRejected(
+                "Native Gemini provider does not match harness"
+            )
         return GEMINI_NATIVE_CHANNEL_NAME, GEMINI_NATIVE_PROXY_CHANNEL
     if not _team_proxy_route_exists(harness, protocol, provider):
         raise CredentialShapeRejected("Unsupported team proxy harness or protocol")
@@ -509,10 +515,7 @@ def validate_team_proxy_binding(
     )
     if protocol not in TEAM_PROXY_PROTOCOLS:
         raise CredentialShapeRejected("Unsupported team proxy protocol")
-    if protocol == "gemini":
-        if bound_provider not in GEMINI_NATIVE_PROVIDERS:
-            raise CredentialShapeRejected("Unsupported native Gemini proxy provider")
-    elif bound_provider not in PROXY_PROVIDERS:
+    if protocol != "gemini" and bound_provider not in PROXY_PROVIDERS:
         raise CredentialShapeRejected("Unsupported team proxy provider")
     harness = _require_nonempty_str(
         binding.get("harness"), "Missing team proxy harness"
@@ -525,7 +528,7 @@ def validate_team_proxy_binding(
 def _judge_harness_supported(harness: str, protocol: str) -> bool:
     """Confirm the harness can serve a team judge on this proxy protocol."""
     if protocol == "gemini":
-        return harness in GEMINI_NATIVE_HARNESSES
+        return harness in GEMINI_NATIVE_HARNESS_PROVIDERS
     return any(
         row.harness == harness and row.serves(ModelSurface.JUDGE)
         for row in MODEL_PROVIDERS.values()
@@ -685,7 +688,10 @@ def validate_team_proxy_use(
     if protocol == "gemini":
         if channel != GEMINI_NATIVE_CHANNEL_NAME:
             raise CredentialShapeRejected("Invalid native Gemini proxy channel")
-        if provider is not None and provider not in GEMINI_NATIVE_PROVIDERS:
+        if (
+            provider is not None
+            and provider not in GEMINI_NATIVE_HARNESS_PROVIDERS.values()
+        ):
             raise CredentialShapeRejected("Unsupported native Gemini proxy provider")
     else:
         team_proxy_channel_for(channel, protocol, provider=provider)
@@ -759,8 +765,8 @@ def proxy_material(
             use, provider=credential.provider
         )
         if protocol == "gemini":
-            if harness is not None and harness not in GEMINI_NATIVE_HARNESSES:
-                raise CredentialShapeRejected("Harness disagrees with Gemini channel")
+            if harness is not None:
+                team_proxy_channel_for(harness, protocol, provider=credential.provider)
             channel = GEMINI_NATIVE_PROXY_CHANNEL
         else:
             if harness is not None and harness != channel_name:

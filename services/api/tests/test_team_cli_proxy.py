@@ -1614,3 +1614,208 @@ async def test_resolve_job_credentials_keeps_non_proxy_team_judges_working(
             user_id="owner",
             job=team_job,
         )
+
+
+async def test_native_gemini_rejects_unpaired_harness_and_provider(monkeypatch):
+    """Native Gemini binds antigravity-cli->antigravity and gemini-cli->google."""
+    job = _job()
+    for provider, harness in (
+        ("google", "antigravity-cli"),
+        ("antigravity", "gemini-cli"),
+    ):
+        with pytest.raises(CredentialShapeRejected):
+            api_proxy.ProxyUse.team_seat(
+                job,
+                "agy",
+                _binding(
+                    provider=provider,
+                    harness=harness,
+                    protocol="gemini",
+                    model="gemini-3.8-flash",
+                ),
+            )
+
+    monkeypatch.setenv("GE_WORKER_TASK_QA_API_URL", "https://app.example")
+    google_cred = _credential(
+        provider=CredentialProvider.GOOGLE,
+        tailnet_id=uuid4(),
+        proxy_url=TAILNET_URL,
+        proxy_models=["gemini-3.8-flash"],
+    )
+    google_use = api_proxy.ProxyUse.team_judge(
+        job,
+        _binding(
+            provider="google",
+            harness="gemini-cli",
+            protocol="gemini",
+            model="gemini-3.8-flash",
+        ),
+    )
+    with pytest.raises(CredentialShapeRejected):
+        api_proxy.proxy_material(
+            google_cred, "gem-secret", "antigravity-cli", google_use
+        )
+
+    # Judge relay must also reject REWARDKIT_JUDGE=agy with a GOOGLE credential.
+    token = api_proxy.proxy_key(google_cred, "gem-secret", google_use)
+    judge_row = SimpleNamespace(
+        job_id=job.job_id,
+        role=CredentialRole.JUDGE,
+        credential_id=google_cred.credential_id,
+    )
+    env_rows = [
+        SimpleNamespace(name="REWARDKIT_JUDGE", value="agy"),
+        SimpleNamespace(name="REWARDKIT_MODEL", value="gemini-api://gemini-3.8-flash"),
+    ]
+    peer = MagicMock(side_effect=AssertionError("mismatched judge must not dial"))
+    monkeypatch.setattr(cli_proxy, "peer_transport", peer)
+    services = MagicMock()
+    services.secrets.get = AsyncMock(return_value="gem-secret")
+    session = _session_for(
+        credential=google_cred,
+        job=job,
+        judge_credential=judge_row,
+        job_env=env_rows,
+    )
+    with pytest.raises(HTTPException) as exc:
+        await cli_proxy.cli_gemini(
+            _request(
+                headers=[(b"x-goog-api-key", token.encode())],
+                body=b'{"contents":[]}',
+            ),
+            session,
+            services,
+            google_cred.credential_id,
+            "gemini-3.8-flash:generateContent",
+        )
+    assert exc.value.status_code == 403
+    peer.assert_not_called()
+
+
+@pytest.mark.parametrize("qs", [b"access_token=bad", b"api_key=bad", b"key=bad"])
+async def test_v1_team_query_credentials_rejected_before_spooling(monkeypatch, qs):
+    """Mediated v1 team requests refuse credential query params before upload."""
+    cred = _credential(
+        provider=CredentialProvider.OPENAI,
+        tailnet_id=uuid4(),
+        proxy_url=TAILNET_URL,
+        proxy_models=["gpt-6-luna"],
+    )
+    job = _job()
+    binding = _binding()
+    seat_row = SimpleNamespace(
+        job_id=job.job_id,
+        seat_name="lead",
+        credential_id=cred.credential_id,
+        binding=binding,
+    )
+    token = api_proxy.proxy_key(
+        cred, "client-secret", api_proxy.ProxyUse.team_seat(job, "lead", binding)
+    )
+    receive = AsyncMock(
+        side_effect=AssertionError("request body must not be read before 403")
+    )
+    services = MagicMock()
+    services.secrets.get = AsyncMock(return_value="client-secret")
+    session = _session_for(
+        credential=cred,
+        job=job,
+        seat_credentials={(job.job_id, "lead"): seat_row},
+    )
+    with pytest.raises(HTTPException) as exc:
+        await cli_proxy.cli_tailnet(
+            _request(
+                headers=[(b"authorization", f"Bearer {token}".encode())],
+                query_string=qs,
+                receive=receive,
+            ),
+            session,
+            services,
+            cred.credential_id,
+            "responses",
+        )
+    assert exc.value.status_code == 403
+    receive.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("surface", "body"),
+    [
+        ("gemini", b'{"contents":[]} garbage'),
+        ("gemini", b'{"contents":[]} 123'),
+        ("v1", b'{"model":"gpt-6-luna"} garbage'),
+        ("v1", b'{"model":"gpt-6-luna"} 123'),
+    ],
+)
+async def test_json_body_scanner_rejects_trailing_non_whitespace_bytes(
+    monkeypatch, surface, body
+):
+    """Spool scanner rejects trailing non-whitespace bytes after the root object."""
+    if surface == "gemini":
+        cred = _credential(
+            provider=CredentialProvider.ANTIGRAVITY,
+            tailnet_id=uuid4(),
+            proxy_url=TAILNET_URL,
+            proxy_models=["gemini-3.8-flash"],
+        )
+        binding = _binding(
+            provider="antigravity",
+            harness="antigravity-cli",
+            protocol="gemini",
+            model="gemini-3.8-flash",
+            version="1.4.2",
+        )
+        seat = "agy"
+    else:
+        cred = _credential(
+            provider=CredentialProvider.OPENAI,
+            tailnet_id=uuid4(),
+            proxy_url=TAILNET_URL,
+            proxy_models=["gpt-6-luna"],
+        )
+        binding = _binding()
+        seat = "lead"
+    job = _job()
+    seat_row = SimpleNamespace(
+        job_id=job.job_id,
+        seat_name=seat,
+        credential_id=cred.credential_id,
+        binding=binding,
+    )
+    token = api_proxy.proxy_key(
+        cred, "client-secret", api_proxy.ProxyUse.team_seat(job, seat, binding)
+    )
+    peer = MagicMock(side_effect=AssertionError("trailing garbage must not dial"))
+    monkeypatch.setattr(cli_proxy, "peer_transport", peer)
+    services = MagicMock()
+    services.secrets.get = AsyncMock(return_value="client-secret")
+    session = _session_for(
+        credential=cred,
+        job=job,
+        seat_credentials={(job.job_id, seat): seat_row},
+    )
+    with pytest.raises(HTTPException) as exc:
+        if surface == "gemini":
+            await cli_proxy.cli_gemini(
+                _request(
+                    headers=[(b"x-goog-api-key", token.encode())],
+                    body=body,
+                ),
+                session,
+                services,
+                cred.credential_id,
+                "gemini-3.8-flash:generateContent",
+            )
+        else:
+            await cli_proxy.cli_tailnet(
+                _request(
+                    headers=[(b"authorization", f"Bearer {token}".encode())],
+                    body=body,
+                ),
+                session,
+                services,
+                cred.credential_id,
+                "responses",
+            )
+    assert exc.value.status_code == 403
+    peer.assert_not_called()

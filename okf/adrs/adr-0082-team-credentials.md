@@ -127,12 +127,14 @@ lists the refusals. A proxy's recorded family is the only protocol evidence
 stored, so Responses support is still unproven at admission. The judge CLI's
 version is checked but not stored.
 
-For CLI API proxy seats and verifiers, `ProxyUse.team_seat` and
-`ProxyUse.team_judge` sign `job_id`, `workflow_run_id`, `role`, `seat`, one
-exact model slug, `channel`, and explicit `protocol`, keeping public proxy keys
-mediated through `/cli-proxy` and enforcing active attempt, binding match,
-exact model, and protocol operations (including explicit native Gemini
+For CLI API proxy seats and verifiers once worker materialization and a
+team-capable lane are enabled, `ProxyUse.team_seat` and `ProxyUse.team_judge`
+sign `job_id`, `workflow_run_id`, `role`, `seat`, one exact model slug,
+`channel`, and explicit `protocol`, keeping public proxy keys mediated through
+`/cli-proxy` and enforcing active attempt, binding match, exact model, and
+protocol operations (including explicit native Gemini
 `/v1beta/models/{model}:{action}`) fail-closed ([ADR-0040](adr-0040-cli-api-proxy.md)).
+No live launch path invokes these helpers while hosted execution stays disabled.
 
 Team preview uses stored prices
 and leaves self-hosted seats and judges unpriced. It cannot prove access.

@@ -7,7 +7,7 @@ import json
 import mmap
 import os
 import re
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator, Iterable, Mapping
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
 from urllib.parse import urlsplit, urlunsplit
@@ -35,9 +35,6 @@ from ge_api.deps import CoreServices, DbSession
 from ge_api.services import signed_tokens
 from ge_api.services.api_proxy import (
     GEMINI_MODEL_SLUG_RE,
-    GEMINI_NATIVE_CHANNEL_NAME,
-    GEMINI_NATIVE_HARNESSES,
-    GEMINI_NATIVE_PROVIDERS,
     ProxyUse,
     proxy_signing_key,
     public_address,
@@ -161,6 +158,24 @@ def _token_claims_team(token: str) -> bool:
     return isinstance(raw, dict) and raw.get("kind") == "team"
 
 
+def _request_query_keys(request: Request) -> Iterable[str]:
+    """Read query parameter names without failing on minimal test scopes."""
+    scope = getattr(request, "scope", None)
+    if isinstance(scope, Mapping) and "query_string" not in scope:
+        return ()
+    params = getattr(request, "query_params", None)
+    return params if params is not None else ()
+
+
+def _check_query_params(query_keys: Iterable[str], *, surface: str, team: bool) -> None:
+    """Enforce allowed query parameters before and after upload spooling."""
+    if surface == "gemini":
+        if any(name.lower() not in _GEMINI_ALLOWED_QUERY_KEYS for name in query_keys):
+            raise HTTPException(403)
+    elif team and any(name.lower() in _CREDENTIAL_QUERY_KEYS for name in query_keys):
+        raise HTTPException(403)
+
+
 @router.post("/{credential_id}/v1/{operation:path}")
 async def cli_tailnet(
     request: Request,
@@ -185,10 +200,7 @@ async def cli_gemini(
     model_action: str,
 ) -> Response:
     """Relay one native Gemini model action for an authorized team proxy grant."""
-    if any(
-        name.lower() not in _GEMINI_ALLOWED_QUERY_KEYS for name in request.query_params
-    ):
-        raise HTTPException(403)
+    _check_query_params(_request_query_keys(request), surface="gemini", team=True)
     model, action = _parse_gemini_action(request, model_action)
     key = _extract_token(request, accept_goog=True)
     if not key:
@@ -239,12 +251,15 @@ async def _active(session: DbSession, use: ProxyUse) -> bool:
 _TOKEN = re.compile(rb'"[^"\\]*+(?:\\.[^"\\]*+)*+"|[{}\[\],:]')
 
 
-def _check_model(fd: int, models: set[str] | frozenset[str]) -> str:
-    """Inspect one top-level model in the original bytes, including escaped names."""
+def _scan_top_level_model(
+    fd: int, models: set[str] | frozenset[str], *, required: bool
+) -> str | None:
+    """Validate one plain JSON object and its optional or required top-level model."""
     depth = 0
     found: str | None = None
     field = False
     previous = b""
+    root_end = -1
     # One Unicode scalar occupies at most two JSON \u escapes plus quotes.
     longest = 12 * max(map(len, set(models) | {"model"})) + 2
     with mmap.mmap(fd, 0, access=mmap.ACCESS_READ) as data:
@@ -271,47 +286,30 @@ def _check_model(fd: int, models: set[str] | frozenset[str]) -> str:
                 depth += 1
             elif token in (b"}", b"]"):
                 depth -= 1
+                if depth < 0:
+                    raise ValueError("unbalanced JSON object")
+                if depth == 0 and token == b"}":
+                    root_end = end
             previous = token
-    if found is None or depth:
+        if depth or root_end < 0:
+            raise ValueError("invalid JSON object")
+        if not re.fullmatch(rb"[ \t\r\n]*", data[root_end:]):
+            raise ValueError("trailing data after JSON object")
+    if required and found is None:
         raise ValueError("missing model")
+    return found
+
+
+def _check_model(fd: int, models: set[str] | frozenset[str]) -> str:
+    """Inspect one top-level model in the original bytes, including escaped names."""
+    found = _scan_top_level_model(fd, models, required=True)
+    assert found is not None
     return found
 
 
 def _check_gemini_body(fd: int, model: str) -> str:
     """Require one plain JSON object for Gemini, rejecting mismatched model fields."""
-    depth = 0
-    found: str | None = None
-    field = False
-    previous = b""
-    allowed = {model, f"models/{model}"}
-    longest = 12 * max(map(len, allowed | {"model"})) + 2
-    with mmap.mmap(fd, 0, access=mmap.ACCESS_READ) as data:
-        if not re.match(rb"[ \t\r\n]*+\{", data):
-            raise ValueError("expected JSON object")
-        for match in _TOKEN.finditer(data):
-            start, end = match.span()
-            token = data[start : start + 1]
-            if depth == 1 and field and previous == b":" and token != b'"':
-                raise ValueError("invalid model")
-            if depth == 1 and token == b'"':
-                value = json.loads(data[start:end]) if end - start <= longest else None
-                if previous in (b"{", b","):
-                    field = value is not None and value.casefold() == "model"
-                    if field and (value != "model" or found is not None):
-                        raise ValueError("ambiguous model field")
-                elif previous == b":" and field:
-                    if value not in allowed:
-                        raise ValueError("other model")
-                    found = value
-            if token in (b"{", b"["):
-                if not depth and previous:
-                    raise ValueError("multiple objects")
-                depth += 1
-            elif token in (b"}", b"]"):
-                depth -= 1
-            previous = token
-    if depth or not previous:
-        raise ValueError("invalid JSON object")
+    _scan_top_level_model(fd, {model, f"models/{model}"}, required=False)
     return model
 
 
@@ -323,11 +321,13 @@ async def _authorize_team(
     surface: str,
     operation: str | None,
     url_model: str | None,
+    query_keys: Iterable[str] = (),
 ) -> _AuthorizedGrant:
     """Verify active attempt, seat or judge binding, exact model and protocol."""
     job_id, generation, exact_model, role, seat, channel, protocol = (
         validate_team_proxy_use(use, provider=row.provider)
     )
+    _check_query_params(query_keys, surface=surface, team=True)
     if not row.tailnet_id:
         validate_public_base_url(row.proxy_url or "")
     if operation is not None:
@@ -398,27 +398,19 @@ async def _authorize_team(
             or not judge_provider
             or not judge_provider.harness
             or not judge_provider.serves(ModelSurface.JUDGE)
+            or judge_provider.credential_provider is not row.provider
         ):
             raise HTTPException(403)
-        if protocol == "gemini":
-            if (
-                row.provider not in GEMINI_NATIVE_PROVIDERS
-                or judge_provider.harness not in GEMINI_NATIVE_HARNESSES
-                or channel != GEMINI_NATIVE_CHANNEL_NAME
-                or requested not in {exact_model, f"gemini-api://{exact_model}"}
-            ):
-                raise HTTPException(403)
-        else:
-            if judge_provider.credential_provider is not row.provider:
-                raise HTTPException(403)
-            expected_channel, _ = team_proxy_channel_for(
-                judge_provider.harness, protocol, provider=row.provider
-            )
-            if expected_channel != channel or requested not in {
-                exact_model,
-                f"{row.provider.value}/{exact_model}",
-            }:
-                raise HTTPException(403)
+        expected_channel, _ = team_proxy_channel_for(
+            judge_provider.harness, protocol, provider=row.provider
+        )
+        allowed_requested = (
+            {exact_model, f"gemini-api://{exact_model}"}
+            if protocol == "gemini"
+            else {exact_model, f"{row.provider.value}/{exact_model}"}
+        )
+        if expected_channel != channel or requested not in allowed_requested:
+            raise HTTPException(403)
     return _AuthorizedGrant(
         models=frozenset({exact_model}), team=True, protocol=protocol
     )
@@ -433,6 +425,7 @@ async def _authorize_grant(
     surface: str = "v1",
     operation: str | None = None,
     url_model: str | None = None,
+    query_keys: Iterable[str] = (),
 ) -> _AuthorizedGrant:
     """Verify the signed grant against the current credential and active launch."""
     try:
@@ -451,6 +444,7 @@ async def _authorize_grant(
                 surface=surface,
                 operation=operation,
                 url_model=url_model,
+                query_keys=query_keys,
             )
         if surface != "v1" or not row.tailnet_id:
             raise HTTPException(403)
@@ -501,6 +495,7 @@ async def _request_content(
         surface=surface,
         operation=operation,
         url_model=url_model,
+        query_keys=_request_query_keys(request),
     )
     await session.commit()  # Release the database connection during the upload.
     # The model may follow the entire prompt. Keep those bytes off the heap
@@ -631,12 +626,9 @@ async def _relay_request(
             surface=surface,
             operation=operation,
             url_model=url_model,
+            query_keys=_request_query_keys(request),
         )
         if model not in grant.models:
-            raise HTTPException(403)
-        if grant.team and any(
-            name.lower() in _CREDENTIAL_QUERY_KEYS for name in request.query_params
-        ):
             raise HTTPException(403)
         url, network, owner = current.proxy_url, current.tailnet_id, current.user_id
         auth = None

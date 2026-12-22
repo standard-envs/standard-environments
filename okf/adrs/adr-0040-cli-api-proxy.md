@@ -87,11 +87,15 @@ those records or replacing unknown prices with invented amounts.
 
 ## Hosted team proxy launch scope (2026-12-22, STA-1073)
 
-Hosted team seats and verifiers mint dedicated `ProxyUse(kind="team", ...)`
-grants (`ProxyUse.team_seat`, `ProxyUse.team_judge`) from a frozen proxy
-binding, signing `job_id`, `workflow_run_id`, `role` (`agent` or `judge`),
-`seat` (for agents), one exact model slug, `channel`, and explicit `protocol`
-(`messages`, `responses`, `chat_completions`, `openai`, or native `gemini`).
+For hosted team execution once worker materialization (Slice 11) and a
+team-capable lane (`supports_team_harness`, [ADR-0080](adr-0080-hosted-team-harness-execution.md))
+are enabled, `ProxyUse.team_seat` and `ProxyUse.team_judge` build dedicated
+`ProxyUse(kind="team", ...)` grants from a frozen proxy binding, signing
+`job_id`, `workflow_run_id`, `role` (`agent` or `judge`), `seat` (for agents),
+one exact model slug, `channel`, and explicit `protocol` (`messages`,
+`responses`, `chat_completions`, `openai`, or native `gemini`, pairing
+`antigravity-cli` with `antigravity` and `gemini-cli` with `google`). No live
+launch path invokes these helpers yet (`supports_team_harness` remains `False`).
 `ProxyUse.job` refuses `team-harness` jobs so team launches cannot fall back to
 a credential's full saved model list.
 
@@ -107,15 +111,16 @@ Before and after spooling each request body, `/cli-proxy` checks that the
 credential is live and unrotated, the job is `RUNNING` with matching
 `workflow_run_id`, `submitted_by`, and no `cancel_requested_at`, the stored
 `JobSeatCredential.binding` (for `agent`) or `JobCredential(JUDGE)` plus
-`JobEnv` `REWARDKIT_JUDGE`/`REWARDKIT_MODEL` (for `judge`) matches the grant's
-credential, exact model, channel, and protocol with no empty-list fallback and
-no prefix stripping, refuses credential-bearing query parameters (`key`,
-`api_key`, `access_token`) on team grants, and verifies the HTTP path matches
-the signed protocol: `/v1/messages` and `/v1/messages/count_tokens`
-(`messages`), `/v1/responses` and `/v1/responses/compact` (`responses`),
-`/v1/chat/completions` (`chat_completions`, `openai`), or `POST
-/v1beta/models/{model}:{action}` for `generateContent`,
-`streamGenerateContent`, and `countTokens` (`gemini`, authenticating upstream
-with `x-goog-api-key` and allowing only the `alt` query parameter). Ordinary
-single-agent, chat, analysis, and review callers keep their existing proxy
-scope and direct-public behavior.
+`JobEnv` `REWARDKIT_JUDGE`/`REWARDKIT_MODEL` (for `judge`, matching the
+credential's provider) matches the grant's credential, exact model, channel,
+and protocol with no empty-list fallback and no prefix stripping, refuses
+credential-bearing query parameters (`key`, `api_key`, `access_token`) on team
+grants, rejects trailing non-whitespace bytes after the root JSON object, and
+verifies the HTTP path matches the signed protocol: `/v1/messages` and
+`/v1/messages/count_tokens` (`messages`), `/v1/responses` and
+`/v1/responses/compact` (`responses`), `/v1/chat/completions`
+(`chat_completions`, `openai`), or `POST /v1beta/models/{model}:{action}` for
+`generateContent`, `streamGenerateContent`, and `countTokens` (`gemini`,
+authenticating upstream with `x-goog-api-key` and allowing only the `alt` query
+parameter). Ordinary single-agent, chat, analysis, and review callers keep
+their existing proxy scope and direct-public behavior.
