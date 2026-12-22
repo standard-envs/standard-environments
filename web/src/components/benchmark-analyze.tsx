@@ -991,6 +991,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
         else if (pageFailed) {
           if (group.query.isEnabled) void group.retry({ cancelRefetch: false });
         } else if (!retryingPage) void list.refetch();
+        if (showsStandardComparison && !group.summaryRefused) void group.refreshList();
         void ownership.refresh?.();
         void client.invalidateQueries({ queryKey: ["indexed-observability", identity.userId] });
         if (group.live.row || modelBoardShown) void client.invalidateQueries({ queryKey: analyzeBoardKey(identity.userId ?? "", source.id) });

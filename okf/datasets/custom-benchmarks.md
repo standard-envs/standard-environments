@@ -1866,11 +1866,13 @@ while a page loads does nothing, so a second press cannot skip a page (STA-140,
 client, `pageReadResult` withholds the placeholder rows so no pre-revocation REST result
 shows; the loading section then replaces the table, Next unmounts and focus still drops.
 STA-140 leaves that route unfixed.
-A saved comparison wakes the owner and current explicit recipients. Removing a share
+A saved comparison wakes every account that may read the benchmark, on
+`benchmark_groups:<benchmark id>` ([ADR-0081](../adrs/adr-0081-benchmark-group-notice-readers.md)).
+The owner and current explicit recipients also hear their own notice. Removing a share
 wakes its old recipient so a denied read clears the comparison. An Edit-to-View change
 wakes the same reader. Standard reloads the benchmark detail to disable its editing
 controls, and Model reloads its editable settings. A View grant keeps the reads.
-Adding or dropping members or updating their pinned versions wakes the same audience, and so
+Adding or dropping members or updating their pinned versions wakes all of these, and so
 does a reorder that writes any member's ordinal, including closing a gap a task deletion left.
 An empty Model setup can then refresh its task count and enable Create model group.
 The public and operator views whose explicit grant the detail cannot identify retain

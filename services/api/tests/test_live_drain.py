@@ -133,7 +133,7 @@ async def test_stream_drains_an_inflight_authorization_before_end(monkeypatch):
     verifying, release = asyncio.Event(), asyncio.Event()
     calls = 0
 
-    async def refresh(_db, _principal, subjects, _resolve):
+    async def refresh(_db, _principal, subjects, _resolve, _delivering):
         """Block the second authorization until the test releases it."""
         nonlocal calls
         calls += 1
@@ -305,7 +305,7 @@ async def test_retirement_drains_batched_public_and_private_changes(monkeypatch)
     account_started, allow_account = asyncio.Event(), asyncio.Event()
     calls = {"auth": 0, "account": 0}
 
-    async def refresh(_db, _principal, allowed, _resolve):
+    async def refresh(_db, _principal, allowed, _resolve, _delivering):
         """Hold the recheck of the private notice."""
         calls["auth"] += 1
         if calls["auth"] == 2:

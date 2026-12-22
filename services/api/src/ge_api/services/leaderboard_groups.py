@@ -655,9 +655,7 @@ async def read_groups(
     legacy: BenchmarkLeaderboardSettings | None = None,
 ) -> LeaderboardGroupsRead | LeaderboardGroupsSummary:
     """Expose visible task families and observed allowed-value choices with a token."""
-    evidence, _slots, runs = await benchmark_group_evidence(
-        session, benchmark, principal
-    )
+    _slots, runs = await _group_inputs(session, benchmark, principal)
     families: dict[tuple[str, str], dict[str, Any]] = {}
     stored = await benchmark_owner(benchmark).definitions(session)
     groups = saved_groups(stored)
@@ -719,6 +717,8 @@ async def read_groups(
         return LeaderboardGroupsSummary(
             archived=benchmark.archived_at is not None, groups=visible_groups
         )
+    # Built only here: every open reader takes the summary after a group save.
+    evidence = benchmark_evidence(benchmark, principal)
     # Members first, in member order; a saved row only adds versions to its family.
     for task in visible_tasks + [r[0] for r in saved]:
         family = families.setdefault(
@@ -850,8 +850,6 @@ async def write_groups(
     if changed:
         from ge_api.services.live_changes import notify_comparison_definition
 
-        # Review finding (published benchmarks need a public notice) shown invalid:
-        # the custom audience is owner and grantees; other readers follow page refresh.
         await notify_comparison_definition(
             session, benchmark.benchmark_id, benchmark=benchmark
         )

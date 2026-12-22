@@ -165,9 +165,10 @@ afterEach(() => {
 /** The id `runGroupWith` gives a group when none is named. */
 const GROUP = "11111111-0000-4000-8000-0000000000aa";
 
-/** Mark the tab's stream ready once it asks for the viewer's comparison definitions, which the first group read waits on. */
-async function readyDefinitions(userId = identityStore.PRESETS.contributor.userId) {
-  await waitFor(() => expect(streamSubjects()).toContain(`comparison_definition:${BENCHMARK_ID}:${userId}`));
+/** Mark the tab's stream ready once it asks for the benchmark's group changes, which the first group read waits on:
+ *  for a viewer who is neither owner nor admin that is the page's second stream. */
+async function readyDefinitions() {
+  await waitFor(() => expect(streamSubjects()).toContain(`benchmark_groups:${BENCHMARK_ID}`));
   await act(async () => { markReady(); });
 }
 
@@ -2344,7 +2345,7 @@ it("loads Leaderboard lazily right after Tasks and mirrors its tab in the URL", 
   expect(tabs[1]).toBe("Leaderboard");
   expect(fetchLeaderboard).not.toHaveBeenCalled();
   await userEvent.setup().click(tab);
-  await readyDefinitions(identityStore.PRESETS.admin.userId);
+  await readyDefinitions();
   expect(await screen.findByText(/No configuration has completed/)).toBeVisible();
   expect(window.location.search).toBe("?view=leaderboard");
   expect(routerReplace).not.toHaveBeenCalled();

@@ -58,12 +58,20 @@ async def notify_stream_retirement(
     await session.execute(sa.select(sa.func.pg_notify(LIVE_CHANNEL, payload)))
 
 
-#: `sync` and `rest` follow read rules; `comparison` admits a public owner UUID or
-#: that UUID addressed to this account, and the other rules name their audiences.
+#: `sync`, `rest` and `guarded` (`rest`, asked again at delivery) follow read rules;
+#: `comparison` admits an owner UUID, public or addressed to this account.
 LIVE_KINDS: dict[
     str,
     Literal[
-        "sync", "rest", "self", "open", "open_id", "operator", "owner", "comparison"
+        "sync",
+        "rest",
+        "guarded",
+        "self",
+        "open",
+        "open_id",
+        "operator",
+        "owner",
+        "comparison",
     ],
 ] = {
     "job": "sync",
@@ -74,6 +82,7 @@ LIVE_KINDS: dict[
     "run_group_verdicts": "sync",
     "analysis": "rest",
     "benchmark_analyses": "rest",
+    "benchmark_groups": "guarded",
     "harbor_checks": "rest",
     # Review note: as for every `rest` and `sync` kind, access is checked at subscribe
     # (`okf/architectures/live-events.md`): an unshared reader's open stream still hears
@@ -164,12 +173,12 @@ async def notify_comparison_definition(
     benchmark: CustomBenchmark | None = None,
     benchmarks: Iterable[CustomBenchmark] = (),
 ) -> None:
-    """Queue wakes for a public dataset or the affected owners and their recipients;
-    Postgres folds identical notices within the caller's transaction."""
+    """Queue wakes for a public dataset, or for each benchmark's readers and its owner
+    and shares; Postgres folds identical notices within the caller's transaction."""
     if public:
         subjects = [f"comparison_definition:{owner_id}"] if owner_id is not None else []
     else:
-        rows = (benchmark, *benchmarks) if benchmark is not None else benchmarks
+        rows = [*([benchmark] if benchmark is not None else []), *benchmarks]
         audiences = {row.benchmark_id: {row.owner_id} for row in rows}
         if audiences:
             shares = await session.execute(
@@ -186,6 +195,8 @@ async def notify_comparison_definition(
             for benchmark_id, users in sorted(audiences.items())
             for user_id in sorted(users)
         ]
+        # Every other reader: no one lists them, `readable_subjects` admits them.
+        subjects += [f"benchmark_groups:{row.benchmark_id}" for row in rows]
     if subjects:
         changes = (
             sa.func.unnest(sa.cast(subjects, sa.ARRAY(sa.Text)))
@@ -432,6 +443,7 @@ REST_READS: dict[
 ] = {
     "analysis": _rest_readable_analyses,
     "benchmark_analyses": _rest_readable_benchmarks,
+    "benchmark_groups": _rest_readable_benchmarks,
     "harbor_checks": _rest_readable_harbor_checks,
     "trace_folder": _rest_readable_trace_folders,
     "trace_run": _rest_readable_trace_runs,
@@ -490,12 +502,12 @@ async def readable_subjects(
             or (rule == "owner" and not key and principal.is_owner)
         ):
             allowed.add(subject)
-        elif rule in ("sync", "rest"):
+        elif rule in ("sync", "rest", "guarded"):
             try:
                 resource_id = UUID(key)
             except ValueError:
                 continue
-            if rule == "rest":
+            if rule != "sync":
                 rest[kind].add(resource_id)
             elif _is_resource_kind(decided := SAME_RULE.get(kind, kind)):
                 asked.append(SyncResource(kind=decided, id=resource_id))
@@ -519,14 +531,36 @@ def privileged_subjects(subjects: Iterable[str]) -> frozenset[str]:
     )
 
 
+def guarded_subjects(subjects: Iterable[str]) -> frozenset[str]:
+    """Select subjects whose access is asked again before each delivery: that a private
+    benchmark's groups changed is itself private, so an ended grant must not hear it."""
+    return frozenset(
+        s for s in subjects if LIVE_KINDS.get(s.partition(":")[0]) == "guarded"
+    )
+
+
+def held_with_guarded(changed: Iterable[str]) -> frozenset[str]:
+    """The guarded changes, and the viewer's own notice of the same owner id, which wait
+    for one check together so that one save reaches a page as one re-read."""
+    ids = {subject.split(":")[1] for subject in guarded_subjects(changed)}
+    return frozenset(
+        subject
+        for subject in changed
+        if LIVE_KINDS.get(subject.partition(":")[0]) in {"guarded", "comparison"}
+        and subject.split(":")[1] in ids
+    )
+
+
 async def refresh_privileged_subjects(
     session: AsyncSession,
     principal: Principal,
     subjects: frozenset[str],
     resolve: Callable[[str], Awaitable[Principal | None]],
+    delivering: frozenset[str] = frozenset(),
 ) -> frozenset[str] | None:
-    """Revalidate privileged subjects on events; None revokes all subscriptions."""
-    privileged = privileged_subjects(subjects)
+    """Revalidate privileged subjects, and guarded ones in *delivering*, on events;
+    None revokes all subscriptions."""
+    privileged = privileged_subjects(subjects) | guarded_subjects(subjects & delivering)
     if not privileged:
         return subjects
     current = await resolve(principal.user_id)

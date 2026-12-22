@@ -1961,7 +1961,8 @@ omits the viewed row or a saved setup with no groups dismisses the report. Task 
 names the ticked groups. A setup with no saved group, one whose saved
 tasks are unavailable, no stored board or one the viewer may not read shows Standard with
 a note saying why; Refresh under Model groups, on Metrics or SE Analyze, reads the summary,
-the model rows and the setup's board again, so a group saved or a board built since replaces the note. On a dataset, the summary
+the model rows and the setup's board again, so a group saved or a board built since replaces the note. Under
+Standard, Refresh also reads the group list, once per click (STA-970). On a dataset, the summary
 is read only after the saved opening view answers; until then Metrics shows "Loading stored
 statistics…" and draws no board. While Model groups is deciding or on screen, Analyze
 starts no Standard summary, definition subscription or page (`standardComparisonEnabled`).

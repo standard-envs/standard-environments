@@ -17,6 +17,7 @@ from ge_api.db.session import get_sessionmaker
 from ge_api.deps import CurrentUser, get_services
 from ge_api.services.live_changes import (
     BATCH_SECONDS,
+    held_with_guarded,
     live_wakes,
     notify_stream_retirement,
     privileged_subjects,
@@ -45,8 +46,8 @@ async def stream_changes(
     # socket or task exhaustion was measured; a cap needs that reason.
     factory = getattr(request.app.state, "sessionmaker", None) or get_sessionmaker()
     headers = dict(request.headers)
-    # Resource access is admitted at subscribe; owner and operator subjects revalidate
-    # before ready or changed frames, and every content re-read goes through REST.
+    # Resource access is admitted at subscribe; owner, operator and guarded subjects
+    # revalidate before changed frames, and every content re-read goes through REST.
     async with factory() as db:
         subjects = await readable_subjects(db, principal, s or ())
 
@@ -86,7 +87,9 @@ async def stream_changes(
                         "Could not request live stream retirement", exc_info=True
                     )
 
-            async def reauthenticate() -> frozenset[str] | None:
+            async def reauthenticate(
+                delivering: frozenset[str] = frozenset(),
+            ) -> frozenset[str] | None:
                 """Retry unavailable identity checks with bounded failure backoff."""
                 # polling-allowed: retry stream_changes.frames.reauthenticate backoff
                 delay = _AUTH_RETRY_SECONDS
@@ -94,7 +97,11 @@ async def stream_changes(
                     try:
                         async with factory() as db:
                             return await refresh_privileged_subjects(
-                                db, principal, live.subjects, current_principal
+                                db,
+                                principal,
+                                live.subjects,
+                                current_principal,
+                                delivering,
                             )
                     except IdentityUnavailable:
                         await asyncio.sleep(delay)
@@ -168,14 +175,18 @@ async def stream_changes(
                         changed, resync, heartbeat = live.take()
                     wake = None
                     private = privileged_subjects(live.subjects)
-                    public = set(changed) - private
-                    pending.update(set(changed) & private)
+                    held = private | held_with_guarded(changed)
+                    public = set(changed) - held
+                    pending.update(set(changed) & held)
                     if check_account or batch is not None:
                         public_pending.update(public)
                         public.clear()
                     else:
                         public.update(public_pending)
                         public_pending.clear()
+                    # Review finding (a resync skips the guarded check) shown invalid:
+                    # every stream gets the same empty resync after a listener gap,
+                    # changed or not, and the read it starts asks for access.
                     public_resync = resync and bool(live.subjects - private)
                     if check_account:
                         public_pending_resync |= public_resync
@@ -275,7 +286,7 @@ async def stream_changes(
                     if auth is None and batch is None and (pending or pending_resync):
                         active, pending = pending, set()
                         active_resync, pending_resync = pending_resync, False
-                        auth = asyncio.create_task(reauthenticate())
+                        auth = asyncio.create_task(reauthenticate(frozenset(active)))
                     if heartbeat:
                         messages.append("event: heartbeat\ndata: {}\n\n")
                     if deferred_public_resync and (

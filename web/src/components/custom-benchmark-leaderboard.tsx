@@ -29,7 +29,7 @@ function StandardBenchmarkLeaderboard({ benchmarkId, devUserId, canEdit = true, 
   onCreateModelGroup?: () => void;
 }) {
   const { sort, setSort } = useLeaderboardSort();
-  const { settings, query, groupsQuery, retry, selectedGroup, groupId, partitionId, effectiveGroupId, chooseComparison, revision, setRevision, offset, setOffset, navigationRestored } = useLeaderboardComparison({ benchmarkId, devUserId, canEdit, sort, keepComparisonFocus, onCreateModelGroup });
+  const { settings, query, groupsQuery, retry, refreshList, selectedGroup, groupId, partitionId, effectiveGroupId, chooseComparison, revision, setRevision, offset, setOffset, navigationRestored } = useLeaderboardComparison({ benchmarkId, devUserId, canEdit, sort, keepComparisonFocus, onCreateModelGroup });
   const view = queryView(query, { keepsData: (error) => !accessFailure(error) });
   // A `source_unavailable` answer is the page's view, its notice and revision picker, so it marks;
   // leaving it unmarked would time the viewer's later revision pick, not the page.
@@ -57,7 +57,7 @@ function StandardBenchmarkLeaderboard({ benchmarkId, devUserId, canEdit = true, 
   return (
     <section aria-label="Overall leaderboard" aria-busy={query.isPlaceholderData} className={`space-y-4 p-4${query.isPlaceholderData ? " opacity-60" : ""}`}>
       {settings}
-      <BenchmarkFreshness query={query} />
+      <BenchmarkFreshness query={query} alsoRefresh={refreshList} />
       <ComparisonScope data={data} partitionId={partitionId} effectiveGroupId={effectiveGroupId} chooseComparison={chooseComparison} />
       {data.revisions.length > 0 && <label>
         Benchmark revision{" "}

@@ -54,10 +54,10 @@ type Props = { benchmarkId: string; devUserId: string; ownerKind?: GroupOwnerKin
 /** Read a setup even before its first saved group has a page for Zero to deliver. */
 export function useModelGroupSummary(ownerKind: GroupOwnerKind, benchmarkId: string, devUserId: string, audience: ModelGroupAudience, enabled: boolean, keepComparisonFocus: boolean) {
   const queryKey = modelGroupScopes.summary(modelGroupKey(ownerKind, devUserId, benchmarkId, audience));
-  const subject = modelDefinitionSubject(ownerKind, benchmarkId, devUserId, audience);
-  useLiveSubjects([enabled && subject], queryKey);
+  const subjects = modelGroupSubjects(ownerKind, benchmarkId, devUserId, audience);
+  useLiveSubjects(enabled ? subjects : [], queryKey);
   // The first read waits for a stream that hears the subject, so its ready asks for no second read (ADR-0049).
-  const readNow = useLeaderboardRestEnabled({ key: hashKey(queryKey), subject, scope: hashKey(queryKey), enabled, eligible: true, hasRow: false });
+  const readNow = useLeaderboardRestEnabled({ key: hashKey(queryKey), subject: subjects[0], scope: hashKey(queryKey), enabled, eligible: true, hasRow: false });
   return useBenchmarkQuery({
     queryKey, enabled: readNow,
     queryFn: /** Read the saved groups and their current optimistic token. */ ({ signal }) => fetchModelGroupSummary(ownerKind, benchmarkId, audience, signal),
@@ -72,6 +72,12 @@ export function useModelGroupSummary(ownerKind: GroupOwnerKind, benchmarkId: str
 /** Public dataset definitions use the owner alone; other scopes name this viewer. */
 export function modelDefinitionSubject(ownerKind: GroupOwnerKind, benchmarkId: string, devUserId: string, audience: ModelGroupAudience) {
   return liveSubject.comparisonDefinition(benchmarkId, ownerKind === "dataset" && audience === "public" ? undefined : devUserId);
+}
+
+/** What a setup's group list waits on; a custom benchmark's first names it for every reader, not only its owner and shares. */
+function modelGroupSubjects(ownerKind: GroupOwnerKind, benchmarkId: string, devUserId: string, audience: ModelGroupAudience) {
+  const definition = modelDefinitionSubject(ownerKind, benchmarkId, devUserId, audience);
+  return ownerKind === "dataset" ? [definition] : [liveSubject.benchmarkGroups(benchmarkId), definition];
 }
 
 /** The read naming a leaderboard's opening audience and each audience's saved setup. */
@@ -242,7 +248,7 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
       keepComparisonFocus={keepComparisonFocus} summary={summary} scopeUnavailable={scopeUnavailable} refetchSummary={summaryQuery.refetch}
       pageScope={pageScope} page={query.data} storedAt={live.updatedAt} createRequest={createRequest} onCreateTaken={onCreateTaken} />
     {noPage ? NO_GROUPS : settingsId === undefined && summaryQuery.isError ? null : query.isPending ? <p role="status">Loading model group leaderboard…</p> : query.isError && (!query.data || accessFailure(query.error) || scopeUnavailable) ? <p role="alert">Could not load model group leaderboard: {query.error.message} <button onClick={/** Retry the aggregate read. */ () => void (summaryRefused ? retrySummary() : query.refetch())}>Retry model group leaderboard</button></p> : !scopeUnavailable && query.data?.building ? <p role="status">{BUILDING_PAGE}</p> : !scopeUnavailable && query.data && <>
-      <BenchmarkFreshness query={query} />
+      <BenchmarkFreshness query={query} alsoRefresh={/** A stored row keeps its stamp, so the page read asks for no setup. */ () => { if (live.updatedAt !== undefined) void summaryQuery.refetch(); }} />
       <ScoresStatus updating={query.data.scores_updating ?? false} stale={query.data.scores_stale ?? false} />
       {query.data.items.length ? <LeaderboardTable rows={query.data.items} benchmarkId={benchmarkId} ownerKind={ownerKind} modelGroups audience={audience} offset={offset} sort={sort} setSort={setSort} /> : NO_GROUPS}
       {/* Review 1444: `items` holds every group, zero-round ones included, because
@@ -295,7 +301,7 @@ export function ModelGroupControls({ benchmarkId, devUserId, ownerKind, audience
   });
   // Review finding (editor should adopt the latest save token) shown invalid: this
   // refreshes choices; advancing the draft's token would let it overwrite newer work.
-  useLiveSubjects([!!editing && modelDefinitionSubject(ownerKind, benchmarkId, devUserId, audience)], settingsKey);
+  useLiveSubjects(editing ? modelGroupSubjects(ownerKind, benchmarkId, devUserId, audience) : [], settingsKey);
   const choices = editing && settingsQuery.dataUpdatedAt >= editing.since ? settingsQuery.data : undefined;
   // As Standard's editor does, a draft takes a saved group from the read carrying the save token, so saving cannot undo a newer save.
   const savedGroup = editing?.groupId ? choices?.groups.find(/** Resolve the selected group in the fresh read. */ (group) => group.group_id === editing.groupId) : undefined;
