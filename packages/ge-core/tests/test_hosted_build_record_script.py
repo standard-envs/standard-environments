@@ -715,7 +715,7 @@ def test_failed_marker_uses_applied_private_instead_of_unreleased_build(
     assert selected["private_changed"] is True
 
 
-def _paired_record():
+def _paired_record(*, zero=False):
     """A Build reusing an older runtime and carrying the composed schema head."""
     rows = []
     for name, digest in (
@@ -724,7 +724,10 @@ def _paired_record():
         ("runtime", "c"),
         ("plugin-run", "d"),
         ("harbor-egress-sidecar", "e"),
+        ("zero", "f"),
     ):
+        if name == "zero" and not zero:
+            continue
         row = {
             "image": name,
             "ref": f"registry/{name}@sha256:" + digest * 64,
@@ -732,10 +735,32 @@ def _paired_record():
         }
         if name != "harbor-egress-sidecar":
             row.update(tag=f"registry/{name}:sha-" + "c" * 40, build_source="b" * 40)
+        if name in ("control-plane", "web", "zero"):
+            row.update(
+                private_commit="b" * 40,
+                build_private_commit="a" * 40,
+                hosted_profile="production",
+            )
         if name == "control-plane":
             row["alembic_head"] = "a1,b1"
         rows.append(row)
     return {"pair": _checked_pair(), "run_attempt": 2, "images": rows}
+
+
+@pytest.mark.parametrize("image", ["control-plane", "web", "zero"])
+def test_combined_images_bind_the_selected_private_commit(image):
+    """Reused digests can come from another build, but must name this pair."""
+    module = _load()
+    record = _paired_record(zero=True)
+    payload = module._payload(record, "owner/cloud", 3)
+    assert payload["zero"] == "registry/zero@sha256:" + "f" * 64
+    row = next(row for row in record["images"] if row["image"] == image)
+    row["private_commit"] = "a" * 40
+    with pytest.raises(ValueError, match=image):
+        module._payload(record, "owner/cloud", 3)
+    del row["private_commit"]
+    with pytest.raises((ValueError, KeyError)):
+        module._payload(record, "owner/cloud", 3)
 
 
 def _upload(artifact, filename, value):

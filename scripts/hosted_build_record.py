@@ -300,17 +300,20 @@ def _payload(record: dict[str, Any], hosted: str, run_number: int) -> dict[str, 
         "alembic_head": head,
         "zero": "",
     }
-    for name in (
-        "runtime",
-        "control-plane",
-        "plugin-run",
-        "web",
-        "zero",
-        "harbor-egress-sidecar",
+    private = pair["private"]["sha"]
+    for name, hosted_sha in (
+        ("runtime", None),
+        ("control-plane", private),
+        ("plugin-run", None),
+        ("web", private),
+        ("zero", private),
+        ("harbor-egress-sidecar", None),
     ):
         if name == "zero" and name not in rows:
             continue
         row = rows[name]
+        if hosted_sha and row.get("private_commit") != hosted_sha:
+            raise ValueError(f"wrong hosted revision for {name}")
         if row["commit"] != commit or not re.fullmatch(
             rf"[^@\s]+/{name}@sha256:[0-9a-f]{{64}}", row["ref"]
         ):
