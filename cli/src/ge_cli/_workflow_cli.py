@@ -133,6 +133,7 @@ class WorkflowCli:
     cwd_key: str | None = None
     #: Env vars a CLI sets in tool shells to identify its current lead session.
     session_env_vars: tuple[str, ...] = ()
+    child_env: str | None = None
     #: Wake kinds announcing a new prompt after `done`; empty cuts on prompt records.
     new_work_events: frozenset[str] = frozenset({"UserPromptSubmit"})
     #: Prompt time in UTC, "pending" while awaiting its hook, or None otherwise.
@@ -898,6 +899,7 @@ ANTIGRAVITY = WorkflowCli(
         "ANTIGRAVITY_CONVERSATION_ID",
     ),
     new_work_events=frozenset(),
+    child_env="ANTIGRAVITY_CONVERSATION_ID",
     prompt_time=_antigravity_prompt_time,
 )
 

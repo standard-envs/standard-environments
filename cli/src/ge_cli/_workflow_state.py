@@ -498,13 +498,17 @@ def _lane_key(lane: object) -> str:
 
 
 def _pick_group(
-    groups: dict[tuple[str, str], list[tuple[Path, dict[str, Any]]]], wanted_lane: str
+    groups: dict[tuple[str, str], list[tuple[Path, dict[str, Any]]]],
+    wanted_lane: str,
+    *,
+    unknown: bool = False,
 ) -> EndTarget:
     """Require a single run group, returning its EndTarget or refusing with a list."""
     if not groups:
         raise _push.PushRefused("no run to end")
-    if len(groups) > 1:
-        lines = ["more than one open run; set SE_WORKFLOW_RUN to choose one:"]
+    if len(groups) > 1 or unknown:
+        reason = "unknown conversation" if unknown else "more than one open run"
+        lines = [f"{reason}; set SE_WORKFLOW_RUN to choose one:"]
         for (lane, run), items in sorted(groups.items()):
             clis = sorted({str(r.get("cli") or "unknown") for _, r in items})
             lines.append(f"  - {run} ({', '.join(clis)}, lane {lane})")
@@ -527,9 +531,10 @@ def select_run_to_end(
 ) -> EndTarget:
     """Pick the run to end by name, calling session, or sole open run."""
     wanted_lane = lane_name()
+    routes = leads(project, workflow_id)
     lead_rows = [
         item
-        for item in leads(project, workflow_id)
+        for item in routes
         if (cli is None or item[1].get("cli") == cli)
         and (not wanted_lane or _lane_key(item[1].get("lane")) == wanted_lane)
     ]
@@ -546,18 +551,27 @@ def select_run_to_end(
         return EndTarget(named_run, wanted_lane or None, True, matched)
 
     rows = [clis[cli]] if cli and cli in clis else list(clis.values())
+    unknown = False
     env_matches = []
     for row in rows:
         for var in row.session_env_vars:
             if value := os.environ.get(var, "").strip():
-                env_matches.append((row.name, value))
+                env_matches.append((row.name, value, var == row.child_env))
                 break
     if env_matches:
         by_run: dict[tuple[str, str], list[tuple[Path, dict[str, Any]]]] = {}
-        for cname, sid in env_matches:
+        for cname, sid, child in env_matches:
+            unknown |= child
             for item in lead_rows:
                 meta = item[1]
-                if meta.get("cli") == cname and meta.get("session") == sid:
+                if meta.get("cli") != cname:
+                    continue
+                linked = child and sid in meta.get("files", {})
+                if linked and meta.get("closed"):
+                    lane = _lane_key(meta.get("lane"))
+                    identity = digest(workflow_id, lane, meta["run"], cname, sid)
+                    linked = (home() / "sessions" / f"{identity}.json").is_file()
+                if meta.get("session") == sid or linked:
                     key = (_lane_key(meta.get("lane")), str(meta["run"]))
                     by_run.setdefault(key, []).append(item)
         if len(by_run) > 1:
@@ -568,10 +582,19 @@ def select_run_to_end(
             } or by_run
         if by_run:
             return _pick_group(by_run, wanted_lane)
-        if len(env_matches) == 1:
+        if len(env_matches) == 1 and not unknown:
             return EndTarget(env_matches[0][1], wanted_lane or None, False, [])
 
     open_groups: dict[tuple[str, str], list[tuple[Path, dict[str, Any]]]] = {}
+    if not routes:
+        lead_rows = [
+            (path, r)
+            for path, r in sessions(project, workflow_id)
+            if r.get("last_sent_at")
+            and not r.get("parent_session")
+            and (cli is None or r.get("cli") == cli)
+            and (not wanted_lane or _lane_key(r.get("lane")) == wanted_lane)
+        ]
     for path, meta in lead_rows:
         run = meta.get("run")
         if (
@@ -583,7 +606,8 @@ def select_run_to_end(
             open_groups.setdefault((_lane_key(meta.get("lane")), run), []).append(
                 (path, meta)
             )
-    return _pick_group(open_groups, wanted_lane)
+    chosen = _pick_group(open_groups, wanted_lane, unknown=unknown)
+    return chosen if routes else EndTarget(chosen.run, chosen.lane, chosen.named, [])
 
 
 @contextmanager

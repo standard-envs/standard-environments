@@ -2717,3 +2717,134 @@ def test_new_codex_child_wake_before_prompt_wake(
     assert [b["run"] for b in platform.batches if b["session"] == "child"] == [
         sid + "-2"
     ]
+
+
+def test_current_child_resolves_root(
+    env: tuple[Path, _FakePlatform], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Antigravity may give done only the child conversation ID."""
+    from ge_cli._workflow_upload import upload
+
+    root, platform = env
+    lead, child = _ag_log(root, "parent"), _ag_log(root, "child")
+    lead.write_text(_ag_rec("USER_INPUT", "one", 290))
+    child.write_text(_ag_rec("USER_INPUT", "subtask", 291))
+    upload(_ag_event(lead, "parent", "PostInvocation"), cli="antigravity")
+    upload(
+        _ag_event(child, "child", "PostInvocation", root_id="parent"), cli="antigravity"
+    )
+    monkeypatch.setenv("ANTIGRAVITY_CONVERSATION_ID", "child")
+    res = CliRunner().invoke(app, ["workflow", "done", "--cli", "antigravity"])
+    assert res.exit_code == 0, res.output
+    assert platform.ends == [{"run": "parent"}]
+    with lead.open("a") as f:
+        f.write(_ag_rec("USER_INPUT", "two", 301))
+    upload(_ag_event(lead, "parent", "PostInvocation"), cli="antigravity")
+    retry = CliRunner().invoke(app, ["workflow", "done", "--cli", "antigravity"])
+    assert retry.exit_code == 1
+    assert "parent-2" in retry.output
+    assert platform.ends == [{"run": "parent"}]
+
+
+def test_before_lead_files(env: tuple[Path, _FakePlatform]) -> None:
+    """A pre-upgrade project has a single stored, uploaded open session."""
+    root, platform = env
+    sid = "old"
+    key = state.digest(WORKFLOW, "builder", sid, "claude-code", sid)
+    state.write_state(
+        state.home() / "sessions" / (key + ".json"),
+        dict(
+            workflow_id=WORKFLOW,
+            project=str(root),
+            lane="builder",
+            run=sid,
+            cli="claude-code",
+            session=sid,
+            seat=None,
+            last_batch=1,
+            last_step_id=1,
+            offset=140,
+            base_step=1,
+            base_tokens=0,
+            last_sent_at="2026-12-22T12:00:00Z",
+            pending=None,
+            stopped={},
+        ),
+    )
+    path, record = state.sessions(root, WORKFLOW)[0]
+    excluded: list[tuple[str, dict[str, Any]]] = [
+        ("finished", {"ended": True}),
+        ("child", {"parent_session": sid}),
+        ("unsent", {"last_sent_at": None, "last_batch": 0}),
+    ]
+    for name, overrides in excluded:
+        other = state.digest(WORKFLOW, "builder", name, "claude-code", name)
+        state.write_state(
+            path.with_name(other + ".json"),
+            dict(record, run=name, session=name, **overrides),
+        )
+    platform.runs["builder", sid] = dict(id=str(uuid4()), ended=False)
+    res = CliRunner().invoke(app, ["workflow", "done"])
+    assert res.exit_code == 0, res.output
+    assert platform.ends == [{"run": sid, "lane": "builder"}]
+    assert not state.leads(root, WORKFLOW)
+    assert json.loads(path.read_text()) == record
+    other = state.digest(WORKFLOW, "builder", "another", "claude-code", "another")
+    state.write_state(
+        path.with_name(other + ".json"), dict(record, run="another", session="another")
+    )
+    res = CliRunner().invoke(app, ["workflow", "done"])
+    assert res.exit_code == 1
+    assert "another" in res.output and "old" in res.output
+    assert len(platform.ends) == 1
+
+
+def test_unknown_conversation_lists_leads(
+    env: tuple[Path, _FakePlatform], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A current conversation without a known root cannot select a run by itself."""
+    from ge_cli._workflow_upload import upload
+
+    root, platform = env
+    lead = _ag_log(root, "parent")
+    lead.write_text(_ag_rec("USER_INPUT", "one", 290))
+    upload(_ag_event(lead, "parent", "PostInvocation"), cli="antigravity")
+    monkeypatch.setenv("ANTIGRAVITY_CONVERSATION_ID", "unknown")
+    result = CliRunner().invoke(app, ["workflow", "done", "--cli", "antigravity"])
+    assert result.exit_code == 1
+    assert "parent" in result.output
+    assert not platform.ends
+    monkeypatch.setenv("ANTIGRAVITY_ROOT_CONVERSATION_ID", "parent")
+    assert (
+        CliRunner().invoke(app, ["workflow", "done", "--cli", "antigravity"]).exit_code
+        == 0
+    )
+    assert platform.ends == [{"run": "parent"}]
+
+
+def test_previous_antigravity_child_discovered_late(
+    env: tuple[Path, _FakePlatform], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A child discovered after its run closes cannot end the new job."""
+    from ge_cli._workflow_upload import upload
+
+    root, platform = env
+    lead, child = _ag_log(root, "lead"), _ag_log(root, "child")
+    lead.write_text(_ag_rec("USER_INPUT", "first", 290))
+    upload(_ag_event(lead, "lead", "PostInvocation"), cli="antigravity")
+    assert CliRunner().invoke(app, ["workflow", "done"]).exit_code == 0
+    with lead.open("a") as f:
+        f.write(_ag_rec("USER_INPUT", "two", 300))
+    upload(_ag_event(lead, "lead", "PostInvocation"), cli="antigravity")
+    child.write_text(_ag_rec("USER_INPUT", "late", 295))
+    upload(
+        _ag_event(child, "child", "Stop", root_id="lead", fullyIdle=True),
+        cli="antigravity",
+    )
+    assert [b["run"] for b in platform.batches if b["session"] == "child"] == ["lead"]
+    monkeypatch.setenv("ANTIGRAVITY_CONVERSATION_ID", "child")
+    assert (
+        CliRunner().invoke(app, ["workflow", "done", "--cli", "antigravity"]).exit_code
+        == 1
+    )
+    assert platform.ends == [{"run": "lead"}]
