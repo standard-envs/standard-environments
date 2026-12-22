@@ -142,3 +142,21 @@ def test_real_ps_answers_the_question_asked(monkeypatch: pytest.MonkeyPatch) -> 
 def test_every_checked_cli_has_a_row() -> None:
     """A misspelt name in the table would switch the check off unseen."""
     assert _entry.SHARED_SERVERS.keys() <= WORKFLOW_CLIS.keys()
+
+
+@pytest.mark.parametrize(
+    ("caller", "expected"),
+    [
+        ("12 pts/5 /usr/bin/agy --model example\n", NAMES),
+        ("12 pts/5 /usr/bin/agy server\n", set()),
+        ("12 ? /usr/bin/agy --model example\n", set()),
+    ],
+    ids=["own-terminal", "shared-server", "headless"],
+)
+def test_antigravity_caller_selects_terminal_settings(
+    hook: Hook, caller: str, expected: set[str]
+) -> None:
+    """Antigravity keeps its own terminal settings but drops shared ones."""
+    hook.callers = [caller]
+    _entry.launch_hook("antigravity")
+    assert hook.kept == [expected]

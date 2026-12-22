@@ -165,7 +165,7 @@ def test_registry_defaults_to_claude_code() -> None:
     from ge_cli._workflow_cli import DEFAULT_CLI, WORKFLOW_CLIS
 
     assert DEFAULT_CLI == "claude-code"
-    assert set(WORKFLOW_CLIS) == {"claude-code", "codex"}
+    assert set(WORKFLOW_CLIS) == {"claude-code", "codex", "antigravity"}
 
 
 def test_synthetic_cli_row_uploads_without_claude_branches(

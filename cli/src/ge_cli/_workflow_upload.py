@@ -48,9 +48,7 @@ def _session(
             seat=os.environ.get("SE_WORKFLOW_SEAT") or None,
             last_batch=0,
             last_step_id=0,
-            offset=0,
-            base_step=0,
-            base_tokens=0,
+            **Session.INITIAL_CURSOR,
         )
     return Session(path, file, root, row)
 
@@ -92,6 +90,9 @@ def _flush(lead: Session, target: Destination, batches: list[list[str]]) -> None
             boundary = stopped.get(name)
             finished = False
             with active.record_refusal():
+                data = active.reset_history(target, data)
+                if target.cli.prepare_read is not None:
+                    data = target.cli.prepare_read(lead, active, target, data)
                 active.send(
                     target, data, final_at=boundary, force=force, batches=batches
                 )
@@ -115,7 +116,9 @@ def _flush(lead: Session, target: Destination, batches: list[list[str]]) -> None
         lead.save(ending=False, stopped=stopped)
 
 
-def _take_wakes(folder: Path, lead: Session) -> list[list[str]] | None:
+def _take_wakes(
+    folder: Path, lead: Session, adapter: WorkflowCli
+) -> list[list[str]] | None:
     """Coalesce the burst and save lifecycle changes before removing its wakes.
     Return the calls of each finished reply, or None when nothing is to be sent."""
     wakes = sorted(folder.glob("*.wake"))
@@ -135,6 +138,8 @@ def _take_wakes(folder: Path, lead: Session) -> list[list[str]] | None:
         event = json.loads(wake.read_text())
         send = send or not event.get("local", False)
         kind = event["kind"]
+        if adapter.note_wake is not None:
+            adapter.note_wake(lead, event)
         for name, file in event.get("files", {}).items():
             files = lead.row.setdefault("files", {}).setdefault(name, [])
             if file not in files:
@@ -197,7 +202,7 @@ def _enqueue(
             run,
             lead.row["session"],
         )
-        batches = _take_wakes(folder, lead)
+        batches = _take_wakes(folder, lead, adapter)
         if batches is None:
             return
         key = read_confined_text(state.key_path(workflow), root=state.home()).strip()
@@ -246,12 +251,16 @@ def upload(event: dict[str, Any], *, cli: str | None = None) -> None:
     accepted = adapter.accept_hook(event)
     if accepted is None:
         return
-    off = state.off_periods(project).off
+    periods = state.off_periods(project)
+    off = periods.off
     kind = accepted.wake["kind"]
+    if adapter.note_wake is not None:
+        accepted.wake["generation"] = len(periods.boundaries)
     if (
         off
         and kind != "SessionEnd"
         and not (kind == "SessionStart" and accepted.wake.get("resume"))
+        and adapter.record_off_hook is None
     ):
         return
     run = {"run": state.run_name() or accepted.session_id}
@@ -266,6 +275,10 @@ def upload(event: dict[str, Any], *, cli: str | None = None) -> None:
         run,
         accepted.session_id,
     )
+    if off and kind not in ("SessionEnd", "SessionStart"):
+        if adapter.record_off_hook is not None:
+            adapter.record_off_hook(lead, accepted)
+        return
     if off and kind == "SessionStart" and not lead.started:
         return
     _enqueue(adapter, lead, accepted.wake, run, local=off)

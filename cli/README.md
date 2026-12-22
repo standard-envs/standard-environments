@@ -292,8 +292,8 @@ have a saved key for, the project sends sessions there unless you run
 
 `se workflow off` stops tracing for this project for your user. Work done
 while it is off is never sent.
-Connect again to resume. The uploader skips a turn that spans either switch,
-including its tool results. If an uploaded lead session ends while tracing
+Connect again to resume. Claude Code and Codex skip a turn that spans either
+switch, including its tool results. If an uploaded lead session ends while tracing
 is off, its next hook after reconnect sends the end unless the session resumes.
 Without another hook, end the run on the run page. A wholly private session
 sends nothing.
@@ -373,3 +373,28 @@ credential shapes and your login and workflow keys are masked too. Exact masking
 values too short or repetitive to replace safely, and may miss a value that a tool has
 re-encoded, for example as base64. The worker reads only the session files Codex names,
 under `sessions` in that Codex folder.
+
+#### Antigravity
+
+Run `se workflow connect <workflow-id> --cli antigravity` to add workflow hooks to
+`~/.gemini/config/hooks.json`, keeping your existing hooks. Trust the project in
+Antigravity, then work in `agy`. The worker reads only the named transcript in the
+Antigravity folder. Token totals include cached input when the log reports it.
+Tool results with no recorded call link appear separately, and
+subagents show under the session you started. Without a named run, `/clear` starts a
+new run; resume continues the existing session. A Stop does not end the run: use
+`se workflow done` or **End run** on the page. A canceled reply appears after your next
+prompt finishes; if you close Antigravity right after canceling, that reply is not sent.
+If work spans a tracing switch,
+sending waits until Antigravity reports that session idle; steps already sent stay,
+and an idle stop while tracing is off also counts. Antigravity records without fractional timestamps
+in the same second as `connect` or `off` are not sent.
+
+Antigravity hooks use `SE_WORKFLOW_ID`, `SE_WORKFLOW_RUN`, `SE_WORKFLOW_LANE` and
+`SE_WORKFLOW_SEAT` from their own terminal process. Hooks from a shared server, a
+headless process or an unreadable caller ignore them, so each lead session uses the
+project file and its own run. `se workflow status` still reads `SE_WORKFLOW_ID`;
+`se workflow done` reads the ID, run and lane. Unset those overrides before checking
+or ending a run that ignored them. The installed hooks keep the Python, the `se`
+package and the user package folder that ran connect. Run connect again after moving
+installations. Anyone who can write to a project can change a package installed inside it.
