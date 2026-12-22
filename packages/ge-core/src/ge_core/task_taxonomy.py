@@ -21,7 +21,7 @@ SUBSCRIPTION_ROUTES_DEFAULT = "agy/gemini-3.8-flash:low,codex/gpt-6-sol:low"
 _SUBSCRIPTION_ROUTE = re.compile(
     r"(agy|codex)/[A-Za-z0-9][A-Za-z0-9._-]*(:(low|medium|high))?"
 )
-TAXONOMY_CLASSIFIER_VERSION = "openrouter-jev-1.13+structured-fallback-v2"
+TAXONOMY_CLASSIFIER_VERSION = "openrouter-jev-1.13+structured-fallback-v3"
 TAXONOMY_REPORT_FORMAT = "ge.task-taxonomy-classification/v1"
 #: Floor for a primary's confidence, except a low_confidence_best_guess primary;
 #: settings may only raise it. Secondaries keep their own 0.90 floor.
@@ -197,6 +197,15 @@ _DOMAIN_TERMS = _terms(
             "cybersecurity",
             "Cybersecurity",
             "Security, privacy, threats, vulnerabilities, and defensive practices.",
+        ),
+        # Review, shown invalid: Engineering needs no matching exclusion. The classifier
+        # reads both definitions together, and this one draws the line between them.
+        (
+            "robotics",
+            "Robotics & Embodied AI",
+            "Robot manipulation, locomotion, navigation, control, and embodied "
+            "agents acting in a real or simulated world; designing the machine "
+            "itself is engineering.",
         ),
     ),
 )
