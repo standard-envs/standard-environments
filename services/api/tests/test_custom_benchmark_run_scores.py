@@ -1161,7 +1161,14 @@ async def test_public_candidate_shortcut_requires_live_repeatable_proof(
         repeatable=state != "pause",
     )
     assert session.scalar.await_count == 2
-    for call in session.scalar.await_args_list:
+    outcomes = (TrialOutcome.eligible.key, TrialOutcome.ungraded.key)
+    for call, expected in zip(session.scalar.await_args_list, outcomes, strict=True):
+        assert {
+            node.key
+            for node in sa.sql.visitors.iterate(call.args[0])
+            if getattr(node, "table", None) is TrialOutcome.__table__
+            and node.key in outcomes
+        } == {expected}
         assert ([late] in bound_values(call.args[0])) is (
             state in {"archived", "deleting"}
         )
