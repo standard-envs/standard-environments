@@ -887,102 +887,101 @@ def test_hosted_only_migration_triggers_migrate_while_hosted_docs_skip(
     assert run_check(["docs/old.py"], renamed_from=versions) == "migrate=true"
 
 
+@pytest.mark.parametrize(
+    "scenario", ["absent", "public", "expired_pair", "broken_download", "paired"]
+)
 def test_pair_step_distinguishes_absent_artifact_from_download_failure(
-    tmp_path: Path,
+    tmp_path: Path, scenario: str
 ) -> None:
-    """Missing artifact falls back to public-only; a download failure fails the step."""
-    (pair_step,) = [
-        s for s in workflow()["jobs"]["pending"]["steps"] if s.get("id") == "pair"
-    ]
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    (bin_dir / "gh").write_text(
-        "#!/usr/bin/env bash\n"
-        "set -euo pipefail\n"
-        'if [[ "$1" == "api" ]]; then\n'
-        '  jq -r "$4" <<< "$FAKE_ARTIFACTS"\n'
-        "  exit 0\n"
-        "fi\n"
-        'if [[ "$1" == "run" && "$2" == "download" ]]; then\n'
-        '  [[ "${FAIL_DOWNLOAD:-0}" == "1" ]] && { echo "boom" >&2; exit 1; }\n'
-        '  mkdir -p "${@: -1}"\n'
-        '  printf \'%s\' "$FAKE_RECORD" > "${@: -1}/hosted-image-build.json"\n'
-        "  exit 0\n"
-        "fi\n"
-        "exit 1\n"
+    """An optional public cache miss is distinct from losing a paired Build."""
+    from test_hosted_build_record_script import _paired_record, _record, _upload
+
+    steps = workflow()["jobs"]["pending"]["steps"]
+    pair_step = next(s for s in steps if s.get("id") == "pair")
+    relay = next(s for s in steps if s.get("with", {}).get("name") == "hosted-release")
+    assert relay["if"] == pair_step["if"] == "vars.HOSTED_READER_APP_ID != ''"
+    assert relay["with"]["if-no-files-found"] == "error"
+    assert relay["with"]["path"] == "${{ runner.temp }}/hosted-release.json"
+    assert steps.index(pair_step) < steps.index(relay)
+    run, artifact, _, public_rows = _record()
+    run["run_number"] = 5
+    record = _paired_record()
+    if scenario == "public":
+        del record["pair"]
+        record["images"] = public_rows
+    blob = _upload(artifact, "hosted-image-build.json", record)
+    (tmp_path / "record.zip").write_bytes(blob)
+    gh = tmp_path / "gh"
+    gh.write_text(
+        '#!/usr/bin/env bash\nset -eu\ncase "$2" in\n'
+        '  */runs/14) echo "$BUILD" ;;\n'
+        '  */runs/14/artifacts*) echo "$ARTIFACTS" ;;\n'
+        '  */attempts/2/jobs) echo "$JOBS" ;;\n'
+        '  */artifacts/38/zip) [[ "$SCENARIO" != broken_download ]] || exit 1\n'
+        '    cat "$RUNNER_TEMP/record.zip" ;;\n'
+        "  *) exit 2 ;;\nesac\n"
     )
-    (bin_dir / "gh").chmod(0o755)
-    workspace = tmp_path / "ws"
-    helper = workspace / "scripts" / "retry_network.sh"
-    helper.parent.mkdir(parents=True)
-    shutil.copy2(ROOT / "scripts" / "retry_network.sh", helper)
-    runner_temp = tmp_path / "temp"
-    runner_temp.mkdir()
-
-    def run_pair(
-        artifacts: str, *, fail_download: bool = False, record: str = "{}"
-    ) -> tuple[int, str]:
-        """Execute the pending pair-lookup step under stubbed gh."""
-        out = tmp_path / "gh_output"
-        out.write_text("")
-        done = subprocess.run(
-            ["bash", "-c", pair_step["run"]],
-            cwd=workspace,
-            env={
-                **os.environ,
-                "PATH": f"{bin_dir}:{os.environ['PATH']}",
-                "GITHUB_REPOSITORY": "davidbzyk/general-environments",
-                "GITHUB_OUTPUT": str(out),
-                "RUNNER_TEMP": str(runner_temp),
-                "SHA": "a" * 40,
-                "BUILD_RUN_ID": "42",
-                "READER_APP_ID": "123",
-                "FAKE_ARTIFACTS": artifacts,
-                "FAIL_DOWNLOAD": "1" if fail_download else "0",
-                "FAKE_RECORD": record,
-            },
-            capture_output=True,
-            text=True,
-        )
-        return done.returncode, out.read_text().strip()
-
-    absent = json.dumps({"artifacts": []})
-    assert run_pair(absent) == (0, "hosted_sha=")
-
-    present = json.dumps({"artifacts": [{"id": 7, "expired": False}]})
-    public_only = json.dumps({"run_attempt": 1, "images": []})
-    assert run_pair(present, record=public_only) == (0, "hosted_sha=")
-
-    hosted_sha = "f" * 40
-    paired = json.dumps(
-        {
-            "run_attempt": 1,
-            "images": [
-                {
-                    "image": "control-plane",
-                    "tag": "r/control-plane:content-1",
-                    "ref": f"r/control-plane@sha256:{'a' * 64}",
-                    "commit": "c" * 40,
-                }
-            ],
-            "pair": {
-                "release_id": "101-1",
-                "public": {
-                    "repository": "standard-envs/standard-environments",
-                    "sha": "c" * 40,
-                    "check_run_id": 1001,
-                },
-                "private": {
-                    "repository": "standard-envs/standard-environments-cloud",
-                    "sha": hosted_sha,
-                    "check_run_id": 2002,
-                },
-            },
-        }
+    gh.chmod(0o755)
+    job = {
+        "name": "build",
+        "conclusion": "success",
+        "steps": [
+            {
+                "name": "Check out the hosted revision",
+                "conclusion": "skipped" if scenario == "absent" else "success",
+            }
+        ],
+    }
+    output = tmp_path / "output"
+    done = subprocess.run(
+        ["bash", "-c", pair_step["run"]],
+        cwd=ROOT,
+        env={
+            "PATH": f"{tmp_path}:{os.environ['PATH']}",
+            "HOME": str(tmp_path),
+            "GITHUB_REPOSITORY": "owner/ge",
+            "HOSTED_REPOSITORY": "owner/cloud",
+            "GITHUB_OUTPUT": str(output),
+            "RUNNER_TEMP": str(tmp_path),
+            "SHA": "c" * 40,
+            "BUILD_RUN_ID": "14",
+            "SCENARIO": scenario,
+            "BUILD": json.dumps(run),
+            "JOBS": json.dumps([{"jobs": [job]}]),
+            "ARTIFACTS": json.dumps(
+                [
+                    {
+                        "artifacts": []
+                        if scenario in ("absent", "expired_pair")
+                        else [artifact]
+                    }
+                ]
+            ),
+        },
+        capture_output=True,
+        text=True,
     )
-    assert run_pair(present, record=paired) == (0, f"hosted_sha={hosted_sha}")
-    rc, _ = run_pair(present, fail_download=True)
-    assert rc != 0
+    selection = tmp_path / "hosted-release.json"
+    if scenario in ("broken_download", "expired_pair"):
+        assert done.returncode != 0
+        assert not selection.exists()
+        return
+    assert done.returncode == 0, done.stderr
+    result = json.loads(selection.read_text())
+    if scenario in ("absent", "public"):
+        assert output.read_text().splitlines() == [
+            "hosted_sha=",
+            "release_id=",
+            "alembic_head=",
+        ]
+        assert result == {"commit": "c" * 40, "release_id": None, "payload": None}
+    else:
+        assert output.read_text().splitlines() == [
+            "hosted_sha=" + "b" * 40,
+            "release_id=14-2",
+            "alembic_head=a1,b1",
+        ]
+        assert result["payload"]["web"] == "registry/web@sha256:" + "a" * 64
 
 
 def test_migrate_hosted_checkout_and_assembly_match_build_contract() -> None:

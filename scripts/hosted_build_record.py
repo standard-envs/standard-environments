@@ -77,31 +77,41 @@ def _artifacts(repository: str) -> Iterator[tuple[dict[str, Any], dict[str, Any]
         if type(run_id) is not int:
             raise ValueError("unexpected Build producer id")
         run = json.loads(_api(repository, f"runs/{run_id}"))
-        if (
-            run["path"] == _WORKFLOW
-            and run["head_branch"] == "main"
-            and run["event"] in ("workflow_run", "workflow_dispatch")
-            and run["conclusion"] == "success"
-            and run["head_repository"]["full_name"] == repository
-            and type(run["id"]) is int
-            and run["id"] == run_id
-            and type(run["run_attempt"]) is int
-        ):
+        if _producer(run, repository, run_id):
             yield artifact, run
+
+
+def _producer(run: dict[str, Any], repository: str, run_id: int) -> bool:
+    """Accept a successful main Build from this repository."""
+    return (
+        run["path"] == _WORKFLOW
+        and run["head_branch"] == "main"
+        and run["event"] in ("workflow_run", "workflow_dispatch")
+        and run["conclusion"] == "success"
+        and run["head_repository"]["full_name"] == repository
+        and type(run["id"]) is int
+        and run["id"] == run_id
+        and type(run["run_attempt"]) is int
+    )
+
+
+def _archive(repository: str, artifact: dict[str, Any], filename: str) -> Any:
+    """Verify the digest before reading the one expected JSON file."""
+    archive = _api(repository, f"artifacts/{artifact['id']}/zip")
+    digest = "sha256:" + hashlib.sha256(archive).hexdigest()
+    if artifact["digest"] != digest:
+        raise ValueError("Build artifact digest mismatch")
+    with zipfile.ZipFile(io.BytesIO(archive)) as files:
+        if files.namelist() != [filename]:
+            raise ValueError("unexpected Build archive contents")
+        return json.loads(files.read(filename))
 
 
 def _record(
     repository: str, artifact: dict[str, Any], run: dict[str, Any]
 ) -> dict[str, Any]:
     """Check the archive and bind a paired record to the producing run attempt."""
-    archive = _api(repository, f"artifacts/{artifact['id']}/zip")
-    digest = "sha256:" + hashlib.sha256(archive).hexdigest()
-    if artifact["digest"] != digest:
-        raise ValueError("Build artifact digest mismatch")
-    with zipfile.ZipFile(io.BytesIO(archive)) as files:
-        if files.namelist() != [_FILE]:
-            raise ValueError("unexpected Build archive contents")
-        record = json.loads(files.read(_FILE))
+    record = _archive(repository, artifact, _FILE)
     if (
         not isinstance(record, dict)
         or type(record.get("run_attempt")) is not int
@@ -227,13 +237,18 @@ def resolve_pair() -> dict[str, Any]:
         raise ValueError("public main has no successful CI push for this SHA")
     ref = json.loads(_read(hosted, "git/ref/heads/main", private=True, paginate=False))
     private = _checked(hosted, ref["object"]["sha"], private=True)
-    prior = _previous_private(repository, hosted, current_checked=private is not None)
+    applied = json.loads(os.environ.get("APPLIED_PRIVATE", "null"))
+    if applied is not None and not _source_valid(applied, hosted):
+        raise ValueError("unexpected applied hosted source")
+    prior = _previous_private(
+        repository, hosted, current_checked=private is not None or applied is not None
+    )
     if not private:
         print(
             "No successful hosted marker for main, retaining the previous selection.",
             file=sys.stderr,
         )
-        private = prior
+        private = applied or prior
     if private is None:
         return {"private_changed": False, "pair": None}
     run_id = os.environ["GITHUB_RUN_ID"]
@@ -247,14 +262,167 @@ def resolve_pair() -> dict[str, Any]:
     }
 
 
-def main() -> None:
-    """Write the selected pair for admission or the legacy image list for reuse."""
-    target = Path(sys.argv[1])
-    result = (
-        resolve_pair()
-        if sys.argv[2:] == ["--resolve"]
-        else previous_build(os.environ["GITHUB_REPOSITORY"])
+def _artifact(repository: str, run_id: int, name: str) -> dict[str, Any] | None:
+    """Find the named artifact of this run alone, including across pages."""
+    pages = json.loads(
+        _read(repository, f"actions/runs/{run_id}/artifacts?name={name}", paginate=True)
     )
+    matches = [
+        item
+        for page in pages
+        for item in page["artifacts"]
+        if item["name"] == name and item["expired"] is False
+    ]
+    if not matches:
+        return None
+    (artifact,) = matches
+    if artifact["workflow_run"]["id"] != run_id or type(artifact["id"]) is not int:
+        raise ValueError("wrong artifact producer")
+    return artifact
+
+
+def _payload(record: dict[str, Any], hosted: str, run_number: int) -> dict[str, Any]:
+    """Project one verified Build onto the fields consumed by Deploy and rollback."""
+    pair = record["pair"]
+    if not _source_valid(pair["private"], hosted):
+        raise ValueError("wrong hosted source")
+    commit = pair["public"]["sha"]
+    rows = {row["image"]: row for row in record["images"]}
+    if len(rows) != len(record["images"]):
+        raise ValueError("duplicate release image")
+    head = rows["control-plane"]["alembic_head"]
+    if not isinstance(head, str) or not head:
+        raise ValueError("missing paired migration heads")
+    payload = {
+        "commit": commit,
+        "pair": pair,
+        "run_number": run_number,
+        "alembic_head": head,
+        "zero": "",
+    }
+    for name in (
+        "runtime",
+        "control-plane",
+        "plugin-run",
+        "web",
+        "zero",
+        "harbor-egress-sidecar",
+    ):
+        if name == "zero" and name not in rows:
+            continue
+        row = rows[name]
+        if row["commit"] != commit or not re.fullmatch(
+            rf"[^@\s]+/{name}@sha256:[0-9a-f]{{64}}", row["ref"]
+        ):
+            raise ValueError(f"invalid release image: {name}")
+        key = "sidecar" if name == "harbor-egress-sidecar" else name.replace("-", "_")
+        payload[key] = row["ref"]
+    payload["billing_job"] = payload["control_plane"]
+    return payload
+
+
+def _build_runs(repository: str, sha: str, selected: str) -> Iterator[dict[str, Any]]:
+    """Use the preflight run, or find the built tip for a manual Migrate."""
+    if selected:
+        run_id = int(selected)
+        run = json.loads(_read(repository, f"actions/runs/{run_id}", paginate=False))
+        if not _producer(run, repository, run_id) or run["head_sha"] != sha:
+            raise ValueError("selected Build no longer matches this release")
+        yield run
+        return
+    path = (
+        f"actions/workflows/build-images.yml/runs?head_sha={sha}"
+        "&branch=main&status=success&per_page=100"
+    )
+    pages = json.loads(_read(repository, path, paginate=True))
+    for page in pages:
+        for run in page["workflow_runs"]:
+            if (
+                run["head_sha"] == sha
+                and run["display_title"] == f"Build images {sha}"
+                and _producer(run, repository, run["id"])
+            ):
+                yield run
+
+
+def select_release(
+    repository: str, hosted: str, sha: str, selected: str
+) -> dict[str, Any]:
+    """Freeze the selected attempt before Migrate, including a no-migration run."""
+    public = {"commit": sha, "release_id": None, "payload": None}
+    for run in _build_runs(repository, sha, selected):
+        run_id = run["id"]
+        artifact = _artifact(repository, run_id, _NAME)
+        if artifact is None:
+            # An expired paired record must not turn into a public rebuild.
+            path = f"actions/runs/{run_id}/attempts/{run['run_attempt']}/jobs"
+            pages = json.loads(_read(repository, path, paginate=True))
+            jobs = [
+                job for page in pages for job in page["jobs"] if job["name"] == "build"
+            ]
+            (job,) = jobs
+            if job["conclusion"] == "skipped" and not selected:
+                continue
+            if job["conclusion"] != "success" or any(
+                step["name"] == "Check out the hosted revision"
+                and step["conclusion"] == "success"
+                for step in job["steps"]
+            ):
+                raise ValueError("missing selected Build record")
+            return public
+        record = _record(repository, artifact, run)
+        if "pair" not in record:
+            return public
+        payload = _payload(record, hosted, run["run_number"])
+        return {
+            "commit": sha,
+            "release_id": payload["pair"]["release_id"],
+            "payload": payload,
+        }
+    return public
+
+
+def migration_release(repository: str, run_id: int, sha: str) -> dict[str, Any] | None:
+    """Read the selection of the triggering Migrate, never a later Build."""
+    artifact = _artifact(repository, run_id, "hosted-release")
+    if artifact is None:
+        raise ValueError("missing Migrate release selection")
+    choice = _archive(repository, artifact, "hosted-release.json")
+    payload = choice["payload"]
+    if choice["commit"] != sha or (
+        payload is None and choice["release_id"] is not None
+    ):
+        raise ValueError("wrong Migrate selection")
+    if payload is not None and (
+        payload["commit"] != sha
+        or payload["pair"]["public"]["sha"] != sha
+        or payload["pair"]["release_id"] != choice["release_id"]
+    ):
+        raise ValueError("wrong Migrate release ID or public commit")
+    return payload
+
+
+def main() -> None:
+    """Resolve, reuse, or transfer a release between trusted workflow runs."""
+    target = Path(sys.argv[1])
+    repository = os.environ["GITHUB_REPOSITORY"]
+    result: Any
+    match sys.argv[2:]:
+        case ["--resolve"]:
+            result = resolve_pair()
+        case ["--select"]:
+            result = select_release(
+                repository,
+                os.environ["HOSTED_REPOSITORY"],
+                os.environ["SHA"],
+                os.environ["BUILD_RUN_ID"],
+            )
+        case ["--migrated", run_id, sha]:
+            result = migration_release(repository, int(run_id), sha)
+        case []:
+            result = previous_build(repository)
+        case _:
+            raise SystemExit("unknown Build record operation")
     target.write_text(json.dumps(result))
 
 

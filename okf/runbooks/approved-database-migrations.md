@@ -124,6 +124,13 @@ of its release commit on fetched `main`. The Migrate completion event starts the
 after success, with its own schema check. Failed or unknown schema records
 still hold deployment, including manual rollbacks.
 
+With hosted selection enabled, the pending job saves its selected Build
+attempt and digest payload or an explicit public-only choice in the
+`hosted-release` artifact. Deploy reads this run's choice even if the
+schema needs no upgrade. Only a migration that runs opens a database
+Deployment. A later code-only release checks its expected heads against
+the latest migration record.
+
 The job exchanges GitHub's OIDC token for the dedicated Cloud SQL
 migrator identity. When `pending` selects a paired hosted SHA from Build's
 `hosted-image-build` record (and checks private `migrations/versions/`,
@@ -136,7 +143,9 @@ against both repositories (public behind-main plus CI; hosted main or a commit
 behind it, without a duplicate CI query since Build already qualified the pair,
 and without refusing one that lacks hosted main's newer migrations, because Build
 keeps the last checked hosted revision while the tip is unchecked), records
-`{public_commit, private_commit}` on the `task=database-migration` Deployment payload, and stages the two-chain tree via `.hosted/scripts/assemble_migrations.py`
+`public_commit`, `private_commit`, `release_id` and the control-plane image's
+comma-joined effective heads (`alembic_head`) on the `task=database-migration`
+Deployment payload, and stages the two-chain tree via `.hosted/scripts/assemble_migrations.py`
 before upgrading (and removes `.hosted` under `always()`). A pair older than the
 hosted head already in the database stops at `Can't locate revision` and applies
 nothing. Migrate's Deployment is already open by then, so that failure holds

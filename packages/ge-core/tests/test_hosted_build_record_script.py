@@ -702,3 +702,140 @@ def test_unchecked_tip_and_unreadable_history_cannot_drop_private_code(
     with pytest.raises(subprocess.CalledProcessError):
         _resolve(tmp_path, monkeypatch, marker=marker, unavailable=unavailable)
     assert not (tmp_path / "selection.json").exists()
+
+
+def test_failed_marker_uses_applied_private_instead_of_unreleased_build(
+    tmp_path, monkeypatch
+):
+    """A newer Build can have failed during deployment after uploading its record."""
+    applied = {"repository": "owner/cloud", "sha": "a" * 40, "check_run_id": 8}
+    monkeypatch.setenv("APPLIED_PRIVATE", json.dumps(applied))
+    selected = _resolve(tmp_path, monkeypatch, marker="failure")
+    assert selected["pair"]["private"] == applied
+    assert selected["private_changed"] is True
+
+
+def _paired_record():
+    """A Build reusing an older runtime and carrying the composed schema head."""
+    rows = []
+    for name, digest in (
+        ("web", "a"),
+        ("control-plane", "b"),
+        ("runtime", "c"),
+        ("plugin-run", "d"),
+        ("harbor-egress-sidecar", "e"),
+    ):
+        row = {
+            "image": name,
+            "ref": f"registry/{name}@sha256:" + digest * 64,
+            "commit": "c" * 40,
+        }
+        if name != "harbor-egress-sidecar":
+            row.update(tag=f"registry/{name}:sha-" + "c" * 40, build_source="b" * 40)
+        if name == "control-plane":
+            row["alembic_head"] = "a1,b1"
+        rows.append(row)
+    return {"pair": _checked_pair(), "run_attempt": 2, "images": rows}
+
+
+def _upload(artifact, filename, value):
+    """Build the single-file archive and its Actions metadata."""
+    archive = io.BytesIO()
+    with zipfile.ZipFile(archive, "w") as files:
+        files.writestr(filename, json.dumps(value))
+    blob = archive.getvalue()
+    artifact["digest"] = "sha256:" + hashlib.sha256(blob).hexdigest()
+    return blob
+
+
+@pytest.mark.parametrize(
+    "bad",
+    ["attempt", "digest", "commit", "image", "duplicate", "private", "head", "missing"],
+)
+def test_selected_build_never_substitutes_stale_digests(monkeypatch, bad):
+    """Selection errors cannot become a request to rebuild from the public tag."""
+    module = _load()
+    run, artifact, _, _ = _record()
+    run["run_number"] = 3
+    record = _paired_record()
+    if bad == "attempt":
+        record["run_attempt"] = 1
+    elif bad == "commit":
+        record["images"][0]["commit"] = "e" * 40
+    elif bad == "image":
+        record["images"][0]["ref"] = record["images"][1]["ref"]
+    elif bad == "duplicate":
+        record["images"].append(record["images"][0])
+    elif bad == "private":
+        record["pair"]["private"]["repository"] = "other/cloud"
+    elif bad == "head":
+        del record["images"][1]["alembic_head"]
+    elif bad == "missing":
+        record["images"].pop()
+    blob = _upload(artifact, "hosted-image-build.json", record)
+    if bad == "digest":
+        blob += b"corrupt"
+    responses = {
+        "actions/runs/14": run,
+        "actions/runs/14/artifacts?name=hosted-image-build": [
+            {"artifacts": [artifact]}
+        ],
+    }
+    monkeypatch.setattr(
+        module, "_read", lambda repo, path, **kw: json.dumps(responses[path]).encode()
+    )
+    monkeypatch.setattr(module, "_api", lambda *args: blob)
+    with pytest.raises((ValueError, KeyError)):
+        module.select_release("owner/ge", "owner/cloud", "c" * 40, "14")
+
+
+def test_dispatch_uses_the_built_run_and_deploy_reads_only_migrates_choice(monkeypatch):
+    """A later Build or a no-op must not replace the selected digests."""
+    module = _load()
+    run, artifact, _, _ = _record()
+    sha = "c" * 40
+    run.update(run_number=3, display_title=f"Build images {sha}")
+    record = _paired_record()
+    blob = _upload(artifact, "hosted-image-build.json", record)
+    responses = {
+        (
+            f"actions/workflows/build-images.yml/runs?head_sha={sha}"
+            "&branch=main&status=success&per_page=100"
+        ): [
+            {"workflow_runs": [{**run, "id": 15}]},
+            {"workflow_runs": [run]},
+        ],
+        "actions/runs/15/artifacts?name=hosted-image-build": [{"artifacts": []}],
+        "actions/runs/15/attempts/2/jobs": [
+            {"jobs": [{"name": "build", "conclusion": "skipped"}]}
+        ],
+        "actions/runs/14/artifacts?name=hosted-image-build": [
+            {"artifacts": [artifact]}
+        ],
+    }
+    monkeypatch.setattr(
+        module, "_read", lambda repo, path, **kw: json.dumps(responses[path]).encode()
+    )
+    monkeypatch.setattr(module, "_api", lambda *args: blob)
+    choice = module.select_release("owner/ge", "owner/cloud", sha, "")
+    assert choice["release_id"] == "14-2"
+    relay = {**artifact, "name": "hosted-release", "id": 51, "workflow_run": {"id": 71}}
+    blob = _upload(relay, "hosted-release.json", choice)
+    responses = {
+        "actions/runs/71/artifacts?name=hosted-release": [{"artifacts": [relay]}]
+    }
+    payload = module.migration_release("owner/ge", 71, sha)
+    assert payload["pair"] == _checked_pair()
+    assert payload["alembic_head"] == "a1,b1"
+    assert payload["web"] == "registry/web@sha256:" + "a" * 64
+    assert payload["billing_job"] == "registry/control-plane@sha256:" + "b" * 64
+    assert payload["sidecar"] == "registry/harbor-egress-sidecar@sha256:" + "e" * 64
+    assert payload["zero"] == ""
+    with pytest.raises(ValueError):
+        module.migration_release("owner/ge", 71, "d" * 40)
+    blob = _upload(relay, "hosted-release.json", {**choice, "release_id": "14-3"})
+    with pytest.raises(ValueError):
+        module.migration_release("owner/ge", 71, sha)
+    responses["actions/runs/71/artifacts?name=hosted-release"] = [{"artifacts": []}]
+    with pytest.raises(ValueError):
+        module.migration_release("owner/ge", 71, sha)

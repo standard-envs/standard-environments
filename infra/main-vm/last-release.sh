@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # One fact about production releases from GitHub Deployments (KTD9), per mode: a release's
 # commit or payload, the newest attempt, the database's schema, or a gateway or Terraform apply.
-# Usage: last-release.sh sha | payload [<commit>] | billing-digest <commit> | newest-state | newest-sha | pending-args | schema-sha [<older-commit>] | gateway-sha | gateway-failed | terraform-sha | terraform-failed | state <id>
+# Usage: last-release.sh sha | payload [<commit|release-id>] | last-payload | newest-payload | billing-digest <commit> | newest-state | newest-sha | pending-args | schema-sha [<older-commit>] | gateway-sha | gateway-failed | terraform-sha | terraform-failed | state <id>
 set -euo pipefail
 
 # GitHub API reads use the helper to retry transient network failures (STA-198).
 retry_network="$(dirname "${BASH_SOURCE[0]}")/../../scripts/retry_network.sh"
-mode="${1:?usage: last-release.sh sha | payload [<commit>] | billing-digest <commit> | newest-state | newest-sha | pending-args | schema-sha [<older-commit>] | gateway-sha | gateway-failed | terraform-sha | terraform-failed | state <id>}"
+mode="${1:?usage: last-release.sh sha | payload [<commit|release-id>] | last-payload | newest-payload | billing-digest <commit> | newest-state | newest-sha | pending-args | schema-sha [<older-commit>] | gateway-sha | gateway-failed | terraform-sha | terraform-failed | state <id>}"
 want="${2:-}"
 repo="${GITHUB_REPOSITORY:?set GITHUB_REPOSITORY (owner/name)}"
 
@@ -22,14 +22,17 @@ state_of() {
   echo "${state}"
 }
 
-# `<id>:<sha>` of the newest successful Deployment to $1 (query $2, commit $3 if given),
+# `<id>:<sha>` of the newest successful Deployment to $1 (query $2, commit $3 or release ID $4),
 # reading statuses only until it is found. Substitutions drop errexit: errors return 1.
 # Review (pre-push), shown not a defect: it reads one status per attempt since the last success;
 # the longest such run on record is 2 releases and 5 migration runs (2026-11-10).
 newest_success() {
-  local listed deployment state
+  local listed deployment state filter='.[]'
+  if [[ -n "${4:-}" ]]; then
+    filter+=" | select(.payload.pair.release_id == \"$4\")"
+  fi
   listed="$("$retry_network" gh api --paginate "repos/${repo}/deployments?environment=$1&per_page=100$2" \
-    --jq '.[] | "\(.id):\(.sha)"')" || return 1
+    --jq "$filter"' | "\(.id):\(.sha)"')" || return 1
   for deployment in ${listed}; do
     [[ -z "${3:-}" || "${deployment#*:}" == "$3" ]] || continue
     state="$(state_of "${deployment%%:*}")" || return 1
@@ -115,6 +118,12 @@ if [[ "${mode}" == pending-args ]]; then
   exit 0
 fi
 
+if [[ "${mode}" == newest-payload ]]; then
+  "$retry_network" gh api "repos/${repo}/deployments?environment=production&task=main-vm-release&per_page=1" \
+    --jq '.[0].payload // {}'
+  exit 0
+fi
+
 if [[ "${mode}" == newest-state || "${mode}" == newest-sha ]]; then
   # The newest deploy.yml attempt, successful or not; empty with none on record.
   newest="$("$retry_network" gh api "repos/${repo}/deployments?environment=production&task=main-vm-release&per_page=1" \
@@ -138,14 +147,16 @@ if [[ "${mode}" == schema-sha ]]; then
   # A failed or missing run leaves the database head unknown (STA-245).
   runbook=okf/runbooks/approved-database-migrations.md
   newest="$("$retry_network" gh api "repos/${repo}/deployments?environment=production&task=database-migration&per_page=1" \
-    --jq '.[0] // empty | "\(.id):\(.sha)"')" || exit 1
+    --jq '.[0] // empty | "\(.id):\(.sha)" + (if .payload.private_commit then
+      ":\(.payload.release_id):\(.payload.alembic_head)" else "" end)')" || exit 1
   if [[ -z "${newest}" ]]; then
     echo "last-release: no applied migration on record, so the database head is unknown;" \
       "get a migration run to success first ($runbook)" >&2
     exit 1
   fi
   state="$(state_of "${newest%%:*}")" || exit 1
-  migration="${newest#*:}"
+  schema="${newest#*:}"
+  migration="${schema%%:*}"
   if [[ "${state}" == queued || "${state}" == pending || "${state}" == in_progress ]]; then
     # Checkout can reset origin/main to the rerun's original SHA. Prove both
     # ancestry and main membership against the freshly fetched ref.
@@ -165,7 +176,12 @@ if [[ "${mode}" == schema-sha ]]; then
       "database head is unknown; get a migration run to success first ($runbook)" >&2
     exit 1
   fi
-  echo "${migration}"
+  # A paired migration can move the schema without changing the public SHA.
+  if [[ "$schema" == *:* && ( "$schema" == *:null:* || "$schema" == *:null || "$schema" == *: ) ]]; then
+    echo "last-release: paired migration has no recorded release or effective heads" >&2
+    exit 1
+  fi
+  echo "$schema"
   exit 0
 fi
 
@@ -217,7 +233,11 @@ if [[ "${mode}" == billing-digest && -z "${want}" ]]; then
   echo "usage: last-release.sh billing-digest <commit>" >&2
   exit 2
 fi
-release="$(newest_success production "&task=main-vm-release${want:+&sha=${want}}" "${want}")"
+if [[ "$mode" == payload && "$want" =~ ^[1-9][0-9]*-[1-9][0-9]*$ ]]; then
+  release="$(newest_success production "&task=main-vm-release" "" "$want")"
+else
+  release="$(newest_success production "&task=main-vm-release${want:+&sha=${want}}" "${want}")"
+fi
 if [[ "${mode}" == billing-digest ]]; then
   # The commit's own success wins when it names billing_job. Otherwise the newest
   # same-head success that names one does. `payload` does not do this.
@@ -241,11 +261,21 @@ fi
 if [[ -z "${release}" ]]; then
   # No release on record: `sha` answers empty, so the first deploy ships everything.
   [[ "${mode}" == sha ]] && exit 0
+  [[ "$mode" == last-payload ]] && { echo '{}'; exit 0; }
   echo "last-release: no successful production release${want:+ for ${want}}" >&2
   exit 1
 fi
 if [[ "${mode}" == sha ]]; then
   echo "${release#*:}"
 else
-  "$retry_network" gh api "repos/${repo}/deployments/${release%%:*}" --jq '.payload'
+  payload="$("$retry_network" gh api "repos/${repo}/deployments/${release%%:*}" --jq '.payload')"
+  if [[ "$mode" == payload && -n "$want" ]]; then
+    jq -e --arg want "$want" --arg sha "${release#*:}" '
+      .commit == $sha and (if .pair then .pair.release_id == $want and .pair.public.sha == $sha
+        else $sha == $want end)' <<< "$payload" >/dev/null || {
+      echo "last-release: select a hosted release by its release ID" >&2
+      exit 1
+    }
+  fi
+  echo "$payload"
 fi

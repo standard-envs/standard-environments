@@ -81,7 +81,8 @@ jobs:
         run: |
           set -euo pipefail
           selection="$RUNNER_TEMP/hosted-sources.json"
-          python3 scripts/hosted_build_record.py "$selection" --resolve
+          applied="$(infra/main-vm/last-release.sh last-payload | jq -c '.pair.private // null')"
+          APPLIED_PRIVATE="$applied" python3 scripts/hosted_build_record.py "$selection" --resolve
           jq -r '"private_changed=\(.private_changed)", (.pair // empty | "pair=\(tojson)")' \
             "$selection" >> "$GITHUB_OUTPUT"
       - name: Decide whether anything the images carry changed since the last production release
@@ -201,6 +202,16 @@ jobs:
         run: |
           set -euo pipefail
           scripts/retry_network.sh --stream uv run python scripts/build_egress_sidecar_image.py --image-version "sha-${COMMIT}"
+      - name: Include the immutable sidecar in the hosted release
+        if: needs.pending.outputs.pair != ''
+        run: |
+          set -euo pipefail
+          repository="us-east1-docker.pkg.dev/general-envs-poc-20260824/ge/harbor-egress-sidecar"
+          digest="$(scripts/retry_network.sh docker buildx imagetools inspect "$repository:sha-${COMMIT}" --format '{{.Manifest.Digest}}')"
+          record="$RUNNER_TEMP/hosted-image-build.json"
+          jq --arg ref "$repository@$digest" --arg commit "$COMMIT" \
+            '.images += [{image: "harbor-egress-sidecar", ref: $ref, commit: $commit}]' "$record" > "$record.new"
+          mv "$record.new" "$record"
       - name: Retain the hosted image build record
         continue-on-error: ${{ needs.pending.outputs.pair == '' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

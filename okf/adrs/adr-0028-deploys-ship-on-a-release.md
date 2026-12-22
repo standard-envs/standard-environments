@@ -62,10 +62,11 @@ hour: four hours had been chosen only to deploy less often, and an hour is the w
    before. Build pushes `sha-<commit>` images and the egress sidecar for the tip it admits;
    it skips a commit a newer merge superseded. The first checked pair or a change
    to its hosted SHA starts a build even if the public diff is empty. If the
-   configured reader finds a successful marker but Build cannot read its artifact
-   history, Build uses the checked hosted tip and rebuilds. Without a successful
-   marker, the same read failure stops Build. Migrate database no longer follows
-   Build images.
+   hosted marker has not succeeded, Build keeps the last deployed private
+   revision, using verified Build history before the first paired release.
+   When that history is unreadable, it rebuilds the checked tip or the
+   applied revision. Without either source the read failure stops Build.
+   Migrate database no longer follows Build images.
 2. **A published GitHub release ships its tag's commit.** The orchestrator cuts one with
    `gh release create "r$(date -u +%Y%m%d-%H%M)" --target <sha> --generate-notes`, where
    `<sha>` is the full 40-character SHA of a `main` commit whose Build images `build`
@@ -95,7 +96,7 @@ hour: four hours had been chosen only to deploy less often, and an hour is the w
    `--retry` after a failed attempt), finds nothing to build (an infra-only release,
    which Deploy's `terraform` and `gateway` jobs then ship). A `build` job skipped while
    images were needed, as a superseded run's is, or after a failed production attempt,
-   when Deploy builds every release and the skipped run published no sidecar image, is
+   when Deploy retries the release and the skipped run published no sidecar image, is
    refused. It runs for every release and tick,
    migration or not; a refusal fails Migrate, so Deploy never runs and nothing reaches
    beast, the database or the infrastructure. Without it a tag can name any commit,
@@ -108,9 +109,10 @@ hour: four hours had been chosen only to deploy less often, and an hour is the w
 5. **Deploy's `terraform` and `gateway` jobs need `build`** and run only when it succeeded
    or skipped (an infra-only release skips it), a second line behind the preflight: a
    failed build applies no infrastructure.
-6. **Hand deploys and rollbacks are unchanged.** `gh workflow run migrate-database.yml`
-   still decides and deploys `main`'s tip, and a rollback is still
-   `gh workflow run deploy.yml -f release=<sha>`. `DEPLOY_PAUSED` stops a tick's or a
+6. **The owner can dispatch a release or roll back.** `gh workflow run migrate-database.yml`
+   decides and deploys `main`'s tip. A rollback uses
+   `gh workflow run deploy.yml -f release=<run-id>-<attempt>` with the recorded
+   Build ID for a pair. Legacy public records still take a full SHA. `DEPLOY_PAUSED` stops a tick's or a
    release's Migrate as it stopped a merge's; a dispatch still runs so Deploy records the
    pause and stops.
 7. **Beast's release healer runs explicitly.** Start it with
@@ -146,7 +148,7 @@ hour: four hours had been chosen only to deploy less often, and an hour is the w
    is the repository variable `RELEASE_TRIGGER_ACTOR_ID` (unset admits no App), and its
    `build` job also requires the `main` ref. The run is titled `Build images <sha>`, the
    title Migrate's preflight and the release healer match on, and it builds `main`'s tip:
-   `build_admission` (`deploy_decide.py:302`) refuses a head that is not the tip. Migrate
+   `build_admission` in `deploy_decide.py` refuses a head that is not the tip. Migrate
    and Deploy still admit the owner's actor alone and no trust policy changes, so the
    App's dispatch migrates and deploys nothing; what it built ships with the next tick,
    release or Release now, as decision 1 says of any merge.
@@ -160,9 +162,9 @@ hour: four hours had been chosen only to deploy less often, and an hour is the w
 
    The first checked pair or a change in its hosted SHA triggers a build even
    when the public diff is empty. Build's cancel-older lists `workflow_run` runs
-   (`deploy_decide.py:214, 241`) and leaves dispatches alone. Admission refuses
+   in `deploy_decide.py` and leaves dispatches alone. Admission refuses
    a dispatch whose tip has moved. A dispatched Build's `hosted-image-build`
-   record is read like a CI-started run's (`hosted_build_record.py:83`).
+   record is read like a CI-started run's in `hosted_build_record.py`.
    Dispatches that `pending` admits share one concurrency group, `build-images-dispatch`
    with `cancel-in-progress: false`, so a burst of private merges does not queue one Build
    each; every other run has a group of its own. This decision does not rely on queue
@@ -170,6 +172,17 @@ hour: four hours had been chosen only to deploy less often, and an hour is the w
    keeps one waiting run per queue and replaces it when a newer one arrives, and no change
    is lost because each Migrate and Deploy run decides on everything since the last
    applied run. A waiting rollback is replaceable, as before.
+
+10. **Migrate fixes the release ID before deciding whether to migrate.**
+    With the hosted reader enabled, its pending job passes Deploy one
+    `hosted-release` artifact, including on a run with no migration. It names
+    an explicit public selection or carries the checked pair, Build run number,
+    image digests and effective heads from the control-plane row. Deploy reads
+    that Migrate run's selection even if another Build has since finished for
+    the same public SHA. A paired release reuses those digests directly and
+    records them on the production Deployment for rollback. The database
+    Deployment records the pair's effective heads when a migration runs.
+    A rollback still requires a matching schema. See [ADR-0083](adr-0083-combined-hosted-release.md).
 
 ## Alternatives considered
 
