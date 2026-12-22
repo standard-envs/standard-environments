@@ -29,7 +29,7 @@ afterEach(() => {
 
 describe("workflow run client", () => {
   it("reads a run list that omits estimated_cost_usd as having no cost", async () => {
-    const run = makeRun();
+    const run: Record<string, unknown> = { ...makeRun() };
     delete run.estimated_cost_usd;
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({ runs: [run] }, { status: 200 })));
     const runs = await fetchWorkflowRuns(WORKFLOW_ID);
