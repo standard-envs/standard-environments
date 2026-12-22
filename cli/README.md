@@ -288,13 +288,17 @@ If status shows `invalid API address`, sign in again with
 
 To trace every project in a CLI, run
 `se workflow connect <workflow-id> --cli claude-code --all-projects`.
-Use `--cli codex` for Codex or repeat `--cli` for both. This sets a default
-without changing the current project's file or its off switch. Keep the
-Claude Code plugin installed. For Codex, approve the hooks described below.
+Choose `claude-code`, `codex`, `antigravity`, `pi` or `grok`. Repeat `--cli` for
+multiple CLIs. This sets a default without changing the current project's file
+or its off switch. Keep the Claude Code plugin installed. For other CLIs,
+follow the hook or extension instructions below.
 
-You can also edit `standardenvs.json` in `~/.claude` or `~/.codex`.
-`CLAUDE_CONFIG_DIR` and `CODEX_HOME` override those folders. Use a regular
-file, replace the example values and keep any unrelated settings.
+You can also edit `standardenvs.json` in the CLI's user folder. Claude Code uses
+`CLAUDE_CONFIG_DIR` or `~/.claude`, Codex uses `CODEX_HOME` or `~/.codex`,
+Antigravity uses `~/.gemini/config`, Pi uses `PI_CODING_AGENT_DIR` or `~/.pi/agent`,
+and Grok uses `GROK_HOME` or `~/.grok`. Grok's `hooks/standardenvs.json` is
+a separate file. Use a regular file, replace the example values and keep
+any unrelated settings.
 
 ```json
 {"enabled": true, "agent_id": "editor", "api_url": "https://example.org/api/ge", "workflow_id": "12345678-1234-4234-8234-123456789abc"}
@@ -317,8 +321,8 @@ paste the key into chat. This key takes precedence for the file's workflow
 and goes to its own `api_url` only. To change that pairing with the command,
 remove or update the key yourself first. Without a matching key, sending stops.
 
-Run `se workflow status --cli claude-code` or `--cli codex` to see where each
-value came from. Status warns if others can read the file's key. Without
+Run `se workflow status --cli <cli>` to see where each value came from.
+Status warns if others can read the file's key. Without
 `--cli`, status reports a broken file under its CLI name, shows the other
 configurations and exits 1. Use the same selector with `se workflow done`
 if the CLIs have different connections.
@@ -455,7 +459,8 @@ in the same second as `connect` or `off` are not sent.
 Antigravity hooks use `SE_WORKFLOW_ID`, `SE_WORKFLOW_RUN`, `SE_WORKFLOW_LANE` and
 `SE_WORKFLOW_SEAT` from their own terminal process. Hooks from a shared server, a
 headless process or an unreadable caller ignore them, so each lead session uses the
-project file and its own run. `se workflow status` still reads `SE_WORKFLOW_ID`;
+project file or the Antigravity default and starts its own run.
+`se workflow status` still reads `SE_WORKFLOW_ID` and `SE_WORKFLOW_SEAT`.
 `se workflow done` reads the ID, run and lane. Unset those overrides before checking
 or ending a run that ignored them. The installed hooks keep the Python, the `se`
 package and the user package folder that ran connect. Run connect again after moving
@@ -480,8 +485,8 @@ resend records copied from the parent before its new session header. If a turn
 crosses a tracing switch, replies and tool results after the switch are skipped
 until your next prompt. The four
 `SE_WORKFLOW_` variables are seen by the extension's hooks, so named runs, lane
-and seat work as they do for Claude Code; the project comes from
-`.se/workflow.json`. The worker reads only the session file the extension names
+and seat work as they do for Claude Code. Pi uses the same workflow ID precedence.
+The worker reads only the session file the extension names
 under `$PI_CODING_AGENT_SESSION_DIR` or the agent folder's `sessions`, never
 through a link. `--no-session` has no session file and sends nothing. Tracing has
 these Pi limits: a `--session-dir` passed only on the command line, or a

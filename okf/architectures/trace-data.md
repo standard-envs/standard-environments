@@ -147,7 +147,9 @@ command of exactly this shape counts as ours (`is_hook_command`).
 
 `--all-projects` requires at least one `--cli`. Each registry row supplies
 the home for `standardenvs.json`. Claude Code uses `CLAUDE_CONFIG_DIR` or
-`~/.claude`. Codex uses `CODEX_HOME` or `~/.codex`. The command leaves the
+`~/.claude`. Codex uses `CODEX_HOME` or `~/.codex`. Antigravity uses `~/.gemini/config`.
+Pi uses `PI_CODING_AGENT_DIR` or `~/.pi/agent`. Grok uses `GROK_HOME` or `~/.grok`,
+separate from its `hooks/standardenvs.json`. The command leaves the
 project and its switch alone, verifies the key, saves it privately and
 sets `enabled`, `api_url` and `workflow_id` in each selected file. It
 defaults `agent_id` to the CLI name and preserves existing fields. An existing
@@ -318,7 +320,7 @@ Antigravity right after canceling leaves that reply unsent. Without a named run,
 lead conversation starts a new run.
 Antigravity hooks keep `SE_WORKFLOW_` variables from their own terminal process, and
 ignore them for a shared server, headless process or unreadable caller. `status` still
-reads `SE_WORKFLOW_ID`; `done` reads that ID, `SE_WORKFLOW_RUN` and `SE_WORKFLOW_LANE`.
+reads `SE_WORKFLOW_ID` and `SE_WORKFLOW_SEAT`. `done` reads that ID, `SE_WORKFLOW_RUN` and `SE_WORKFLOW_LANE`.
 Installed hook commands keep the Python, `se` package and user package folder used
 by connect; `Stop` adds `--capture-pos` (leaving `PostInvocation` and `PostToolUse`
 plain) and reconnecting updates or upgrades existing commands in place.
@@ -397,7 +399,8 @@ names or token counts (so Grok sessions show no estimated cost), and rewrites th
 trailing assistant record in place. The `grok` row masks each `PostToolUse` /
 `PostToolUseFailure` result with `credential_materials` (including env vars ending in
 KEY, SECRET, TOKEN or PASSWORD) before writing it privately (mode `0600`) under the
-session's state folder, joins it by `toolUseId` once a later record follows (with all
+session's state folder. It masks the same inline, saved and login keys as the uploader.
+It joins the result by `toolUseId` once a later record follows (with all
 calls answered) or at `Stop` (`end_turn`), `StopCancelled`, `StopFailure` or
 `SessionEnd` (without letting a prior turn's `Stop` finalize a trailing open turn
 whose `stop_ts` is unset), deletes result files once the byte cursor advances past their confirmed or
@@ -442,7 +445,8 @@ finds no saved login it records an error asking the user to run `se auth`.
 
 The uploader masks known credential shapes and uses the same login key,
 provider environment values, other environment secrets and nested tokens as
-`se traces push` (`credential_materials`), plus the saved workflow key and the CLI file’s key. Other secrets are
+`se traces push` (`credential_materials`), plus the saved workflow key and the CLI file's key.
+Other secrets are
 the values of variables whose names end in KEY, SECRET, TOKEN or PASSWORD, in any case.
 It skips exact matches shorter than eight characters or with fewer than five distinct
 characters, and may miss a value that a tool has re-encoded, for example as base64.

@@ -38,3 +38,17 @@
   status: pass
   method: "Compared the edited CLI section with project lookup, credentials, settings checks during connect, off, status, uploader selection and the batch switch check. Did not reread unrelated sections or test a hosted service."
   details: "A clone can select a saved workflow key. Project off works independently of CLI files. Status names broken defaults. Connect rereads settings after verification."
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "codex/sta-1272-settings-file"
+  at: "2026-12-22T15:14:59.484014Z"
+  kind: reread
+  status: pass
+  method: "Compared the merged CLI sections with five registry homes, settings lookup, key selection, connect, status and Grok masking before disk and upload. Did not reread unrelated sections or run vendor clients."
+  details: "Grok keeps workflow defaults outside hooks. Pi uses its agent directory and Antigravity uses its config folder. Each CLI selects its own settings and masks configured keys."
+- note: "okf/architectures/trace-data.md"
+  by: "codex/sta-1272-settings-file"
+  at: "2026-12-22T15:14:59.484014Z"
+  kind: reread
+  status: pass
+  method: "Compared the merged CLI sections with five registry homes, settings lookup, key selection, connect, status and Grok masking before disk and upload. Did not reread unrelated sections or run vendor clients."
+  details: "Grok keeps workflow defaults outside hooks. Pi uses its agent directory and Antigravity uses its config folder. Each CLI selects its own settings and masks configured keys."

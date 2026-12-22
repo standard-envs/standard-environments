@@ -558,9 +558,14 @@ def _antigravity_read_group(
     return group
 
 
+def _antigravity_home() -> Path:
+    """Return the Antigravity user settings folder."""
+    return Path.home() / ".gemini/config"
+
+
 def _antigravity_add_hooks() -> tuple[Path, str]:
     """Append our named hook without replacing any existing user hooks."""
-    path = Path.home() / ".gemini/config/hooks.json"
+    path = _antigravity_home() / "hooks.json"
     try:
         settings = json.loads(path.read_text())
     except FileNotFoundError:
@@ -681,6 +686,7 @@ def _antigravity_project(
 
 ANTIGRAVITY = WorkflowCli(
     name="antigravity",
+    home=_antigravity_home,
     accept_hook=_antigravity_accept_hook,
     read_group=_antigravity_read_group,
     project_session=project_antigravity_session,
@@ -878,6 +884,7 @@ def _pi_add_hooks() -> tuple[Path, str]:
 
 PI = WorkflowCli(
     name="pi",
+    home=_pi_agent_home,
     accept_hook=_pi_accept_hook,
     read_group=_pi_read_group,
     project_session=project_pi_session,
@@ -1426,6 +1433,7 @@ def _grok_add_hooks() -> tuple[Path, str]:
 
 GROK = WorkflowCli(
     name="grok",
+    home=_grok_home,
     accept_hook=_grok_accept_hook,
     read_group=_grok_read_group,
     project_session=project_grok_session,

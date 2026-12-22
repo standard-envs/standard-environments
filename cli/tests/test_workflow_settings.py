@@ -13,6 +13,7 @@ from typer.testing import CliRunner
 
 from ge_cli import _push, _workflow
 from ge_cli import _workflow_state as state
+from ge_cli._workflow_cli import hook_command
 from ge_cli._workflow_upload import upload
 from ge_cli.main import app
 
@@ -345,7 +346,8 @@ def test_connect_sets_cli_defaults_only(
         api_url=URL,
     )
     assert codex.stat().st_mode & 0o777 == 0o600
-    assert "se workflow hook codex" in codex.with_name("hooks.json").read_text()
+    hooks = json.loads(codex.with_name("hooks.json").read_text())["hooks"]
+    assert hooks["Stop"][0]["hooks"][0]["command"] == hook_command("codex")
     assert state.key_path(WORKFLOW).read_text() == INLINE
     assert state.off_periods(Path.cwd()).off
     assert json.loads(Path(".se/workflow.json").read_text()) == {"workflow_id": OTHER}
@@ -643,3 +645,214 @@ def test_settings_flip_while_sender_waits(
     assert [str(r.url) for r in calls] == [f"{URL}/new/workflows/{WORKFLOW}/batches"]
     assert calls[0].headers["Authorization"] == f"Bearer {SAVED}"
     assert [s["message"] for s in json.loads(calls[0].content)["steps"]] == ["new"]
+
+
+@pytest.fixture(params=["claude-code", "codex", "antigravity", "pi", "grok"])
+def cli_file(
+    settings: Path, request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch
+) -> tuple[str, Path]:
+    """Place a single inline key at the selected CLI's documented location."""
+    homes = {
+        "claude-code": "claude",
+        "codex": "codex",
+        "antigravity": ".gemini/config",
+        "pi": "pi",
+        "grok": "grok",
+    }
+    monkeypatch.setenv("GROK_HOME", str(Path.home() / "grok"))
+    monkeypatch.setenv("PI_CODING_AGENT_DIR", str(Path.home() / "pi"))
+    monkeypatch.setenv("PI_CODING_AGENT_SESSION_DIR", str(Path.home() / "logs"))
+    cli = request.param
+    file = Path.home() / homes[cli] / settings.name
+    file.parent.mkdir(parents=True, exist_ok=True)
+    settings.rename(file)
+    return cli, file
+
+
+def test_each_cli_connect(
+    cli_file: tuple[str, Path], calls: list[httpx.Request]
+) -> None:
+    """Connect writes the default beside this CLI's settings without a project file."""
+    cli, file = cli_file
+    file.unlink()
+    _push.save_login(_push.Login(url=URL, key="login-fixture-value"))
+    result = CliRunner().invoke(
+        app,
+        [
+            "workflow",
+            "connect",
+            WORKFLOW,
+            "--cli",
+            cli,
+            "--all-projects",
+            "--key-stdin",
+        ],
+        input=SAVED,
+    )
+    assert result.exit_code == 0, result.output
+    assert json.loads(file.read_text()) == dict(
+        enabled=True, workflow_id=WORKFLOW, agent_id=cli, api_url=URL
+    )
+    assert not Path(".se/workflow.json").exists()
+    assert [r.headers["Authorization"] for r in calls] == [f"Bearer {SAVED}"]
+
+
+def test_each_cli_status(cli_file: tuple[str, Path]) -> None:
+    """The CLI selector reports an enabled default with its source and no secret."""
+    cli, file = cli_file
+    result = CliRunner().invoke(app, ["workflow", "status", "--cli", cli])
+    assert result.exit_code == 0, result.output
+    assert str(file) in result.output and "Sending: on" in result.output
+    assert INLINE not in result.output
+
+
+def test_each_cli_off(cli_file: tuple[str, Path]) -> None:
+    """Project off works with the CLI file alone and leaves that default intact."""
+    cli, file = cli_file
+    before = file.read_bytes()
+    runner = CliRunner()
+    result = runner.invoke(app, ["workflow", "off"])
+    assert result.exit_code == 0, result.output
+    assert file.read_bytes() == before
+    assert (
+        "Sending: off"
+        in runner.invoke(app, ["workflow", "status", "--cli", cli]).output
+    )
+
+
+def test_each_cli_session(
+    cli_file: tuple[str, Path],
+    calls: list[httpx.Request],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Deliver a session to the worker without a project, login or saved key."""
+    import io
+    import sys
+
+    from ge_cli._workflow_upload import main
+
+    cli, file = cli_file
+    home = file.parent
+    sid = "66749dd3-84e3-4016-aa8f-c48cfe8ab500"
+    stamp = math.ceil(file.stat().st_ctime) + 1
+    now = datetime.fromtimestamp(stamp, UTC).isoformat()
+
+    def deliver(**event: Any) -> None:
+        """Run the worker's stdin entry point."""
+        monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(event)))
+        main(cli)
+
+    if cli == "claude-code":
+        event = _event(file)
+        Path(event["transcript_path"]).write_text(_message("hello", stamp))
+        deliver(**event)
+    elif cli == "grok":
+        deliver(sessionId=sid, hookEventName="user_prompt_submit", timestamp=now)
+        path = home / "agent-host/projects/p/agent-transcripts" / sid / f"{sid}.jsonl"
+        path.parent.mkdir(parents=True)
+        message = dict(content=[dict(type="text", text="hello")])
+        path.write_text(json.dumps(dict(role="user", message=message)) + "\n")
+        deliver(
+            sessionId=sid,
+            hookEventName="stop",
+            reason="end_turn",
+            transcriptPath=str(path),
+            timestamp=datetime.fromtimestamp(stamp + 1, UTC).isoformat(),
+        )
+    elif cli == "antigravity":
+        path = (
+            Path.home()
+            / ".gemini/antigravity-cli/brain"
+            / sid
+            / ".system_generated/logs/transcript_full.jsonl"
+        )
+        path.parent.mkdir(parents=True)
+        row = dict(
+            type="USER_INPUT",
+            created_at=now,
+            content="hello",
+            status="DONE",
+            step_index=1,
+            source="fixture",
+        )
+        path.write_text(json.dumps(row) + "\n")
+        deliver(
+            conversationId=sid,
+            rootConversationId=sid,
+            hookEventName="PostInvocation",
+            transcriptPath=str(path),
+        )
+    elif cli == "pi":
+        path = Path.home() / "logs" / f"2026-12-22T10-52-09-957Z_{sid}.jsonl"
+        path.parent.mkdir()
+        header = dict(
+            type="session", version=3, id=sid, cwd=str(Path.cwd()), timestamp=now
+        )
+        row = dict(
+            type="message",
+            id="e1",
+            parentId=None,
+            timestamp=now,
+            message=dict(role="user", content=[dict(type="text", text="hello")]),
+        )
+        path.write_text(json.dumps(header) + "\n" + json.dumps(row) + "\n")
+        deliver(session_id=sid, event="turn_end", session_file=str(path))
+    else:
+        path = home / "sessions/2026/12/22" / f"rollout-2026-12-22T10-05-16-{sid}.jsonl"
+        path.parent.mkdir(parents=True)
+        meta = dict(id=sid, session_id=sid, cli_version="0.179.0")
+        item = dict(
+            type="message",
+            role="user",
+            content=[dict(type="output_text", text="hello")],
+        )
+        path.write_text(
+            "".join(
+                json.dumps(dict(timestamp=now, ordinal=i, type=kind, payload=data))
+                + "\n"
+                for i, (kind, data) in enumerate(
+                    [("session_meta", meta), ("response_item", item)]
+                )
+            )
+        )
+        deliver(session_id=sid, hook_event_name="Stop", transcript_path=str(path))
+    assert [str(r.url) for r in calls] == [f"{URL}/workflows/{WORKFLOW}/batches"]
+    assert calls[0].headers["Authorization"] == f"Bearer {INLINE}"
+    body = json.loads(calls[0].content)
+    assert (body["cli"], body["seat"]) == (cli, "editor")
+    assert body["steps"][0]["message"] == "hello"
+
+
+@pytest.mark.parametrize("override", [False, True])
+def test_grok_masks_cli_and_saved_keys_before_writing(
+    settings: Path,
+    calls: list[httpx.Request],
+    monkeypatch: pytest.MonkeyPatch,
+    override: bool,
+) -> None:
+    """Grok must mask the file key and selected saved key even before upload."""
+    home = Path.home() / "grok"
+    monkeypatch.setenv("GROK_HOME", str(home))
+    home.mkdir()
+    settings.rename(home / settings.name)
+    workflow = OTHER if override else WORKFLOW
+    state.write_state(Path(".se/workflow.json"), {"workflow_id": workflow})
+    _push.save_login(_push.Login(url=URL, key="login-fixture-value"))
+    path = state.key_path(workflow)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(SAVED)
+    upload(
+        dict(
+            sessionId="session",
+            hookEventName="post_tool_use",
+            toolUseId="c1",
+            toolResult={
+                "type": "ReadFile",
+                "FileContent": {"content": f"before {INLINE} {SAVED}"},
+            },
+        ),
+        cli="grok",
+    )
+    [result] = state.home().glob("sessions/*/results/*.json")
+    text = json.loads(result.read_text())["content"]
+    assert "before" in text and INLINE not in text and SAVED not in text
