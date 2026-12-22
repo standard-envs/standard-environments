@@ -188,9 +188,9 @@ const RANKED: Measure[] = [
   { key: "cost_usd", button: "Cost", words: "Cost per trial", unit: UNITS.cost, per: " per trial", ...reading(median("cost_usd"), ["cost_usd"], FOLDS.median) },
 ];
 
-/** Wall time per trial: the median of a group's task means in seconds. */
+/** Median wall time per trial: the median of a group's task means in seconds. */
 const WALL: Measure[] = [{
-  key: "wall_seconds", button: "Wall time", words: "Wall time per trial", unit: UNITS.time, per: " per trial", ...reading(median("wall_seconds"), ["wall_seconds"], FOLDS.median),
+  key: "wall_seconds", button: "Wall time", words: "Median wall time per trial", unit: UNITS.time, per: " per trial", ...reading(median("wall_seconds"), ["wall_seconds"], FOLDS.median),
 }];
 
 /** Score per $100: a group's mean score over its cost per round, per $100 so RandomBench's groups read 0.085 to 4.3, not
@@ -394,7 +394,7 @@ function barTile(doc: Document, title: string, measures: Measure[], pen: CanvasR
   };
 }
 
-/** Draw See more's tiles into *host* with charts from *charts*: Per round, Ranked, Wall time per trial, Score per $100 and
+/** Draw See more's tiles into *host* with charts from *charts*: Per round, Ranked, Median wall time per trial, Score per $100 and
  *  By task, each redrawn in place by `set` and `redraw`; By task asks for its measure's part through *ask*. */
 export function mountMore(doc: Document, host: HTMLElement, charts: ChartModule, ask: (measure: string) => void = () => {}): MoreView {
   let sources: Sources = { board: [], measured: [], byTasks: {}, groups: [], term: null };
@@ -405,7 +405,7 @@ export function mountMore(doc: Document, host: HTMLElement, charts: ChartModule,
   const byTask = RANKED.map(/** *each*, read from its `bytask` part. */ each => ({ ...each, read: picker.read(each.key) }));
   const tiles = [
     barTile(doc, "Per round", PER_ROUND, pen, { about: "round_total", ask }), barTile(doc, "Ranked", RANKED, pen, { ask }),
-    barTile(doc, "Wall time per trial", WALL, pen, { ask }), barTile(doc, "Score per $100", SCORE, pen, { ask }),
+    barTile(doc, "Median wall time per trial", WALL, pen, { ask }), barTile(doc, "Score per $100", SCORE, pen, { ask }),
     barTile(doc, "By task", byTask, pen, { picker }),
   ];
   host.replaceChildren(...tiles.map(/** *tile*'s node. */ tile => tile.node));

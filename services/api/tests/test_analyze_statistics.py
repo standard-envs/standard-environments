@@ -18,7 +18,8 @@ from ge_api.services.analyze_statistics import (
     pair,
     rasch,
 )
-from ge_api.services.analyze_stats import _judge_values
+from ge_api.services.analyze_stats import _judge_values, _with_intervals
+from ge_api.services.metric_registry import MEDIAN_KEYS
 
 #: Four configurations over five tasks, one attempt each: c0 best, c3 worst.
 REWARDS = {
@@ -579,3 +580,14 @@ def test_rasch_stores_how_many_tasks_place_each_group():
     ability, _ = rasch(cells, GROUPS, tasks)
     assert ability[GROUPS[4]]["tasks"] == 1
     assert [ability[g]["tasks"] for g in GROUPS[:4]] == [20, 20, 20, 20]
+
+
+def test_a_median_measure_stores_no_interval_and_a_mean_keeps_its_t_interval():
+    """A t interval describes a mean, so wall and agent time, medians since STA-1224,
+    store none; cost keeps 10 plus or minus t(0.975, 3) * 2 / sqrt(4)."""
+    keys = ("wall_seconds", "agent_execution_seconds", "cost_usd")
+    rows = [{"key": key, "mean": 10.0, "sd": 2.0, "n": 4} for key in keys]
+    _with_intervals(rows, MEDIAN_KEYS)
+    found = {row["key"]: (row["ci_low"], row["ci_high"]) for row in rows}
+    assert found["wall_seconds"] == found["agent_execution_seconds"] == (None, None)
+    assert found["cost_usd"] == pytest.approx((6.8176, 13.1824), abs=1e-4)

@@ -559,7 +559,9 @@ delete paths remove its runs first in their own commit, which marks the boards w
 the version's memberships still find them. The SQL in `analyze_queries.py` builds the descriptive
 tables, and `analyze_statistics.group_statistics` the inferential ones. A
 configuration's `value` for a metric follows the registry row's `config_aggregate`,
-either the mean or the median of its task means. A regraded run's
+either the mean or the median of its task means. Since 2026-12-22 (STA-1224) wall time and
+agent time are medians, as the token kinds were (`metric_registry.MEDIAN_KEYS`): one 20-hour
+task had put a model's mean minutes above its typical trial, and two cards showed both. A regraded run's
 reward, reward dimensions and verifier time come from the regrade the leaderboard counts,
 and every other measurement (registry rows not `graded`) from the run itself
 (`root_trial_id`), as the leaderboard's usage reads it. Since 2026-11-30 (STA-110) a judge
@@ -1007,7 +1009,9 @@ stored page lacks `saved_order` (added 2026-11-27; no earlier build wrote it, so
 rebuilt once), and asks its owner's rebuild, in one commit
 (`backfill_board_sections`). Since 2026-12-15 (STA-867), `BOARD_SECTIONS` includes
 `full_rounds`, written into `BOARD_PART` so pre-STA-867 group, dataset, and model setup
-boards rebuild once. The
+boards rebuild once. Since 2026-12-22 (STA-1224) the same query also marks a board whose stored
+`metrics` rows do not call every `MEDIAN_KEYS` measure a median: it holds that measure's mean
+as `value`, and no `value` on its sector cells. A rebuilt board names them all, so it is marked once. The
 control worker's own start, not this step, asks the refresh (kind `listing`) of each public
 listing missing a part's digest or stored under an older shape of the public models, figure precision, complete-rounds rule (`full_rounds` in `public_benchmarks._SHAPE_DIGEST`) or run cell wording (`LABELS_VERSION`)
 (`ask_unsourced_listings`; `okf/datasets/custom-benchmarks.md`), so no older release's
@@ -1543,8 +1547,9 @@ The board build adds three sections to the document, and the status read adds on
   - terms with task counts, thin flags, low-confidence counts, and secondary counts (tasks
     that carry the term but are not counted in it); the web reads neither count since
     2026-11-13 (see "The composition card has no label columns" below);
-  - per configuration and term, the mean of task means for `KEYS`, with a seeded bootstrap
-    interval for reward;
+  - per configuration and term, for `KEYS`, `value`, the registry's aggregate of the task means
+    (a median for output tokens, wall time and agent time since 2026-12-22, STA-1224), and their
+    `mean`, with a seeded bootstrap interval of the mean for reward;
   - strong or weak marks against the configuration's own other tasks, Benjamini-Hochberg over
     its non-thin terms, q below 0.10;
   - the compared configurations' order per term on the tasks they all ran, with Kendall tau-b
@@ -2960,7 +2965,7 @@ fit their top value labels to each slot width (`fitted()` and `uprightLabels()` 
 label fitting (`fitted`, `uprightLabels`), the upright bar option (`uprightBarOption`), and the sector ring
 (`sectorSlices`, `sectorPie`) live together in `web/src/components/analyze-board/chart-primitives.ts` while `board-theme.ts`
 stays in place for `landing/`'s palette test; dead legacy chart exports in `observability-charts.tsx` and `observability-label.tsx`
-were deleted with `PassLineField` moved into `benchmark-analyze.tsx`. `t-spread` draws each run group's median wall time per trial as an upright
+were deleted with `PassLineField` moved into `benchmark-analyze.tsx`. `t-spread`, titled Median wall time per trial since 2026-12-22 (STA-1224), draws that median as an upright
 bar with Highest/Upper quartile/Lower quartile/Lowest spread lines in the hover tooltip. Per round
 still sums each task's mean over counted attempts (`usage.rounds`) with "Tasks summed" on hover,
 and Retries per round still shows only when some run group retried (`retried_tasks > 0`) in a round that covers half of its scored tasks.
@@ -2969,9 +2974,9 @@ By task's chart draws upright bars from 0 on a linear axis, as the public page's
 its share of the run group's total, with that total printed at the bar's end (it
 shares only setup, agent setup and the agent working, each out of the three together, not out of wall time; grading
 runs after the agent finishes, so it follows the bar as its own span, 2026-11-03), so a
-run group whose trials ran 5.6 hours no longer flattens the rest. Its parts are means, so their end is
-the total. The token split, whose median parts summed to a "Sum of medians", went with its card on
-2026-11-30 (STA-110). A part a run group did not record is unknown, not
+run group whose trials ran 5.6 hours no longer flattens the rest. Medians of phases do not add up, so `stacked`
+reads each part's `mean` and orders the rows by mean wall time, whatever the registry's aggregate. The card's title says
+"mean per trial" and the hover calls the end "Mean total" (2026-12-22, STA-1224), as it can be several times the median beside it. A part a run group did not record is unknown, not
 zero: its bar shares out the parts it has, its hover reads "not recorded", and a note under the
 chart names it (on RandomBench, environment setup for three run groups). A part the half rule leaves out
 (STA-1218) is not drawn either: the bar shares out the others, and the hover and the note give its count.
@@ -3172,7 +3177,8 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   the first cell stored is cost, as cells skip a measure a run group lacks, and
   offers reward alone when no cell is stored, since a card with an empty list is dropped and the ring would go with it; a term gets a chip
   once the half rule passes a run group's cell of the measure picked there (`cellCovers`), and its bars are those cells (`termScores`), All's each run group's
-  mean of task means over the board (`overallScores`). A term bar's hover names its scored tasks for reward or tasks
+  own `value` over the board (`overallScores`), so a term, All and the ranking cards use the registry's aggregate for a measure
+  (STA-1224). A board stored before 2026-12-22 has no `value` on its cells, so its bars, on a term and on All, are means until it is rebuilt. A term bar's hover names its scored tasks for reward or tasks
   measured otherwise, and its 95% interval where the cell stores one. The sector table, the card naming one sector under
   the ring and the slice pick are gone; a thin term's bar values print in the muted colour (`termScores`), as its chip is greyed. Every sector is a slice, plus a grey "No label" slice for unlabelled tasks, so the
   slices sum to the board's tasks (`chart-primitives.sectorSlices`), and that total sits in the

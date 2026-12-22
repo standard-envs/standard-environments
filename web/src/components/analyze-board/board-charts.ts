@@ -246,7 +246,7 @@ export function roundTotals(v: View, key: string, scope: string, fit: Fit): Buil
     const r = v.m.round(key, id), of = v.m.cfg[id].task_count;
     return r ? [{ config: id, value: r.total, extra: [["Tasks summed", `${r.tasks} of ${of}`]] as [string, string][] }] : thinRound(v, key, id);
   });
-  return ranked(v, rows, key, { upright: fit, unit: key === "cost_usd" ? "usd" : "tokens", dir: v.m.reg[key]?.direction ?? "lower", label: `${whatWhy(v.m, key).label}, one round` });
+  return ranked(v, rows, key, { upright: fit, unit: key === "cost_usd" ? "usd" : "tokens", label: `${whatWhy(v.m, key).label}, one round` });
 }
 
 /** Each run group's retried attempts' usage for one round, which Per round leaves out, as upright linear-from-0 bars. */
@@ -318,16 +318,16 @@ export function spread(v: View, key: string, scope: string, fit: Fit): Built {
   return ranked(v, rows, key, { upright: fit, label: "Median" });
 }
 
-/** One segment of a stacked bar: a stored metric, or values a caller supplies. */
+/** One segment of a stacked bar: a stored metric's mean, or values a caller supplies. */
 export interface Part { key: string; label: string; color: string; get?: (id: string) => number | null }
 /** Parts of a whole per run group; `share` draws each part as its share of the row's total, which prints at the bar's end. `after` is a span that follows the whole, outside it: named at the bar's end and in its tooltip, never in the shares. */
 export function stacked(v: View, parts: Part[], o: { scope: string; sortKey?: string; unit: string; infoKey?: string; share?: boolean; after?: Part }): Built {
-  /** A part's value for run group *id*: its own getter's, else the stored metric's. */
-  const val = (p: Part, id: string) => (p.get ? p.get(id) : v.m.row(p.key, id)?.value ?? null);
+  /** A part's value for run group *id*: its own getter's, else the stored metric's mean, since medians do not add up. */
+  const val = (p: Part, id: string) => (p.get ? p.get(id) : v.m.row(p.key, id)?.mean ?? null);
   /** Run group *id*'s total over the parts it has a value for. */
   const total = (id: string) => parts.reduce((s, p) => s + (val(p, id) ?? 0), 0);
   const ids = scopeIds(v, o.scope).filter((id) => parts.some((p) => !bad(val(p, id))) && (!o.share || total(id) > 0));
-  if (o.sortKey) ids.sort((a, b) => (v.m.row(o.sortKey!, b)?.value ?? -1) - (v.m.row(o.sortKey!, a)?.value ?? -1));
+  if (o.sortKey) ids.sort((a, b) => (v.m.row(o.sortKey!, b)?.mean ?? -1) - (v.m.row(o.sortKey!, a)?.mean ?? -1));
   const missing = v.lineup.filter((id) => !ids.includes(id));
   /** How many of its tasks recorded part *p* for run group *id*, when that is too few to draw. */
   const few = (p: Part, id: string) => (p.get || v.m.row(p.key, id) ? undefined : thinRow(id, v.m.stored(p.key, id)?.n, v.m.cfg[id].tasks)[0]?.thin);
@@ -374,12 +374,10 @@ export function stacked(v: View, parts: Part[], o: { scope: string; sortKey?: st
       formatter: (ps: Params[]) => {
         const id = v.m.byLabel[ps[0].axisValue!];
         if (!o.share) return tip(v, id, ps.map((p) => [p.seriesName!, fmt(o.unit, p.value as number)]), o.infoKey);
-        // Review finding (local review, restore the "Sum of medians" label) does not hold: only token measures
-        // aggregate by median, and no stacked card takes a token part since the token split went (STA-110).
         return tip(v, id, [...ps.map((p): [string, string] => {
           const part = parts.find((x) => x.label === p.seriesName)!;
           return [p.seriesName!, bad(p.value as number) ? few(part, id) ?? "not recorded" : `${fmt(o.unit, val(part, id))} · ${pct(p.value as number)}`];
-        }), ["Total", fmt(o.unit, total(id))], ...(later(id) ? [[`${o.after!.label} (after the run)`, later(id)] as [string, string]] : [])], o.infoKey);
+        }), ["Mean total", fmt(o.unit, total(id))], ...(later(id) ? [[`${o.after!.label} (after the run)`, later(id)] as [string, string]] : [])], o.infoKey);
       } }),
     series: parts.map((p, j) => ({
       type: "bar", stack: "s", name: p.label, barWidth: "62%", itemStyle: { color: p.color }, emphasis: { focus: "series" },

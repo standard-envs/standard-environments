@@ -614,7 +614,7 @@ judge branch runs only when a `judge:` key is bound. Each of `rows` names its le
 characters, over a sha256 of the same saved model group id or configuration digest, so it is no prefix of either),
 which a page joins on instead of position, and `scored` (the row's `covered_tasks`). `measures` lists every key in `MEASURED`: mean
 reward, cost and wall time per trial, plus input, output, cached and reasoning tokens. Each entry
-gives the registry's aggregate over task means as `value` (a median for the token kinds) and the tasks it was recorded
+gives the registry's aggregate over task means as `value` (a median for the token kinds and wall time) and the tasks it was recorded
 on as `tasks` (the app's "recorded on N of M"), and the task means' `median`, which wall time draws. It carries no
 interval or quartile (owner, 2026-11-15: the page draws bars only, no whiskers or box). A key no task recorded for that row has every figure null and
 `tasks` 0, never a 0 figure. `rounds` gives `usage_totals`' one-round sum of each usage key and of total tokens, with the tasks summed. Figures are rounded to four decimals, a nonzero one under 0.0001 keeps six significant digits, digits past 12 decimals are dropped as float noise and a zero is never -0.0
@@ -720,7 +720,7 @@ loaded is fetched again when the part next changes.
 
 Under the tile, one See more button, closed on load and placed after the tiles it opens (under the last chart while open; closing
 scrolls the page by the distance it moved), opens five more tiles of the tile's own upright bars: Per round,
-Ranked, Wall time per trial, Score per $100 and By task. Their code (`landing/src/lib/public-benchmark/analysis-more.ts`) loads
+Ranked, Median wall time per trial, Score per $100 and By task. Their code (`landing/src/lib/public-benchmark/analysis-more.ts`) loads
 only on that first opening. Every tile is one `barTile(doc, title, measures, pen, { picker, about })`: a title carrying an (i) card, 20rem wide as the app's own and never wider than its tile, for its measure (`aboutInfo`; Per round's reads
 `round_total`, the others the picked measure's key, and Score per $100, which the app lacks, has its own sentence), a switch over its rows of the measure registry (shown
 only with more than one), and a data source; each draws through the tile's `barOption` and `analysisLayout`, each bar in
@@ -737,7 +737,7 @@ Per round's switch is Cost, Total tokens, Input tokens, Cached tokens, Output to
 first: the first five read the `leaderboard` part's `cost_per_round`, `tokens_per_round`, `input_tokens_per_round`,
 `cached_tokens_per_round` and `output_tokens_per_round`, and Reasoning tokens reads the `measures` part's
 `reasoning_tokens` round total. Every tile but By task follows the half rule (2026-12-22, STA-1218,
-"Rules that hide" in `okf/architectures/analyze-board.md`). Ranked's five buttons, in the app card's order (Input, Output, Cached and Reasoning tokens, and Cost), and Wall time per trial each draw the `measures`
+"Rules that hide" in `okf/architectures/analyze-board.md`). Ranked's five buttons, in the app card's order (Input, Output, Cached and Reasoning tokens, and Cost), and Median wall time per trial each draw the `measures`
 part's stored `median` for that key (the median of the group's task means, not of its trials), and wall time as the app prints a duration. The cache-write, uncached-input, thinking-share and cache-hit-rate measures are not offered in Ranked or By task.
 Score per $100 is a group's `mean_score` over its `cost_per_round`, times 100. Under a term picked in the Analysis tile every
 tile reads that term's tasks instead (STA-334): `mountAnalysis` hands `mountMore` `{ tasks: task_keys, means }` for the pick,
@@ -751,7 +751,7 @@ the summed cost, times 100. A group counts only the term's tasks it has a mean o
 none has no bar. The task means are the parts' (rounded to four decimals), so a term's figure can differ from a stored one
 by that rounding. A tile whose parts have not arrived keeps the bars it drew, and shows the term's figures once they do; a
 switch to another measure whose part is pending empties the tile, so no bar sits under the wrong button. A listing with no
-`bytask` parts (one written before they existed) hides Per round, Ranked, Wall time per trial and Score per $100 under a
+`bytask` parts (one written before they existed) hides Per round, Ranked, Median wall time per trial and Score per $100 under a
 picked term, since there is nothing to read the term from, and All shows them again; a tile hides once each of its own measures has arrived with no figure; when the
 shown measure's part arrives empty, the tile asks for its other measures' parts, so an empty part never hides a tile that has a measure with figures. By task lists only the term's tasks. No caption on the page says so; the in-app guide does. By task has Ranked's five buttons and
 reads one measure's `bytask:<key>` part or its `bytask:<key>:<n>` chunks, joined into one part, through the `publicBenchmark.bytask` query (`client.ts` keeps one view per measure asked and never asks twice for the same

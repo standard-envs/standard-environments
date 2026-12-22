@@ -14,6 +14,7 @@ import numpy as np
 from scipy import stats as scipy_stats
 
 from ge_api.services.analyze_statistics import RESAMPLES, benjamini_hochberg
+from ge_api.services.metric_registry import MEDIAN_KEYS
 from ge_core.task_taxonomy import TAXONOMY_REGISTRY, TaxonomyAxis
 
 #: Fewer tasks than this make a sector thin: shown, never ranked, marked or balanced.
@@ -140,6 +141,8 @@ def _axis(
                     "config": config,
                     "term": term,
                     "key": key,
+                    # The registry's aggregate, as a run group's own `value` is.
+                    "value": float(np.median(xs) if key in MEDIAN_KEYS else xs.mean()),
                     "mean": float(xs.mean()),
                     "n_tasks": int(len(xs)),
                     "sd": float(xs.std(ddof=1)) if len(xs) > 1 else None,

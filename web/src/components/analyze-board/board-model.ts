@@ -69,7 +69,7 @@ export const INFO: Record<string, [label: string | null, what: string | null, wh
   retried_total: ["Retries per round", "What the attempts a retry replaced spent, divided over each task's counted runs and summed over the tasks a run group covered: spend on top of Per round.", "Separates what replaced attempts cost from what the counted work cost."],
   cost_frontier: ["Reward against cost", "Each run group's mean reward against its mean cost per trial, on a log scale. The dashed step joins the complete run groups no cheaper complete run group outscores; a hollow point covered fewer tasks and is not ranked.", "Names the run groups worth considering at each budget; a point under the step is beaten on both."],
   time_frontier: ["Reward against waiting time", "Each run group's mean reward against its median task wall time, on a log scale. The dashed step joins the complete run groups no faster complete run group outscores; a hollow point covered fewer tasks and is not ranked.", "Names the run groups worth considering when waiting is the constraint."],
-  time_split: ["Where the time goes", "Mean time per trial in environment setup, agent setup, the agent working and grading, drawn as shares of the first three; grading runs after the agent finishes, outside wall time, and is shown as its own span.", "Separates the agent's own working time from the platform's overhead."],
+  time_split: ["Where the time goes, mean per trial", "Mean time per trial in environment setup, agent setup, the agent working and grading, drawn as shares of the first three; grading runs after the agent finishes, outside wall time, and is shown as its own span.", "Separates the agent's own working time from the platform's overhead."],
   trial_outcomes: ["Trial outcomes", "Counted attempts, including those a retry replaced, by how they ended: scored, scored with no answer, failed by the agent or by the system, unscored, or void.", "A failed or void trial is wasted whatever it would have scored; who failed says whether to fix the agent or the platform."],
   tool_mix: ["Tool mix", "Each run group's tool calls split into reading, searching, editing, running and the rest, averaged per trial.", "Shows how a run group works: how much it reads before editing, and whether it runs code to check itself."],
   tools_called: ["Tools called", "Each tool and MCP server by mean calls per trial whose trace was read; calls inside a code-mode script count as the script's own calls (Codex counts call sites, so a call in a loop counts once).", "Names the tools behind the mix, so a run group's reads, searches and MCP calls can be told apart."],
@@ -88,7 +88,7 @@ const UNMATCHED: Record<string, string> = {
 };
 
 /** Which way is better for statistics that are not registry metrics. */
-const DIRECTION: Record<string, "higher" | "lower" | "neutral"> = { pass1: "higher", agent_failure: "lower", invented_claims: "lower" };
+const DIRECTION: Record<string, "higher" | "lower" | "neutral"> = { pass1: "higher", agent_failure: "lower", invented_claims: "lower", total_tokens: "lower" };
 
 /** Reasoning efforts from least to most, for labels and for ordering a model's rows. */
 export const EFFORTS = ["minimal", "low", "medium", "high", "xhigh", "max"];

@@ -1,0 +1,84 @@
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1224-one-wall-time"
+  at: "2026-12-22T04:02:44.674563Z"
+  kind: reread
+  status: pass
+  method: "Checked the five passages this PR edits (lines 556-562, 1007-1013, 1532-1538, 2940-2956 and 3146-3153) against MEDIAN_KEYS in metric_registry.py, _axis in analyze_sectors.py, _binds, _with_intervals and backfill_board_sections in analyze_stats.py, stacked and spread in board-charts.ts, termScores and overallScores in board-sector-charts.ts, and the t-spread and t-split titles in board-cards.tsx. The rest of the note was not re-read."
+  details: "STA-1224: wall and agent time are medians of task means, sector cells store the registry's aggregate as value, old boards are found by their stored metrics rows, and Where the time goes keeps means."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1224-one-wall-time"
+  at: "2026-12-22T04:02:47.613777Z"
+  kind: reread
+  status: pass
+  method: "Checked line 87 against the analyze-time-p and analyze-sectors-scores-p paragraphs in docs_seed/analyze.json. The rest of the note was not checked."
+  details: "STA-1224: names the sentences on which measures the Sector card takes as medians and why Where the time goes shows means."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-1224-one-wall-time"
+  at: "2026-12-22T04:02:50.654468Z"
+  kind: reread
+  status: pass
+  method: "Checked the four sentences this PR edits (lines 616-618, 722-723, 739 and 753) against _measures in public_benchmarks.py, MEDIAN_KEYS in metric_registry.py and WALL, median and mountMore in landing's analysis-more.ts. The rest of the note was not re-read."
+  details: "STA-1224: the public measures part's value is a median for wall time too, and the tile is titled Median wall time per trial."
+- note: "okf/runbooks/main-vm.md"
+  by: "claude/sta-1224-one-wall-time"
+  at: "2026-12-22T04:03:09.606683Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the three notes for wall time, wall_seconds, agent_execution, config_aggregate, metric_registry, analysis-more, median, See more and sector. main-vm.md line 378 lists the See more tiles' token switches and names no wall time title, campaigns.md's one hit is a load time, and adr-0035's is its source path. The notes were not re-read."
+  details: "STA-1224 retitles a public tile and changes two time measures' aggregate; none of the three states either."
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1224-one-wall-time"
+  at: "2026-12-22T04:03:09.606683Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the three notes for wall time, wall_seconds, agent_execution, config_aggregate, metric_registry, analysis-more, median, See more and sector. main-vm.md line 378 lists the See more tiles' token switches and names no wall time title, campaigns.md's one hit is a load time, and adr-0035's is its source path. The notes were not re-read."
+  details: "STA-1224 retitles a public tile and changes two time measures' aggregate; none of the three states either."
+- note: "okf/adrs/adr-0035-gateway-ttft-read-time-attribution.md"
+  by: "claude/sta-1224-one-wall-time"
+  at: "2026-12-22T04:03:09.606683Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the three notes for wall time, wall_seconds, agent_execution, config_aggregate, metric_registry, analysis-more, median, See more and sector. main-vm.md line 378 lists the See more tiles' token switches and names no wall time title, campaigns.md's one hit is a load time, and adr-0035's is its source path. The notes were not re-read."
+  details: "STA-1224 retitles a public tile and changes two time measures' aggregate; none of the three states either."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1224-one-wall-time"
+  at: "2026-12-22T04:17:39.534305Z"
+  kind: reread
+  status: pass
+  method: "Re-read lines 1531-1536 and 3148-3152 after editing line 3151, against overallScores and termScores in board-sector-charts.ts. The other passages this PR edits were checked in this file's first record and have not changed since. The rest of the note was not re-read."
+  details: "STA-1224: until a board is rebuilt, its sector card draws means on All as well as on a term."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1224-one-wall-time"
+  at: "2026-12-22T04:54:57.293417Z"
+  kind: reread
+  status: pass
+  method: "After the rebase onto d93ab8356, re-read lines 556-563, 1006-1012, 1532-1537, 2943-2959 and 3150-3159 against MEDIAN_KEYS in metric_registry.py, _axis in analyze_sectors.py, _with_intervals and backfill_board_sections in analyze_stats.py, stacked in board-charts.ts, and termScores, cellCovers and overallScores in board-sector-charts.ts. The rest of the note was not re-read."
+  details: "STA-1224: the merged passages keep the half rule from STA-1218 and add which figures are medians."
+- note: "okf/datasets/custom-benchmarks.md"
+  by: "claude/sta-1224-one-wall-time"
+  at: "2026-12-22T04:54:59.901355Z"
+  kind: reread
+  status: pass
+  method: "After the rebase onto d93ab8356, re-read lines 615-619, 722-724, 739-742 and 753-755 against WALL and mountMore in landing's analysis-more.ts and _measures in public_benchmarks.py. The rest of the note was not re-read."
+  details: "STA-1224: the tile is titled Median wall time per trial and follows the half rule."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1224-one-wall-time"
+  at: "2026-12-22T04:55:02.522874Z"
+  kind: reread
+  status: pass
+  method: "After the rebase onto d93ab8356, checked line 87 against the analyze-time-p and analyze-sectors-scores-p paragraphs in docs_seed/analyze.json. The rest of the note was not checked."
+  details: "STA-1224: names the sentences on medians and means."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1224-one-wall-time"
+  at: "2026-12-22T05:56:18.967979Z"
+  kind: reread
+  status: pass
+  method: "After the rebase onto 3e07e99d3, re-read lines 1004-1012 against BOARD_SECTIONS and backfill_board_sections in analyze_stats.py. The other passages this PR edits merged unchanged and were checked in this file's earlier records. The rest of the note was not re-read."
+  details: "STA-1224: the median condition stands beside main's matched_intervals marker."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1224-one-wall-time"
+  at: "2026-12-22T05:56:26.420951Z"
+  kind: reread
+  status: pass
+  method: "After the rebase onto 3e07e99d3, checked line 88 against the analyze-time-p and analyze-sectors-scores-p paragraphs in docs_seed/analyze.json. The rest of the note was not checked."
+  details: "STA-1224: the sentence on medians and means stands after main's on Create model group."

@@ -284,6 +284,37 @@ def test_pairs_of_equal_size_keep_one_order_whatever_the_task_order():
     assert len(order(tasks)) == 6
 
 
+def test_a_sector_cell_stores_the_registrys_aggregate_beside_the_mean():
+    """Times and output tokens store the median, so one runaway task moves no bar; cost
+    and the agent failure rate, which no registry row makes a median, store the mean."""
+    rows, cells, tasks = _board([12, 12, 12], lambda c, d, j: 0.5)
+    medians = ("wall_seconds", "agent_execution_seconds", "output_tokens")
+    keys = (*medians, "cost_usd", "agent_failure")
+    # RandomBench's shape (2026-12-22): most tasks take minutes and one takes 20 hours.
+    cells += [
+        {
+            "config": "cA",
+            "task": f"org/d0-t{j}",
+            "key": key,
+            "mean": 72_000.0 if j == 11 else 100.0 + j,
+        }
+        for key in keys
+        for j in range(12)
+    ]
+    out = board_sectors(rows, cells, tasks, ["cA", "cB"], ["cA", "cB"], tasks)
+    axis = next(a for a in out["axes"] if a["axis"] == "domain")
+    found = {
+        c["key"]: c
+        for c in axis["cells"]
+        if (c["config"], c["term"]) == ("cA", DOMAINS[0])
+    }
+    mean = pytest.approx(6096.25)
+    assert {k: found[k]["mean"] for k in keys} == dict.fromkeys(keys, mean)
+    assert {k: found[k]["value"] for k in medians} == dict.fromkeys(medians, 105.5)
+    assert found["cost_usd"]["value"] == found["agent_failure"]["value"] == mean
+    assert found["reward"]["value"] == 0.5
+
+
 def test_the_sector_module_names_no_registry_term():
     """Sector names come from registry rows, never from the module's own text."""
     source = Path(analyze_sectors.__file__).read_text()

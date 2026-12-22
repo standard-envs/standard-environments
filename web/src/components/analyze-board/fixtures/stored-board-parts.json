@@ -1629,10 +1629,10 @@
           "sd": 0.0,
           "key": "wall_seconds",
           "mean": 60.0,
-          "ci_low": 60.0,
+          "ci_low": null,
           "config": "c0",
           "median": 60.0,
-          "ci_high": 60.0,
+          "ci_high": null,
           "attempts": 3.0,
           "value": 60.0
         },
@@ -1645,10 +1645,10 @@
           "sd": 0.0,
           "key": "wall_seconds",
           "mean": 60.0,
-          "ci_low": 60.0,
+          "ci_low": null,
           "config": "c1",
           "median": 60.0,
-          "ci_high": 60.0,
+          "ci_high": null,
           "attempts": 3.0,
           "value": 60.0
         }
@@ -1787,7 +1787,7 @@
           "label": "Wall time",
           "method": "Trial finish minus trial start.",
           "direction": "lower",
-          "config_aggregate": "mean"
+          "config_aggregate": "median"
         },
         {
           "key": "agent_execution_seconds",
@@ -1796,7 +1796,7 @@
           "label": "Agent time",
           "method": "Harbor's agent execution time, or the sum over the steps that recorded one.",
           "direction": "lower",
-          "config_aggregate": "mean"
+          "config_aggregate": "median"
         },
         {
           "key": "setup_seconds",
