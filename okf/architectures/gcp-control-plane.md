@@ -286,7 +286,12 @@ wildcard), response headers `Content-Type` and `x-goog-content-length-range`, an
 
 `infra/control-plane/dev/workflow_traces.tf` reserves `<project>-workflow-traces` in the
 control plane's region. It enforces uniform bucket access and public access prevention,
-sets `force_destroy = false` and defines no lifecycle rule.
+sets `force_destroy = false` and defines no lifecycle rule. The API starts writing
+live batches there when the GCS storage client from #4293 ships.
+
+Terraform manages the entire bucket IAM policy with `google_storage_bucket_iam_policy`.
+The next successful Deploy apply removes manual bucket grants missing from that
+policy. Make lasting changes in `workflow_traces.tf`.
 
 The bucket policy grants `geWorkflowTraces` (create, get, list and delete objects) to
 the main VM runtime when enabled and to each developer service account. The API,

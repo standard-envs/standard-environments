@@ -493,9 +493,10 @@ and removing any remaining broad grants.
 A privileged task with control of a shared runner also has its CAS read and list
 access (`infra/gcpbatch/main.tf`, `runner_cas_reader`). That includes retained
 `se traces push` files and manifests under digest keys. The plugin-run account
-also has CAS read access. The [live workflow bucket](gcp-control-plane.md#live-workflow-traces)
-keeps new live batches outside those grants. Its policy gives neither account
-access. The API shares its runtime identity with VM workers and the billing job,
+also has CAS read access. Once the GCS client from #4293 ships, the API writes
+new live batches to the [private workflow bucket](gcp-control-plane.md#live-workflow-traces),
+outside those CAS grants. The bucket policy gives neither account access.
+The API shares its runtime identity with VM workers and the billing job,
 so the bucket policy cannot isolate them from one another.
 
 A read-only audit of deployed IAM on 2026-12-15 found:

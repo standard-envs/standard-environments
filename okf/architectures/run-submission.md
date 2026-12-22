@@ -3453,7 +3453,7 @@ the two-VM GCP Batch note for the rehydrate order. The worker awaits a runner's
 
 The [private workflow bucket](gcp-control-plane.md#live-workflow-traces)
 `<project>-workflow-traces` is reserved for external agents' live runs.
-Each batch has a name under its workflow, lane and dated run folder,
+The API in #4293 names each batch under its workflow, lane and dated run folder,
 `users/<owner>/workflows/<workflow>/<lane>/<YYYY-MM-DD-HHMMSS>-<id8>/live/<session_id>/batches/NNNNNNNN.jsonl`.
 Existing `se traces push` uploads stay in the shared CAS.
 
