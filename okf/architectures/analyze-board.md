@@ -1112,12 +1112,14 @@ Each configuration also lists `trial_ids`, every trial the board counts for that
 group, its errored attempts included. A custom board adds `trial_runs`, the run and job of
 each of those trials, since a trial-set read returns no lineage; a public board has none.
 Gap intervals and the smallest detectable gap use the paired t distribution. `pair` computes both
-at 95%, and `_match_holm` restates them for a pair in the Holm family (STA-1231, 2026-12-22): at 5%
-divided by `p_holm / p_t`, the multiplier behind the pair's final adjusted p, so the interval excludes
+at 95%, and `match_holm` restates them for a pair in the Holm family (STA-1231, 2026-12-22): at 5%
+divided by `p_holm / p_t`, the multiplier behind the pair's final adjusted p (never under 1, and the family's
+size where `p_t` underflowed to 0), so the interval excludes
 zero exactly when `p_holm` is under 0.05. The pair's own rank would not do, since Holm can hold a pair back
 behind an earlier one. A pair with no `p_t` (equal non-zero differences) stores no interval and no
 detectable gap, in the family or not. Any other pair outside the family keeps its 95% interval. The run comparison verdicts call
-`pair` themselves and keep the 95% interval (`comparison_verdicts.py`; STA-1236). On
+`pair` themselves and store the 95% interval, and `match_holm` restates it when a row is read
+(`comparison_verdict_reads._read`; STA-1236). On
 RandomBench's 16-group board of 2026-12-22, 21 of 120 pairs had a 95% interval excluding zero beside a
 Holm p of 0.05 or more. The document's `matched_intervals: true` marks a board built
 with both rules. It is in `BOARD_SECTIONS`, so `backfill_board_sections` has every group, dataset and model setup

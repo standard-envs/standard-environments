@@ -15,6 +15,7 @@ from ge_api.services.analyze_statistics import (
     group_statistics,
     holm,
     judge_agreement,
+    match_holm,
     pair,
     rasch,
 )
@@ -430,6 +431,22 @@ def test_paired_gap_uses_student_t_at_the_level_holm_leaves_it():
     t = scipy_stats.t.ppf(0.975, n - 1)
     assert plain["ci_low"] == pytest.approx(statistics.mean(d) - t * se)
     assert plain["mde"] == pytest.approx((t + scipy_stats.t.ppf(0.8, n - 1)) * se)
+
+
+@pytest.mark.parametrize("family", [1, 120])
+def test_a_holm_p_under_its_raw_p_never_narrows_the_interval(family):
+    """A raw p taken back from a stored row can round above a Holm p of 0, or just above
+    its own: both keep the plain 95% interval, where 0 divided by zero."""
+    plain = pair(
+        "a",
+        "b",
+        {"a": {"t0": 0.4, "t1": 0.9, "t2": 0.7}, "b": dict(t0=0.1, t1=0.2, t2=0.3)},
+    )
+    for raw, adjusted in ((1e-300, 0.0), (0.02, 0.019)):
+        row = {**plain, "p_t": raw, "p_holm": adjusted}
+        match_holm(row, family)
+        for name in ("ci_low", "ci_high", "mde"):
+            assert row[name] == pytest.approx(plain[name])
 
 
 def test_a_task_every_configuration_scored_alike_stores_no_discrimination_quietly():

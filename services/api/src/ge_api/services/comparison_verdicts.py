@@ -61,6 +61,9 @@ def _called(
     low, high = row["ci_low"], row["ci_high"]
     if low is None or high is None or adjusted >= ALPHA:
         return MeasuredVerdict.NO_CHANGE
+    # Review (PR 4310), shown invalid: equal gaps are not left at no change for want of
+    # an interval. They store a zero-width one, so the sign test's p decides (six equal
+    # gaps give Improved at 0.031), and `_read` blanks it after the verdict is stored.
     if low <= 0 <= high and low != high:
         return MeasuredVerdict.NO_CHANGE
     gained = row["delta"] > 0 if better == "higher" else row["delta"] < 0

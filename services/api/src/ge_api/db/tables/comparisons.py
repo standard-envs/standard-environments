@@ -66,7 +66,8 @@ class ComparisonVerdict(Base):
     delta: Mapped[float | None] = mapped_column(sa.Float)
     ci_low: Mapped[float | None] = mapped_column(sa.Float)
     ci_high: Mapped[float | None] = mapped_column(sa.Float)
-    #: The smallest gap these tasks could detect, printed beside "no change".
+    #: The smallest gap these tasks could detect. This and the interval are for one
+    #: test; `comparison_verdict_reads._read` restates both for the siblings.
     mde: Mapped[float | None] = mapped_column(sa.Float)
     wins: Mapped[int | None] = mapped_column(sa.Integer)
     losses: Mapped[int | None] = mapped_column(sa.Integer)
