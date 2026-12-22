@@ -200,6 +200,56 @@ def test_repeated_checkout_reads_raw_origin_with_insteadof_rewrite(
     assert roots.hosted_root == hosted.resolve()
 
 
+def test_repeated_checkout_requires_a_local_origin_not_a_global_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A global remote.origin.url must not stand in for the checkout's own origin."""
+    module = _load()
+    public = _public_repo(tmp_path / "public")
+    private = _private_repo(tmp_path / "private")
+    hosted = public / ".hosted"
+    hosted.mkdir()
+    _git(hosted, "init", "-q")
+    (hosted / "work.txt").write_text("work\n")
+    global_config = tmp_path / "gitconfig"
+    global_config.write_text(f'[remote "origin"]\n\turl = {private}\n')
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", str(global_config))
+
+    with pytest.raises(module.HostedCheckoutError, match="origin"):
+        module.checkout_hosted(public, hosted, str(private))
+
+
+def test_repeated_checkout_matches_file_url_origin_to_local_path(
+    tmp_path: Path,
+) -> None:
+    """A file:// origin and the same local path, even ending .git, are equal."""
+    module = _load()
+    public = _public_repo(tmp_path / "public")
+    private = _private_repo(tmp_path / "private.git")
+    hosted = public / ".hosted"
+    module.checkout_hosted(public, hosted, str(private))
+    _git(hosted, "remote", "set-url", "origin", private.as_uri())
+
+    roots = module.checkout_hosted(public, hosted, str(private))
+
+    assert roots.hosted_root == hosted.resolve()
+
+
+def test_repeated_checkout_matches_local_path_origin_to_file_url(
+    tmp_path: Path,
+) -> None:
+    """A local path origin equals the same repository requested as a file:// URL."""
+    module = _load()
+    public = _public_repo(tmp_path / "public")
+    private = _private_repo(tmp_path / "private.git")
+    hosted = public / ".hosted"
+    module.checkout_hosted(public, hosted, str(private))
+
+    roots = module.checkout_hosted(public, hosted, private.as_uri())
+
+    assert roots.hosted_root == hosted.resolve()
+
+
 def test_repeated_checkout_matches_equivalent_remote_forms(tmp_path: Path) -> None:
     """URL scheme, user, .git suffix and trailing slash do not change identity."""
     module = _load()

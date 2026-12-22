@@ -187,7 +187,7 @@ def checkout_hosted(
                 f"{hosted_dir} is non-empty and not a Git checkout"
             )
         origin_result = runner(
-            ["git", "config", "--get", "remote.origin.url"], hosted_dir
+            ["git", "config", "--local", "--get", "remote.origin.url"], hosted_dir
         )
         origin = origin_result.stdout.strip()
         if origin_result.returncode != 0 or not origin:
@@ -226,6 +226,11 @@ def _resolve_repository(repository: str) -> str:
 def _repository_key(repository: str) -> str:
     """Return a comparable identity for a local path or remote repository address."""
     resolved = _resolve_repository(repository)
+    if resolved.startswith("file://"):
+        resolved = resolved.removeprefix("file://")
+    candidate = Path(resolved)
+    if candidate.is_absolute():
+        return str(candidate.resolve())
     if "://" in resolved:
         _scheme, _separator, rest = resolved.partition("://")
         user_host, _slash, path = rest.partition("/")
@@ -235,7 +240,7 @@ def _repository_key(repository: str) -> str:
     if separator and "/" not in host:
         host = host.rsplit("@", 1)[-1].lower()
         return f"{host}/{path.rstrip('/').removesuffix('.git')}"
-    return str(Path(resolved).resolve())
+    return str(candidate.resolve())
 
 
 def _build_parser() -> argparse.ArgumentParser:
