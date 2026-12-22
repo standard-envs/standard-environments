@@ -415,10 +415,12 @@ it("shows an ordinary scored import's points with no label chip and no original 
 });
 
 it("names every recorded seat missing when the trial's files are gone", async () => {
-  renderPage(TRIAL, undefined, { imported: imported() });
+  const { lead } = imported().seats;
+  renderPage(TRIAL, undefined, { imported: imported({ seats: { lead, reviewer: { ...lead, role: "reviewer" } } }) });
 
-  expect(await screen.findByText("trace missing")).toBeInTheDocument();
+  expect(await screen.findAllByText("trace missing")).toHaveLength(2);
   expect(screen.getByText("agent/lead/trajectory.json")).toBeInTheDocument();
+  expect(screen.getByText("agent/reviewer/trajectory.json")).toBeInTheDocument();
 });
 
 it("names a recorded seat whose trajectory file is absent, and lists traces when no roster was recorded", async () => {
