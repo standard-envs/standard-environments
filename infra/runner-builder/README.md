@@ -46,7 +46,9 @@ not provision events in a separate Cloud Build project.
 
 Deploy the existing control worker with
 `GE_WORKER_BUILD_EVENTS_RECOVERY_TOPIC=projects/PROJECT/topics/ge-runner-build-recovery` and
-keep its estate reconcile enabled (300 seconds by default). Verify that it
+keep its estate reconcile enabled (300 seconds by default). On the main VM,
+`infra/main-vm/compose.yaml` sets the topic on `worker` in the VM's own project, so
+its env secret needs no copy. Verify that the worker
 publishes a `ge.runner-build.reconcile` hint for the signer's deployment, then set
 `GE_RUNNER_PUBLICATION__CLOUD_BUILD__EVENTS_SUBSCRIPTION_PREFIX` to the Terraform
 prefix and activate the signer. Its provider subscription suffix comes from the

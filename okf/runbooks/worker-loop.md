@@ -1390,6 +1390,9 @@ reconnect snapshot again without creating another accepted build. Subscriber
 outages keep the activity heartbeating while Pub/Sub retains notices for seven
 days. The existing estate reconcile publishes one deployment-scoped recovery hint
 every 300 seconds by default on the separate `ge-runner-build-recovery` topic.
+On the main VM, `infra/main-vm/compose.yaml` sets
+`GE_WORKER_BUILD_EVENTS_RECOVERY_TOPIC` on `worker` from `GE_PLUGIN_RUN_PROJECT`
+in `deploy.env`; with no project it renders empty and no hint is published.
 The worker can publish only to recovery. Cloud Build and the configured build
 service account can publish to that host's topic. Provider hints coalesce into
 at most one active-owner wake per 300 seconds, with no idle reads or sidecars.

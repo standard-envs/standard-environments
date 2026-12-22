@@ -104,6 +104,9 @@ services:
       GE_WORKER_PLUGIN_RUN_SERVICE_ACCOUNT: ${GE_PLUGIN_RUN_SERVICE_ACCOUNT:-}
       GE_WORKER_PLUGIN_RUN_JOB: ${GE_PLUGIN_RUN_JOB:-}
       GE_WORKER_PLUGIN_RUN_REGION: ${GE_PLUGIN_RUN_REGION:-}
+      # The reconcile's hint topic (infra/gcpbatch/runner_build_events.tf), in the VM's
+      # own project; with no project it renders empty, which the worker reads as unset.
+      GE_WORKER_BUILD_EVENTS_RECOVERY_TOPIC: ${GE_PLUGIN_RUN_PROJECT:+projects/${GE_PLUGIN_RUN_PROJECT}/topics/ge-runner-build-recovery}
     volumes:
       - /etc/ge/temporal/main-worker:/etc/ge/temporal:ro
       - type: bind
