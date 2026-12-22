@@ -12,6 +12,7 @@ export interface QaEvidenceGroups {
   groups: { id: string; name: string; unavailable: boolean; parts: { id: string; name: string }[] | null }[];
 }
 export interface QaEvidenceSelection {
+  runs_only?: boolean;
   max_selected_runs: number;
   unavailable: boolean;
   models: { key: string; model: string; model_name: string | null; model_provider: string | null; reasoning_effort: string | null }[];

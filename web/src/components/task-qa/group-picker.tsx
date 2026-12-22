@@ -204,6 +204,7 @@ export function GroupPicker({
   );
   const data = groups.data!;
   const selection = preview?.data;
+  const runsOnly = selection?.runs_only === true;
   const hasFrozenEvidence = draft.group_ids.length > 0 || draft.job_ids.length > 0 || (draft.trial_ids?.length ?? 0) > 0;
   const retained = Boolean(!query.isPlaceholderData && filter.comparison_id && hasFrozenEvidence && selection && (digest === null || digest !== selection.selection_digest));
   const activeGroup = data.groups.find((group) => group.id === sharedGroup && !group.unavailable);
@@ -274,12 +275,14 @@ export function GroupPicker({
       {oversized && (
         <p role="alert">
           Select at most {data.max_selected_runs ?? MAX_SELECTED_RUNS} runs.
-          Narrow by model, harness or individual run to update group evidence.
+          {runsOnly ? "Choose an individual run to update group evidence." : "Narrow by model, harness or individual run to update group evidence."}
         </p>
       )}
       {group && (
         <>
-        <div className="grid gap-3 sm:grid-cols-2">
+        {runsOnly ? (
+          <p role="status">The filter lists are too large to display. Choose a matching run or use the whole group to reset the filters.</p>
+        ) : <div className="grid gap-3 sm:grid-cols-2">
           <details className="min-w-0">
             <summary className="cursor-pointer">Models ({selectedModels.length}/{choices.length})</summary>
             <div className="max-h-48 space-y-1 overflow-y-auto py-2">
@@ -317,48 +320,50 @@ export function GroupPicker({
               ))}
             </div>
           </details>
-        </div>
-        <details>
-          <summary className="cursor-pointer">Harness and run</summary>
+        </div>}
+        <details open={runsOnly || undefined}>
+          <summary className="cursor-pointer">{runsOnly ? "Matching runs" : "Harness and run"}</summary>
           <div className="grid gap-3 py-3 sm:grid-cols-2">
-            <label>
-              Harness{" "}
-              <select
-                aria-label="Evidence harness"
-                value={filter.harness}
-                onChange={(event) =>
-                  change({
-                    harness: event.target.value,
-                    version: "",
-                    run_id: "",
-                  })
-                }
-              >
-                <option value="">All harnesses</option>
-                {(selection?.harnesses ?? []).map(
-                  (harness) => (
-                    <option key={harness}>{harness}</option>
-                  ),
-                )}
-              </select>
-            </label>
-            <label>
-              Harness version{" "}
-              <select
-                aria-label="Evidence harness version"
-                value={filter.version}
-                onChange={(event) =>
-                  change({ version: event.target.value, run_id: "" })
-                }
-              >
-                <option value="">All versions</option>
-                {(selection?.versions ?? []).map(
-                  (version) => (
-                    <option key={version}>{version}</option>
-                  ),
-                )}
-              </select>
-            </label>
+            {!runsOnly && <>
+              <label>
+                Harness{" "}
+                <select
+                  aria-label="Evidence harness"
+                  value={filter.harness}
+                  onChange={(event) =>
+                    change({
+                      harness: event.target.value,
+                      version: "",
+                      run_id: "",
+                    })
+                  }
+                >
+                  <option value="">All harnesses</option>
+                  {(selection?.harnesses ?? []).map(
+                    (harness) => (
+                      <option key={harness}>{harness}</option>
+                    ),
+                  )}
+                </select>
+              </label>
+              <label>
+                Harness version{" "}
+                <select
+                  aria-label="Evidence harness version"
+                  value={filter.version}
+                  onChange={(event) =>
+                    change({ version: event.target.value, run_id: "" })
+                  }
+                >
+                  <option value="">All versions</option>
+                  {(selection?.versions ?? []).map(
+                    (version) => (
+                      <option key={version}>{version}</option>
+                    ),
+                  )}
+                </select>
+              </label>
+            </>}
             <label>
               Run{" "}
               <select

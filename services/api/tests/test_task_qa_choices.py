@@ -807,6 +807,63 @@ async def test_evidence_selection_enforces_response_byte_limit_with_facets_recov
     assert recovered["harnesses"] == ["codex"]
     assert recovered["selection_digest"] == full_ok["selection_digest"]
 
+    # A single run still cannot return a truncated set of identities.
+    with pytest.raises(HTTPException) as too_large:
+        await task_qa_choices.evidence_selection(
+            AsyncMock(),
+            _owner(),
+            benchmark.benchmark_id,
+            QaEvidenceSelectionRequest(
+                filter=QaEvidenceFilter(comparison_id="all", run_id=str(run_id))
+            ),
+        )
+    assert too_large.value.status_code == 413
+
+    # Distinct tasks can overflow even without a selection. Keep the last run reachable.
+    batch_rows[:] = [
+        dict(
+            batch_rows[0],
+            run_id=uuid4(),
+            job_id=uuid4(),
+            trial_id=uuid4(),
+            task_id=uuid4(),
+        )
+        for _ in range(51)
+    ]
+    monkeypatch.setattr(leaderboard_budget, "MAX_RESPONSE_BYTES", 9000)
+
+    async def read_page(offset: int, selected: str = ""):
+        """Read one recovery page through the same filtered preview entry point."""
+        return await task_qa_choices.evidence_selection(
+            AsyncMock(),
+            _owner(),
+            benchmark.benchmark_id,
+            QaEvidenceSelectionRequest(
+                filter=QaEvidenceFilter(comparison_id="all", run_id=selected),
+                include_selection=bool(selected),
+                run_offset=offset,
+            ),
+        )
+
+    first = await read_page(0)
+    assert first["runs_only"] and not first["tasks"] and not first["models"]
+    assert first["run_count"] == first["task_count"] == 51
+    assert first["selection"] is None and first["runs_next_offset"] == 50
+    last = await read_page(50)
+    assert [r["run_id"] for r in first["runs"] + last["runs"]] == [
+        str(row["run_id"]) for row in batch_rows
+    ]
+    target = batch_rows[-1]
+    chosen = str(target["run_id"])
+    narrowed = await read_page(0, chosen)
+    assert narrowed["runs_only"] and narrowed["selected_run"]["run_id"] == chosen
+    assert narrowed["selection"] == {
+        "group_ids": [chosen],
+        "selected_jobs": {chosen: [str(target["job_id"])]},
+        "task_ids": [str(target["task_id"])],
+        "trial_ids": [str(target["trial_id"])],
+    }
+
 
 async def test_evidence_selection_returns_unavailable_for_stale_and_unavailable_groups(
     monkeypatch: pytest.MonkeyPatch,

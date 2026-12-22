@@ -538,7 +538,9 @@ the picker uses the remembered choice or, without one, Standard.
 Choosing Model groups switches to that grouping. Choosing a Standard group switches back
 when Model groups is available. Choosing All leaves the grouping unchanged. The picker reads
 group metadata and previews the selected group and filter, paging matching runs on request.
-A full-selection 413 reads facets separately so the user can narrow or retry; Clear remains
+A full-selection 413 reads facets separately so the user can narrow or retry.
+If the filter lists exceed capacity, Matching runs opens with older runs available
+through Load more runs. Use whole group resets the current filters. Clear remains
 available and retained sources stay unchanged until a matching preview is staged. Selection
 and facets have distinct cache keys under the saved-group invalidation prefix. While a staged
 group read is pending, task, report and prompt edits and Update from Analyze are disabled;
@@ -706,13 +708,17 @@ plus pinned `run_group_ids` when set) via lossless keyset-paged `_iter_run_batch
 projection (`harbor_job_config['agents']` and five `evaluation_config` keys). Trailing
 `(run_id, job_id)` rows are carried across keyset page boundaries (`_iter_batch_records`)
 so multi-trial jobs never split hidden-trial fallback suppression. Stage 2 adds no new row,
-cell, or input-array limits (`enforce_budget=False`); it returns complete cascading facets
+cell, or input-array limits (`enforce_budget=False`); it normally returns complete cascading facets
 (`models` or `parts`, `tasks`, `harnesses`, `versions`, lossless 50-run
 `EVIDENCE_RUN_PAGE_SIZE` offset-paged `runs` plus off-page `selected_run`), exact counts,
 canonical `selection_digest`, and frozen `selection` only when `include_selection` is true
 and `0 < run_count <= MAX_SELECTED_RUNS` (100). The existing `MAX_RESPONSE_BYTES` (8 MiB)
 limit returns 413 (`capacity_error`) when exceeded, and callers can retry with
 `include_selection=false` to recover facets, counts and `selection_digest`.
+If that response or an individual run exceeds the limit, `runs_only=true` omits
+model, part, task, harness and version choices. Applied filters, run pages, counts,
+digest and any requested selection stay exact. A response still over budget
+returns 413, including a single run whose identities alone exceed the limit.
 Apply is disabled for an empty group selection; Clear run evidence restores task-only selection.
 Apply freezes the selected jobs per run and trial IDs in the conversation JSON.
 Models and tasks support independent checkbox subsets within the selected group;

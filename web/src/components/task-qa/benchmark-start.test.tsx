@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { beforeEach, expect, it, vi } from "vitest";
 import { mount, setupTaskQaTest } from "./test-setup";
 import { evidenceGroups, evidencePreview } from "./evidence-test-support";
+import { ApiRequestError } from "@/data/client";
 import * as qa from "@/data/task-qa-client";
 import * as leaderboard from "@/data/custom-benchmark-leaderboard";
 
@@ -146,6 +147,42 @@ it("refuses an over-budget active group before creating a conversation", async (
   expect(await within(selection).findByText(/Select at most 1 runs/)).toBeInTheDocument();
   expect(within(selection).getByRole("button", { name: "Create conversation" })).toBeDisabled();
   expect(vi.mocked(qa.qaRequest).mock.calls.some(([path, method]) => path === "/sessions" && method === "POST")).toBe(false);
+});
+
+/** New conversations can narrow by run even when the full filter lists do not fit. */
+it("starts from a run page when facets exceed capacity", async () => {
+  localStorage.setItem("ge.leaderboard-group:admin:benchmark", JSON.stringify(["active", null]));
+  const previous = vi.mocked(qa.qaRequest).getMockImplementation()!;
+  const executions = ["one", "two"].map((id) => ({ run_id: id, job_id: "job-" + id, trial_id: "trial-" + id,
+    task_id: "task-" + id, task_name: id, model: "model", harness: "codex", version: "1",
+    status: "succeeded", created_at: "2026-10-19T12:00:00Z" }));
+  const inventory = { groups: [{ id: "active", name: "Large group", unavailable: false, choices: [0, 1] }], executions };
+  vi.mocked(qa.qaRequest).mockImplementation(async (path, method, body, ...args) => {
+    if (path.startsWith("/sessions?")) return { items: [], next_offset: null };
+    if (path.endsWith("/evidence-groups")) return evidenceGroups(inventory);
+    if (path.endsWith("/evidence-selection")) {
+      const request = body as { filter: qa.QaEvidenceFilter; include_selection: boolean };
+      if (!request.filter.run_id && request.include_selection) throw new ApiRequestError("Too large", 413);
+      return { ...evidencePreview(inventory, body), runs_only: true, models: [], tasks: [], harnesses: [], versions: [] };
+    }
+    return previous(path, method, body, ...args);
+  });
+  const user = userEvent.setup();
+  mount("benchmark");
+  await user.click(screen.getByRole("button", { name: "Task QA" }));
+  await user.click(screen.getByRole("button", { name: "Start conversation" }));
+  const picker = within(await screen.findByRole("region", { name: "Choose conversation evidence" }));
+  const submit = picker.getByRole("button", { name: "Create conversation" });
+  const run = await picker.findByLabelText("Evidence run");
+  expect(run).toBeVisible();
+  expect(picker.queryByLabelText("Evidence harness")).toBeNull();
+  expect(submit).toBeDisabled();
+  await user.selectOptions(run, "two");
+  await waitFor(() => expect(submit).toBeEnabled());
+  await user.click(submit);
+  expect(qa.qaRequest).toHaveBeenCalledWith("/sessions", "POST", expect.objectContaining({
+    context: expect.objectContaining({ group_ids: ["two"], selected_jobs: { two: ["job-two"] }, trial_ids: ["trial-two"] }),
+  }));
 });
 
 /** A real-shaped group of 510 jobs and trials starts its conversation whole, with no narrowing step. */
