@@ -15,9 +15,11 @@ from ge_api.services import repo_sources as service
 from ge_core.github_app import (
     GithubFileMissing,
     GithubInstallationGone,
+    GithubPermissionsNotApproved,
     GithubRepositoryUnavailable,
     Repository,
     TreeEntry,
+    WriteToken,
 )
 from ge_core.ports.identity import Principal, Role
 
@@ -238,6 +240,68 @@ async def test_authorize_access_refusals_do_not_disclose_new_name(failure):
         assert "new/name" not in str(caught.value)
     else:
         github.repository.assert_not_awaited()
+
+
+def writing_double(*, writer=True, write_error=None, **reads):
+    """The GitHub double with a write token and the owner's write permission."""
+    github = github_double(**reads)
+
+    async def can_write(token, name, github_user_id):
+        """Whether the owner may push, asked with the read token."""
+        assert (token, name, github_user_id) == ("repo-token", "new/name", 33)
+        return writer
+
+    async def write_token(installation_id, github_repo_id):
+        """The write token for the one repository, or GitHub's refusal."""
+        assert (installation_id, github_repo_id) == (11, 22)
+        if write_error:
+            raise write_error
+        return WriteToken("write-token")
+
+    github.can_write = AsyncMock(side_effect=can_write)
+    github.write_token = AsyncMock(side_effect=write_token)
+    return github
+
+
+async def test_a_write_token_is_minted_for_an_owner_who_may_write():
+    """The owner gets the write token and the repository's current name."""
+    write, repository = await service.authorize_source_write(
+        source_row(), writing_double()
+    )
+    assert (write.token, repository.full_name) == ("write-token", "new/name")
+
+
+@pytest.mark.parametrize("reads", [{"accessible": False}, {"writer": False}])
+async def test_no_write_token_exists_for_an_owner_who_may_not_write(reads):
+    """The App may write where the owner may not, so their own access decides first."""
+    github = writing_double(**reads)
+    with pytest.raises(service.SourceUnavailable) as caught:
+        await service.authorize_source_write(source_row(), github)
+    assert caught.value.status == "no-access"
+    assert "old/name" in str(caught.value)
+    assert "new/name" not in str(caught.value)
+    github.write_token.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "error", [GithubInstallationGone("gone"), GithubRepositoryUnavailable("left")]
+)
+async def test_an_app_removed_before_the_write_token_reads_as_disconnected(error):
+    """The App can go between the read check and the write token."""
+    with pytest.raises(service.SourceUnavailable) as caught:
+        await service.authorize_source_write(
+            source_row(), writing_double(write_error=error)
+        )
+    assert caught.value.status == "disconnected"
+
+
+async def test_unapproved_permissions_are_not_reported_as_a_disconnect():
+    """The link to approve them must reach the user, not "disconnected"."""
+    error = GithubPermissionsNotApproved("approve at https://github.com/x")
+    with pytest.raises(GithubPermissionsNotApproved, match="https://github.com/x"):
+        await service.authorize_source_write(
+            source_row(), writing_double(write_error=error)
+        )
 
 
 async def test_authorize_source_lost_before_rename():

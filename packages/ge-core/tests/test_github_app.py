@@ -18,6 +18,8 @@ from ge_core.github_app import (
     GithubFileMissing,
     GithubInstallationGone,
     GithubNotFastForward,
+    GithubPermissionsNotApproved,
+    GithubRepositoryUnavailable,
     GithubWriteRefused,
     app_jwt,
     check_pull_state,
@@ -233,6 +235,116 @@ async def test_a_repository_outside_the_installation_is_unavailable() -> None:
 
     with pytest.raises(GithubRepositoryUnavailable):
         await github(routes, []).installation_token(INSTALLATION, 1)
+
+
+MINT = f"POST /app/installations/{INSTALLATION}/access_tokens"
+HELD = f"GET /app/installations/{INSTALLATION}"
+
+
+def installed(**changed: str | None) -> dict:
+    """The recorded installation with *changed* permissions; None drops one."""
+    [row] = recorded("user_installations")["installations"]
+    held = {**row["permissions"], **changed}
+    return {**row, "permissions": {k: v for k, v in held.items() if v is not None}}
+
+
+async def test_a_write_token_names_one_repository_and_only_the_write_permissions() -> (
+    None
+):
+    """Leaving out the repository would reach every one the installation covers."""
+    seen: list[httpx.Request] = []
+    minted = {**recorded("installation_access_token"), "token": "ghs_write"}
+
+    write = await github({MINT: (201, minted)}, seen).write_token(
+        INSTALLATION, 747019986
+    )
+
+    assert write.token == "ghs_write"
+    assert [json.loads(request.content) for request in seen] == [
+        {
+            "repository_ids": [747019986],
+            "permissions": {
+                "contents": "write",
+                "pull_requests": "write",
+                "metadata": "read",
+            },
+        }
+    ]
+    assert "ghs_write" not in f"{write} {write!r}"
+
+
+@pytest.mark.parametrize(
+    "held",
+    [
+        {"contents": "read"},
+        {"pull_requests": None},
+        {"contents": "read", "pull_requests": "read"},
+    ],
+)
+async def test_an_installation_without_the_write_permissions_says_where_to_approve(
+    held,
+) -> None:
+    """GitHub answers the same 422 as for a repository it does not reach, so the
+    installation's own permissions decide. The 422 wording is from public reports."""
+    refused = {"message": "The permissions requested are not granted.", "status": "422"}
+    app = github({MINT: (422, refused), HELD: (200, installed(**held))}, [])
+
+    with pytest.raises(GithubPermissionsNotApproved) as caught:
+        await app.write_token(INSTALLATION, 747019986)
+
+    assert "davidbzyk" in str(caught.value)
+    assert "https://github.com/settings/installations/169715718" in str(caught.value)
+
+
+async def test_a_write_token_for_a_second_repository_is_unavailable() -> None:
+    """With both permissions held, the 422 is about the repository."""
+    refused = (422, recorded("token_repository_not_accessible"))
+    app = github({MINT: refused, HELD: (200, installed())}, [])
+
+    with pytest.raises(GithubRepositoryUnavailable):
+        await app.write_token(INSTALLATION, 1)
+
+
+async def test_a_refused_read_token_never_asks_about_write_permissions() -> None:
+    """A read caller keeps its error on an installation that approved no writes."""
+    seen: list[httpx.Request] = []
+    refused = (422, recorded("token_repository_not_accessible"))
+    app = github({MINT: refused, HELD: (200, installed(contents="read"))}, seen)
+
+    with pytest.raises(GithubRepositoryUnavailable):
+        await app.installation_token(INSTALLATION, 1)
+    assert [request.method for request in seen] == ["POST"]
+
+
+@pytest.mark.parametrize(
+    ("permission", "allowed"),
+    [("admin", True), ("write", True), ("read", False), ("none", False)],
+)
+async def test_can_write_takes_write_or_admin(permission, allowed) -> None:
+    """Someone who may only read a repository may not have the App write there."""
+    answer = {**recorded("collaborator_permission_admin"), "permission": permission}
+    routes = {
+        "GET /user/130847618": (200, recorded("user_by_id")),
+        "GET /repos/davidbzyk/Ollama/collaborators/davidbzyk/permission": (200, answer),
+    }
+
+    app = github(routes, [])
+
+    assert await app.can_write("t", "davidbzyk/Ollama", 130847618) is allowed
+
+
+async def test_can_write_refuses_a_login_github_no_longer_knows() -> None:
+    """A deleted account, or one no longer on the repository, may not write."""
+    unknown = (404, recorded("collaborator_permission_unknown_login"))
+    routes = {
+        "GET /user/130847618": (200, recorded("user_by_id")),
+        "GET /repos/davidbzyk/Ollama/collaborators/davidbzyk/permission": unknown,
+        "GET /user/9999999999": (404, recorded("user_by_unknown_id")),
+    }
+    app = github(routes, [])
+
+    assert await app.can_write("t", "davidbzyk/Ollama", 130847618) is False
+    assert await app.can_write("t", "davidbzyk/Ollama", 9999999999) is False
 
 
 async def test_an_unknown_ref_reads_as_missing_and_a_repository_reads_by_id() -> None:

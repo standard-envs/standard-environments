@@ -1,5 +1,5 @@
-"""The platform's GitHub App: installation access checks, per-use read tokens, and pull
-requests written with a one-request user token (shapes probed 2026-10-09 and 10-11)."""
+"""The platform's GitHub App: installation access checks, per-use read and write tokens,
+and pull requests written with a one-request user token (probed 2026-10-09, 10-11)."""
 
 from __future__ import annotations
 
@@ -25,6 +25,10 @@ HEADERS = {
 }
 #: GitHub's largest page; a user's installation listed 85 repositories at 30 a page.
 PAGE_SIZE = 100
+#: What one repository's token may do: read its files, or push a branch and open a pull.
+#: `metadata` answers whether a user may still read or write the repository.
+READ_PERMISSIONS = {"contents": "read", "metadata": "read"}
+WRITE_PERMISSIONS = {"contents": "write", "pull_requests": "write", "metadata": "read"}
 #: How long an install URL's `state` stays good: the round trip through GitHub.
 STATE_SECONDS = 15 * 60
 
@@ -55,6 +59,10 @@ class GithubNotFastForward(ValueError):
 
 class GithubRepositoryUnavailable(LookupError):
     """The repository is not one the installation reaches (GitHub answers 422)."""
+
+
+class GithubPermissionsNotApproved(PermissionError):
+    """The installation's account has not approved the App's write permissions."""
 
 
 #: `owner/name` as GitHub spells a repository's full name.
@@ -211,6 +219,14 @@ class UserToken:
 
 
 @dataclass(frozen=True)
+class WriteToken:
+    """The App's own token to push a branch and open a pull request in one repository;
+    a type of its own, so it never passes where a read token is expected."""
+
+    token: str = field(repr=False)
+
+
+@dataclass(frozen=True)
 class PullRequest:
     """A pull request as GitHub reports it."""
 
@@ -361,13 +377,51 @@ class GithubApp:
     ) -> str:
         """A token for one repository with `contents` and `metadata` read, minted for
         this use (metadata answers whether a user may still read it)."""
+        return await self._mint(installation_id, github_repo_id, READ_PERMISSIONS)
+
+    async def write_token(
+        self, installation_id: int, github_repo_id: int
+    ) -> WriteToken:
+        """A token that pushes a branch and opens a pull request in one repository as
+        the App; `GithubPermissionsNotApproved` when the account never approved that."""
+        try:
+            token = await self._mint(installation_id, github_repo_id, WRITE_PERMISSIONS)
+        except GithubRepositoryUnavailable:
+            # GitHub answers 422 for a permission not approved too, in changing words.
+            await self._check_write_approved(installation_id)
+            raise
+        return WriteToken(token)
+
+    async def _check_write_approved(self, installation_id: int) -> None:
+        """Raise `GithubPermissionsNotApproved`, with GitHub's page for approving them,
+        unless the installation holds every write permission."""
+        response = await self._client.get(
+            f"{API}/app/installations/{installation_id}",
+            headers={**HEADERS, "Authorization": f"Bearer {app_jwt(self._config)}"},
+        )
+        response.raise_for_status()
+        body = response.json()
+        held = body["permissions"]
+        if any(
+            held.get(name) != "write"
+            for name, level in WRITE_PERMISSIONS.items()
+            if level == "write"
+        ):
+            account = body["account"]["login"]
+            raise GithubPermissionsNotApproved(
+                f"the GitHub App may not push branches or open pull requests for "
+                f"{account} yet; the account's owner approves its new permissions at "
+                f"{body['html_url']}"
+            )
+
+    async def _mint(
+        self, installation_id: int, github_repo_id: int, permissions: dict[str, str]
+    ) -> str:
+        """A token for one repository with *permissions* and nothing more."""
         response = await self._client.post(
             f"{API}/app/installations/{installation_id}/access_tokens",
             headers={**HEADERS, "Authorization": f"Bearer {app_jwt(self._config)}"},
-            json={
-                "repository_ids": [github_repo_id],
-                "permissions": {"contents": "read", "metadata": "read"},
-            },
+            json={"repository_ids": [github_repo_id], "permissions": permissions},
         )
         if response.status_code == 404:
             raise GithubInstallationGone(
@@ -390,21 +444,31 @@ class GithubApp:
         return _repository(response.json())
 
     async def can_read(self, token: str, full_name: str, user_id: int) -> bool:
-        """Whether GitHub user *user_id* may read *full_name* now. Logins can be renamed
-        and reused, so the id is resolved to its current login first; 404 is no."""
+        """Whether GitHub user *user_id* may read *full_name* now."""
+        return await self._permission(token, full_name, user_id) != "none"
+
+    async def can_write(self, token: str, full_name: str, user_id: int) -> bool:
+        """Whether GitHub user *user_id* may push to *full_name* now; GitHub reports
+        the maintain role as `write` and triage as `read`."""
+        permission = await self._permission(token, full_name, user_id)
+        return permission in ("write", "admin")
+
+    async def _permission(self, token: str, full_name: str, user_id: int) -> str:
+        """*user_id*'s permission on *full_name* now, `none` on a 404. Logins can be
+        renamed and reused, so the id is resolved to its current login first."""
         headers = {**HEADERS, "Authorization": f"Bearer {token}"}
         user = await self._client.get(f"{API}/user/{user_id}", headers=headers)
         if user.status_code == 404:
-            return False
+            return "none"
         user.raise_for_status()
         login = quote(str(user.json()["login"]), safe="")
         response = await self._client.get(
             f"{API}/repos/{full_name}/collaborators/{login}/permission", headers=headers
         )
         if response.status_code == 404:
-            return False
+            return "none"
         response.raise_for_status()
-        return str(response.json()["permission"]) != "none"
+        return str(response.json()["permission"])
 
     async def head_commit(self, token: str, full_name: str, ref: str) -> str:
         """The commit sha *ref* names in *full_name*; `GithubFileMissing` when the ref

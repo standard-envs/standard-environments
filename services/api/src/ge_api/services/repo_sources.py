@@ -45,6 +45,7 @@ from ge_core.github_app import (
     GithubRepositoryUnavailable,
     Repository,
     TreeEntry,
+    WriteToken,
 )
 from ge_core.ports.identity import Principal
 
@@ -57,6 +58,7 @@ __all__ = [
     "add_repo_source",
     "authorize_source",
     "authorize_source_access",
+    "authorize_source_write",
     "connect_github",
     "delete_repo_source",
     "list_repo_sources",
@@ -355,6 +357,25 @@ async def authorize_source_access(
             f"the owner no longer has access to {source.full_name} on GitHub",
         )
     return token, repository
+
+
+async def authorize_source_write(
+    source: RepoSource, github: GithubApp
+) -> tuple[WriteToken, Repository]:
+    """The App's write token for *source*, minted only once GitHub says its owner may
+    push there now; `GithubPermissionsNotApproved` reaches the caller with its link."""
+    token, repository = await authorize_source_access(source, github)
+    # The App writes as itself, so GitHub no longer checks the person behind it.
+    if not await github.can_write(token, repository.full_name, source.github_user_id):
+        raise SourceUnavailable(
+            "no-access",
+            f"the owner may not push to {source.full_name} on GitHub",
+        )
+    try:
+        write = await github.write_token(source.installation_id, source.github_repo_id)
+    except (GithubInstallationGone, GithubRepositoryUnavailable) as exc:
+        raise SourceUnavailable("disconnected", str(exc)) from exc
+    return write, repository
 
 
 async def lock_authorized_source(
