@@ -2,13 +2,19 @@
 
 from __future__ import annotations
 
+import math
+from datetime import UTC, datetime
+from statistics import stdev
 from uuid import UUID, uuid4
 
 import pytest
 from sqlalchemy.dialects import postgresql
 
 from ge_api.analysis_targets import MeasuredVerdict
-from ge_api.services.analyze_statistics import pair
+from ge_api.db.tables import ComparisonVerdict
+from ge_api.schemas import ComparisonVerdictRead
+from ge_api.services.analyze_statistics import gap_error, pair
+from ge_api.services.comparison_verdict_reads import _paired, _read
 from ge_api.services.comparison_verdicts import _scored, verdict_rows
 from ge_api.services.metric_registry import VERDICT_MEASURES, VerdictMeasure
 
@@ -26,6 +32,20 @@ def _arm(*values: float) -> dict[str, float]:
 def _rows(arms: dict[UUID, dict[str, float]], measure: VerdictMeasure = REWARD):
     """The verdict rows of one measure over *arms*, the first arm the baseline."""
     return verdict_rows(list(arms), {measure.key: arms}, (measure,))
+
+
+def _shown(row: dict) -> ComparisonVerdictRead:
+    """*row* as a reader gets it, once stored."""
+    stored = ComparisonVerdict(
+        **row, comparison_id=UUID(int=1), computed_at=datetime.now(UTC)
+    )
+    return _read(stored)
+
+
+def _excludes_zero(row: ComparisonVerdictRead) -> bool:
+    """Whether the interval a reader sees lies on one side of zero."""
+    assert row.ci_low is not None and row.ci_high is not None
+    return row.ci_low > 0 or row.ci_high < 0
 
 
 def test_a_pair_reports_its_wins_and_losses() -> None:
@@ -125,6 +145,92 @@ def test_siblings_are_held_to_a_holm_adjustment_across_the_comparison() -> None:
     assert alone["verdict"] is MeasuredVerdict.IMPROVED
     assert rows[THIRD]["p_holm"] > alone["p_holm"]
     assert rows[THIRD]["verdict"] is MeasuredVerdict.NO_CHANGE
+
+
+def test_a_read_interval_excludes_zero_only_beside_a_called_verdict() -> None:
+    """Three siblings' stored intervals exclude zero and one is called: a reader sees
+    only that one off zero, and every other stored value unchanged."""
+    arms = {
+        BASE: _arm(0.3, 0.3, 0.3, 0.3, 0.3),
+        EDIT: _arm(0.42, 0.4, 0.43, 0.41, 0.42),
+        # Raw p 0.0127 times 4 is 0.0507; 0.0129 times 3 is 0.039, held back to 0.0507.
+        THIRD: _arm(0.31, 0.36, 0.38, 0.38, 0.4),
+        UUID(int=4): _arm(0.31, 0.33, 0.36, 0.36, 0.36),
+        # Raw p 0.96 and 0.92, both capped at 1.
+        UUID(int=5): _arm(0.2, 0.41, 0.31, 0.25, 0.34),
+        UUID(int=6): _arm(0.41, 0.2, 0.25, 0.31, 0.35),
+    }
+
+    rows = _rows(arms)
+    shown = [_shown(row) for row in rows]
+
+    stored_apart = [row["ci_low"] > 0 or row["ci_high"] < 0 for row in rows]
+    assert stored_apart == [True, True, True, False, False]
+    held = pytest.approx(0.0507, abs=1e-4)
+    assert [row["p_holm"] for row in rows[1:]] == [held, held, 1, 1]
+    assert [_excludes_zero(row) for row in shown] == [True, *[False] * 4]
+    assert [row.verdict for row in shown] == [
+        MeasuredVerdict.IMPROVED,
+        *[MeasuredVerdict.NO_CHANGE] * 4,
+    ]
+    kept = ("verdict", "tasks", "delta", "wins", "losses", "p_holm")
+    for row, seen in zip(rows, shown, strict=True):
+        assert [getattr(seen, name) for name in kept] == [row[name] for name in kept]
+    for seen in shown[1:]:
+        assert seen.delta is not None and seen.mde is not None
+        assert abs(seen.delta) < seen.mde
+
+
+def test_equal_differences_read_with_no_interval_or_detectable_gap() -> None:
+    """The sign test judges them, so a zero-width interval off zero beside No detectable
+    change is not shown; a sibling equal to the baseline keeps its zero interval."""
+    base = _arm(0, 0, 0, 0, 0)
+    ahead, same = map(_shown, _rows({BASE: base, EDIT: _arm(*[1] * 5), THIRD: base}))
+
+    assert ahead.verdict is MeasuredVerdict.NO_CHANGE
+    assert (ahead.delta, ahead.wins) == (1, 5)
+    assert (ahead.ci_low, ahead.ci_high, ahead.mde) == (None, None, None)
+    assert (same.ci_low, same.ci_high, same.mde) == (0, 0, 0)
+
+
+@pytest.mark.parametrize(
+    "edited", [(0.5, 0.9), tuple(0.9 + t / 1e6 for t in range(30))]
+)
+def test_a_stored_row_gives_back_its_standard_error_and_raw_p(edited) -> None:
+    """At two shared tasks, the fewest a verdict takes, and at a gap far past its
+    spread, a stored row gives back the numbers its verdict was judged on."""
+    arm = {f"t{i}": value for i, value in enumerate(edited)}
+    base = {task: i / 1e4 for i, task in enumerate(arm)}
+    judged = pair(str(EDIT), str(BASE), {str(EDIT): arm, str(BASE): base})
+    (row,) = _rows({BASE: base, EDIT: arm})
+    stored = ComparisonVerdict(**row, comparison_id=UUID(int=1))
+    gaps = [arm[task] - base[task] for task in arm]
+
+    assert judged is not None and row["mde"] is not None
+    assert gap_error(row["mde"], row["tasks"]) == pytest.approx(
+        stdev(gaps) / math.sqrt(len(gaps)), rel=1e-9
+    )
+    assert _paired(stored)["p_t"] == pytest.approx(judged["p_t"], rel=1e-9, abs=0)
+
+
+def test_a_lone_sibling_reads_its_plain_interval() -> None:
+    """One sibling has nothing to adjust for, so its 95% interval stands."""
+    (row,) = _rows(
+        {BASE: _arm(0.1, 0.9, 0.3, 0.7, 0.5), EDIT: _arm(0.9, 0.1, 0.7, 0.3, 0.6)}
+    )
+    seen = _shown(row)
+
+    for name in ("ci_low", "ci_high", "mde"):
+        assert getattr(seen, name) == pytest.approx(row[name], rel=1e-9)
+
+
+def test_a_too_few_row_reads_with_no_numbers() -> None:
+    """A row with one shared task has nothing to restate."""
+    (row,) = _rows({BASE: _arm(0.5), EDIT: _arm(0.9)})
+    seen = _shown(row)
+
+    assert seen.verdict is MeasuredVerdict.TOO_FEW
+    assert (seen.delta, seen.ci_low, seen.mde) == (None, None, None)
 
 
 def test_every_sibling_gets_a_row_on_every_measure_in_measure_order() -> None:

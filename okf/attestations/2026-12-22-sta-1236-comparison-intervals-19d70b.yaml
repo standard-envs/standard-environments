@@ -1,0 +1,28 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1236-comparison-intervals"
+  at: "2026-12-22T03:37:21.205685Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: searched the note for analyze-board, Analyze board, holm, interval, verdict and comparison. It names analyze-board.md only as a source (line 12); its comparison lines are about campaign_comparisons and one reconcile_comparisons mention (line 148). Not read: the rest of the note; its rules were not re-verified."
+  details: "Nothing in the note changed. It was named because analyze-board.md now says run comparison verdict intervals are restated on read, which the note does not describe."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1236-comparison-intervals"
+  at: "2026-12-22T05:07:03.096073Z"
+  kind: reread
+  status: pass
+  method: "Reread only the gap interval passage STA-1236 edits (match_holm, the run comparison verdicts sentence) against match_holm, pair and group_statistics in analyze_statistics.py and _read in comparison_verdict_reads.py. The rest of the note was not reread."
+  details: "Run comparison verdicts store the 95% interval and match_holm restates it when a row is read."
+- note: "okf/strategy/ge-analyze-implementation.md"
+  by: "claude/sta-1236-comparison-intervals"
+  at: "2026-12-22T05:07:05.695932Z"
+  kind: reread
+  status: pass
+  method: "Reread only the paragraph STA-1236 adds and the verdict table and equal-differences paragraph above it, against _paired and _read, match_holm, gap_error, paired_p, _called and measure_comparison; the 2026-12-22 row counts were recounted from the saved production read. The rest of the note was not reread."
+  details: "A stored verdict's interval and detectable gap are restated at its Holm p for every reader; nothing is written."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1236-comparison-intervals"
+  at: "2026-12-22T05:07:08.330908Z"
+  kind: reread
+  status: pass
+  method: "Reread only the STA-1236 sentence against the runs-comparison-verdict paragraph of runs.json. The rest of the note was not reread."
+  details: "Names the Runs guide paragraph that says how a comparison's verdict is decided."

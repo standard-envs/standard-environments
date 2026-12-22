@@ -167,7 +167,20 @@ def family_p(row: Mapping[str, Any]) -> float:
     return float(row["p_t"] if row["p_t"] is not None else row["p_sign"])
 
 
-def _match_holm(row: dict[str, Any], family: int) -> None:
+def paired_p(delta: float, sd: float, n: int) -> float | None:
+    """The paired t p of a mean difference. Equal differences (0.6 - 0.4 and 0.4 - 0.2
+    among them) leave t undefined: 1 when they are zero, else None."""
+    if sd > FLAT:
+        return num(2 * stats.t.sf(abs(delta / (sd / math.sqrt(n))), n - 1))
+    return 1.0 if abs(delta) <= FLAT else None
+
+
+def gap_error(mde: float, n: int) -> float:
+    """The standard error of a paired gap, taken back from its 95% detectable gap."""
+    return mde / float(stats.t.ppf(0.975, n - 1) + stats.t.ppf(POWER, n - 1))
+
+
+def match_holm(row: dict[str, Any], family: int) -> None:
     """Restate a pair's interval and detectable gap at the level its Holm p was judged
     at, so the interval excludes zero exactly when that p is under 0.05."""
     if row["p_t"] is None:
@@ -178,11 +191,12 @@ def _match_holm(row: dict[str, Any], family: int) -> None:
         # Outside the family, a pair keeps its 95% interval beside its raw p.
         return
     # The final adjusted p, not the pair's rank: an earlier pair can hold it back. A p
-    # that underflowed to 0 has no ratio and takes the family's largest multiplier.
+    # that underflowed to 0 has no ratio and takes the family's largest multiplier:
+    # `holm` sorts by p, so only other zeros come before it and its own p_holm is 0.
     factor = row["p_holm"] / row["p_t"] if row["p_t"] > 0 else family
     df = row["n"] - 1
     power = float(stats.t.ppf(POWER, df))
-    se = row["mde"] / (float(stats.t.ppf(0.975, df)) + power)
+    se = gap_error(row["mde"], row["n"])
     quantile = float(stats.t.isf(0.025 / factor, df))
     row["ci_low"] = num(row["delta"] - quantile * se)
     row["ci_high"] = num(row["delta"] + quantile * se)
@@ -335,11 +349,7 @@ def pair(
     d = np.array([means[a][t] - means[b][t] for t in shared])
     sd = d.std(ddof=1)
     row: dict[str, Any] = {"a": a, "b": b, "n": n, "delta": num(d.mean())}
-    if sd > FLAT:
-        row["p_t"] = num(2 * stats.t.sf(abs(d.mean() / (sd / math.sqrt(n))), n - 1))
-    else:
-        # Equal differences (0.6 - 0.4 and 0.4 - 0.2 among them) leave t undefined.
-        row["p_t"] = 1.0 if abs(d.mean()) <= FLAT else None
+    row["p_t"] = paired_p(d.mean(), sd, n)
     wins, losses = int((d > 0).sum()), int((d < 0).sum())
     row["wins"], row["losses"] = wins, losses
     row["p_sign"] = (
@@ -582,7 +592,7 @@ def group_statistics(
         lookup[(a, b)]["p_holm"] = adjusted
         lookup[(b, a)]["p_holm"] = adjusted
     for row in pairs:
-        _match_holm(row, len(family))
+        match_holm(row, len(family))
     field = _field(members, shared, means, lookup, len(family), rng)
     tasks = _task_quality(members, shared, means, by_key["reward"])
     rated = [c for c in ids if means[c]]

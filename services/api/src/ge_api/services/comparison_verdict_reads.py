@@ -3,7 +3,9 @@ group they read, since each row's Holm-adjusted p carries its siblings'."""
 
 from __future__ import annotations
 
+import math
 from collections.abc import Iterable, Sequence
+from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -11,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from ge_api.db.tables import ComparisonOrigin, ComparisonVerdict, RunGroup
 from ge_api.schemas import ComparisonVerdictRead
+from ge_api.services.analyze_statistics import gap_error, match_holm, paired_p
 from ge_api.services.metric_registry import VERDICT_MEASURES
 from ge_api.services.run_group_visibility import group_trial_data_readable_to
 from ge_api.services.run_groups import RunGroupNotFound, evidence_readable_group_ids
@@ -20,8 +23,29 @@ _LABELS = {measure.key: measure.label for measure in VERDICT_MEASURES}
 _ORDER = {measure.key: index for index, measure in enumerate(VERDICT_MEASURES)}
 
 
+def _paired(row: ComparisonVerdict) -> dict[str, Any]:
+    """A stored row's paired test, its raw p taken back from the gap and its spread."""
+    p_t = None
+    if row.delta is not None and row.mde is not None:
+        sd = gap_error(row.mde, row.tasks) * math.sqrt(row.tasks)
+        p_t = paired_p(row.delta, sd, row.tasks)
+    return {
+        "n": row.tasks,
+        "delta": row.delta,
+        "ci_low": row.ci_low,
+        "ci_high": row.ci_high,
+        "mde": row.mde,
+        "p_t": p_t,
+        "p_holm": row.p_holm,
+    }
+
+
 def _read(row: ComparisonVerdict) -> ComparisonVerdictRead:
-    """One stored row, labeled from the registry; a retired measure shows its key."""
+    """One stored row, labeled from the registry (a retired measure shows its key), its
+    plain 95% interval and detectable gap restated at the level its Holm p was held."""
+    paired = _paired(row)
+    # A raw p that underflowed to 0 keeps its plain interval, which excludes zero too.
+    match_holm(paired, family=1)
     return ComparisonVerdictRead(
         comparison_id=row.comparison_id,
         group_id=row.group_id,
@@ -31,9 +55,9 @@ def _read(row: ComparisonVerdict) -> ComparisonVerdictRead:
         verdict=row.verdict,
         tasks=row.tasks,
         delta=row.delta,
-        ci_low=row.ci_low,
-        ci_high=row.ci_high,
-        mde=row.mde,
+        ci_low=paired["ci_low"],
+        ci_high=paired["ci_high"],
+        mde=paired["mde"],
         wins=row.wins,
         losses=row.losses,
         p_holm=row.p_holm,
