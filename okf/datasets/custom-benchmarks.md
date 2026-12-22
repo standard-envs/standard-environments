@@ -2097,7 +2097,7 @@ definition token became outdated after the winner committed returns 409.
 A revoked reader's next REST request returns 404. Reading a dirty saved page requests its
 owner rebuild, so a failed preparation recovers through the REST fallback. Each reader's
 scores use their own visibility rules: the setup's stored page is served only to a reader
-who may see every trial, run and task it covers, and anyone else is scored live
+who may see every trial, run and task it covers, including public history as described below. A narrower reader is scored live
 (`okf/architectures/analyze-board.md`), so a share or run-privacy change is right on the
 next read.
 **Model groups for ordinary readers (STA-880, 2026-12-17).** On a custom benchmark's
@@ -2114,6 +2114,10 @@ answers Building itself); each miss logs
 `leaderboard_reader_miss reason=<operator|no_grant|organization|extra|stored>` with no account
 or benchmark id. Standard pages, comparison summaries, settings and `POST /preview` and dataset
 setups are unchanged.
+**Public history (STA-1292, 2026-12-22).** The REST check for the owner’s stored Model
+and Standard pages and the Standard summary accepts earlier versions under the
+[Analyze history rule](../architectures/analyze-board.md#reading-a-board). It still checks
+the trials, named runs and any extra runs. Zero still requires task keys for its page grant.
 **Complete this round (2026-11-03).** A private leaderboard offers the public card's
 "Closest incomplete round" panel (`web/src/components/round-completion.tsx`), for the rounds
 of the view it shows. Standard puts it under `In progress · unranked`, on the current revision

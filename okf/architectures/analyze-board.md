@@ -455,8 +455,8 @@ the commit (see "Marks and the rebuild"). The writers:
   or role change holds the board-key lock (`lock_board_keys`) that a board rebuild takes
   after marking. `ge users set-role`, whose process names no Temporal starter, sets a
   starter that starts nothing for its role change, so its rows stay queued through its
-  commit, then runs `drain_queued` itself once that commit has released the lock. A viewer who lost a covered task already reads a stored leaderboard
-  page live (`viewer_may_read_stored_page` ends in `viewer_sees_every_task`).
+  commit, then runs `drain_queued` itself once that commit has released the lock. A viewer who lost access to a covered task reads live unless the task still qualifies
+  as public history under the board rule below.
 - **A member of a custom benchmark is added, dropped or repointed.** Since STA-316 an
   insert, delete or `task_id` update on `custom_benchmark_tasks` queues that member's
   family; since STA-441 PR 2 (revision `d9a5b3f82c14`), this applies to every custom
@@ -1835,7 +1835,11 @@ The viewer check is one function, `viewer_reads_all` (`stored_leaderboard.py`): 
 viewer must read every trial (the trial-set rule) and see every run (the leaderboard's
 run rule). The board refuses a viewer who fails it; the leaderboard's stored page
 instead falls back to the live computation, and also falls back when the viewer cannot
-see a task in `task_ids`, which the board aliases. `viewer_may_read_stored_page` asks all
+see a task in `task_ids` and the board would alias it. Since STA-1292 the REST reads of
+Standard pages (including missing partition checks), group summaries and Model groups
+accept the same `public_history` as Analyze. Run scores checks counted versions separately.
+Dataset pages and Zero page keys keep their existing task checks.
+`viewer_may_read_stored_page` asks all
 of it together, for the REST reader and the groups summary: the
 viewer must see every run in `named_run_group_ids` and no run of the benchmark the owner
 does not (`viewer_sees_no_extra_run`). It does not compare task versions: the stored page
@@ -1863,8 +1867,9 @@ dump.
 dataset group or model setup page does not store it, as nothing reads it there. Zero syncs
 the stored `page` whole, so that row's `task_ids` also hold every id in `task_keys`. When
 the owner cannot read a saved task version, a key names another version of its family. A
-viewer who cannot see that version is granted no page id and reads live, on the REST read
-and through Zero, whatever lane ran the trials. A row that gains an id this way gets a new
+viewer without the required task key receives no page through Zero. On every lane,
+REST checks coverage separately and may still serve a stored page for public history
+(STA-1292). A row that gains an id this way gets a new
 `page_id`. The gap never reads an attempt's `completion_seconds`, the one field the stored
 page fills and the completion read's live build leaves empty. Model-group round gap and
 completion (on a benchmark and on `Yours`/`Public` dataset audiences alike), plus Community
@@ -3521,7 +3526,7 @@ neither `visible_run_scope` nor the trial-set rule has a lane condition.
   trial-set read, which omits such tasks' identities. Its values still count.
 - **A live published benchmark names its own history.** Since STA-1039 (2026-12-21)
   `_hidden_tasks` (`analyze_stats.py`) gives no alias to a covered task for which
-  `public_history(benchmark_id)` holds: `Task.case_key IS NULL`, `~unapproved_origin(Task.task_id)`
+  `public_history(benchmark_id)` in `visibility.py` holds: `Task.case_key IS NULL`, `~unapproved_origin(Task.task_id)`
   and `superseded_version(benchmark_id, public=True)` (`visibility.py`). The last is an EXISTS over
   that benchmark's `custom_benchmark_tasks` row joined to `custom_benchmarks` under
   `public_benchmark()` (published, not archived, not deleting), whose held task has

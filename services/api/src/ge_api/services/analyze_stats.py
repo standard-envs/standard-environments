@@ -210,14 +210,10 @@ from ge_api.services.task_access import (
     is_live_public,
     normalize_public_task_ids,
     public_benchmark,
-    unapproved_origin,
 )
 from ge_api.services.task_keys import SIGNED_IN_KEY
 from ge_api.services.trace_tool_metrics import tool_class
-from ge_api.services.visibility import (
-    superseded_version,
-    visible_to,
-)
+from ge_api.services.visibility import public_history, visible_to
 from ge_api.services.worker_wakes import LIVE_CHANNEL
 from ge_core.ports.identity import Principal
 from ge_core.task_taxonomy import TAXONOMY_REGISTRY
@@ -4277,16 +4273,6 @@ def _relabel(value: Any, names: dict[str, str]) -> Any:
     if isinstance(value, dict):
         return {names.get(k, k): _relabel(v, names) for k, v in value.items()}
     return value
-
-
-def public_history(benchmark_id: Any) -> sa.ColumnElement[bool]:
-    """Whether `Task` is an approved, caseless earlier version of a task the live
-    published benchmark holds, which every reader sees on its board by name."""
-    return sa.and_(
-        Task.case_key.is_(None),
-        ~unapproved_origin(Task.task_id),
-        superseded_version(benchmark_id, public=True),
-    )
 
 
 async def _hidden_tasks(
