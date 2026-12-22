@@ -5,7 +5,6 @@ from __future__ import annotations
 import math
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any
 from uuid import UUID
 
 import sqlalchemy as sa
@@ -199,12 +198,25 @@ async def list_workflow_runs(
     if not runs:
         return []
     run_ids = [run.run_id for run in runs]
-    # Two finite figures can add past the column's range, and Postgres raises instead
-    # of returning infinity, so the page shows no total.
-    try:
-        grouped = await _session_totals(session, run_ids)
-    except sa.exc.DBAPIError:
-        grouped = []
+    grouped = (
+        await session.execute(
+            sa.select(
+                TraceSession.run_id,
+                sa.func.count(TraceSession.session_id),
+                sa.func.coalesce(sa.func.sum(TraceSession.step_count), 0),
+                sa.func.sum(TraceSession.total_tokens),
+                sa.func.sum(sa.cast(TraceSession.estimated_cost_usd, sa.Numeric)),
+                sa.func.bool_or(
+                    sa.and_(
+                        TraceSession.last_batch > 0,
+                        TraceSession.estimated_cost_usd.is_(None),
+                    )
+                ),
+            )
+            .where(TraceSession.run_id.in_(run_ids))
+            .group_by(TraceSession.run_id)
+        )
+    ).all()
     counts = {
         run_id: (
             int(sessions),
@@ -217,31 +229,6 @@ async def list_workflow_runs(
         for run_id, sessions, steps, tokens, cost, unpriced in grouped
     }
     return [_run_read(run, *counts.get(run.run_id, (0, 0, None, None))) for run in runs]
-
-
-async def _session_totals(session: AsyncSession, run_ids: list[UUID]) -> list[Any]:
-    """Per-run session counts, token sums and cost sums for the listed runs."""
-    return list(
-        (
-            await session.execute(
-                sa.select(
-                    TraceSession.run_id,
-                    sa.func.count(TraceSession.session_id),
-                    sa.func.coalesce(sa.func.sum(TraceSession.step_count), 0),
-                    sa.func.sum(TraceSession.total_tokens),
-                    sa.func.sum(TraceSession.estimated_cost_usd),
-                    sa.func.bool_or(
-                        sa.and_(
-                            TraceSession.last_batch > 0,
-                            TraceSession.estimated_cost_usd.is_(None),
-                        )
-                    ),
-                )
-                .where(TraceSession.run_id.in_(run_ids))
-                .group_by(TraceSession.run_id)
-            )
-        ).all()
-    )
 
 
 async def read_workflow_run(

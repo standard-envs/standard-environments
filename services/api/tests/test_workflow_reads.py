@@ -939,7 +939,13 @@ async def test_list_runs_orders_newest_first_paginates_filters_lane_and_sums_cou
         db.sessions[UUID(int=301)].estimated_cost_usd = 1e308
         db.sessions[UUID(int=302)].estimated_cost_usd = 1e308
         overflow = await client.get(f"/workflows/{WORKFLOW}/runs?lane=mac&limit=2")
-        assert overflow.json()["runs"][0]["estimated_cost_usd"] is None
+        overflowed = overflow.json()["runs"][0]
+        assert overflowed["estimated_cost_usd"] is None
+        assert (
+            overflowed["session_count"],
+            overflowed["step_count"],
+            overflowed["total_tokens"],
+        ) == (2, 10, 350)
         assert (
             runs1[1]["session_count"],
             runs1[1]["step_count"],
@@ -1047,8 +1053,8 @@ async def test_get_run_orders_sessions_oldest_first_resolves_parent_no_key_prefi
         lead.estimated_cost_usd = 1e308
         child.last_batch = 1
         lead.last_batch = 1
-        resp4 = await client.get(f"/workflows/{WORKFLOW}/runs/{run.run_id}")
-        assert resp4.json()["estimated_cost_usd"] is None
+    detail = await trace_reads.read_workflow_run(db, OWNER, WORKFLOW, run.run_id)
+    assert detail.estimated_cost_usd is None
     sessions = body["sessions"]
     assert [s["session_id"] for s in sessions] == [
         str(child.session_id),
