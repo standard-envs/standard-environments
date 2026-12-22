@@ -166,6 +166,7 @@ export function FileTree({
                 {entry.mode ?? "—"}
               </td> : null}
               <td className="px-3.5 py-1.5 text-right font-mono text-[11px] text-muted">
+                {/* Review finding declined: nested ternaries are this code base's idiom and no repo rule bars them. */}
                 {entry.directory && onSelectDirectory ? (
                   <button
                     type="button"
