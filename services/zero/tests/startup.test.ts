@@ -198,6 +198,7 @@ cat >"$TEST_STATE/nft-rule"
   writeFileSync(join(bin, 'curl'), curl);
   writeFileSync(join(bin, 'docker'), `#!/usr/bin/env bash
 printf '%s\\n' "$*" >>"$TEST_STATE/docker-calls"
+if test "$1" = login; then cat >/dev/null; fi
 ${docker}`);
   writeFileSync(join(bin, 'nft'), nft);
   for (const name of ['curl', 'docker', 'nft']) chmodSync(join(bin, name), 0o700);
@@ -305,7 +306,7 @@ case "$url" in
   *) exit 99 ;;
 esac
 `);
-    writeFileSync(join(bin, 'docker'), '#!/usr/bin/env bash\nprintf "%s\\n" "$*" >>"$TEST_STATE/docker-calls"\n');
+    writeFileSync(join(bin, 'docker'), '#!/usr/bin/env bash\nprintf "%s\\n" "$*" >>"$TEST_STATE/docker-calls"\nif test "$1" = login; then cat >/dev/null; fi\n');
     writeFileSync(join(bin, 'nft'), '#!/usr/bin/env bash\ncat >"$TEST_STATE/nft-rule"\n');
     for (const name of ['curl', 'docker', 'nft']) chmodSync(join(bin, name), 0o700);
     const startHelper = new URL('../../../infra/zero/start.sh', import.meta.url);
