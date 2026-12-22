@@ -158,6 +158,26 @@ it("renders running state, source_url link, structured steps, and updates URL", 
   expect(viewer).toHaveTextContent("running: think:hello world");
 });
 
+it("shows the run's estimated cost in the header and leaves it out when unknown", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => Response.json(makeRun({ estimated_cost_usd: 0.04 }))),
+  );
+  renderRun();
+  const header = await screen.findByText(/^2026-12-2[12] · 1 session/);
+  expect(header).toHaveTextContent(/estimated \$0\.04/);
+
+  cleanup();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => Response.json(makeRun({ estimated_cost_usd: null }))),
+  );
+  renderRun();
+  const blank = await screen.findByText(/^2026-12-2[12] · 1 session/);
+  expect(blank).not.toHaveTextContent(/estimated/);
+  expect(blank).toHaveTextContent(/1,200 tokens/);
+});
+
 it("renders ended state without source link when source_url is unsafe", async () => {
   const sse = openableSse();
   const ended = makeSession({ ended_at: "2026-12-22T00:05:00Z", step_count: 1 });

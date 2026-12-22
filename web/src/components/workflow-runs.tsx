@@ -13,7 +13,7 @@ import {
   type WorkflowRun,
 } from "@/data/workflow-runs-client";
 import { liveSubject, useLiveSubjects } from "@/lib/live-events";
-import { formatRelative } from "@/lib/utils";
+import { formatRelative, formatUsd } from "@/lib/utils";
 
 /** How many runs one page asks for, matching the route's own default. */
 const PAGE_LIMIT = 50;
@@ -162,6 +162,9 @@ function WorkflowRunRow({
       <span className="font-mono text-[10.5px] text-faint">
         {shown.session_count === 1 ? "1 session" : `${shown.session_count} sessions`}
         {shown.total_tokens !== null ? ` · ${shown.total_tokens.toLocaleString()} tokens` : ""}
+        {shown.estimated_cost_usd !== null
+          ? ` · estimated ${formatUsd(shown.estimated_cost_usd)}`
+          : ""}
         {` · ${formatRelative(shown.last_event_at)}`}
       </span>
       {owned && shown.ended_at === null ? (

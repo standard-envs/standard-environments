@@ -49,6 +49,11 @@ export function makeRun(
     session_count: sessions.length,
     step_count: sessions.reduce((sum, session) => sum + session.step_count, 0),
     total_tokens: sessions.reduce((sum, session) => sum + (session.total_tokens ?? 0), 0),
+    estimated_cost_usd: sessions.some(
+      (session) => session.step_count > 0 && session.estimated_cost_usd === null,
+    )
+      ? null
+      : sessions.reduce((sum, session) => sum + (session.estimated_cost_usd ?? 0), 0),
     ...overrides,
     sessions,
   };

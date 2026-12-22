@@ -27,6 +27,7 @@ export const workflowRunSchema = z.object({
   session_count: z.number().int().nonnegative(),
   step_count: z.number().int().nonnegative(),
   total_tokens: z.number().int().nonnegative().nullable(),
+  estimated_cost_usd: finiteNonnegative.nullable(),
 });
 
 /** Contract shape for one session inside a workflow run (`se_key_prefix` omitted). */

@@ -495,7 +495,9 @@ and explicit sharees and answering 404 to everyone else (and for missing or cros
 **Reading and streaming (STA-1209).** `GET /workflows/{workflow_id}/runs` pages by
 `(started_at DESC, run_id ASC)` using `ix_trace_runs_workflow_id_started_at`, returns empty when
 `before` does not match a run in the workflow (and lane, when filtered), and sums `session_count`,
-`step_count` and `total_tokens` (null when no session reported tokens) across each run's sessions.
+`step_count`, `total_tokens` (null when no session reported tokens) and
+`estimated_cost_usd` (null while any session that stored a batch has no figure) across
+each run's sessions.
 
 **Cost (STA-1147).** The server prices a batch that names no cost of its own, in the
 off-loop step, and adds it to the session's `estimated_cost_usd` under the lock that
@@ -628,7 +630,8 @@ reopens it also calls `notify_trace_folder`, so a runs list need not re-read on 
 
 **The runs list (STA-1143).** Each workflow's row on Evaluations › Workflows lists its runs,
 grouped by lane and newest start first inside a lane, from `GET /workflows/{id}/runs`. A run
-shows its name, running or ended, its session count, its tokens and its last event time, and
+shows its name, running or ended, its session count, its tokens, its estimated cost and
+its last event time, and
 links to `/tasks/workflows/<workflow_id>/runs/<run_id>`. The list is one `useInfiniteQuery`
 under `workflowKeys.runs`, subscribed only to `trace_folder:<workflow_id>`; Show more asks for
 the next page with `before` set to the last run of the previous full page, and a
