@@ -1577,19 +1577,24 @@ authorization and durable evidence rules.
   if timer_state="$(systemctl --user show -p ActiveState --value ge-cli-run-followup.timer)" && \
     { case "$timer_state" in active|activating|reloading) systemctl --user stop ge-cli-run-followup.timer ;; *) true ;; esac; } && \
     timer_load="$(systemctl --user show -p LoadState --value ge-cli-run-followup.timer)" && \
-    { [ "$timer_load" = not-found ] || systemctl --user disable --now ge-cli-run-followup.timer; }; then
+    { [ "$timer_load" = not-found ] || systemctl --user disable --now ge-cli-run-followup.timer; } && \
+    service_load="$(systemctl --user show -p LoadState --value ge-cli-run-followup.service)" && \
+    { [ "$service_load" = not-found ] || systemctl --user stop ge-cli-run-followup.service; }; then
     units="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
     { [ ! -L "$units/ge-cli-run-followup.timer" ] || rm "$units/ge-cli-run-followup.timer"; } && \
       { [ ! -L "$units/timers.target.wants/ge-cli-run-followup.timer" ] || rm "$units/timers.target.wants/ge-cli-run-followup.timer"; } && \
       systemctl --user daemon-reload && \
       systemctl --user link "$HOME/Projects/general-environments/infra/systemd/user/ge-cli-run-followup.service"
   else
-    printf '%s\n' 'Timer lookup, stop or disable failed; leave the checkout unchanged.' >&2
+    printf '%s\n' 'Timer or service lookup, stop or disable failed; leave the checkout unchanged.' >&2
     false
   fi
   ```
 
-  Update the checkout only after this block succeeds. Run the follow-up explicitly with
+  Update the checkout only after this block succeeds; a manual start can still race the
+  update. Stopping the service interrupts an in-flight run. The next explicit run finds
+  unimported datasets again, but a partial import suppresses automatic rediscovery of that
+  dataset; finish it with `cli-runs --dataset`. Run the follow-up explicitly with
   `systemctl --user start ge-cli-run-followup.service`.
 - Stripe's signed Checkout, refund and dispute deliveries move prepaid balances.
   An authorized caller can also use the confirm endpoint after Stripe returns. The

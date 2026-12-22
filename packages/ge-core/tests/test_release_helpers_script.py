@@ -810,7 +810,7 @@ echo "systemctl $* @ $PWD" >>"$FAKE_LOG"
 echo "${XDG_RUNTIME_DIR:-unset}" >>"$FAKE_LOG.xdg"
 case " $* " in
   *" is-active --quiet ge-release-healer.timer "*)
-    [[ -L "${XDG_CONFIG_HOME}/systemd/user/ge-release-healer.timer" ]] ;;
+    [[ "${FAKE_TIMER_ACTIVE:-0}" == 1 ]] ;;
   *" show -p LoadState "*)
     if [[ -e "${XDG_CONFIG_HOME}/systemd/user/ge-release-healer.service" ]]; then
       echo loaded
@@ -913,6 +913,39 @@ def _release(beast: dict[str, object], commit: str) -> subprocess.CompletedProce
         capture_output=True,
         text=True,
     )
+
+
+@pytest.mark.parametrize("linked", [False, True])
+@pytest.mark.parametrize("active", [False, True])
+def test_timer_state_is_independent_of_its_link(
+    beast: dict[str, object], linked: bool, active: bool
+) -> None:
+    """Timer activity, not installation, decides whether release stops it."""
+    root: Path = beast["root"]  # type: ignore[assignment]
+    env: dict[str, str] = beast["env"]  # type: ignore[assignment]
+    env["FAKE_TIMER_ACTIVE"] = "1" if active else "0"
+    units = root / "config/systemd/user"
+    units.mkdir(parents=True)
+    if linked:
+        timer = root / "timer"
+        timer.touch()
+        (units / "ge-release-healer.timer").symlink_to(timer)
+
+    result = _release(beast, beast["commits"][0])  # type: ignore[index]
+
+    assert result.returncode == 0, result.stderr
+    calls = (root / "tools.log").read_text().splitlines()
+    assert any("stop ge-release-healer.timer" in c for c in calls) == active
+    assert any("disable ge-release-healer.timer" in c for c in calls) == linked
+    restart = next(
+        i for i, c in enumerate(calls) if "restart ge-dataset-orchestrator" in c
+    )
+    for i, call in enumerate(calls):
+        if (
+            "stop ge-release-healer.timer" in call
+            or "disable ge-release-healer.timer" in call
+        ):
+            assert i < restart
 
 
 def test_the_first_release_makes_the_worktree_then_syncs_and_restarts(
@@ -1209,6 +1242,8 @@ def test_a_rollback_to_a_release_without_the_healer_still_restarts(
     assert not any("enable --now ge-release-healer.timer" in call for call in installed)
     units_dir = root / "config" / "systemd" / "user"
     (units_dir / "ge-release-healer.timer").symlink_to(f"{linked}.timer")
+    env: dict[str, str] = beast["env"]  # type: ignore[assignment]
+    env["FAKE_TIMER_ACTIVE"] = "1"
     log.write_text("")
     rolled_back = _release(beast, first)
 

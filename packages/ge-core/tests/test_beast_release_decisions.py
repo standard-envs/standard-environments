@@ -12,6 +12,59 @@ ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / "infra/beast/release.sh"
 COMMIT = "a" * 40
 
+
+@pytest.mark.parametrize(
+    "service_load", ["loaded", "not-found", "lookup-fail", "stop-fail"]
+)
+def test_cli_cleanup_stops_loaded_followup_before_relinking(
+    tmp_path: Path, service_load: str
+) -> None:
+    """Cleanup stops a loaded follow-up before making checkout safe to update."""
+    note = (ROOT / "okf/architectures/live-events.md").read_text()
+    block = note.split(
+        "retire its installed user unit and retain the one-shot service:", 1
+    )[1]
+    script = block.split("```bash\n", 1)[1].split("  ```", 1)[0]
+    script = "\n".join(line.removeprefix("  ") for line in script.splitlines())
+    mock = tmp_path / "mock.sh"
+    mock.write_text(
+        'systemctl() { printf "%s\\n" "$*" >>"$CALLS"; case "$*" in\n'
+        "  *'show -p ActiveState'*) echo inactive ;;\n"
+        "  *'show -p LoadState'*ge-cli-run-followup.timer*) echo not-found ;;\n"
+        "  *'show -p LoadState'*ge-cli-run-followup.service*)\n"
+        '    [[ $SERVICE_LOAD != lookup-fail ]] || return 1; echo "$SERVICE_LOAD" ;;\n'
+        "  *'stop ge-cli-run-followup.service'*) [[ $SERVICE_LOAD != stop-fail ]] ;;\n"
+        "esac; }\n"
+    )
+    calls = tmp_path / "calls"
+    result = subprocess.run(
+        ["/bin/bash", "-c", script],
+        env={
+            "HOME": str(tmp_path),
+            "PATH": "/usr/bin:/bin",
+            "BASH_ENV": str(mock),
+            "CALLS": str(calls),
+            "SERVICE_LOAD": service_load,
+        },
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    commands = calls.read_text().splitlines()
+    stop = "--user stop ge-cli-run-followup.service"
+    if service_load in {"lookup-fail", "stop-fail"}:
+        assert result.returncode != 0
+        assert not any(" link " in c for c in commands)
+        return
+    assert result.returncode == 0, result.stderr
+    assert (stop in commands) == (service_load == "loaded")
+    if service_load == "loaded":
+        assert commands.index(stop) < next(
+            i for i, c in enumerate(commands) if " link " in c
+        )
+
+
 MOCKS = r"""
 mkdir() { :; }
 flock() {
