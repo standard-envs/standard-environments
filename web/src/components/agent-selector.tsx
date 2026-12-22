@@ -975,7 +975,7 @@ export function AgentSelector({
   const applyToLatest = (next: readonly RunTargetSelection[], keysChosen?: readonly number[]) => {
     latest.current = { ...latest.current, targets: emitCarried(latest.current.targets, next, keysChosen) };
   };
-  /** The sign-in or own key a new card joins, which is the one the run's other cards are on (#1784). */
+  /** The sign-in or own key a new card joins from retained or replaced cards (#1784). */
   const joinOf = (current: readonly RunTargetSelection[]) => {
     const first = (maxTargets !== 1 && maxTargets !== undefined && current.length >= maxTargets
       ? current.slice(0, -1)
