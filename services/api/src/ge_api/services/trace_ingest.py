@@ -22,7 +22,7 @@ from ge_api.db.tables import TraceFolder, TraceRun, TraceSession
 from ge_api.services.live_changes import notify_trace_run
 from ge_api.services.local_transfer import LocalTransfer, record_upload
 from ge_cli_core.scrubber import scrub, scrub_structure
-from ge_core.gcp_batch.objects import CreateOnlyObjectStore
+from ge_core.gcp_batch.objects import CreateOnlyObjectStore, NamedObjectMissing
 from ge_core.live_relay import workflow_batch_name
 from ge_core.live_trajectory import MAX_LIVE_STREAM_BYTES, LiveStepBatch, LiveTailCursor
 from ge_core.models.self_hosted import MODEL_ID_MAX_BYTES
@@ -48,6 +48,10 @@ class WorkflowGone(Exception):
 
 class RunNotFound(Exception):
     """The workflow has no such run, or the run has no such session."""
+
+
+class BatchTooLarge(Exception):
+    """A batch whose masked form is larger than a live reader takes."""
 
 
 class BatchRefused(Exception):
@@ -257,6 +261,10 @@ async def add_batch(
         raise BatchRefused("batch_gap", last_batch, last_step)
     if batch.steps and batch.steps[0]["step_id"] != last_step + 1:
         raise BatchRefused("step_gap", last_batch, last_step)
+    record, body = await asyncio.to_thread(_stored_form, batch, last_step)
+    # Masking can lengthen a step, and the reader stops for good at a larger object.
+    if len(body) > MAX_LIVE_STREAM_BYTES:
+        raise BatchTooLarge
     if place.session_id is None:
         place = await _make_place(sessions, workflow_id, batch, se_key_prefix)
     if place.folder is None or place.session_id is None:
@@ -270,12 +278,15 @@ async def add_batch(
         place.session_id,
         batch.batch,
     )
-    record, body = await asyncio.to_thread(_stored_form, batch, last_step)
     wrote = await store.write_new(name, body)
     if not wrote:
         # An earlier try stored this number and never reached the row. Its object is
-        # what readers see, so the row takes its counts and not this request's.
-        body = await store.read_prefix(name, MAX_LIVE_STREAM_BYTES)
+        # what readers see, so the row takes its counts and not this request's. It is
+        # whole, since both stores write all or nothing; only a deletion removes it.
+        try:
+            body = await store.read_prefix(name, MAX_LIVE_STREAM_BYTES)
+        except NamedObjectMissing as exc:
+            raise WorkflowGone from exc
         record = await asyncio.to_thread(LiveStepBatch.model_validate_json, body)
         n_bytes = len(body)
     try:
@@ -485,6 +496,8 @@ async def _record(
     """Move the session on to the stored batch and wake its readers in one short
     transaction, locking the run before its session as `end_run` does."""
     now = datetime.now(UTC)
+    # `key_share` without `read` is FOR NO KEY UPDATE, so two senders of one number wait
+    # here for each other and the second sees the first one's row.
     async with sessions() as db, db.begin():
         run = await db.scalar(
             sa.select(TraceRun)

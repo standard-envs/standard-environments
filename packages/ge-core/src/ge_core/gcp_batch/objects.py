@@ -91,7 +91,8 @@ class LocalNamedObjectStore:
         """Write *name* if it is free; False, leaving it as it was, when it is not."""
         path = self._path(name)
         path.parent.mkdir(parents=True, exist_ok=True)
-        # A link fails on a taken name, and no reader ever sees a half-written file.
+        # A link fails on a taken name, and no reader ever sees a half-written file. A
+        # crash may leave the temp file; `LiveRelayReader` skips names it does not know.
         tmp = path.with_name(f".{uuid4().hex}.tmp")
         tmp.write_bytes(data)
         try:

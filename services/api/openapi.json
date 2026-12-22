@@ -67058,7 +67058,7 @@
             "description": "The batch leaves a gap"
           },
           "413": {
-            "description": "The body is larger than one batch may be"
+            "description": "The batch is too large, as sent or once masked"
           },
           "422": {
             "description": "The body is not a batch"

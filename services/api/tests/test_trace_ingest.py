@@ -16,6 +16,7 @@ from fastapi import FastAPI
 from fastapi.exceptions import RequestValidationError
 from pydantic import ValidationError
 from sqlalchemy.dialects import postgresql
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.sql.dml import Insert
 
 from ge_api import deps
@@ -102,9 +103,14 @@ class Database:
     async def scalar(self, statement: Any) -> Any:
         """Insert a missing row, or return the row or column a select names."""
         if isinstance(statement, Insert):
-            values = dict(statement.compile(dialect=postgresql.dialect()).params)
+            compiled = statement.compile(dialect=postgresql.dialect())
+            values = dict(compiled.params)
             if statement.table.name == "trace_runs":
-                if self.run is not None or values["folder"] == self.taken_folder:
+                if values["folder"] == self.taken_folder:
+                    if "ON CONFLICT DO NOTHING" not in str(compiled):
+                        raise IntegrityError(None, None, Exception("folder is taken"))
+                    return None
+                if self.run is not None:
                     return None
                 self.run = TraceRun(**values)
                 return self.run.run_id
@@ -392,6 +398,20 @@ async def test_a_workflow_deleted_during_the_write_leaves_no_object(
     assert await _names(store) == []
 
 
+async def test_an_object_swept_with_its_workflow_is_a_deleted_workflow(
+    database: Database, store: LocalNamedObjectStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Only a deletion removes a stored batch, so its loss is a 403 and not a 500."""
+
+    async def taken(_name: str, _data: bytes) -> bool:
+        """Another sender's object held the name, and is gone before it is read."""
+        return False
+
+    monkeypatch.setattr(store, "write_new", taken)
+    with pytest.raises(WorkflowGone):
+        await _add(database, store, _batch(1, 1))
+
+
 async def test_a_batch_another_request_recorded_first_is_not_counted_twice(
     database: Database, store: LocalNamedObjectStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -606,3 +626,24 @@ async def test_the_batch_route_answers_a_sender_it_can_resume(
     assert detail.pop("message")
     assert detail == {"code": "batch_gap", "last_batch": 1, "last_step_id": 1}
     assert broken.status_code == 422
+
+
+async def test_a_batch_masking_makes_too_large_to_read_is_refused(
+    client: httpx.AsyncClient,
+    database: Database,
+    store: LocalNamedObjectStore,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The reader stops for good at an object over its limit, so none is stored."""
+    batch = _batch(1, 1)
+    size = len(trace_ingest._stored_form(batch, 0)[1])
+    url, headers = f"/workflows/{WORKFLOW}/batches", {"Authorization": f"Bearer {KEY}"}
+
+    monkeypatch.setattr(trace_ingest, "MAX_LIVE_STREAM_BYTES", size - 1)
+    over = await client.post(url, json=batch.model_dump(), headers=headers)
+    held = (database.run, await _names(store))
+    monkeypatch.setattr(trace_ingest, "MAX_LIVE_STREAM_BYTES", size)
+    fits = await client.post(url, json=batch.model_dump(), headers=headers)
+
+    assert (over.status_code, held) == (413, (None, []))
+    assert fits.status_code == 200

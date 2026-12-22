@@ -72,6 +72,14 @@ async def _require_workflow_key(
     return prefix
 
 
+def _too_large() -> HTTPException:
+    """The 413 for a batch over the live reader's limit, as sent or once masked."""
+    return HTTPException(
+        status.HTTP_413_CONTENT_TOO_LARGE,
+        f"a batch is at most {MAX_LIVE_STREAM_BYTES} bytes, also once masked",
+    )
+
+
 async def _batch_body(request: Request) -> bytes:
     """The request body, refused with 413 past what a live reader takes as one batch."""
     chunks: list[bytes] = []
@@ -79,10 +87,7 @@ async def _batch_body(request: Request) -> bytes:
     async for chunk in request.stream():
         size += len(chunk)
         if size > MAX_LIVE_STREAM_BYTES:
-            raise HTTPException(
-                status.HTTP_413_CONTENT_TOO_LARGE,
-                f"a batch is at most {MAX_LIVE_STREAM_BYTES} bytes",
-            )
+            raise _too_large()
         chunks.append(chunk)
     return b"".join(chunks)
 
@@ -93,7 +98,7 @@ async def _batch_body(request: Request) -> bytes:
     responses=_REFUSALS
     | {
         409: {"model": BatchRefusalRead, "description": "The batch leaves a gap"},
-        413: {"description": "The body is larger than one batch may be"},
+        413: {"description": "The batch is too large, as sent or once masked"},
         422: {"description": "The body is not a batch"},
     },
     openapi_extra={
@@ -140,6 +145,8 @@ async def send_batch(
             n_bytes=len(body),
             se_key_prefix=prefix,
         )
+    except trace_ingest.BatchTooLarge as exc:
+        raise _too_large() from exc
     except BatchRefused as exc:
         refusal = BatchRefusal(
             code=exc.code,

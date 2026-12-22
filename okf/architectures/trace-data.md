@@ -378,9 +378,11 @@ A sharee or stranger signed in gets 404. Batches skip the prepaid credit check.
    A skipped number, or a first step that does not follow the last one, is a 409 with the
    counters to resume from. The live reader lists what is stored past its cursor and does
    not notice a hole, so a gap is never stored.
-2. Makes the run and session rows on a session's first batch.
-3. Masks the steps by known credential shapes. Parsing and masking each run in a worker
-   thread through `asyncio.to_thread`, not in the two projection slots transcript views share.
+2. Masks the steps by known credential shapes. A batch whose masked form is over the
+   reader's 64 MiB limit is a 413, since the reader stops for good at such an object.
+   Parsing and masking each run in a worker thread through `asyncio.to_thread`, not in the
+   two projection slots transcript views share.
+3. Makes the run and session rows on a session's first batch.
 4. Writes one create-only object (`write_new`) with no database connection held.
 5. Moves the rows on and queues the notices in one transaction, locking the run before its
    session, as `end_run` does.
