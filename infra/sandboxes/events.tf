@@ -2,6 +2,10 @@
 # The sink routes Google's log entries about it to a topic each deployment pulls.
 
 locals {
+  # Review (pre-push), shown invalid: two methods are left out on purpose. The worker is to delete
+  # a sandbox it finds stopped (STA-1161), so a later start tells it nothing. Google writes
+  # terminateOnHostMaintenance only for a VM set to TERMINATE, and every sandbox size is an E2
+  # (STA-1155), which by default migrates.
   vm_calls         = ["insert", "stop", "delete"]
   vm_system_events = ["deferredStop", "guestTerminate", "hostError", "preempted"]
   audit_logs       = "projects/${var.sandbox_project_id}/logs/cloudaudit.googleapis.com%2F"

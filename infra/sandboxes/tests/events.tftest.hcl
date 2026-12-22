@@ -116,6 +116,6 @@ run "the_app_is_told_each_subscription_by_its_full_name" {
 
   assert {
     condition     = output.sandbox_events_subscriptions == { prod = "projects/sandboxes-test/subscriptions/se-sandbox-events-prod" }
-    error_message = "The output names each deployment's subscription for GE_SANDBOX_EVENTS_SUBSCRIPTION."
+    error_message = "The output gives each deployment's subscription by its full name, which a reader in another project needs."
   }
 }
