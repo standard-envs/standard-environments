@@ -21,6 +21,8 @@ export function termScores(v: View, axis: SectorAxis, term: SectorTerm, metric: 
     const cell = axis.cells.find((c) => c.config === id && c.term === term.key && c.key === metric);
     if (cell && !cellCovers(axis, cell)) return thinRow(id, cell.n_tasks, scoredOn(axis, id, term.key));
     // Like every `scopeIds` card, All names a run group with no value only when it is in the lineup (`ranked`'s `missing`).
+    // Review finding (PR 4307, count hover tasks against the group's scored ones) does not hold: a reward bar's cell is that
+    // count, so it would always read "4 of 4" and hide the sector tasks the bar leaves out; `cellCovers` applies the half rule.
     return cell ? [{ config: id, value: cell.value ?? cell.mean, extra: [counted(metric, cell.n_tasks, term.tasks),
       ...(bad(cell.lo) ? [] : [["95% interval", `${fmt(unit, cell.lo)} to ${fmt(unit, cell.hi)}`]])] as [string, string][] }] : [];
   });

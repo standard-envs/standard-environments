@@ -68,3 +68,17 @@
   status: pass
   method: "After the rebase onto d93ab8356, checked line 87 against the analyze-time-p and analyze-sectors-scores-p paragraphs in docs_seed/analyze.json. The rest of the note was not checked."
   details: "STA-1224: names the sentences on medians and means."
+- note: "okf/architectures/analyze-board.md"
+  by: "claude/sta-1224-one-wall-time"
+  at: "2026-12-22T05:56:18.967979Z"
+  kind: reread
+  status: pass
+  method: "After the rebase onto 3e07e99d3, re-read lines 1004-1012 against BOARD_SECTIONS and backfill_board_sections in analyze_stats.py. The other passages this PR edits merged unchanged and were checked in this file's earlier records. The rest of the note was not re-read."
+  details: "STA-1224: the median condition stands beside main's matched_intervals marker."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1224-one-wall-time"
+  at: "2026-12-22T05:56:26.420951Z"
+  kind: reread
+  status: pass
+  method: "After the rebase onto 3e07e99d3, checked line 88 against the analyze-time-p and analyze-sectors-scores-p paragraphs in docs_seed/analyze.json. The rest of the note was not checked."
+  details: "STA-1224: the sentence on medians and means stands after main's on Create model group."

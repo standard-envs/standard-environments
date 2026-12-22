@@ -819,6 +819,7 @@ it("names a time bar's end the total of its parts' means", () => {
 
 it("shares, totals and orders a trial's time by means, whose parts add up, though wall and agent time are medians elsewhere", () => {
   // One runaway task gives c0 the longer mean and the shorter median.
+  /** A `configRow` whose mean and median differ. */
   const row = (key: string, config: string, mean: number, median: number) => ({ ...configRow(key, config, median), mean });
   const configs = [...stored.configs.filter((r) => r.key !== "wall_seconds"),
     ...["setup_seconds", "agent_setup_seconds"].flatMap((key) => ["c0", "c1"].map((id) => configRow(key, id, 60))),
@@ -833,6 +834,7 @@ it("shares, totals and orders a trial's time by means, whose parts add up, thoug
 });
 
 it("says in each time card's title which statistic it draws", () => {
+  /** A card's title by its id. */
   const title = (id: string) => CARDS.find((c) => c.id === id)!.title;
   expect([title("t-spread"), title("t-split")]).toEqual(["Median wall time per trial", "Where the time goes, mean per trial"]);
 });
