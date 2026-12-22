@@ -235,6 +235,7 @@ from ge_api.services.run_outputs import (
     ship_run_folder,
 )
 from ge_api.services.run_visibility import HARBOR_RUN_KIND
+from ge_api.services.runs import runs_team
 from ge_api.services.sandbox import (
     TaskComposeRunRefused,
     demote_stale_images,
@@ -1883,7 +1884,7 @@ class JobService:
     ) -> list[GatewayRoute]:
         """A hosted team's seat keys, or none unless the gateway meters every model
         seat: part of a team's calls would read as all of its cost."""
-        if not is_team_job_config(job.harbor_job_config):
+        if not runs_team(job.harbor_job_config):
             return []
         seats = await session.scalars(
             sa.select(JobTeamSeat.seat_name).where(

@@ -39,3 +39,10 @@
   status: pass
   method: "After rebasing onto #4381: read only the failed-activation passage of Hosted team seat keys against undo_seat_activation in plugin_runs.py and the except branch of team_gateway_runtimes in service.py. The rest of the note was not re-read."
   details: "Joined #4381's failed-activation text with the end-of-job cleanup text."
+- note: "okf/architectures/platform-gateway.md"
+  by: "claude/sta-1073d-seat-route-cleanup"
+  at: "2026-12-22T18:07:04.293854Z"
+  kind: reread
+  status: pass
+  method: "Read only the settlement usage paragraph of Hosted team seat keys against _metered_seat_keys in service.py and runs_team in runs.py. The rest of the note was not re-read."
+  details: "The usage gate now matches the hosted team-harness config; the earlier reread missed that it matched Bespoke team-agent jobs. Text unchanged."

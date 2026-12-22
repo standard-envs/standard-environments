@@ -22,6 +22,7 @@ from sqlalchemy.sql import visitors
 
 import ge_worker.service as worker_service
 from ge_api.db.tables import JobTeamSeat, PluginRunGatewayRoute
+from ge_cli_core.team import TEAM_HARNESS
 from ge_core.harbor.team_environment import TEAM_AGENT_NAME
 from ge_core.ports.gateway_route import GatewayRoute, GatewayUsage, ProviderUsage
 from ge_core.run_plugins import JUDGE_ROLE, role_route_id
@@ -61,7 +62,7 @@ class Settled:
         self.gateway = Gateway()
         self.job: Any = _job(_route(self.gateway, uuid4()))
         self.job.gateway_route = None
-        self.job.harbor_job_config = {"agents": [{"name": TEAM_AGENT_NAME}]}
+        self.job.harbor_job_config = {"agents": [{"name": TEAM_HARNESS}]}
         self.routes = [self.route(self.job.job_id, role) for role in roles]
         self.plugin = self.route(uuid4(), "seat")
         #: Each model seat's name; a scripted seat has none here, as the read asks.
@@ -321,6 +322,17 @@ async def test_a_team_the_gateway_only_part_meters_has_no_agent_usage(gap: str) 
     assert judge is not None and judge.spend_usd == 0.5
 
 
+async def test_a_bespoke_team_job_reads_no_seat_keys() -> None:
+    """Only a hosted lineup's seats hold keys, never a Bespoke `team-agent` job's."""
+    settled = Settled("seat/a", seats=("a",))
+    settled.job.harbor_job_config = {"agents": [{"name": TEAM_AGENT_NAME}]}
+    settled.gateway.logs = {settled.named("seat/a").route_id: _usage(1, 0.5)}
+
+    agent, _ = await settled.service._terminal_usage(settled.session, settled.job)
+
+    assert agent is None
+
+
 async def test_a_team_regrade_has_no_agent_usage() -> None:
     """A regrade copies no seats, so it has no key of its own to total."""
     settled = Settled()
@@ -333,6 +345,7 @@ async def test_a_team_regrade_has_no_agent_usage() -> None:
 async def test_a_self_hosted_team_is_still_metered_on_its_shared_key() -> None:
     """A team with one job key reads that key and looks for no seat routes."""
     settled = Settled()
+    settled.job.harbor_job_config = {"agents": [{"name": TEAM_AGENT_NAME}]}
     settled.job.gateway_route = _route(
         settled.gateway, settled.job.job_id, judge_key=False
     )
