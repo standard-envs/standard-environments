@@ -9,7 +9,7 @@ from alembic import op
 from sqlalchemy.dialects.postgresql import JSONB
 
 revision: str = "a7c4e91f2b38"
-down_revision: str | Sequence[str] | None = "09b73d1ee5c8"
+down_revision: str | Sequence[str] | None = "b4d91e2a7c05"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

@@ -299,7 +299,7 @@ def test_migration_upgrade_and_downgrade_ddl_and_lock_safety(
     from ge_api.db.tables import Base
 
     module = _load_migration()
-    assert module.down_revision == "09b73d1ee5c8"
+    assert module.down_revision == "b4d91e2a7c05"
     assert Path(API_ROOT / "migrations" / "HEAD").read_text().strip() == module.revision
 
     # Scratch MetaData builds real Table objects from op.create_table() for ORM parity.
