@@ -2578,6 +2578,8 @@ export interface TranscriptContext {
   readonly structured?: boolean;
   /** Source label for `estimatedCost`; defaults to `"harbor_context"` for trials. */
   readonly costMeasurementSource?: Transcript["costMeasurementSource"];
+  /** True for live runs that omit missing cost rather than saying "cost not retained". */
+  readonly hideMissingCost?: boolean;
 }
 
 export function transcriptFromAtif(
@@ -2886,6 +2888,7 @@ function transcriptFromAtifView(
     ...(context?.phase !== undefined ? { phase: context.phase } : {}),
     ...(context?.liveTier !== undefined ? { liveTier: raw ? "raw" : context.liveTier } : {}),
     ...(context?.terminalError !== undefined ? { terminalError: context.terminalError } : {}),
+    ...(context?.hideMissingCost !== undefined ? { hideMissingCost: context.hideMissingCost } : {}),
     // Only for a finished, structured run: a running trial's last message is
     // its latest word, not its final one, and the raw floor has no answer to
     // promote — the inline output already is the whole output.

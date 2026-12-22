@@ -52,6 +52,7 @@ function buildTranscript(
       sourceComplete: false,
       structured: true,
       costMeasurementSource: "uploader_estimate",
+      hideMissingCost: true,
     },
   );
 }

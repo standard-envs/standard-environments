@@ -1215,6 +1215,8 @@ export interface Transcript {
     | "model_gateway_snapshot"
     | "uploader_estimate"
     | null;
+  /** True for live runs that omit the cost field instead of showing "cost not retained". */
+  readonly hideMissingCost?: boolean;
   readonly tokens: {
     readonly input: number | null;
     readonly cache: number | null;

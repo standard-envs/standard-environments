@@ -34,7 +34,11 @@ vi.mock("@/modules/host", () => ({
   ModuleHost: ({ slot, resources }: ModuleHostProps) => {
     const transcript = resources.transcript;
     return (
-      <output aria-label={`${slot} viewer`} data-cost-source={transcript?.costMeasurementSource ?? ""}>
+      <output
+        aria-label={`${slot} viewer`}
+        data-cost-source={transcript?.costMeasurementSource ?? ""}
+        data-hide-missing-cost={String(transcript?.hideMissingCost ?? false)}
+      >
         {transcript
           ? `${transcript.status}: ${transcript.steps.map((step) => `${step.kind}:${step.detail}`).join(" | ")}`
           : "empty"}
@@ -474,5 +478,29 @@ it("marks uploader-reported cost as an estimate instead of Harbor context", asyn
 
   const viewer = await screen.findByRole("status", { name: "transcript viewer" });
   expect(viewer).toHaveAttribute("data-cost-source", "uploader_estimate");
+  expect(viewer).toHaveAttribute("data-hide-missing-cost", "true");
   expect(viewer).toHaveTextContent("cost check");
+});
+
+it("sets hideMissingCost when a live session reports no cost", async () => {
+  const session = makeSession({ step_count: 1, estimated_cost_usd: null });
+  const sse = openableSse();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => {
+      if (url.endsWith("/stream")) {
+        sse.push(sseFrame("state", session));
+        sse.push(sseFrame("step", makeStep(1, "no cost", "agent"), 1));
+        return sse.response;
+      }
+      return Response.json(makeRun({ sessions: [session] }));
+    }),
+  );
+
+  renderRun();
+
+  const viewer = await screen.findByRole("status", { name: "transcript viewer" });
+  expect(viewer).toHaveAttribute("data-cost-source", "");
+  expect(viewer).toHaveAttribute("data-hide-missing-cost", "true");
+  expect(viewer).toHaveTextContent("no cost");
 });

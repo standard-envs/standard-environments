@@ -105,6 +105,18 @@ describe("header", () => {
     expect(screen.getByText("cost not retained")).toBeInTheDocument();
   });
 
+  it("hides missing cost for live runs instead of claiming it was not retained", () => {
+    renderViewer(
+      transcriptWith(fixtures.transcript.steps, {
+        costUsd: null,
+        costMeasurementSource: null,
+        hideMissingCost: true,
+      }),
+    );
+    expect(screen.queryByText("cost not retained")).not.toBeInTheDocument();
+    expect(screen.queryByText("estimated")).not.toBeInTheDocument();
+  });
+
   it("labels uploader-supplied estimates without claiming Harbor provenance", () => {
     renderViewer(
       transcriptWith(fixtures.transcript.steps, {

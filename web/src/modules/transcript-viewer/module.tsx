@@ -370,12 +370,18 @@ export default function TranscriptViewer({ instanceId, config, data }: Props) {
             </span>
           ) : null;
         })}
-        <Sep />
-        <span title={transcript.retainedMetrics?.pricing_basis ?? undefined}>{retainedCostLabel(transcript.costUsd, transcript.retainedMetrics, "cost not retained")}</span>
-        {transcript.costMeasurementSource ? (
-          <span className="text-faint">
-            {COST_SOURCE_LABEL[transcript.costMeasurementSource]}
-          </span>
+        {transcript.costUsd !== null ||
+        transcript.retainedMetrics ||
+        !transcript.hideMissingCost ? (
+          <>
+            <Sep />
+            <span title={transcript.retainedMetrics?.pricing_basis ?? undefined}>{retainedCostLabel(transcript.costUsd, transcript.retainedMetrics, "cost not retained")}</span>
+            {transcript.costMeasurementSource ? (
+              <span className="text-faint">
+                {COST_SOURCE_LABEL[transcript.costMeasurementSource]}
+              </span>
+            ) : null}
+          </>
         ) : null}
       </div>
 
