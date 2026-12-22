@@ -279,6 +279,8 @@ export function ModelGroupControls({ benchmarkId, devUserId, ownerKind, audience
   const editorScope = JSON.stringify([ownerScope, editReset]);
   if (editing && editing.scope !== editorScope) setEditing(undefined);
   // The request this panel mounted with, held until the summary says whether the setup may change.
+  // Review findings (a failed read holds it; a mounted panel misses a later one) shown invalid: Retry here
+  // opens what was asked, leaving Model groups drops it, and the bar that asks shows only without this panel.
   const [requested, setRequested] = useState(createRequest);
   useEffect(/** Take the request once, so a later mount opens no draft. */ () => { if (createRequest !== undefined) onCreateTaken?.(); }, [createRequest, onCreateTaken]);
   // Only the editor pays for its choices, and it opens on an answer newer than the click;
