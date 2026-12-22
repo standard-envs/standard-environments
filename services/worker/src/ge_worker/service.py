@@ -137,6 +137,14 @@ from ge_api.services.gate import (
     prepare_gate_run,
     record_gate_result,
 )
+from ge_api.services.gateway_activation import (
+    GatewayActivation,
+    PluginRunUnavailable,
+    SeatActivation,
+    activate_gateway,
+    plugin_gateway_route,
+    undo_seat_activation,
+)
 from ge_api.services.gateway_cleanup import request_gateway_cleanup
 from ge_api.services.gateway_cleanup_predicates import (
     ended_plugin_route,
@@ -496,15 +504,7 @@ from ge_worker.phases import (
     phase_of,
 )
 from ge_worker.placement_observer import GroupPick, PlacementDecisionObserver
-from ge_worker.plugin_runs import (
-    GatewayActivation,
-    PluginRunUnavailable,
-    SeatActivation,
-    activate_gateway,
-    escalate_stuck_release,
-    plugin_gateway_route,
-    undo_seat_activation,
-)
+from ge_worker.plugin_runs import escalate_stuck_release
 from ge_worker.run_group_concurrency import (
     RunGroupConcurrencyAdmission,
     run_group_concurrency_for_tick,

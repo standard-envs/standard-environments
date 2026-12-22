@@ -31,6 +31,7 @@ from ge_api.services.credentials import (
     refresh_subscription_credential_if_due,
     refreshable_sign_in,
 )
+from ge_api.services.gateway_activation import activate_gateway
 from ge_api.services.identity import DatabasePrincipalRepository
 from ge_api.services.task_qa import (
     ACTIVE_TURNS,
@@ -59,7 +60,6 @@ from ge_worker.plugin_runs import (
     STARTED_CANCELLED,
     PluginRunDeps,
     Seen,
-    activate_gateway,
     escalate_stuck_release,
     release_route,
     started_failure,

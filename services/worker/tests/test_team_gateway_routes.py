@@ -24,7 +24,7 @@ from ge_api.db.tables import (
     PluginRunGatewayRoute,
     UserCredential,
 )
-from ge_api.services import signed_tokens
+from ge_api.services import gateway_activation, signed_tokens
 from ge_api.services.api_proxy import proxy_signing_key
 from ge_api.services.credentials import CredentialForbidden, CredentialUnusable
 from ge_api.services.gateway_cleanup import CLEANUP_KEY
@@ -84,7 +84,7 @@ class Attempt:
         self.service._services.secrets.get.return_value = "provider-material"
         self.service._model_catalogs = None
         self.register = AsyncMock()
-        monkeypatch.setattr(plugin_runs, "ensure_login_model", self.register)
+        monkeypatch.setattr(gateway_activation, "ensure_login_model", self.register)
 
     def add(self, name: str, key: UserCredential) -> None:
         """Store a Pi binding and the corresponding unminted gateway intent."""
