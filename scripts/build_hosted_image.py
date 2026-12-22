@@ -1402,6 +1402,8 @@ def main(argv: list[str] | None = None) -> int:
         if paired is not None
         else source_commit[:12]
     )
+    # PR 4420 finding 5024406562 was invalid. Paired Deploy uses digests
+    # from the Build record Migrate selected and skips the SHA tag lookup.
     commit_tag = f"{repository}:{args.image_version or default_version}"
     public_commit_tag = f"{repository}:{args.image_version or source_commit[:12]}"
     uses_commit_tag = bool(
@@ -1501,6 +1503,8 @@ def main(argv: list[str] | None = None) -> int:
             if not staged:
                 _stage_image(image, context, source_commit, paired)
                 staged = True
+            # PR 4420 finding 5024406571 was invalid. Paired Deploy takes
+            # alembic_head from this selected Build row, skipping public assembly.
             alembic_head = staged_alembic_head(
                 context / "app" / "services" / "api" / "migrations"
             )
