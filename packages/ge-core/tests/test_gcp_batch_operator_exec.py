@@ -152,7 +152,8 @@ async def test_manifest_cannot_redirect_the_operator(
 
 
 @pytest.mark.parametrize(
-    "failure", ["pull", "stop", "create", "submit", "cancel", "token"]
+    "failure",
+    ["pull", "stop", "create", "submit", "cancel", "token", "relative", "symlink"],
 )
 async def test_operator_owns_partial_setup(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failure: str
@@ -177,6 +178,13 @@ async def test_operator_owns_partial_setup(
     job = work / "runner" / str(JOB)
     private = work / f".operator-{JOB}"
     private.mkdir(parents=True)
+    supplied_work = work
+    if failure == "relative":
+        monkeypatch.chdir(tmp_path)
+        supplied_work = Path("work")
+    elif failure == "symlink":
+        supplied_work = tmp_path / "work-link"
+        supplied_work.symlink_to(work, target_is_directory=True)
     (private / "stale").write_text("marker-stale")
     task = bundle_path(work / "bundles", team.task_digest)
     old, new = "f" * 64, "e" * 64
@@ -268,7 +276,9 @@ async def test_operator_owns_partial_setup(
     async def submit(runner: LocalHarborRunner, spec: JobSpec) -> RunHandle:
         """Fail after container creation and before the supervisor has a handle."""
         assert containers == {new}
-        assert runner._configured_harbor_bin != "harbor"
+        assert runner.job_dir(JOB) == job
+        assert runner._render_config(spec)["tasks"] == [{"path": str(task)}]
+        assert runner._configured_harbor_bin == str(private / "attach")
         assert not any(cmd[:2] == ("image", "rm") for cmd in builds)
         if failure == "cancel":
             raise asyncio.CancelledError
@@ -286,7 +296,7 @@ async def test_operator_owns_partial_setup(
             phase=BatchPhase.AGENT,
             named=named,
             task_cas_for=lambda _: storage,
-            work=work,
+            work=supplied_work,
             secret=SecretPayload.model_validate(payload),
             runner_image=RUNNER,
             operator=runner_images.TeamOperatorBinding(team, RUNNER, OPERATOR),

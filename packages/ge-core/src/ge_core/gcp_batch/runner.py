@@ -1360,7 +1360,7 @@ async def run_phase(
     manifest = PhaseManifest.model_validate_json(raw)
     if manifest.job_id != job_id or manifest.phase is not phase:
         raise PhaseSetupError("manifest does not describe this job and phase")
-    work = Path(work)
+    work = Path(work).resolve() if operator is not None else Path(work)
     bundle_root = work / "bundles"
     source_root = work / "source"
 
