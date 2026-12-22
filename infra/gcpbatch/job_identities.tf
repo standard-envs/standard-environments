@@ -43,6 +43,8 @@ resource "google_project_iam_member" "canary_runner_roles" {
   member   = "serviceAccount:${google_service_account.canary_runner[each.value.job_id].email}"
 }
 
+# Review note: this does not narrow a canary yet. Its project-wide reader (canary_runner_roles)
+# stays until STA-1424 removes it in a later release, since an IAM change takes minutes to spread.
 resource "google_artifact_registry_repository_iam_member" "canary_runner_reads_images" {
   for_each   = local.canary_image_reads
   location   = var.region
