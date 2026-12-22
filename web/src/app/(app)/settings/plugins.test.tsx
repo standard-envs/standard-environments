@@ -1139,10 +1139,8 @@ it("reads only the saved pick's key on open and sends no catalog search", async 
   expect(search).not.toHaveBeenCalled();
 });
 
-/** A saved key that is gone leaves the pick's model listed under the caller's other key, unmarked.
- *  Breaks caught: that row doing nothing because its model is the saved one (Codex, PR 4424). */
-it("moves a gateway pick whose key is gone onto the same model under another key", async () => {
-  const user = userEvent.setup();
+/** A triage pick on a key the caller no longer holds, with the same model listed under another. */
+function renderGoneKeyPick() {
   const gone = {
     agent: "langgraph",
     model: "anthropic/claude-haiku-5-5",
@@ -1154,12 +1152,32 @@ it("moves a gateway pick whose key is gone onto the same model under another key
     ...UNSET, plugin: "alert-triage", title: "Alert triage", launch: "admins", clis: ["langgraph"],
     roles: [{ role: "triage", clis: ["langgraph"], ...gone, gateway: "litellm" }],
   }]);
-  const save = vi.spyOn(pluginsApi, "savePluginSettings").mockImplementation(async () => UNSET);
   vi.spyOn(api, "fetchCredentials").mockResolvedValue([ANTHROPIC_KEY]);
   vi.spyOn(api, "fetchCredentialModels").mockResolvedValue(ANTHROPIC_LISTING);
   stubAgentRoster({ items: [LANGGRAPH_ROSTER] });
   nav.go("/settings?section=plugins&plugin=alert-triage");
-  renderPage();
+  return renderPage();
+}
+
+/** Breaks caught: a route's row reading as the saved pick once the pick's key is gone. */
+it("marks no model row for a pick whose key is gone", async () => {
+  const user = userEvent.setup();
+  renderGoneKeyPick();
+
+  const saved = await screen.findByRole("group", { name: "How the triage role runs" });
+  const { choices } = await openPicker(user, within(saved));
+  const models = () => choices.getAllByRole("option").filter((row) => row.hasAttribute("aria-label"));
+  await waitFor(() => expect(models().map((row) => row.getAttribute("aria-label"))).toContainEqual(
+    expect.stringContaining("OpenRouter · owner's key")));
+  expect(models().filter((row) => row.getAttribute("aria-selected") === "true")).toEqual([]);
+});
+
+/** A saved key that is gone leaves the pick's model listed under the caller's other key, unmarked.
+ *  Breaks caught: that row doing nothing because its model is the saved one (Codex, PR 4424). */
+it("moves a gateway pick whose key is gone onto the same model under another key", async () => {
+  const user = userEvent.setup();
+  const save = vi.spyOn(pluginsApi, "savePluginSettings").mockImplementation(async () => UNSET);
+  renderGoneKeyPick();
 
   const saved = await screen.findByRole("group", { name: "How the triage role runs" });
   const { choices } = await openPicker(user, within(saved));

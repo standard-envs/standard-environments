@@ -1780,8 +1780,9 @@ export function AgentSelector({
                 label={`${target.harness} model`}
                 agent={agent}
                 value={target.providerModelId ?? ""}
-                // Only an own-key route stamps its rows with a credential.
-                credentialId={byokRoutes.some((route) => route.credentialId === target.credentialId) ? target.credentialId : undefined}
+                // Only an own-key route stamps its rows with a credential. A gateway pick keeps naming
+                // its key once that route is gone, so no other route's row reads as the pick.
+                credentialId={target.gateway === "litellm" || byokRoutes.some((route) => route.credentialId === target.credentialId) ? target.credentialId : undefined}
                 disabled={(searchable || Boolean(models || gatewayModels)) && nothingSelectable}
                 endpoints={endpoints}
                 source={pickerSource}
