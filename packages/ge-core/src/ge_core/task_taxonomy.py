@@ -198,6 +198,8 @@ _DOMAIN_TERMS = _terms(
             "Cybersecurity",
             "Security, privacy, threats, vulnerabilities, and defensive practices.",
         ),
+        # Review, shown invalid: Engineering needs no matching exclusion. The classifier
+        # reads both definitions together, and this one draws the line between them.
         (
             "robotics",
             "Robotics & Embodied AI",
