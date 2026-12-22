@@ -212,19 +212,23 @@ batch and error state, and notes when the active `SE_WORKFLOW_RUN` is ended.
 `CLAUDE_CODE_SESSION_ID` for Claude Code, `CODEX_THREAD_ID` for Codex,
 `ANTIGRAVITY_ROOT_CONVERSATION_ID`/`ANTIGRAVITY_CONVERSATION_ID` for Antigravity,
 `PI_SESSION_ID` for Pi, and `GROK_SESSION_ID` for Grok when set; when unset in a
-shell, `done` falls back to open-run selection), or the project's sole open lead
-record (refusing and listing open runs when more than one is open). It sends
+shell, `done` falls back to open-run selection), or the project's sole open run
+(refusing and listing open runs when more than one is open). It sends
 `SE_WORKFLOW_LANE` when set. Otherwise a named override targets `default`,
 and a run selected from local leads uses its recorded lane. Antigravity prefers
 the root ID. A conversation ID can match a lead or a child in its recorded files.
 After a cut, the child must have a checkpoint in the current run. An unknown
 conversation ID alone selects nothing and the command lists open choices.
-When there are no lead records for this project and workflow, open-run selection
-uses uploaded, open session checkpoints without a parent. It leaves them intact.
+Open-run selection groups leads and earlier uploads by lane and run, subject to
+the CLI and lane filters. An earlier checkpoint counts if it has `last_sent_at`,
+no parent, no `start_offset` and no lead with the same filename. Both sources
+must have a run name and neither `done` nor `ended`. The command locks and
+updates the selected leads and leaves earlier checkpoints intact.
 
-For an open unnamed lead, `done` locks the sender, saves the boundary and
-`end_pending`, then holds the lock through `POST /end`. Success clears the pending
-end. A 404 before batch one keeps it pending. A named 404 leaves the run alone.
+For an open unnamed lead, `done` locks the sender, saves the boundary and adds
+the run to `end_pending`, then holds the lock through `POST /end`. Success or
+a 404 after an acknowledged batch removes that run from the list. A 404 before
+the first batch keeps it pending. A named 404 leaves the run alone.
 A 401, 403, 413 or 422 restores the previous cut state. On a lost response the
 command reports the saved end and exits 1. The next sending hook can finish it.
 A repeated end returns the original end time on the server.
@@ -491,9 +495,12 @@ already ended it). Each CLI session keeps one lead routing record (`leads/`)
 sharing its Run 1 wake/lock/state folder (`sessions/<key>/`, `Session.state_dir`,
 so Run 2 shares Antigravity off-idle wakes and Grok `results/` and `send` lock).
 After `done`, closing-turn bytes flush to the ended run as late batches without
-`reopen`; a deferred `end_pending` sends `/end` once batch 1 lands (without
-running `on_ended`, so leftover Grok results clear only at CLI session end) and
-clears on permanent 401/403/413/422 refusal. After `done` on an unnamed run,
+`reopen`. Saved ends survive a cut. Both `done` and the sender count a positive
+`last_batch` from any session in the same project, workflow, lane and run.
+The sender then retries `/end` without running `on_ended`, so leftover Grok
+results clear at CLI session end. A permanent 401/403/413/422 on that end or
+on the current lead before its run has a batch clears the saved end.
+After `done` on an unnamed run,
 each flush scans complete records for the first prompt starting at or beyond
 the saved end of the lead transcript, measured across its files. If no position
 was available it uses the first prompt at or after `done_at`.
@@ -512,11 +519,14 @@ The new run (`<session>-2`, …) starts at `start_offset` (batch 1, step 1, 0 to
 carrying session state (`carried`, `saved`, `antigravity_idle`, `reset`, `interval`,
 `fork_cutoff`, `turns >= split_at`; Antigravity passes `tail=False` on mid-file cut).
 The lead keeps each closed run and the time of the prompt that opened the next
-one until session end. A child resumes its checkpoint or follows its parent.
-For a newly discovered direct child, the first timestamp in its log selects
-the run, with first sighting breaking a tie. With no timestamp across a cut,
-it waits until session end and uses the hook time if available. The sender
-keeps child files and pending stops through the cut.
+one until session end. The sender keeps child files and pending stops through
+the cut. It uses the lead's sequence number to find a child's checkpoint and
+resume at the saved byte, even after the lead ends. Across a cut, a child
+without a checkpoint follows its parent. For a direct child the first timestamp
+in its log selects the run, with first sighting breaking a tie. An undated child
+waits until session end. The sender then uses the first hook time if recorded,
+otherwise the run open at first sighting, including an unlinked Claude file.
+Without an observation it uses the current run.
 After `/clear`, a new session starts a new run.
 `SessionStart` with source `resume` (or a prompt after a plain close) requests
 reopening only when `done` is false; after `done`, resuming stays closed until the

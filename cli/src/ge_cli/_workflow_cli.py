@@ -404,13 +404,12 @@ def _claude_read_group(
     lead: Session, target: Destination, load_session: SessionLoader
 ) -> list[tuple[Session, bytes]]:
     """Collect unread bytes from the lead and both Claude subagent layouts."""
-    excluded = set(lead.row.get("exclude_children", ()))
     folder = lead.file.with_suffix("") / "subagents"
     files = {lead.row["session"]: lead}
     for pattern in ("agent-*.jsonl", "workflows/wf_*/agent-*.jsonl"):
         for path in folder.glob(pattern):
             name = path.stem.removeprefix("agent-")
-            if name and name not in files and name not in excluded:
+            if name and name not in files:
                 files[name] = load_session(lead.root, path, name)
 
     group: list[tuple[Session, bytes]] = []
@@ -571,12 +570,9 @@ def _codex_read_group(
     """Collect unread bytes from each log a hook has named for this lead. A rewind
     starts another file of later records, read as the rest of the same log."""
     del target
-    excluded = set(lead.row.get("exclude_children", ()))
     group: list[tuple[Session, bytes]] = []
     for name, logs in lead.row.get("files", {}).items():
         child = name != lead.row["session"]
-        if child and name in excluded:
-            continue
         *earlier, file = (lead.root / log for log in logs)
         session = load_session(lead.root, file, name) if child else lead
         session.file, session.earlier = file, tuple(earlier)
@@ -734,11 +730,8 @@ def _antigravity_read_group(
 ) -> list[tuple[Session, bytes]]:
     """Read only conversation logs that an Antigravity hook explicitly named."""
     del target
-    excluded = set(lead.row.get("exclude_children", ()))
     group: list[tuple[Session, bytes]] = []
     for name, logs in lead.row.get("files", {}).items():
-        if name != lead.row["session"] and name in excluded:
-            continue
         path = lead.root / logs[-1]
         session = (
             lead if name == lead.row["session"] else load_session(lead.root, path, name)

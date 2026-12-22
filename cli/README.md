@@ -407,9 +407,10 @@ terminal or a CLI shell that sets none) the project's one open run (if more
 than one run is open, it ends none and lists them).
 Antigravity uses the root ID first. With just a conversation ID, the command
 looks up its run and lists open choices if the ID is unknown. After an
-upgrade, a plain terminal can find one open run from earlier uploads until
-the project has its first lead record. If the command says it saved the end,
-the session's next upload retries it.
+upgrade, a plain terminal counts open runs from earlier uploads alongside
+newer runs. If the command says it saved the end, the uploader retries once
+the platform has a batch from the lead or a subagent, even if the next run
+has started.
 
 Reusing a run name joins the existing run, so choose a new name for each run.
 After `done` on a named run, further work is added without reopening it and

@@ -470,7 +470,8 @@ def done(cli: str | None = None) -> None:
         url = connection.endpoint(auth)
         with state.locked_leads(target) as rows:
             if target.leads and all(
-                r.get("done") and not r.get("end_pending") for _, r in rows
+                r.get("done") and target.run not in r.get("end_pending", [])
+                for _, r in rows
             ):
                 typer.echo(auth.redact(f"Ended run {target.run}"))
                 return
@@ -483,7 +484,7 @@ def done(cli: str | None = None) -> None:
                             done=True,
                             done_at=time.time(),
                             done_pos=state.lead_position(meta),
-                            end_pending=True,
+                            end_pending=[*meta.get("end_pending", []), target.run],
                         )
                         state.write_state(path, meta)
             try:
@@ -498,12 +499,8 @@ def done(cli: str | None = None) -> None:
                 status = None
             if status == 404 and (
                 not pending
-                or not any(
-                    row.get("run") == target.run
-                    and (row.get("lane") or "default") == (target.lane or "default")
-                    and row.get("last_batch")
-                    for _, row in state.sessions(project, workflow_id)
-                )
+                or target.run
+                not in state.stored_runs(project, workflow_id, target.lane)
             ):
                 typer.echo(
                     auth.redact(f"Ended run {target.run}")
@@ -527,15 +524,17 @@ def done(cli: str | None = None) -> None:
             for path, meta in rows:
                 if meta.get("done_at") is None:
                     meta.update(done_at=time.time(), done_pos=state.lead_position(meta))
-                state.write_state(path, dict(meta, done=True, end_pending=False))
+                if target.run in meta.get("end_pending", []):
+                    meta["end_pending"].remove(target.run)
+                state.write_state(path, dict(meta, done=True))
         try:
-             returned_run_id = UUID(response.json().get("run_id")) if status == 200 else None
-         except (AttributeError, TypeError, ValueError):
-             returned_run_id = None
-     except (_push.PushRefused, OSError) as exc:
-         typer.secho(f"error: {exc}", fg=typer.colors.RED, err=True)
-         raise typer.Exit(1) from exc
-     typer.echo(auth.redact(f"Ended run {target.run}"))
+            returned_run_id = UUID(response.json().get("run_id")) if status == 200 else None
+        except (AttributeError, TypeError, ValueError):
+            returned_run_id = None
+    except (_push.PushRefused, OSError) as exc:
+        typer.secho(f"error: {exc}", fg=typer.colors.RED, err=True)
+        raise typer.Exit(1) from exc
+    typer.echo(auth.redact(f"Ended run {target.run}"))
     if returned_run_id is not None:
         pull_cmd = f"se workflow pull {returned_run_id}"
         if cli is not None:

@@ -1469,7 +1469,7 @@ def test_hook_during_end(
     )
     queued = Event()
     write, serve = state.write_state, platform.handle
-    pending: list[bool | None] = []
+    pending: list[list[str] | None] = []
     workers = []
 
     def signal(file: Path, row: dict[str, Any]) -> None:
@@ -1506,7 +1506,7 @@ def test_hook_during_end(
             handle.write(second)
     if not first:
         upload(_event(path, "Stop"))
-    assert pending == [True]
+    assert pending == [["first"]]
     assert platform.runs["default", path.stem]["ended"]
     assert platform.ends == [{"run": path.stem}] * (2 if first else 1)
     if not first:
@@ -2436,7 +2436,7 @@ def test_grok_end_pending_does_not_delete_run2_tool_result(
     runner = CliRunner()
     path = _grok_log(root, "grok-ep")
 
-    # Turn 1 fails to send (offline), so done gets 404 and records end_pending=True.
+    # Turn 1 fails to send (offline), so done gets 404 and saves the run ID for retry.
     upload(_grok_event("user_prompt_submit", "grok-ep", now[0]), cli="grok")
     path.write_text(
         _grok_rec("user", [{"type": "text", "text": "ep job 1"}])
@@ -2861,3 +2861,210 @@ def test_previous_antigravity_child_discovered_late(
         == 1
     )
     assert platform.ends == [{"run": "lead"}]
+
+
+def test_late_bytes_after_lead_end(env: tuple[Path, _FakePlatform]) -> None:
+    """A child of Run 1 can finish after Run 2's lead closes."""
+    from ge_cli._workflow_upload import upload
+
+    root, platform = env
+    path, sid = _codex_log(root, "lead")
+    path.write_text(_codex_user("first"))
+    upload(_codex_event(path, sid, "Stop"), cli="codex")
+    child = _codex_child_log(root, sid, "child")
+    with child.open("a") as f:
+        f.write(_codex_user("request"))
+    upload(_codex_event(child, sid, "SubagentStart", agent_id="child"), cli="codex")
+    assert CliRunner().invoke(app, ["workflow", "done"]).exit_code == 0
+    with path.open("a") as f:
+        f.write(_codex_user("second"))
+    upload(_codex_event(path, sid, "UserPromptSubmit"), cli="codex")
+    upload(_codex_event(path, sid, "SessionEnd"), cli="codex")
+    with child.open("a") as f:
+        f.write(_codex_assistant("late answer"))
+    stop = _codex_event(
+        path, sid, "SubagentStop", agent_id="child", agent_transcript_path=str(child)
+    )
+    upload(stop, cli="codex")
+    upload(stop, cli="codex")
+    assert [
+        (b["run"], s["message"], b["reopen"])
+        for b in platform.batches
+        if b["session"] == "child"
+        for s in b["steps"]
+    ] == [(sid, "request", False), (sid, "late answer", False)]
+    assert platform.runs["default", sid]["ended"]
+    assert platform.runs["default", sid + "-2"]["ended"]
+
+
+@pytest.mark.parametrize("rotate, retry", [(False, False), (True, False), (True, True)])
+def test_child_first_batch_finishes_saved_end(
+    env: tuple[Path, _FakePlatform],
+    monkeypatch: pytest.MonkeyPatch,
+    rotate: bool,
+    retry: bool,
+) -> None:
+    """A child alone can create the run before or after the lead changes jobs."""
+    from ge_cli._workflow_upload import upload
+
+    root, platform = env
+    path, sid = _codex_log(root, "lead")
+    monkeypatch.setattr(time, "time", lambda: 130.0)
+    monkeypatch.setattr(
+        state, "off_periods", lambda project: TracingPeriods((100.0, 110.0))
+    )
+    child = _codex_child_log(root, sid, "child")
+    with child.open("a") as f:
+        f.write(
+            _codex_user("request", _iso_at(120))
+            + _codex_assistant("reply", ts=_iso_at(121))
+        )
+    event = _codex_event(child, sid, "PostToolUse", agent_id="child")
+    with monkeypatch.context() as lane:
+        lane.setenv("SE_WORKFLOW_LANE", "other")
+        upload(event, cli="codex")
+    assert platform.runs["other", sid]["ended"] is False
+    platform.next_batch_status.append(httpx.ConnectError("offline"))
+    upload(event, cli="codex")
+    monkeypatch.setenv("CODEX_THREAD_ID", sid)
+    monkeypatch.setenv("SE_WORKFLOW_LANE", "default")
+    result = CliRunner().invoke(app, ["workflow", "done"])
+    assert result.exit_code == 0, result.output
+    assert ("default", sid) not in platform.runs
+    if retry:
+        platform.next_end_status.append(500)
+    if rotate:
+        path.write_text(_codex_user("next", _iso_at(140)))
+        upload(_codex_event(path, sid, "UserPromptSubmit"), cli="codex")
+        assert ("default", sid + "-2") in platform.runs
+    else:
+        upload(event, cli="codex")
+    assert {b["session"] for b in platform.batches if b["run"] == sid} == {"child"}
+    if retry:
+        leads = {
+            row["run"]: row
+            for _, row in state.sessions(root, WORKFLOW)
+            if row["session"] == sid and not row.get("lane")
+        }
+        assert not leads[sid + "-2"].get("last_error")
+        assert leads[sid].get("last_error", {}).get("status") == 500
+        assert CliRunner().invoke(app, ["workflow", "done"]).exit_code == 0
+        assert platform.runs["default", sid + "-2"]["ended"]
+        assert not platform.runs["default", sid]["ended"]
+        upload(event, cli="codex")
+    assert platform.runs["default", sid]["ended"]
+    upload(event, cli="codex")
+    assert [e["run"] for e in platform.ends if "session" not in e] == (
+        [sid, sid, sid + "-2", sid] if retry else [sid, sid]
+    )
+    assert not platform.runs["other", sid]["ended"]
+
+
+def test_undated_sidecar_seen_before_cut(env: tuple[Path, _FakePlatform]) -> None:
+    """Unlinked Claude files keep the run of first discovery without any hook."""
+    from ge_cli._workflow_upload import upload
+
+    root, platform = env
+    path = _claude_log(root, "lead")
+    folder = path.with_suffix("") / "subagents"
+    folder.mkdir(parents=True)
+    path.write_text(_line("user", "first"))
+    (folder / "agent-early.jsonl").write_text(_line("user", "early", timestamp=None))
+    upload(_event(path, "Stop"))
+    assert CliRunner().invoke(app, ["workflow", "done"]).exit_code == 0
+    with path.open("a") as f:
+        f.write(_line("user", "second"))
+    upload(_event(path, "UserPromptSubmit"))
+    (folder / "agent-late.jsonl").write_text(_line("user", "late", timestamp=None))
+    upload(_event(path, "SessionEnd"))
+    assert {
+        b["session"]: b["run"] for b in platform.batches if b["session"] != "lead"
+    } == {"early": "lead", "late": "lead-2"}
+
+
+def test_mixed_upgrade_candidates(
+    env: tuple[Path, _FakePlatform], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An old open session participates in ambiguity even beside a new lead."""
+    from ge_cli._workflow_upload import upload
+
+    root, platform = env
+    path = _claude_log(root, "new")
+    path.write_text(_line("user", "first"))
+    upload(_event(path, "Stop"))
+    legacy = (
+        state.home()
+        / "sessions"
+        / (state.digest(WORKFLOW, "builder", "old", "claude-code", "old") + ".json")
+    )
+    record = dict(
+        project=str(root),
+        workflow_id=WORKFLOW,
+        run="old",
+        session="old",
+        cli="claude-code",
+        lane="builder",
+        last_batch=1,
+        last_sent_at="2026-12-22T12:00:00Z",
+        offset=120,
+        last_step_id=1,
+        base_step=1,
+        base_tokens=0,
+    )
+    state.write_state(legacy, record)
+    platform.runs["builder", "old"] = dict(id=str(uuid4()), ended=False)
+    runner = CliRunner()
+    res = runner.invoke(app, ["workflow", "done"])
+    assert res.exit_code == 1 and "old" in res.output and "new" in res.output
+    assert not platform.ends
+    monkeypatch.setenv("SE_WORKFLOW_LANE", "builder")
+    assert runner.invoke(app, ["workflow", "done"]).exit_code == 0
+    assert platform.ends == [{"run": "old", "lane": "builder"}]
+    assert json.loads(legacy.read_text()) == record
+    monkeypatch.delenv("SE_WORKFLOW_LANE")
+    state.write_state(legacy, dict(record, ended=True))
+    peer = legacy.with_name(
+        state.digest(WORKFLOW, "default", "new", "claude-code", "peer") + ".json"
+    )
+    shared = dict(record, run="new", lane="default", session="peer")
+    state.write_state(peer, shared)
+    assert runner.invoke(app, ["workflow", "done"]).exit_code == 0
+    assert platform.ends[-1] == {"run": "new"}
+    assert json.loads(peer.read_text()) == shared
+    state.write_state(peer, dict(shared, ended=True))
+    with path.open("a") as f:
+        f.write(_line("user", "second"))
+    upload(_event(path, "UserPromptSubmit"))
+    current = (
+        state.home()
+        / "sessions"
+        / (state.digest(WORKFLOW, "default", "new", "claude-code", "new") + ".json")
+    )
+    row = json.loads(current.read_text())
+    row.pop("start_offset")
+    state.write_state(current, row)
+    assert runner.invoke(app, ["workflow", "done"]).exit_code == 0
+    assert platform.ends[-1] == {"run": "new-2"}
+
+
+def test_child_first_batch_before_later_failure(
+    env: tuple[Path, _FakePlatform], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A later failed child cannot prevent the recovered child from ending the run."""
+    from ge_cli._workflow_upload import upload
+
+    root, platform = env
+    sid = "lead"
+    first = _codex_child_log(root, sid, "first")
+    second = _codex_child_log(root, sid, "second")
+    for child in (first, second):
+        with child.open("a") as f:
+            f.write(_codex_user("question") + _codex_assistant("answer"))
+    platform.next_batch_status.append(httpx.ConnectError("offline"))
+    upload(_codex_event(first, sid, "PostToolUse", agent_id="first"), cli="codex")
+    monkeypatch.setenv("CODEX_THREAD_ID", sid)
+    assert CliRunner().invoke(app, ["workflow", "done"]).exit_code == 0
+    platform.next_batch_status.extend([200, httpx.ConnectError("offline")])
+    upload(_codex_event(second, sid, "PostToolUse", agent_id="second"), cli="codex")
+    assert platform.runs["default", sid]["ended"]
+    assert platform.ends == [{"run": sid}, {"run": sid}]

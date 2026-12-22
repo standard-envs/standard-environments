@@ -153,8 +153,11 @@ and trace-to-skill without slowing the single-process API.
      that started them. After `/clear`, a new session starts a new run.
    - For an open unnamed lead, save the transcript position and pending end under
      the sender lock before contacting the server. Use the cut time if the position
-     is unavailable. A late child belongs to the run open at its start. Nested
-     children follow their parent.
+     is unavailable. Keep the end with its run across a cut. A subagent can
+     supply the first stored batch that lets the sender retry the end. A late
+     child resumes its checkpoint even after the lead ends. Nested children
+     follow their parent. For a direct child, use the run open at its start
+     or, without a timestamp, at first sighting.
    - With `SE_WORKFLOW_RUN` set (and optional `SE_WORKFLOW_LANE` and `SE_WORKFLOW_SEAT`),
      every session sharing that lane and run name joins one run across seats, CLIs, and
      `/clear`, ending only at `se workflow done`. After `done`, later batches keep

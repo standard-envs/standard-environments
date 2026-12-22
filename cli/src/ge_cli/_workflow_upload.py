@@ -26,6 +26,11 @@ def _run_dict(meta: dict[str, Any]) -> dict[str, str]:
     return run
 
 
+def _unnamed_run(session: str, seq: int) -> str:
+    """Use the lead ID for its first run and number the rest."""
+    return session if seq == 1 else f"{session}-{seq}"
+
+
 def _session(
     cli: WorkflowCli,
     root: Path,
@@ -142,20 +147,39 @@ def _flush_end_pending(
 
     if not meta.get("end_pending"):
         return
-    err = lead.row.get("last_error")
-    if lead.row["last_batch"] == 0:
-        if isinstance(err, dict) and err.get("status") in state.PERMANENT_REFUSALS:
-            meta["end_pending"] = False
-            state.write_state(meta_path, meta)
-        return
-    try:
-        lead.end(target, whole_run=True, cleanup=False)
-    except UploadFailed as exc:
-        lead.error(exc)
-        if exc.status not in state.PERMANENT_REFUSALS:
-            raise
-    meta["end_pending"] = False
-    state.write_state(meta_path, meta)
+    stored = state.stored_runs(target.project, meta["workflow_id"], meta.get("lane"))
+    for run in list(meta["end_pending"]):
+        if run in stored:
+            destination = replace(target, run=dict(target.run, run=run))
+            owner = lead
+            if run != meta["run"]:
+                owner = _session(
+                    target.cli,
+                    lead.root,
+                    lead.file,
+                    target.project,
+                    meta["workflow_id"],
+                    destination.run,
+                    meta["session"],
+                    target.seat,
+                )
+            try:
+                owner.end(destination, whole_run=True, cleanup=False)
+            except UploadFailed as exc:
+                owner.error(exc)
+                if exc.status not in state.PERMANENT_REFUSALS:
+                    if owner is lead:
+                        raise
+                    continue
+        else:
+            error = lead.row.get("last_error") or {}
+            if (
+                run != meta["run"]
+                or error.get("status") not in state.PERMANENT_REFUSALS
+            ):
+                continue
+        meta["end_pending"].remove(run)
+        state.write_state(meta_path, meta)
 
 
 def _child_run(
@@ -167,9 +191,9 @@ def _child_run(
     """Follow a nested child to its ancestor and locate that start between prompts."""
     from ge_cli._workflow_cli import child_start
 
-    closed = meta.get("closed", [])
-    if not closed:
+    if meta.get("seq", 1) == 1:
         return str(meta["run"])
+    closed = meta.get("closed", [])
     visited = set()
     while name in group and name not in visited:
         visited.add(name)
@@ -178,12 +202,16 @@ def _child_run(
             return str(child.row["run"])
         parent = child.row["parent_session"]
         if parent == meta["session"]:
+            if not closed:
+                return str(meta["run"])
             seen, at = meta.get("first_seen", {}).get(name, (len(closed), None))
             start = child_start(data)
             if start is None:
                 if not ending:
                     return None
-                start = at if at is not None else time.time()
+                if at is None:
+                    return str(closed[seen][0] if seen < len(closed) else meta["run"])
+                start = at
             for index, (run, prompt) in enumerate(closed):
                 if start < prompt or (start == prompt and seen <= index):
                     return str(run)
@@ -221,15 +249,22 @@ def _flush(
             target.seat,
         )
 
+    seen = meta.setdefault("first_seen", {})
+    known = len(seen)
+
     def load_session(root: Path, file: Path, name: str) -> Session:
         """Resume an existing checkpoint even if the lead moved on."""
-        for run, _ in meta.get("closed", ()):
+        for seq in range(1, meta.get("seq", 1)):
+            run = _unnamed_run(meta["session"], seq)
             child = checkpoint(root, file, name, run)
             if child.path.exists():
                 return child
+        seen.setdefault(name, (len(meta.get("closed", [])), None))
         return checkpoint(root, file, name, row["run"])
 
     group = target.cli.read_group(lead, target, load_session)
+    if len(seen) != known:
+        state.write_state(meta_path, meta)
     children = {s.row["session"]: (s, data) for s, data in group if s is not lead}
     group = [(s, data) for s, data in group if s is lead]
     if not lead.cutting and not waiting:
@@ -249,6 +284,7 @@ def _flush(
             stopped[name] = active.row["offset"] + len(data)
     if stopped != row.get("stopped", {}):
         lead.save(stopped=stopped.copy())
+    failed = False
     try:
         for active, data in group:
             name = active.row["session"]
@@ -266,7 +302,12 @@ def _flush(
             )
             if finished:
                 stopped.pop(name, None)
+    except UploadFailed:
+        failed = True
+    try:
         _flush_end_pending(meta_path, meta, lead, target)
+        if failed:
+            return None
         if (
             not lead.cutting
             and ending
@@ -287,11 +328,6 @@ def _flush(
         lead.save(ending=lead.cutting and ending, stopped=stopped)
     if ending and not lead.cutting and meta.pop("closed", None):
         meta.pop("first_seen", None)
-        lead.save(
-            exclude_children=sorted(
-                set(row.get("exclude_children", ())) | set(children)
-            )
-        )
         state.write_state(meta_path, meta)
     return group
 
@@ -339,9 +375,8 @@ def _cut_and_flush(
                 done_at=None,
                 done_pos=None,
                 ended=False,
-                end_pending=False,
             )
-            meta["run"] = f"{lead_sid}-{meta['seq']}"
+            meta["run"] = _unnamed_run(lead_sid, meta["seq"])
             new_lead = _session(
                 target.cli,
                 lead.root,
@@ -369,7 +404,6 @@ def _cut_and_flush(
                 stopped=lead.row.get("stopped", {}),
                 ending=bool(lead.row.get("ending")),
                 spawned=lead.row.get("spawned", []),
-                exclude_children=lead.row.get("exclude_children", []),
                 **carry,
             )
             state.write_state(meta_path, meta)

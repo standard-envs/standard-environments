@@ -11,7 +11,7 @@ import tempfile
 import time
 from collections.abc import Iterator, Mapping
 from contextlib import ExitStack, contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from itertools import pairwise
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple
@@ -497,6 +497,18 @@ def _lane_key(lane: object) -> str:
     return lane if isinstance(lane, str) and lane else "default"
 
 
+def stored_runs(project: Path, workflow_id: str, lane: str | None) -> set[str]:
+    """Return runs with an acknowledged batch from any session in this lane."""
+    return {
+        row["run"]
+        for _, row in sessions(project, workflow_id)
+        if isinstance(row.get("last_batch"), int)
+        and row["last_batch"] > 0
+        and isinstance(row.get("run"), str)
+        and _lane_key(row.get("lane")) == _lane_key(lane)
+    }
+
+
 def _pick_group(
     groups: dict[tuple[str, str], list[tuple[Path, dict[str, Any]]]],
     wanted_lane: str,
@@ -567,7 +579,7 @@ def select_run_to_end(
                 if meta.get("cli") != cname:
                     continue
                 linked = child and sid in meta.get("files", {})
-                if linked and meta.get("closed"):
+                if linked and meta.get("seq", 1) > 1:
                     lane = _lane_key(meta.get("lane"))
                     identity = digest(workflow_id, lane, meta["run"], cname, sid)
                     linked = (home() / "sessions" / f"{identity}.json").is_file()
@@ -586,16 +598,18 @@ def select_run_to_end(
             return EndTarget(env_matches[0][1], wanted_lane or None, False, [])
 
     open_groups: dict[tuple[str, str], list[tuple[Path, dict[str, Any]]]] = {}
-    if not routes:
-        lead_rows = [
-            (path, r)
-            for path, r in sessions(project, workflow_id)
-            if r.get("last_sent_at")
-            and not r.get("parent_session")
-            and (cli is None or r.get("cli") == cli)
-            and (not wanted_lane or _lane_key(r.get("lane")) == wanted_lane)
-        ]
-    for path, meta in lead_rows:
+    routed = {path.name for path, _ in routes}
+    legacy = [
+        (path, r)
+        for path, r in sessions(project, workflow_id)
+        if path.name not in routed
+        and "start_offset" not in r
+        and r.get("last_sent_at")
+        and not r.get("parent_session")
+        and (cli is None or r.get("cli") == cli)
+        and (not wanted_lane or _lane_key(r.get("lane")) == wanted_lane)
+    ]
+    for path, meta in lead_rows + legacy:
         run = meta.get("run")
         if (
             isinstance(run, str)
@@ -607,7 +621,7 @@ def select_run_to_end(
                 (path, meta)
             )
     chosen = _pick_group(open_groups, wanted_lane, unknown=unknown)
-    return chosen if routes else EndTarget(chosen.run, chosen.lane, chosen.named, [])
+    return replace(chosen, leads=[item for item in chosen.leads if item in lead_rows])
 
 
 @contextmanager
