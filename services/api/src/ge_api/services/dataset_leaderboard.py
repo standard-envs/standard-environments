@@ -810,8 +810,8 @@ def _scoped_stored_trials(
     root_alias_name: str = "root_agent_job",
     candidate_ids: Collection[UUID] | None = None,
 ) -> sa.Select[Any]:
-    """Select unpurged trials whose lineage stays in scope. With ungraded=None,
-    include both eligible graded trials and ungraded trials."""
+    """Select unpurged trials whose lineage stays in scope. Use ungraded=None with
+    candidate_ids to check graded and ungraded outcomes in one statement."""
     # A trial and its lineage root must both fall in scope, as the rebuilt lineage
     # requires: a root outside it leaves the trial with no root there.
     in_scope = scope.restrict_lineage(

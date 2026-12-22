@@ -753,7 +753,7 @@ async def _finished_trial_missing(
     )
     if candidates == []:
         return False
-    # Only a repeatable read can carry the benchmark's public state into the query.
+    # list_benchmark_rounds loads the benchmark inside the GET's repeatable snapshot.
     shared = repeatable and candidates is not None and is_live_public(benchmark)
     scope = (
         shared_group_scope(header.benchmark_id)
@@ -761,6 +761,7 @@ async def _finished_trial_missing(
         else private_group_scope(header.benchmark_id, benchmark.owner_id, principal)
     )
     stored_ids = uuid_array(held_ids)
+    # Each fallback query defines scoped_trials, so run them separately.
     for ungraded in (None,) if shared else (False, True):
         # Private slots have one version rank per ordinal. Existence needs no ranking.
         eligible = _scoped_stored_trials(
