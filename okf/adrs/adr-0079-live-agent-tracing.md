@@ -114,8 +114,10 @@ and trace-to-skill without slowing the single-process API.
    and the server URL comes only from their `se` login so a cloned repo cannot redirect
    traces. Hooks detach immediately, coalesce changes within a second, and run no
    background daemon or polling loop. Claude Code ships first through its own small
-   public marketplace repository (`standard-envs/live-traces`); Codex, Antigravity,
-   Grok, and Pi follow in STA-1145.
+   public marketplace repository (`standard-envs/live-traces`). Codex follows in
+   STA-1145: `se workflow connect --cli codex` adds the hooks to the user's Codex
+   settings after their own, and the user approves them in Codex. Antigravity, Grok,
+   and Pi come later.
    The client keeps per-project off periods in private user state. It excludes
    lead and subagent messages written while off or spanning a switch, including
    their tool results. It records the acknowledged byte offset and interval
@@ -123,7 +125,9 @@ and trace-to-skill without slowing the single-process API.
 5. **Where a run starts and stops (decided for STA-1139, STA-1140, STA-1143).**
    - With `SE_WORKFLOW_RUN` set (and optional `SE_WORKFLOW_LANE` and `SE_WORKFLOW_SEAT`),
      every session sharing that lane and run name joins one run across seats, CLIs, and
-     `/clear`, ending at `se workflow done`.
+     `/clear`, ending at `se workflow done`. Codex sessions ignore these and
+     `SE_WORKFLOW_ID`, because its shared background process gives hooks another
+     terminal's variables; named runs for Codex are later work (STA-1146).
    - Without `SE_WORKFLOW_RUN`, one session is one run and ends when the lead session
      ends.
    - A crashed run stays open showing `last_event_at` and is closed manually via the

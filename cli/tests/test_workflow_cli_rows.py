@@ -120,9 +120,10 @@ def _synthetic_row(root: Path) -> Any:
         force: bool = False,
         periods: TracingPeriods | None = None,
         previous: int | None = None,
+        carried: dict[str, Any] | None = None,
     ) -> SessionPiece:
         """Project newline-delimited `msg:<text>` lines into ATIF steps."""
-        del subagent, final, final_before, force, periods, previous
+        del subagent, final, final_before, force, periods, previous, carried
         steps: list[dict[str, Any]] = []
         consumed = 0
         step_id = next_step_id
@@ -159,12 +160,12 @@ def _synthetic_row(root: Path) -> Any:
     )
 
 
-def test_registry_contains_only_claude_code_by_default() -> None:
-    """PR A ships only the claude-code row as the default registry entry."""
+def test_registry_defaults_to_claude_code() -> None:
+    """A hook that names no CLI stays Claude Code's."""
     from ge_cli._workflow_cli import DEFAULT_CLI, WORKFLOW_CLIS
 
     assert DEFAULT_CLI == "claude-code"
-    assert set(WORKFLOW_CLIS) == {"claude-code"}
+    assert set(WORKFLOW_CLIS) == {"claude-code", "codex"}
 
 
 def test_synthetic_cli_row_uploads_without_claude_branches(

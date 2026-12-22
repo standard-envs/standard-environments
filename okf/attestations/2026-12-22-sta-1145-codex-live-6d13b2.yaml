@@ -1,0 +1,119 @@
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1145-codex-live"
+  at: "2026-12-22T10:17:58.976857Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:81-175, adr-0079:90-140 and adr-0030:78-92 against _entry.py, _workflow.py connect and hook, _workflow_cli.py, _workflow_upload.py, _workflow_state.py connection and codex_session.py. The rest of each note was not read."
+  details: "Codex hook install, the hook's CLI name, the logs read for a Codex lead and its sub-agents, and the terminal settings Codex ignores."
+- note: "okf/adrs/adr-0079-live-agent-tracing.md"
+  by: "claude/sta-1145-codex-live"
+  at: "2026-12-22T10:17:58.976857Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:81-175, adr-0079:90-140 and adr-0030:78-92 against _entry.py, _workflow.py connect and hook, _workflow_cli.py, _workflow_upload.py, _workflow_state.py connection and codex_session.py. The rest of each note was not read."
+  details: "Codex hook install, the hook's CLI name, the logs read for a Codex lead and its sub-agents, and the terminal settings Codex ignores."
+- note: "okf/adrs/adr-0030-cli-pypi-packaging.md"
+  by: "claude/sta-1145-codex-live"
+  at: "2026-12-22T10:17:58.976857Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:81-175, adr-0079:90-140 and adr-0030:78-92 against _entry.py, _workflow.py connect and hook, _workflow_cli.py, _workflow_upload.py, _workflow_state.py connection and codex_session.py. The rest of each note was not read."
+  details: "Codex hook install, the hook's CLI name, the logs read for a Codex lead and its sub-agents, and the terminal settings Codex ignores."
+- note: "okf/architectures/docs-authoring.md"
+  by: "claude/sta-1145-codex-live"
+  at: "2026-12-22T10:24:12.331733Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: Named only because docs_seed/cli.json gained one paragraph, cli-workflow-codex. Searched the note for cli-workflow, se workflow, CODEX_HOME, hooks.json and live workflow: the only hits are the Codex sign-in steps at lines 368, 371 and 383, which this does not touch. The note was not read in full."
+  details: "No change: one guide paragraph."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1145-codex-live"
+  at: "2026-12-22T10:27:51.091779Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:138-155 against _workflow_cli.py:286-318 (_codex_read_group), Session.read in _workflow_batches.py and _take_wakes in _workflow_upload.py. The rest was not read again."
+  details: "A rewound Codex session's files are read in order as one log."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1145-codex-live"
+  at: "2026-12-22T10:30:16.100565Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:148-156 against status, done and _connection in _workflow.py, which use the environment's workflow, run and lane. The rest was not read again."
+  details: "Says status and done still read the terminal's settings."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1145-codex-live"
+  at: "2026-12-22T11:23:11.873742Z"
+  kind: reread
+  status: pass
+  method: "After the rebase onto ce55965ac, read the Codex paragraphs of trace-data.md against _codex_read_group in _workflow_cli.py and Session.read in _workflow_batches.py, and Codex 0.179.0's compression default in its source. The rest was not read again."
+  details: "Says a deleted or compressed earlier file stops that session."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1145-codex-live"
+  at: "2026-12-22T12:02:07.509697Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:90-98 and 152-174 against connect and _replace_settings in _workflow.py, status and done there, Session.send in _workflow_batches.py, _codex_parent in _workflow_cli.py and _metrics in codex_session.py. The rest was not read again."
+  details: "Hooks are written last; usage with no step is sent; a missing count is unknown; status and done read different variables."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1145-codex-live"
+  at: "2026-12-22T12:48:32.983117Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:90-106 against hook_command, is_hook_command and _codex_add_hooks in _workflow_cli.py and connect in _workflow.py. The rest was not read again."
+  details: "Hooks name the full path of the se that connected."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1145-codex-live"
+  at: "2026-12-22T12:58:00.849851Z"
+  kind: reread
+  status: pass
+  method: "After the rebase onto f51af58ea, read trace-data.md:88-185 against connect, _workflow_endpoint and _verify_workflow in _workflow.py. The rest was not read again."
+  details: "The server check comes before the key, the project and the hooks, and the hooks stay last."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1145-codex-live"
+  at: "2026-12-22T14:04:38.683516Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:112-127 against hook_command and _codex_add_hooks in _workflow_cli.py and connect in _workflow.py. The rest was not read again."
+  details: "The hooks name the se beside the interpreter or beside the program that was started, never a bare name."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1145-codex-live"
+  at: "2026-12-22T14:23:10.511453Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:119-126 against hook_command in _workflow_cli.py. The rest was not read again."
+  details: "The se beside the started program comes before the one beside the interpreter."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1145-codex-live"
+  at: "2026-12-22T14:33:03.551300Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:119-128 against hook_command and is_hook_command in _workflow_cli.py. The rest was not read again."
+  details: "The hook command empties three Python settings."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1145-codex-live"
+  at: "2026-12-22T15:10:11.570977Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:119-125 and 160-167 against hook_command and is_hook_command in _workflow_cli.py and launch_hook in _entry.py. The rest was not read again."
+  details: "Hooks run the Python and package that connected, with -PE and a set PYTHONUSERBASE."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1145-codex-live"
+  at: "2026-12-22T15:44:11.378670Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:119-126 against hook_command and is_hook_command in _workflow_cli.py. The rest was not read again."
+  details: "The hook command sets PYTHONUSERBASE to the user folder Python used at connect, also when that came from HOME."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1145-codex-live"
+  at: "2026-12-22T16:16:24.313627Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:119-126, 206-211 and 371-376 against hook_command in _workflow_cli.py, credential_materials and push in _traces.py and upload in _workflow_upload.py. The rest was not read again."
+  details: "Values of environment variables whose names end in KEY, SECRET, TOKEN or PASSWORD are masked too."
+- note: "okf/architectures/trace-data.md"
+  by: "claude/sta-1145-codex-live"
+  at: "2026-12-22T17:12:06.077283Z"
+  kind: reread
+  status: pass
+  method: "Read trace-data.md:189-202, 214-222 and 549-565 against codex_session.py, _workflow_batches.py, _traces.py and _step_cost in trace_ingest.py, and the versions against Codex's released protocol.rs. The rest was not read again."
+  details: "Codex steps name their model and carry cache writes; a cut reply whose Codex total did not grow counts zero; masking may miss re-encoded secrets."

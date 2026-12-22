@@ -71,14 +71,13 @@ def project_for(config: Path) -> Path:
     return config.parent.parent.resolve()
 
 
-def connection(cwd: Path) -> tuple[Path, str]:
-    """Resolve a project and workflow, preferring the environment override."""
+def connection(cwd: Path, *, override: bool = True) -> tuple[Path, str]:
+    """Resolve a project and workflow; *override* prefers the environment's ID."""
     require_supported()
     path = project_config(cwd)
-    value = (
-        os.environ.get("SE_WORKFLOW_ID")
-        or json.loads(read_confined_text(path, root=path.parent.parent))["workflow_id"]
-    )
+    value = (override and os.environ.get("SE_WORKFLOW_ID")) or json.loads(
+        read_confined_text(path, root=path.parent.parent)
+    )["workflow_id"]
     if not isinstance(value, str):
         raise ValueError("workflow ID must be a string")
     return project_for(path), str(UUID(value))
@@ -225,11 +224,17 @@ def sessions(project: Path, workflow_id: str) -> list[tuple[Path, dict[str, Any]
 
 def write_state(path: Path, state: dict[str, Any]) -> None:
     """Atomically replace private state while the caller holds its lock."""
+    replace_file(path, json.dumps(state))
+
+
+def replace_file(path: Path, content: str, *, mode: int = 0o600) -> None:
+    """Replace a file whole, through a temporary name nothing else can have."""
     path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
     fd, temporary = tempfile.mkstemp(dir=path.parent, prefix=".state-")
     try:
         with os.fdopen(fd, "w") as handle:
-            json.dump(state, handle)
+            handle.write(content)
+        os.chmod(temporary, mode)
         os.replace(temporary, path)
     finally:
         if os.path.exists(temporary):

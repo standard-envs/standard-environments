@@ -38,6 +38,7 @@ from ge_api.services.trace_ingest import (
     WorkflowGone,
     run_folder,
 )
+from ge_cli_core.codex_session import project_codex_session
 from ge_core.config import Settings, StorageBackend, StorageSettings
 from ge_core.gcp_batch.objects import GcsNamedObjectStore, LocalNamedObjectStore
 from ge_core.live_relay import (
@@ -286,6 +287,42 @@ def _priced_step(step_id: int, model: str) -> dict[str, Any]:
             "extra": {"cache_creation_input_tokens": 0},
         },
     }
+
+
+def test_a_codex_log_is_priced_by_the_model_of_each_reply() -> None:
+    """Its steps, as the CLI's reader makes them, carry all that a price needs; a reply
+    cut short, which Codex counts as nothing, costs nothing."""
+    records: list[tuple[str, dict[str, Any]]] = [("session_meta", {"id": "lead"})]
+    total = 0
+    for model in ("gpt-5.4", "gpt-6-sol"):
+        usage = {
+            "input_tokens": 1000,
+            "cached_input_tokens": 200,
+            "cache_write_input_tokens": 300 if model == "gpt-6-sol" else 0,
+            "output_tokens": 100,
+        }
+        total += 1100
+        said = [{"type": "output_text", "text": "made up"}]
+        reply = {"type": "message", "role": "assistant", "content": said}
+        info = {"total_token_usage": {"total_tokens": total}, "last_token_usage": usage}
+        records += [
+            ("turn_context", {"model": model}),
+            ("response_item", {"type": "message", "role": "user", "content": said}),
+            ("response_item", reply),
+            ("token_usage_record", {"model": model, "usage": usage}),
+            ("event_msg", {"type": "token_count", "info": info}),
+            ("response_item", reply),
+            ("event_msg", {"type": "token_count", "info": info}),
+        ]
+    log = "".join(
+        json.dumps({"type": kind, "payload": payload}) + "\n"
+        for kind, payload in records
+    )
+    steps = project_codex_session(log.encode()).steps
+    first = 800 * 2.5e-6 + 200 * 0.25e-6 + 100 * 15e-6
+    second = 500 * 2e-6 + 200 * 0.2e-6 + 300 * 2.5e-6 + 100 * 10e-6
+    assert len(steps) == 6
+    assert trace_ingest._price_steps(steps) == pytest.approx(first + second)
 
 
 @pytest.mark.parametrize("creation", [["writes"], "writes", 5])

@@ -113,6 +113,7 @@ def test_lost_reply_does_not_drop_later_steps(transcript, monkeypatch):
 
     def launch(args, **kwargs):
         """Run the child in-process to observe requests from the hook entry point."""
+        monkeypatch.setattr(sys, "argv", args[3:])
         runpy.run_module(args[-1], run_name="__main__")
 
     monkeypatch.setattr(httpx.Client, "post", post)
@@ -637,6 +638,13 @@ def test_resume_does_not_reset_tokens_while_file_catches_up(transcript, monkeypa
     assert [b["batch"] for b in sent] == [1, 3]
     assert sent[1]["steps"] == [] and sent[1]["reopen"]
     assert "total_tokens" not in sent[1]
+    # The answer the platform already had arrives, and nothing is sent twice.
+    with transcript.open("a") as stream:
+        stream.write(_answer("done"))
+    upload(_event(transcript, "Stop"))
+    [(_, row)] = state.sessions(Path.cwd(), WORKFLOW)
+    assert [b["steps"] for b in sent] == [sent[0]["steps"], []]
+    assert row["base_tokens"] == 5
 
 
 def test_tool_result_masks_available_credentials(transcript, sent, monkeypatch):
@@ -648,7 +656,9 @@ def test_tool_result_masks_available_credentials(transcript, sent, monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", provider)
     monkeypatch.setenv("CODEX_AUTH_JSON", json.dumps({"refresh_token": nested}))
     monkeypatch.setenv("GOOGLE_API_KEY", "tiny")
-    secrets = [provider, nested, "login-key-never-sent", KEY]
+    other = "made/up+cloud+value+0123456789"
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", other)
+    secrets = [provider, nested, "login-key-never-sent", KEY, other]
     call = {"type": "tool_use", "id": "tool-1", "name": "Bash", "input": {}}
     result = {
         "type": "tool_result",

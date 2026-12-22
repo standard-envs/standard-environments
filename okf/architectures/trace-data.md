@@ -23,6 +23,7 @@ sources:
   - resource: "cli/src/ge_cli/_workflow_batches.py"
   - resource: "packages/ge-cli-core/src/ge_cli_core/trace_layout.py"
   - resource: "packages/ge-cli-core/src/ge_cli_core/claude_code_projection.py"
+  - resource: "packages/ge-cli-core/src/ge_cli_core/codex_session.py"
   - resource: "services/api/src/ge_api/db/session.py"
   - resource: "services/api/src/ge_api/db/tables/traces.py"
   - resource: "services/api/src/ge_api/db/tables/uploads.py"
@@ -53,8 +54,10 @@ covers:
   - "cli/tests/test_traces_cli.py"
   - "cli/tests/test_workflow_cli_rows.py"
   - "cli/tests/test_workflow_upload.py"
+  - "cli/tests/test_workflow_codex.py"
   - "packages/ge-core/tests/test_trace_layout.py"
   - "packages/ge-cli-core/tests/test_claude_session_projection.py"
+  - "packages/ge-cli-core/tests/test_codex_session_projection.py"
   - "services/api/tests/test_traces.py"
   - "services/api/tests/test_trace_ingest.py"
   - "services/api/tests/test_workflow_reads.py"
@@ -109,7 +112,19 @@ again to correct the address.
 The command stores the UUID in `.se/workflow.json` at the
 Git root, or the current directory outside Git. It prompts for the workflow key
 and saves that key in the user's `se` config folder with owner-only permissions;
-`--key-stdin` reads it from standard input. A nonempty `SE_WORKFLOW_ID` overrides
+`--key-stdin` reads it from standard input. `--cli codex` also adds our hooks to
+that CLI's own settings file, after the user's; without it no CLI setting changes.
+The hooks go last: if only they fail, `connect` says so, exits 1 and leaves the
+project connected.
+Each hook runs the Python and package that ran `connect` (`hook_command`), because a CLI
+runs hooks outside its sandbox and a bare `se` could be the project's own. `-PE` keeps the
+project folder off the import path and ignores Python's settings, in the hook and in the
+worker it starts. Python still reads `PYTHONUSERBASE` under `-E`: it says where
+`pip install --user` put the package, and without it Python looks under `HOME`. So the
+command sets it to the folder Python used at `connect`.
+Connecting again from another installation updates our own entry in its place; only a
+command of exactly this shape counts as ours (`is_hook_command`).
+A nonempty `SE_WORKFLOW_ID` overrides
 the project file and must be a UUID.
 The project's file contains no key or server URL. A clone naming a workflow
 uses the key saved for that workflow unless tracing is off for the project.
@@ -144,11 +159,12 @@ It sends `SE_WORKFLOW_LANE` when set, or the selected session's lane when
 ending that session's run. It sends the workflow key to the URL from `se auth`;
 a 404 means nothing to end.
 The fast `se workflow hook` entry starts `ge_cli._workflow_upload` detached with
-its original stdin and inherited environment, with `-P` preventing the project
-directory from being prepended to the module search path; that uploader owns
+its original stdin and inherited environment, with `-PE` as above for every CLI, so a
+package reached only through `PYTHONPATH` sends nothing; that uploader owns
 session state and dispatches per-CLI hook validation, child discovery and
-session projection through `ge_cli._workflow_cli.WORKFLOW_CLIS` (holding only
-the `claude-code` row; the fast entry does not import that registry).
+session projection through `ge_cli._workflow_cli.WORKFLOW_CLIS` (the
+`claude-code` and `codex` rows). `se workflow hook <cli>` names the row and no
+name means `claude-code`; the fast entry does not import that registry.
 
 For Claude Code, each worker records the hook event before trying the lead's
 waiter lock. One waiter can block on the send lock. It releases the waiter
@@ -163,15 +179,46 @@ the spawning Agent or Task call. A child can upload as soon as both the sidecar
 and the call are present. Without a match, it appears under the lead at its
 own `SubagentStop` or at the lead's `SessionEnd`.
 
+For Codex, each hook names the log to read: the lead's, or the sub-agent's own,
+which the lead's saved state keeps, so a child uploads from its `SubagentStart` on.
+The child's own log names its parent and marks where its copy of the parent's
+history ends; the copy is skipped. A rewind gives the session a new file holding only
+later records. The uploader reads a session's files in the order hooks named them, as
+one log, so turns the first still held go out before the new ones. If an earlier file is
+deleted, or Codex compresses it (off by default in 0.179.0), that session sends nothing
+more. A reply is sent whole, with the model and usage Codex recorded for it, cache
+writes included, which is what the server needs to price it. Codex writes that usage
+record since 0.153.0 and names the model in it since 0.174.0. Without a record the
+model is the turn's, and the usage is what Codex's running total shows the reply added:
+its last usage if the total grew by exactly that, and zero if the total did not grow, as
+for a reply the user stopped part-way. The first reply of a session has no total yet, so
+there the message Codex adds for the stop shows it, if the read has it. Anything else
+stays without usage, and the session then has no cost. The uploader keeps the turn's
+model and the total with the byte position (`SessionPiece.carried`), so a read from the
+middle of a log gives the same steps as one read of it all.
+Usage that belongs to no step, such as a compaction's, counts in the session's total. With
+no step left to send, it goes in a batch with no steps.
+Usage without an input or output count is left out rather than read as zero.
+Only files under `sessions` in the hook's own Codex home are read, never through a link.
+Codex runs every terminal's hooks in one background process with the variables of the
+terminal that started it. The `codex` row therefore sets `terminal_settings` false: its
+uploads ignore `SE_WORKFLOW_ID`, `SE_WORKFLOW_RUN`, `SE_WORKFLOW_LANE` and
+`SE_WORKFLOW_SEAT` and use the project file, with one run per lead session.
+`status` and `done` run in the user's own terminal: of these, `status` reads
+only `SE_WORKFLOW_ID`, and `done` reads the ID, run and lane.
+
 The worker resolves the configured Claude home once and accepts paths under
 either spelling. It refuses links below that root. When an enabled hook
 finds no saved login it records an error asking the user to run `se auth`.
 `status` displays that saved error separately from the current login address.
 
 The uploader masks known credential shapes and uses the same login key,
-provider environment values and nested tokens as `se traces push`, plus
-the workflow key. It skips exact matches shorter than eight characters or
-with fewer than five distinct characters. Manual push still refuses them.
+provider environment values, other environment secrets and nested tokens as
+`se traces push` (`credential_materials`), plus the workflow key. Other secrets are
+the values of variables whose names end in KEY, SECRET, TOKEN or PASSWORD, in any case.
+It skips exact matches shorter than eight characters or with fewer than five distinct
+characters, and may miss a value that a tool has re-encoded, for example as base64.
+Manual push still refuses such a login or provider key, and skips the rest.
 The uploader saves each session's byte position, token count, batch and
 step numbers under the user's workflow config. It retries interrupted
 requests on the next hook, using the saved byte boundary. A 200 or 409
@@ -333,9 +380,9 @@ A selected metadata-less rollout with no identifiable children is standalone.
 The CLI stages masked snapshots, hashes
 those bytes and sends them through the existing upload session; the task packed
 fallback does not apply to trace groups. Masking covers known credential shapes,
-the SE login key and available provider credential environment values before
-any trace bytes leave the machine, and refuses filenames containing credential
-material. It cleans the temporary snapshot after the
+the SE login key, available provider credential environment values and the other
+environment secrets named above before any trace bytes leave the machine, and refuses
+filenames containing credential material. It cleans the temporary snapshot after the
 push, and the API masks again at conversion. Partial multi-group failures name
 the failed lead and report previously finalized group IDs. The result links to
 `/tasks/traces/{group_id}`. `se traces ls [--folder <name>]` uses authorized

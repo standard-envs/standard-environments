@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -13,7 +14,7 @@ from typing import TYPE_CHECKING, Any
 import httpx
 
 from ge_cli import _workflow_state as state
-from ge_cli_core.claude_code_projection import TracingPeriods
+from ge_cli_core.claude_code_projection import SessionPiece, TracingPeriods
 from ge_cli_core.harbor.safe_read import open_confined_bytes
 from ge_cli_core.scrubber import Scrubber, scrub_structure
 
@@ -70,7 +71,7 @@ def _refused(route: str, status: int) -> UploadFailed:
 
 
 def _tokens(steps: list[dict[str, Any]]) -> int:
-    """Count tokens through the accepted part of a split batch."""
+    """Count the tokens of the steps a split batch leaves for later."""
     return sum(
         metrics["prompt_tokens"] + (metrics["completion_tokens"] or 0)
         for step in steps
@@ -86,6 +87,8 @@ class Session:
     file: Path
     root: Path
     row: dict[str, Any]
+    #: Files the session filled before `file`; the byte cursor runs through them all.
+    earlier: tuple[Path, ...] = ()
 
     @property
     def started(self) -> bool:
@@ -94,9 +97,14 @@ class Session:
 
     def read(self) -> bytes:
         """Read from the last complete piece, retaining pending lines on disk."""
-        with open_confined_bytes(self.file, root=self.root) as stream:
-            stream.seek(self.row["offset"])
-            return stream.read()
+        skip, parts = self.row["offset"], []
+        for file in (*self.earlier, self.file):
+            with open_confined_bytes(file, root=self.root) as stream:
+                size = stream.seek(0, os.SEEK_END)
+                stream.seek(min(skip, size))
+                parts.append(stream.read())
+                skip = max(skip - size, 0)
+        return b"".join(parts)
 
     def save(self, **changes: Any) -> None:
         """Publish counters and their cursor together for status and recovery."""
@@ -147,12 +155,13 @@ class Session:
             batch=row["last_batch"] + 1,
             steps=[],
         )
-        batch, step, _ = self._receipt(target.post("batches", body), body)
+        batch, step, stored = self._receipt(target.post("batches", body), body)
         # The read can include an unfinished turn beyond the discarded piece.
         consumed = pending["consumed"]
-        if step > row["last_step_id"]:
+        if not stored and batch >= body["batch"]:
             row["base_tokens"] = pending.get("total_tokens", row["base_tokens"])
         row.update(last_batch=batch, last_step_id=step, offset=row["offset"] + consumed)
+        row["carried"] = pending.get("carried")
         return data[consumed:]
 
     def send(
@@ -189,11 +198,19 @@ class Session:
                 force=pending["force"] if pending else force,
                 periods=periods,
                 previous=row.get("interval"),
+                carried=row.get("carried"),
             )
             skip = row["last_step_id"] - row["base_step"]
             steps = piece.steps[skip:]
+            # Usage with no step of its own still has to reach the server.
+            unsent = (
+                row["last_batch"]
+                and skip == len(piece.steps)
+                and (piece.total_tokens or 0) > _tokens(piece.steps)
+            )
             if (
                 not steps
+                and not unsent
                 and (
                     (row["last_batch"] and not row.get("reopen"))
                     or (target.periods.boundaries and not self.started)
@@ -201,7 +218,7 @@ class Session:
                 and not pending
             ):
                 if skip == len(piece.steps) and piece.consumed:
-                    self._advance(piece.consumed, piece.total_tokens, piece.interval)
+                    self._advance(piece)
                 return
 
             # Save the byte boundary and flags without copying transcript text.
@@ -232,11 +249,13 @@ class Session:
             )
             if skip <= len(piece.steps):
                 body.update(metadata)
-                body["total_tokens"] = row["base_tokens"] + _tokens(
-                    piece.steps[: skip + count]
-                )
-                request["total_tokens"] = body["total_tokens"]
-            request["consumed"] = piece.consumed
+                tokens = piece.total_tokens
+                if tokens is not None and skip + count < len(piece.steps):
+                    tokens -= _tokens(piece.steps[skip + count :])
+                if tokens is not None or row["base_tokens"]:
+                    body["total_tokens"] = row["base_tokens"] + (tokens or 0)
+                    request["total_tokens"] = body["total_tokens"]
+            request.update(consumed=piece.consumed, carried=piece.carried)
             self.save(pending=request)
             response = target.post("batches", body)
             status = response.status_code
@@ -254,7 +273,7 @@ class Session:
                 data = self.read()
                 continue
             if step == piece.next_step_id - 1:
-                self._advance(piece.consumed, piece.total_tokens, piece.interval)
+                self._advance(piece)
                 data = data[piece.consumed :]
                 if not pending and not row.get("reopen") and batch:
                     return
@@ -304,11 +323,12 @@ class Session:
 
         return batch, step, stored
 
-    def _advance(self, consumed: int, tokens: int, interval: int | None) -> None:
+    def _advance(self, piece: SessionPiece) -> None:
         """Advance the byte cursor only when every step in its piece was accepted."""
         self.save(
-            offset=self.row["offset"] + consumed,
-            interval=interval,
+            offset=self.row["offset"] + piece.consumed,
+            interval=piece.interval,
+            carried=piece.carried,
             base_step=self.row["last_step_id"],
-            base_tokens=self.row["base_tokens"] + tokens,
+            base_tokens=self.row["base_tokens"] + (piece.total_tokens or 0),
         )

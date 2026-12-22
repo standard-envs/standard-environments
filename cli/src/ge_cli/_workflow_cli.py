@@ -4,6 +4,10 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import shlex
+import site
+import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -14,11 +18,13 @@ from ge_cli_core.claude_code_projection import (
     TracingPeriods,
     project_claude_session,
 )
+from ge_cli_core.codex_session import project_codex_session
 from ge_cli_core.harbor.safe_read import (
     ConfinedReadRefusedError,
     read_confined_text,
     resolve_chosen_root,
 )
+from ge_cli_core.trace_layout import _raw_codex_parent
 
 if TYPE_CHECKING:
     from ge_cli._workflow_batches import Destination, Session
@@ -47,13 +53,15 @@ class SessionProjector(Protocol):
         force: bool = False,
         periods: TracingPeriods | None = None,
         previous: int | None = None,
+        carried: dict[str, Any] | None = None,
     ) -> SessionPiece:
         """Return steps and the consumed byte boundary for one incremental read."""
 
 
 @dataclass(frozen=True, slots=True)
 class AcceptedHook:
-    """Validated session identity, confined transcript path, and normalized wake."""
+    """Validated session identity, confined transcript path, and normalized wake.
+    `file` is the root itself when the event does not name the lead's own log."""
 
     root: Path
     file: Path
@@ -63,7 +71,7 @@ class AcceptedHook:
 
 @dataclass(frozen=True, slots=True)
 class WorkflowCli:
-    """One CLI row describing the four live-capture points where CLIs differ."""
+    """One CLI row describing the live-capture points where CLIs differ."""
 
     name: str
     accept_hook: Callable[[dict[str, Any]], AcceptedHook | None]
@@ -71,6 +79,37 @@ class WorkflowCli:
         [Session, Destination, SessionLoader], list[tuple[Session, bytes]]
     ]
     project_session: SessionProjector
+    #: Whether a hook sees the variables of the terminal its session runs in.
+    terminal_settings: bool = True
+    #: Returns the user's hook file and its new content, for `connect --cli`.
+    add_hooks: Callable[[], tuple[Path, str]] | None = None
+    approval: str = ""
+
+
+#: Our own package, without Python settings (`-E`) or the folder a hook runs in (`-P`):
+#: a project can have either load its files outside the CLI's sandbox.
+_RUN = ["-PE", "-m", "ge_cli", "workflow", "hook"]
+
+
+def hook_command(cli: str) -> str:
+    """The command a CLI runs at each event: this Python, package and user folder."""
+    # Review #4352 (5017042063, 5018185236, 5019687672): an installation the project can
+    # change, or LD_PRELOAD, can still run its code. The README names the first, and the
+    # loader acts before the shell reads this command. Refusing either is a new check,
+    # which Code rule 14 reserves for the principal.
+    base = shlex.quote(str(Path(site.getuserbase()).absolute()))
+    # Python still reads PYTHONUSERBASE under `-E`, so this setting does count
+    # (review #4352, 5020178328 and 5020703555).
+    return f"PYTHONUSERBASE={base} {shlex.join([sys.executable, *_RUN, cli])}"
+
+
+def is_hook_command(command: Any, cli: str) -> bool:
+    """Whether *command* is one `hook_command` wrote, from any installation."""
+    try:
+        base, _, *arguments = shlex.split(command)
+    except (AttributeError, TypeError, ValueError):
+        return False
+    return base.startswith("PYTHONUSERBASE=") and arguments == [*_RUN, cli]
 
 
 def _claude_accept_hook(event: dict[str, Any]) -> AcceptedHook | None:
@@ -208,4 +247,161 @@ CLAUDE_CODE = WorkflowCli(
     project_session=project_claude_session,
 )
 
-WORKFLOW_CLIS: dict[str, WorkflowCli] = {CLAUDE_CODE.name: CLAUDE_CODE}
+
+#: Seconds Codex waits for each hook. The two with a number get one unless told, and
+#: at most three.
+_CODEX_HOOKS: dict[str, int | None] = {
+    "SessionStart": None,
+    "UserPromptSubmit": None,
+    "PostToolUse": None,
+    "PostModelRequest": None,
+    "Stop": None,
+    "Interrupt": 3,
+    "SubagentStart": None,
+    "SubagentStop": None,
+    "SessionEnd": 3,
+}
+#: A rewind keeps the session's id and adds the new file's own after an underscore.
+_CODEX_LOG = re.compile(r"rollout-.{19}-([^_]+)(?:_[^_]+)?\.jsonl")
+
+
+def _codex_home() -> Path:
+    """The Codex folder as the user spells it."""
+    return Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex").absolute()
+
+
+def _codex_log(raw: str, name: str, homes: tuple[Path, Path]) -> str | None:
+    """The path of *name*'s own log inside either spelling of the Codex home."""
+    path = Path(raw)
+    for home in homes:
+        if path.is_relative_to(home / "sessions"):
+            named = _CODEX_LOG.fullmatch(path.name)
+            if named and named[1] == name:
+                return path.relative_to(home).as_posix()
+    return None
+
+
+def _codex_accept_hook(event: dict[str, Any]) -> AcceptedHook | None:
+    """Validate a Codex payload. A child's event names the lead as its session, and
+    its own log, except at its stop, where that log has a field of its own."""
+    kind, name = event.get("hook_event_name"), event.get("session_id")
+    agent = event.get("agent_id")
+    if not (isinstance(kind, str) and isinstance(name, str) and name):
+        return None
+    subject = agent if isinstance(agent, str) and agent else name
+    stop = kind == "SubagentStop"
+    raw = event.get("agent_transcript_path" if stop else "transcript_path")
+    chosen = _codex_home()
+    root = resolve_chosen_root(chosen)
+    files: dict[str, str] = {}
+    if raw is not None:
+        log = isinstance(raw, str) and _codex_log(raw, subject, (chosen, root))
+        if not log:
+            return None
+        files[subject] = log
+    return AcceptedHook(
+        root=root,
+        file=root / files.get(name, ""),
+        session_id=name,
+        wake={
+            # Only a child's stop may act on the lead's lifecycle.
+            "kind": kind if subject == name or stop else "SubagentActivity",
+            "resume": event.get("source") == "resume",
+            "agent": agent,
+            "files": files,
+        },
+    )
+
+
+def _codex_parent(data: bytes) -> str | None:
+    """The parent a child's log names, "" for none, or None before its first line."""
+    line, newline, _ = data.partition(b"\n")
+    if not newline:
+        return None
+    try:
+        parent = _raw_codex_parent(json.loads(line)["payload"])
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return ""
+    return parent if isinstance(parent, str) else ""
+
+
+def _codex_read_group(
+    lead: Session, target: Destination, load_session: SessionLoader
+) -> list[tuple[Session, bytes]]:
+    """Collect unread bytes from each log a hook has named for this lead. A rewind
+    starts another file of later records, read as the rest of the same log."""
+    del target
+    group: list[tuple[Session, bytes]] = []
+    for name, logs in lead.row.get("files", {}).items():
+        child = name != lead.row["session"]
+        *earlier, file = (lead.root / log for log in logs)
+        session = load_session(lead.root, file, name) if child else lead
+        session.file, session.earlier = file, tuple(earlier)
+        try:
+            data = session.read()
+        except (FileNotFoundError, ConfinedReadRefusedError, NotADirectoryError):
+            continue
+        if child and "parent_session" not in session.row:
+            # Only the log's first line names it, and later reads start further on.
+            parent = _codex_parent(data)
+            if parent is None:
+                continue
+            session.row["parent_session"] = parent or lead.row["session"]
+        group.append((session, data))
+    return group
+
+
+def _codex_add_hooks() -> tuple[Path, str]:
+    """Add our handler after the user's own, or update ours in its place: Codex ties
+    approval to list position."""
+    path, command = _codex_home() / "hooks.json", hook_command("codex")
+    try:
+        settings = json.loads(path.read_text())
+    except FileNotFoundError:
+        settings = {}
+    except ValueError as exc:
+        raise ValueError(f"{path} is not valid JSON") from exc
+    hooks = settings.setdefault("hooks", {}) if isinstance(settings, dict) else None
+    if not isinstance(hooks, dict):
+        raise ValueError(f"{path} does not hold Codex hooks")
+    for event, timeout in _CODEX_HOOKS.items():
+        groups = hooks.setdefault(event, [])
+        if not isinstance(groups, list):
+            raise ValueError(f"{path} does not hold a list for {event}")
+        ours = [
+            (group["hooks"], hook)
+            for group in groups
+            if isinstance(group, dict) and isinstance(group.get("hooks"), list)
+            for hook in group["hooks"]
+            if isinstance(hook, dict) and is_hook_command(hook.get("command"), "codex")
+        ]
+        if ours:
+            ours[0][1]["command"] = command
+            for hooks_of_group, extra in ours[1:]:
+                hooks_of_group.remove(extra)
+            continue
+        handler: dict[str, Any] = {"type": "command", "command": command}
+        if timeout is not None:
+            handler["timeout"] = timeout
+        groups.append({"hooks": [handler]})
+    return path, json.dumps(settings, indent=2, ensure_ascii=False) + "\n"
+
+
+CODEX = WorkflowCli(
+    name="codex",
+    accept_hook=_codex_accept_hook,
+    read_group=_codex_read_group,
+    project_session=project_codex_session,
+    # Codex runs hooks in one background process shared by every terminal, with the
+    # variables of whichever terminal started it. Review #4352 (5018645374): its tools
+    # run there too, so a variable only another terminal has never reaches their output.
+    terminal_settings=False,
+    add_hooks=_codex_add_hooks,
+    approval=(
+        "Codex sends nothing until you approve the hooks: open Codex in this project "
+        "and, when it asks or under /hooks, trust each one that ends "
+        "in `workflow hook codex`."
+    ),
+)
+
+WORKFLOW_CLIS: dict[str, WorkflowCli] = {row.name: row for row in (CLAUDE_CODE, CODEX)}

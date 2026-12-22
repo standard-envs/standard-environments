@@ -22,7 +22,7 @@ def _digest(*names: str) -> str:
 
 
 def _session(
-    cli: str,
+    cli: WorkflowCli,
     root: Path,
     file: Path,
     project: Path,
@@ -34,7 +34,7 @@ def _session(
     from ge_cli import _workflow_state as state
     from ge_cli._workflow_batches import Session
 
-    identity = _digest(workflow, run.get("lane", "default"), run["run"], cli, name)
+    identity = _digest(workflow, run.get("lane", "default"), run["run"], cli.name, name)
     path = state.home() / "sessions" / f"{identity}.json"
     try:
         row = json.loads(path.read_text())
@@ -43,9 +43,9 @@ def _session(
             project=str(project),
             workflow_id=workflow,
             **run,
-            cli=cli,
+            cli=cli.name,
             session=name,
-            seat=os.environ.get("SE_WORKFLOW_SEAT") or None,
+            seat=(cli.terminal_settings and os.environ.get("SE_WORKFLOW_SEAT")) or None,
             last_batch=0,
             last_step_id=0,
             offset=0,
@@ -62,12 +62,12 @@ def _flush(lead: Session, target: Destination) -> None:
 
     row = lead.row
     force = row.get("ending", False)
-    named = bool(state.run_name())
+    named = target.cli.terminal_settings and bool(state.run_name())
 
     def load_session(root: Path, file: Path, name: str) -> Session:
         """Load a sibling session under this workflow, run and CLI."""
         return _session(
-            target.cli.name,
+            target.cli,
             root,
             file,
             target.project,
@@ -127,6 +127,10 @@ def _take_wakes(folder: Path, lead: Session) -> bool:
         event = json.loads(wake.read_text())
         send = send or not event.get("local", False)
         kind = event["kind"]
+        for name, file in event.get("files", {}).items():
+            files = lead.row.setdefault("files", {}).setdefault(name, [])
+            if file not in files:
+                files.append(file)
         if (kind == "SessionStart" and event["resume"]) or (
             kind == "UserPromptSubmit" and lead.row.get("ended")
         ):
@@ -173,11 +177,13 @@ def _enqueue(
             fcntl.flock(sender, fcntl.LOCK_EX)
         # Reload after acquiring the lock: another holder may have just sent a batch.
         project = Path.cwd()
-        resolved, workflow = state.connection(project)
+        resolved, workflow = state.connection(
+            project, override=adapter.terminal_settings
+        )
         if workflow != lead.row["workflow_id"]:
             return
         lead = _session(
-            adapter.name,
+            adapter,
             lead.root,
             lead.file,
             resolved,
@@ -224,7 +230,7 @@ def upload(event: dict[str, Any], *, cli: str | None = None) -> None:
     adapter = registry.WORKFLOW_CLIS.get(registry.DEFAULT_CLI if cli is None else cli)
     if adapter is None:
         return
-    project, workflow = state.connection(Path.cwd())
+    project, workflow = state.connection(Path.cwd(), override=adapter.terminal_settings)
     # Review #4333: ADR-0079 lets a clone name a workflow whose key the user saved.
     # Binding that key to one project would require reconnecting each checkout.
     # Code rule 14 reserves that new refusal for the principal.
@@ -241,11 +247,13 @@ def upload(event: dict[str, Any], *, cli: str | None = None) -> None:
         and not (kind == "SessionStart" and accepted.wake.get("resume"))
     ):
         return
-    run = {"run": state.run_name() or accepted.session_id}
-    if lane := state.lane_name():
-        run["lane"] = lane
+    run = {"run": accepted.session_id}
+    if adapter.terminal_settings:
+        run["run"] = state.run_name() or accepted.session_id
+        if lane := state.lane_name():
+            run["lane"] = lane
     lead = _session(
-        adapter.name,
+        adapter,
         accepted.root,
         accepted.file,
         project,
@@ -258,16 +266,16 @@ def upload(event: dict[str, Any], *, cli: str | None = None) -> None:
     _enqueue(adapter, lead, accepted.wake, run, local=off)
 
 
-def main() -> None:
+def main(cli: str | None = None) -> None:
     """Drain the inherited stdin before loading the CLI and ignore unusable hooks."""
     try:
         event = json.load(sys.stdin)
         if not isinstance(event, dict):
             return
-        upload(event)
+        upload(event, cli=cli)
     except (OSError, ValueError, TypeError, KeyError):
         return
 
 
 if __name__ == "__main__":
-    main()
+    main(*sys.argv[1:2])

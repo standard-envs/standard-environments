@@ -17,12 +17,23 @@ from ge_cli import _push
 from ge_cli._trace_discovery import discover_groups
 from ge_cli_core.file_scrub import scrubbed_text_chunks
 from ge_cli_core.models.credential import PROVIDER_CREDENTIAL_ENV_NAMES
-from ge_cli_core.scrubber import CredentialTooShort, Scrubber, nested_secrets
+from ge_cli_core.scrubber import (
+    CredentialTooShort,
+    Scrubber,
+    has_credential_shape,
+    nested_secrets,
+)
 from ge_cli_core.trace_layout import (
     TraceLayoutError,
     validate_trace_group_links,
     validate_trace_group_paths,
 )
+
+#: How the name of an environment variable that holds a secret ends, in any case.
+#: Names with AUTH or CREDENTIALS are left out: they usually hold a socket or a path.
+_SECRET_NAMES = ("KEY", "SECRET", "TOKEN", "PASSWORD")
+# Review #4352 (5020662698): masking may miss a value that a tool has re-encoded, for
+# example as base64. There is no end to the encodings, so the README and guide say so.
 
 
 def _identity(info: os.stat_result) -> tuple[int, ...]:
@@ -67,10 +78,16 @@ def _stage(source: Path, destination: Path, scrubber: Scrubber) -> dict[str, Any
 
 
 def credential_materials(*keys: str) -> list[str]:
-    """Collect trace credentials and the tokens inside provider JSON bundles."""
+    """Collect trace credentials and the tokens inside JSON bundles. A push refuses a
+    given or provider value too short to mask; any other variable's is left out."""
     materials = [
         *keys,
         *(os.environ[n] for n in PROVIDER_CREDENTIAL_ENV_NAMES if os.environ.get(n)),
+        *(
+            value
+            for name, value in os.environ.items()
+            if name.upper().endswith(_SECRET_NAMES) and has_credential_shape(value)
+        ),
     ]
     materials += [child for material in materials for child in nested_secrets(material)]
     return materials

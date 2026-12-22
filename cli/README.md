@@ -312,8 +312,10 @@ or the lead's session end. The worker reads the lead and subagent files under
 `~/.claude/projects` (or `$CLAUDE_CONFIG_DIR/projects`). The Claude home may
 be a symlink. The worker refuses links below it. Before sending completed
 steps, it masks known credential shapes, your login and workflow keys,
-and provider keys set in your environment. Exact masking skips values
-too short or repetitive to replace safely.
+provider keys set in your environment, and the values of environment
+variables whose names end in KEY, SECRET, TOKEN or PASSWORD. Exact masking
+skips values too short or repetitive to replace safely, and may miss a
+value that a tool has re-encoded, for example as base64.
 
 If the API is unavailable, the next hook retries the outstanding batch.
 Check `se workflow status` for the last error. A hook that finds no saved
@@ -329,3 +331,41 @@ flushes their remaining turns and ends that run. Resuming reopens it. Set
 Blank run and lane values count as unset. Run `se workflow done` to end the
 named run. Without a run name, it ends this project's most recently sent run.
 Reusing a run name joins the existing run, so choose a new name for each run.
+
+#### Codex
+
+Run `se workflow connect <workflow-id> --cli codex` to connect the project and add nine
+hooks to `~/.codex/hooks.json` (or `$CODEX_HOME/hooks.json`). Your own hooks stay as
+they are and ours go after them. Without `--cli`, `connect` leaves your Codex settings
+alone. If only the hooks cannot be written, `connect` says so and the project stays
+connected. Codex runs a new hook only after you approve it: open Codex in the project
+and, when it asks or under `/hooks`, trust the nine that end in `workflow hook codex`.
+Approving during a session, or resuming an older one, sends that session from its start.
+Codex ties approval to a hook's place in the list, so approve again if you add or remove
+a hook above ours. The hooks keep the Python, the `se` package and the user package
+folder that `connect` ran with, and ignore other Python settings. If you move to another
+`se` installation, connect again: that updates our hooks where they are, and Codex asks
+you to approve them again. Anyone who can write to a project can still change a `se`
+installed inside it.
+
+The hooks run at session start, at each prompt, after each tool result and model reply,
+at each stop or interrupt, when a sub-agent starts or stops, and at session end.
+Finished replies reach the run page about a second later. A reply you stop part-way
+counts as zero tokens, as in Codex's own total. Sub-agents show under the agent that
+started them while they work. A long command shows once it finishes. Going back to an
+earlier message ends the run until your next prompt, keeps the steps already sent and
+adds the new ones after them. The end can arrive about a minute after you quit. If a run
+stays open after `/clear`, end it on the run page.
+
+`SE_WORKFLOW_ID`, `SE_WORKFLOW_RUN`, `SE_WORKFLOW_LANE` and `SE_WORKFLOW_SEAT` have no
+effect on Codex sessions, because Codex runs every terminal's hooks in one background
+process that keeps the settings of the terminal that started it. The project comes from
+`.se/workflow.json`, and each lead session is its own run. `se workflow status` does
+read `SE_WORKFLOW_ID`, and `se workflow done` reads the ID, run and lane, so unset those
+before you check or end a Codex run. For the same reason, exact masking covers only what
+that process has: its provider keys, and the values of environment variables whose names
+end in KEY, SECRET, TOKEN or PASSWORD. Known credential shapes and your login and
+workflow keys are masked too. Exact masking skips values too short or repetitive to
+replace safely, and may miss a value that a tool has re-encoded, for example as base64.
+The worker reads only the session files Codex names, under `sessions` in that Codex
+folder.

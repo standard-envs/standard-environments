@@ -549,10 +549,12 @@ class SessionPiece:
     steps: list[dict[str, Any]]
     consumed: int
     next_step_id: int
-    total_tokens: int  # of these steps alone
+    total_tokens: int | None  # of this piece alone; None when the log gives none
     model_name: str | None
     agent_version: str | None
     interval: int | None
+    #: What the next read must know of the bytes before it, for a CLI that needs it.
+    carried: dict[str, Any] | None = None
 
 
 def project_claude_session(
@@ -565,9 +567,11 @@ def project_claude_session(
     force: bool = False,
     periods: TracingPeriods | None = None,
     previous: int | None = None,
+    carried: dict[str, Any] | None = None,
 ) -> SessionPiece:
     """Project a session file from the last piece's end. `final` also takes a finished
     newest turn; `force` takes it, and a last line with no newline, as they are."""
+    del carried  # each of its messages names its own model and usage
     projector = ClaudeSessionProjector(next_step_id=next_step_id, subagent=subagent)
     steps: list[dict[str, Any]] = []
     consumed = start = 0
