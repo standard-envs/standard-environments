@@ -1,0 +1,358 @@
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
+import {
+  LEAD_SESSION_ID,
+  makeRun,
+  makeSession,
+  makeStep,
+  openableSse,
+  OTHER_SESSION_ID,
+  RUN_ID,
+  sseFrame,
+  SUB_SESSION_ID,
+  WORKFLOW_ID,
+} from "@/data/workflow-runs.test-support";
+import * as identityStore from "@/lib/identity-store";
+import {
+  emitChange,
+  installFakeEventSource,
+  liveWrapper,
+  streamSubjects,
+} from "@/lib/live-events.test-support";
+import type { ModuleHostProps } from "@/modules/host";
+
+import {
+  pickDefaultSessionId,
+  sessionRows,
+  WorkflowRunView,
+} from "./workflow-run";
+
+vi.mock("@/modules/host", () => ({
+  /** Stand in for TranscriptViewer: print status, structured step kinds and messages. */
+  ModuleHost: ({ slot, resources }: ModuleHostProps) => {
+    const transcript = resources.transcript;
+    return (
+      <output aria-label={`${slot} viewer`}>
+        {transcript
+          ? `${transcript.status}: ${transcript.steps.map((step) => `${step.kind}:${step.detail}`).join(" | ")}`
+          : "empty"}
+      </output>
+    );
+  },
+}));
+
+/** Render the workflow run page inside the shared `LiveEventsProvider`. */
+function renderRun(initialSessionId?: string) {
+  const { Wrapper } = liveWrapper();
+  return render(
+    <WorkflowRunView
+      workflowId={WORKFLOW_ID}
+      runId={RUN_ID}
+      initialSessionId={initialSessionId}
+    />,
+    { wrapper: Wrapper },
+  );
+}
+
+beforeEach(() => {
+  installFakeEventSource();
+  identityStore.setIdentity(identityStore.PRESETS.contributor);
+  window.history.replaceState(null, "", `/tasks/workflows/${WORKFLOW_ID}/runs/${RUN_ID}`);
+});
+
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+});
+
+it("picks newest running lane by default, else first lead when all ended", () => {
+  const older = makeSession({
+    session_id: LEAD_SESSION_ID,
+    last_event_at: "2026-12-22T00:01:00Z",
+    ended_at: null,
+  });
+  const newer = makeSession({
+    session_id: OTHER_SESSION_ID,
+    last_event_at: "2026-12-22T00:05:00Z",
+    ended_at: null,
+  });
+  expect(pickDefaultSessionId([older, newer])).toBe(OTHER_SESSION_ID);
+
+  const subEnded = makeSession({
+    session_id: SUB_SESSION_ID,
+    parent_session_id: LEAD_SESSION_ID,
+    ended_at: "2026-12-22T00:06:00Z",
+  });
+  const leadEnded = makeSession({
+    session_id: LEAD_SESSION_ID,
+    parent_session_id: null,
+    ended_at: "2026-12-22T00:04:00Z",
+  });
+  expect(pickDefaultSessionId([subEnded, leadEnded])).toBe(LEAD_SESSION_ID);
+  expect(pickDefaultSessionId([])).toBeNull();
+});
+
+it("keeps orphan subagents at top level and tolerates cycles iteratively", () => {
+  const orphan = makeSession({
+    session_id: SUB_SESSION_ID,
+    parent_session_id: null,
+    parent_cli_session_id: "cli-lead-later",
+    seat: null,
+  });
+  expect(sessionRows([orphan])).toEqual([{ session: orphan, level: 1 }]);
+
+  const first = makeSession({
+    session_id: LEAD_SESSION_ID,
+    parent_session_id: OTHER_SESSION_ID,
+  });
+  const second = makeSession({
+    session_id: OTHER_SESSION_ID,
+    parent_session_id: LEAD_SESSION_ID,
+  });
+  expect(sessionRows([first, second]).map((row) => row.session.session_id)).toEqual([
+    LEAD_SESSION_ID,
+    OTHER_SESSION_ID,
+  ]);
+});
+
+it("renders running state, source_url link, structured steps, and updates URL", async () => {
+  const sse = openableSse();
+  const lead = makeSession({ seat: "builder", step_count: 1 });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => {
+      if (url.endsWith("/stream")) return sse.response;
+      return Response.json(makeRun({ lane: "server-b", sessions: [lead] }));
+    }),
+  );
+
+  renderRun();
+
+  expect(await screen.findByRole("heading", { name: "nightly-2026-12-22" })).toBeInTheDocument();
+  expect(screen.getByText("server-b")).toBeInTheDocument();
+  expect(screen.getByText(/^2026-12-2[12] · 1 session/)).toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Workflows" })).toHaveAttribute(
+    "href",
+    "/tasks?section=workflows",
+  );
+  expect(screen.getByRole("link", { name: "Source" })).toHaveAttribute(
+    "href",
+    "https://example.com/runs/nightly",
+  );
+  expect(streamSubjects()).toContain(`trace_run:${RUN_ID}`);
+  expect(new URL(window.location.href).searchParams.get("session")).toBe(LEAD_SESSION_ID);
+
+  act(() => {
+    sse.push(sseFrame("state", lead));
+    sse.push(sseFrame("step", makeStep(1, "hello world", "agent"), 1));
+  });
+
+  const viewer = await screen.findByRole("status", { name: "transcript viewer" });
+  expect(viewer).toHaveTextContent("running: think:hello world");
+});
+
+it("renders ended state without source link when source_url is unsafe", async () => {
+  const sse = openableSse();
+  const ended = makeSession({ ended_at: "2026-12-22T00:05:00Z", step_count: 1 });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => {
+      if (url.endsWith("/stream")) return sse.response;
+      return Response.json(
+        makeRun({
+          ended_at: "2026-12-22T00:05:00Z",
+          source_url: "javascript:alert(1)",
+          sessions: [ended],
+        }),
+      );
+    }),
+  );
+
+  renderRun();
+
+  expect(await screen.findByRole("heading", { name: "nightly-2026-12-22" })).toBeInTheDocument();
+  expect(screen.queryByRole("link", { name: "Source" })).toBeNull();
+  expect(screen.getAllByText("ended").length).toBeGreaterThanOrEqual(2);
+
+  act(() => {
+    sse.push(sseFrame("state", ended));
+    sse.push(sseFrame("step", makeStep(1, "done", "agent"), 1));
+  });
+
+  expect(await screen.findByRole("status", { name: "transcript viewer" })).toHaveTextContent(
+    "complete: final:done",
+  );
+});
+
+it("renders empty run and empty session states", async () => {
+  const fetchMock = vi.fn(async () => Response.json(makeRun({ sessions: [] })));
+  vi.stubGlobal("fetch", fetchMock);
+
+  renderRun();
+  expect(await screen.findByText("No sessions yet.")).toBeInTheDocument();
+
+  cleanup();
+  const sse = openableSse();
+  const emptySession = makeSession({ step_count: 0 });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => {
+      if (url.endsWith("/stream")) return sse.response;
+      return Response.json(makeRun({ sessions: [emptySession] }));
+    }),
+  );
+
+  renderRun();
+  act(() => {
+    sse.push(sseFrame("state", emptySession));
+  });
+  expect(await screen.findByText("No steps yet.")).toBeInTheDocument();
+});
+
+it("renders not found on 404 without a retry button", async () => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async () => Response.json({ detail: "not found" }, { status: 404 })),
+  );
+
+  renderRun();
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("This workflow run was not found.");
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+});
+
+it("renders not found when the session stream returns 404", async () => {
+  const session = makeSession({ step_count: 1 });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => {
+      if (url.endsWith("/stream")) {
+        return Response.json({ detail: "not found" }, { status: 404 });
+      }
+      return Response.json(makeRun({ sessions: [session] }));
+    }),
+  );
+
+  renderRun();
+
+  expect(await screen.findByRole("alert")).toHaveTextContent("This workflow run was not found.");
+  expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+});
+
+it("shows reconnecting banner while preserving steps and resumes with Last-Event-ID", async () => {
+  const first = openableSse();
+  const second = openableSse();
+  const streamHeaders: (Record<string, string> | undefined)[] = [];
+  let streamCalls = 0;
+  const session = makeSession({ step_count: 1 });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith("/stream")) {
+        streamHeaders.push(init?.headers as Record<string, string> | undefined);
+        streamCalls += 1;
+        return streamCalls === 1 ? first.response : second.response;
+      }
+      return Response.json(makeRun({ sessions: [session] }));
+    }),
+  );
+
+  renderRun();
+
+  act(() => {
+    first.push(sseFrame("state", session));
+    first.push(sseFrame("step", makeStep(1, "first step", "agent"), 1));
+  });
+  expect(await screen.findByRole("status", { name: "transcript viewer" })).toHaveTextContent(
+    "first step",
+  );
+
+  act(() => {
+    first.close();
+  });
+
+  expect(await screen.findByText("Stream lost. Reconnecting…")).toBeInTheDocument();
+  expect(screen.getByRole("status", { name: "transcript viewer" })).toHaveTextContent("first step");
+
+  await waitFor(() => expect(streamCalls).toBe(2));
+  expect(streamHeaders[1]?.["Last-Event-ID"]).toBe("1");
+
+  act(() => {
+    second.push(sseFrame("step", makeStep(2, "second step", "agent"), 2));
+  });
+
+  await waitFor(() => expect(screen.queryByText("Stream lost. Reconnecting…")).toBeNull());
+  expect(screen.getByRole("status", { name: "transcript viewer" })).toHaveTextContent(
+    "first step",
+  );
+  expect(screen.getByRole("status", { name: "transcript viewer" })).toHaveTextContent(
+    "second step",
+  );
+});
+
+it("promotes an orphan subagent under its parent after trace_run notice and keeps one stream open", async () => {
+  const lead = makeSession({ session_id: LEAD_SESSION_ID, seat: "lead", step_count: 1 });
+  const subOrphan = makeSession({
+    session_id: SUB_SESSION_ID,
+    seat: "researcher",
+    parent_session_id: null,
+    parent_cli_session_id: "cli-lead-1",
+    started_at: "2026-12-22T00:01:00Z",
+    last_event_at: "2026-12-22T00:03:00Z",
+    step_count: 1,
+  });
+  const subLinked = { ...subOrphan, parent_session_id: LEAD_SESSION_ID };
+  let runRead = 0;
+  const activeSignals: AbortSignal[] = [];
+  const streams: ReturnType<typeof openableSse>[] = [];
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.endsWith("/stream")) {
+        const sse = openableSse();
+        streams.push(sse);
+        if (init?.signal) activeSignals.push(init.signal);
+        return sse.response;
+      }
+      runRead += 1;
+      return Response.json(
+        makeRun({
+          sessions: runRead === 1 ? [lead, subOrphan] : [lead, subLinked],
+        }),
+      );
+    }),
+  );
+
+  renderRun(LEAD_SESSION_ID);
+
+  const nav = await screen.findByRole("navigation", { name: "Sessions" });
+  expect(within(nav).getAllByRole("listitem").map((item) => item.getAttribute("aria-level"))).toEqual([
+    "1",
+    "1",
+  ]);
+  expect(streams).toHaveLength(1);
+
+  await waitFor(() => expect(streamSubjects()).toContain(`trace_run:${RUN_ID}`));
+  act(() => {
+    emitChange([`trace_run:${RUN_ID}`]);
+  });
+
+  await waitFor(() =>
+    expect(within(nav).getAllByRole("listitem").map((item) => item.getAttribute("aria-level"))).toEqual([
+      "1",
+      "2",
+    ]),
+  );
+
+  const user = userEvent.setup();
+  await user.click(within(nav).getByRole("button", { name: /researcher/ }));
+
+  await waitFor(() => expect(streams).toHaveLength(2));
+  expect(activeSignals[0]?.aborted).toBe(true);
+  expect(activeSignals[1]?.aborted).toBe(false);
+  expect(new URL(window.location.href).searchParams.get("session")).toBe(SUB_SESSION_ID);
+});

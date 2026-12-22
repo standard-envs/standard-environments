@@ -2574,6 +2574,8 @@ export interface TranscriptContext {
   readonly terminalError?: string | null;
   /** False for partial previews or paged displays whose step sum is incomplete. */
   readonly sourceComplete?: boolean;
+  /** True when steps come from a structured projector, skipping the raw fallback. */
+  readonly structured?: boolean;
 }
 
 export function transcriptFromAtif(
@@ -2588,7 +2590,7 @@ export function transcriptFromAtif(
     trajectory,
     status,
     estimatedCost,
-    false,
+    context?.structured ?? false,
     context,
   );
 }

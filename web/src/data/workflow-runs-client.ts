@@ -1,0 +1,229 @@
+import { z } from "zod";
+
+import type { AtifStep } from "@/contracts/atif";
+import { DatasetRequestError } from "@/data/dataset-client";
+import { stepSchema } from "@/data/trial-stream";
+import { API_BASE_URL } from "@/lib/api-base";
+import {
+  consumeSseFrames,
+  DEFAULT_MAX_SSE_FRAME_BYTES,
+  parseSseLines,
+} from "@/lib/sse-frames";
+import { retryableStatus } from "@/lib/stream-backoff";
+
+const finiteNonnegative = z.number().finite().nonnegative();
+
+/** Contract shape for one workflow run (`plans/contract.md`, sections 6 and 13). */
+export const workflowRunSchema = z.object({
+  run_id: z.string().min(1),
+  workflow_id: z.string().min(1),
+  lane: z.string().min(1),
+  folder: z.string().min(1),
+  name: z.string(),
+  source_url: z.string().nullable(),
+  started_at: z.string(),
+  last_event_at: z.string(),
+  ended_at: z.string().nullable(),
+  session_count: z.number().int().nonnegative(),
+  step_count: z.number().int().nonnegative(),
+  total_tokens: z.number().int().nonnegative().nullable(),
+});
+
+/** Contract shape for one session inside a workflow run (`se_key_prefix` omitted). */
+export const workflowSessionSchema = z.object({
+  session_id: z.string().min(1),
+  run_id: z.string().min(1),
+  cli: z.string(),
+  cli_session_id: z.string(),
+  seat: z.string().nullable(),
+  parent_session_id: z.string().nullable(),
+  parent_cli_session_id: z.string().nullable(),
+  model_name: z.string().nullable(),
+  step_count: z.number().int().nonnegative(),
+  total_tokens: z.number().int().nonnegative().nullable(),
+  estimated_cost_usd: finiteNonnegative.nullable(),
+  trace_group_id: z.string().nullable(),
+  started_at: z.string(),
+  last_event_at: z.string(),
+  ended_at: z.string().nullable(),
+});
+
+/** Response body of `GET /workflows/{workflow_id}/runs/{run_id}`. */
+export const workflowRunDetailSchema = workflowRunSchema.extend({
+  sessions: z.array(workflowSessionSchema),
+});
+
+export type WorkflowRun = z.infer<typeof workflowRunSchema>;
+export type WorkflowSession = z.infer<typeof workflowSessionSchema>;
+export type WorkflowRunDetail = z.infer<typeof workflowRunDetailSchema>;
+
+/** One SSE event emitted by `GET /workflows/{workflow_id}/sessions/{session_id}/stream`. */
+export type WorkflowSessionStreamEvent =
+  | { readonly type: "state"; readonly data: WorkflowSession }
+  | { readonly type: "step"; readonly id: number; readonly data: AtifStep };
+
+type ParsedWorkflowEvent =
+  | WorkflowSessionStreamEvent
+  | { readonly type: "ignored" };
+
+/** Query keys for workflow run reads, scoped by signed-in user id. */
+export const workflowKeys = {
+  run: (userId: string, workflowId: string, runId: string) =>
+    ["workflow-run", userId, workflowId, runId] as const,
+};
+
+/** Transport, HTTP, or framing error raised while reading a workflow session stream. */
+export class WorkflowStreamError extends Error {
+  /** Store the HTTP status and whether reconnecting with backoff can recover. */
+  constructor(
+    message: string,
+    readonly status: number | null,
+    readonly retryable: boolean,
+  ) {
+    super(message);
+    this.name = "WorkflowStreamError";
+  }
+}
+
+/** Optional test seams for `streamWorkflowSession`. */
+export interface WorkflowStreamOptions {
+  readonly maxFrameBytes?: number;
+}
+
+/** Extract an API error `detail` string, or fall back to an HTTP status message. */
+function errorDetail(payload: unknown, status: number): string {
+  if (payload && typeof payload === "object" && "detail" in payload) {
+    const { detail } = payload as { detail: unknown };
+    if (typeof detail === "string" && detail) return detail;
+  }
+  return `Workflow run request failed with HTTP ${status}`;
+}
+
+/** Return *url* only when it uses `http:` or `https:`, matching the DB check constraint. */
+export function safeSourceUrl(url: string | null | undefined): string | null {
+  if (!url) return null;
+  try {
+    const parsed = new URL(url);
+    return parsed.protocol === "http:" || parsed.protocol === "https:"
+      ? parsed.href
+      : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Build a non-retryable framing error for a malformed session SSE response. */
+function protocolError(): WorkflowStreamError {
+  return new WorkflowStreamError("Workflow session stream response is invalid", null, false);
+}
+
+/** Build a retryable error when the stream disconnects or closes unexpectedly. */
+function transportError(): WorkflowStreamError {
+  return new WorkflowStreamError("Workflow session stream disconnected", null, true);
+}
+
+/** Parse one raw SSE block into a `state`, `step`, or ignored restart frame. */
+function parseWorkflowFrame(
+  lines: readonly string[],
+  cursor: number,
+): ParsedWorkflowEvent {
+  const rawFrame = parseSseLines(lines);
+  if (!rawFrame) throw protocolError();
+  const { eventName, eventId, data } = rawFrame;
+  // Contract ruling 12.6: step ids never restart, so ignore any reset/restart frame.
+  if (eventName === "reset" || eventName === "restarted") return { type: "ignored" };
+  let payload: unknown;
+  try {
+    payload = JSON.parse(data.join("\n"));
+  } catch {
+    throw protocolError();
+  }
+  try {
+    if (eventName === "state") {
+      return { type: "state", data: workflowSessionSchema.parse(payload) };
+    }
+    if (eventName === "step") {
+      const id = Number(eventId);
+      const step = stepSchema.parse(payload);
+      if (!eventId || !Number.isSafeInteger(id) || id <= cursor || id !== step.step_id) {
+        throw protocolError();
+      }
+      return { type: "step", id, data: step };
+    }
+    throw protocolError();
+  } catch (error) {
+    if (error instanceof WorkflowStreamError) throw error;
+    throw protocolError();
+  }
+}
+
+/** Read one workflow run and its sessions, oldest start first. */
+export async function fetchWorkflowRun(
+  workflowId: string,
+  runId: string,
+  signal?: AbortSignal,
+): Promise<WorkflowRunDetail> {
+  const response = await fetch(
+    `${API_BASE_URL}/workflows/${encodeURIComponent(workflowId)}/runs/${encodeURIComponent(runId)}`,
+    { method: "GET", signal },
+  );
+  const payload: unknown = await response.json().catch(() => null);
+  if (!response.ok) {
+    throw new DatasetRequestError(errorDetail(payload, response.status), response.status);
+  }
+  return workflowRunDetailSchema.parse(payload);
+}
+
+/** Stream live `state` and `step` events for one workflow session without closing on end. */
+export async function streamWorkflowSession(
+  workflowId: string,
+  sessionId: string,
+  onEvent: (event: WorkflowSessionStreamEvent) => void | Promise<void>,
+  signal?: AbortSignal,
+  lastEventId?: number,
+  options: WorkflowStreamOptions = {},
+): Promise<void> {
+  if (
+    lastEventId !== undefined &&
+    (!Number.isSafeInteger(lastEventId) || lastEventId < 0)
+  ) {
+    throw protocolError();
+  }
+  const headers: Record<string, string> = { Accept: "text/event-stream" };
+  if (lastEventId !== undefined) headers["Last-Event-ID"] = String(lastEventId);
+
+  let response: Response;
+  try {
+    response = await fetch(
+      `${API_BASE_URL}/workflows/${encodeURIComponent(workflowId)}/sessions/${encodeURIComponent(sessionId)}/stream`,
+      { method: "GET", headers, signal },
+    );
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    throw new WorkflowStreamError("Workflow session stream request failed", null, true);
+  }
+  if (!response.ok) {
+    throw new WorkflowStreamError(
+      `Workflow session stream failed with HTTP ${response.status}`,
+      response.status,
+      retryableStatus(response.status),
+    );
+  }
+  const contentType = response.headers.get("content-type")?.split(";", 1)[0]?.trim();
+  if (contentType !== "text/event-stream" || !response.body) throw protocolError();
+
+  await consumeSseFrames<ParsedWorkflowEvent>({
+    body: response.body,
+    onEvent: async (event) => {
+      if (event.type !== "ignored") await onEvent(event);
+    },
+    parseFrame: parseWorkflowFrame,
+    nextCursor: (event, cursor) => (event.type === "step" ? event.id : cursor),
+    initialCursor: lastEventId ?? 0,
+    maxFrameBytes: options.maxFrameBytes ?? DEFAULT_MAX_SSE_FRAME_BYTES,
+    signal,
+    protocolError,
+    transportError,
+    isStreamError: (error) => error instanceof WorkflowStreamError,
+  });
+}
