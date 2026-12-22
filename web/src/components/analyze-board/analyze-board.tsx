@@ -369,6 +369,8 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
   } : null), [m, lineup, theme, tau]);
 
   // A rebuilt board lists only rows with a complete round, so one with none draws no lineup and no card.
+  // Review finding (STA-1233, this can leave a blank page) does not hold: emptyComplete draws "No complete
+  // round yet." unless the board is held, recalculating, stale or failed to refresh, and each draws a line.
   const noRunGroup = !!m && isFullRounds(m) && !m.ids.length;
   const showingBoard = !(ids?.building && !shown && !status.error) && !read.isPending
     && !(read.error && (!read.data || refusal(read.error))) && !!v && !!read.data && !noRunGroup;
