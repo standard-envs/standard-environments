@@ -37,5 +37,5 @@ reads editable, not archived and holding at least one visible task family; other
 The bar reads neither the setup summary nor the editor's choices, so it can offer the button
 where no draft opens.
 
-A summary cached from before the click that would open no draft is read again before the request
-is dropped, so tasks added since then count (STA-1233).
+The click resets the setup's cached summary and saved choices, and opening a draft with none open
+resets the choices, so the panel decides on reads asked for after the click (STA-1233).

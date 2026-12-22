@@ -1307,7 +1307,7 @@ once in `analyze-board.md` (Stored public benchmark status). Without a grant, th
 reads keep the rule above.
 `GET .../analyze/new-trials` (2026-11-01), under the same rule, lists the trials no report
 this viewer may read has read (`analyze-board.md`, "New trials").
-The board's lineup is the URL's `compare` field under Standard and `model_lineup` under Model groups, and Task QA's handoff reads whichever the viewer's grouping shows. While the field is absent and nothing is remembered, the lineup holds every row, up to 20, and the handoff takes the first row alone (2026-12-22, `analyze-board.md`). Export
+The board's lineup is the URL's `compare` field under Standard and `model_lineup` under Model groups, and Task QA's handoff reads whichever the viewer's grouping shows. What both hold before a viewer chooses is stated in [`analyze-board.md`](../architectures/analyze-board.md#reading-a-board) (STA-1233). Export
 writes the lineup's run groups from the trials the stored board lists for each, under the
 run and job it names (`trial_runs`), so it exports what the board counts. Public datasets
 draw the same board over their community pool (2026-10-27), with the lineup in its own

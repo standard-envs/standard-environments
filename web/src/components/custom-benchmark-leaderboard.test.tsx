@@ -1094,11 +1094,33 @@ it("opens no draft when the model setup turns out not writable", async () => {
   expect(fetch.mock.calls.filter(([url]) => url.includes("/model-groups/settings"))).toEqual([]);
 });
 
+it("takes no choices read left in flight by a draft since closed", async () => {
+  let name = "Old task", holding = true, release = () => {};
+  mount((url) => {
+    if (!url.includes("/model-groups/settings")) return noModelGroups()(url);
+    const answer = modelSettings({ groups: [], tasks: [{ ...modelSettings().tasks[0], task_name: name }] });
+    if (!holding) return answer;
+    holding = false;
+    return new Promise<object>((resolve) => { release = () => resolve(answer); });
+  });
+  await screen.findByRole("button", { name: "Create group" });
+  fireEvent.click(screen.getByRole("button", { name: "Model groups" }));
+  const panel = await screen.findByRole("region", { name: "Manage model groups" });
+  fireEvent.click(within(panel).getByRole("button", { name: "Create model group" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Close editor" }));
+  name = "New task";
+  fireEvent.click(within(panel).getByRole("button", { name: "Create model group" }));
+  await act(async () => release());
+  expect(await screen.findByRole("checkbox", { name: /New task/ })).toBeInTheDocument();
+  expect(screen.queryByRole("checkbox", { name: /Old task/ })).not.toBeInTheDocument();
+});
+
 it.each([
-  ["opens the asked draft when tasks were added since the setup was last read", 1],
-  ["drops the asked draft when a new read still finds no task", 0],
-])("%s", async (_, added) => {
-  let tasks = 0;
+  ["opens the asked draft when tasks were added since the setup was last read", 0, 1],
+  ["drops the asked draft when a new read still finds no task", 0, 0],
+  ["opens no draft when the tasks are gone since the setup was last read", 1, 0],
+])("%s", async (_, first, later) => {
+  let tasks = first;
   const fetch = mount((url) => noModelGroups({ task_count: tasks })(url));
   // A read stays fresh for 30 s, as on the app's client, so no remount reads it again by itself.
   fetch.client.setDefaultOptions({ queries: { retry: false, staleTime: 30_000 } });
@@ -1107,9 +1129,10 @@ it.each([
   const reads = () => fetch.mock.calls.filter(([url]) => String(url).includes("/model-groups/summary")).length;
   await screen.findByRole("button", { name: "Create group" });
   fireEvent.click(screen.getByRole("button", { name: "Model groups" }));
-  await screen.findByText(/No visible task families are available/);
+  await screen.findByRole("region", { name: "Manage model groups" });
+  await waitFor(() => expect(fetch.client.isFetching()).toBe(0));
   fireEvent.click(screen.getByRole("button", { name: "Standard" }));
-  tasks = added;
+  tasks = later;
   clock += 1000;
   const before = reads();
   fireEvent.click(await screen.findByRole("button", { name: "Create model group" }));
@@ -1119,7 +1142,7 @@ it.each([
   tasks = 1;
   await act(() => fetch.client.invalidateQueries());
   await waitFor(() => expect(screen.queryByText(/No visible task families are available/)).not.toBeInTheDocument());
-  expect(screen.queryAllByRole("heading", { name: "Create model group" })).toHaveLength(added);
+  expect(screen.queryAllByRole("heading", { name: "Create model group" })).toHaveLength(later);
 });
 
 it.each([

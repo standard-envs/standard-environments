@@ -979,7 +979,7 @@ export function BenchmarkAnalyze({ source, hasPrompts = false, canEdit = false, 
     {followsGrouping ? <GroupingControl models={grouping.models} chooseGrouping={grouping.chooseGrouping} /> : null}
     {modelSubjects && <ModelGroupControls benchmarkId={source.id} devUserId={identity.userId ?? ""} ownerKind={ownerKind}
       audience={grouping.audience} canEdit={canEditGroups} isAdmin={capabilities.isAdmin} keepComparisonFocus={keepComparisonFocus}
-      summary={refusal(modelSummary.error) ? undefined : modelSummary.data} summaryReadAt={modelSummary.dataUpdatedAt} refetchSummary={modelSummary.refetch}
+      summary={refusal(modelSummary.error) ? undefined : modelSummary.data} refetchSummary={modelSummary.refetch}
       scopeUnavailable={!!modelSummary.data?.unavailable || modelRefused}
       pageScope={hashKey(modelPageKey)} page={modelRows ? modelPage.data : undefined}
       createRequest={grouping.createRequest} onCreateTaken={grouping.takeCreateRequest} />}

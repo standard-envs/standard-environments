@@ -2,7 +2,7 @@
 
 import { useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { CustomBenchmarkEditReset } from "@/lib/custom-benchmark-edit-reset";
-import { hashKey, useQuery, useQueryClient } from "@tanstack/react-query";
+import { hashKey, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { accessFailure, useBenchmarkQuery } from "@/lib/benchmark-query";
 import { useLeaderboardGrouping, type LeaderboardGroupingMode } from "@/lib/leaderboard-grouping";
 import { useLeaderboardSort } from "@/lib/leaderboard-sort";
@@ -107,8 +107,14 @@ function mayChangeAudience(ownerKind: GroupOwnerKind, audience: ModelGroupAudien
   return ownerKind !== "dataset" || audience !== "public" || isAdmin;
 }
 
+/** Reset a setup's saved choices, cancelling a read in flight, so the next draft takes a later one. */
+function forgetChoices(queryClient: QueryClient, ownerKey: readonly unknown[]) {
+  void queryClient.resetQueries({ queryKey: modelGroupScopes.settings(ownerKey), exact: true });
+}
+
 /** Use a remembered choice for the same opening setup, otherwise follow the setup's opening view. */
 export function useGroupingChoice(props: Props) {
+  const queryClient = useQueryClient();
   const urlAudience = useSyncExternalStore(subscribeAudience, readAudience, serverAudience);
   // With no owner there is no setup to ask about (Task QA outside a benchmark).
   const opening = useOpeningAudience(props, Boolean(props.benchmarkId));
@@ -124,8 +130,15 @@ export function useGroupingChoice(props: Props) {
   const waiting = models === undefined || (models && props.ownerKind === "dataset" && !urlAudience && opening === undefined);
   const audience = urlAudience ?? opening?.audience ?? "custom";
   const takeCreateRequest = useCallback(/** Drop a request the model panel now holds. */ () => setCreateRequest(undefined), []);
-  /** Switch to Model groups and ask its panel for a new group. */
-  const startModelGroup = () => { chooseGrouping("models"); setCreateRequest(Date.now()); };
+  /** Switch to Model groups and ask its panel for a new group, decided only by reads asked for after this click. */
+  const startModelGroup = () => {
+    for (const each of modelGroupAudienceSchema.options) {
+      const ownerKey = modelGroupKey(props.ownerKind ?? "custom", props.devUserId, props.benchmarkId, each);
+      void queryClient.resetQueries({ queryKey: modelGroupScopes.summary(ownerKey), exact: true });
+      forgetChoices(queryClient, ownerKey);
+    }
+    chooseGrouping("models"); setCreateRequest(Date.now());
+  };
   // An audience still being read counts as Public for the offer, so only a dataset's non-admin waits for it.
   const asked = urlAudience ?? (opening ? audience : "public");
   // Offered without reading the setup summary: the panel opens no draft if the setup turns out not writable.
@@ -245,7 +258,7 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
     {summaryQuery.isPending && <p role="status" className="text-sm text-muted">Loading model group settings…</p>}
     {summaryQuery.isError && <p role="alert" className="flex flex-wrap items-center gap-3 rounded-lg border border-err/40 bg-err-dim px-3 py-2 text-sm text-text">Could not load model group settings: {summaryQuery.error.message} <button type="button" className="rounded-[var(--radius)] border border-border bg-elev px-3 py-1 text-xs font-semibold hover:border-accent focus-visible:outline-2 focus-visible:outline-accent" onClick={/** Retry reading the setup. */ () => void retrySummary()}>Retry model group settings</button></p>}
     <ModelGroupControls benchmarkId={benchmarkId} devUserId={devUserId} ownerKind={ownerKind} audience={audience} canEdit={canEdit} isAdmin={isAdmin}
-      keepComparisonFocus={keepComparisonFocus} summary={summary} summaryReadAt={summaryQuery.dataUpdatedAt} scopeUnavailable={scopeUnavailable} refetchSummary={summaryQuery.refetch}
+      keepComparisonFocus={keepComparisonFocus} summary={summary} scopeUnavailable={scopeUnavailable} refetchSummary={summaryQuery.refetch}
       pageScope={pageScope} page={query.data} storedAt={live.updatedAt} createRequest={createRequest} onCreateTaken={onCreateTaken} />
     {noPage ? NO_GROUPS : settingsId === undefined && summaryQuery.isError ? null : query.isPending ? <p role="status">Loading model group leaderboard…</p> : query.isError && (!query.data || accessFailure(query.error) || scopeUnavailable) ? <p role="alert">Could not load model group leaderboard: {query.error.message} <button onClick={/** Retry the aggregate read. */ () => void (summaryRefused ? retrySummary() : query.refetch())}>Retry model group leaderboard</button></p> : !scopeUnavailable && query.data?.building ? <p role="status">{BUILDING_PAGE}</p> : !scopeUnavailable && query.data && <>
       <BenchmarkFreshness query={query} alsoRefresh={/** A stored row keeps its stamp, so the page read asks for no setup. */ () => { if (live.updatedAt !== undefined) void summaryQuery.refetch(); }} />
@@ -270,14 +283,14 @@ export function ModelGroupsLeaderboard({ benchmarkId, devUserId, ownerKind = "cu
 type CreateRequest = { createRequest?: number; onCreateTaken?: () => void };
 
 type ControlProps = Pick<Props, "benchmarkId" | "devUserId" | "canEdit" | "isAdmin" | "keepComparisonFocus"> & CreateRequest & {
-  ownerKind: GroupOwnerKind; audience: ModelGroupAudience; summary?: ModelGroupSummary; summaryReadAt: number;
-  scopeUnavailable: boolean; refetchSummary: (options?: { cancelRefetch?: boolean }) => Promise<unknown>;
+  ownerKind: GroupOwnerKind; audience: ModelGroupAudience; summary?: ModelGroupSummary;
+  scopeUnavailable: boolean; refetchSummary: () => Promise<unknown>;
   pageScope: string; page?: BenchmarkLeaderboardPage; storedAt?: number;
 };
 
 /** Manage the selected setup independently of the scores each tab can currently show. */
 export function ModelGroupControls({ benchmarkId, devUserId, ownerKind, audience, canEdit = true, isAdmin, keepComparisonFocus,
-  summary, summaryReadAt, scopeUnavailable, refetchSummary, pageScope, page, storedAt, createRequest, onCreateTaken }: ControlProps) {
+  summary, scopeUnavailable, refetchSummary, pageScope, page, storedAt, createRequest, onCreateTaken }: ControlProps) {
   const queryClient = useQueryClient();
   const ownerKey = modelGroupKey(ownerKind, devUserId, benchmarkId, audience);
   const ownerScope = JSON.stringify(ownerKey);
@@ -286,7 +299,8 @@ export function ModelGroupControls({ benchmarkId, devUserId, ownerKind, audience
   const editReset = useContext(CustomBenchmarkEditReset);
   const editorScope = JSON.stringify([ownerScope, editReset]);
   if (editing && editing.scope !== editorScope) setEditing(undefined);
-  // The request this panel mounted with, held until a summary allows the draft or one read since the click refuses it.
+  // The request this panel mounted with, held until there is a summary. The click reset it (STA-1233), so
+  // the one seen says whether the setup may change now.
   // Review findings (a failed read holds it; a mounted panel misses a later one) shown invalid: Retry here
   // opens what was asked, leaving Model groups drops it, and the bar that asks shows only without this panel.
   const [requested, setRequested] = useState(createRequest);
@@ -319,10 +333,7 @@ export function ModelGroupControls({ benchmarkId, devUserId, ownerKind, audience
   const [access, setAccess] = useState({ scope: accessScope, unavailable: scopeUnavailable, generation: 0 });
   if (access.scope !== accessScope || access.unavailable !== scopeUnavailable) setAccess({ scope: accessScope, unavailable: scopeUnavailable, generation: access.generation + 1 });
   const writable = canEdit && summary?.editable && !summary.archived && summary.task_count > 0 && mayChangeAudience(ownerKind, audience, isAdmin);
-  // A summary cached before the click may predate the first task, so its refusal is read again.
-  const outdated = requested !== undefined && !!summary && !writable && summaryReadAt < requested;
-  useEffect(/** Ask for a summary newer than the click, joining a read already on its way. */ () => { if (outdated) void refetchSummary({ cancelRefetch: false }); }, [outdated, refetchSummary]);
-  if (requested !== undefined && summary && !outdated) {
+  if (requested !== undefined && summary) {
     setRequested(undefined);
     // Dated at the click, so the draft waits for choices read since then.
     if (writable) setEditing({ create: true, key: requested, since: requested, scope: editorScope });
@@ -330,6 +341,8 @@ export function ModelGroupControls({ benchmarkId, devUserId, ownerKind, audience
 
   /** Open a draft, or replace the open one, which keeps the choices already read. */
   function openDraft(draft: { groupId?: string; copyId?: string; create?: boolean }) {
+    // A closed draft's read may still be running, and would answer this one.
+    if (!editing) forgetChoices(queryClient, ownerKey);
     const now = Date.now();
     setEditing({ ...draft, key: now, since: editing?.since ?? now, scope: editorScope });
   }

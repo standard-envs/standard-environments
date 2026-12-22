@@ -1931,7 +1931,7 @@ was pending. A failed read keeps the remembered choice, falling back to Standard
 is none. On datasets, `leaderboard_models_audience` can select which Model groups to show.
 Metrics reads the setup's `/summary` under the Leaderboard's own
 query key, and under Model groups draws the setup's board with its own lineup
-(`model_lineup`, ids `group:<saved group id>`, matched to the board's rows by their stored `group_id`, which a rename leaves unchanged, or by name on a board stored before it; a lineup saved before 2026-11-03 names each row by its board key, `group:c<prefix of the group id without dashes>` (eight characters, more when two ids share them), and is read as that saved group and rewritten once in the URL and the remembered selection) and no Standard group bar. While the address and the remembered selection name no rows, the board's lineup holds every row of the model page, of which the board keeps the first 20 it holds, in the page's order (`boardLineup` in `benchmark-analyze.tsx`, 2026-12-22, STA-1233). `selected` holds one row then, the model page's top row with graded attempts (its best-ranked group, as Standard takes its top leaderboard row), since a group not run yet has none to hand over; a custom benchmark's Task QA handoff and report reads, a launch from the run list and a dataset's baseline all read `selected`. Until 2026-12-22 the board drew that one row too, so that it showed what Task QA received, and Analyze opened on one group of many. The board is drawn once the model page has loaded, and a failed page read shows its error instead of a board.
+(`model_lineup`, ids `group:<saved group id>`, matched to the board's rows by their stored `group_id`, which a rename leaves unchanged, or by name on a board stored before it; a lineup saved before 2026-11-03 names each row by its board key, `group:c<prefix of the group id without dashes>` (eight characters, more when two ids share them), and is read as that saved group and rewritten once in the URL and the remembered selection) and no Standard group bar. Before the viewer chooses (2026-12-22, STA-1233), that is while the address and the remembered selection name no rows, a custom board under either grouping and a dataset's Model groups board draw every row of the leaderboard page they read (`boardLineup` in `benchmark-analyze.tsx`), and the board keeps the first 20 it holds, in the page's order. The default is never written; adding, removing or clearing writes the viewer's choice. A public dataset's Standard board starts on an empty `lineup`, which draws every run group. `selected` still holds one row then: the first, or under Model groups the first with graded attempts. It feeds a custom benchmark's Task QA handoff (that row and its ready report) and a dataset's run list, baseline, reports and launch; custom SE Analyze shows the report of the row whose View analysis was clicked. Until 2026-12-22 the board drew that one row too, to show what Task QA received, and Analyze opened on one group of many. The board is drawn once the model page has loaded, and a failed page read shows its error instead of a board.
 When the viewer selects Model groups, Metrics and custom SE Analyze show the same
 `Manage model groups` panel as Leaderboard. The panel uses the summary even before
 the first group or stored board exists. Dataset Metrics offers Yours and Public.
@@ -3014,8 +3014,8 @@ sent it nothing new and left its rows complete. Neither figure has been measured
 hosted network.
 The lineup's Collapse lineup / Expand lineup button hides or restores the selector and
 export controls on every board kind. At 1280 px and wider a closed lineup keeps its guidance
-and sector links. Below that width (`BELOW_DESKTOP`, STA-1233) it draws one line, the number
-of rows in the lineup and the button, so the pinned bar leaves the charts in view. There a
+and sector links. Below that width (`BELOW_DESKTOP`, STA-1233) it draws one line, the lineup's
+count or that no row is chosen, and the button, so the pinned bar leaves the charts in view. There a
 sector link, which shows only in the open lineup, closes it before the jump without saving
 that: only the button writes the stored choice.
 The controls stay mounted, preserving the open picker and export settings, and the choice
@@ -3026,7 +3026,7 @@ The sticky bar sits below the workspace header; ResizeObserver measures both hei
 so section jumps account for wrapping and the current expanded or collapsed height.
 The board omits the former final calculation-method paragraph and source citations.
 
-With no `compare` (Standard) or `model_lineup` (Model groups) in the address and none remembered, a custom board and a dataset's Model groups board open on every row, up to 20, while `selected`, which Task QA, SE Analyze and the baseline read, holds the first row alone (2026-12-22, STA-1233). The default is drawn, never written to the address or the remembered selection; adding, removing or clearing writes the viewer's choice. A public dataset's Standard board starts on an empty `lineup`, which draws every run group.
+What the lineup and `selected` hold before the viewer chooses is stated under [Reading a board](#reading-a-board) (STA-1233).
 
 Selection changes only change the lineup drawn from the stored document, up to 20
 run groups, and a restored or shared selection naming more keeps the first 20 for

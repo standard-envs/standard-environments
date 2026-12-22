@@ -1021,9 +1021,11 @@ it("shows 'No complete round yet.' only for known new empty statistics and never
   };
   serve({ board: emptyStats });
   const view = render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-    <AnalyzeBoard source={SOURCE} userId="u1" limit={8} selected={[]} select={vi.fn()} rowIdOf={row} />
+    <AnalyzeBoard source={SOURCE} userId="u1" limit={8} selected={[]} select={vi.fn()} rowIdOf={row} attention={() => <p>Worth analyzing</p>} />
   </QueryClientProvider>);
   const emptyNotice = await screen.findByText("No complete round yet.");
+  // The host's block counts the board's rows, and there are none.
+  expect(screen.queryByText("Worth analyzing")).toBeNull();
   expect(emptyNotice).toBeInTheDocument();
   expect(emptyNotice.className).toContain("text-warn");
   expect(emptyNotice.className).not.toContain("text-muted");
@@ -1035,9 +1037,13 @@ it("shows 'No complete round yet.' only for known new empty statistics and never
   // Legacy board without full_rounds marker (empty or partial) must not show the empty-complete notice.
   const legacyEmpty = { ...emptyStats, full_rounds: undefined };
   serve({ board: legacyEmpty });
-  mount([]);
+  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <AnalyzeBoard source={SOURCE} userId="u1" limit={8} selected={[]} select={vi.fn()} rowIdOf={row} attention={() => <p>Worth analyzing</p>} />
+  </QueryClientProvider>);
   await screen.findByRole("region", { name: "Lineup" });
   expect(screen.queryByText("No complete round yet.")).toBeNull();
+  // A board that keeps its lineup keeps the host's block.
+  expect(screen.getByText("Worth analyzing")).toBeInTheDocument();
   cleanup();
 
   const legacyPartial = {

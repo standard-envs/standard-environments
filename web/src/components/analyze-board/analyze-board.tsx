@@ -368,7 +368,7 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
     m, lineup, T: theme, tau, colorOf: (id) => { const i = m.ids.indexOf(id); return i < 0 ? null : PALETTE[i % PALETTE.length]; },
   } : null), [m, lineup, theme, tau]);
 
-  // A rebuilt board lists only rows with a complete round, so one with none draws no lineup and no card.
+  // A rebuilt board lists only rows with a complete round, so one with none draws no lineup, card or host block.
   // Review finding (STA-1233, this can leave a blank page) does not hold: emptyComplete draws "No complete
   // round yet." unless the board is held, recalculating, stale or failed to refresh, and each draws a line.
   const noRunGroup = !!m && isFullRounds(m) && !m.ids.length;
@@ -472,7 +472,7 @@ export function AnalyzeBoard({ source, revision, scores, userId, selected, selec
     {read.isRefetchError ? <p role="status" className="text-sm text-warn">Could not refresh ({read.error?.message}); showing the statistics last read.</p> : null}
     {read.data.scores_stale ? <p role="status" className="text-sm text-warn">Some scores are out of date and queued for recalculation.</p> : null}
     {emptyComplete ? <p role="status" className="text-sm text-warn">No complete round yet.</p> : null}
-    {attention?.(m, read.data.computed_at)}
+    {noRunGroup ? null : attention?.(m, read.data.computed_at)}
 
     {noRunGroup ? null : <>
     <section ref={lineupElement} aria-label="Lineup" style={{ top: offsets.header }} className="sticky z-10 space-y-2 rounded border border-border-soft bg-panel p-3">

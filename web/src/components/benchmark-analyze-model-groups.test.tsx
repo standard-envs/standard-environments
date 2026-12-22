@@ -1253,25 +1253,51 @@ it("offers Create model group on Standard Analyze and opens a new one, reading n
   expect(screen.getByRole("button", { name: "Model groups" })).toHaveAttribute("aria-pressed", "true");
 });
 
-it("opens the asked draft on Analyze when tasks were added since the setup was last read", /** The held summary stays fresh for 30 s, as on the app's client. */ async () => {
+it.each([
+  ["opens the asked draft on Analyze when tasks were added since the setup was last read", 0, 1, false],
+  ["opens none on Analyze when a new read still finds no task", 0, 0, false],
+  ["opens none on Analyze when the tasks are gone since the setup was last read", 1, 0, false],
+  ["opens the asked draft on Analyze past a read begun before the click", 0, 1, true],
+] as const)("%s", /** The held summary stays fresh for 30 s, as on the app's client. */ async (_, first, later, inFlight) => {
   window.history.replaceState(null, "", "/?view=analyze");
   noModelGroups();
   const answered = vi.mocked(fetchCustomBenchmarkJson).getMockImplementation()!;
-  let tasks = 0;
-  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path, init) => path.includes("/model-groups/summary") ? settings({ groups: [], task_count: tasks }) : answered(path, init));
+  let tasks: number = first, holding = false, release = () => {};
+  vi.mocked(fetchCustomBenchmarkJson).mockImplementation(async (path, init) => {
+    if (!path.includes("/model-groups/summary")) return answered(path, init);
+    const answer = settings({ groups: [], task_count: tasks });
+    if (!holding) return answer;
+    holding = false;
+    return new Promise((resolve) => { release = () => resolve(answer); });
+  });
   let clock = Date.now();
   const now = vi.spyOn(Date, "now").mockImplementation(() => clock);
   onTestFinished(() => now.mockRestore());
   const user = userEvent.setup();
-  mount("custom", new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } }), undefined, false, true);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 30_000 } } });
+  mount("custom", client, undefined, false, true);
   await screen.findByRole("button", { name: "Create group" });
   await user.click(screen.getByRole("button", { name: "Model groups" }));
-  await screen.findByText(/No visible task families are available/);
+  await screen.findByRole("region", { name: "Manage model groups" });
+  if (inFlight) {
+    holding = true;
+    act(() => { void client.invalidateQueries({ predicate: (query) => query.queryKey.includes("summary") }); });
+  }
   await user.click(screen.getByRole("button", { name: "Standard" }));
-  tasks = 1;
+  tasks = later;
   clock += 1000;
   await user.click(await screen.findByRole("button", { name: "Create model group" }));
-  expect(await screen.findByRole("heading", { name: "Create model group" })).toBeInTheDocument();
+  // A read held from before the click lands after it, with the count of its own time.
+  await act(async () => release());
+  await screen.findByRole("region", { name: "Manage model groups" });
+  if (later) expect(await screen.findByRole("heading", { name: "Create model group" })).toBeInTheDocument();
+  else {
+    expect(await screen.findByText(/No visible task families are available/)).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Create model group" })).not.toBeInTheDocument();
+  }
+  // The click forgets only the model setup: Standard's group bar is drawn as before.
+  await user.click(screen.getByRole("button", { name: "Standard" }));
+  expect(screen.getByRole("button", { name: "Create group" })).toBeInTheDocument();
 });
 
 it.each([
