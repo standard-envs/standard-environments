@@ -81,6 +81,7 @@ export function AgentDropdown({
     };
     document.addEventListener("mousedown", pressed);
     return () => document.removeEventListener("mousedown", pressed);
+    // `dismiss` only calls state setters, so a new one each render changes nothing here.
   }, [open]);
 
   /** Arrows walk the search box and the rows, Enter takes a match, Escape closes. */
@@ -104,7 +105,7 @@ export function AgentDropdown({
     // Enter in a text box would submit the form around the picker.
     if (event.key === "Enter" && typing) {
       event.preventDefault();
-      // The current pick stays listed while searching, so Enter passes it over for a match.
+      // Passes over the current pick, which stays listed, for the first match of any kind, a CLI included.
       if (query) (rows.find((row) => row.getAttribute("aria-selected") !== "true") ?? rows[0])?.click();
       return;
     }

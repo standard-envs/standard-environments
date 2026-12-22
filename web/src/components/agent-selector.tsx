@@ -748,6 +748,7 @@ export function AgentSelector({
     {},
   );
   const atCap = maxTargets !== undefined && targets.length >= maxTargets;
+  // `dropdown` is for a single pick: its one caller, `plugins.tsx`, passes `maxTargets={1}`.
   const picksInDropdown = dropdown && !targetLocked;
   // At the cap a pick replaces the last target, so that target is not a peer.
   const peers = atCap ? targets.slice(0, -1) : targets;
