@@ -320,7 +320,7 @@ does not stop a body for being idle or for how long it has been sending (STA-499
 The Node server still uses its default 300 s request timeout; `images/web/reuse-port.cjs` does not change it.
 The streamed upload paths are `POST /bundles`, `/harnesses/versions`, `/mcp-catalog/servers`
 (STA-473, 2026-12-05), `/docs/images`, `/docs/videos`, `/skill-overlays`,
-`/rounds/{id}/analyses`, `/analyses`, and `PUT /uploads/{id}/files/{n}`
+`/rounds/{id}/analyses`, `/analyses`, `/workflows/{id}/batches` (STA-1139), and `PUT /uploads/{id}/files/{n}`
 (`/skill2env/sources/upload` left this list on 2026-11-21 with the Skill2Env tile).
 `se push` no longer sends task bytes through
 the bridge: only its upload session's file list, target pages and finalize pass here, and its
@@ -329,7 +329,7 @@ proxied request and passes on only its first 10 MB, so an upload through it arri
 route handler reads the WorkOS session from the cookie with AuthKit's `authkit()` instead of
 `withAuth()`, and puts AuthKit's session cookie writes (refreshed or cleared, never the
 sign-in verifier) on the response, sent when the upload is answered, as the proxy's were. A presented key is not verified until the API reads the body, so on
-every other route its body is capped at 1 MiB (413). An upload session's file list (`POST /uploads`) is held to that 1 MiB on the sign-in lanes too. Documentation image requests have an 8 MiB plus 64 KiB multipart limit in every bridge lane and at the API. Documentation video requests have no size limit in any bridge lane or at the API. Harness and MCP server archives (`POST /harnesses/versions`, `/mcp-catalog/servers`; STA-489, 2026-12-12) have no limit on one archive's compressed size in any bridge lane or at the API, but both still unpack to at most 128 MiB and 10,000 files, saved harness versions count against their owner's 1 GiB of compressed bytes, and Cloudflare's edge limits a request body by plan. The API holds two uploads per user after
+every other route its body is capped at 1 MiB (413). An upload session's file list (`POST /uploads`) is held to that 1 MiB on the sign-in lanes too. A live workflow batch may be 64 MiB in every bridge lane, the API's own limit (`MAX_LIVE_STREAM_BYTES`); the API checks its key before it reads the body. Documentation image requests have an 8 MiB plus 64 KiB multipart limit in every bridge lane and at the API. Documentation video requests have no size limit in any bridge lane or at the API. Harness and MCP server archives (`POST /harnesses/versions`, `/mcp-catalog/servers`; STA-489, 2026-12-12) have no limit on one archive's compressed size in any bridge lane or at the API, but both still unpack to at most 128 MiB and 10,000 files, saved harness versions count against their owner's 1 GiB of compressed bytes, and Cloudflare's edge limits a request body by plan. The API holds two uploads per user after
 sign-in (`deps.upload_slot`) on bundle, overlay, analysis and upload session routes, including open and finalize, whichever keys
 or sessions they use, so one user's self-issued keys cannot hold every upload reader on those routes (429). Harness and MCP archive pushes have no per-user limit in the API (STA-489). FastAPI still
 authenticates every protected call independently. The bridge default is 256 MiB plus 1 MiB
@@ -470,7 +470,8 @@ the shared initiate-login URL with one developer's localhost address.
    live keys only. Since 2026-12-22 (STA-1138, ADR-0079), `POST /settings/api-keys`
    also accepts an optional `workflow_id` for a `trace_folders.folder_id` owned by
    the caller (404 otherwise), and `ApiKeyRead` returns `workflow_id`.
-   Only a key made for a workflow may send live steps to it (403 otherwise, STA-1139).
+   `POST /workflows/{workflow_id}/batches` refuses any key not made for that workflow
+   with 403 (STA-1139).
    Every create and revoke, here or by the operator CLI, writes an
    `api_key_events` row (`owner` or `operator`).
 

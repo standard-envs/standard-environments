@@ -388,7 +388,8 @@ A sharee or stranger signed in gets 404. Batches skip the prepaid credit check.
    session, as `end_run` does.
 
 If the API stops between 4 and 5, the retry finds the object there. The row then takes its
-counts from that object and not from the retry, because the object is what readers get. If
+steps, tokens, cost and model from that object and not from the retry, because the object is
+what readers get. Its `byte_count` grows by the retry's own request size. If
 the workflow was deleted meanwhile, step 5 finds no rows, deletes the object it wrote and
 answers 403.
 
@@ -399,8 +400,8 @@ Names must be printable text. A lane and run name together, or a CLI and session
 together, are at most 2,600 bytes, the measured index limit `MODEL_ID_MAX_BYTES`. A lane is
 one folder of the stored path: no `/` or `\`, not `.` or `..`, and at most 255 bytes, since a
 GCS object name stops at 1,024 bytes and the rest of the run's path shares it. Any other
-name is a 422. A body over 64 MiB is a 413, since the live reader takes no larger batch
-(`MAX_LIVE_STREAM_BYTES`).
+name is a 422, as is a step id over 2,147,483,647, the `step_count` column's limit. A body over 64 MiB is a 413, since the live reader takes no larger batch
+(`MAX_LIVE_STREAM_BYTES`). The web bridge streams the batch route with the same limit.
 
 **Storage.** Each run has one folder in the CAS bucket, placed as rex-agent-teams saves a
 run, with the workflow as the root:
@@ -417,7 +418,7 @@ app that stores files locally keeps them under `<data_dir>/workflow-traces`. Del
 workflow deletes its run and session rows by cascade. Its stored batches stay until STA-1207
 deletes them.
 
-**Volume.** Each accepted batch adds its size to `trace_sessions.byte_count`. The first end
+**Volume.** Each accepted batch adds its request's size to `trace_sessions.byte_count`. The first end
 of a session records that total as one zero-charge ingress event keyed by the session id
 ([transfer metering](../adrs/adr-0048-per-user-transfer-metering.md)). A session nobody ends,
 and batches after that first end, add no event.

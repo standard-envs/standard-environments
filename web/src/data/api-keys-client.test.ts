@@ -104,4 +104,13 @@ describe("api-keys-client reaches_models", /** Check reaches_models on both key 
       ["bbbbbbbbbbbb", null],
     ]);
   });
+
+  it("sends an empty workflow id for the API to refuse", /** Dropping it would make a key for no workflow. */ async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(jsonResponse({ detail: "invalid" }, 422));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(createApiKey("wf-laptop", 30, "")).rejects.toThrow();
+
+    expect(JSON.parse(String(fetchMock.mock.calls[0][1]?.body))).toMatchObject({ workflow_id: "" });
+  });
 });

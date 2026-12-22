@@ -234,6 +234,9 @@ class TraceSession(Base):
         sa.CheckConstraint("step_count >= 0", name="step_count_nonnegative"),
         sa.CheckConstraint("total_tokens >= 0", name="total_tokens_nonnegative"),
         sa.CheckConstraint("byte_count >= 0", name="byte_count_nonnegative"),
+        sa.CheckConstraint(
+            "estimated_cost_usd >= 0", name="estimated_cost_usd_nonnegative"
+        ),
         sa.Index(
             "ix_trace_sessions_trace_group_id",
             "trace_group_id",

@@ -35,6 +35,7 @@ LANE_MAX_BYTES = 255
 DEFAULT_LANE = "default"
 _PLAIN_ID = re.compile(r"[A-Za-z0-9-]+")
 _BIGINT_MAX = 2**63 - 1
+_INTEGER_MAX = 2**31 - 1
 #: Stored batches name no file: the reader's model asks for a cursor, and the sender's
 #: path and inode stay on its machine.
 _NO_CURSOR = LiveTailCursor(
@@ -141,6 +142,8 @@ class SessionBatch(BaseModel):
                 raise ValueError("each step needs a step_id counting from 1")
             if step_id != first + offset:
                 raise ValueError("step ids must follow each other with no gap")
+            if step_id > _INTEGER_MAX:
+                raise ValueError(f"a step id is at most {_INTEGER_MAX}")
         return self
 
 
@@ -281,14 +284,13 @@ async def add_batch(
     wrote = await store.write_new(name, body)
     if not wrote:
         # An earlier try stored this number and never reached the row. Its object is
-        # what readers see, so the row takes its counts and not this request's. It is
-        # whole, since both stores write all or nothing; only a deletion removes it.
+        # what readers see, so the row takes its steps, but this request's own size. It
+        # is whole, since both stores write all or nothing; only a deletion removes it.
         try:
             body = await store.read_prefix(name, MAX_LIVE_STREAM_BYTES)
         except NamedObjectMissing as exc:
             raise WorkflowGone from exc
         record = await asyncio.to_thread(LiveStepBatch.model_validate_json, body)
-        n_bytes = len(body)
     try:
         return await _record(
             sessions, workflow_id, place, batch, record, n_bytes=n_bytes, wrote=wrote

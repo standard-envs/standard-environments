@@ -29,7 +29,7 @@ import ge_api.services.capabilities as capabilities
 import ge_api.services.round_registry_ask as round_registry_ask
 import ge_api.services.score_drain as score_drain
 import ge_core.adapters.factory as storage_factory
-from ge_api import cli
+from ge_api import cli, deps
 from ge_api.deps import CurrentUser, WorkOSProfiles
 from ge_api.main import create_app, lifespan
 from ge_api.performance import SLOW_STEP_CPU_SECONDS, _count_gc
@@ -107,6 +107,7 @@ def configure_gcs_environment(
         str(GCS_KWARGS["signing_service_account"]),
     )
     monkeypatch.setattr(storage_factory, "GcsStorage", record)
+    monkeypatch.setattr(deps, "GcsNamedObjectStore", RecordingGcsStorage)
     get_settings.cache_clear()
     return constructed
 
@@ -506,7 +507,8 @@ async def test_lifespan_wires_workos_recovery_into_oidc_authentication(
 async def test_api_process_starts_with_configured_gcs_storage(
     lifespan_stubs: LifespanStubs, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The API builds primary and artifact storage from the configured GCS backend."""
+    """The API builds primary, artifact and live batch storage from the configured GCS
+    backend, and closes each once."""
     constructed = configure_gcs_environment(monkeypatch)
     app = create_app(ApiSettings())
     async with lifespan(app):
@@ -515,9 +517,15 @@ async def test_api_process_starts_with_configured_gcs_storage(
         assert isinstance(primary, RecordingGcsStorage)
         assert isinstance(artifacts, RecordingGcsStorage)
         assert artifacts is not primary
+        batches = app.state.workflow_trace_store
+        assert isinstance(batches, RecordingGcsStorage)
 
     assert constructed == [(GCS_BUCKET, GCS_KWARGS)] * 2
-    assert primary.close_calls == artifacts.close_calls == 1
+    assert (batches.bucket, batches.kwargs["project"]) == (
+        GCS_BUCKET,
+        GCS_KWARGS["project"],
+    )
+    assert primary.close_calls == artifacts.close_calls == batches.close_calls == 1
 
 
 async def test_api_and_canonical_cli_share_object_storage_factory(

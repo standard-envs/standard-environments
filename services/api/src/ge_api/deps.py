@@ -157,29 +157,30 @@ def get_live_relay_store(request: Request) -> LiveRelayStore:
     return live_relay_store
 
 
-async def get_workflow_trace_store(request: Request) -> CreateOnlyObjectStore:
-    """The store of live workflow batches, one client per process: the CAS bucket's
-    named objects, or a data folder where the app keeps its files locally."""
-    # Async, so two first requests cannot each build a client in a worker thread.
-    cached = getattr(request.app.state, "workflow_trace_store", None)
-    if cached is not None:
-        return cast(CreateOnlyObjectStore, cached)
-    settings = get_services(request).settings
+def build_workflow_trace_store(settings: Settings) -> CreateOnlyObjectStore:
+    """The store of live workflow batches: the CAS bucket's named objects, or a data
+    folder where the app keeps its files locally."""
     storage = settings.storage
-    store: CreateOnlyObjectStore
     match storage.backend:
         case StorageBackend.LOCAL:
-            store = LocalNamedObjectStore(settings.data_dir / "workflow-traces")
+            return LocalNamedObjectStore(settings.data_dir / "workflow-traces")
         case StorageBackend.GCS:
             assert storage.bucket is not None
             assert storage.project is not None
-            store = GcsNamedObjectStore(
+            return GcsNamedObjectStore(
                 storage.bucket,
                 project=storage.project,
                 http_pool_size=storage.http_pool_size,
             )
-    request.app.state.workflow_trace_store = store
-    return store
+
+
+def get_workflow_trace_store(request: Request) -> CreateOnlyObjectStore:
+    """The one store of live workflow batches, which the lifespan builds."""
+    store = getattr(request.app.state, "workflow_trace_store", None)
+    if store is None:
+        store = build_workflow_trace_store(get_services(request).settings)
+        request.app.state.workflow_trace_store = store
+    return cast(CreateOnlyObjectStore, store)
 
 
 WorkflowTraceStore = Annotated[CreateOnlyObjectStore, Depends(get_workflow_trace_store)]

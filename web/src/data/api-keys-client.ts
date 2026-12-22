@@ -97,9 +97,9 @@ export async function createApiKey(
   expiresInDays: number,
   workflowId?: string | null,
 ): Promise<CreatedApiKey> {
-  const body = workflowId
-    ? { label, expires_in_days: expiresInDays, workflow_id: workflowId }
-    : { label, expires_in_days: expiresInDays };
+  const body = workflowId === undefined || workflowId === null
+    ? { label, expires_in_days: expiresInDays }
+    : { label, expires_in_days: expiresInDays, workflow_id: workflowId };
   const payload = await apiKeysRequest("", {
     method: "POST",
     headers: { "content-type": "application/json" },

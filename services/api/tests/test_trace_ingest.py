@@ -190,7 +190,7 @@ async def _names(store: LocalNamedObjectStore) -> list[str]:
     return [name.rsplit("/", 1)[-1] async for name in store.names("")]
 
 
-async def test_a_crash_before_the_row_takes_counts_from_the_stored_object(
+async def test_a_crash_before_the_row_takes_steps_from_the_stored_object(
     database: Database, store: LocalNamedObjectStore
 ) -> None:
     """The retry holds a third step the stored object lacks: a row that counted it
@@ -198,11 +198,13 @@ async def test_a_crash_before_the_row_takes_counts_from_the_stored_object(
     await _add(database, store, _batch(1, 1, 2))
     assert database.session is not None
     database.session.last_batch = database.session.step_count = 0
+    database.session.byte_count = 0
 
     receipt = await _add(database, store, _batch(1, 1, 2, 3))
 
     assert (receipt.stored, receipt.last_batch, receipt.last_step_id) == (False, 1, 2)
     assert database.session.step_count == 2
+    assert database.session.byte_count == 100
 
 
 async def test_batches_read_back_through_the_live_reader(
@@ -672,14 +674,18 @@ async def test_the_storage_backend_alone_picks_where_batches_go(
         return LocalNamedObjectStore(tmp_path / "cloud")
 
     monkeypatch.setattr(deps, "GcsNamedObjectStore", cloud)
-    monkeypatch.setattr(
-        deps, "get_services", lambda _request: SimpleNamespace(settings=settings)
-    )
-    request: Any = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
 
-    store = await deps.get_workflow_trace_store(request)
-    await store.write_new("a", b"1")
+    await deps.build_workflow_trace_store(settings).write_new("a", b"1")
 
     in_cloud = backend is StorageBackend.GCS
     assert opened == (["cas"] if in_cloud else [])
     assert (tmp_path / "workflow-traces" / "a").exists() is not in_cloud
+
+
+def test_a_step_id_past_its_column_is_invalid() -> None:
+    """Stored first, it would fail the row and leave every retry on that object."""
+    last = 2**31 - 1
+
+    assert _batch(1, last).steps[0]["step_id"] == last
+    with pytest.raises(ValidationError):
+        _batch(1, last, last + 1)

@@ -84,10 +84,12 @@ and trace-to-skill without slowing the single-process API.
      defaults to `default` when `SE_WORKFLOW_LANE` is unset; validated as a single safe
      path segment — no `/`, `\`, `.`, `..`, or control characters), `name` (unique with
      `(workflow_id, lane)`), `folder` (not null, unique with `(workflow_id, lane)`,
-     generated once on creation as `<YYYY-MM-DD-HHMMSS>-<id8>` in UTC from the first 8
-     characters of the lead session id, or `run_id` when non-alphanumeric/`-`, started
-     by a service caller, or already taken in the lane by another run), nullable `source_url` (`http://` or `https://` check
-     constraint), `started_at`, `last_event_at`, `ended_at`.
+     generated once on creation as `<YYYY-MM-DD-HHMMSS>-<id8>` in UTC), nullable
+     `source_url` (`http://` or `https://` check constraint), `started_at`,
+     `last_event_at`, `ended_at`. `<id8>` is the first 8 characters of the lead session
+     id. It is the first 8 of `run_id` instead when a service caller starts the run, when
+     the lead id has characters other than letters, digits and `-`, or when another run
+     in the lane already has that folder.
    - `trace_sessions`: `session_id`, `run_id` (`ON DELETE CASCADE`), `cli` (open text,
      no fixed enum), `cli_session_id` (unique per `(run_id, cli)`), nullable
      `parent_cli_session_id` (stored by name because a subagent's first batch may arrive
@@ -124,8 +126,8 @@ and trace-to-skill without slowing the single-process API.
    - `POST /workflows/{workflow_id}/batches` and `POST /workflows/{workflow_id}/end`
      accept an SE key whose `api_keys.workflow_id` equals the path `workflow_id` (any
      other key gets 403; `end` also accepts the workflow owner's browser session). The
-     key and workflow check runs before reading the request body; parsing, validation,
-     and server-side re-masking run off the event loop. Name fields (`run`, `seat`,
+     batch route checks the key before it reads the body; its parsing, validation and
+     server-side re-masking run off the event loop. Name fields (`run`, `seat`,
      `cli`, `session`, `parent_session`) and `lane` reject control characters, unsafe
      path segments, and oversized values with 422.
    - Numbered batches start at 1 with no gaps (`409` `batch_gap` or `step_gap` returns
@@ -195,6 +197,11 @@ and trace-to-skill without slowing the single-process API.
 - Subsequent tickets in STA-1104 must keep `plans/contract.md` and this ADR synchronized
   as each piece lands.
 - A compromised workflow key has ordinary SE key privileges until revoked in Settings.
-- The write routes share the API's one event loop. At 50 batches a second they slow page
-  reads, so LOAD-1139's target is not met; the measurements are under "Load" in
-  [trace data](../architectures/trace-data.md).
+- The write routes share the API's one event loop, and the first version ships without
+  meeting LOAD-1139's target of no measurable change in read p95 at 50 batches a second.
+  Measured on 2026-12-22 with the server held to two cores, p95 for a user's own `/tasks`,
+  forks and the run page was 14 to 24, 25 to 35 and 43 to 61 ms with no batches, 31, 33
+  and 74 ms at 10 batches a second, and 293, 401 and 448 ms at 50
+  ([trace data](../architectures/trace-data.md), "Load").
+  A separate process for the two write routes is proposed and not yet decided by the
+  principal.

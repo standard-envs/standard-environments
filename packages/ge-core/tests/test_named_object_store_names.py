@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import io
+import os
+import threading
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -258,6 +260,24 @@ async def test_local_write_new_keeps_the_first_bytes(tmp_path: Path) -> None:
     assert (first, second) == (True, False)
     assert await store.read("users/u/a.jsonl") == b"first"
     assert [name async for name in store.names("users/")] == ["users/u/a.jsonl"]
+
+
+async def test_local_write_new_leaves_the_event_loop_free(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A slow disk must hold up one worker thread, not every other request."""
+    threads: list[int] = []
+    link = os.link
+
+    def watched(source: Path, target: Path) -> None:
+        """Note the thread, then link as usual."""
+        threads.append(threading.get_ident())
+        link(source, target)
+
+    monkeypatch.setattr(os, "link", watched)
+    assert await LocalNamedObjectStore(tmp_path).write_new("a", b"1") is True
+
+    assert threads and threading.get_ident() not in threads
 
 
 async def test_gcs_write_new_asks_the_bucket_to_refuse_a_taken_name() -> None:

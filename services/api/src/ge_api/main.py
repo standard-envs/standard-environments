@@ -36,6 +36,7 @@ from ge_api.db.session import (
     dispose_engine,
     get_sessionmaker,
 )
+from ge_api.deps import build_workflow_trace_store
 from ge_api.openapi_ids import operation_id
 from ge_api.performance import TimedFastAPI, time_loop_steps
 from ge_api.routers import (
@@ -318,6 +319,7 @@ async def _ports_lifespan(
             core_settings, api_settings, artifact_storage
         )
         app.state.original_artifact_storage = original_artifact_storage
+        app.state.workflow_trace_store = build_workflow_trace_store(core_settings)
         configure_runner_publications(app.state.services)
         app.state.model_catalogs = build_model_catalog_service(
             app.state.services.model_gateway,

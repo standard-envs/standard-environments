@@ -89,6 +89,10 @@ class LocalNamedObjectStore:
 
     async def write_new(self, name: str, data: bytes) -> bool:
         """Write *name* if it is free; False, leaving it as it was, when it is not."""
+        return await asyncio.to_thread(self._write_new, name, data)
+
+    def _write_new(self, name: str, data: bytes) -> bool:
+        """The file work of `write_new`, for a worker thread."""
         path = self._path(name)
         path.parent.mkdir(parents=True, exist_ok=True)
         # A link fails on a taken name, and no reader ever sees a half-written file. A
