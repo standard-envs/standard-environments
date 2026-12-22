@@ -261,6 +261,14 @@ def test_the_bundled_list_wins_for_an_anthropic_slash_name(monkeypatch) -> None:
     ) == pytest.approx(9_000)
 
 
+def test_a_bedrock_slash_name_keeps_the_region_price() -> None:
+    """bedrock/<region form> costs the same as the region form on its own."""
+    usage = {"input_tokens": 1_000_000, "output_tokens": 0}
+    assert live_cost.estimate_live_cost(
+        "bedrock/us.anthropic.claude-sonnet-5-6", usage
+    ) == live_cost.estimate_live_cost("us.anthropic.claude-sonnet-5-6", usage)
+
+
 def test_unknown_model_is_unpriced() -> None:
     assert (
         live_cost.estimate_live_cost(

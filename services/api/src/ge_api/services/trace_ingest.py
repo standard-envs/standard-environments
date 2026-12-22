@@ -507,6 +507,8 @@ def _step_cost(step: dict[str, Any]) -> float | None:
     writes = extra.get("cache_creation_input_tokens")
     if writes is None:
         writes = extra.get("cache_write_input_tokens", 0)
+    # A step that names no 1-hour count is priced at the 5-minute rate. The
+    # projector's `_metrics` folds cache writes into one total; no live reader uses it.
     usage = {
         "input_tokens": metrics.get("prompt_tokens"),
         "output_tokens": metrics.get("completion_tokens"),
@@ -524,7 +526,14 @@ def _recovered(body: bytes) -> tuple[LiveStepBatch, float | None]:
 
 
 def _price_steps(steps: list[dict[str, Any]]) -> float | None:
-    """The sum of the steps' prices, or ``None`` when one agent step has none."""
+    """The sum of the steps' prices, or ``None`` when one agent step has none.
+
+    Review (PR 4341): price the batch in one LiteLLM call. Measured in the lane,
+    scaled up from smaller inputs: pricing the smallest steps costs 0.659 us/byte
+    against 1.660 for masking one step of short strings, which main does today.
+    A sum of steps cannot be priced at once, since a long prompt has a higher rate.
+    Both wait on live uploads in their own process (STA-1273).
+    """
     total = 0.0
     for step in steps:
         cost = _step_cost(step)

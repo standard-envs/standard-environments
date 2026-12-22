@@ -121,7 +121,7 @@ def estimate_live_cost(model_name: str | None, usage: dict[str, Any]) -> float |
                 and bare_pricing.get("litellm_provider") == provider
             ):
                 pricing_name = bare_name
-            elif provider == "anthropic":
+            elif provider in ("anthropic", "bedrock"):
                 published = _current_claude_price(bare_name)
         if pricing_name is None and published is None:
             return None
