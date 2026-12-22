@@ -58,3 +58,27 @@
   kind: reread
   status: pass
   method: "Checked own-key price matching against ProviderUpstream, OpenRouterModelIndex and ModelCatalogService for freshness, normalization and ambiguity. Other sections were not reread."
+- note: "okf/architectures/platform-gateway.md"
+  by: "codex/sta-1076-team-preview-compute-cost"
+  at: "2026-12-22T09:05:31.569644Z"
+  kind: reread
+  status: pass
+  method: "Checked the Prices paragraph against price_plans, admission_snapshot, stored_gateway_models and the OpenRouter price and model indexes for direct selection, freshness, normalization and ambiguity. Other sections were not reread."
+- note: "okf/architectures/two-vm-gcp-batch.md"
+  by: "codex/sta-1076-team-preview-compute-cost"
+  at: "2026-12-22T09:05:34.063626Z"
+  kind: reread
+  status: pass
+  method: "Compared Hosted team sizing with declared_task, hosted_team_resources, hosted_team_shape, the Batch adapter and plan_version. Checked phase peaks, floor, reserve and omitted preview inputs. Other sections were not reread."
+- note: "okf/architectures/run-submission.md"
+  by: "codex/sta-1076-team-preview-compute-cost"
+  at: "2026-12-22T09:05:36.535004Z"
+  kind: reread
+  status: pass
+  method: "Compared the team preview sizing and pricing paragraphs with plan_version, hosted_team_resources and price_plans for limits, eligibility, session release, page batching and lookup scope. Other sections were not reread."
+- note: "okf/architectures/ui-lab-consoles.md"
+  by: "codex/sta-1076-team-preview-compute-cost"
+  at: "2026-12-22T09:05:39.074671Z"
+  kind: reread
+  status: pass
+  method: "Compared the trial preview paragraph with TeamSetup, plan_version, hosted_team_resources and the custom benchmark guide for peak estimates, exclusions and unavailable display. Other sections were not reread."

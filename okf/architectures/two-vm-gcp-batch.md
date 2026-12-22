@@ -1415,7 +1415,12 @@ a failed bundle read, an unparseable Compose file or an unreadable declared
 limit or replica count leaves no shape or kept quota need. Ordinary jobs
 keep the Compose fallback described above.
 
-`shape.hosted_team_shape` takes the largest vCPU, memory and storage totals
+`shape.hosted_team_shape` and the [team preview](run-submission.md#team-workflow-preview-sta-1070)
+share `hosted_team_resources`. The preview uses the roster and `task.toml`
+without Compose services, operator requests or verifier overlap. Batch also
+uses the bundle and frozen descriptor and sizes the disk and deadline.
+
+The calculation takes the largest vCPU, memory and storage totals
 independently across these intervals. Add each interval's operator requests
 times their replicas, including sidecars, caches, fixtures and evidence still
 on disk. Declare a retained file in each interval that holds it.

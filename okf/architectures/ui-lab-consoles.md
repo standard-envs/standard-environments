@@ -510,6 +510,9 @@ Grading uses the standard judge picker once for the selection. Preview trials
 opens a review of the judge, rounds, concurrency and rosters even when the plan
 has not changed. Each task shows its estimated per-trial machine and per-task peak
 concurrent footprint when available, or an unavailable-shape notice otherwise.
+The estimate uses the roster and `task.toml` with a separate verifier phase.
+It excludes Compose services and operator requests. GPU demand, invalid kernel
+metadata or a machine family that cannot fit the request leave no estimate.
 Available seat and judge token rates are shown per million input and output
 tokens; unavailable seats are counted as unpriced. The preview
 cannot submit a job. The published dataset launch form is unchanged.

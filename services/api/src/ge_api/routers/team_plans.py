@@ -55,8 +55,7 @@ from ge_core.gcp_batch.machine_types import machine_shape
 from ge_core.gcp_batch.shape import (
     InvalidHostKernelMin,
     declared_task,
-    sized_for,
-    team_vm_resources,
+    hosted_team_resources,
 )
 from ge_core.models.credential import (
     RUNNABLE_HEALTH,
@@ -214,15 +213,14 @@ def plan_version(
     compute = None
     if machine_type and team["members"]:
         try:
-            declared = declared_task(raw)
-        except InvalidHostKernelMin:
-            declared = None
-        selected = None
-        if declared is not None:
-            cpus, memory = team_vm_resources(declared, n_agents=len(team["members"]))
-            selected = sized_for(
-                machine_type, cpus, memory, at_once=1, declared=True, reserve=True
+            demand = hosted_team_resources(
+                declared_task(raw),
+                seat_count=len(team["members"]),
+                machine_type=machine_type,
             )
+        except InvalidHostKernelMin:
+            demand = None
+        selected = demand[0].sized(machine_type) if demand else None
         shape = machine_shape(selected) if selected else None
         if selected and shape:
             peak = min(grid.count * rounds, concurrency)
@@ -438,34 +436,48 @@ async def price_plans(
             else:
                 judge_model = selector
         judge = quote("Judge", judge_model, rate(judge_route, body.judge.credential_id))
-    for task_id, plan in output.items():
-        if plan is None:
-            continue
-        seats = []
-        choices = body.tasks[task_id].seats
-        for member in plan.members:
-            choice = choices.get(member.name)
-            if isinstance(choice, SeatTarget) and choice.gateway == "litellm":
-                route = None
-                if choice.credential_id is None:
-                    route = _price_route(choice)
-                elif (key := keys.get(choice.credential_id)) is not None:
-                    route = await asyncio.to_thread(_price_route, choice, key)
-                seat = quote(
-                    member.name,
-                    choice.provider_model_id,
-                    rate(route, choice.credential_id),
-                )
-            else:
-                seat = PricePreview(name=member.name, model=member.model)
-            seats.append(seat)
-        priced = sum(seat.input_usd_per_million is not None for seat in seats)
-        plan.pricing = PricingPreview(
-            seats=seats,
-            priced_seats=priced,
-            unpriced_seats=len(seats) - priced,
-            judge=judge,
-        )
+
+    def price_seats() -> None:
+        """Resolve each keyed route once per page after checking seat access."""
+        routes: dict[
+            tuple[str, str | None, CredentialProvider], _PriceRoute | None
+        ] = {}
+        for task_id, plan in output.items():
+            if plan is None:
+                continue
+            seats = []
+            choices = body.tasks[task_id].seats
+            for member in plan.members:
+                choice = choices.get(member.name)
+                if isinstance(choice, SeatTarget) and choice.gateway == "litellm":
+                    route = None
+                    if choice.credential_id is None:
+                        route = _price_route(choice)
+                    elif (key := keys.get(choice.credential_id)) is not None:
+                        identity = (choice.harness, choice.provider_model_id, key)
+                        if identity not in routes:
+                            routes[identity] = _price_route(choice, key)
+                        route = routes[identity]
+                    seat = quote(
+                        member.name,
+                        choice.provider_model_id,
+                        rate(route, choice.credential_id),
+                    )
+                else:
+                    seat = PricePreview(name=member.name, model=member.model)
+                seats.append(seat)
+            priced = sum(seat.input_usd_per_million is not None for seat in seats)
+            plan.pricing = PricingPreview(
+                seats=seats,
+                priced_seats=priced,
+                unpriced_seats=len(seats) - priced,
+                judge=judge,
+            )
+
+    if keys:
+        await asyncio.to_thread(price_seats)
+    else:
+        price_seats()
 
 
 @router.post(

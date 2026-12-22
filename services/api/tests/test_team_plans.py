@@ -431,6 +431,66 @@ def test_team_preview_counts_full_machine_and_peak_concurrency():
     }
 
 
+@pytest.mark.parametrize(
+    ("limits", "configured", "machine", "cpus", "memory"),
+    [
+        (
+            b"[verifier.environment]\ncpus=8\nmemory_mb=16384\n",
+            "e2-standard-4",
+            "e2-standard-8",
+            8,
+            32768,
+        ),
+        (
+            b"[environment]\ncpus=1\n[verifier.environment]\ncpus=2\nmemory_mb=16384\n",
+            "e2-standard-4",
+            "e2-highmem-4",
+            4,
+            32768,
+        ),
+        (
+            b"[environment]\ncpus=1\nmemory_mb=2048\n[verifier.environment]\ncpus=2\n",
+            "e2-standard-16",
+            "e2-standard-16",
+            16,
+            65536,
+        ),
+        (
+            b"[environment]\ncpus=1\nmemory_mb=2048\n",
+            "e2-standard-4",
+            "e2-standard-4",
+            4,
+            16384,
+        ),
+        (b"[environment]\ngpus=1\n", "e2-standard-4", None, None, None),
+    ],
+)
+def test_preview_sizes_play_and_verification_separately(
+    limits, configured, machine, cpus, memory
+):
+    """Use hosted limits and the verifier floor, leaving GPU demand unestimated."""
+    raw = limits + (
+        b'[[metadata.team.members]]\nname="lead"\ncli="agent"\n'
+        b'[[metadata.team.members]]\nname="worker"\ncli="agent"\nstart="on_message"\n'
+    )
+    plan = team_plans.plan_version(
+        raw, team_plans.SeatChoices(), 3, 2, machine_type=configured
+    )
+    assert plan is not None
+    if machine is None:
+        assert plan.compute is None
+        return
+    assert plan.compute is not None
+    assert plan.compute.model_dump() == {
+        "machine_type": machine,
+        "vcpus": cpus,
+        "memory_mib": memory,
+        "peak_vms": 2,
+        "peak_vcpus": 2 * cpus,
+        "peak_memory_mib": 2 * memory,
+    }
+
+
 async def test_preview_prices_only_identified_gateway_models(
     monkeypatch, bundle_storage
 ):
@@ -1298,6 +1358,21 @@ async def test_seat_prices_do_not_rescan_the_snapshot(monkeypatch, provider):
     plan = team_plans.plan_version(
         raw.encode(), choices, 1, 1, machine_type="e2-standard-4"
     )
+    tasks = {task: choices}
+    plans = {task: plan}
+    if provider == "openrouter":
+        other = uuid4()
+        tasks[other] = team_plans.SeatChoices.model_validate(
+            {
+                "seats": {
+                    "s0": picks["s0"],
+                    "s1": dict(picks["s0"], credential_id=uuid4()),
+                }
+            }
+        )
+        plans[other] = team_plans.plan_version(
+            raw.encode(), tasks[other], 1, 1, machine_type="e2-standard-4"
+        )
     rows = Rows(models)
     monkeypatch.setattr(jobs, "native_agent_definitions", lambda: ())
     if provider == "platform":
@@ -1336,14 +1411,22 @@ async def test_seat_prices_do_not_rescan_the_snapshot(monkeypatch, provider):
         litellm_proxy=SimpleNamespace(base_url="gateway"),
         gateway_route_lifecycle=object(),
     )
-    with patch.object(
-        provider_upstreams,
-        "_comparable_model_id",
-        wraps=provider_upstreams._comparable_model_id,
-    ) as normalize:
+    with (
+        patch.object(
+            provider_upstreams,
+            "_comparable_model_id",
+            wraps=provider_upstreams._comparable_model_id,
+        ) as normalize,
+        patch.object(
+            team_plans.asyncio, "to_thread", wraps=team_plans.asyncio.to_thread
+        ) as worker,
+        patch.object(
+            team_plans, "_byok_launch_row", wraps=team_plans._byok_launch_row
+        ) as route,
+    ):
         await team_plans.price_plans(
-            {task: plan},
-            team_plans.TeamPlanRequest(tasks={task: choices}),
+            plans,
+            team_plans.TeamPlanRequest(tasks=tasks),
             Principal(user_id="viewer", role=Role.ADMIN),
             AsyncMock(),
             services,
@@ -1355,3 +1438,14 @@ async def test_seat_prices_do_not_rescan_the_snapshot(monkeypatch, provider):
     assert plan.pricing.seats[9].input_usd_per_million == "10.00000"
     assert rows.scans <= 2
     assert normalize.call_count <= len(rows) + len(picks)
+    if provider == "platform":
+        worker.assert_not_awaited()
+        return
+    worker.assert_awaited_once()
+    assert route.call_count == len(picks)
+    if provider != "openrouter":
+        return
+    second = plans[other]
+    assert second is not None and second.pricing is not None
+    assert second.pricing.seats[0].input_usd_per_million == "1.000000"
+    assert second.pricing.seats[1].input_usd_per_million is None

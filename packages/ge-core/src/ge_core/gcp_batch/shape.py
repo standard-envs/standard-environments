@@ -15,7 +15,11 @@ from typing import TYPE_CHECKING, Any
 from ge_cli_core.task_layout import IMAGE_POLICY_ON_DEMAND
 
 if TYPE_CHECKING:
-    from ge_core.ports.runner import TeamExecutionDescriptor, TeamResourceRequest
+    from ge_core.ports.runner import (
+        TeamExecutionDescriptor,
+        TeamResourceRequest,
+        TeamResources,
+    )
 
 #: Longest a Batch task RUNs (cloud.google.com/batch/quotas, read 2026-10-29): 14 days,
 #: 7 for FLEX_START and for A3 with NO_RESERVATION.
@@ -632,26 +636,19 @@ class HostedTeamShape:
     seconds: int
 
 
-def hosted_team_shape(
+def hosted_team_resources(
     task: DeclaredTask,
-    team: TeamExecutionDescriptor,
     *,
+    seat_count: int,
     machine_type: str,
-    image_bytes: int,
-    disk_floor: int,
-    disk_cap: int,
-    seconds_floor: int,
+    resources: TeamResources | None = None,
     named: bool = False,
     gpu: bool = False,
-    short_ceiling: bool = False,
-    multipliers: Mapping[str, Any] | None = None,
-) -> HostedTeamShape:
-    """Size the simultaneous peaks of one trial, trying host reserve once.
-    A family that fits the limits alone can still run without that reserve."""
+) -> tuple[LaunchNeed, int] | None:
+    """Return the hosted CPU need and peak storage in MiB, or None for GPU demand."""
     if gpu or task.requires_gpu:
-        raise ValueError("hosted team demand cannot be fitted to a GPU shape")
-    resources = team.resources
-    containers = team.seat_count + 1
+        return None
+    containers = seat_count + 1
     cpus = task.task_cpus or DEFAULT_TEAM_CONTAINER_CPUS
     memory = task.task_memory_mib or DEFAULT_TEAM_CONTAINER_MEMORY_MIB
     writable = containers * task.task_storage_mib
@@ -694,6 +691,47 @@ def hosted_team_shape(
         phase(0, 0, collected, resources.cleanup if resources else ()),
     )
     peak_cpu, peak_memory, peak_disk = map(max, zip(*peaks, strict=True))
+    # A missing limit in any verifier pass leaves that resource unbounded.
+    declared = bool(task.grader_cpus and task.grader_memory_mib)
+    need = LaunchNeed(
+        cpus=peak_cpu,
+        memory_mib=peak_memory,
+        declared=declared,
+        reserve=True,
+        floor=machine_type if named or not declared else None,
+        own_type=machine_type,
+    )
+    return need, peak_disk
+
+
+def hosted_team_shape(
+    task: DeclaredTask,
+    team: TeamExecutionDescriptor,
+    *,
+    machine_type: str,
+    image_bytes: int,
+    disk_floor: int,
+    disk_cap: int,
+    seconds_floor: int,
+    named: bool = False,
+    gpu: bool = False,
+    short_ceiling: bool = False,
+    multipliers: Mapping[str, Any] | None = None,
+) -> HostedTeamShape:
+    """Size the simultaneous peaks of one trial, trying host reserve once.
+    A family that fits the limits alone can still run without that reserve."""
+    resources = team.resources
+    demand = hosted_team_resources(
+        task,
+        seat_count=team.seat_count,
+        machine_type=machine_type,
+        resources=resources,
+        named=named,
+        gpu=gpu,
+    )
+    if demand is None:
+        raise ValueError("hosted team demand cannot be fitted to a GPU shape")
+    need, peak_disk = demand
     disk = boot_disk_gb(
         task, image_bytes, default=disk_floor, cap=disk_cap, peak_storage_mib=peak_disk
     )
@@ -706,25 +744,16 @@ def hosted_team_shape(
         short_ceiling=short_ceiling,
         extra_seconds=resources.setup_sec + resources.seal_sec if resources else 0,
     )
-    # A missing limit in any verifier pass leaves that resource unbounded.
-    declared = bool(task.grader_cpus and task.grader_memory_mib)
-    need = LaunchNeed(
-        cpus=peak_cpu,
-        memory_mib=peak_memory,
-        declared=declared,
-        reserve=True,
-        floor=machine_type if named or not declared else None,
-        own_type=machine_type,
-        boot_disk_gb=disk,
-    )
     sized = need.sized(machine_type)
     if sized is None:
         raise ValueError(
             f"no supported type for {machine_type} holds the hosted team's "
-            f"{peak_cpu} vCPUs and {peak_memory} MiB"
+            f"{need.cpus} vCPUs and {need.memory_mib} MiB"
         )
     # Quota and fallbacks fit this host even when it equals the estate default.
-    return HostedTeamShape(sized, replace(need, floor=sized), seconds)
+    return HostedTeamShape(
+        sized, replace(need, floor=sized, boot_disk_gb=disk), seconds
+    )
 
 
 def sized_from_peak(

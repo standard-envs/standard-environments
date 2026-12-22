@@ -5629,11 +5629,14 @@ database connection before reading their manifests and task.toml files.
 Hidden tasks return 404, unavailable files 409, and invalid choices 422.
 Each team returns the public roster, the CLI experiment and decimal strings for
 lineups and trials. Ordinary versions return null and add no trials.
-A worker thread parses one lineup per version. It sizes the full declared roster
-and hub with `team_vm_resources` and the configured machine family, with host
-reserve through `sized_for`. Each task reports the machine and the peak for the
-lesser of its trials and concurrency; an unsized family or invalid kernel
-declaration reports no shape. The preview prices explicit LiteLLM seat selections
+A worker thread parses one lineup per version. The preview calls
+`hosted_team_resources` with the roster size and `task.toml` limits. It sizes
+the seats and hub together and verification separately, without Compose
+services or operator requests. [Hosted sizing](two-vm-gcp-batch.md#hosted-team-sizing)
+sets the defaults, host reserve and configured floor for incomplete verifier
+limits. Each task reports the machine and the peak for the lesser of its trials
+and concurrency. GPU demand, invalid kernel metadata or lack of a fitting machine
+leave the estimate unavailable. The preview prices explicit LiteLLM seat selections
 and a selected judge when their authorized route and stored catalog rate are known.
 Owner routes require owner spend authority. A saved key must belong to the
 caller, be a runnable API key and match the route's provider. The deployment
@@ -5643,8 +5646,11 @@ snapshot, using the exact OpenRouter ID or a unique match in the provider's
 registered public namespace. A missing match leaves the rate unavailable.
 Unknown, authored-only, scripted and OAuth seats count as unpriced. Rates are
 per million tokens. The route releases the database session after reading
-credential metadata and again after catalog snapshots. It indexes rates once per
-request for the seats and judge. Exact matches use the first available priced row.
+credential metadata and again after catalog snapshots. With authorized keys,
+one worker call prices the page's seats. Each keyed seat requires its own
+credential check before reusing a route for the same harness, selected model ID
+and key provider. The request shares rate indexes across seats and judge.
+Exact matches use the first available priced row.
 Borrowed rates use the last priced row per public ID before checking uniqueness.
 The endpoint accepts named seat choices and an optional judge for the selection. Each exported experiment
 includes that judge's reviewed selectors under `[judge.env]` and its optional
