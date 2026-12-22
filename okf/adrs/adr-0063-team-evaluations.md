@@ -14,6 +14,7 @@ sources:
   - "services/api/src/ge_api/db/tables/score_projection.py"
   - "services/api/src/ge_api/services/bundles.py"
   - "services/api/src/ge_api/routers/team_plans.py"
+  - "services/api/src/ge_api/services/team_submission.py"
   - "web/src/components/team-planner.tsx"
   - "web/src/components/team-seat-picker.tsx"
   - "web/src/data/team-plans-client.ts"
