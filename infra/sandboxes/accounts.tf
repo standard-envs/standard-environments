@@ -39,6 +39,9 @@ locals {
         "compute.zoneOperations.get",
       ]
     }
+    # Review (pre-push), shown invalid: no start or disk-delete right is missing. The launcher
+    # stops a VM only to save its disk as an image, disks are set to go with their VM, and the
+    # suspend and resume rights come with the change that uses them (STA-1186).
     write = {
       id    = "seSandboxLauncherWrite"
       title = "Sandbox launcher: write its own names"
