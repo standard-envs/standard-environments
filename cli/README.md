@@ -417,7 +417,8 @@ and seat work as they do for Claude Code; the project comes from
 `.se/workflow.json`. The worker reads only the session file the extension names
 under `$PI_CODING_AGENT_SESSION_DIR` or the agent folder's `sessions`, never
 through a link. `--no-session` has no session file and sends nothing. Tracing has
-these Pi limits: a `--session-dir` passed only on the command line is not traced
-(set `PI_CODING_AGENT_SESSION_DIR` instead), a killed session stays open until
+these Pi limits: a `--session-dir` passed only on the command line, or a
+`sessionDir` Pi setting, is not traced (set `PI_CODING_AGENT_SESSION_DIR`
+instead), a killed session stays open until
 you end it on the run page, `!` shell commands are not shown, and tokens spent on
 compaction are not counted.

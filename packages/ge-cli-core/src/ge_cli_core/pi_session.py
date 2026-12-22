@@ -339,7 +339,7 @@ def project_pi_session(
             if event.get("type") == "message" and role in ("user", "assistant"):
                 _close_pending(pending, steps, periods, next_step_id)
                 consumed = line.start
-                interval = lines[index - 1].interval if index else pending["interval"]
+                interval = lines[index - 1].interval
                 pending = None
             else:
                 continue
@@ -366,7 +366,6 @@ def project_pi_session(
         metrics = _metrics(message.get("usage"))
         if calls:
             pending = {
-                "start": line.start,
                 "timestamp": timestamp,
                 "message": text,
                 "reasoning": reasoning,
@@ -377,7 +376,6 @@ def project_pi_session(
                 "results": {},
                 "errors": {},
                 "group": [line],
-                "interval": line.interval,
             }
             continue
         if (

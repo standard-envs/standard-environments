@@ -718,20 +718,12 @@ def _pi_accept_hook(event: dict[str, Any]) -> AcceptedHook | None:
         return None
     if any(char in name for char in ("/", "\\", "\x00")):
         return None
-    chosen = (
-        Path(os.environ["PI_CODING_AGENT_SESSION_DIR"]).absolute()
-        if os.environ.get("PI_CODING_AGENT_SESSION_DIR")
-        else _pi_agent_home() / "sessions"
-    )
-    root = resolve_chosen_root(chosen)
+    root = _pi_session_root()
     path = Path(raw_path)
     try:
-        relative = path.relative_to(chosen)
+        relative = path.relative_to(root)
     except ValueError:
-        try:
-            relative = path.relative_to(root)
-        except ValueError:
-            return None
+        return None
     if ".." in relative.parts or len(relative.parts) not in (1, 2):
         return None
     if len(relative.parts) == 2:
