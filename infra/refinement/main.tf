@@ -99,6 +99,11 @@ resource "google_storage_bucket" "files" {
   uniform_bucket_level_access = true
   public_access_prevention    = "enforced"
   force_destroy               = false
+
+  # A deleted workflow's or person's files must be gone. Google keeps them for 7 days by default.
+  soft_delete_policy {
+    retention_duration_seconds = 0
+  }
 }
 
 resource "google_project_iam_custom_role" "objects" {

@@ -139,6 +139,15 @@ run "the_bucket_is_open_to_the_service_alone" {
   }
 }
 
+run "a_deleted_file_is_gone" {
+  command = plan
+
+  assert {
+    condition     = google_storage_bucket.files.soft_delete_policy[0].retention_duration_seconds == 0
+    error_message = "Deleting a person's files removes them: Google keeps no copy for its default 7 days."
+  }
+}
+
 run "each_account_holds_only_its_own_project_roles" {
   command = plan
 

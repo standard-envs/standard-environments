@@ -14,6 +14,8 @@ private repository. This root holds names only, and Deploy's log is public.
 Every job runs as the same account and works on files an agent wrote, so that account reaches no
 file and no database. How a job gets its own run's data is not built yet.
 
+A file deleted from the bucket is gone at once, with no copy to restore.
+
 The app's API (`ge-dev-runtime`) and worker (`ge-batch-worker`) may call the service, and the
 worker pulls its own copy of the job events.
 
