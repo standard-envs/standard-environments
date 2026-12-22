@@ -3,20 +3,20 @@
 import asyncio
 import base64
 import json
-import threading
-from types import SimpleNamespace
 from typing import Any
 
+import httpx
 import jwt
 import pytest
 from fastapi import HTTPException
-from google.auth.exceptions import TransportError
 from google_identity_support import (
     GOOGLE,
     JOB,
     ORIGIN,
+    PUBLISHED,
     SERVICE,
     STRANGER,
+    published,
     settings,
     token,
     trust_google_key,
@@ -106,17 +106,137 @@ def test_one_account_for_both_callers_is_refused() -> None:
     assert "GE_API_REFINEMENT_JOB_ACCOUNT" in told
 
 
-async def test_unreachable_google_keys_ask_for_a_retry(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """A good token is never called bad because Google could not be reached."""
+class Google:
+    """Google's key address: how often it was asked, and what it answers."""
 
-    def unreachable(*_: object, **__: object) -> None:
-        """Fail as the library's transport does with no network."""
-        raise TransportError("no route")
+    def __init__(self) -> None:
+        """Answer at once with the published key."""
+        self.asked = 0
+        self.answer: Any = published
+        self.let_through = asyncio.Event()
+        self.let_through.set()
+        self.now = 1000.0
 
-    monkeypatch.setattr(google_callers, "Request", lambda: unreachable)
+    async def __call__(self, request: httpx.Request) -> httpx.Response:
+        """Count the call, wait until the test lets it through, and answer."""
+        assert str(request.url) == "https://www.googleapis.com/oauth2/v1/certs"
+        self.asked += 1
+        await self.let_through.wait()
+        return self.answer()
+
+
+@pytest.fixture
+def google(monkeypatch: pytest.MonkeyPatch) -> Google:
+    """A process that has not asked Google yet, on a clock the test moves."""
+    google = Google()
+    trust_google_key(monkeypatch, google, lambda: google.now)
+    return google
+
+
+def _unreachable() -> httpx.Response:
+    """No network."""
+    raise httpx.ConnectError("no route")
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        _unreachable,
+        lambda: httpx.Response(
+            500, json={"error": "backend"}, headers={"cache-control": "max-age=9"}
+        ),
+        lambda: published(json={}),
+        lambda: published(json=["key-1"]),
+        lambda: published(json={"key-1": 5}),
+        lambda: httpx.Response(
+            200, text="<html>", headers={"cache-control": "max-age=9"}
+        ),
+    ],
+    ids=["no network", "an error", "no keys", "a list", "not a key", "a web page"],
+)
+async def test_an_answer_without_keys_asks_for_a_retry_and_is_not_kept(google, answer):
+    """A good token is never called bad because Google could not be reached, and the
+    next caller finds Google back."""
+    google.answer = answer
     assert await refusal(f"Bearer {token()}", settings()) == 503
+    google.answer = published
+    assert await refinement_caller(f"Bearer {token()}", settings()) == "service"
+    assert google.asked == 2
+
+
+async def test_forged_tokens_make_no_call_to_google(google):
+    """Anyone can write a token that names the service; once the keys are there, it
+    costs Google and the callers behind it nothing, whatever key it names."""
+    await refinement_caller(f"Bearer {token()}", settings())
+    for forged in (token(key=STRANGER), token(key=STRANGER, kid="key-2")):
+        for _ in range(50):
+            assert await refusal(f"Bearer {forged}", settings()) == 401
+    assert google.asked == 1
+
+
+@pytest.mark.parametrize(
+    ("answer", "heard"), [(published, "service"), (_unreachable, 503)]
+)
+async def test_callers_who_arrive_together_share_one_call(google, answer, heard):
+    """A hundred at once make one call and all hear its answer, a failure too; the
+    first of them leaving takes nothing from the others."""
+
+    async def hears() -> Any:
+        """The caller this names, or the status it is refused with."""
+        try:
+            return await refinement_caller(f"Bearer {token()}", settings())
+        except HTTPException as refused:
+            return refused.status_code
+
+    google.answer = answer
+    google.let_through.clear()
+    first, *others = [asyncio.create_task(hears()) for _ in range(100)]
+    while not google.asked:
+        await asyncio.sleep(0)
+    first.cancel()
+    google.let_through.set()
+    assert set(await asyncio.gather(*others)) == {heard}
+    assert google.asked == 1
+
+
+@pytest.mark.parametrize(
+    ("headers", "kept"),
+    [
+        ({"cache-control": "public, max-age=300"}, 300),
+        ({"cache-control": "public, max-age=300", "age": "100"}, 200),
+        ({"cache-control": "max-age=300", "age": "400"}, 0),
+        ({"cache-control": "public"}, 0),
+        ({"cache-control": "no-store, max-age=300"}, 0),
+        ({"cache-control": "no-cache, max-age=300"}, 0),
+        ({}, 0),
+    ],
+)
+async def test_the_keys_are_kept_as_long_as_google_says(google, headers, kept):
+    """Google changes its keys, and its answer says when to ask again."""
+    google.answer = lambda: published(headers=headers)
+    sent = f"Bearer {token()}"
+    await refinement_caller(sent, settings())
+    if kept:
+        google.now += kept - 1
+        await refinement_caller(sent, settings())
+        assert google.asked == 1
+        google.now += 1
+    google.answer = lambda: published(json={"key-2": PUBLISHED.decode()})
+    assert await refusal(sent, settings()) == 401
+    assert google.asked == 2
+    renewed = f"Bearer {token(kid='key-2')}"
+    assert await refinement_caller(renewed, settings()) == "service"
+
+
+async def test_google_is_not_waited_for_longer_than_the_sign_in_waits(
+    google, monkeypatch
+):
+    """A silent Google ends in a 503, and the next caller asks again."""
+    monkeypatch.setattr(google_callers, "_KEYS_TIMEOUT_SECONDS", 0.01)
+    google.let_through.clear()
+    assert await refusal(f"Bearer {token()}", settings()) == 503
+    google.let_through.set()
+    assert await refinement_caller(f"Bearer {token()}", settings()) == "service"
 
 
 def unsigned(header: str, **claims: Any) -> str:
@@ -146,6 +266,7 @@ NAMED = '{"alg": "RS256", "kid": "key-1"}'
         f"Bearer {unsigned('[]')}",
         f"Bearer {unsigned('{}')}",
         f"Bearer {unsigned(json.dumps({'alg': [], 'kid': 'key-1'}))}",
+        f"Bearer {unsigned(json.dumps({'alg': 'ES256', 'kid': 'key-1'}))}",
         f"Bearer {unsigned(json.dumps({'alg': 'RS256', 'kid': ['x']}))}",
         f"Bearer {unsigned('[' * 100_000)}",
     ],
@@ -161,43 +282,12 @@ NAMED = '{"alg": "RS256", "kid": "key-1"}'
         "header is a list",
         "header is empty",
         "alg is a list",
+        "alg is not Google's",
         "kid is a list",
         "header nested too deep",
     ],
 )
-async def test_a_token_that_names_no_caller_costs_no_call_to_google(
-    monkeypatch: pytest.MonkeyPatch, sent: str
-) -> None:
+async def test_a_token_that_names_no_caller_costs_no_call_to_google(google, sent):
     """Anyone can send one, so it is refused before Google's keys are fetched."""
-    asked: list[object] = []
-    monkeypatch.setattr(
-        google_callers, "Request", lambda: lambda *url, **_: asked.append(url)
-    )
     assert await refusal(sent, settings()) == 401
-    assert asked == []
-
-
-async def test_waiting_for_google_holds_up_no_other_work(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Many forged tokens wait for Google's keys at once, more than the shared thread
-    pool holds; the API's other work on that pool still runs."""
-    release = threading.Event()
-    waits: list[object] = []
-
-    def slow(*_: object, timeout: object = None, **__: object) -> SimpleNamespace:
-        """Google's keys, once the test lets them through."""
-        waits.append(timeout)
-        release.wait(10)
-        return SimpleNamespace(status=200, data=b"{}")
-
-    monkeypatch.setattr(google_callers, "Request", lambda: slow)
-    forged = f"Bearer {token(key=STRANGER)}"
-    senders = [asyncio.create_task(refusal(forged, settings())) for _ in range(64)]
-    try:
-        await asyncio.sleep(0)
-        assert await asyncio.wait_for(asyncio.to_thread(lambda: "ran"), 2) == "ran"
-    finally:
-        release.set()
-    assert set(await asyncio.gather(*senders)) == {401}
-    assert set(waits) == {5.0}
+    assert google.asked == 0

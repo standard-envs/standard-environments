@@ -1,10 +1,10 @@
 """Google identity tokens signed by a test's own key, for the refinement routes."""
 
-import json
 import time
-from types import SimpleNamespace
+from collections.abc import Callable
 from typing import Any
 
+import httpx
 import jwt
 import pytest
 from cryptography.hazmat.primitives import serialization
@@ -20,15 +20,28 @@ GOOGLE = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 STRANGER = rsa.generate_private_key(public_exponent=65537, key_size=2048)
 
 
-def trust_google_key(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Google's published keys hold GOOGLE alone; everything else is the library's."""
-    public = GOOGLE.public_key().public_bytes(
-        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
-    )
-    answer = SimpleNamespace(
-        status=200, data=json.dumps({"key-1": public.decode()}).encode()
-    )
-    monkeypatch.setattr(google_callers, "Request", lambda: lambda *_, **__: answer)
+PUBLISHED = GOOGLE.public_key().public_bytes(
+    serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
+)
+
+
+def published(**changed: Any) -> httpx.Response:
+    """Google's answer: GOOGLE alone, for as long as Google said on 2026-12-22."""
+    answer = {
+        "json": {"key-1": PUBLISHED.decode()},
+        "headers": {"cache-control": "public, max-age=21878, must-revalidate"},
+    }
+    return httpx.Response(200, **{**answer, **changed})
+
+
+def trust_google_key(
+    monkeypatch: pytest.MonkeyPatch,
+    answer: Callable[[httpx.Request], Any] = lambda _: published(),
+    clock: Callable[[], float] = time.monotonic,
+) -> None:
+    """A process that has no keys yet and gets Google's *answer* when it asks."""
+    keys = google_callers.GoogleKeys(httpx.MockTransport(answer), clock)
+    monkeypatch.setattr(google_callers, "_KEYS", keys)
 
 
 def settings(**changed: str) -> ApiSettings:
@@ -41,7 +54,7 @@ def settings(**changed: str) -> ApiSettings:
     return ApiSettings(_env_file=None, **{**named, **changed})
 
 
-def token(key: rsa.RSAPrivateKey = GOOGLE, **changed: Any) -> str:
+def token(key: rsa.RSAPrivateKey = GOOGLE, kid: str = "key-1", **changed: Any) -> str:
     """A token with the claims Google's metadata server gives, *changed*."""
     now = int(time.time())
     claims = {
@@ -55,5 +68,5 @@ def token(key: rsa.RSAPrivateKey = GOOGLE, **changed: Any) -> str:
         "exp": now + 3540,
     }
     return jwt.encode(
-        {**claims, **changed}, key, algorithm="RS256", headers={"kid": "key-1"}
+        {**claims, **changed}, key, algorithm="RS256", headers={"kid": kid}
     )
