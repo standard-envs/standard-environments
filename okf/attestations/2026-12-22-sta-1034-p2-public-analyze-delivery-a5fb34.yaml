@@ -1,0 +1,49 @@
+- note: "okf/architectures/campaigns.md"
+  by: "claude/sta-1034-p2-public-analyze-delivery"
+  at: "2026-12-22T05:49:39.104586Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by ge-okf impact only because a source it lists changed (analyze-board.md for campaigns.md; services/api/openapi.json for the other six). Searched each with rg -i for analyze/status, include_pending, include_refusal, AnalyzeBoardPending, AnalyzeBoardStatus, public_analyze, shared board/answer, audience:signed_in, read_group_status, _public_status and analyze-board.md, and read every hit's paragraph: campaigns.md 12/63/156, run-submission.md 1809/4209/4657, dataset-taxonomy-publication.md 843/940-946/995-998/1101/1196-1204; rest-inventory.md, run-outcome-classification.md, workos-auth-foundation.md and agent-roster.md had no hit. None states the custom status route's parameters or the shared grant read. Not read beyond those paragraphs."
+  details: "No content change needed."
+- note: "okf/architectures/rest-inventory.md"
+  by: "claude/sta-1034-p2-public-analyze-delivery"
+  at: "2026-12-22T05:49:39.104586Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by ge-okf impact only because a source it lists changed (analyze-board.md for campaigns.md; services/api/openapi.json for the other six). Searched each with rg -i for analyze/status, include_pending, include_refusal, AnalyzeBoardPending, AnalyzeBoardStatus, public_analyze, shared board/answer, audience:signed_in, read_group_status, _public_status and analyze-board.md, and read every hit's paragraph: campaigns.md 12/63/156, run-submission.md 1809/4209/4657, dataset-taxonomy-publication.md 843/940-946/995-998/1101/1196-1204; rest-inventory.md, run-outcome-classification.md, workos-auth-foundation.md and agent-roster.md had no hit. None states the custom status route's parameters or the shared grant read. Not read beyond those paragraphs."
+  details: "No content change needed."
+- note: "okf/architectures/run-outcome-classification.md"
+  by: "claude/sta-1034-p2-public-analyze-delivery"
+  at: "2026-12-22T05:49:39.104586Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by ge-okf impact only because a source it lists changed (analyze-board.md for campaigns.md; services/api/openapi.json for the other six). Searched each with rg -i for analyze/status, include_pending, include_refusal, AnalyzeBoardPending, AnalyzeBoardStatus, public_analyze, shared board/answer, audience:signed_in, read_group_status, _public_status and analyze-board.md, and read every hit's paragraph: campaigns.md 12/63/156, run-submission.md 1809/4209/4657, dataset-taxonomy-publication.md 843/940-946/995-998/1101/1196-1204; rest-inventory.md, run-outcome-classification.md, workos-auth-foundation.md and agent-roster.md had no hit. None states the custom status route's parameters or the shared grant read. Not read beyond those paragraphs."
+  details: "No content change needed."
+- note: "okf/architectures/run-submission.md"
+  by: "claude/sta-1034-p2-public-analyze-delivery"
+  at: "2026-12-22T05:49:39.104586Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by ge-okf impact only because a source it lists changed (analyze-board.md for campaigns.md; services/api/openapi.json for the other six). Searched each with rg -i for analyze/status, include_pending, include_refusal, AnalyzeBoardPending, AnalyzeBoardStatus, public_analyze, shared board/answer, audience:signed_in, read_group_status, _public_status and analyze-board.md, and read every hit's paragraph: campaigns.md 12/63/156, run-submission.md 1809/4209/4657, dataset-taxonomy-publication.md 843/940-946/995-998/1101/1196-1204; rest-inventory.md, run-outcome-classification.md, workos-auth-foundation.md and agent-roster.md had no hit. None states the custom status route's parameters or the shared grant read. Not read beyond those paragraphs."
+  details: "No content change needed."
+- note: "okf/datasets/dataset-taxonomy-publication.md"
+  by: "claude/sta-1034-p2-public-analyze-delivery"
+  at: "2026-12-22T05:49:39.104586Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by ge-okf impact only because a source it lists changed (analyze-board.md for campaigns.md; services/api/openapi.json for the other six). Searched each with rg -i for analyze/status, include_pending, include_refusal, AnalyzeBoardPending, AnalyzeBoardStatus, public_analyze, shared board/answer, audience:signed_in, read_group_status, _public_status and analyze-board.md, and read every hit's paragraph: campaigns.md 12/63/156, run-submission.md 1809/4209/4657, dataset-taxonomy-publication.md 843/940-946/995-998/1101/1196-1204; rest-inventory.md, run-outcome-classification.md, workos-auth-foundation.md and agent-roster.md had no hit. None states the custom status route's parameters or the shared grant read. Not read beyond those paragraphs."
+  details: "No content change needed."
+- note: "okf/runbooks/workos-auth-foundation.md"
+  by: "claude/sta-1034-p2-public-analyze-delivery"
+  at: "2026-12-22T05:49:39.104586Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by ge-okf impact only because a source it lists changed (analyze-board.md for campaigns.md; services/api/openapi.json for the other six). Searched each with rg -i for analyze/status, include_pending, include_refusal, AnalyzeBoardPending, AnalyzeBoardStatus, public_analyze, shared board/answer, audience:signed_in, read_group_status, _public_status and analyze-board.md, and read every hit's paragraph: campaigns.md 12/63/156, run-submission.md 1809/4209/4657, dataset-taxonomy-publication.md 843/940-946/995-998/1101/1196-1204; rest-inventory.md, run-outcome-classification.md, workos-auth-foundation.md and agent-roster.md had no hit. None states the custom status route's parameters or the shared grant read. Not read beyond those paragraphs."
+  details: "No content change needed."
+- note: "okf/schemas/agent-roster.md"
+  by: "claude/sta-1034-p2-public-analyze-delivery"
+  at: "2026-12-22T05:49:39.104586Z"
+  kind: dependency-only
+  status: unknown
+  method: "Dependency-only: named by ge-okf impact only because a source it lists changed (analyze-board.md for campaigns.md; services/api/openapi.json for the other six). Searched each with rg -i for analyze/status, include_pending, include_refusal, AnalyzeBoardPending, AnalyzeBoardStatus, public_analyze, shared board/answer, audience:signed_in, read_group_status, _public_status and analyze-board.md, and read every hit's paragraph: campaigns.md 12/63/156, run-submission.md 1809/4209/4657, dataset-taxonomy-publication.md 843/940-946/995-998/1101/1196-1204; rest-inventory.md, run-outcome-classification.md, workos-auth-foundation.md and agent-roster.md had no hit. None states the custom status route's parameters or the shared grant read. Not read beyond those paragraphs."
+  details: "No content change needed."
