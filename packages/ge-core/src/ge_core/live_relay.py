@@ -89,28 +89,29 @@ def plugin_live_prefix(analysis_id: UUID | str) -> str:
 
 
 def workflow_prefix(owner_id: str, workflow_id: UUID | str) -> str:
-    """The CAS bucket's named-object prefix holding all of a workflow's live batches."""
+    """The CAS bucket's named-object prefix holding all of a workflow's run folders."""
     return f"users/{owner_id}/workflows/{UUID(str(workflow_id))}/"
 
 
-def workflow_sessions_prefix(
-    owner_id: str, workflow_id: UUID | str, run_id: UUID | str
+def workflow_run_prefix(
+    owner_id: str, workflow_id: UUID | str, lane: str, folder: str
 ) -> str:
-    """The prefix a `LiveRelayReader` takes for one run; each session is a "trial"."""
-    run = UUID(str(run_id))
-    return f"{workflow_prefix(owner_id, workflow_id)}runs/{run}/sessions/"
+    """One run's folder, placed as rex-agent-teams saves a run; its `live/` is the
+    prefix a `LiveRelayReader` takes, where each session is a "trial"."""
+    return f"{workflow_prefix(owner_id, workflow_id)}{lane}/{folder}/"
 
 
 def workflow_batch_name(
     owner_id: str,
     workflow_id: UUID | str,
-    run_id: UUID | str,
+    lane: str,
+    folder: str,
     session_id: UUID | str,
     batch: int,
 ) -> str:
     """The object one numbered batch of a workflow session is stored as."""
-    sessions = workflow_sessions_prefix(owner_id, workflow_id, run_id)
-    return f"{sessions}{UUID(str(session_id))}/batches/{batch:08d}.jsonl"
+    run = workflow_run_prefix(owner_id, workflow_id, lane, folder)
+    return f"{run}live/{UUID(str(session_id))}/batches/{batch:08d}.jsonl"
 
 
 def _resolve_prefix(

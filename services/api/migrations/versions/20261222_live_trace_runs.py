@@ -26,12 +26,15 @@ def upgrade() -> None:
             sa.ForeignKey("trace_folders.folder_id", ondelete="CASCADE"),
             nullable=False,
         ),
+        sa.Column("lane", sa.Text(), nullable=False),
         sa.Column("name", sa.Text(), nullable=False),
+        sa.Column("folder", sa.Text(), nullable=False),
         sa.Column("source_url", sa.Text()),
         sa.Column("started_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("last_event_at", sa.DateTime(timezone=True), nullable=False),
         sa.Column("ended_at", sa.DateTime(timezone=True)),
-        sa.UniqueConstraint("workflow_id", "name"),
+        sa.UniqueConstraint("workflow_id", "lane", "name"),
+        sa.UniqueConstraint("workflow_id", "lane", "folder"),
         sa.CheckConstraint("source_url ~ '^https?://'", name="source_url_is_web_link"),
     )
     op.create_index(

@@ -5,6 +5,7 @@ No function here checks a key: its caller has settled the workflow and the run n
 from __future__ import annotations
 
 import asyncio
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -28,6 +29,10 @@ from ge_core.models.self_hosted import MODEL_ID_MAX_BYTES
 
 #: A Postgres btree row's text budget, measured where the constant is defined.
 NAME_MAX_BYTES = MODEL_ID_MAX_BYTES
+#: The longest folder name a file system takes, and the lane is a folder there.
+LANE_MAX_BYTES = 255
+DEFAULT_LANE = "default"
+_PLAIN_ID = re.compile(r"[A-Za-z0-9-]+")
 _BIGINT_MAX = 2**63 - 1
 #: Stored batches name no file: the reader's model asks for a cursor, and the sender's
 #: path and inode stay on its machine.
@@ -68,15 +73,34 @@ def clean_name(value: str) -> str:
     return name
 
 
+def clean_lane(value: str) -> str:
+    """*value* as `clean_name` leaves it; ValueError when it is no single folder."""
+    lane = clean_name(value)
+    if lane in {".", ".."} or "/" in lane or "\\" in lane:
+        raise ValueError("must be one folder name, not a path")
+    if len(lane.encode()) > LANE_MAX_BYTES:
+        raise ValueError(f"must be at most {LANE_MAX_BYTES} bytes")
+    return lane
+
+
 Name = Annotated[str, AfterValidator(clean_name)]
+Lane = Annotated[str, AfterValidator(clean_lane)]
 
 
-def _require_indexable(cli: str | None, session: str | None) -> None:
-    """Refuse a CLI and session id that together pass one index row's budget."""
-    if len(f"{cli or ''}{session or ''}".encode()) > NAME_MAX_BYTES:
+def _require_indexable(**names: str | None) -> None:
+    """Refuse names that share an index row and together pass its budget."""
+    if len("".join(name or "" for name in names.values()).encode()) > NAME_MAX_BYTES:
         raise ValueError(
-            f"cli and session together must be at most {NAME_MAX_BYTES} bytes"
+            f"{' and '.join(names)} together must be at most {NAME_MAX_BYTES} bytes"
         )
+
+
+def run_folder(started_at: datetime, run_id: UUID, lead_session: str | None) -> str:
+    """The run's UTC start, then 8 characters of its lead session's id, or of *run_id*
+    where that id is missing or not plain; rex-agent-teams names its runs this way."""
+    plain = lead_session and _PLAIN_ID.fullmatch(lead_session)
+    lead = lead_session if lead_session and plain else str(run_id)
+    return f"{started_at.astimezone(UTC):%Y-%m-%d-%H%M%S}-{lead[:8]}"
 
 
 class SessionBatch(BaseModel):
@@ -84,6 +108,7 @@ class SessionBatch(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    lane: Lane = DEFAULT_LANE
     run: Name
     cli: Name
     session: Name
@@ -101,7 +126,8 @@ class SessionBatch(BaseModel):
     @model_validator(mode="after")
     def _steps_run_on(self) -> SessionBatch:
         """Require indexable names and step ids that count up by one."""
-        _require_indexable(self.cli, self.session)
+        _require_indexable(lane=self.lane, run=self.run)
+        _require_indexable(cli=self.cli, session=self.session)
         first = self.steps[0].get("step_id") if self.steps else None
         for offset, step in enumerate(self.steps):
             step_id = step.get("step_id")
@@ -118,6 +144,7 @@ class RunEnd(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
+    lane: Lane = DEFAULT_LANE
     run: Name
     cli: Name | None = None
     session: Name | None = None
@@ -127,7 +154,8 @@ class RunEnd(BaseModel):
         """Require the CLI and the session together, or neither."""
         if (self.cli is None) != (self.session is None):
             raise ValueError("cli and session go together")
-        _require_indexable(self.cli, self.session)
+        _require_indexable(lane=self.lane, run=self.run)
+        _require_indexable(cli=self.cli, session=self.session)
         return self
 
 
@@ -154,22 +182,38 @@ class _Place:
 
     owner_id: str
     run_id: UUID | None = None
+    folder: str | None = None
     session_id: UUID | None = None
     last_batch: int | None = None
     step_count: int | None = None
 
 
+def _is_run(workflow_id: UUID, lane: str, name: str) -> sa.ColumnElement[bool]:
+    """Match the one run of this name in the workflow's lane."""
+    return sa.and_(
+        TraceRun.workflow_id == workflow_id,
+        TraceRun.lane == lane,
+        TraceRun.name == name,
+    )
+
+
 async def start_run(
-    session: AsyncSession, workflow_id: UUID, run: str, *, source_url: str | None = None
+    session: AsyncSession,
+    workflow_id: UUID,
+    run: str,
+    *,
+    lane: str = DEFAULT_LANE,
+    source_url: str | None = None,
 ) -> TraceRun:
-    """The run named *run*, made if new; *source_url* fills an empty link only."""
-    name = clean_name(run)
+    """The lane's run of this name, made if new; *source_url* fills an empty link."""
+    lane, name = clean_lane(lane), clean_name(run)
+    _require_indexable(lane=lane, run=name)
     if source_url is not None and not source_url.startswith(("https://", "http://")):
         raise ValueError("source_url must be a web link")
-    await _ensure_run(session, workflow_id, name, datetime.now(UTC))
+    await _ensure_run(session, workflow_id, lane, name, datetime.now(UTC))
     row = await session.scalar(
         sa.select(TraceRun)
-        .where(TraceRun.workflow_id == workflow_id, TraceRun.name == name)
+        .where(_is_run(workflow_id, lane, name))
         .with_for_update(key_share=True)
         .execution_options(populate_existing=True)
     )
@@ -214,11 +258,16 @@ async def add_batch(
         raise BatchRefused("step_gap", last_batch, last_step)
     if place.session_id is None:
         place = await _make_place(sessions, workflow_id, batch, se_key_prefix)
-    if place.run_id is None or place.session_id is None:
+    if place.folder is None or place.session_id is None:
         raise WorkflowGone
 
     name = workflow_batch_name(
-        place.owner_id, workflow_id, place.run_id, place.session_id, batch.batch
+        place.owner_id,
+        workflow_id,
+        batch.lane,
+        place.folder,
+        place.session_id,
+        batch.batch,
     )
     record, body = await asyncio.to_thread(_stored_form, batch, last_step)
     wrote = await store.write_new(name, body)
@@ -242,6 +291,7 @@ async def end_run(
     workflow_id: UUID,
     run: str,
     *,
+    lane: str = DEFAULT_LANE,
     cli: str | None = None,
     cli_session_id: str | None = None,
 ) -> EndReceipt:
@@ -249,7 +299,7 @@ async def end_run(
     returns the first one's time."""
     row = await session.scalar(
         sa.select(TraceRun)
-        .where(TraceRun.workflow_id == workflow_id, TraceRun.name == run)
+        .where(_is_run(workflow_id, lane, run))
         .with_for_update(key_share=True)
         .execution_options(populate_existing=True)
     )
@@ -297,18 +347,13 @@ async def _place(db: AsyncSession, workflow_id: UUID, batch: SessionBatch) -> _P
             sa.select(
                 TraceFolder.owner_id,
                 TraceRun.run_id,
+                TraceRun.folder,
                 TraceSession.session_id,
                 TraceSession.last_batch,
                 TraceSession.step_count,
             )
             .select_from(TraceFolder)
-            .outerjoin(
-                TraceRun,
-                sa.and_(
-                    TraceRun.workflow_id == TraceFolder.folder_id,
-                    TraceRun.name == batch.run,
-                ),
-            )
+            .outerjoin(TraceRun, _is_run(workflow_id, batch.lane, batch.run))
             .outerjoin(
                 TraceSession,
                 sa.and_(
@@ -326,25 +371,37 @@ async def _place(db: AsyncSession, workflow_id: UUID, batch: SessionBatch) -> _P
 
 
 async def _ensure_run(
-    db: AsyncSession, workflow_id: UUID, name: str, now: datetime
+    db: AsyncSession,
+    workflow_id: UUID,
+    lane: str,
+    name: str,
+    now: datetime,
+    lead_session: str | None = None,
 ) -> None:
     """Insert the run unless it exists, and tell the workflow's readers of a new one."""
+    run_id = uuid4()
+    made: UUID | None = None
     try:
         async with db.begin_nested():
-            made = await db.scalar(
-                pg_insert(TraceRun)
-                .values(
-                    run_id=uuid4(),
-                    workflow_id=workflow_id,
-                    name=name,
-                    started_at=now,
-                    last_event_at=now,
+            # Two runs one session starts in the same second want one folder; the later
+            # one is named by its own id instead.
+            for lead in dict.fromkeys((lead_session, None)):
+                made = await db.scalar(
+                    pg_insert(TraceRun)
+                    .values(
+                        run_id=run_id,
+                        workflow_id=workflow_id,
+                        lane=lane,
+                        name=name,
+                        folder=run_folder(now, run_id, lead),
+                        started_at=now,
+                        last_event_at=now,
+                    )
+                    .on_conflict_do_nothing()
+                    .returning(TraceRun.run_id)
                 )
-                .on_conflict_do_nothing(
-                    index_elements=[TraceRun.workflow_id, TraceRun.name]
-                )
-                .returning(TraceRun.run_id)
-            )
+                if made is not None:
+                    break
     except IntegrityError as exc:
         # 23503 is foreign_key_violation: the workflow went after it was read.
         if getattr(exc.orig, "sqlstate", None) != "23503":
@@ -364,10 +421,11 @@ async def _make_place(
     their ids; rows another request made first are read, not replaced."""
     now = datetime.now(UTC)
     async with sessions() as db, db.begin():
-        await _ensure_run(db, workflow_id, batch.run, now)
+        lead = batch.parent_session or batch.session
+        await _ensure_run(db, workflow_id, batch.lane, batch.run, now, lead)
         run_id = await db.scalar(
             sa.select(TraceRun.run_id)
-            .where(TraceRun.workflow_id == workflow_id, TraceRun.name == batch.run)
+            .where(_is_run(workflow_id, batch.lane, batch.run))
             .with_for_update(key_share=True)
         )
         if run_id is None:

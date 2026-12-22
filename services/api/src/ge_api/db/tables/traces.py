@@ -196,7 +196,8 @@ class TraceRun(Base):
 
     __tablename__ = "trace_runs"
     __table_args__ = (
-        sa.UniqueConstraint("workflow_id", "name"),
+        sa.UniqueConstraint("workflow_id", "lane", "name"),
+        sa.UniqueConstraint("workflow_id", "lane", "folder"),
         sa.CheckConstraint("source_url ~ '^https?://'", name="source_url_is_web_link"),
         sa.Index(
             "ix_trace_runs_workflow_id_started_at",
@@ -212,7 +213,10 @@ class TraceRun(Base):
         sa.ForeignKey("trace_folders.folder_id", ondelete="CASCADE"),
         nullable=False,
     )
+    #: One path segment, as is `folder`: the run's files are at `<lane>/<folder>/`.
+    lane: Mapped[str] = mapped_column(sa.Text, nullable=False)
     name: Mapped[str] = mapped_column(sa.Text, nullable=False)
+    folder: Mapped[str] = mapped_column(sa.Text, nullable=False)
     #: The page that started the run, shown as a link; NULL for a run an agent named.
     source_url: Mapped[str | None] = mapped_column(sa.Text)
     started_at: Mapped[datetime] = mapped_column(Timestamp, nullable=False)

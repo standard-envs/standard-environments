@@ -355,7 +355,8 @@ with no lanes says so in the viewer pane.
 
 A workflow is a trace folder: its id is the `folder_id`. A user's own agents send their
 steps to it while they work. `trace_runs` holds one row per run, named by the sender and
-unique in the workflow, with an optional `source_url` link. `trace_sessions` holds one row
+unique in its lane of the workflow, with its folder and an optional `source_url` link. The
+sender names the lane too, and one that names none gets `default`. `trace_sessions` holds one row
 per CLI session or subagent in a run: its CLI and the CLI's own id, its seat, its parent
 by name, the last batch number, step and token counts, and the prefix of the key that
 opened it. `trace_group_id` is for the finished session saved as an ordinary trace; nothing
@@ -392,13 +393,23 @@ answers 403.
 A run stays ended when a late batch arrives; the batch is still stored. A batch with
 `reopen: true` clears the end of its session and run. Ending twice returns the first time.
 
-Names must be printable text. A run name, or a CLI and session id together, is at most 2,600
-bytes, the measured index limit `MODEL_ID_MAX_BYTES`. A body over 64 MiB is a 413, since the
+Names must be printable text. A lane and run name together, or a CLI and session id
+together, are at most 2,600 bytes, the measured index limit `MODEL_ID_MAX_BYTES`. A lane is
+one folder of the stored path: no `/` or `\`, not `.` or `..`, and at most 255 bytes, the
+longest folder name a file system takes. Any other name is a 422. A body over 64 MiB is a 413, since the
 live reader takes no larger batch (`MAX_LIVE_STREAM_BYTES`).
 
-**Storage.** Batches are in the CAS bucket under
-`users/<owner>/workflows/<workflow>/runs/<run>/sessions/<session>/batches/NNNNNNNN.jsonl`,
-one `LiveStepBatch` each, readable by `LiveRelayReader` with `workflow_sessions_prefix`. An
+**Storage.** Each run has one folder in the CAS bucket, placed as rex-agent-teams saves a
+run, with the workflow as the root:
+`users/<owner>/workflows/<workflow>/<lane>/<YYYY-MM-DD-HHMMSS>-<id8>/`
+(`workflow_run_prefix`). The server names it when it makes the run and never renames it: the
+UTC start, then the first 8 characters of the lead session's id. The lead is the first
+batch's `parent_session`, or its `session` when it has none. The run's own id stands in when
+a service caller starts the run, when the lead's id has characters other than letters,
+digits and `-`, or when another run in the lane already has that folder.
+
+Batches are in that folder at `live/<session_id>/batches/NNNNNNNN.jsonl`, one
+`LiveStepBatch` each, readable by `LiveRelayReader` with the run's prefix plus `live/`. An
 app that stores files locally keeps them under `<data_dir>/workflow-traces`. Deleting a
 workflow deletes its run and session rows by cascade. Its stored batches stay until STA-1207
 deletes them.

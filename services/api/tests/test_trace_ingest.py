@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -23,9 +24,16 @@ from ge_api.main import _validation_error_without_echo
 from ge_api.routers import workflows
 from ge_api.services import trace_ingest
 from ge_api.services.live_changes import readable_subjects
-from ge_api.services.trace_ingest import BatchRefused, SessionBatch, WorkflowGone
+from ge_api.services.trace_ingest import (
+    BatchRefused,
+    RunEnd,
+    RunNotFound,
+    SessionBatch,
+    WorkflowGone,
+    run_folder,
+)
 from ge_core.gcp_batch.objects import LocalNamedObjectStore
-from ge_core.live_relay import LiveRelayReader, workflow_sessions_prefix
+from ge_core.live_relay import LiveRelayReader, workflow_run_prefix
 from ge_core.live_trajectory import LiveStepBatch
 from ge_core.ports.identity import Principal, Role
 
@@ -42,6 +50,7 @@ class Database:
         """Start with an empty workflow and no open connection."""
         self.exists = True
         self.run: TraceRun | None = None
+        self.taken_folder: str | None = None
         self.session: TraceSession | None = None
         self.subjects: list[str] = []
         self.uploads: list[int] = []
@@ -73,22 +82,29 @@ class Database:
             for value in compiled.params.values():
                 self.subjects.extend(value if isinstance(value, list) else [])
             return None
-        run, one = self.run, self.session
+        run = self._run(compiled.params)
+        one = self.session if run else None
         row = (
             OWNER,
             run and run.run_id,
+            run and run.folder,
             one and one.session_id,
             one and one.last_batch,
             one and one.step_count,
         )
         return SimpleNamespace(one_or_none=lambda: row if self.exists else None)
 
+    def _run(self, params: dict[str, Any]) -> TraceRun | None:
+        """The run, unless the statement asks for one in another lane."""
+        lanes = [value for key, value in params.items() if key.startswith("lane")]
+        return None if self.run and lanes and self.run.lane not in lanes else self.run
+
     async def scalar(self, statement: Any) -> Any:
         """Insert a missing row, or return the row or column a select names."""
         if isinstance(statement, Insert):
             values = dict(statement.compile(dialect=postgresql.dialect()).params)
             if statement.table.name == "trace_runs":
-                if self.run is not None:
+                if self.run is not None or values["folder"] == self.taken_folder:
                     return None
                 self.run = TraceRun(**values)
                 return self.run.run_id
@@ -100,8 +116,9 @@ class Database:
             return self.session.session_id
         wanted = statement.column_descriptions[0]
         if wanted["entity"] is TraceRun:
+            run = self._run(statement.compile(dialect=postgresql.dialect()).params)
             whole = wanted["name"] == "TraceRun"
-            return self.run if whole or self.run is None else self.run.run_id
+            return run if whole or run is None else run.run_id
         if wanted["entity"] is TraceSession:
             return self.session
         return OWNER if self.exists else None
@@ -154,6 +171,13 @@ async def _add(database: Database, store: Any, batch: SessionBatch) -> Any:
     )
 
 
+def _live(database: Database) -> str:
+    """The reader's prefix for the one run, from its own row."""
+    run = database.run
+    assert run is not None
+    return f"{workflow_run_prefix(OWNER, WORKFLOW, run.lane, run.folder)}live/"
+
+
 async def _names(store: LocalNamedObjectStore) -> list[str]:
     """Every stored batch's file name."""
     return [name.rsplit("/", 1)[-1] async for name in store.names("")]
@@ -182,14 +206,97 @@ async def test_batches_read_back_through_the_live_reader(
     await _add(database, store, _batch(2, 1, 2))
     receipt = await _add(database, store, _batch(3, 3))
 
-    prefix = workflow_sessions_prefix(OWNER, WORKFLOW, receipt.run_id)
-    reader = LiveRelayReader(store, prefix=prefix)
+    reader = LiveRelayReader(store, prefix=_live(database))
     steps, reached = await reader.steps(
         str(receipt.session_id), after_sequence=0, after_step=0
     )
 
     assert [step["step_id"] for step in steps] == [1, 2, 3]
     assert reached == 3
+
+
+async def test_a_batch_lands_in_its_lane_and_dated_run_folder(
+    database: Database, store: LocalNamedObjectStore
+) -> None:
+    """The layout rex-agent-teams saves runs in, which the finished logs join."""
+    batch = _batch(1, 1, lane="mac", parent_session="0b0f6f0e-77aa")
+    receipt = await _add(database, store, batch)
+
+    assert database.run is not None
+    folder = f"{database.run.started_at:%Y-%m-%d-%H%M%S}-0b0f6f0e"
+    assert [name async for name in store.names("")] == [
+        f"users/{OWNER}/workflows/{WORKFLOW}/mac/{folder}/live/"
+        f"{receipt.session_id}/batches/00000001.jsonl"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("lead", "ending"),
+    [
+        ("0b0f6f0e-77aa-4c1d", "0b0f6f0e"),
+        ("lead", "lead"),
+        ("../../etc", "00000000"),
+        ("0b0f6f0e-77/aa", "00000000"),
+        ("séance-1", "00000000"),
+        (None, "00000000"),
+    ],
+)
+def test_a_run_folder_is_its_utc_start_and_its_lead_session(
+    lead: str | None, ending: str
+) -> None:
+    """An id that is missing or not plain gives way to the run's own."""
+    start = datetime(2026, 12, 23, 1, 2, 3, tzinfo=timezone(timedelta(hours=2)))
+
+    assert run_folder(start, UUID(int=9), lead) == f"2026-12-22-230203-{ending}"
+
+
+async def test_a_run_whose_folder_is_taken_is_named_by_its_own_id(
+    database: Database, store: LocalNamedObjectStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two runs one session starts within a second must not share a folder, nor may
+    the second be refused for ever."""
+    now = datetime(2026, 12, 22, 1, 2, 3, tzinfo=UTC)
+    monkeypatch.setattr(
+        trace_ingest, "datetime", SimpleNamespace(now=lambda _zone: now)
+    )
+    database.taken_folder = "2026-12-22-010203-s"
+
+    receipt = await _add(database, store, _batch(1, 1))
+
+    assert database.run is not None
+    assert database.run.folder == f"2026-12-22-010203-{str(receipt.run_id)[:8]}"
+
+
+async def test_one_run_name_in_two_lanes_is_two_runs(
+    database: Database, store: LocalNamedObjectStore
+) -> None:
+    """A batch or an end for one lane must not reach the other lane's run."""
+    await _add(database, store, _batch(1, 1, lane="mac"))
+
+    with pytest.raises(BatchRefused) as refused:
+        await _add(database, store, _batch(2, 2, lane="server"))
+    with pytest.raises(RunNotFound):
+        await trace_ingest.end_run(database, WORKFLOW, "r")  # type: ignore[arg-type]
+    ended = await trace_ingest.end_run(database, WORKFLOW, "r", lane="mac")  # type: ignore[arg-type]
+
+    assert (refused.value.last_batch, refused.value.last_step_id) == (0, 0)
+    assert database.run is not None and ended.run_id == database.run.run_id
+
+
+def test_a_sender_that_names_no_lane_uses_the_default_one() -> None:
+    """A batch and an end must agree, or the end would miss the run."""
+    assert _batch(1).lane == RunEnd(run="r").lane == "default"
+
+
+@pytest.mark.parametrize(
+    "lane", [".", "..", "a/b", "/a", "a\\b", "a\nb", " ", "é" * 128]
+)
+def test_a_lane_that_is_not_one_folder_is_invalid(lane: str) -> None:
+    """A lane is a folder of the stored path, so it may not climb out or nest."""
+    with pytest.raises(ValidationError):
+        _batch(1, lane=lane)
+    with pytest.raises(ValidationError):
+        RunEnd(run="r", lane=lane)
 
 
 async def test_a_repeated_batch_changes_nothing(
@@ -242,7 +349,7 @@ async def test_the_server_masks_what_the_sender_missed(
     """A credential in a step never reaches the stored bytes."""
     receipt = await _add(database, store, _batch(1, 1, text=f"key {CREDENTIAL} end"))
 
-    prefix = workflow_sessions_prefix(OWNER, WORKFLOW, receipt.run_id)
+    prefix = _live(database)
     stored = await store.read(f"{prefix}{receipt.session_id}/batches/00000001.jsonl")
     assert CREDENTIAL.encode() not in stored
     assert LiveStepBatch.model_validate_json(stored).steps[0]["message"] != ""
@@ -396,6 +503,7 @@ async def test_only_a_reopening_batch_clears_the_end(
         {"seat": "a\nb"},
         {"run": "é" * 1301},
         {"cli": "c" * 1301, "session": "s" * 1300},
+        {"lane": "l" * 101, "run": "r" * 2500},
         {"steps": [{"step_id": 1}, {"step_id": 3}]},
         {"steps": [{"message": "no id"}]},
         {"steps": [{"step_id": True}]},
@@ -468,15 +576,15 @@ async def test_a_signed_in_browser_may_end_but_not_send(
     client: httpx.AsyncClient, database: Database, store: LocalNamedObjectStore
 ) -> None:
     """The End run button works for the owner alone; steps come only from a key."""
-    await _add(database, store, _batch(1, 1))
-    batch = _batch(2, 2).model_dump()
+    await _add(database, store, _batch(1, 1, lane="mac"))
+    batch, end = _batch(2, 2, lane="mac").model_dump(), {"run": "r", "lane": "mac"}
 
     sent = await client.post(f"/workflows/{WORKFLOW}/batches", json=batch)
-    ended = await client.post(f"/workflows/{WORKFLOW}/end", json={"run": "r"})
+    ended = await client.post(f"/workflows/{WORKFLOW}/end", json=end)
     client._transport.app.dependency_overrides[deps.get_current_user] = lambda: (  # type: ignore[attr-defined]
         Principal(user_id="sharee", role=Role.CONTRIBUTOR)
     )
-    refused = await client.post(f"/workflows/{WORKFLOW}/end", json={"run": "r"})
+    refused = await client.post(f"/workflows/{WORKFLOW}/end", json=end)
 
     assert (sent.status_code, ended.status_code, refused.status_code) == (403, 200, 404)
 

@@ -26387,6 +26387,11 @@
             ],
             "title": "Cli"
           },
+          "lane": {
+            "default": "default",
+            "title": "Lane",
+            "type": "string"
+          },
           "run": {
             "title": "Run",
             "type": "string"
@@ -66940,6 +66945,11 @@
                       }
                     ],
                     "title": "Estimated Cost Usd"
+                  },
+                  "lane": {
+                    "default": "default",
+                    "title": "Lane",
+                    "type": "string"
                   },
                   "model_name": {
                     "anyOf": [

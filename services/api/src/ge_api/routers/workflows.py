@@ -175,7 +175,12 @@ async def end_workflow_run(
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Run not found")
     try:
         return await trace_ingest.end_run(
-            session, workflow_id, body.run, cli=body.cli, cli_session_id=body.session
+            session,
+            workflow_id,
+            body.run,
+            lane=body.lane,
+            cli=body.cli,
+            cli_session_id=body.session,
         )
     except trace_ingest.RunNotFound as exc:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Run not found") from exc
