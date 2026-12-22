@@ -1,0 +1,7 @@
+- note: "okf/runbooks/main-vm.md"
+  by: "antigravity/sta-1345-avoid-redundant-ge-release-restart"
+  at: "2026-12-22T21:16:00.633599Z"
+  kind: reread
+  status: pass
+  method: "Read edited ranges okf/runbooks/main-vm.md:535-552 and 775-786 against git diff of scripts/install_main_vm_runtime.py and infra/main-vm/set-release.sh; did not re-read the rest of main-vm.md"
+  details: "STA-1345: document unchanged-runtime active ge-release check (no restart) and 900s GE_RELEASE_TIMEOUT_SECONDS default"

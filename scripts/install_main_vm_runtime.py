@@ -73,8 +73,9 @@ def _remote_command() -> str:
         "sudo bash -n /usr/local/bin/ge-release.new; "
         "if sudo cmp -s /opt/ge/compose.yaml /opt/ge/compose.yaml.new && "
         "sudo cmp -s /usr/local/bin/ge-release /usr/local/bin/ge-release.new; then "
-        "sudo systemctl restart ge-release && "
-        "sudo systemctl is-active --quiet ge-release || exit 1; "
+        "sudo systemctl is-active --quiet ge-release || "
+        "{ sudo systemctl start ge-release && "
+        "sudo systemctl is-active --quiet ge-release; } || exit 1; "
         "echo 'main-vm runtime already current'; exit 0; fi; "
         'restore() { sudo cp -p "$previous/compose" /opt/ge/compose.yaml && '
         'sudo cp -p "$previous/watcher" /usr/local/bin/ge-release && '
