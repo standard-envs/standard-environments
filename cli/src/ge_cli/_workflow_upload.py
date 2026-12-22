@@ -147,12 +147,13 @@ def _flush(lead: Session, target: Destination) -> None:
             final = active.row["session"] in stopped
             with active.record_refusal():
                 active.send(target, data, final=final, force=force)
-            if active is not lead and (final or (force and named)):
+            if active is not lead and active.started and (final or (force and named)):
                 with active.record_refusal():
                     active.end(target)
-        if force:
+        if force and (lead.started or (not named and any(s.started for s, _ in group))):
             with lead.record_refusal():
                 lead.end(target, whole_run=not named)
+                lead.save(ended=True, ending=False)
     except UploadFailed:
         return
     if force or stopped:
@@ -172,8 +173,10 @@ def _take_wakes(folder: Path, lead: Session) -> bool:
     for wake in wakes:
         event = json.loads(wake.read_text())
         kind = event["kind"]
-        if kind == "SessionStart" and event["resume"]:
-            lead.row.update(reopen=True, ending=False)
+        if (kind == "SessionStart" and event["resume"]) or (
+            kind == "UserPromptSubmit" and lead.row.get("ended")
+        ):
+            lead.row.update(reopen=True, ending=False, ended=False)
         elif kind == "SessionEnd":
             lead.row["ending"] = True
         elif kind == "Stop":
@@ -217,7 +220,7 @@ def _enqueue(lead: Session, event: dict[str, Any], run: dict[str, str]) -> None:
         # Reload after acquiring the lock: another holder may have just sent a batch.
         project = Path.cwd()
         resolved, workflow = state.connection(project)
-        if workflow != lead.row["workflow_id"] or state.marker(resolved).exists():
+        if workflow != lead.row["workflow_id"]:
             return
         lead = _session(
             lead.root, lead.file, resolved, workflow, run, lead.row["session"]
@@ -225,7 +228,8 @@ def _enqueue(lead: Session, event: dict[str, Any], run: dict[str, str]) -> None:
         if not _take_wakes(folder, lead):
             return
         key = read_confined_text(state.key_path(workflow), root=state.home()).strip()
-        if not key or state.marker(resolved).exists():
+        periods = state.off_periods(resolved)
+        if not key or periods.off:
             return
         try:
             login = _push.load_login()
@@ -241,6 +245,7 @@ def _enqueue(lead: Session, event: dict[str, Any], run: dict[str, str]) -> None:
                 Scrubber(value for value in materials if has_credential_shape(value)),
                 resolved,
                 run,
+                periods,
             )
             _flush(lead, target)
 
@@ -251,7 +256,9 @@ def upload(event: dict[str, Any]) -> None:
     from ge_cli_core.harbor.safe_read import resolve_chosen_root
 
     project, workflow = state.connection(Path.cwd())
-    if state.marker(project).exists() or not state.key_path(workflow).is_file():
+    if not state.key_path(workflow).is_file():
+        return
+    if state.off_periods(project).off and event["hook_event_name"] != "SessionEnd":
         return
     name = event["session_id"]
     chosen = Path(

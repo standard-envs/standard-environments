@@ -270,7 +270,10 @@ is not supported on Windows yet. `se workflow status` shows the connection, last
 batch and last uploader error; a project without
 a saved workflow key is off. Set `SE_WORKFLOW_ID` to a nonempty UUID to use a
 workflow ID without the project file; it overrides the file. `se workflow off`
-stops tracing for this project for your user, and connecting again turns it on.
+stops tracing for this project for your user. Work done while it is off is never sent.
+Connect again to resume. The uploader skips a turn that spans either switch,
+including its tool results. If a session ends while tracing is off, its next hook
+after reconnect sends the end. Without another hook, end the run on the run page.
 
 Claude Code hooks pass events to `se workflow hook` on stdin. A detached worker
 groups changes for one second. It reads the lead and subagent files under

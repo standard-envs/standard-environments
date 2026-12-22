@@ -13,7 +13,7 @@ from typing import Any
 import httpx
 
 from ge_cli import _workflow_state as state
-from ge_cli_core.claude_code_projection import project_claude_session
+from ge_cli_core.claude_code_projection import TracingPeriods, project_claude_session
 from ge_cli_core.harbor.safe_read import open_confined_bytes
 from ge_cli_core.scrubber import Scrubber, scrub_structure
 
@@ -37,11 +37,16 @@ class Destination:
     mask: Scrubber
     project: Path
     run: dict[str, str]
+    periods: TracingPeriods
+
+    def check_periods(self) -> None:
+        """Discard stale reads even when the project was reconnected during a send."""
+        if state.off_periods(self.project) != self.periods:
+            raise UploadFailed("workflow tracing settings changed")
 
     def post(self, route: str, body: dict[str, Any]) -> httpx.Response:
         """Send to the login URL while this project is enabled."""
-        if state.marker(self.project).exists():
-            raise UploadFailed("workflow tracing is off")
+        self.check_periods()
         try:
             return self.client.post(
                 f"{self.url}/{route}",
@@ -74,6 +79,11 @@ class Session:
     file: Path
     root: Path
     row: dict[str, Any]
+
+    @property
+    def started(self) -> bool:
+        """Whether this session has attempted a batch, even if the reply was lost."""
+        return bool(self.row["last_batch"] or self.row.get("pending"))
 
     def read(self) -> bytes:
         """Read from the last complete piece, retaining pending lines on disk."""
@@ -125,28 +135,39 @@ class Session:
             length = pending["length"] if pending else len(data)
             if length > len(data):
                 raise UploadFailed("transcript shortened during retry")
+            target.check_periods()
+            periods = target.periods
+            if pending:
+                periods = TracingPeriods(
+                    periods.boundaries[: pending.get("switches", 0)]
+                )
             piece = project_claude_session(
                 data[:length],
                 next_step_id=row["base_step"] + 1,
                 subagent=bool(row.get("parent_session")),
                 final=pending["final"] if pending else final,
                 force=pending["force"] if pending else force,
+                periods=periods,
+                previous=row.get("interval"),
             )
             skip = row["last_step_id"] - row["base_step"]
             steps = piece.steps[skip:]
             if (
                 not steps
-                and row["last_batch"]
-                and not row.get("reopen")
+                and (
+                    (row["last_batch"] and not row.get("reopen"))
+                    or (target.periods.boundaries and not self.started)
+                )
                 and not pending
             ):
                 if skip == len(piece.steps) and piece.consumed:
-                    self._advance(piece.consumed, piece.total_tokens)
+                    self._advance(piece.consumed, piece.total_tokens, piece.interval)
                 return
 
             # Save the byte boundary and flags without copying transcript text.
             request = pending or dict(
                 length=length,
+                switches=len(periods.boundaries),
                 final=final,
                 force=force,
                 reopen=row.get("reopen", False),
@@ -186,11 +207,11 @@ class Session:
                 row["reopen"] = False
             row.update(last_batch=batch, last_step_id=step, pending=None)
             if step < row["base_step"]:
-                self.save(offset=0, base_step=0, base_tokens=0)
+                self.save(offset=0, base_step=0, base_tokens=0, interval=None)
                 data = self.read()
                 continue
             if step == piece.next_step_id - 1:
-                self._advance(piece.consumed, piece.total_tokens)
+                self._advance(piece.consumed, piece.total_tokens, piece.interval)
                 data = data[piece.consumed :]
                 if not pending and not row.get("reopen") and batch:
                     return
@@ -240,10 +261,11 @@ class Session:
 
         return batch, step, stored
 
-    def _advance(self, consumed: int, tokens: int) -> None:
+    def _advance(self, consumed: int, tokens: int, interval: int | None) -> None:
         """Advance the byte cursor only when every step in its piece was accepted."""
         self.save(
             offset=self.row["offset"] + consumed,
+            interval=interval,
             base_step=self.row["last_step_id"],
             base_tokens=self.row["base_tokens"] + tokens,
         )

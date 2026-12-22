@@ -88,9 +88,15 @@ directory to the Git root, or checks only the current directory outside Git;
 linked `.se` directories and workflow files are refused on reads and writes.
 Workflow commands and connection lookup are refused where the platform cannot
 open relative to a directory fd; the fast hook still exits quietly.
-`se workflow off` marks the project off in the user's config without changing
-the project file; connecting clears that marker. `status` shows sending off if
-the user's workflow key is absent, and reads the connected
+`se workflow off` starts a private interval in the user's config for that project.
+Repeating it keeps the first start. A successful `connect` closes the interval.
+The uploader checks the switch history again before sending. While off, it
+records a lead's `SessionEnd` locally. For an already uploaded session, a later
+hook for the same lead after reconnect sends the end. Without another hook,
+the run stays open until its owner ends it on the page.
+
+`status` shows sending off during an open interval or if the user's workflow
+key is absent. It reads the connected
 workflow and its saved session batch and error state. `done` ends the run named
 by `SE_WORKFLOW_RUN`, or the most recently sent session's run for that project.
 It sends `SE_WORKFLOW_LANE` when set, or the selected session's lane when
@@ -130,7 +136,10 @@ the stop and end events for the next hook.
 `Stop` and `SubagentStop` flush a completed turn. `SessionEnd` flushes
 remaining turns before ending the implicit run or just its sessions when
 `SE_WORKFLOW_RUN` names a shared run. `SessionStart` with source `resume`
-requests reopening until a new batch is stored. `SE_WORKFLOW_LANE` selects
+requests reopening until a new batch is stored. After the uploader ends the lead,
+its next `UserPromptSubmit` also requests reopening if the resume hook was lost.
+Late tool and stop events leave it ended. Ending on the page sets no local flag.
+`SE_WORKFLOW_LANE` selects
 the lane for both writes and ends, and `SE_WORKFLOW_SEAT` labels the session.
 
 ## Routes and access
@@ -287,10 +296,21 @@ under `~/.claude/projects` or `$CLAUDE_CONFIG_DIR/projects` into ATIF steps in p
 A piece's `consumed` offset stops before a turn that is still pending, so the caller keeps
 that offset and `next_step_id`, and a file fed in pieces gives the same steps as the whole file.
 
+- The worker checks lead and child timestamps against the project's off periods,
+  including the start and excluding the end. Undated lines follow the previous
+  dated line across reads. Leading undated lines take the first date. With switch
+  history and no date yet, the uploader waits.
+- A message and its tool results are omitted together if any part falls in an
+  off period or they span a switch. Omitted bytes consume no step numbers or
+  tokens. A wholly private session sends neither batches nor an end. Retries
+  use the switch history of the original request.
 - A turn is returned once a later line closes it.
 - With `final=True` (a turn-stop hook) the newest turn is returned too, if its last assistant
   line has a terminal `stop_reason` and a `text` block. A thinking line of the same message
-  already carries that `stop_reason`, so it alone does not count.
+  already carries that `stop_reason`, so it alone does not count. In a subagent's
+  own file, a last assistant line with `stop_reason: tool_use` and pending calls
+  also qualifies. A subagent must have a result for every call. A null stop
+  reason leaves the turn pending even when the calls have results.
 - With `force=True` (session end) the newest turn is returned as it is, and a last line with no
   newline is read if it is whole JSON.
 - A tool's result text includes the output streams in `toolUseResult`, `isMeta` user lines are

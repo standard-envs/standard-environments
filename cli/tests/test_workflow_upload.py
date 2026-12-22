@@ -733,3 +733,312 @@ def test_child_stop_survives_temporary_end_failure(transcript, monkeypatch):
         ("end", "child"),
         ("end", "child"),
     ]
+
+
+def _dated(line, second):
+    """Give a Claude record a UTC timestamp matching the test clock."""
+    row = json.loads(line)
+    row["timestamp"] = f"2026-01-01T00:00:{second:02}.000Z"
+    return json.dumps(row) + "\n"
+
+
+def _switch(monkeypatch, second, *, off):
+    """Change tracing with the real CLI and a pinned wall clock."""
+    from typer.testing import CliRunner
+
+    from ge_cli.main import app
+
+    args = ["off"] if off else ["connect", WORKFLOW, "--key-stdin"]
+    with monkeypatch.context() as clock:
+        clock.setattr(time, "time", lambda: 1767225600 + second)
+        result = CliRunner().invoke(app, ["workflow", *args], input=KEY + "\n")
+    assert result.exit_code == 0, result.output
+
+
+def test_off_periods_without_hooks(transcript, sent, monkeypatch):
+    """Keep unseen earlier turns from both files, even after two disconnected spans."""
+    from ge_cli._workflow_upload import upload
+
+    folder = transcript.with_suffix("") / "subagents"
+    folder.mkdir(parents=True)
+    child = folder / "agent-child.jsonl"
+    private = folder / "agent-private.jsonl"
+    for path in (transcript, child):
+        path.write_text(_dated(_line("user", "before"), 1))
+    _switch(monkeypatch, 2, off=True)
+    private.write_text(_line("user", "undated first") + _dated(_answer("hidden"), 3))
+    _switch(monkeypatch, 4, off=True)
+    _switch(monkeypatch, 5, off=False)
+    _switch(monkeypatch, 7, off=True)
+    _switch(monkeypatch, 9, off=False)
+    for path in (transcript, child):
+        with path.open("a") as stream:
+            stream.write(_dated(_line("user", "hidden"), 2))
+            stream.write(_line("user", "undated"))
+            stream.write(_dated(_line("user", "between"), 5))
+            stream.write(_dated(_line("user", "private"), 8))
+            stream.write(_dated(_answer("after"), 10))
+    upload(_event(transcript, "SessionEnd"))
+    assert [route for route, _ in sent] == ["batches", "batches", "end"]
+    for _, batch in sent[:2]:
+        assert [(s["step_id"], s["message"]) for s in batch["steps"]] == [
+            (1, "before"),
+            (2, "between"),
+            (3, "after"),
+        ]
+        assert batch["total_tokens"] == 5
+    assert "private" not in json.dumps(sent)
+
+
+def test_wholly_off_session_sends_nothing(transcript, sent, monkeypatch):
+    """Neither an end nor a late hook can reveal an entirely private session."""
+    from ge_cli._workflow_upload import upload
+
+    _switch(monkeypatch, 2, off=True)
+    transcript.write_text(_line("user", "before date") + _dated(_answer("hidden"), 3))
+    upload(_event(transcript, "SessionEnd"))
+    assert not sent
+    _switch(monkeypatch, 4, off=False)
+    upload(_event(transcript, "SessionEnd"))
+    assert not sent
+
+
+def test_off_keeps_end_until_next_wake(transcript, sent, monkeypatch):
+    """The server learns of a prior public session's end only after reconnect."""
+    from ge_cli._workflow_upload import upload
+
+    transcript.write_text(_dated(_line("user", "before"), 1))
+    upload(_event(transcript, "UserPromptSubmit"))
+    _switch(monkeypatch, 2, off=True)
+    with transcript.open("a") as stream:
+        stream.write(_dated(_answer("private"), 3))
+    upload(_event(transcript, "SessionEnd"))
+    assert len(sent) == 1
+    _switch(monkeypatch, 4, off=False)
+    upload(_event(transcript, "PostToolUse"))
+    assert sent[1:] == [("end", {"run": transcript.stem})]
+
+
+def test_off_replays_pending_before_new_turn(transcript, monkeypatch):
+    """Rebuild the same request after a lost response without sending hidden bytes."""
+    from ge_cli._workflow_upload import upload
+
+    requests = []
+
+    def accept(request):
+        """Lose the first reply and return a duplicate receipt on reconnect."""
+        body = json.loads(request.content)
+        requests.append(body)
+        if len(requests) == 1:
+            raise httpx.ReadError("lost")
+        if len(requests) == 2:
+            return _receipt(1, 1, stored=False)
+        return _receipt(2, body["steps"][-1]["step_id"])
+
+    monkeypatch.setattr(
+        _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(accept))
+    )
+    transcript.write_text(_dated(_line("user", "before"), 1))
+    upload(_event(transcript, "PostToolUse"))
+    _switch(monkeypatch, 2, off=True)
+    with transcript.open("a") as stream:
+        stream.write(_dated(_line("user", "private"), 3))
+    _switch(monkeypatch, 4, off=False)
+    with transcript.open("a") as stream:
+        stream.write(_dated(_answer("after"), 5))
+    upload(_event(transcript, "Stop"))
+    assert requests[0] == requests[1]
+    assert [(s["step_id"], s["message"]) for s in requests[2]["steps"]] == [
+        (2, "after")
+    ]
+    assert "private" not in json.dumps(requests)
+
+
+@pytest.mark.parametrize("start,finish", [(1, 3), (3, 5), (1, 5)])
+def test_off_drops_whole_turn(transcript, sent, monkeypatch, start, finish):
+    """Dropping just the hidden line would split a message or leave an orphan call."""
+    from ge_cli._workflow_upload import upload
+
+    _switch(monkeypatch, 2, off=True)
+    _switch(monkeypatch, 4, off=False)
+    call = {"type": "tool_use", "id": "call", "name": "Read", "input": {}}
+    result = {"type": "tool_result", "tool_use_id": "call", "content": "private"}
+    transcript.write_text(
+        _dated(_line("user", "before"), 0)
+        + _dated(_line("assistant", [call], id="m", model="private"), start)
+        + _dated(_line("user", [result]), finish)
+        + _dated(
+            _line(
+                "assistant", [{"type": "thinking", "thinking": "private"}], id="msg-1"
+            ),
+            start,
+        )
+        + _dated(_answer("private"), finish)
+        + _dated(_line("user", "after"), 6)
+    )
+    upload(_event(transcript, "SessionEnd"))
+    assert "private" not in json.dumps(sent)
+    assert [s["message"] for s in sent[0][1]["steps"]] == ["before", "after"]
+    assert sent[0][1]["total_tokens"] == 0
+
+
+def test_off_undated_across_checkpoint(transcript, sent, monkeypatch):
+    """The last timestamp still applies when the next hook starts mid-file."""
+    from ge_cli._workflow_upload import upload
+
+    _switch(monkeypatch, 2, off=True)
+    _switch(monkeypatch, 4, off=False)
+    transcript.write_text(
+        _dated(_line("user", "public"), 1) + _dated(_line("user", "private"), 3)
+    )
+    upload(_event(transcript, "PostToolUse"))
+    with transcript.open("a") as stream:
+        stream.write(_line("user", "private again") + _dated(_answer("after"), 5))
+    upload(_event(transcript, "SessionEnd"))
+    assert [s["message"] for _, b in sent for s in b.get("steps", [])] == [
+        "public",
+        "after",
+    ]
+
+
+@pytest.mark.parametrize("calls,results", [(1, 1), (2, 2), (1, 0), (2, 1)])
+def test_subagent_stop_tool_results(transcript, sent, calls, results):
+    """A stopped child finishes on the last matching result, regardless of tool name."""
+    from ge_cli._workflow_upload import upload
+
+    transcript.write_text(_line("user", "lead"))
+    folder = transcript.with_suffix("") / "subagents"
+    folder.mkdir(parents=True)
+    child = folder / "agent-child.jsonl"
+    tools = [
+        {"type": "tool_use", "id": f"t{i}", "name": "HandOff", "input": {}}
+        for i in range(calls)
+    ]
+    rows = [
+        {"type": "attachment"},
+        json.loads(_line("user", "task")),
+        {"type": "attachment"},
+        json.loads(_line("user", "details")),
+        {"type": "attachment"},
+        {"type": "api-request-shape"},
+        {"type": "api-request-blob"},
+        {"type": "api-request-blob"},
+        {"type": "api-request"},
+        json.loads(
+            _line(
+                "assistant",
+                tools,
+                id="m",
+                stop_reason="tool_use",
+                usage={"input_tokens": 10100, "output_tokens": 293},
+            )
+        ),
+    ]
+    for i in range(results):
+        result = {"type": "tool_result", "tool_use_id": f"t{i}", "content": "done"}
+        rows.append(json.loads(_line("user", [result])))
+    rows.append({"type": "attachment"})
+    child.write_text(
+        "".join(json.dumps(dict(row, isSidechain=True)) + "\n" for row in rows)
+    )
+    upload(_event(transcript, "SubagentStop", agent_id="child"))
+    upload(_event(transcript, "PostToolUse"))
+    [batch] = [b for route, b in sent if route == "batches" and b["session"] == "child"]
+    if calls != results:
+        assert len(batch["steps"]) == 2 and batch["total_tokens"] == 0
+        return
+    assert batch["total_tokens"] == 10393
+    assert len(batch["steps"]) == 3
+    step = batch["steps"][2]
+    assert [c["tool_call_id"] for c in step["tool_calls"]] == ["t0", "t1"][:calls]
+    assert [r["content"] for r in step["observation"]["results"]] == ["done"] * calls
+
+
+@pytest.mark.parametrize("late", ["PostToolUse", "Stop", "SubagentStop"])
+def test_prompt_recovers_lost_resume_once(transcript, sent, late):
+    """Late notifications cannot reopen the lead but its next prompt can."""
+    from ge_cli._workflow_upload import upload
+
+    transcript.write_text(_line("user", "first"))
+    upload(_event(transcript, "SessionEnd"))
+    for event in (late, "UserPromptSubmit", "UserPromptSubmit"):
+        with transcript.open("a") as stream:
+            stream.write(_line("user", event))
+        upload(_event(transcript, event))
+    assert [body["reopen"] for route, body in sent if route == "batches"] == [
+        False,
+        False,
+        True,
+        False,
+    ]
+
+
+@pytest.mark.parametrize("end_first", [False, True])
+def test_prompt_and_end_in_one_burst(transcript, sent, end_first):
+    """An ended lead reopens on its prompt, with a new end only if it came later."""
+    from ge_cli._workflow_upload import upload
+
+    transcript.write_text(_line("user", "first"))
+    upload(_event(transcript, "SessionEnd"))
+    [(checkpoint, _)] = state.sessions(Path.cwd(), WORKFLOW)
+    first, second = (
+        ("SessionEnd", "UserPromptSubmit")
+        if end_first
+        else ("UserPromptSubmit", "SessionEnd")
+    )
+    state.write_state(
+        checkpoint.with_suffix("") / "0.wake",
+        dict(kind=first, resume=False, agent=None),
+    )
+    with transcript.open("a") as stream:
+        stream.write(_line("user", "second"))
+    upload(_event(transcript, second))
+    assert sent[2][1]["reopen"]
+    assert [route for route, _ in sent[3:]] == ([] if end_first else ["end"])
+
+
+def test_off_during_read_never_submits_a_private_session(transcript, sent, monkeypatch):
+    """A stale worker must not record a pending request for newly private data."""
+    from ge_cli._workflow_batches import Session
+    from ge_cli._workflow_upload import upload
+
+    original = Session.read
+
+    def read(session):
+        """Cross both switches while this worker is collecting files."""
+        _switch(monkeypatch, 2, off=True)
+        transcript.write_text(_dated(_line("user", "private"), 3))
+        _switch(monkeypatch, 4, off=False)
+        return original(session)
+
+    with monkeypatch.context() as worker:
+        worker.setattr(Session, "read", read)
+        upload(_event(transcript, "SessionEnd"))
+    upload(_event(transcript, "PostToolUse"))
+    assert not sent
+
+
+def test_off_replay_undated_pending(transcript, sent, monkeypatch):
+    """Retry already attempted bytes even if the first timestamp arrived while off."""
+    from ge_cli._workflow_upload import upload
+
+    first = []
+
+    def lose(request):
+        """Simulate a response lost before the first off period."""
+        first.append(json.loads(request.content))
+        raise httpx.ReadError("lost")
+
+    transcript.write_text(_line("user", "before"))
+    with monkeypatch.context() as worker:
+        worker.setattr(
+            _push, "client", lambda: httpx.Client(transport=httpx.MockTransport(lose))
+        )
+        upload(_event(transcript, "PostToolUse"))
+    _switch(monkeypatch, 2, off=True)
+    with transcript.open("a") as stream:
+        stream.write(_dated(_line("user", "private"), 3))
+    _switch(monkeypatch, 4, off=False)
+    upload(_event(transcript, "SessionEnd"))
+    assert first[0]["steps"][0]["message"] == "before"
+    assert sent == [("batches", first[0]), ("end", {"run": transcript.stem})]

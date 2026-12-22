@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import logging
+from bisect import bisect_right
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 from ge_cli_core.codex_projection import (
@@ -342,6 +344,36 @@ class ClaudeSessionProjector(IncrementalClaudeCodeProjector):
         #: Whether the newest assistant line ended its message.
         self.complete = False
 
+    def consume_line(self, line: SessionLine, steps: list[dict[str, Any]]) -> None:
+        """Preserve turn boundaries without feeding excluded content or metadata."""
+        event = line.event
+        if line.visible:
+            self._consume_event(event, steps)
+            return
+        if event.get("isSidechain") and not self.subagent:
+            return
+        message = event.get("message")
+        if not isinstance(message, dict):
+            return
+        content = message.get("content")
+        if event.get("type") == "assistant" and isinstance(content, list):
+            # Hold this ID until the next turn so a later fragment cannot escape.
+            self._consume_assistant({"id": message.get("id"), "content": []}, steps)
+        elif (
+            event.get("type") == "user"
+            and not event.get("isMeta")
+            and (
+                isinstance(content, str)
+                or (
+                    isinstance(content, list)
+                    and any(
+                        isinstance(b, dict) and b.get("type") == "text" for b in content
+                    )
+                )
+            )
+        ):
+            self._flush_pending(steps)
+
     def _consume_event(
         self, event: dict[str, Any], steps: list[dict[str, Any]]
     ) -> None:
@@ -368,9 +400,15 @@ class ClaudeSessionProjector(IncrementalClaudeCodeProjector):
             and self.pending_id == message.get("id")
         ):
             # A thinking line carries `end_turn` too; only the text line ends it.
-            self.complete = message.get("stop_reason") in _FINAL_STOP_REASONS and any(
-                isinstance(block, dict) and block.get("type") == "text"
-                for block in content
+            reason = message.get("stop_reason")
+            self.complete = (
+                reason in _FINAL_STOP_REASONS
+                and any(
+                    isinstance(block, dict) and block.get("type") == "text"
+                    for block in content
+                )
+            ) or (
+                self.subagent and reason == "tool_use" and bool(self.pending_call_ids)
             )
 
     def _consume_assistant(
@@ -400,6 +438,110 @@ class ClaudeSessionProjector(IncrementalClaudeCodeProjector):
 
 
 @dataclass(frozen=True, slots=True)
+class TracingPeriods:
+    """UTC switch times, alternating off and on from an initially enabled project."""
+
+    boundaries: tuple[float, ...] = ()
+
+    @property
+    def off(self) -> bool:
+        """An unmatched off boundary disables this project."""
+        return bool(len(self.boundaries) % 2)
+
+    def interval(self, timestamp: object) -> int | None:
+        """Return the interval of a Claude timestamp, odd while off."""
+        if isinstance(timestamp, str):
+            try:
+                instant = datetime.fromisoformat(timestamp)
+            except ValueError:
+                return None
+            if instant.tzinfo is not None:
+                return bisect_right(self.boundaries, instant.timestamp())
+        return None
+
+
+@dataclass(slots=True)
+class SessionLine:
+    """A parsed record and its original end offset, including excluded bytes."""
+
+    event: dict[str, Any]
+    stop: int
+    interval: int | None
+    visible: bool = True
+
+
+def session_lines(
+    data: bytes,
+    periods: TracingPeriods,
+    *,
+    previous: int | None = None,
+    force: bool = False,
+) -> list[SessionLine]:
+    """Keep each message and its results together for live and saved traces."""
+    lines: list[SessionLine] = []
+    start = 0
+    while start < len(data):
+        newline = data.find(b"\n", start)
+        if newline < 0 and not (force and _is_json(data[start:])):
+            break
+        stop = len(data) if newline < 0 else newline + 1
+        try:
+            event = json.loads(data[start:stop].decode("utf-8", "replace"))
+        except ValueError:
+            event = {}
+        if not isinstance(event, dict):
+            event = {}
+        interval = periods.interval(event.get("timestamp"))
+        if interval is not None:
+            previous = interval
+        lines.append(SessionLine(event, stop, previous))
+        start = stop
+    if not periods.boundaries:
+        return lines
+
+    first = next((line.interval for line in lines if line.interval is not None), None)
+    if first is None:
+        return []  # Wait for the first date rather than guessing where the file starts.
+    turns: dict[str, list[SessionLine]] = {}
+    calls: dict[str, str] = {}
+    for line in lines:
+        if line.interval is None:
+            line.interval = first
+        line.visible = line.interval % 2 == 0
+        message = line.event.get("message")
+        if not isinstance(message, dict):
+            continue
+        msg_id = message.get("id")
+        if line.event.get("type") != "assistant" or not isinstance(msg_id, str):
+            msg_id = None
+        else:
+            turns.setdefault(msg_id, []).append(line)
+        content = message.get("content")
+        if not isinstance(content, list):
+            continue
+        for block in content:
+            if not isinstance(block, dict):
+                continue
+            if (
+                msg_id is not None
+                and block.get("type") == "tool_use"
+                and isinstance(block.get("id"), str)
+            ):
+                calls[block["id"]] = msg_id
+            if block.get("type") == "tool_result":
+                call = block.get("tool_use_id")
+                if isinstance(call, str) and call in calls:
+                    turns[calls[call]].append(line)
+                else:
+                    line.visible = False
+    for turn in turns.values():
+        if any(line.interval != turn[0].interval or not line.visible for line in turn):
+            for line in turn:
+                line.visible = False
+    return lines
+
+
+@dataclass(frozen=True, slots=True)
 class SessionPiece:
     """What one read of a session file yields; bytes past `consumed` are read again."""
 
@@ -409,6 +551,7 @@ class SessionPiece:
     total_tokens: int  # of these steps alone
     model_name: str | None
     agent_version: str | None
+    interval: int | None
 
 
 def project_claude_session(
@@ -418,28 +561,29 @@ def project_claude_session(
     subagent: bool = False,
     final: bool = False,
     force: bool = False,
+    periods: TracingPeriods | None = None,
+    previous: int | None = None,
 ) -> SessionPiece:
     """Project a session file from the last piece's end. `final` also takes a finished
     newest turn; `force` takes it, and a last line with no newline, as they are."""
     projector = ClaudeSessionProjector(next_step_id=next_step_id, subagent=subagent)
     steps: list[dict[str, Any]] = []
     consumed = start = 0
-    while start < len(data):
-        newline = data.find(b"\n", start)
-        if newline < 0 and not (force and _is_json(data[start:])):
-            break  # the CLI may still be writing this line
-        stop = len(data) if newline < 0 else newline + 1
-        emitted = projector.feed_line(data[start:stop].decode("utf-8", "replace"))
-        steps.extend(emitted)
-        # Stop only where a fresh projector would carry on as this one does.
+    interval = previous
+    for line in session_lines(
+        data, periods or TracingPeriods(), previous=previous, force=force
+    ):
+        pending = projector.pending_id
+        projector.consume_line(line, steps)
         if projector.pending_id is None:
-            consumed = stop
-        elif emitted:
-            consumed = start  # this line also opened the pending turn
-        start = stop
-    if force or (final and projector.complete):
+            consumed, interval = line.stop, line.interval
+        elif pending != projector.pending_id:
+            consumed, interval = start, previous
+        start, previous = line.stop, line.interval
+    answered = projector.pending_call_ids == projector.pending_tool_results.keys()
+    if force or (final and projector.complete and (not subagent or answered)):
         steps.extend(projector.feed([], finalize=True).steps)
-        consumed = start
+        consumed, interval = start, previous
     version = projector.agent_version
     return SessionPiece(
         steps=steps,
@@ -452,6 +596,7 @@ def project_claude_session(
         ),
         model_name=projector.model_name,
         agent_version=None if version == "unknown" else version,
+        interval=interval,
     )
 
 

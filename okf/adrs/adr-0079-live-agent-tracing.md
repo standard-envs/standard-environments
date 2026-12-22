@@ -108,6 +108,10 @@ and trace-to-skill without slowing the single-process API.
    background daemon or polling loop. Claude Code ships first through its own small
    public marketplace repository (`standard-envs/live-traces`); Codex, Antigravity,
    Grok, and Pi follow in STA-1145.
+   The client keeps per-project off periods in private user state. It excludes
+   lead and subagent messages written while off or spanning a switch, including
+   their tool results. It records the acknowledged byte offset and interval
+   together so reconnecting and retrying preserve those exclusions.
 5. **Where a run starts and stops (decided for STA-1139, STA-1140, STA-1143).**
    - With `SE_WORKFLOW_RUN` set (and optional `SE_WORKFLOW_LANE` and `SE_WORKFLOW_SEAT`),
      every session sharing that lane and run name joins one run across seats, CLIs, and
@@ -119,7 +123,9 @@ and trace-to-skill without slowing the single-process API.
    - Reusing an existing run name in the same lane joins that run. Sending a batch after
      a run or session ended still stores and displays it without changing `ended_at`,
      unless the batch carries `reopen: true` (for resumed CLI sessions), which clears
-     `ended_at` on the session and its run and emits start notices.
+     `ended_at` on the session and its run and emits start notices. The CLI marks
+     a lead it ended locally so a new prompt can recover a lost resume hook.
+     Ending on the page leaves that local checkpoint unchanged.
 6. **Live ingest, placement, storage, and transfer metering (ingest, `live/` batches and
    metering implemented in STA-1139; the rest decided for STA-1144 and STA-1207).**
    - `POST /workflows/{workflow_id}/batches` and `POST /workflows/{workflow_id}/end`

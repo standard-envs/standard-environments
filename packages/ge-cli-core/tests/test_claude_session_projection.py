@@ -243,3 +243,15 @@ def test_the_stream_projector_reads_none_of_the_session_only_keys() -> None:
     assert [s["message"] for s in steps] == ["go", "", "caveat"]
     assert steps[1]["observation"]["results"][0]["content"] == "ok"
     assert steps[1]["metrics"]["completion_tokens"] is None
+
+
+def test_subagent_waits_for_tool_stop_reason_despite_matching_result() -> None:
+    """Another call can share this message while stop_reason is still null."""
+    call = _assistant(
+        {"type": "tool_use", "id": "toolu-1", "name": "Read", "input": {}}, None
+    )
+    data = call + RESULT
+    held = project_claude_session(data, subagent=True, final=True)
+    assert held.steps == [] and held.consumed == 0
+    [step] = project_claude_session(data, subagent=True, force=True).steps
+    assert step["observation"]["results"][0]["content"] == "ok\n\n[stdout]\nout"

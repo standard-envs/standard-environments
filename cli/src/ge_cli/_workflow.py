@@ -91,7 +91,7 @@ def connect(
             handle.truncate()
             json.dump({"workflow_id": workflow_id}, handle)
             handle.write("\n")
-        state.marker(project).unlink(missing_ok=True)
+        state.set_off(project, off=False)
     except (_push.PushRefused, OSError) as exc:
         message = str(exc)
         if isinstance(exc, OSError) and exc.errno == errno.ELOOP:
@@ -107,10 +107,10 @@ def connect(
 
 @app.command()
 def off() -> None:
-    """Stop sending from this project for this user."""
+    """Stop sending from this project. Work done while it is off is never sent."""
     try:
         project, _ = _connection()
-        _private_write(state.marker(project), "off\n")
+        state.set_off(project, off=True)
     except (_push.PushRefused, OSError) as exc:
         typer.secho(f"error: {exc}", fg=typer.colors.RED, err=True)
         raise typer.Exit(1) from exc
@@ -130,7 +130,7 @@ def status() -> None:
         key = state.key_path(workflow_id).read_text().strip()
     except OSError:
         key = ""
-    sending = "off" if state.marker(project).exists() else "on"
+    sending = "off" if state.off_periods(project).off else "on"
     if not key:
         sending = "off (no key)"
     typer.echo(f"Sending: {sending}")
